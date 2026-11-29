@@ -8,6 +8,8 @@ internal static class DesktopLaunchError
 {
     public const string FileName = "last-launch-error.txt";
 
+    public const string ReenterPasswordHint = "请重新输入密码。";
+
     public static string FilePath(DesktopPaths paths) => Path.Combine(paths.Root, FileName);
 
     public static void Write(DesktopPaths paths, string message)
@@ -61,6 +63,25 @@ internal static class DesktopLaunchError
         return message.Contains("用户名或密码错误", StringComparison.Ordinal);
     }
 
+    public static string InvalidCredentialsMessage(string? message)
+    {
+        var text = SanitizeForSettings(message);
+        if (text.Length == 0) text = "用户名或密码错误";
+        if (!text.Contains("请重新输入密码", StringComparison.Ordinal))
+            text = text.TrimEnd() + "\n" + ReenterPasswordHint;
+        return text;
+    }
+
+    public static string SanitizeForSettings(string? message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return string.Empty;
+        var text = message.Trim();
+        text = text.Replace("请在托盘菜单中打开设置，更新账号或密码。", ReenterPasswordHint, StringComparison.Ordinal);
+        text = text.Replace("请在托盘菜单中打开设置，更新账号或密码", ReenterPasswordHint.TrimEnd('。'), StringComparison.Ordinal);
+        text = text.Replace("请在托盘菜单中打开设置", "请在本窗口重新输入密码", StringComparison.Ordinal);
+        return text.Trim();
+    }
+
     public static string SupervisorPrompt(string? launchError)
     {
         if (IsMustChangePassword(launchError))
@@ -72,7 +93,7 @@ internal static class DesktopLaunchError
         }
 
         if (!string.IsNullOrWhiteSpace(launchError))
-            return launchError.Trim() + "\n\n画面未启动。是否打开设置检查后重试？";
+            return SanitizeForSettings(launchError) + "\n\n画面未启动。是否打开设置检查后重试？";
 
         return "自动登录或配置校验失败，画面未启动。\n\n是否打开设置检查后重试？";
     }

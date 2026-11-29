@@ -100,6 +100,10 @@ internal sealed class SettingsForm : Form
     private readonly Label _layoutLabel = NewLabel("运行布局");
     private readonly Label _playlistLabel = NewLabel("播放列表");
     private readonly Label _workstationLabel = NewLabel("工作站");
+    private readonly Label _downloadDirectoryLabel = NewLabel("下载目录");
+    private Label? _launchErrorNotice;
+    private readonly List<string> _missingSavedTargets = [];
+    private bool _missingTargetsConfirmed;
     private readonly System.Windows.Forms.Timer _cooldownTimer = new() { Interval = 1000 };
 
     private ServerApiClient? _api;
@@ -153,12 +157,13 @@ internal sealed class SettingsForm : Form
         Font = new Font("Microsoft YaHei UI", 9F);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
         MinimizeBox = false;
         ShowInTaskbar = true;
         TopMost = !DesktopSettingsCopy.ShouldOpenWithoutTopMost(initialError);
-        AutoScroll = true;
+        AutoScroll = false;
+        MinimumSize = new Size(720, 520);
         ClientSize = new Size(760, 930);
 
         BuildUi(existing, initialError);
@@ -178,6 +183,7 @@ internal sealed class SettingsForm : Form
         _cancelButton.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         _logsButton.Click += (_, _) => OpenLogsDirectory();
         _browseDirectory.Click += (_, _) => BrowseDownloadDirectory();
+        _allowDownloads.CheckedChanged += (_, _) => UpdateDownloadControls();
         _kindScreen.CheckedChanged += (_, _) => UpdateTargetControls();
         _kindLayout.CheckedChanged += (_, _) => UpdateTargetControls();
         _kindPlaylist.CheckedChanged += (_, _) => UpdateTargetControls();
@@ -194,7 +200,14 @@ internal sealed class SettingsForm : Form
         UpdateButtons();
         ApplyLocks();
         UpdatePasswordChangeUi();
+        UpdateDownloadControls();
         _ = ProbeSiteInfoAsync();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        ApplyWorkingAreaLimit();
     }
 
     public DesktopSettings? SavedSettings { get; private set; }
@@ -240,15 +253,33 @@ internal sealed class SettingsForm : Form
 
     private void BuildUi(DesktopSettings? existing, string? initialError)
     {
-        var root = new TableLayoutPanel
+        var shell = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            Padding = new Padding(16),
-            AutoSize = true
+            RowCount = 2,
+            Padding = new Padding(0)
+        };
+        shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var scroll = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            Padding = new Padding(0)
+        };
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            Padding = new Padding(16)
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        for (var i = 0; i < 7; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (var i = 0; i < 6; i++) root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         root.Controls.Add(BuildNotice(initialError), 0, 0);
         root.Controls.Add(BuildConnectionGroup(), 0, 1);
@@ -256,8 +287,23 @@ internal sealed class SettingsForm : Form
         root.Controls.Add(BuildTargetGroup(), 0, 3);
         root.Controls.Add(BuildOptionsGroup(), 0, 4);
         root.Controls.Add(BuildDownloadGroup(), 0, 5);
-        root.Controls.Add(BuildButtons(), 0, 6);
-        Controls.Add(root);
+        scroll.Controls.Add(root);
+        shell.Controls.Add(scroll, 0, 0);
+        shell.Controls.Add(BuildButtons(), 0, 1);
+        Controls.Add(shell);
+    }
+
+    private void ApplyWorkingAreaLimit()
+    {
+        var area = Screen.FromControl(this).WorkingArea;
+        MaximumSize = area.Size;
+        var width = Math.Min(Math.Max(Width, MinimumSize.Width), area.Width);
+        var height = Math.Min(Height, area.Height);
+        height = Math.Max(height, MinimumSize.Height);
+        Size = new Size(width, height);
+        var left = area.Left + Math.Max(0, (area.Width - Width) / 2);
+        var top = area.Top + Math.Max(0, (area.Height - Height) / 2);
+        Location = new Point(left, top);
     }
 
     private Control BuildNotice(string? initialError)
@@ -284,13 +330,14 @@ internal sealed class SettingsForm : Form
         }
         if (!string.IsNullOrWhiteSpace(initialError))
         {
-            panel.Controls.Add(new Label
+            _launchErrorNotice = new Label
             {
                 AutoSize = true,
                 MaximumSize = new Size(660, 0),
                 ForeColor = Color.FromArgb(180, 60, 60),
-                Text = initialError
-            });
+                Text = DesktopLaunchError.SanitizeForSettings(initialError)
+            };
+            panel.Controls.Add(_launchErrorNotice);
         }
         _status.AutoSize = true;
         _status.MaximumSize = new Size(660, 0);
@@ -424,7 +471,7 @@ internal sealed class SettingsForm : Form
         var table = NewGrid(3);
         table.Controls.Add(_allowDownloads, 0, 0);
         table.SetColumnSpan(_allowDownloads, 3);
-        table.Controls.Add(NewLabel("下载目录"), 0, 1);
+        table.Controls.Add(_downloadDirectoryLabel, 0, 1);
         table.Controls.Add(_downloadDirectory, 1, 1);
         _downloadDirectory.Dock = DockStyle.Fill;
         _downloadDirectory.PlaceholderText = "留空使用用户下载目录";
@@ -442,6 +489,8 @@ internal sealed class SettingsForm : Form
             AutoSize = true,
             Margin = new Padding(0, 12, 0, 0)
         };
+        panel.Padding = new Padding(16, 8, 16, 12);
+        panel.Margin = new Padding(0);
         panel.Controls.Add(_saveButton);
         panel.Controls.Add(_cancelButton);
         panel.Controls.Add(_logsButton);
@@ -540,27 +589,39 @@ internal sealed class SettingsForm : Form
     {
         var kind = CurrentKind();
         var locked = IsLocked("target");
+        var screen = kind == "screen";
+        var layout = kind == "layout";
+        var playlist = kind == "playlist";
+        var station = kind == "workstation";
         var workspace = kind == "workspace";
+        var bindWorkstation = screen && _monitorOnly.Checked;
         _workspaceHint.Text = DesktopSettingsCopy.WorkspaceHintText(_mustChangePending);
         _workspaceHint.Visible = workspace;
-        _screenLabel.Visible = !workspace;
-        _screenCombo.Visible = !workspace;
-        _layoutLabel.Visible = !workspace;
-        _layoutCombo.Visible = !workspace;
-        _playlistLabel.Visible = !workspace;
-        _playlistCombo.Visible = !workspace;
-        _workstationLabel.Visible = !workspace;
-        _workstationCombo.Visible = !workspace;
-        _monitorOnly.Visible = !workspace;
-        _screenCombo.Enabled = !locked && kind == "screen";
-        _monitorOnly.Enabled = !locked && (kind == "screen" || kind == "playlist");
-        _layoutCombo.Enabled = !locked && kind == "layout";
-        _playlistCombo.Enabled = !locked && kind == "playlist";
-        _workstationCombo.Enabled = !locked && (kind == "workstation" || kind == "screen" && _monitorOnly.Checked);
-        _layoutMonitorPanel.Visible = kind == "layout";
+        _screenLabel.Visible = screen;
+        _screenCombo.Visible = screen;
+        _layoutLabel.Visible = layout;
+        _layoutCombo.Visible = layout;
+        _playlistLabel.Visible = playlist;
+        _playlistCombo.Visible = playlist;
+        _workstationLabel.Visible = station || bindWorkstation;
+        _workstationCombo.Visible = station || bindWorkstation;
+        _monitorOnly.Visible = screen || playlist;
+        _screenCombo.Enabled = !locked && screen;
+        _monitorOnly.Enabled = !locked && (screen || playlist);
+        _layoutCombo.Enabled = !locked && layout;
+        _playlistCombo.Enabled = !locked && playlist;
+        _workstationCombo.Enabled = !locked && (station || bindWorkstation);
+        _layoutMonitorPanel.Visible = layout;
+        if (screen) EnsureOptionalWorkstationChoice();
         if (kind == "layout") _ = RefreshLayoutMonitorsAsync();
         UpdateAccountCopy();
-        if (_targetListsLoaded) ApplyTargetListLoadStatus();
+        if (_targetListsLoaded)
+        {
+            if (_missingSavedTargets.Count > 0 && !_missingTargetsConfirmed)
+                SetStatus(DesktopSettingsCopy.MissingSavedTargetsMessage(_missingSavedTargets), true);
+            else
+                ApplyTargetListLoadStatus();
+        }
     }
 
     private bool IsLocked(string field) =>
@@ -663,6 +724,18 @@ internal sealed class SettingsForm : Form
             _downloadDirectory.Enabled = false;
             _browseDirectory.Enabled = false;
         }
+        UpdateDownloadControls();
+    }
+
+    private void UpdateDownloadControls()
+    {
+        if (_closing || IsDisposed) return;
+        var enabled = _allowDownloads.Checked && !IsLocked("downloadDirectory");
+        _downloadDirectoryLabel.Visible = _allowDownloads.Checked;
+        _downloadDirectory.Visible = _allowDownloads.Checked;
+        _browseDirectory.Visible = _allowDownloads.Checked;
+        _downloadDirectory.Enabled = enabled;
+        _browseDirectory.Enabled = enabled;
     }
 
     private void BrowseDownloadDirectory()
@@ -785,7 +858,7 @@ internal sealed class SettingsForm : Form
                         _savedCipherStale = true;
                     }
                     _awaitingNewPassword = false;
-                    SetStatus($"登录成功：{userName}", false);
+                    ClearLaunchErrorNotice();
                     SetLoginStatus($"登录成功：{userName}", false);
                     await LoadTargetListsAsync(result.Session!.Token);
                     UpdatePasswordChangeUi();
@@ -844,18 +917,18 @@ internal sealed class SettingsForm : Form
             _playlists = await playlistsTask;
             _workstations = await stationsTask;
 
-            FillCombo(_screenCombo, _screens.Select(row => new ScreenOption(row.Id, row.Name ?? $"画面 #{row.Id}")));
-            FillCombo(_layoutCombo, _layouts.Select(row => new LayoutOption(row.Id, row.Name ?? $"布局 #{row.Id}")));
-            FillCombo(_playlistCombo, _playlists.Select(row => new PlaylistOption(row.Id, row.Name ?? $"播放列表 #{row.Id}")));
-            FillCombo(_workstationCombo, _workstations.Select(row =>
-            {
-                var layout = _layouts.FirstOrDefault(item => item.Id == row.LayoutId);
-                var layoutText = row.LayoutId is null ? "未分配布局" : layout?.Name ?? $"布局 #{row.LayoutId}（未发布）";
-                return new WorkstationOption(row.Id, row.Name, $"{row.Name}（{layoutText}）{(row.AllowControl ? string.Empty : "，只监视")}");
-            }));
+            _missingSavedTargets.Clear();
+            _missingTargetsConfirmed = false;
+            FillCombo(_screenCombo, _screens.Select(row => new ScreenOption(row.Id, row.Name ?? $"画面 #{row.Id}")), "组态画面");
+            FillCombo(_layoutCombo, _layouts.Select(row => new LayoutOption(row.Id, row.Name ?? $"布局 #{row.Id}")), "运行布局");
+            FillCombo(_playlistCombo, _playlists.Select(row => new PlaylistOption(row.Id, row.Name ?? $"播放列表 #{row.Id}")), "播放列表");
+            FillWorkstationCombo();
 
             _targetListsLoaded = true;
-            ApplyTargetListLoadStatus();
+            if (_missingSavedTargets.Count > 0)
+                SetStatus(DesktopSettingsCopy.MissingSavedTargetsMessage(_missingSavedTargets), true);
+            else
+                ApplyTargetListLoadStatus();
         }
         catch (ApiException exception)
         {
@@ -871,7 +944,7 @@ internal sealed class SettingsForm : Form
         }
     }
 
-    private static void FillCombo<T>(ComboBox combo, IEnumerable<T> items) where T : IOption
+    private void FillCombo<T>(ComboBox combo, IEnumerable<T> items, string targetName) where T : IOption
     {
         var selectedId = (combo.SelectedItem as IOption)?.Id;
         var list = items.ToList();
@@ -879,8 +952,90 @@ internal sealed class SettingsForm : Form
         combo.Items.Clear();
         foreach (var item in list) combo.Items.Add(item);
         combo.EndUpdate();
-        var index = selectedId is int id ? list.FindIndex(item => item.Id == id) : -1;
-        combo.SelectedIndex = index >= 0 ? index : list.Count > 0 ? 0 : -1;
+        if (selectedId is int id)
+        {
+            var index = list.FindIndex(item => item.Id == id);
+            if (index >= 0)
+            {
+                combo.SelectedIndex = index;
+                return;
+            }
+            combo.SelectedIndex = -1;
+            _missingSavedTargets.Add($"{targetName} #{id}");
+            return;
+        }
+        combo.SelectedIndex = list.Count > 0 ? 0 : -1;
+    }
+
+    private void FillWorkstationCombo()
+    {
+        var allowUnbound = CurrentKind() != "workstation";
+        var selected = _workstationCombo.SelectedItem as WorkstationOption;
+        int? previousId = selected is { Unbound: false, Id: > 0 } ? selected.Id : null;
+        if (previousId is null && _originalWorkstationId is int saved && saved > 0
+            && (_originalKind == "workstation" || _originalKind == "screen"))
+            previousId = saved;
+
+        _workstationCombo.BeginUpdate();
+        _workstationCombo.Items.Clear();
+        if (allowUnbound)
+            _workstationCombo.Items.Add(new WorkstationOption(0, string.Empty, DesktopSettingsCopy.UnboundWorkstationLabel, Unbound: true));
+        foreach (var row in _workstations)
+        {
+            var layout = _layouts.FirstOrDefault(item => item.Id == row.LayoutId);
+            var layoutText = row.LayoutId is null ? "未分配布局" : layout?.Name ?? $"布局 #{row.LayoutId}（未发布）";
+            _workstationCombo.Items.Add(new WorkstationOption(row.Id, row.Name, $"{row.Name}（{layoutText}）{(row.AllowControl ? string.Empty : "，只监视")}"));
+        }
+        _workstationCombo.EndUpdate();
+
+        if (previousId is int id)
+        {
+            var index = -1;
+            for (var i = 0; i < _workstationCombo.Items.Count; i++)
+            {
+                if (_workstationCombo.Items[i] is WorkstationOption option && !option.Unbound && option.Id == id)
+                {
+                    index = i;
+                    break;
+                }
+            }
+            if (index >= 0)
+            {
+                _workstationCombo.SelectedIndex = index;
+                return;
+            }
+            _missingSavedTargets.Add($"工作站 #{id}");
+            _workstationCombo.SelectedIndex = allowUnbound ? 0 : -1;
+            return;
+        }
+
+        if (allowUnbound)
+            _workstationCombo.SelectedIndex = 0;
+        else
+            _workstationCombo.SelectedIndex = _workstations.Count > 0 ? 0 : -1;
+    }
+
+    private void EnsureOptionalWorkstationChoice()
+    {
+        var kind = CurrentKind();
+        var unbound = _workstationCombo.Items.OfType<WorkstationOption>().FirstOrDefault(item => item.Unbound);
+        if (kind == "screen" && _monitorOnly.Checked)
+        {
+            if (unbound is null)
+            {
+                unbound = new WorkstationOption(0, string.Empty, DesktopSettingsCopy.UnboundWorkstationLabel, Unbound: true);
+                _workstationCombo.Items.Insert(0, unbound);
+            }
+            if (_workstationCombo.SelectedItem is null && unbound is not null)
+                _workstationCombo.SelectedItem = unbound;
+            return;
+        }
+        if (kind == "workstation" && unbound is not null)
+        {
+            var wasUnbound = _workstationCombo.SelectedItem is WorkstationOption selected && selected.Unbound;
+            _workstationCombo.Items.Remove(unbound);
+            if (wasUnbound) _workstationCombo.SelectedIndex = -1;
+        }
     }
 
     private void SaveButton_Click(object? sender, EventArgs e)
@@ -915,6 +1070,19 @@ internal sealed class SettingsForm : Form
             var layoutId = (_layoutCombo.SelectedItem as LayoutOption)?.Id;
             var playlistId = (_playlistCombo.SelectedItem as PlaylistOption)?.Id;
             var station = _workstationCombo.SelectedItem as WorkstationOption;
+            if (station is { Unbound: true } || station is { Id: <= 0 }) station = null;
+            if (_missingSavedTargets.Count > 0 && !_missingTargetsConfirmed)
+            {
+                var answer = MessageBox.Show(
+                    this,
+                    DesktopSettingsCopy.MissingSavedTargetsConfirm,
+                    "SCADA 桌面客户端",
+                    MessageBoxButtons.YesNoCancel,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2);
+                if (answer != DialogResult.Yes) return false;
+                _missingTargetsConfirmed = true;
+            }
 
             var connectionChanged = !string.Equals(url, _originalServerUrl, StringComparison.OrdinalIgnoreCase)
                 || !string.Equals(userName, _originalUserName ?? string.Empty, StringComparison.Ordinal)
@@ -1100,12 +1268,16 @@ internal sealed class SettingsForm : Form
         SetStatus(status.Message, status.IsError);
     }
 
+    private void ClearLaunchErrorNotice()
+    {
+        if (_launchErrorNotice is not null) _launchErrorNotice.Visible = false;
+    }
+
     private void SetStatus(string message, bool error)
     {
         if (_closing || IsDisposed) return;
         _status.Text = message;
         _status.ForeColor = error ? Color.FromArgb(180, 60, 60) : Color.FromArgb(50, 120, 80);
-        SetLoginStatus(message, error);
     }
 
     private void SetLoginStatus(string message, bool error)
@@ -1206,8 +1378,7 @@ internal sealed class SettingsForm : Form
         if (_password.Text.Length == 0) _password.Text = password;
         _currentPassword.Text = password;
         TopMost = false;
-        SetStatus(DesktopSettingsCopy.MustChangeLoginStatus, true);
-        _status.ForeColor = Color.FromArgb(170, 110, 20);
+        SetLoginStatus(DesktopSettingsCopy.MustChangeLoginStatus, true);
         _loginStatus.ForeColor = Color.FromArgb(170, 110, 20);
         UpdatePasswordChangeUi();
     }
@@ -1225,8 +1396,7 @@ internal sealed class SettingsForm : Form
         _newPassword.Clear();
         _confirmPassword.Clear();
         TopMost = false;
-        SetStatus(DesktopSettingsCopy.AwaitingNewPasswordHint, true);
-        _status.ForeColor = Color.FromArgb(170, 110, 20);
+        SetLoginStatus(DesktopSettingsCopy.AwaitingNewPasswordHint, true);
         _loginStatus.ForeColor = Color.FromArgb(170, 110, 20);
         UpdatePasswordChangeUi();
     }
@@ -1332,6 +1502,8 @@ internal sealed class SettingsForm : Form
             _passwordChanged = true;
             _serverPasswordUpdated = true;
             _authenticated = true;
+            ClearLaunchErrorNotice();
+            SetLoginStatus(DesktopSettingsCopy.PasswordChangedHint, false);
             SetStatus("密码已修改，请先点“保存并启动”，把新密码写入本机。正在加载列表。", false);
             await LoadTargetListsAsync(result.Session.Token);
             UpdatePasswordChangeUi();
@@ -1388,7 +1560,7 @@ internal sealed class SettingsForm : Form
         public override string ToString() => Label;
     }
 
-    private sealed record WorkstationOption(int Id, string Name, string Label) : IOption
+    private sealed record WorkstationOption(int Id, string Name, string Label, bool Unbound = false) : IOption
     {
         public override string ToString() => Label;
     }

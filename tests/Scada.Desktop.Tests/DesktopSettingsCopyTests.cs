@@ -109,7 +109,7 @@ public sealed class DesktopSettingsCopyTests
     [Fact]
     public void TargetListLoadStatusIsSuccessWhenScreensExistAndKindDoesNotNeedLayouts()
     {
-        foreach (var kind in new[] { "workspace", "screen", "playlist" })
+        foreach (var kind in new[] { "workspace", "screen" })
         {
             var status = DesktopSettingsCopy.DescribeTargetListLoad(kind, 3, 0, 0, 0);
             Assert.False(status.IsError);
@@ -160,5 +160,36 @@ public sealed class DesktopSettingsCopyTests
         Assert.True(backToLayout.IsError);
         var backToWorkspace = DesktopSettingsCopy.DescribeTargetListLoad("workspace", 3, 0, 0, 0);
         Assert.False(backToWorkspace.IsError);
+    }
+
+    [Fact]
+    public void TargetListLoadStatusErrorsWhenPlaylistKindHasNoPlaylists()
+    {
+        var empty = DesktopSettingsCopy.DescribeTargetListLoad("playlist", 3, 0, 0, 0);
+        Assert.True(empty.IsError);
+        Assert.Contains("还没有播放列表", empty.Message);
+        Assert.Contains("请先在网页中创建", empty.Message);
+        Assert.DoesNotContain("当前账号看不到", empty.Message);
+        Assert.DoesNotContain("已加载", empty.Message);
+
+        var ok = DesktopSettingsCopy.DescribeTargetListLoad("playlist", 3, 0, 2, 0);
+        Assert.False(ok.IsError);
+        Assert.Equal("已加载 3 个画面、0 个布局、2 个播放列表、0 个工作站。", ok.Message);
+
+        var workspace = DesktopSettingsCopy.DescribeTargetListLoad("workspace", 3, 0, 0, 0);
+        Assert.False(workspace.IsError);
+    }
+
+    [Fact]
+    public void MissingSavedTargetsMessageAsksOperatorToReselect()
+    {
+        var message = DesktopSettingsCopy.MissingSavedTargetsMessage(["组态画面 #3", "工作站 #8"]);
+        Assert.Contains("组态画面 #3", message);
+        Assert.Contains("工作站 #8", message);
+        Assert.Contains("已不在当前列表中", message);
+        Assert.Contains("没有自动改选其他目标", message);
+        Assert.Contains("请重新选择后再保存并启动", message);
+        Assert.Contains("要使用当前选择并保存并启动吗", DesktopSettingsCopy.MissingSavedTargetsConfirm);
+        Assert.Equal("不绑定工作站", DesktopSettingsCopy.UnboundWorkstationLabel);
     }
 }

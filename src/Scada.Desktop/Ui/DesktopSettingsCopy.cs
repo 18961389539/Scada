@@ -97,7 +97,19 @@ internal static class DesktopSettingsCopy
             return new("当前项目还没有已发布的运行布局，请先在网页中创建并发布运行布局。", true);
         if (kind == "workstation" && workstationCount <= 0)
             return new("当前项目还没有工作站，请先在网页中配置工作站，并绑定已发布的运行布局。", true);
+        if (kind == "playlist" && playlistCount <= 0)
+            return new("当前项目还没有播放列表，请先在网页中创建 Kiosk 播放列表。", true);
 
         return new($"已加载 {screenCount} 个画面、{layoutCount} 个布局、{playlistCount} 个播放列表、{workstationCount} 个工作站。", false);
     }
+
+    public const string UnboundWorkstationLabel = "不绑定工作站";
+
+    public static string MissingSavedTargetsMessage(IReadOnlyList<string> missing)
+    {
+        var items = string.Join("、", missing);
+        return $"原来保存的{items}已不在当前列表中，没有自动改选其他目标。请重新选择后再保存并启动。";
+    }
+
+    public const string MissingSavedTargetsConfirm = "原来保存的显示目标已不在当前列表中。若现在保存，将使用你重新选择的目标。\n\n要使用当前选择并保存并启动吗？";
 }

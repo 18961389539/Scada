@@ -354,7 +354,7 @@ internal sealed class ClientForm : Form
                     ShowFatal(result.Message);
                     return (null, true);
                 case LoginStatus.InvalidCredentials:
-                    ShowFatal(result.Message + "\n请在托盘菜单中打开设置，更新账号或密码。");
+                    ShowFatal(DesktopLaunchError.InvalidCredentialsMessage(result.Message));
                     return (null, true);
                 case LoginStatus.RateLimited:
                     var wait = result.RetryAfter is { } retry && retry > TimeSpan.Zero ? retry : TimeSpan.FromMinutes(1);
@@ -545,7 +545,7 @@ internal sealed class ClientForm : Form
                         await Task.Delay(TimeSpan.FromSeconds(10), _lifetime.Token);
                         break;
                     default:
-                        ShowFatal(result.Message + "\n请在托盘菜单中打开设置，更新账号或密码。");
+                        ShowFatal(DesktopLaunchError.InvalidCredentialsMessage(result.Message));
                         RequestExit(ExitCodes.Configuration);
                         return;
                 }
