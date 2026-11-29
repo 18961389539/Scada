@@ -39,6 +39,7 @@ public class ConfigDbContext : DbContext
     public DbSet<AccessRole> AccessRoles => Set<AccessRole>();
     public DbSet<UserRoleAssignment> UserRoleAssignments => Set<UserRoleAssignment>();
     public DbSet<ProcessScreen> ProcessScreens => Set<ProcessScreen>();
+    public DbSet<ProcessScreenFolder> ProcessScreenFolders => Set<ProcessScreenFolder>();
     public DbSet<ProcessScreenVersion> ProcessScreenVersions => Set<ProcessScreenVersion>();
     public DbSet<HmiLibraryItem> HmiLibrary => Set<HmiLibraryItem>();
     public DbSet<HmiLayout> HmiLayouts => Set<HmiLayout>();

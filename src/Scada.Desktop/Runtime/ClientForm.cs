@@ -298,6 +298,7 @@ internal sealed class ClientForm : Form
             }
             DesktopLaunchError.Clear(_paths);
             _session = session;
+            if (session is not null) _ = RefreshWorkstationMapCacheAsync(session);
 
             _heartbeat = new ClientHeartbeat(() => _api, () => _session, BuildHeartbeatPayload);
             _heartbeat.PrimaryUrlDiscovered += OnPrimaryUrlDiscovered;
@@ -948,6 +949,36 @@ internal sealed class ClientForm : Form
             _toast.Visible = false;
         };
         _toastTimer.Start();
+    }
+
+    private async Task RefreshWorkstationMapCacheAsync(SessionData session)
+    {
+        if (_api is null || !string.Equals(_settings.Target.Kind, "workstation", StringComparison.OrdinalIgnoreCase)
+            || _settings.Target.WorkstationId is not int id || id <= 0)
+            return;
+        try
+        {
+            var resolved = await _api.ResolveWorkstationAsync(id, session.Token, _lifetime.Token).ConfigureAwait(false);
+            var map = resolved.Workstation.MonitorMap;
+            var layoutCount = resolved.Layout?.Document?.Monitors?.Count ?? 0;
+            var mapCount = map is { Count: > 0 } ? map.Max(item => item.LogicalIndex) + 1 : 0;
+            var count = Math.Max(1, Math.Max(layoutCount, mapCount));
+            string[]? names = null;
+            if (map is { Count: > 0 })
+            {
+                names = new string[count];
+                foreach (var item in map)
+                {
+                    if (item.LogicalIndex >= 0 && item.LogicalIndex < count && !string.IsNullOrWhiteSpace(item.DeviceName))
+                        names[item.LogicalIndex] = item.DeviceName;
+                }
+            }
+            WorkstationMonitorCache.Save(_paths, id, resolved.Workstation.LayoutId, count, names);
+        }
+        catch (Exception exception)
+        {
+            DesktopLogger.Warn("刷新工作站显示器映射失败：" + exception.Message);
+        }
     }
 
     private HeartbeatPayload BuildHeartbeatPayload()

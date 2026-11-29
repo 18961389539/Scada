@@ -32,6 +32,19 @@ public sealed class LayoutMonitorLaunchTests
     }
 
     [Fact]
+    public void WorkstationUsesMappedWindows()
+    {
+        var settings = Settings("workstation", count: 2, names: ["\\\\.\\LEFT", "\\\\.\\RIGHT"]);
+        var plan = LayoutMonitorLaunch.Plan(settings, [
+            new PhysicalMonitor("\\\\.\\LEFT", true, 0, 0),
+            new PhysicalMonitor("\\\\.\\RIGHT", false, 1920, 0)
+        ]);
+        Assert.Equal(2, plan.Count);
+        Assert.Equal("\\\\.\\LEFT", plan[0].DeviceName);
+        Assert.Equal("\\\\.\\RIGHT", plan[1].DeviceName);
+    }
+
+    [Fact]
     public void NonLayoutTargetStaysSingleWindow()
     {
         var settings = Settings("screen", count: 2, names: ["A", "B"]);

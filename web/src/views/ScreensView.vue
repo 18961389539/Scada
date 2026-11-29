@@ -35,6 +35,28 @@
       <el-button size="small" data-test="screens-areas-retry" @click="loadAreas">{{ $t('screensView.areasRetry') }}</el-button>
     </el-alert>
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="screens-action-error" />
+    <el-alert v-if="foldersError" :title="foldersError" type="warning" :closable="false" show-icon data-test="screens-folders-error">
+      <el-button size="small" data-test="screens-folders-retry" @click="loadFolders">{{ $t('screensView.folderRetry') }}</el-button>
+    </el-alert>
+    <div class="screen-body">
+    <aside class="folder-tree" data-test="screens-folder-tree">
+      <div class="folder-tree-heading">
+        <strong>{{ $t('screensView.folders') }}</strong>
+        <el-button v-if="admin" link type="primary" data-test="screen-folder-new" @click="editFolder()">{{ $t('screensView.newFolder') }}</el-button>
+      </div>
+      <button type="button" class="folder-item" :class="{ active: folderFilter === '' }" data-test="screens-folder-all" @click="folderFilter = ''">{{ $t('screensView.allFolders') }}</button>
+      <button type="button" class="folder-item" :class="{ active: folderFilter === 0 }" data-test="screens-folder-unfiled" @click="folderFilter = 0">{{ $t('screensView.unfiledScreens') }}</button>
+      <div v-for="node in folderTree" :key="node.id" class="folder-item-row">
+        <button type="button" class="folder-item" :class="{ active: folderFilter === node.id }" :style="{ paddingLeft: `${8 + node.depth * 14}px` }" :data-test="`screens-folder-${node.id}`" @click="folderFilter = node.id">{{ node.name }}</button>
+        <el-dropdown v-if="admin && canEditArea(node.areaId)" trigger="click" @command="folderAction($event, node)">
+          <el-button link :aria-label="node.name" :data-test="`screens-folder-more-${node.id}`">···</el-button>
+          <template #dropdown><el-dropdown-menu>
+            <el-dropdown-item command="rename">{{ $t('screensView.renameFolder') }}</el-dropdown-item>
+            <el-dropdown-item command="delete">{{ $t('screensView.deleteFolder') }}</el-dropdown-item>
+          </el-dropdown-menu></template>
+        </el-dropdown>
+      </div>
+    </aside>
     <div class="screen-list" ref="screenListRef" v-loading="loading">
       <template v-for="section in screenSections" :key="section.key">
       <h4 v-if="section.title" class="screen-section" :data-test="`screens-section-${section.key}`">{{ section.title }}</h4>
@@ -68,12 +90,14 @@
             <template #dropdown><el-dropdown-menu>
               <el-dropdown-item v-if="screenCardPrimaryAction(screen, canEdit(screen)) !== 'edit'" command="edit" :icon="Edit">{{ $t('screensView.edit') }}</el-dropdown-item>
               <el-dropdown-item command="duplicate" :icon="CopyDocument">{{ $t('screensView.duplicate') }}</el-dropdown-item>
+              <el-dropdown-item command="move">{{ $t('screensView.moveToFolder') }}</el-dropdown-item>
               <el-dropdown-item command="delete" :icon="Delete" divided>{{ $t('screensView.delete') }}</el-dropdown-item>
             </el-dropdown-menu></template>
           </el-dropdown>
         </div>
       </article>
       </template>
+    </div>
     </div>
     <el-empty v-if="!loading && !screens.length" :description="loadError || (admin ? $t('screensView.firstScreenHint') : $t('screensView.noPublishedScreensYet'))" :image-size="80">
       <el-button v-if="loadError" @click="load">{{ $t('screensView.retry') }}</el-button>
@@ -94,10 +118,34 @@
             <el-option v-for="area in configurableAreas" :key="area.id" :label="area.name" :value="area.id" />
           </el-select>
         </el-form-item>
+        <el-form-item :label="$t('screensView.folders')">
+          <el-select v-model="createFolderId" clearable :placeholder="$t('screensView.unfiledScreens')" style="width: 100%" data-test="screen-create-folder">
+            <el-option v-for="folder in foldersForArea(createAreaId)" :key="folder.id" :label="folder.label" :value="folder.id" />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">{{ $t('screensView.cancel') }}</el-button>
         <el-button type="primary" data-test="screen-create-confirm" @click="confirmCreate">{{ $t('screensView.confirm') }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="folderVisible" :title="folderForm.id ? $t('screensView.renameFolder') : $t('screensView.newFolder')" width="420px" :close-on-click-modal="false">
+      <el-form label-width="90px">
+        <el-form-item :label="$t('screensView.folderName')"><el-input v-model="folderForm.name" maxlength="80" data-test="screen-folder-name" /></el-form-item>
+        <el-form-item v-if="!folderForm.id" :label="$t('screensView.area')">
+          <el-select v-model="folderForm.areaId" :clearable="isGlobal" :placeholder="$t('screensView.crossArea')" style="width: 100%" data-test="screen-folder-area">
+            <el-option v-for="area in configurableAreas" :key="area.id" :label="area.name" :value="area.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('screensView.folderParent')">
+          <el-select v-model="folderForm.parentId" clearable :placeholder="$t('screensView.unfiledScreens')" style="width: 100%" data-test="screen-folder-parent">
+            <el-option v-for="folder in foldersForArea(folderForm.areaId).filter(item => item.id !== folderForm.id)" :key="folder.id" :label="folder.label" :value="folder.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="folderVisible = false">{{ $t('screensView.cancel') }}</el-button>
+        <el-button type="primary" data-test="screen-folder-confirm" @click="confirmFolder">{{ $t('screensView.confirm') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -109,7 +157,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Collection, Delete, Edit, InfoFilled, MoreFilled, Plus, Refresh, Search, VideoPlay, View } from '@element-plus/icons-vue'
-import { screenApi } from '../api/screens'
+import { screenApi, type ScreenFolder } from '../api/screens'
 import type { ScreenThumbnail as ScreenThumbnailData } from '../api/screens'
 import { areaApi } from '../api'
 import { errorMessage } from '../api/http'
@@ -127,7 +175,36 @@ const admin = computed(() => can(auth.user, 'Configure'))
 const isGlobal = computed(() => canGlobal(auth.user, 'Configure'))
 const canViewWorkspace = computed(() => can(auth.user, 'View'))
 const configurableAreas = ref<{ id: number; name: string }[]>([])
-const createVisible = ref(false), createName = ref(''), createAreaId = ref<number | null>(null)
+const createVisible = ref(false), createName = ref(''), createAreaId = ref<number | null>(null), createFolderId = ref<number | null>(null)
+const folders = ref<ScreenFolder[]>([]), foldersError = ref(''), folderFilter = ref<number | ''>('')
+const folderVisible = ref(false)
+const folderForm = ref<{ id?: number; name: string; areaId: number | null; parentId: number | null }>({ name: '', areaId: null, parentId: null })
+function canEditArea(areaId: number | null | undefined): boolean { return areaId == null ? isGlobal.value : can(auth.user, 'Configure', areaId) }
+const folderTree = computed(() => {
+  const visible = areaFilter.value === '' ? folders.value : folders.value.filter(folder => areaFilter.value === -1 ? folder.areaId == null : folder.areaId === areaFilter.value)
+  const nodes: { id: number; name: string; areaId: number | null; depth: number }[] = []
+  const walk = (parentId: number | null, depth: number): void => {
+    for (const folder of visible.filter(item => (item.parentId ?? null) === parentId).sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+      nodes.push({ id: folder.id, name: folder.name, areaId: folder.areaId ?? null, depth })
+      walk(folder.id, depth + 1)
+    }
+  }
+  walk(null, 0)
+  return nodes
+})
+function foldersForArea(areaId: number | null | undefined): { id: number; label: string }[] {
+  const visible = folders.value.filter(folder => (folder.areaId ?? null) === (areaId ?? null))
+  const labels: { id: number; label: string }[] = []
+  const walk = (parentId: number | null, prefix: string): void => {
+    for (const folder of visible.filter(item => (item.parentId ?? null) === parentId).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
+      const label = prefix ? `${prefix} / ${folder.name}` : folder.name
+      labels.push({ id: folder.id, label })
+      walk(folder.id, label)
+    }
+  }
+  walk(null, '')
+  return labels
+}
 function canEdit(screen: ScreenSummary): boolean {
   return screen.areaId == null ? isGlobal.value : can(auth.user, 'Configure', screen.areaId)
 }
@@ -189,6 +266,8 @@ const screenSections = computed(() => {
     if (admin.value && status.value === 'draft' && screen.publishedRevision) return false
     if (admin.value && status.value === 'changed' && (!screen.publishedRevision || !screen.hasDraftChanges)) return false
     if (areaFilter.value !== '' && (areaFilter.value === -1 ? screen.areaId != null : screen.areaId !== areaFilter.value)) return false
+    if (folderFilter.value === 0 && screen.folderId != null) return false
+    if (typeof folderFilter.value === 'number' && folderFilter.value > 0 && screen.folderId !== folderFilter.value) return false
     const text = `${screen.name} ${screen.updatedBy} ${(screen.layoutNames ?? []).join(' ')}`.toLocaleLowerCase()
     return terms.every(term => text.includes(term))
   })
@@ -210,7 +289,58 @@ function resetFilters(): void { search.value = ''; status.value = 'all'; sort.va
 function screenAction(command: string, screen: ScreenSummary): void {
   if (command === 'edit') void router.push(`/config/screens/${screen.id}`)
   else if (command === 'duplicate') void duplicate(screen)
+  else if (command === 'move') void moveScreen(screen)
   else if (command === 'delete') void remove(screen)
+}
+async function moveScreen(screen: ScreenSummary): Promise<void> {
+  const options = foldersForArea(screen.areaId)
+  const choices = options.map(item => item.label).join('\n')
+  try {
+    const { value } = await ElMessageBox.prompt(choices || tr('screensView.unfiledScreens'), tr('screensView.moveToFolder'), {
+      inputPlaceholder: tr('screensView.unfiledScreens'),
+      inputValue: options.find(item => item.id === screen.folderId)?.label ?? ''
+    })
+    const selected = options.find(item => item.label === value.trim())
+    await screenApi.moveToFolder(screen.id, selected ? selected.id : null)
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    actionError.value = errorMessage(error, tr('screensView.actionFailed'))
+  }
+}
+function folderAction(command: string, node: { id: number; name: string; areaId: number | null }): void {
+  if (command === 'rename') editFolder(folders.value.find(item => item.id === node.id))
+  else if (command === 'delete') void removeFolder(node)
+}
+function editFolder(row?: ScreenFolder): void {
+  folderForm.value = { id: row?.id, name: row?.name ?? '', areaId: row?.areaId ?? (typeof areaFilter.value === 'number' && areaFilter.value > 0 ? areaFilter.value : null), parentId: row?.parentId ?? null }
+  folderVisible.value = true
+}
+async function confirmFolder(): Promise<void> {
+  const name = folderForm.value.name.trim()
+  if (name.length < 1 || name.length > 80) { actionError.value = tr('screensView.folderNameRule'); return }
+  try {
+    if (folderForm.value.id) await screenApi.saveFolder(folderForm.value.id, { name, areaId: folderForm.value.areaId, parentId: folderForm.value.parentId })
+    else await screenApi.createFolder({ name, areaId: folderForm.value.areaId, parentId: folderForm.value.parentId })
+    folderVisible.value = false
+    actionError.value = ''
+    await loadFolders()
+  } catch (error) { actionError.value = errorMessage(error, tr('screensView.actionFailed')) }
+}
+async function removeFolder(node: { id: number; name: string }): Promise<void> {
+  try {
+    await ElMessageBox.confirm(tr('screensView.deleteFolderConfirm', [node.name]), tr('screensView.deleteFolder'))
+    await screenApi.removeFolder(node.id)
+    if (folderFilter.value === node.id) folderFilter.value = ''
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    actionError.value = errorMessage(error, tr('screensView.actionFailed'))
+  }
+}
+async function loadFolders(): Promise<void> {
+  try { folders.value = await screenApi.folders(); foldersError.value = '' }
+  catch (error) { foldersError.value = errorMessage(error, tr('screensView.folderLoadError')) }
 }
 function openInWorkspace(screen: ScreenSummary): void {
   void router.push({ path: '/workspace', query: { screen: String(screen.id) } })
@@ -296,6 +426,7 @@ async function load(): Promise<void> {
   try {
     screens.value = await screenApi.list(admin.value)
     loadError.value = ''
+    await loadFolders()
     for (const screen of screens.value) {
       if (thumbnailKeys.get(screen.id) === thumbnailKey(screen)) continue
       thumbnailKeys.delete(screen.id)
@@ -314,6 +445,7 @@ async function create(): Promise<void> {
   }
   createName.value = ''
   createAreaId.value = isGlobal.value ? null : configurableAreas.value[0]?.id ?? null
+  createFolderId.value = typeof folderFilter.value === 'number' && folderFilter.value > 0 ? folderFilter.value : null
   createVisible.value = true
 }
 async function confirmCreate(): Promise<void> {
@@ -322,7 +454,7 @@ async function confirmCreate(): Promise<void> {
   if (!isGlobal.value && createAreaId.value == null) { actionError.value = tr('screensView.areaRequired'); return }
   actionError.value = ''
   try {
-    const screen = await screenApi.create(name, createAreaId.value)
+    const screen = await screenApi.create(name, createAreaId.value, createFolderId.value)
     createVisible.value = false
     await router.push(`/config/screens/${screen.id}`)
   } catch (e) { actionError.value = errorMessage(e, tr('screensView.actionFailed')) }
@@ -361,7 +493,13 @@ onBeforeUnmount(() => thumbObserver?.disconnect())
 .screen-search { width: 280px; }
 .screen-select { width: 160px; }
 .screen-count { margin-left: auto; font-size: 13px; }
-.screen-list { border-top: 1px solid var(--scada-border); }
+.screen-body { display: flex; align-items: stretch; min-height: 0; border-top: 1px solid var(--scada-border); }
+.folder-tree { width: 220px; flex-shrink: 0; border-right: 1px solid var(--scada-border); padding: 8px; }
+.folder-tree-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.folder-item { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: inherit; padding: 6px 8px; cursor: pointer; border-radius: 4px; }
+.folder-item.active { background: var(--scada-tag-info-bg, #244d46); }
+.folder-item-row { display: flex; align-items: center; }
+.screen-list { flex: 1; min-width: 0; }
 .screen-card { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(160px, .4fr) auto; align-items: center; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--scada-border); }
 .screen-preview { width: 128px; align-self: center; }
 .screen-preview-empty { aspect-ratio: 16 / 9; border: 1px solid var(--scada-border); border-radius: 4px; background: var(--scada-panel-muted); }

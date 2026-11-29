@@ -1826,8 +1826,15 @@ namespace Scada.Data.Migrations.Config
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("LastSeenTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("LayoutId")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("MonitorMapJson")
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -2136,6 +2143,9 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("FolderId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -2167,7 +2177,39 @@ namespace Scada.Data.Migrations.Config
 
                     b.HasIndex("AreaId");
 
+                    b.HasIndex("FolderId");
+
                     b.ToTable("ProcessScreen", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.ProcessScreenFolder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ParentId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParentId");
+
+                    b.HasIndex("AreaId", "ParentId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("ProcessScreenFolder", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.ProcessScreenVersion", b =>
@@ -3497,6 +3539,24 @@ namespace Scada.Data.Migrations.Config
                     b.HasOne("Scada.Core.Entities.Area", null)
                         .WithMany()
                         .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Scada.Core.Entities.ProcessScreenFolder", null)
+                        .WithMany()
+                        .HasForeignKey("FolderId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.ProcessScreenFolder", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.Area", null)
+                        .WithMany()
+                        .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Scada.Core.Entities.ProcessScreenFolder", null)
+                        .WithMany()
+                        .HasForeignKey("ParentId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

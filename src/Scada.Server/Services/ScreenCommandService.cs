@@ -26,7 +26,8 @@ public enum ScreenCommandError
     NotFound,
     VersionNotFound,
     Conflict,
-    ValidationFailed
+    ValidationFailed,
+    FolderInvalid
 }
 
 public sealed class ScreenCommandResult
@@ -55,17 +56,21 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
 
     public async Task<ScreenCommandResult> CreateAsync(
         ConfigDbContext db, RuntimeDbContext runtime, string? name, int? areaId,
-        string actorName, int? actorUserId, CancellationToken cancellationToken)
+        string actorName, int? actorUserId, CancellationToken cancellationToken,
+        int? folderId = null)
     {
         if (!ValidName(name)) return ScreenCommandResult.Failed(ScreenCommandError.InvalidName, "画面名称须为 1～100 个字符");
         if (areaId is int area && !await db.Areas.AnyAsync(x => x.Id == area, cancellationToken))
             return ScreenCommandResult.Failed(ScreenCommandError.AreaMissing, "区域不存在");
+        if (await Screens.ProcessScreenFolderRules.EnsureAssignableAsync(db, folderId, areaId, cancellationToken) is string folderError)
+            return ScreenCommandResult.Failed(ScreenCommandError.FolderInvalid, folderError);
 
         var now = ScadaTime.NowMs();
         var screen = new ProcessScreen
         {
             Name = name!.Trim(),
             AreaId = areaId,
+            FolderId = folderId,
             DraftJson = JsonSerializer.Serialize(new ScreenDocument(), Json),
             UpdatedTs = now,
             UpdatedBy = actorName
@@ -80,7 +85,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
     public async Task<ScreenCommandResult> SaveDraftAsync(
         ConfigDbContext db, RuntimeDbContext runtime, int screenId, string? name, int revision,
         ScreenDocument document, int? areaId, bool updateArea, string actorName, int? actorUserId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, int? folderId = null, bool updateFolder = false)
     {
         if (!ValidName(name)) return ScreenCommandResult.Failed(ScreenCommandError.InvalidName, "画面名称须为 1～100 个字符");
         if (document is null) return ScreenCommandResult.Failed(ScreenCommandError.EmptyDocument, "画面内容不能为空");
@@ -101,8 +106,13 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         if (await ScreenAreaRules.MismatchAsync(db, nextArea, document, cancellationToken) is string mismatch)
             return ScreenCommandResult.Failed(ScreenCommandError.AreaMismatch, mismatch, screen: screen);
 
+        var nextFolder = updateFolder ? folderId : screen.FolderId;
+        if (await Screens.ProcessScreenFolderRules.EnsureAssignableAsync(db, nextFolder, nextArea, cancellationToken) is string folderError)
+            return ScreenCommandResult.Failed(ScreenCommandError.FolderInvalid, folderError, screen: screen);
+
         var now = ScadaTime.NowMs();
         screen.AreaId = nextArea;
+        screen.FolderId = nextFolder;
         screen.Name = name!.Trim();
         screen.DraftJson = JsonSerializer.Serialize(document, Json);
         screen.DraftDirty = true;

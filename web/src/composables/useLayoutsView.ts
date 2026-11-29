@@ -1,6 +1,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useWorkstationHeartbeat } from './useWorkstationHeartbeat'
 import { getLocalWorkstation, hmiLayoutApi, isLocalWorkstation, setLocalWorkstation, WORKSTATION_ID_KEY, type HmiLayout, type HmiLayoutDocument, type HmiMonitor, type HmiRegion, type HmiWorkstation, type RegionKind } from '../api/hmiLayouts'
 import { areaApi, deviceApi } from '../api'
 import { screenApi } from '../api/screens'
@@ -28,6 +29,7 @@ export function useLayoutsView() {
   onBeforeUnmount(() => { window.removeEventListener('resize', closePopups); popups.clear() })
   const lifecycle = ref<InstanceType<typeof LayoutVersionHistory> | null>(null)
   const quickCreate = ref<InstanceType<typeof QuickLayoutCreate>>()
+  useWorkstationHeartbeat()
   const layouts = ref<HmiLayout[]>([]), stations = ref<HmiWorkstation[]>([]), screens = ref<ScreenSummary[]>([]), areas = ref<Area[]>([]), devices = ref<Device[]>([]), loadError = ref(''), layoutError = ref(''), stationError = ref('')
   const scopeCatalogError = ref(''), scopeCatalogReady = ref(false)
   const lastSavedId = ref<number | null>(null)

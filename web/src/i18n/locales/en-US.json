@@ -1697,7 +1697,10 @@
     "usageFor": "Workstations using “{0}”",
     "usage_all": "All usage",
     "usage_unused": "Unassigned",
-    "usage_used": "Assigned"
+    "usage_used": "Assigned",
+    "online": "Online",
+    "offline": "Offline",
+    "boundLayout": "Bound layout"
   },
   "layoutEditing": {
     "clipboardEmpty": "Copy a region first",
@@ -3920,7 +3923,20 @@
     "statusLabel": "Screen publication status",
     "unpublished": "Not published",
     "areasFailed": "Could not load the area catalog, so screens still show area numbers. Retry before filtering by name or creating a screen.",
-    "areasRetry": "Reload areas"
+    "areasRetry": "Reload areas",
+    "folders": "Screen folders",
+    "newFolder": "New folder",
+    "renameFolder": "Rename folder",
+    "deleteFolder": "Delete folder",
+    "folderName": "Folder name",
+    "folderParent": "Parent folder",
+    "unfiledScreens": "Unfiled",
+    "allFolders": "All folders",
+    "moveToFolder": "Move to folder",
+    "folderLoadError": "Could not load the screen folder catalog, so screens are shown as unfiled. Retry before reorganizing the tree.",
+    "folderRetry": "Reload folders",
+    "folderNameRule": "Folder names must be 1-80 characters.",
+    "deleteFolderConfirm": "After deleting folder \"{0}\", its screens and subfolders move to the parent folder."
   },
   "symbols": {
     "aGV": "AGV",

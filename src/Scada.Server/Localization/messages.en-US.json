@@ -1556,5 +1556,15 @@
   "该设备未配置这条采集备路径": "This device does not have that standby collection path",
   "不能切到已停用的采集路径": "Cannot switch to a disabled collection path",
   "共享通道上的设备必须使用相同的有序采集路径，否则切换时会把同一条总线拆到两个采集进程": "Devices on a shared channel must use the same ordered collection paths; otherwise a switch would split the same bus across two collectors",
-  "请指定要切换的采集路径": "Specify the collection path to switch to"
+  "请指定要切换的采集路径": "Specify the collection path to switch to",
+  "文件夹名称须为 1～80 个字符": "Folder names must be 1-80 characters.",
+  "文件夹不存在": "The folder does not exist.",
+  "文件夹必须与画面属于同一区域": "A folder must belong to the same area as the screen.",
+  "上级文件夹不存在": "The parent folder does not exist.",
+  "上级文件夹必须属于同一区域": "The parent folder must belong to the same area.",
+  "不能把文件夹放到自己的下级": "A folder cannot be moved under itself.",
+  "文件夹最多嵌套 8 层": "Folders can be nested up to 8 levels.",
+  "同一位置已有同名文件夹": "A folder with the same name already exists in this location.",
+  "文件夹所属区域不能修改": "A folder's area cannot be changed.",
+  "文件夹无效": "The folder is invalid."
 }

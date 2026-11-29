@@ -19,7 +19,8 @@ export interface HmiLayout { id: number; name: string; revision: number; updated
 export interface HmiLayoutMeta { id: number; name: string | null; revision: number | null; publishedTs: number | null }
 export interface HmiLayoutVersionSummary { revision: number; name: string; publishedTs: number; publishedBy: string; note: string; restoredFromRevision?: number | null; kind: string }
 export interface HmiLayoutVersion extends HmiLayoutVersionSummary { document: HmiLayoutDocument; screenRevisions?: Record<number, number> | null }
-export interface HmiWorkstation { id: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; updatedTs: number; updatedBy: string }
+export interface HmiMonitorMapping { logicalIndex: number; deviceName?: string | null; label?: string | null }
+export interface HmiWorkstation { id: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; updatedTs: number; updatedBy: string; lastSeenTs?: number; online?: boolean; layoutName?: string | null; monitorMap?: HmiMonitorMapping[] | null; monitorMapJson?: string | null }
 export const WORKSTATION_KEY = 'scada_workstation'
 export const WORKSTATION_ID_KEY = 'scada_workstation_id'
 export function getLocalWorkstation(): { id: number | null; name: string | null } {
@@ -57,6 +58,9 @@ export const hmiLayoutApi = {
     (w.id ? await http.put<HmiWorkstation>(`/hmi/workstations/${w.id}`, w) : await http.post<HmiWorkstation>('/hmi/workstations', w)).data,
   removeWorkstation: async (id: number, updatedTs: number) => http.delete(`/hmi/workstations/${id}`, { params: { updatedTs } }),
   resolve: async (name: string) => (await http.get<ResolvedWorkstation>('/hmi/workstations/resolve', { params: { name } })).data,
+  saveMonitorMap: async (id: number, mappings: HmiMonitorMapping[]) =>
+    (await http.put<HmiWorkstation>(`/hmi/workstations/${id}/monitor-map`, mappings)).data,
+  heartbeat: async (id: number) => (await http.post<HmiWorkstation>(`/hmi/workstations/${id}/heartbeat`)).data,
   resolveLocal: async (): Promise<ResolvedWorkstation | null> => {
     const id = localStorage.getItem(WORKSTATION_ID_KEY)
     const name = localStorage.getItem(WORKSTATION_KEY)

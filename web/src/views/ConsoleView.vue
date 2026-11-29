@@ -143,7 +143,7 @@
             <p v-else-if="!alarmsUnavailable && !alarmScopeProblem(r)" class="alarm-empty">{{ $t('layoutMonitor.emptyAlarms') }}</p>
           </div>
         </div>
-        <ScreenDirectory v-else-if="r.kind === 'navigation'" :screens="screens" :active-screen-id="activeScreenId" :storage-key="directoryKey" :target-label="activeRegionLabel" @navigate="navigateMain" />
+        <ScreenDirectory v-else-if="r.kind === 'navigation'" :screens="screens" :folders="folders" :active-screen-id="activeScreenId" :storage-key="directoryKey" :target-label="activeRegionLabel" @navigate="navigateMain" />
       </section>
     </div>
     <FaceplateWorkspace ref="faceplateWorkspace" :screen-name="screenName" :monitor-mode="monitorMode" :memory-key="panelMemoryKey" :screens-ready="screensLoaded" :verify-screens="!screensError" :known-screen-ids="screens.map(item => item.id)" @detach="detach" @error="clientError = $event" />
@@ -206,7 +206,8 @@ import { canGlobal } from '../access/policies'
 import { hmiLayoutApi, getLocalWorkstation, WORKSTATION_ID_KEY, WORKSTATION_KEY, type HmiLayout, type HmiRegion, type HmiWorkstation } from '../api/hmiLayouts'
 import { alarmApi, areaApi, deviceApi } from '../api'
 import { annunciatorApi } from '../api/annunciators'
-import { screenApi } from '../api/screens'
+import { screenApi, type ScreenFolder } from '../api/screens'
+import { useWorkstationHeartbeat } from '../composables/useWorkstationHeartbeat'
 import { errorMessage, setMonitorOnlyClient, setMonitorOnlySession } from '../api/http'
 import { queryMonitors, openOnMonitor, windowManagementSupported, type MonitorInfo, type MonitorNotice } from '../components/console/windowing'
 import { usePolling } from '../composables/usePolling'
@@ -244,6 +245,8 @@ const canConfigure = computed(() => !props.previewLayout && canGlobal(auth.user,
 const quickCreate = ref<InstanceType<typeof QuickLayoutCreate>>()
 const layouts = ref<HmiLayout[]>([]), layout = ref<HmiLayout | null>(null), station = ref<HmiWorkstation | null>(null), loading = ref(true), layoutError = ref('')
 const screens = ref<ScreenSummary[]>([]), screensLoaded = ref(false)
+const folders = ref<ScreenFolder[]>([])
+useWorkstationHeartbeat()
 const areas = ref<Area[]>([]), devices = ref<Device[]>([])
 const screensError = ref(''), versionError = ref(''), pendingLayout = ref<HmiLayout | null>(null)
 const devicesError = ref(''), areasError = ref('')
@@ -373,7 +376,7 @@ async function load(): Promise<void> {
       layout.value = props.previewLayout
       layouts.value = [props.previewLayout]
       layoutError.value = ''
-      try { screens.value = (await screenApi.list()).filter(screen => screen.publishedRevision != null); screensError.value = '' }
+      try { screens.value = (await screenApi.list()).filter(screen => screen.publishedRevision != null); screensError.value = ''; try { folders.value = await screenApi.folders() } catch { folders.value = [] } }
       catch (reason) { screensError.value = errorMessage(reason, tr('layoutMonitor.screensFailed')) }
       screensLoaded.value = true
       return
@@ -381,6 +384,7 @@ async function load(): Promise<void> {
     const [layoutResult, screenResult] = await Promise.allSettled([hmiLayoutApi.list(), screenApi.list()])
     if (!isCurrent()) return
     if (screenResult.status === 'fulfilled') { screens.value = screenResult.value.filter(screen => screen.publishedRevision != null); screensError.value = '' }
+    try { folders.value = await screenApi.folders() } catch { folders.value = folders.value }
     else screensError.value = errorMessage(screenResult.reason, tr('layoutMonitor.screensFailed'))
     screensLoaded.value = true
     if (layoutResult.status === 'rejected') throw layoutResult.reason
@@ -438,6 +442,7 @@ async function refreshConsole(): Promise<void> {
       screenApi.list().then(list => {
         if (disposed || sequence !== loadSequence) return
         screens.value = list.filter(screen => screen.publishedRevision != null); screensError.value = ''; screensLoaded.value = true
+        try { folders.value = await screenApi.folders() } catch { /* 导航区先按未分组显示。 */ }
       }).catch(error => {
         if (!disposed && sequence === loadSequence) screensError.value = errorMessage(error, tr('layoutMonitor.screensFailed'))
       })

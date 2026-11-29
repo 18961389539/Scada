@@ -1,4 +1,6 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
+using Scada.Core.Models;
 
 namespace Scada.Core.Entities;
 
@@ -46,6 +48,13 @@ public sealed class HmiWorkstation : IAuditedEntity
     public bool AllowControl { get; set; } = true;
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
+    /// <summary>逻辑显示器到本机显示器的映射 JSON，不随工程包迁移。</summary>
+    public string? MonitorMapJson { get; set; }
+    /// <summary>最近一次桌面或控制台心跳（Unix 毫秒）。</summary>
+    public long LastSeenTs { get; set; }
+    [NotMapped] public bool Online { get; set; }
+    [NotMapped] public string? LayoutName { get; set; }
+    [NotMapped] public IReadOnlyList<HmiMonitorMapping>? MonitorMap { get; set; }
 
     [JsonIgnore] public string AuditTargetType => "HmiWorkstation";
     [JsonIgnore] public string AuditLabel => "工作站";

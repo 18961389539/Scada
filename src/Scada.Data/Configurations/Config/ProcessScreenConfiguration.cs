@@ -19,5 +19,6 @@ public sealed class ProcessScreenConfiguration : IEntityTypeConfiguration<Proces
         entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
         entity.Property(x => x.Revision).IsConcurrencyToken();
         entity.HasOne<Area>().WithMany().HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.Restrict);
+        entity.HasOne<ProcessScreenFolder>().WithMany().HasForeignKey(x => x.FolderId).OnDelete(DeleteBehavior.SetNull);
     }
 }

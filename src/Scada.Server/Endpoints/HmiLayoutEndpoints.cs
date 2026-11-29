@@ -95,7 +95,9 @@ public static class HmiLayoutEndpoints
         ws.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            return Results.Ok(await db.HmiWorkstations.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct));
+            var rows = await db.HmiWorkstations.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
+            await HmiWorkstationPresenceService.StampAsync(db, rows, ct);
+            return Results.Ok(rows);
         });
         // 本机工作站解析：返回工作站与其布局（任何登录用户可读，用于自动打开布局）。
         ws.MapGet("/resolve", async (string? name, int? id, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -105,6 +107,7 @@ public static class HmiLayoutEndpoints
                 ? await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == stableId, ct)
                 : await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Name == name, ct);
             if (station is null) return Results.NotFound(new { message = "工作站未登记" });
+            await HmiWorkstationPresenceService.StampAsync(db, [station], ct);
             var layout = station.LayoutId is int lid ? await db.HmiLayouts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == lid && x.PublishedJson != null, ct) : null;
             return Results.Ok(new { workstation = station, layout = layout is null ? null : View(layout, false) });
         });
@@ -121,6 +124,29 @@ public static class HmiLayoutEndpoints
             catch (DbUpdateConcurrencyException) { return StationConflict(); }
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        ws.MapPut("/{id:int}/monitor-map", async (int id, List<HmiMonitorMapping> mappings, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiWorkstations.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound(new { message = "工作站未登记" });
+            row.MonitorMapJson = HmiWorkstationPresence.SerializeMap(mappings);
+            row.LastSeenTs = ScadaTime.NowMs();
+            row.UpdatedTs = Math.Max(ScadaTime.NowMs(), row.UpdatedTs + 1);
+            row.UpdatedBy = http.User.GetUserName();
+            await db.SaveChangesAsync(ct);
+            await HmiWorkstationPresenceService.StampAsync(db, [row], ct);
+            return Results.Ok(row);
+        });
+        ws.MapPost("/{id:int}/heartbeat", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound(new { message = "工作站未登记" });
+            await HmiWorkstationPresenceService.TouchAsync(factory, id, ct);
+            row.LastSeenTs = ScadaTime.NowMs();
+            await HmiWorkstationPresenceService.StampAsync(db, [row], ct);
+            return Results.Ok(row);
+        });
     }
 
     private static async Task<IResult> SaveAsync(int? id, HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct)
@@ -175,6 +201,7 @@ public static class HmiLayoutEndpoints
             await transaction.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException) { return StationConflict(); }
+        await HmiWorkstationPresenceService.StampAsync(db, [row], ct);
         return Results.Ok(row);
     }
 

@@ -1697,7 +1697,10 @@
     "usageFor": "使用“{0}”的工作站",
     "usage_all": "全部使用情况",
     "usage_unused": "未分配工作站",
-    "usage_used": "已分配工作站"
+    "usage_used": "已分配工作站",
+    "online": "在线",
+    "offline": "离线",
+    "boundLayout": "已绑定布局"
   },
   "layoutEditing": {
     "clipboardEmpty": "请先复制一个区域",
@@ -3920,7 +3923,20 @@
     "statusLabel": "画面发布状态",
     "unpublished": "尚未发布",
     "areasFailed": "区域目录读取失败，画面仍显示区域编号。请重试后再按名称筛选或新建。",
-    "areasRetry": "重新加载区域"
+    "areasRetry": "重新加载区域",
+    "folders": "画面文件夹",
+    "newFolder": "新建文件夹",
+    "renameFolder": "重命名文件夹",
+    "deleteFolder": "删除文件夹",
+    "folderName": "文件夹名称",
+    "folderParent": "上级文件夹",
+    "unfiledScreens": "未分组",
+    "allFolders": "全部文件夹",
+    "moveToFolder": "移动到文件夹",
+    "folderLoadError": "画面文件夹目录读取失败，先按未分组显示。请重试后再整理目录。",
+    "folderRetry": "重新加载文件夹",
+    "folderNameRule": "文件夹名称须为 1～80 个字符",
+    "deleteFolderConfirm": "删除文件夹“{0}”后，其中的画面和子文件夹会移到上一级。"
   },
   "symbols": {
     "aGV": "AGV 小车",

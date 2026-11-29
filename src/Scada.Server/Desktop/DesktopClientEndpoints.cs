@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Scada.Core.Options;
+using Scada.Data;
+using Microsoft.EntityFrameworkCore;
 using Scada.Server.Auth;
 using Scada.Server.Endpoints;
 using Scada.Server.Ha;
+using Scada.Server.Services;
 
 namespace Scada.Server.Desktop;
 
@@ -16,12 +19,14 @@ public static class DesktopClientEndpoints
 
     public static void MapDesktopClientEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/desktop/heartbeat", (
+        app.MapPost("/api/desktop/heartbeat", async (
             DesktopClientHeartbeatRequest request,
             HttpContext http,
             DesktopClientRegistry registry,
             IOptionsMonitor<ScadaSettings> settings,
-            HaCoordinator ha) =>
+            HaCoordinator ha,
+            IDbContextFactory<ConfigDbContext> configFactory,
+            CancellationToken ct) =>
         {
             var userId = http.User.GetUserId();
             if (userId is null) return Results.Unauthorized();
@@ -53,6 +58,12 @@ public static class DesktopClientEndpoints
             catch (ArgumentException exception)
             {
                 return EndpointHelpers.BadRequest(exception.Message);
+            }
+
+            if (string.Equals(request.TargetKind, "workstation", StringComparison.OrdinalIgnoreCase)
+                && request.TargetId is int workstationId && workstationId > 0)
+            {
+                await HmiWorkstationPresenceService.TouchAsync(configFactory, workstationId, ct);
             }
 
             return Results.Ok(new DesktopClientHeartbeatResponse(

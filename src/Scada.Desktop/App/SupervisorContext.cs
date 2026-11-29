@@ -196,7 +196,7 @@ internal sealed class SupervisorContext : ApplicationContext
         }
         try
         {
-            var plan = LayoutMonitorLaunch.Plan(_settings);
+            var plan = LayoutMonitorLaunch.Plan(WorkstationMonitorCache.ApplyForLaunch(_settings, _paths));
             var multi = plan.Count > 1;
             foreach (var target in plan)
             {

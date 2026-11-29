@@ -19,6 +19,7 @@ export interface ScreenVersionSummary { revision: number; name: string; publishe
 export interface ScreenVersion extends ScreenVersionSummary { document: ScreenDocument; requiresRepublish: boolean }
 export interface ScreenThumbnailNode { id: string; type: string; x: number; y: number; width: number; height: number; rotation: number; color: string; text?: string | null; points?: { x: number; y: number }[] | null }
 export interface ScreenThumbnail { width: number; height: number; background: string; truncated: boolean; nodes: ScreenThumbnailNode[] }
+export interface ScreenFolder { id: number; areaId?: number | null; parentId?: number | null; name: string; sortOrder: number }
 
 export const screenApi = {
   list: async (draft = false) => (await http.get<ScreenSummary[]>('/screens', { params: { draft } })).data,
@@ -28,7 +29,15 @@ export const screenApi = {
   version: async (id: number, revision: number) => (await http.get<ScreenVersion>(`/screens/${id}/versions/${revision}`)).data,
   rollback: async (id: number, revision: number, targetRevision: number, note: string) =>
     (await http.post<ScreenPublicationResult>(`/screens/${id}/rollback`, { revision, targetRevision, note })).data,
-  create: async (name: string, areaId?: number | null) => (await http.post<{ id: number; revision: number; areaId?: number | null }>('/screens', { name, areaId: areaId ?? null })).data,
+  folders: async () => (await http.get<ScreenFolder[]>('/screens/folders')).data,
+  createFolder: async (folder: { name: string; areaId?: number | null; parentId?: number | null; sortOrder?: number }) =>
+    (await http.post<ScreenFolder>('/screens/folders', folder)).data,
+  saveFolder: async (id: number, folder: { name: string; areaId?: number | null; parentId?: number | null; sortOrder?: number }) =>
+    (await http.put<ScreenFolder>(`/screens/folders/${id}`, folder)).data,
+  removeFolder: async (id: number) => http.delete(`/screens/folders/${id}`),
+  moveToFolder: async (id: number, folderId: number | null) =>
+    (await http.put<{ id: number; areaId?: number | null; folderId?: number | null }>(`/screens/${id}/folder`, { folderId })).data,
+  create: async (name: string, areaId?: number | null, folderId?: number | null) => (await http.post<{ id: number; revision: number; areaId?: number | null; folderId?: number | null }>('/screens', { name, areaId: areaId ?? null, folderId: folderId ?? null })).data,
   save: async (id: number, name: string, revision: number, document: ScreenDocument, areaId?: number | null, updateArea = false) =>
     (await http.put<{ revision: number; areaId?: number | null }>(`/screens/${id}`, { name, revision, document, areaId: areaId ?? null, updateArea })).data,
   validate: async (document: ScreenDocument, screenId?: number) => (await http.post<{ issues: ScreenIssue[]; warnings?: ScreenIssue[] }>('/screens/validate', document, { params: { screenId } })).data,

@@ -7,14 +7,10 @@
       <button v-for="option in filters" :key="option.value" type="button" :aria-pressed="filter === option.value" :data-test="`directory-filter-${option.value}`" @click="filter = option.value">{{ $t(option.label) }}</button>
     </div>
     <div class="directory-results">
-      <section v-for="group in groups" :key="group.name" class="directory-group">
-        <h3 v-if="group.name">{{ group.name }}</h3>
-        <div v-for="screen in group.screens" :key="screen.id" class="directory-row" :class="{ current: screen.id === activeScreenId }">
-          <button type="button" class="directory-screen" :data-test="`nav-${screen.id}`" :aria-current="screen.id === activeScreenId ? 'page' : undefined" :title="screen.name" @click="navigate(screen.id)">{{ screen.name }}</button>
-          <button type="button" class="directory-favorite" :class="{ selected: favoriteIds.includes(screen.id) }" :aria-pressed="favoriteIds.includes(screen.id)" :aria-label="$t(favoriteIds.includes(screen.id) ? 'runtimeImprovements.removeFavorite' : 'runtimeImprovements.addFavorite', [screen.name])" :title="$t(favoriteIds.includes(screen.id) ? 'runtimeImprovements.removeFavorite' : 'runtimeImprovements.addFavorite', [screen.name])" :data-test="`directory-favorite-${screen.id}`" @click="toggleFavorite(screen.id)">{{ favoriteIds.includes(screen.id) ? '★' : '☆' }}</button>
-        </div>
-      </section>
-      <p v-if="!groups.length" class="directory-empty" data-test="directory-empty">{{ $t(search ? 'runtimeImprovements.noMatchingScreens' : filter === 'favorites' ? 'runtimeImprovements.noFavoriteScreens' : filter === 'recent' ? 'runtimeImprovements.noRecentScreens' : 'runtimeImprovements.noScreens') }}</p>
+      <template v-if="treeNodes.length">
+        <DirectoryTree :nodes="treeNodes" :active-screen-id="activeScreenId" :favorite-ids="favoriteIds" @navigate="navigate" @toggle-favorite="toggleFavorite" />
+      </template>
+      <p v-if="!treeNodes.length" class="directory-empty" data-test="directory-empty">{{ $t(search ? 'runtimeImprovements.noMatchingScreens' : filter === 'favorites' ? 'runtimeImprovements.noFavoriteScreens' : filter === 'recent' ? 'runtimeImprovements.noRecentScreens' : 'runtimeImprovements.noScreens') }}</p>
     </div>
   </nav>
 </template>
@@ -22,9 +18,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ScreenSummary } from '../../screens/model'
+import type { ScreenFolder } from '../../api/screens'
 import { tr } from '../../i18n'
+import DirectoryTree, { type DirectoryNode } from './DirectoryTree.vue'
 
-const props = defineProps<{ screens: ScreenSummary[]; activeScreenId?: number; storageKey: string; targetLabel?: string }>()
+const props = defineProps<{ screens: ScreenSummary[]; folders?: ScreenFolder[]; activeScreenId?: number; storageKey: string; targetLabel?: string }>()
 const emit = defineEmits<{ navigate: [screenId: number] }>()
 const search = ref(''), filter = ref<'all' | 'favorites' | 'recent'>('all')
 const favoriteIds = ref<number[]>([]), recentIds = ref<number[]>([])
@@ -64,24 +62,47 @@ function sync(event: Event): void {
 }
 onMounted(() => { window.addEventListener('storage', sync); window.addEventListener(changeEvent, sync) })
 onBeforeUnmount(() => { window.removeEventListener('storage', sync); window.removeEventListener(changeEvent, sync) })
-const groups = computed(() => {
+function sortScreens(items: ScreenSummary[]): ScreenSummary[] {
+  return [...items].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+}
+function folderChildren(parentId: number | null, folders: ScreenFolder[], screensByFolder: Map<number, ScreenSummary[]>, unfiled: ScreenSummary[], depth: number): DirectoryNode[] {
+  const children = folders.filter(folder => (folder.parentId ?? null) === parentId)
+    .sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, undefined, { numeric: true }))
+    .map(folder => {
+      const nested = folderChildren(folder.id, folders, screensByFolder, [], depth + 1)
+      const own = sortScreens(screensByFolder.get(folder.id) ?? [])
+      if (!nested.length && !own.length) return null
+      return { type: 'folder' as const, id: folder.id, name: folder.name, depth, children: [...nested, ...own.map(screen => ({ type: 'screen' as const, screen, depth: depth + 1 }))] }
+    })
+    .filter((node): node is DirectoryNode => node != null)
+  if (parentId == null && unfiled.length) {
+    children.push({ type: 'folder', id: 0, name: tr('screensView.unfiledScreens'), depth, children: sortScreens(unfiled).map(screen => ({ type: 'screen' as const, screen, depth: depth + 1 })) })
+  }
+  return children
+}
+const treeNodes = computed((): DirectoryNode[] => {
   const query = search.value.trim().toLocaleLowerCase()
   let screens = props.screens.filter(screen => screen.publishedRevision != null && (!query || screen.name.toLocaleLowerCase().includes(query)))
   if (filter.value === 'favorites') screens = screens.filter(screen => favoriteIds.value.includes(screen.id))
   if (filter.value === 'recent') {
     const byId = new Map(screens.map(screen => [screen.id, screen]))
     screens = recentIds.value.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
-    return screens.length ? [{ name: '', screens }] : []
+    return screens.map(screen => ({ type: 'screen', screen, depth: 0 }))
   }
-  const grouped = new Map<string, ScreenSummary[]>()
-  for (const screen of [...screens].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
-    const slash = screen.name.indexOf('/')
-    const name = slash > 0 ? screen.name.slice(0, slash).trim() : ''
-    const groupName = name || (screens.some(item => item.name.indexOf('/') > 0) ? tr('runtimeImprovements.otherScreens') : '')
-    if (!grouped.has(groupName)) grouped.set(groupName, [])
-    grouped.get(groupName)!.push(screen)
+  const folders = props.folders ?? []
+  if (!folders.length) return sortScreens(screens).map(screen => ({ type: 'screen' as const, screen, depth: 0 }))
+  const known = new Set(folders.map(folder => folder.id))
+  const screensByFolder = new Map<number, ScreenSummary[]>()
+  const unfiled: ScreenSummary[] = []
+  for (const screen of screens) {
+    const folderId = screen.folderId
+    if (folderId != null && known.has(folderId)) {
+      const list = screensByFolder.get(folderId) ?? []
+      list.push(screen)
+      screensByFolder.set(folderId, list)
+    } else unfiled.push(screen)
   }
-  return [...grouped].map(([name, entries]) => ({ name, screens: entries }))
+  return folderChildren(null, folders, screensByFolder, unfiled, 0)
 })
 </script>
 

@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import WorkbenchTooltip from './WorkbenchTooltip.vue'
 import { computed, ref, watch } from 'vue'
-import type { HmiLayout } from '../../api/hmiLayouts'
+import { hmiLayoutApi, type HmiLayout, type HmiMonitorMapping } from '../../api/hmiLayouts'
 import { usePolling } from '../../composables/usePolling'
 import { tr } from '../../i18n'
 import { queryMonitors, openOnMonitor, windowManagementSupported, type MonitorInfo, type MonitorNotice } from './windowing'
@@ -42,6 +42,11 @@ const statuses = ref<Record<number, WindowStatus>>({})
 const handles = new Map<number, Window>()
 let preparedLayout = '', preparation = 0
 const storageKey = computed(() => `scada_monitor_mapping:${props.stationKey}:${props.layout.id}`)
+const migratedKey = computed(() => `scada_monitor_mapping_migrated:${props.stationKey}`)
+function boundStationId(): number | null {
+  const match = /^station-(\d+)$/.exec(props.stationKey)
+  return match ? Number(match[1]) : null
+}
 const mappingDuplicates = computed(() => {
   const targets = mappings.value.filter(target => target >= 0)
   return targets.length !== new Set(targets).size
@@ -84,6 +89,14 @@ function readMappings(): number[] {
 function saveMappings(): void {
   try { localStorage.setItem(storageKey.value, JSON.stringify(mappings.value.map(index => monitors.value[index] ?? null))) }
   catch { windowError.value = tr('monitorImprovements.storageFailed') }
+  const stationId = boundStationId()
+  if (stationId == null) return
+  const payload: HmiMonitorMapping[] = mappings.value.map((target, logicalIndex) => ({
+    logicalIndex,
+    deviceName: target >= 0 ? (monitors.value[target]?.label ?? null) : null,
+    label: target >= 0 ? (monitors.value[target]?.label ?? null) : null
+  }))
+  void hmiLayoutApi.saveMonitorMap(stationId, payload).catch(() => { /* 本机映射仍保留在浏览器。 */ })
 }
 async function loadMapping(): Promise<boolean> {
   const sequence = ++preparation
@@ -94,7 +107,31 @@ async function loadMapping(): Promise<boolean> {
   monitorNotice.value = physical.notice
   const centerX = window.screenX + window.outerWidth / 2, centerY = window.screenY + window.outerHeight / 2
   currentPhysical.value = monitors.value.findIndex(item => centerX >= item.left && centerX < item.left + item.width && centerY >= item.top && centerY < item.top + item.height)
-  const remembered = readMappings()
+  let remembered = readMappings()
+  const stationId = boundStationId()
+  if (stationId != null) {
+    try {
+      const stations = await hmiLayoutApi.workstations()
+      if (sequence !== preparation) return false
+      const station = stations.find(item => item.id === stationId)
+      const serverMap = station?.monitorMap ?? []
+      if (serverMap.length) {
+        remembered = props.layout.document.monitors.map((_, logicalIndex) => {
+          const item = serverMap.find(entry => entry.logicalIndex === logicalIndex)
+          const name = item?.deviceName || item?.label
+          if (!name) return remembered[logicalIndex] ?? -1
+          const index = monitors.value.findIndex(monitor => monitor.label === name)
+          return index >= 0 ? index : remembered[logicalIndex] ?? -1
+        })
+      } else if (remembered.some(index => index >= 0) && localStorage.getItem(migratedKey.value) == null) {
+        mappings.value = props.layout.document.monitors.map((_, index) => index === props.monitorIndex ? currentPhysical.value : remembered[index] ?? -1)
+        saveMappings()
+        try { localStorage.setItem(migratedKey.value, '1') } catch { /* 下次仍可再迁一次。 */ }
+        preparedLayout = current; windowError.value = ''; updateStatuses()
+        return true
+      }
+    } catch { /* 工作站映射失败时沿用本机记录。 */ }
+  }
   mappings.value = props.layout.document.monitors.map((_, index) => index === props.monitorIndex ? currentPhysical.value : remembered[index] ?? -1)
   preparedLayout = current; windowError.value = ''; updateStatuses()
   return true

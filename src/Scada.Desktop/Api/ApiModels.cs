@@ -16,9 +16,10 @@ internal sealed record LayoutMonitorInfo(string? Name);
 
 internal sealed record PlaylistSummary(int Id, string? Name, int[]? ScreenIds, int IntervalSeconds, bool MonitorOnly);
 
-internal sealed record WorkstationSummary(int Id, string Name, int? LayoutId, bool AllowControl);
+internal sealed record HmiMonitorMappingView(int LogicalIndex, string? DeviceName, string? Label);
+internal sealed record WorkstationSummary(int Id, string Name, int? LayoutId, bool AllowControl, IReadOnlyList<HmiMonitorMappingView>? MonitorMap = null, long LastSeenTs = 0, bool Online = false, string? LayoutName = null);
 
-internal sealed record ResolvedWorkstation(WorkstationSummary Workstation, LayoutSummary? Layout);
+internal sealed record ResolvedWorkstation(WorkstationSummary Workstation, LayoutDetail? Layout);
 
 /// <summary>登录成功后的会话。UserJson 保留原始 JSON 文本，供前端 localStorage 直接使用。</summary>
 internal sealed record SessionData(string Token, string ExpiresAt, string UserJson, string? Locale, bool MustChangePassword)
