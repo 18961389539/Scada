@@ -1534,5 +1534,21 @@
   "C# 脚本作者已不再拥有全局配置权限。": "The C# script author no longer has global Configure permission.",
   "脚本作者无法查看输入测点：{0}": "The script author cannot view input tags: {0}",
   "脚本状态已损坏，恢复其持久化状态后再允许控制写入。": "Script state is corrupt; restore its persisted state before allowing control writes.",
-  "不允许写入测点 #{0}。": "Write #{0} is not permitted."
+  "不允许写入测点 #{0}。": "Write #{0} is not permitted.",
+  "串口配置「{0}」不存在。": "Serial profile '{0}' is not configured.",
+  "串口配置「{0}」因连续失败已暂停 {1} 秒。": "Serial profile '{0}' is suspended for {1}s after repeated failures.",
+  "串口配置「{0}」正忙。": "Serial profile '{0}' is busy.",
+  "串口配置「{0}」在等待端口时被取消。": "Serial profile '{0}' was cancelled while waiting for the port.",
+  "串口配置「{0}」超时：{1}": "Serial profile '{0}' timed out: {1}",
+  "串口配置「{0}」失败：{1}": "Serial profile '{0}' failed: {1}",
+  "串口配置「{0}」无法打开 {1}：{2}": "Serial profile '{0}' cannot open {1}: {2}",
+  "缺少脚本请求。": "Missing request.",
+  "脚本或输入超出限制。": "Script or input limits exceeded.",
+  "未知操作。": "Unknown operation.",
+  "编译失败。": "Compilation failed.",
+  "脚本结果超出限制。": "Result limits exceeded.",
+  "脚本工作进程未报告协议版本。": "Script worker did not announce its protocol version.",
+  "脚本工作进程协议版本为 v{0}，与服务器版本 v{1} 不一致，请把服务器和 ScriptWorker 目录一并重新部署。": "Script worker protocol is v{0}, which does not match server v{1}; redeploy the server and its ScriptWorker directory together.",
+  "脚本工作进程协议版本为 {0}，请求携带的版本为 {1}，请把服务器和 ScriptWorker 从同一发布包重新部署。": "Script worker protocol is {0}, the request carried {1}; redeploy the server and ScriptWorker from the same package.",
+  "只有 C# 脚本支持编译和预览。": "Only C# scripts support compile and preview."
 }

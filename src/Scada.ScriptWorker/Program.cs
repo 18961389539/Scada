@@ -72,21 +72,21 @@ async Task<CSharpScriptReply> HandleAsync(byte[] frame)
     var execution = new ScriptRunner.Execution();
     try
     {
-        request = JsonSerializer.Deserialize<CSharpScriptRequest>(frame, json) ?? throw new WorkerRequestException(ScriptProtocol.ErrorProtocol, "Missing request.");
+        request = JsonSerializer.Deserialize<CSharpScriptRequest>(frame, json) ?? throw new WorkerRequestException(ScriptProtocol.ErrorProtocol, "缺少脚本请求。");
         if (request.ProtocolVersion != ScriptProtocol.Version)
             throw new WorkerRequestException(ScriptProtocol.ErrorProtocol,
-                $"Script worker speaks protocol v{ScriptProtocol.Version}, the request carried v{request.ProtocolVersion}; redeploy server and ScriptWorker from the same package.");
+                $"脚本工作进程协议版本为 {ScriptProtocol.Version}，请求携带的版本为 {request.ProtocolVersion}，请把服务器和 ScriptWorker 从同一发布包重新部署。");
         if (request.Operation == "warmup") return Warmup(request);
         if (request.Source is null || request.Source.Length is 0 or > CSharpScriptLimits.MaxSourceChars
             || request.LibrarySource?.Length > CSharpScriptLimits.MaxLibraryChars
             || request.Inputs?.Count > CSharpScriptLimits.MaxInputs || request.WritableTags?.Length > CSharpScriptLimits.MaxWritableTags)
-            throw new WorkerRequestException(ScriptProtocol.ErrorLimits, "Script or input limits exceeded.");
+            throw new WorkerRequestException(ScriptProtocol.ErrorLimits, "脚本或输入超出限制。");
         if (request.Operation is not ("compile" or "run"))
-            throw new WorkerRequestException(ScriptProtocol.ErrorProtocol, "Unknown operation.");
+            throw new WorkerRequestException(ScriptProtocol.ErrorProtocol, "未知操作。");
         var compiled = compiler.Compile(request.Source, request.LibrarySource);
         if (compiled.Script is null)
             return new(request.Id, false, [], new(), new(), compiled.Diagnostics.Messages.ToArray(),
-                Spans: compiled.Diagnostics.Spans.ToArray(), ErrorDetail: new ScriptError(ScriptProtocol.ErrorCompile, "Compilation failed."));
+                Spans: compiled.Diagnostics.Spans.ToArray(), ErrorDetail: new ScriptError(ScriptProtocol.ErrorCompile, "编译失败。"));
         if (request.Operation == "compile")
             return new(request.Id, true, compiled.Script.Outputs, new(), new(), []);
         return await ScriptRunner.RunAsync(request, compiled.Script,

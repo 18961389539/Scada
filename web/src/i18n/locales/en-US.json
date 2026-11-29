@@ -563,6 +563,8 @@
     "acknowledgeWrites": "Acknowledge unknown commands",
     "areaRequired": "Select an area you can configure",
     "areasLoadFailed": "Area list could not be loaded",
+    "librariesLoadFailed": "Could not load script libraries. The last successful list is kept.",
+    "referencesLoadFailed": "Could not load script references. The last successful result is kept.",
     "checkFailed": "Check failed",
     "checkPassed": "Check passed",
     "compileScript": "Compile",
@@ -1298,7 +1300,9 @@
     "certExpiring": "A trusted or own OPC certificate expires within 30 days: {0}",
     "acquisitionLoadFailed": "Could not load acquisition path status. The device list is still shown, but path switching is disabled.",
     "acquisitionLoadIssue": "Could not load acquisition path status",
-    "cpu": "CPU"
+    "cpu": "CPU",
+    "channelsLoadFailed": "Could not load the channel catalog. The last successful list is kept. Do not change channel bindings until the catalog is available again.",
+    "channelsUnavailable": "The channel catalog could not be loaded. Channel bindings cannot be changed right now."
   },
   "editDialog": {
     "discard": "Discard changes",
@@ -2792,6 +2796,7 @@
   },
   "overviewView": {
     "alarmListFailed": "Could not load alarms",
+    "devicesFailed": "Could not load the device catalog. The last area map is kept. Operators with only area acknowledgement rights may not see some acknowledge buttons until the catalog is available again.",
     "k014935": "Last collected",
     "k01f2c1": "Device",
     "k0373ff": "Online",

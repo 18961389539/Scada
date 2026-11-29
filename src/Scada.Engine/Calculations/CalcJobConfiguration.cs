@@ -193,7 +193,7 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
 
     public async Task<CSharpPreviewResult> CheckCSharpAsync(CalcJobRequest request, bool preview, CancellationToken ct)
     {
-        if (request.Kind != CalcJobKind.CSharp) throw new CalculationRequestException(400, "Only C# scripts support compile and preview.");
+        if (request.Kind != CalcJobKind.CSharp) throw new CalculationRequestException(400, "只有 C# 脚本支持编译和预览。");
         var job = Map(request with { Name = string.IsNullOrWhiteSpace(request.Name) ? "C# preview" : request.Name });
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);

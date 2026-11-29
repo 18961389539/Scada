@@ -24,21 +24,21 @@ internal static class SerialGateway
     public static async Task<string> ExchangeAsync(IReadOnlyDictionary<string, SerialProfile>? profiles, string name, string command, int timeoutMs, CancellationToken cancellationToken)
     {
         if (!TryGetProfile(profiles, name, out var profile))
-            throw new InvalidOperationException($"Serial profile '{name}' is not configured.");
+            throw new InvalidOperationException($"串口配置「{name}」不存在。");
         var deadline = Environment.TickCount64 + timeoutMs;
         var holder = GetHolder(name, profile);
         var now = Environment.TickCount64;
         if (holder.Circuit.IsCoolingDown(now))
-            throw new InvalidOperationException($"Serial profile '{name}' is suspended for {holder.Circuit.RemainingMs(now) / 1000.0:F1}s after repeated failures.");
+            throw new InvalidOperationException($"串口配置「{name}」因连续失败已暂停 {holder.Circuit.RemainingMs(now) / 1000.0:F1} 秒。");
         // 排队等待与读超时都受执行令牌控制：脚本超时后不必等满 ReadTimeout，宿主也不会为此杀进程。
         try
         {
             if (!await holder.Gate.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), cancellationToken).ConfigureAwait(false))
-                throw new TimeoutException($"Serial profile '{name}' is busy.");
+                throw new TimeoutException($"串口配置「{name}」正忙。");
         }
         catch (OperationCanceledException)
         {
-            throw new TimeoutException($"Serial profile '{name}' was cancelled while waiting for the port.");
+            throw new TimeoutException($"串口配置「{name}」在等待端口时被取消。");
         }
         try
         {
@@ -53,7 +53,7 @@ internal static class SerialGateway
             _ = read.ContinueWith(static task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
             var reply = await read.WaitAsync(TimeSpan.FromMilliseconds(remaining), cancellationToken).ConfigureAwait(false);
             if (reply.Length > Math.Clamp(profile.MaxReplyChars, 1, 4096))
-                throw new InvalidOperationException($"Serial reply exceeds {profile.MaxReplyChars} characters.");
+                throw new InvalidOperationException($"串口应答超过 {profile.MaxReplyChars} 个字符。");
             holder.Circuit.Succeed();
             return reply;
         }
@@ -63,13 +63,13 @@ internal static class SerialGateway
             if (!cancellationToken.IsCancellationRequested) holder.Circuit.Fail(Environment.TickCount64);
             // 超时可能留下迟到的回复，关闭端口让下一次从干净缓冲开始。
             Close(name, holder);
-            throw new TimeoutException($"Serial profile '{name}' timed out: {ex.Message}", ex);
+            throw new TimeoutException($"串口配置「{name}」超时：{ex.Message}", ex);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or DecoderFallbackException or ArgumentException)
         {
             if (!cancellationToken.IsCancellationRequested) holder.Circuit.Fail(Environment.TickCount64);
             Close(name, holder);
-            throw new InvalidOperationException($"Serial profile '{name}' failed: {ex.Message}", ex);
+            throw new InvalidOperationException($"串口配置「{name}」失败：{ex.Message}", ex);
         }
         finally { try { holder.Gate.Release(); } catch (ObjectDisposedException) { } }
     }
@@ -108,7 +108,7 @@ internal static class SerialGateway
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
             {
                 port.Dispose();
-                throw new InvalidOperationException($"Serial profile '{name}' cannot open {profile.Port}: {ex.Message}", ex);
+                throw new InvalidOperationException($"串口配置「{name}」无法打开 {profile.Port}：{ex.Message}", ex);
             }
             var holder = new Holder { Port = port, Gate = new SemaphoreSlim(1, 1), Profile = profile };
             Holders[name] = holder;

@@ -13,7 +13,7 @@
         <el-button :icon="Refresh" :loading="loading" :aria-label="$t('overviewView.k38108e')" circle size="small" data-test="overview-refresh" @click="refresh" />
       </el-tooltip>
     </div>
-    <PageStatusBar :issues="pageIssues" />
+    <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
     <AlarmFloodBanner :summary="alarmSummary" compact :review="canGo('/alarms')" data-test="overview-flood" @review="go('/alarms')" />
     <SetupGuide v-if="can(auth.user, 'Configure') && !setupComplete" @status="onSetupStatus" />
     <div class="card-grid operational-grid">
@@ -321,6 +321,7 @@ function pushSample(key: keyof typeof series, value: number | null | undefined):
 }
 const alarms = ref<AlarmEvent[]>([])
 const loadError = ref('')
+const devicesError = ref('')
 const alarmListError = ref('')
 const loading = ref(true)
 const healthUpdatedAt = ref(0), alarmsUpdatedAt = ref(0), summaryUpdatedAt = ref(0)
@@ -360,6 +361,7 @@ function go(path: string): void {
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
   if (loadError.value) issues.push({ id: 'health', test: 'overview-load-error', level: 'error', message: loadError.value })
+  if (devicesError.value) issues.push({ id: 'devices', test: 'overview-devices-error', level: 'warning', message: devicesError.value, action: tr('common.retry'), actionTest: 'overview-devices-retry' })
   if (tagError.value) issues.push({ id: 'tags', test: 'overview-tags-error', level: 'warning', message: tagError.value, detail: tr('overviewUx.tagsRecovery') })
   if (alarmListError.value) issues.push({ id: 'alarms', test: 'overview-list-error', level: 'error', message: alarmListError.value })
   if (summaryError.value) issues.push({ id: 'summary', test: 'overview-summary-error', level: 'warning', message: summaryError.value, detail: tr('overviewView.summaryFallback') })
@@ -528,13 +530,19 @@ let confirmTimer: number | undefined
 function canAckRow(alarm: AlarmEvent): boolean {
   return canAckAlarmEvent(auth.user, alarm, deviceAreas.value)
 }
-// 设备所属区域用于按区域判断确认权限；目录读取失败时退回全局权限，最终以服务端校验为准。
-async function loadDeviceAreas(): Promise<void> {
-  if (deviceAreas.value.size) return
+// 设备所属区域用于按区域判断确认权限；目录读取失败时保留上次结果并提示，最终以服务端校验为准。
+async function loadDeviceAreas(force = false): Promise<void> {
+  if (!force && deviceAreas.value.size && !devicesError.value) return
   try {
     const devices = await deviceApi.list()
     deviceAreas.value = new Map(devices.map(device => [device.id, device.areaId ?? 0]))
-  } catch { /* 忽略：不影响页面其它数据 */ }
+    devicesError.value = ''
+  } catch (error) {
+    devicesError.value = errorMessage(error, tr('overviewView.devicesFailed'))
+  }
+}
+function onStatusAction(id: string): void {
+  if (id === 'devices') void loadDeviceAreas(true)
 }
 // 两步确认代替弹窗：第一次点击亮出报警内容，5 秒内再点一次才真正确认。
 function requestAck(alarm: AlarmEvent): void {

@@ -9,6 +9,7 @@
     </div>
     <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="calc-job-read-error" />
     <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="calc-job-areas-error" />
+    <el-alert v-if="librariesError" :title="librariesError" type="warning" :closable="false" show-icon data-test="calc-job-libraries-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="calc-job-action-error" />
     <p class="page-desc">{{ $t('calcJobsView.k42436e') }}</p>
     <el-table :data="filtered" v-loading="loading" row-key="job.id" :empty-text="readError && !filtered.length ? readError : $t('calcJobsView.kad5cdc')" data-test="calc-job-table">
@@ -151,11 +152,14 @@
                 <el-col :span="12"><el-form-item :label="$t('designReview2.scriptHistory')"><el-input-number v-model="form.historyWindowSec" :min="0" :max="3600" :step="60" controls-position="right" data-test="calc-job-history" /></el-form-item><p class="tiny muted">{{ $t('designReview2.scriptHistoryHint') }}</p></el-col>
                 <el-col :span="12"><el-form-item :label="$t('designReview2.scriptAlarmSnapshot')"><el-switch v-model="form.alarmSnapshot" data-test="calc-job-alarms" /></el-form-item></el-col>
               </el-row>
-              <el-form-item :label="$t('designReview2.scriptLibraryPick')"><el-select :model-value="libraryNames" multiple filterable data-test="calc-job-library-pick" @update:model-value="(names: string[]) => form.libraries = names.join(', ')"><el-option v-for="item in libraries" :key="item.id" :value="item.name" :label="item.publishedRevision ? item.name : `${item.name} · ${$t('screenDesignerView.unpublished')}`" /></el-select></el-form-item>
-              <div v-if="editing && references" data-test="calc-job-references">
+              <el-form-item :label="$t('designReview2.scriptLibraryPick')"><el-select :model-value="libraryNames" multiple filterable data-test="calc-job-library-pick" @update:model-value="(names: string[]) => form.libraries = names.join(', ')"><el-option v-for="item in libraries" :key="item.id" :value="item.name" :label="item.publishedRevision ? item.name : `${item.name} · ${$t('screenDesignerView.unpublished')}`" /></el-select><p v-if="librariesError" class="tiny danger">{{ librariesError }}</p></el-form-item>
+              <div v-if="editing && (references || referencesError)" data-test="calc-job-references">
+                <el-alert v-if="referencesError" :title="referencesError" type="warning" :closable="false" show-icon data-test="calc-job-references-error" />
+                <template v-if="references">
                 <p class="tiny">{{ $t('designReview2.scriptReferences') }} · {{ $t('designReview2.scriptReferenceScreens') }}：{{ references.screens.map(item => item.name).join('、') || $t('designReview2.scriptReferenceNone') }}</p>
                 <p v-if="references.tags.some(item => !item.resolved)" class="tiny danger">{{ $t('designReview2.scriptReferenceStale') }}</p>
                 <p class="tiny muted">{{ $t('designReview2.scriptReferenceTags') }}：{{ references.tags.map(item => item.resolved ? (item.currentName || item.token) : item.token).join('、') || '--' }}</p>
+                </template>
               </div>
               <p v-if="staleCalls.length" class="tiny danger" data-test="calc-job-stale-tags">{{ $t('designReview2.scriptReferenceStale') }}：{{ staleCalls.join('、') }}</p>
             </el-collapse-item>
@@ -179,10 +183,13 @@
             <el-col :span="12"><el-form-item :label="$t('calcJobsView.k053a91')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item :label="$t('calcJobsView.k0f1b6b')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
           </el-row>
-          <div v-if="editing && references" data-test="calc-job-references">
+          <div v-if="editing && (references || referencesError)" data-test="calc-job-references">
+            <el-alert v-if="referencesError" :title="referencesError" type="warning" :closable="false" show-icon data-test="calc-job-references-error" />
+            <template v-if="references">
             <p class="tiny">{{ $t('designReview2.scriptReferences') }} · {{ $t('designReview2.scriptReferenceScreens') }}：{{ references.screens.map(item => item.name).join('、') || $t('designReview2.scriptReferenceNone') }}</p>
             <p v-if="references.tags.some(item => !item.resolved)" class="tiny danger">{{ $t('designReview2.scriptReferenceStale') }}</p>
             <p class="tiny muted">{{ $t('designReview2.scriptReferenceTags') }}：{{ references.tags.map(item => item.resolved ? (item.currentName || item.token) : item.token).join('、') || '--' }}</p>
+            </template>
           </div>
           <p v-if="staleCalls.length" class="tiny danger" data-test="calc-job-stale-tags">{{ $t('designReview2.scriptReferenceStale') }}：{{ staleCalls.join('、') }}</p>
           <el-form-item :label="$t('calcJobsView.k7fbccb')" required><el-input v-model="form.script" type="textarea" :rows="8" maxlength="16384" show-word-limit class="mono" data-test="calc-job-script"
@@ -285,6 +292,7 @@ const rows = ref<CalcJobInfo[]>([]), tags = ref<Tag[]>([]), devices = ref<Device
 const libraries = ref<ScriptLibrary[]>([]), libraryUsersById = ref<Record<number, ScriptJobReference[]>>({}), libraryDialog = ref(false), librarySaving = ref(false), libraryError = ref('')
 const libraryForm = ref<{ id: number | null; name: string; source: string; revision: number }>({ id: null, name: '', source: '', revision: 0 })
 const references = ref<ScriptReferenceList | null>(null)
+const referencesError = ref(''), referencesJobId = ref<number | null>(null), librariesError = ref('')
 const rollbackDialog = ref(false), rollbackHistory = ref<CalcJobPublication[]>([])
 const loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), actionError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
 const snapshotDialog = ref(false), snapshots = ref<CalcJobSnapshot[]>([]), snapshotJob = ref<CalcJob | null>(null), snapshotError = ref('')
@@ -522,7 +530,7 @@ async function loadCatalog(): Promise<void> {
     tagApi.list(), deviceApi.list().catch(() => devices.value),
     areaApi.list().then(list => { areasError.value = ''; return list }).catch((error) => { areasError.value = errorMessage(error, tr('calcJobsView.areasLoadFailed')); return areas.value }),
     calcJobApi.capabilities().then(result => { capabilitiesError.value = ''; return result }).catch(error => { capabilitiesError.value = errorMessage(error, tr('calcJobsView.csharpDisabled')); return null }),
-    calcJobApi.libraries().catch(() => libraries.value)
+    calcJobApi.libraries().then(list => { librariesError.value = ''; return list }).catch((error) => { librariesError.value = errorMessage(error, tr('calcJobsView.librariesLoadFailed')); return libraries.value })
   ])
   if (!alive) return
   tags.value = tagList; devices.value = deviceList; areas.value = areaList
@@ -549,11 +557,12 @@ function open(job: CalcJob | null): void {
   Object.assign(form, job ? { ...empty(), ...job, unit } : { ...empty(), areaId })
   if (job && isScript(job.kind)) { form.readTags = describeTags(job.readTags); form.writeTags = describeTags(job.writeTags) }
   try { tou.value = JSON.parse(form.touJson || '[]') } catch { tou.value = [] }
-  checkResult.value = null; diagnostics.value = []; spans.value = []; checking.value = null; references.value = null
+  checkResult.value = null; diagnostics.value = []; spans.value = []; checking.value = null
+  if (referencesJobId.value !== (job?.id ?? null)) { references.value = null; referencesError.value = ''; referencesJobId.value = job?.id ?? null }
   previewInputs.value = []; previewArgument.value = null; usePreviewArgument.value = false; autoChecking.value = false
   scriptSetup.value = form.kind === 'CSharp' && !form.readTags.trim() ? ['setup'] : []
   mutationError.value = ''; baseline = fingerprint(); editor.value = true
-  if (job && isScript(job.kind)) void calcJobApi.references(job.id).then(result => { if (editing.value === job.id) references.value = result }).catch(() => { references.value = null })
+  if (job && isScript(job.kind)) void calcJobApi.references(job.id).then(result => { if (editing.value === job.id) { references.value = result; referencesError.value = '' } }).catch((error) => { if (editing.value === job.id) referencesError.value = errorMessage(error, tr('calcJobsView.referencesLoadFailed')) })
 }
 function revealDiagnostic(message: string): void {
   const position = /script\.cs\((\d+),(\d+)\)/.exec(message)

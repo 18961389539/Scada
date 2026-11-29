@@ -563,6 +563,8 @@
     "acknowledgeWrites": "确认未知命令",
     "areaRequired": "请选择有组态权限的区域",
     "areasLoadFailed": "区域列表加载失败",
+    "librariesLoadFailed": "脚本库目录加载失败，已保留上次列表。",
+    "referencesLoadFailed": "脚本引用加载失败，已保留上次结果。",
     "checkFailed": "检查失败",
     "checkPassed": "检查通过",
     "compileScript": "编译",
@@ -1298,7 +1300,9 @@
     "certExpiring": "有 30 天内到期的受信任或本机 OPC 证书：{0}",
     "acquisitionLoadFailed": "采集路径状态读取失败，已保留设备列表，但暂不可切换主备路径。",
     "acquisitionLoadIssue": "采集路径状态读取失败",
-    "cpu": "CPU 类型"
+    "cpu": "CPU 类型",
+    "channelsLoadFailed": "通道目录加载失败，已保留上次列表。在目录恢复前请不要更改通道绑定。",
+    "channelsUnavailable": "通道目录加载失败，暂不能更改通道绑定。"
   },
   "editDialog": {
     "discard": "放弃修改",
@@ -2792,6 +2796,7 @@
   },
   "overviewView": {
     "alarmListFailed": "报警列表加载失败",
+    "devicesFailed": "设备目录加载失败，已保留上次分区。只有区域确认权的操作员在目录恢复前可能看不到部分确认按钮。",
     "k014935": "最近采集",
     "k01f2c1": "设备",
     "k0373ff": "在线",

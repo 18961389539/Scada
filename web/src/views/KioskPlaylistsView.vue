@@ -11,6 +11,7 @@
       </div>
     </header>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" data-test="kiosk-playlists-error" />
+    <el-alert v-if="screenError" :title="screenError" type="warning" show-icon :closable="false" data-test="kiosk-playlists-screens-error" />
     <el-table v-loading="loading" :data="playlists" stripe empty-text="" data-test="kiosk-playlists-table">
       <el-table-column :label="$t('kioskPlaylists.name')" prop="name" min-width="160" />
       <el-table-column :label="$t('kioskPlaylists.screens')" min-width="220">
@@ -100,18 +101,22 @@ async function reload(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const [list, screens] = await Promise.all([
+    const [listResult, screensResult] = await Promise.allSettled([
       kioskPlaylistApi.list(),
-      screenApi.list().catch(reason => {
-        screenError.value = errorMessage(reason, tr('kioskPlaylists.screensFailed'))
-        return [] as ScreenSummary[]
-      })
+      screenApi.list()
     ])
-    playlists.value = list
-    publishedScreens.value = screens.filter(item => item.publishedRevision != null)
-    if (!screenError.value) screenError.value = ''
-  } catch (reason) {
-    loadError.value = errorMessage(reason, tr('kioskPlaylists.loadFailed'))
+    if (listResult.status === 'fulfilled') {
+      playlists.value = listResult.value
+      loadError.value = ''
+    } else {
+      loadError.value = errorMessage(listResult.reason, tr('kioskPlaylists.loadFailed'))
+    }
+    if (screensResult.status === 'fulfilled') {
+      publishedScreens.value = screensResult.value.filter(item => item.publishedRevision != null)
+      screenError.value = ''
+    } else {
+      screenError.value = errorMessage(screensResult.reason, tr('kioskPlaylists.screensFailed'))
+    }
   } finally {
     loading.value = false
   }

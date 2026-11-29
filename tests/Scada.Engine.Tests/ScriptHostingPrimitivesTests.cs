@@ -16,7 +16,7 @@ public sealed class ScriptHandshakeTests
     public void ReportsMissingHandshake()
     {
         var error = Assert.IsType<string>(ScriptHandshake.Validate(null, ScriptProtocol.Version));
-        Assert.Contains("did not announce", error, StringComparison.Ordinal);
+        Assert.Contains("未报告协议版本", error, StringComparison.Ordinal);
     }
 
     [Fact]

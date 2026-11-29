@@ -46,7 +46,7 @@ public sealed class CSharpScriptTests
         Assert.True(compiled.Success, string.Join(";", compiled.Diagnostics));
         var result = await host.RunAsync(new CSharpScriptRequest("", "run", source));
         Assert.False(result.Success);
-        Assert.Contains("not configured", result.Error, StringComparison.Ordinal);
+        Assert.Contains("串口配置「scanner」不存在。", result.Error, StringComparison.Ordinal);
         Assert.Contains(result.SerialUses!, use => use.Profile == "scanner" && !use.Ok);
     }
 

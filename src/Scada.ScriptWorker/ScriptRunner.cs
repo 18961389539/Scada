@@ -31,7 +31,7 @@ internal static class ScriptRunner
             await script.ExecuteAsync(context, timeout.Token);
             var snapshot = context.Snapshot();
             if (snapshot.Outputs.Count > CSharpScriptLimits.MaxOutputs || snapshot.Writes.Count > CSharpScriptLimits.MaxWritableTags || snapshot.Logs.Length > CSharpScriptLimits.MaxLogs)
-                throw new WorkerRequestException(ScriptProtocol.ErrorLimits, "Result limits exceeded.");
+                throw new WorkerRequestException(ScriptProtocol.ErrorLimits, "脚本结果超出限制。");
             return new(request.Id, true, compiled.Outputs,
                 new Dictionary<string, double>(snapshot.Outputs), new Dictionary<int, double>(snapshot.Writes), [],
                 Logs: snapshot.Logs, Trace: snapshot.Trace, SerialUses: snapshot.SerialUses);

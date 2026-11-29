@@ -32,12 +32,14 @@
           <el-option v-for="p in textProtocols" :key="p.value" :label="p.label" :value="p.value" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="channelChoices.length || channelBound" :label="$t('devicesView.channel')">
-        <el-select v-model="form.channelId" clearable style="width: 100%" data-test="device-channel" :placeholder="$t('devicesView.channelNone')" @change="channelChanged">
+      <el-form-item v-if="channelChoices.length || channelBound || channelsError" :label="$t('devicesView.channel')">
+        <el-select v-model="form.channelId" clearable style="width: 100%" data-test="device-channel" :placeholder="$t('devicesView.channelNone')" :disabled="!!channelsError" @change="channelChanged">
           <el-option :label="$t('devicesView.channelNone')" :value="null" />
           <el-option v-for="c in channelChoices" :key="c.id" :label="`#${c.id} · ${c.name}`" :value="c.id" />
+          <el-option v-if="channelBound && !channelChoices.some(c => c.id === form.channelId)" :label="`#${form.channelId}`" :value="form.channelId" />
         </el-select>
-        <div class="tiny muted">{{ $t('devicesView.channelHint') }}</div>
+        <div v-if="channelsError" class="tiny danger">{{ $t('devicesView.channelsUnavailable') }}</div>
+        <div v-else class="tiny muted">{{ $t('devicesView.channelHint') }}</div>
       </el-form-item>
       <el-form-item v-if="showHostPort" :label="$t('devicesView.k2e8a0c')" prop="host" :error="fieldErrors.host">
         <el-input v-model="form.host" data-test="device-host" :disabled="channelBound" placeholder="127.0.0.1" />
@@ -114,11 +116,13 @@
             <el-option v-for="g in standbyGateways" :key="g.id" :label="`#${g.id} · ${g.name}`" :value="g.id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="channelChoices.length || form.standbyChannelId" :label="$t('devicesView.standbyChannel')">
-          <el-select v-model="form.standbyChannelId" clearable style="width: 100%" data-test="device-standby-channel">
+        <el-form-item v-if="channelChoices.length || form.standbyChannelId || channelsError" :label="$t('devicesView.standbyChannel')">
+          <el-select v-model="form.standbyChannelId" clearable style="width: 100%" data-test="device-standby-channel" :disabled="!!channelsError">
             <el-option :label="$t('devicesView.channelNone')" :value="null" />
             <el-option v-for="c in channelChoices" :key="c.id" :label="`#${c.id} · ${c.name}`" :value="c.id" />
+            <el-option v-if="form.standbyChannelId && !channelChoices.some(c => c.id === form.standbyChannelId)" :label="`#${form.standbyChannelId}`" :value="form.standbyChannelId" />
           </el-select>
+          <div v-if="channelsError" class="tiny danger">{{ $t('devicesView.channelsUnavailable') }}</div>
         </el-form-item>
         <el-form-item v-if="showHostPort" :label="$t('devicesView.standbyHost')">
           <el-input v-model="form.standbyHost" data-test="device-standby-host" placeholder="10.0.0.2" />
@@ -180,7 +184,7 @@ import { applyFieldErrors, clearFieldErrors, serverFormErrors, type FieldErrorMa
 import { focusFormError, useEditDialog } from '../../composables/useEditDialog'
 import ConnectionGuidance from '../ConnectionGuidance.vue'
 
-const props = defineProps<{ areas: Area[]; channels: ChannelInfo[] }>()
+const props = defineProps<{ areas: Area[]; channels: ChannelInfo[]; channelsError?: string }>()
 const emit = defineEmits<{ saved: [device: Device, gatewayId: number | null] }>()
 const auth = useAuthStore()
 
@@ -329,10 +333,10 @@ function protocolChanged(): void {
   if (form.protocol === 'Inovance' || form.protocol === 'Xinje' || form.protocol === 'Delta') form.byteOrder = 'CDAB'
   if (form.protocol === 'Iec61850') { form.enabled = false; options.useReports = false }
   // 换协议后原来的通道不再匹配，应当解绑而不是留一个必然被服务端拒绝的组合。
-  if (form.channelId != null && !channelChoices.value.some(c => c.id === form.channelId)) form.channelId = null
+  if (!props.channelsError && form.channelId != null && !channelChoices.value.some(c => c.id === form.channelId)) form.channelId = null
 }
 watch(() => options.transport, (transport) => {
-  if (transport === 'Tcp' && form.channelId != null) form.channelId = null
+  if (!props.channelsError && transport === 'Tcp' && form.channelId != null) form.channelId = null
 })
 // 选中通道后把端点回填到表单，仅用于展示；真正的下发在服务端保存时完成。
 function channelChanged(value: number | null): void {

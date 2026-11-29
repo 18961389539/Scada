@@ -142,7 +142,7 @@
       <el-pagination :current-page="page" :page-size="PAGE_SIZE" :total="deviceTotal" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="device-pagination" @update:current-page="page = $event" @current-change="onPageChange" />
     </div>
 
-    <DeviceFormDialog ref="formDialog" :areas="configurableAreas" :channels="channels" @saved="onFormSaved" />
+    <DeviceFormDialog ref="formDialog" :areas="configurableAreas" :channels="channels" :channels-error="channelsError" @saved="onFormSaved" />
     <DeviceTestDialog ref="testDialog" :can-open-certificates="canOpenCertificates" @diagnose="openDiagnostics" @certificates="certificatesVisible = true" />
     <OpcCertificatesDialog v-model="certificatesVisible" :devices="certificateDevices" :include-center="globalConfigure" />
     <SimulationDialog v-model="simulationVisible" :device="simulationDevice" />
@@ -195,6 +195,7 @@ const areas = ref<Area[]>([])
 const areasError = ref('')
 // 通道是全局对象，只有全局配置权限能改；没有权限的用户只能沿用设备上已下发的端点。
 const channels = ref<ChannelInfo[]>([])
+const channelsError = ref('')
 const configurableAreas = computed(() => areas.value.filter(a => can(auth.user, 'Configure', a.id)))
 function canConfigureDevice(row: Device): boolean { return can(auth.user, 'Configure', row.areaId) }
 const certificateDevices = computed(() => certificateList.value.filter(d => can(auth.user, 'Configure', d.areaId)))
@@ -340,6 +341,7 @@ const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
   if (loadError.value) issues.push({ id: 'load', test: 'devices-load-error', level: 'error', message: loadError.value, detail: tr('configurationUx.loadHelp'), action: tr('common.retry'), actionTest: 'devices-load-retry' })
   if (areasError.value) issues.push({ id: 'areas', test: 'devices-areas-error', level: 'warning', message: areasError.value, action: tr('common.retry'), actionTest: 'devices-areas-retry' })
+  if (channelsError.value) issues.push({ id: 'channels', test: 'devices-channels-error', level: 'warning', message: channelsError.value, action: tr('common.retry'), actionTest: 'devices-channels-retry' })
   if (healthError.value) issues.push({ id: 'health', test: 'devices-health-error', level: 'warning', message: healthError.value, action: tr('common.retry'), actionTest: 'devices-health-retry' })
   if (actionError.value) issues.push({ id: 'action', test: 'devices-action-error', level: 'error', message: actionError.value })
   if (acquisitionError.value) issues.push({ id: 'acquisition', test: 'devices-acquisition-error', level: 'error', message: acquisitionError.value, action: tr('common.retry'), actionTest: 'devices-acquisition-retry' })
@@ -348,6 +350,7 @@ const pageIssues = computed<PageIssue[]>(() => {
 })
 function onStatusAction(id: string): void {
   if (id === 'load' || id === 'areas') void load()
+  if (id === 'channels') void loadAreasAndChannels()
   if (id === 'health') void loadHealth()
   if (id === 'acquisition') void loadAcquisition()
   if (id === 'certs') certificatesVisible.value = true
@@ -536,8 +539,8 @@ async function loadDevices(): Promise<void> {
 async function loadAreasAndChannels(): Promise<void> {
   const version = ++catalogVersion
   const [channelList, areaList] = await Promise.all([
-    // 通道读取失败不该挡住设备列表：没有通道时只是不能改绑定。
-    channelApi.list().catch(() => [] as ChannelInfo[]),
+    // 通道读取失败不该挡住设备列表：保留上次成功的目录，并禁止在目录未知时改绑定。
+    channelApi.list().then(list => { if (version === catalogVersion) channelsError.value = ''; return list }).catch((error) => { if (version === catalogVersion) channelsError.value = errorMessage(error, tr('devicesView.channelsLoadFailed')); return channels.value }),
     areaApi.list().then(list => { if (version === catalogVersion) areasError.value = ''; return list }).catch((error) => { if (version === catalogVersion) areasError.value = errorMessage(error, tr('devicesView.areasLoadFailed')); return areas.value })
   ])
   if (version !== catalogVersion) return

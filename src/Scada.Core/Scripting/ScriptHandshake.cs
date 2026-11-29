@@ -7,9 +7,9 @@ public static class ScriptHandshake
 {
     public static string? Validate(CSharpScriptHello? hello, int expectedVersion)
     {
-        if (hello is null) return "Script worker did not announce its protocol version.";
+        if (hello is null) return "脚本工作进程未报告协议版本。";
         if (hello.ProtocolVersion != expectedVersion)
-            return $"Script worker protocol v{hello.ProtocolVersion} does not match server v{expectedVersion}; redeploy the server and its ScriptWorker directory together.";
+            return $"脚本工作进程协议版本为 v{hello.ProtocolVersion}，与服务器版本 v{expectedVersion} 不一致，请把服务器和 ScriptWorker 目录一并重新部署。";
         return null;
     }
 }
