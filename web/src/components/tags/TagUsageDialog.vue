@@ -6,6 +6,9 @@
     </div>
     <p class="tiny muted">{{ $t('tagUsage.hint') }}</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon data-test="tag-usage-error" />
+    <el-alert v-if="candidatesError" :title="candidatesError" type="warning" :closable="false" show-icon data-test="tag-usage-candidates-error">
+      <el-button size="small" data-test="tag-usage-candidates-retry" @click="loadCandidates">{{ $t('common.retry') }}</el-button>
+    </el-alert>
     <el-alert v-if="usage?.unreadable" :title="$t('tagUsage.unreadable')" type="warning" :closable="false" show-icon />
     <div v-loading="loading" class="usage-body">
       <el-empty v-if="!loading && !usage?.references.length" :description="$t('tagUsage.empty')" :image-size="48" />
@@ -51,7 +54,7 @@ const emit = defineEmits<{ changed: [] }>()
 const visible = ref(false)
 const tag = ref<Tag | null>(null)
 const usage = ref<TagUsage | null>(null)
-const loading = ref(false), error = ref('')
+const loading = ref(false), error = ref(''), candidatesError = ref('')
 const targetId = ref<number | null>(null), busy = ref(false)
 const candidates = ref<Tag[]>([])
 const notice = ref(''), published = ref<TagUsageRef[]>([])
@@ -83,6 +86,7 @@ function open(row: Tag): void {
   usage.value = null
   candidates.value = props.fallbackCandidates
   error.value = ''
+  candidatesError.value = ''
   targetId.value = null
   notice.value = ''
   published.value = []
@@ -92,13 +96,19 @@ function open(row: Tag): void {
 }
 
 async function loadCandidates(): Promise<void> {
-  try { candidates.value = await tagApi.list() } catch { /* 保留当前页测点作为候选 */ }
+  try {
+    candidates.value = await tagApi.list()
+    candidatesError.value = ''
+  } catch (reason) {
+    candidatesError.value = errorMessage(reason, tr('tagUsage.candidatesIncomplete'))
+  }
 }
 
 function reset(): void {
   tag.value = null
   usage.value = null
   error.value = ''
+  candidatesError.value = ''
   targetId.value = null
   notice.value = ''
   published.value = []

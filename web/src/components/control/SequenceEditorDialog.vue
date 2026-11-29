@@ -1,6 +1,7 @@
 <template>
   <el-dialog v-model="visible" :title="form.id ? $t('controlView.k38ca13') : $t('controlView.k69e7ba')" width="1240px" :before-close="guard.beforeClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" data-test="sequence-dialog" @keydown="guard.onKey">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="sequence-save-error" />
+    <el-alert v-if="validateError" :title="validateError" type="warning" :closable="false" show-icon style="margin-bottom: 8px" data-test="sequence-validate-error" />
     <div :inert="saving" :aria-busy="saving">
     <el-form label-width="90px" size="small" :disabled="saving">
       <el-form-item :label="$t('controlView.k1be7ae')"><el-input v-model="form.name" maxlength="100" data-test="sequence-name" /></el-form-item>
@@ -120,7 +121,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ saved: [] }>()
 
-const visible = ref(false), saving = ref(false), error = ref('')
+const visible = ref(false), saving = ref(false), error = ref(''), validateError = ref('')
 const optionalText = (value: string | null | undefined): string | null => value === '' || value == null ? null : value
 const form = reactive<{ id?: number; name: string; areaId: number; description: string | null; dualApproval: boolean; revision: number; steps: ControlStep[] }>({ name: '', areaId: 1, description: null, dualApproval: false, revision: 0, steps: [] })
 let disposed = false
@@ -158,11 +159,22 @@ function addStep(type: ControlStepType = 'write'): void {
   if (editorMode.value === 'flow') { const ys = form.steps.map(s => s.y ?? 0); step.x = 20; step.y = (ys.length ? Math.max(...ys) : 0) + 112 }
   form.steps.push(step); selectedStepId.value = step.id!; scheduleValidate()
 }
+let validateSeq = 0
 function scheduleValidate(): void {
   window.clearTimeout(validateTimer)
   validateTimer = window.setTimeout(async () => {
-    if (!form.steps.length) { validation.value = null; return }
-    try { validation.value = await controlApi.validateSequence({ ...form, name: form.name || 'x', steps: cleanSteps() }) } catch { /* 校验接口失败时不阻断编辑，保存时后端仍会校验 */ }
+    if (!form.steps.length) { validation.value = null; validateError.value = ''; return }
+    const token = ++validateSeq
+    try {
+      const result = await controlApi.validateSequence({ ...form, name: form.name || 'x', steps: cleanSteps() })
+      if (token !== validateSeq) return
+      validation.value = result
+      validateError.value = ''
+    } catch (reason) {
+      if (token !== validateSeq) return
+      validation.value = null
+      validateError.value = errorMessage(reason, tr('controlView.validateFailed'))
+    }
   }, 300)
 }
 // 改编号时同步改写其他步骤对它的引用，避免断链。
@@ -197,7 +209,7 @@ function open(row?: ControlSequence): void {
   if (!row && areaId == null) return
   Object.assign(form, row ? { id: row.id, name: row.name, areaId: row.areaId, description: row.description, dualApproval: row.dualApproval, revision: row.revision, steps: JSON.parse(JSON.stringify(row.steps)) }
     : { id: undefined, name: '', areaId, description: null, dualApproval: false, revision: 0, steps: [] })
-  selectedStepId.value = null; validation.value = null; error.value = ''; visible.value = true
+  selectedStepId.value = null; validation.value = null; validateError.value = ''; error.value = ''; visible.value = true
   if (row) scheduleValidate()
 }
 

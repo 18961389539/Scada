@@ -9,6 +9,9 @@
     </div>
     <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="calc-job-read-error" />
     <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="calc-job-areas-error" />
+    <el-alert v-if="devicesError" :title="devicesError" type="warning" :closable="false" show-icon data-test="calc-job-devices-error">
+      <el-button size="small" data-test="calc-job-devices-retry" @click="loadCatalog()">{{ $t('common.retry') }}</el-button>
+    </el-alert>
     <el-alert v-if="librariesError" :title="librariesError" type="warning" :closable="false" show-icon data-test="calc-job-libraries-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="calc-job-action-error" />
     <p class="page-desc">{{ $t('calcJobsView.k42436e') }}</p>
@@ -292,7 +295,7 @@ const rows = ref<CalcJobInfo[]>([]), tags = ref<Tag[]>([]), devices = ref<Device
 const libraries = ref<ScriptLibrary[]>([]), libraryUsersById = ref<Record<number, ScriptJobReference[]>>({}), libraryDialog = ref(false), librarySaving = ref(false), libraryError = ref('')
 const libraryForm = ref<{ id: number | null; name: string; source: string; revision: number }>({ id: null, name: '', source: '', revision: 0 })
 const references = ref<ScriptReferenceList | null>(null)
-const referencesError = ref(''), referencesJobId = ref<number | null>(null), librariesError = ref('')
+const referencesError = ref(''), referencesJobId = ref<number | null>(null), librariesError = ref(''), devicesError = ref('')
 const rollbackDialog = ref(false), rollbackHistory = ref<CalcJobPublication[]>([])
 const loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), actionError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
 const snapshotDialog = ref(false), snapshots = ref<CalcJobSnapshot[]>([]), snapshotJob = ref<CalcJob | null>(null), snapshotError = ref('')
@@ -527,7 +530,7 @@ let refreshing = false
 // 只在首屏、手动刷新与写操作后加载；打开脚本库弹窗时 openLibraries() 会单独取最新列表。
 async function loadCatalog(): Promise<void> {
   const [tagList, deviceList, areaList, scriptCapabilities, libraryList] = await Promise.all([
-    tagApi.list(), deviceApi.list().catch(() => devices.value),
+    tagApi.list(), deviceApi.list().then(list => { devicesError.value = ''; return list }).catch((error) => { devicesError.value = errorMessage(error, tr('calcJobsView.devicesLoadFailed')); return devices.value }),
     areaApi.list().then(list => { areasError.value = ''; return list }).catch((error) => { areasError.value = errorMessage(error, tr('calcJobsView.areasLoadFailed')); return areas.value }),
     calcJobApi.capabilities().then(result => { capabilitiesError.value = ''; return result }).catch(error => { capabilitiesError.value = errorMessage(error, tr('calcJobsView.csharpDisabled')); return null }),
     calcJobApi.libraries().then(list => { librariesError.value = ''; return list }).catch((error) => { librariesError.value = errorMessage(error, tr('calcJobsView.librariesLoadFailed')); return libraries.value })

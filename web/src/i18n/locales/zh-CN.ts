@@ -409,6 +409,8 @@ export default {
     offlineDevices: '仅显示离线或通信异常的设备', offlineDevicesFailed: '离线设备状态读取失败',
     writeReferenceWarning: '参考值质量异常或尚未校验，请核对采样时间；下发仍需通过服务端检查。',
     pathSwitching: '正在切换采集路径，数值暂不确定',
+    acquisitionUnknown: '采集路径状态未知，无法确认是否正在切源。',
+    qualityPathUnknown: '{0}（采集路径未知）',
     invalidWrite: '请输入量程内的有效数值；整数测点不接受小数。',
     connection: { connected: '推送已连接', connecting: '推送连接中', reconnecting: '推送重连中', disconnected: '推送已断开' }
   },
@@ -580,6 +582,7 @@ export default {
     openShortcuts: '快捷键',
     unverifiedTags: '{0} 个测点质量异常或数据过期',
     pathSwitching: '正在切换采集路径，数值暂不确定',
+    acquisitionUnknown: '采集路径状态未知，无法确认是否正在切源。',
     closeDialog: '关闭此对话框',
     popupTitle: '弹出画面',
     chooseMonitor: '更换显示器'
@@ -1009,6 +1012,7 @@ export default {
     replaceDone: '已替换 {0} 处引用；{1} 个已发布画面需要重新发布。',
     replaceDoneNoPublish: '已替换 {0} 处引用。',
     replaceFailed: '替换失败：{0}',
+    candidatesIncomplete: '测点目录加载失败，替换目标仅包含当前已加载的测点，不是完整清单。',
     notEditable: '有引用不在你的配置权限内，无法自动替换。',
     calculatedBlocked: '计算测点表达式引用需手动修改。',
     publishedHint: '已发布画面保持不可变，替换后请重新发布。',
@@ -1040,7 +1044,8 @@ export default {
     alarmPaused: '报警暂停轮播',
     soundMuted: '已静音',
     soundOn: '播音',
-    criticalTitle: '严重报警'
+    criticalTitle: '严重报警',
+    alarmsHydrateFailed: '未确认报警快照加载失败，当前不能当作没有未确认报警。'
   },
   importPreview: {
     titleTags: '导入测点预览',

@@ -119,6 +119,7 @@
           </div>
         </el-form-item>
         <el-alert v-if="writeTag && !unread(writeTag.id) && tagPathSwitching(writeTag)" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.pathSwitching')" data-test="write-path-switching" />
+        <el-alert v-else-if="writeTag && !unread(writeTag.id) && acquisitionError" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.acquisitionUnknown')" data-test="write-path-unknown" />
         <el-alert v-else-if="writeTag && !unread(writeTag.id) && (sampleStale(writeTag) || qualityOf(writeTag.id) !== 'Good')" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.writeReferenceWarning')" data-test="write-reference-warning" />
         <el-alert type="warning" :closable="false" show-icon :title="writeRequestId ? $t('realtimeView.ke50c4d') : $t('realtimeView.k7868f7')" />
         <el-alert v-if="writeError" type="error" :closable="false" show-icon :title="writeError" style="margin-top: 8px" data-test="realtime-write-error" />
@@ -194,11 +195,15 @@ const totalCount = ref(0)
 const abnormalTotal = ref(0)
 const deviceIndex = computed(() => new Map(devices.value.map(device => [device.id, device])))
 const acquisitionByDevice = ref<Record<number, import('../types').DeviceAcquisitionInfo>>({})
+const acquisitionError = ref('')
 async function loadAcquisition(): Promise<void> {
   try {
     const rows = await deviceApi.acquisition()
     acquisitionByDevice.value = Object.fromEntries(rows.map(row => [row.deviceId, row]))
-  } catch { /* 切源提示失败时仍显示普通质量 */ }
+    acquisitionError.value = ''
+  } catch (error) {
+    acquisitionError.value = errorMessage(error, tr('realtimeMonitor.acquisitionUnknown'))
+  }
 }
 function tagPathSwitching(tag: Tag): boolean {
   if (tag.deviceId == null) return false
@@ -288,10 +293,14 @@ const pageIssues = computed<PageIssue[]>(() => {
   if (alarmError.value) issues.push({ id: 'alarms', test: 'realtime-alarm-error', level: 'warning', message: alarmError.value })
   if (alarmsCapped.value && !alarmError.value) issues.push({ id: 'capped', test: 'realtime-alarm-capped', level: 'warning', message: tr('realtimeMonitor.alarmsLimited') })
   if (screenError.value) issues.push({ id: 'screen', test: 'realtime-screen-error', level: 'warning', message: screenError.value })
+  if (acquisitionError.value) issues.push({ id: 'acquisition', test: 'realtime-acquisition-error', level: 'warning', message: acquisitionError.value, action: tr('realtimeMonitor.retry'), actionTest: 'realtime-acquisition-retry' })
   if (staleCount.value && !frozen.value) issues.push({ id: 'stale', test: 'realtime-stale', level: 'warning', message: tr('realtimeMonitor.staleCount', [staleCount.value]), action: tr('realtimeMonitor.retry'), actionTest: 'realtime-stale-retry' })
   return issues
 })
-function onStatusAction(): void { void refresh() }
+function onStatusAction(id?: string): void {
+  if (id === 'acquisition') { void loadAcquisition(); return }
+  void refresh()
+}
 const scopedAlarmCount = computed(() => tags.value.reduce((total, tag) => total + alarmsFor(tag.id).length, 0))
 const emptyText = computed(() => loadError.value || configError.value || attentionError.value || (!configReady.value || deviceState.value === 'offline' && !attentionReady.value ? tr('realtimeMonitor.loading') : hasFilters.value ? tr('realtimeMonitor.noMatch') : tr('realtimeView.k1b4bde')))
 // 把三种"无行可显示"的原因分开：加载中显示骨架、失败显示错误+重试、其余才是真正的空结果。
@@ -324,7 +333,9 @@ function qualityText(tag: Tag): string {
   if (qualityOf(tag.id) !== 'Good' && tagPathSwitching(tag)) return tr('realtimeMonitor.pathSwitching')
   const quality = qualityOf(tag.id)
   const label = quality === 'Good' ? tr('realtimeMonitor.good') : qualityLabels[quality]
-  return withSimulationLabel(label, values[tag.id]?.simulated)
+  const text = withSimulationLabel(label, values[tag.id]?.simulated)
+  if (acquisitionError.value) return tr('realtimeMonitor.qualityPathUnknown', [text])
+  return text
 }
 function alarmsFor(tagId: number): AlarmEvent[] { return alarmIndex.value.get(tagId) ?? [] }
 function alarmText(tag: Tag): string {

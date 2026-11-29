@@ -22,6 +22,10 @@
       <strong>{{ $t('alarmReconnect.missedTitle') }}</strong>
       <span>{{ $t('alarmReconnect.missedBody', [missedCriticalNotice.count]) }}</span>
     </div>
+    <div v-if="alarmsHydrateError" class="kiosk-critical-banner" role="alert" data-test="kiosk-alarms-hydrate-error">
+      <strong>{{ alarmsHydrateError }}</strong>
+      <el-button link type="primary" data-test="kiosk-alarms-hydrate-retry" @click="hydrateActiveAlarms">{{ $t('common.retry') }}</el-button>
+    </div>
     <div class="kiosk-chrome">
       <button
         type="button"
@@ -113,6 +117,7 @@ const current = ref(Number.isFinite(id.value) ? id.value : 0)
 const currentIndex = computed(() => Math.max(0, playlist.value.indexOf(current.value)))
 const alarmPaused = ref(false)
 const criticalBanner = ref('')
+const alarmsHydrateError = ref('')
 let openAlarms = new Map<number, AlarmEvent>()
 let timer: number | undefined
 let disposeAlarm: (() => void) | undefined
@@ -151,8 +156,10 @@ async function hydrateActiveAlarms(): Promise<void> {
   try {
     const page = await alarmApi.queryPage({ live: true, state: 'unack', offset: 0, limit: 200 })
     for (const alarm of page.items) onAlarmEvent('raise', alarm)
-  } catch {
-    /* 启动时拉不到活动报警不阻断大屏，后续仍按推送更新。 */
+    alarmsHydrateError.value = ''
+  } catch (reason) {
+    // 失败时不把当前态势当成没有未确认报警：已收到的推送保留，并给出可重试的非阻断提示。
+    alarmsHydrateError.value = errorMessage(reason, tr('kioskUx.alarmsHydrateFailed'))
   }
 }
 let disposeStatusReconnect: (() => void) | undefined

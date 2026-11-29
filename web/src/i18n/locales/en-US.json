@@ -565,6 +565,7 @@
     "areasLoadFailed": "Area list could not be loaded",
     "librariesLoadFailed": "Could not load script libraries. The last successful list is kept.",
     "referencesLoadFailed": "Could not load script references. The last successful result is kept.",
+    "devicesLoadFailed": "Could not load the device catalog. The last successful list is kept. Device names in tag pickers may be incomplete.",
     "checkFailed": "Check failed",
     "checkPassed": "Check passed",
     "compileScript": "Compile",
@@ -929,6 +930,7 @@
   },
   "controlView": {
     "areasLoadFailed": "Area list could not be loaded",
+    "validateFailed": "Sequence validation could not be completed. The previous pass mark was cleared. You can keep editing; the server still validates on save.",
     "expired": "Expired",
     "k00bc51": "The sequence definition changed after this run; the flow shows the current definition.",
     "k01f2c1": "Device",
@@ -4377,6 +4379,7 @@
     "kb535b0": "Tag name must be 1–100 characters",
     "kb5c05c": "S7 addresses are byte offsets from 0; Bool also takes a bit offset; input area I is read-only.",
     "kb70f0d": "Delete this tag?",
+    "usageCheckFailed": "Could not check tag references, so deletion was cancelled. Retry before deleting.",
     "kb92888": "Tag names are duplicated. Adjust the prefix or start index.",
     "kb9ae89": "Count",
     "kc0769b": "{0}_copy",

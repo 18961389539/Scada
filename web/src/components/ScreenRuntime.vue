@@ -38,6 +38,10 @@
       <p v-if="deviceError && needsDeviceCatalog" class="runtime-status-item danger" data-test="runtime-device-error">{{ deviceError }}</p>
       <p v-if="tagError" class="runtime-status-item danger" data-test="runtime-tag-error">{{ tagError }}</p>
       <p v-if="pathSwitching" class="runtime-status-item warn" data-test="runtime-path-switching">{{ $t('screenUx.pathSwitching') }}</p>
+      <p v-if="acquisitionError" class="runtime-status-item warn" data-test="runtime-acquisition-error">
+        <span>{{ acquisitionError }}</span>
+        <el-button size="small" data-test="runtime-acquisition-retry" @click="loadAcquisition(true)">{{ $t('common.retry') }}</el-button>
+      </p>
       <p v-if="unverifiedCount" class="runtime-status-item warn" data-test="runtime-quality">{{ $t('screenUx.unverifiedTags', [unverifiedCount]) }}</p>
       <p v-if="sequenceError" class="runtime-status-item danger" data-test="runtime-sequence-error">{{ sequenceError }}</p>
       <p v-if="recipeError" class="runtime-status-item danger" data-test="runtime-recipe-error">{{ recipeError }}</p>
@@ -259,16 +263,21 @@ const unverifiedCount = computed(() => {
   return count
 })
 const acquisitionByDevice = ref<Record<number, DeviceAcquisitionInfo>>({})
+const acquisitionError = ref('')
 let lastAcquisitionLoad = 0
 async function loadAcquisition(force = false): Promise<void> {
-  if (replayMode.value || isPreview.value) return
+  if (replayMode.value || isPreview.value) { acquisitionError.value = ''; return }
   if (!force && Date.now() - lastAcquisitionLoad < 5000) return
   try {
     const rows = await deviceApi.acquisition()
     if (disposed) return
     acquisitionByDevice.value = Object.fromEntries(rows.map(row => [row.deviceId, row]))
     lastAcquisitionLoad = Date.now()
-  } catch { /* 切源提示失败时仍显示普通质量文案 */ }
+    acquisitionError.value = ''
+  } catch (error) {
+    if (disposed) return
+    acquisitionError.value = errorMessage(error, tr('screenUx.acquisitionUnknown'))
+  }
 }
 const pathSwitching = computed(() => {
   if (replayMode.value || isPreview.value) return false
@@ -305,7 +314,7 @@ watch(deviceError, message => { if (message && needsDeviceCatalog.value) reportR
 watch(alarmError, message => { if (message) reportRuntime('alarmLoadFailed', message) })
 watch(historyError, message => { if (message) reportRuntime('historyLoadFailed', message) })
 watch(connected, (value, previous) => { if (!value && previous) reportRuntime('connectionLost', tr('screenRuntime.reconnectingSnapshotRefresh')) })
-const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || unverifiedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value))
+const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value))
 watch(boundIds, () => { if (props.suspended) return; void resubscribe(); void poll() })
 watch(lineTagIds, () => { void loadHistory() })
 let replayAuxAt = 0

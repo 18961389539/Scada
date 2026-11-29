@@ -409,6 +409,8 @@ export default {
     offlineDevices: 'Offline or faulted devices only', offlineDevicesFailed: 'Could not load offline device status',
     writeReferenceWarning: 'The reference value has bad quality or is unverified. Check its sample time; server-side checks still apply.',
     pathSwitching: 'Switching acquisition path; values are temporarily uncertain',
+    acquisitionUnknown: 'Acquisition path status is unknown; it is not possible to tell whether a path switch is in progress.',
+    qualityPathUnknown: '{0} (acquisition path unknown)',
     invalidWrite: 'Enter a valid value within the configured range. Integer points do not accept decimals.',
     connection: { connected: 'Push connected', connecting: 'Push connecting', reconnecting: 'Push reconnecting', disconnected: 'Push disconnected' }
   },
@@ -580,6 +582,7 @@ export default {
     openShortcuts: 'Shortcuts',
     unverifiedTags: '{0} tags have bad quality or stale data',
     pathSwitching: 'Switching acquisition path; values are temporarily uncertain',
+    acquisitionUnknown: 'Acquisition path status is unknown; it is not possible to tell whether a path switch is in progress.',
     closeDialog: 'Close this dialog',
     popupTitle: 'Popup screen',
     chooseMonitor: 'Choose another display'
@@ -1009,6 +1012,7 @@ export default {
     replaceDone: 'Replaced {0} reference(s); {1} published screen(s) need republishing.',
     replaceDoneNoPublish: 'Replaced {0} reference(s).',
     replaceFailed: 'Replacement failed: {0}',
+    candidatesIncomplete: 'Could not load the full tag catalog. Replacement targets only include tags already loaded, not the complete list.',
     notEditable: 'Some references are outside your configure permissions and cannot be replaced automatically.',
     calculatedBlocked: 'Calculated tag expressions must be updated manually.',
     publishedHint: 'Published screens stay immutable; republish them after replacing references.',
@@ -1040,7 +1044,8 @@ export default {
     alarmPaused: 'Rotation paused by alarm',
     soundMuted: 'Muted',
     soundOn: 'Sound on',
-    criticalTitle: 'Critical alarm'
+    criticalTitle: 'Critical alarm',
+    alarmsHydrateFailed: 'Could not load the unacknowledged alarm snapshot. Do not treat the wall as having no unacknowledged alarms.'
   },
   importPreview: {
     titleTags: 'Tag import preview',

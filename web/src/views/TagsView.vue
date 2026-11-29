@@ -356,17 +356,19 @@ const loading = ref(false)
 const loadError = ref('')
 const devicesError = ref('')
 const actionError = ref('')
+const usageCheckTag = ref<Tag | null>(null)
 // 加载、设备目录和操作错误统一交给状态条：单条原位展开，多条折叠，避免首屏被多条 alert 占满。
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
   if (loadError.value) issues.push({ id: 'load', test: 'tags-load-error', level: 'error', message: loadError.value, detail: tr('configurationUx.loadHelp'), action: tr('common.retry'), actionTest: 'tags-load-retry' })
   if (devicesError.value) issues.push({ id: 'devices', test: 'tags-devices-error', level: 'error', message: devicesError.value, detail: tr('configurationUx.loadHelp'), action: tr('common.retry'), actionTest: 'tags-devices-retry' })
-  if (actionError.value) issues.push({ id: 'action', test: 'tags-action-error', level: 'error', message: actionError.value })
+  if (actionError.value) issues.push({ id: 'action', test: 'tags-action-error', level: 'error', message: actionError.value, action: usageCheckTag.value ? tr('common.retry') : undefined, actionTest: usageCheckTag.value ? 'tags-usage-retry' : undefined })
   return issues
 })
 function onStatusAction(id: string): void {
   if (id === 'load') void load(true)
   else if (id === 'devices') void loadDevices()
+  else if (id === 'action' && usageCheckTag.value) void remove(usageCheckTag.value)
 }
 const saving = ref(false)
 const batching = ref(false)
@@ -622,10 +624,15 @@ function openBatch(): void {
 }
 async function remove(tag: Tag): Promise<void> {
   actionError.value = ''
+  usageCheckTag.value = null
   try {
     const references = await tagApi.usage(tag.id)
     if (references.references.length || references.unreadable) { openUsage(tag); return }
-  } catch { /* 引用检查失败时交给服务端删除保护 */ }
+  } catch (error) {
+    usageCheckTag.value = tag
+    actionError.value = errorMessage(error, tr('tagsView.usageCheckFailed'))
+    return
+  }
   try {
     await ElMessageBox.confirm(`${tr('tagsView.kb70f0d')}\n\n${tr('actionUx.deleteTagCascade')}`, tr('ux.tables.confirmDelete', [tag.name]), { type: 'warning', confirmButtonText: tr('tagsView.k3755f5'), cancelButtonText: tr('tagsView.k4d0b46') })
     await tagApi.remove(tag.id)
