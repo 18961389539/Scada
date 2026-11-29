@@ -196,7 +196,7 @@ public sealed class CSharpScriptTests
             await check.CalcJobStates.Where(state => state.JobId == job.Id).ExecuteUpdateAsync(set => set.SetProperty(state => state.StateJson, "{broken"));
             using var corrupt = Engine();
             await corrupt.TickAsync(now + 4000); await corrupt.WaitForScriptsAsync(); await corrupt.FlushAsync();
-            Assert.Equal(1, writer.Calls); Assert.Contains("corrupt", Assert.Single(await corrupt.StatusAsync()).LastError);
+            Assert.Equal(1, writer.Calls); Assert.Contains("脚本状态已损坏", Assert.Single(await corrupt.StatusAsync()).LastError);
             Assert.Equal("{broken", await check.CalcJobStates.Where(state => state.JobId == job.Id).Select(state => state.StateJson).SingleAsync());
         }
         finally { SqliteConnection.ClearAllPools(); File.Delete(path); }

@@ -20,6 +20,7 @@
       </div>
 
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="serial-profile-load-error" />
+    <el-alert v-if="portsError" :title="portsError" type="warning" :closable="false" show-icon data-test="serial-profile-ports-error" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="serial-profile-action-error" />
       <el-alert v-if="list && !list.serialReady && hasActiveProfiles" :title="$t('serialProfiles.workerWarning', [list.effectiveWorkerCount])" type="warning" :closable="false" show-icon data-test="serial-profile-worker-warning" />
 
@@ -109,7 +110,7 @@
           <div class="section-title">{{ $t('serialProfiles.sectionConnection') }}</div>
           <el-row :gutter="16">
             <el-col :xs="24" :sm="12">
-              <el-form-item :label="$t('serialProfiles.port')" required>
+              <el-form-item :label="$t('serialProfiles.port')" required :error="portsError || undefined">
                 <el-select v-model="form.port" filterable allow-create default-first-option class="w-full" data-test="serial-profile-port" :placeholder="$t('serialProfiles.portPlaceholder')">
                   <el-option v-for="port in ports" :key="port" :label="port" :value="port" />
                 </el-select>
@@ -289,8 +290,14 @@ async function load(): Promise<void> {
   }
 }
 
+const portsError = ref('')
 async function loadPorts(): Promise<void> {
-  try { ports.value = await serialProfileApi.ports() } catch { ports.value = [] }
+  try {
+    ports.value = await serialProfileApi.ports()
+    portsError.value = ''
+  } catch (error) {
+    portsError.value = errorMessage(error, tr('serialProfiles.portsFailed'))
+  }
 }
 
 function openCreate(): void {

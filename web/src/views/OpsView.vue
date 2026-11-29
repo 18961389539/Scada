@@ -37,6 +37,7 @@
         <el-alert v-if="ha.runtimeSessionsTrusted === false" type="error" :closable="false" show-icon data-test="ha-sessions-untrusted" :title="$t('haOps.sessionPausedHint')" style="margin-top: 8px">
           <el-button type="danger" size="small" :loading="haBusy" data-test="ha-trust-sessions" @click="trustSessions">{{ $t('haOps.sessionTrustAction') }}</el-button>
         </el-alert>
+        <el-alert v-if="healthError" type="error" :closable="false" show-icon :title="healthError" data-test="ops-health-error" style="margin-top: 8px" />
         <el-alert v-for="warning in certWarnings" :key="warning.code" type="warning" :closable="false" show-icon :title="warning.message" data-test="ops-cert-warning" style="margin-top: 8px" />
         <el-table :data="ha.events" size="small" style="margin-top: 8px" max-height="240" :empty-text="readError || $t('opsView.kfad64b')" data-test="ha-events">
           <el-table-column :label="$t('opsView.k89b4aa')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
@@ -97,7 +98,8 @@
 
     <div id="backup" class="panel" data-test="backup-panel">
       <el-alert type="info" show-icon :closable="false" :title="$t('opsView.fullBackupHint')" data-test="backup-kind-hint" style="margin-bottom: 8px" />
-      <el-alert v-if="backupSecurity?.plaintextRisk" type="warning" show-icon :closable="false" :title="$t('opsView.plaintextRisk')" data-test="backup-plaintext-risk" style="margin-bottom: 8px" />
+      <el-alert v-if="backupSecurityError" type="error" show-icon :closable="false" :title="backupSecurityError" data-test="backup-security-error" style="margin-bottom: 8px" />
+      <el-alert v-else-if="backupSecurity?.plaintextRisk" type="warning" show-icon :closable="false" :title="$t('opsView.plaintextRisk')" data-test="backup-plaintext-risk" style="margin-bottom: 8px" />
       <div class="toolbar">
         <h3>{{ $t('opsView.k3199f6') }}</h3>
         <span class="hint">{{ $t('opsView.ka93a8d', [targets.length ? targets.map(t => $t('opsView.k86a85f', [t.name, targetKind(t.kind), t.keepLatest])).join('、') : $t('opsView.k63595e')]) }}</span>
@@ -183,6 +185,8 @@ const runs = ref<BackupRun[]>([])
 const backups = ref<BackupSummary[]>([])
 const targets = ref<{ name: string; kind: string; keepLatest: number }[]>([])
 const backupSecurity = ref<BackupSecurity | null>(null)
+const backupSecurityError = ref('')
+const healthError = ref('')
 const running = ref(false)
 const verifying = ref('')
 const downloading = ref('')
@@ -252,8 +256,8 @@ async function refresh(): Promise<void> {
   try {
     const [s, r, b, t, security, health] = await Promise.all([
       opsApi.status(), opsApi.runs(), opsApi.backups(), opsApi.targets(),
-      opsApi.backupSecurity().catch(() => null),
-      healthApi.get().catch(() => null)
+      opsApi.backupSecurity().then(value => { backupSecurityError.value = ''; return value }).catch((error) => { backupSecurityError.value = errorMessage(error, tr('opsView.backupSecurityFailed')); return null }),
+      healthApi.get().then(value => { healthError.value = ''; return value }).catch((error) => { healthError.value = errorMessage(error, tr('opsView.healthCertFailed')); return null })
     ])
     ha.value = s; runs.value = r; backups.value = b; targets.value = t
     backupSecurity.value = security

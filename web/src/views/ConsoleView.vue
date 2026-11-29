@@ -246,6 +246,7 @@ const layouts = ref<HmiLayout[]>([]), layout = ref<HmiLayout | null>(null), stat
 const screens = ref<ScreenSummary[]>([]), screensLoaded = ref(false)
 const areas = ref<Area[]>([]), devices = ref<Device[]>([])
 const screensError = ref(''), versionError = ref(''), pendingLayout = ref<HmiLayout | null>(null)
+const devicesError = ref(''), areasError = ref('')
 const fullscreen = ref(typeof document !== 'undefined' && document.fullscreenElement === document.documentElement)
 const panelMemoryKey = computed(() => `scada-console-panels:${auth.user?.id ?? auth.user?.userName ?? 'unknown'}:${layout.value?.id ?? 'none'}`)
 const refreshing = ref(false)
@@ -390,8 +391,9 @@ async function load(): Promise<void> {
       const map = new Map<number, number>()
       for (const d of list) if (d.areaId != null) map.set(d.id, d.areaId)
       deviceAreas.value = map
-    }).catch(() => {})
-    void areaApi.list().then(list => { if (isCurrent()) areas.value = list }).catch(() => {})
+      devicesError.value = ''
+    }).catch(reason => { if (isCurrent()) devicesError.value = errorMessage(reason, tr('layoutMonitor.devicesFailed')) })
+    void areaApi.list().then(list => { if (isCurrent()) { areas.value = list; areasError.value = '' } }).catch(reason => { if (isCurrent()) areasError.value = errorMessage(reason, tr('layoutMonitor.areasFailed')) })
     const binding = getLocalWorkstation()
     const hasBinding = localStorage.getItem(WORKSTATION_ID_KEY) != null || !!binding.name
     station.value = null
@@ -511,6 +513,8 @@ const monitorNotice = ref<MonitorNotice>('')
 const statusItems = computed(() => {
   const items: { test: string; text: string }[] = []
   if (screensError.value) items.push({ test: 'console-screens-error', text: screensError.value })
+  if (devicesError.value) items.push({ test: 'console-devices-error', text: devicesError.value })
+  if (areasError.value) items.push({ test: 'console-areas-error', text: areasError.value })
   if (summaryError.value || summaryStale.value) items.push({ test: 'console-summary-error', text: summaryError.value || tr('layoutMonitor.summaryStale') })
   if (versionError.value) items.push({ test: 'console-version-error', text: versionError.value })
   if (ackError.value) items.push({ test: 'console-ack-error', text: ackError.value })

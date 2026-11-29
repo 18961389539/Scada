@@ -6,6 +6,7 @@ export default {
     name: '名称', namePlaceholder: '脚本里引用这个名字，如 scanner',
     description: '说明', source: '来源', sourceDatabase: '数据库', sourceConfig: '配置文件',
     port: '端口', portPlaceholder: '选择或输入 COM3', baudRate: '波特率', dataBits: '数据位',
+    portsFailed: '本机串口枚举失败，已保留上次成功的端口列表，也可直接输入端口名。',
     parity: '校验', parityNone: '无', parityOdd: '奇', parityEven: '偶', stopBits: '停止位',
     encoding: '编码', newline: '换行', readTimeoutMs: '读取超时（毫秒）', maxReplyChars: '回复长度上限',
     dtr: 'DTR 使能', rts: 'RTS 使能', enabled: '启用', on: '启用', off: '停用',
@@ -377,6 +378,8 @@ export default {
     notFound: '指定的运行布局不存在或尚未发布，请重新选择。', unassigned: '本机工作站尚未分配已发布的布局，请联系管理员。', stationFailed: '本机工作站解析失败',
     targetRegion: '导航目标分区', summaryFailed: '报警汇总读取失败', summaryStale: '报警汇总待校验，数量未知', alarmsStale: '报警明细待校验',
     screensFailed: '画面目录读取失败', versionFailed: '布局版本校验失败', updateAvailable: '发现布局新版本 V{0}', applyUpdate: '应用新版本',
+    devicesFailed: '设备目录读取失败，报警分区可能只显示编号，确认按钮在区域未知时不开放。',
+    areasFailed: '区域目录读取失败，报警分区可能只显示编号。',
     applyConfirm: '应用新版本会先关掉浮动面板，画面还在的面板会重新打开。编号还在的区域留在当前画面，消失的区域会关闭。是否继续？', updatedAt: '报警明细更新：{0}；汇总更新：{1}',
     stationsFailed: '工作站读取失败', unsaved: '未保存修改', discardChanges: '当前修改尚未保存，确定放弃？',
     replacePreset: '套用预设将替换全部显示器和分区，是否继续？', removeMonitor: '此显示器及其全部分区将被移除，是否继续？',
@@ -454,7 +457,11 @@ export default {
     trendTag: '测点', trendLatest: '最新值', trendUnit: '单位', tableDrillHint: '双击查看该测点趋势',
     issueRecipeTemplate: '配方控件必须选择配方模板', issueRecipeTemplateMissing: '所选配方模板已不存在',
     issueActionSequence: '顺控动作必须选择顺控流程', issueActionSequenceMissing: '所选顺控流程已不存在',
-    issueActionRecipe: '配方动作必须选择配方', issueActionRecipeMissing: '所选配方已不存在'
+    issueActionRecipe: '配方动作必须选择配方', issueActionRecipeMissing: '所选配方已不存在',
+    catalogFailedRecipe: '配方目录读取失败，无法确认可选项。请重试后再选择或发布。',
+    catalogFailedSequence: '顺控目录读取失败，无法确认可选项。请重试后再选择或发布。',
+    catalogFailedScript: '脚本任务目录读取失败，无法确认可选项。请重试后再选择或发布。',
+    catalogFailedRecipeTemplate: '配方模板目录读取失败，无法确认可选项。请重试后再选择或发布。',
   },
   traceability: {
     title: '生产追溯', keywords: '生产追溯 SN 二维码 扫码 电流 电压 traceability barcode QR',
@@ -1139,6 +1146,8 @@ export default {
     noUnreleasedMomentary: "当前没有未释放或释放失败的点动",
     momentaryReleaseValue: "释放值",
     momentaryRetrying: "释放失败，正在重试",
+    sectionFailed: '该分项读取失败',
+    sectionsFailed: '部分交班分项读取失败，失败项不能当成没有数据',
   },
 
   runtimeBanners: {

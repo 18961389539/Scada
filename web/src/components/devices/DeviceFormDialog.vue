@@ -53,7 +53,7 @@
         <el-form-item :label="$t('devicesView.ka04650')"><el-select v-model="form.stopBits" :disabled="channelBound"><el-option label="1" value="One" /><el-option label="2" value="Two" /></el-select></el-form-item>
       </template>
       <template v-if="form.protocol === 'SiemensS7'">
-        <el-form-item label="CPU"><el-select v-model="form.cpu"><el-option v-for="cpu in ['S7200', 'S7300', 'S7400', 'S71200', 'S71500']" :key="cpu" :value="cpu" /></el-select></el-form-item>
+        <el-form-item :label="$t('devicesView.cpu')"><el-select v-model="form.cpu"><el-option v-for="cpu in ['S7200', 'S7300', 'S7400', 'S71200', 'S71500']" :key="cpu" :value="cpu" /></el-select></el-form-item>
         <el-form-item :label="$t('devicesView.kc40935')"><el-input-number v-model="form.rack" :min="0" :max="7" /></el-form-item>
         <el-form-item :label="$t('devicesView.k911ac3')"><el-input-number v-model="form.slot" :min="0" :max="31" /></el-form-item>
         <el-alert :title="$t('devicesView.k5b3f14')" type="info" :closable="false" />

@@ -46,9 +46,9 @@ public sealed class ControlledCalcTagWriter(AccessModelProvider access, ControlC
             if (!user.Enabled) return $"执行身份 {job.RunAsUserName} 已停用";
         }
         var context = await access.ForUserAsync(userId, ct);
-        if (job.Kind == CalcJobKind.CSharp && !context.HasGlobal(Permission.Configure)) return "C# script author no longer has global Configure permission.";
+        if (job.Kind == CalcJobKind.CSharp && !context.HasGlobal(Permission.Configure)) return "C# 脚本作者已不再拥有全局配置权限。";
         var hidden = CalcScript.ParseIds(job.ReadTags).Where(id => !context.CanTag(Permission.View, id)).ToArray();
-        if (hidden.Length > 0) return $"Script author cannot view inputs: {string.Join(",", hidden)}";
+        if (hidden.Length > 0) return $"脚本作者无法查看输入测点：{string.Join(",", hidden)}";
         var denied = writeTags.Where(id => !context.CanTag(Permission.Control, id)).ToArray();
         return denied.Length == 0 ? null : $"执行身份 {job.RunAsUserName} 对测点 {string.Join(",", denied.Select(x => "#" + x))} 已无控制权限";
     }
@@ -228,7 +228,7 @@ public sealed class CalcJobEngine(
                     try { running.State = JsonSerializer.Deserialize<JobRuntimeState>(saved.StateJson) ?? new(); }
                     catch (JsonException ex)
                     {
-                        if (job.IsScript) running.StateProblem = "Script state is corrupt; restore its persisted state before allowing control writes.";
+                        if (job.IsScript) running.StateProblem = "脚本状态已损坏，恢复其持久化状态后再允许控制写入。";
                         logger.LogWarning(ex, "计算任务 {Job} 的持久化状态损坏", job.Name);
                     }
                     // 断电期间的时长不能当作运行/积分区间：清除上次采样时刻，下一次采样重新起算。
@@ -407,8 +407,8 @@ public sealed class CalcJobEngine(
         catch (Exception exception)
         {
             running.Error = exception is OperationCanceledException
-                ? (running.Job.Kind == CalcJobKind.CSharp ? "C# task cancelled; check pending control commands before resuming." : "任务已取消；恢复前请核对未确认的控制命令。")
-                : (running.Job.Kind == CalcJobKind.CSharp ? "C# task failed: " : "任务执行失败：") + exception.Message;
+                ? "任务已取消；恢复前请核对未确认的控制命令。"
+                : "任务执行失败：" + exception.Message;
             running.Dirty = true; PublishAll(running, now, TagQuality.Bad);
             logger.LogWarning(exception, "计算任务 {Job} 执行失败", running.Job.Name);
         }
@@ -527,7 +527,7 @@ public sealed class CalcJobEngine(
             var argument = running.InvokeArgument;
             var result = await csharp.RunAsync(new("", "run", job.Script, inputs, writeTags, now, builtIns["dt"], running.TagNames, plant.History, plant.Alarms, argument, job.PublishedLibrarySource), ct);
             if (!result.Success) throw new TagExpressionException(result.Error ?? string.Join("; ", result.Diagnostics));
-            if (result.Outputs.Keys.Any(name => !running.Outputs.ContainsKey(name))) throw new TagExpressionException("C# script returned an undeclared output.");
+            if (result.Outputs.Keys.Any(name => !running.Outputs.ContainsKey(name))) throw new TagExpressionException("C# 脚本返回了未声明的输出。");
             outputs = result.Outputs; writes = result.Writes; running.Steps = null; running.Ms = result.ElapsedMs;
             foreach (var name in running.Outputs.Keys) running.State.Values.Remove(name);
             foreach (var message in result.Logs ?? []) logger.LogInformation("C# script {Job}: {Message}", job.Name, message);
@@ -541,7 +541,7 @@ public sealed class CalcJobEngine(
         var errors = new List<string>();
         foreach (var (tagId, value) in writes)
         {
-            if (!writeTags.Contains(tagId)) throw new TagExpressionException($"Write #{tagId} is not permitted.");
+            if (!writeTags.Contains(tagId)) throw new TagExpressionException($"不允许写入测点 #{tagId}。");
             if (running.State.PendingWrites.ContainsKey(tagId)) { errors.Add($"写 #{tagId} 结果未知，已暂停自动重发，请核实现场后确认"); continue; }
             // 只在目标值变化时下发，避免周期任务每次都刷写现场。
             if (running.State.LastWrites.TryGetValue(tagId, out var previous) && Math.Abs(previous - value) <= 1e-9) continue;
@@ -558,7 +558,7 @@ public sealed class CalcJobEngine(
             {
                 await using var check = await factory.CreateDbContextAsync(ct);
                 if (!await check.CalcJobs.AsNoTracking().AnyAsync(current => current.Id == job.Id && current.Enabled && current.Revision == job.Revision, ct))
-                    throw new TagExpressionException("Task changed or was disabled during execution; control writes were not sent.");
+                    throw new TagExpressionException("任务在执行过程中被修改或停用，控制写入未下发。");
             }
             running.State.PendingWrites[tagId] = new(commandId, value);
             await using (var db = await factory.CreateDbContextAsync(ct))

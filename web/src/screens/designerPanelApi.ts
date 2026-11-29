@@ -24,6 +24,10 @@ export interface DesignerPanelApi {
   calcJobs: Ref<CalcJobInfo[]>
   recipes: Ref<Recipe[]>
   recipeTemplates: Ref<RecipeTemplate[]>
+  recipeCatalogError: Ref<string>
+  recipeTemplateCatalogError: Ref<string>
+  sequenceCatalogError: Ref<string>
+  scriptCatalogError: Ref<string>
   typeLabel: (node: ScreenNode) => string
   tagLabel: (tag: Tag) => string
   selectedIssues: ComputedRef<PanelIssue[]>

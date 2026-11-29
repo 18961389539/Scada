@@ -519,7 +519,13 @@
     "test": "试验",
     "testFail": "试验失败",
     "testOk": "试验已触发",
-    "yes": "是"
+    "yes": "是",
+    "kindHorn": "喇叭",
+    "kindBeacon": "闪光灯",
+    "kindTowerRed": "灯塔红",
+    "kindTowerYellow": "灯塔黄",
+    "kindTowerBlue": "灯塔蓝",
+    "kindTowerGreen": "灯塔绿"
   },
   "appLayout": {
     "alarmCountFailed": "未确认报警数暂时不可用",
@@ -1289,7 +1295,10 @@
     "lastError": "最后错误",
     "viewCertificates": "查看证书",
     "certExpired": "有已过期的受信任或本机 OPC 证书：{0}",
-    "certExpiring": "有 30 天内到期的受信任或本机 OPC 证书：{0}"
+    "certExpiring": "有 30 天内到期的受信任或本机 OPC 证书：{0}",
+    "acquisitionLoadFailed": "采集路径状态读取失败，已保留设备列表，但暂不可切换主备路径。",
+    "acquisitionLoadIssue": "采集路径状态读取失败",
+    "cpu": "CPU 类型"
   },
   "editDialog": {
     "discard": "放弃修改",
@@ -1366,7 +1375,8 @@
     "modbusQualityUnknown": "尚未读取到当前策略",
     "modbusQualityBits": "品质位",
     "modbusNoQualityBits": "Modbus 无法带品质位",
-    "simulationExportQuality": "仿真值上送品质"
+    "simulationExportQuality": "仿真值上送品质",
+    "healthCertFailed": "健康检查读取失败，无法确认报表签名或外部 TLS 证书告警。"
   },
   "gatewayAssignmentDialog": {
     "k01f2c1": "设备",
@@ -2336,7 +2346,9 @@
     "kfbfc58": "保存模板",
     "kfe8edb": "高高限",
     "loadFailed": "模板加载失败",
-    "validateFailed": "模板校验失败"
+    "validateFailed": "模板校验失败",
+    "textLength": "文本长度",
+    "s7Db": "S7 DB 号"
   },
   "objectTemplatesView": {
     "actionFailed": "对象模板操作失败",
@@ -2774,7 +2786,9 @@
     "verifyUnknown": "未返回问题说明",
     "downloadDiagnostics": "下载诊断包",
     "diagnosticsReady": "诊断包已下载。包内含版本与配置规模、健康指标、数据库自检、通知状态和最近日志，不含设备凭据、令牌或任何口令。",
-    "peerTransportHint": "主备密钥复制通道只认证、不加密。生产环境应对等连接使用 HTTPS；此说明不强制全站 HTTPS。"
+    "peerTransportHint": "主备密钥复制通道只认证、不加密。生产环境应对等连接使用 HTTPS；此说明不强制全站 HTTPS。",
+    "backupSecurityFailed": "备份安全检查读取失败，无法确认当前备份是否仍为明文风险。",
+    "healthCertFailed": "健康检查读取失败，无法确认报表签名或外部 TLS 证书告警。"
   },
   "overviewView": {
     "alarmListFailed": "报警列表加载失败",
@@ -3744,7 +3758,12 @@
     "valueMapping": "数值映射",
     "valueToWrite": "写入值",
     "width": "宽",
-    "windowSeconds": "窗口秒数"
+    "windowSeconds": "窗口秒数",
+    "positionX": "X 坐标",
+    "positionY": "Y 坐标",
+    "recipeCatalogFailed": "配方目录读取失败，无法确认可选项。",
+    "sequenceCatalogFailed": "顺控目录读取失败，无法确认可选项。",
+    "scriptCatalogFailed": "脚本任务目录读取失败，无法确认可选项。"
   },
   "workspace": {
     "allTabs": "全部标签",
@@ -3884,7 +3903,9 @@
     "sortName": "按名称排序",
     "sortUpdated": "最近修改优先",
     "statusLabel": "画面发布状态",
-    "unpublished": "尚未发布"
+    "unpublished": "尚未发布",
+    "areasFailed": "区域目录读取失败，画面仍显示区域编号。请重试后再按名称筛选或新建。",
+    "areasRetry": "重新加载区域"
   },
   "symbols": {
     "aGV": "AGV 小车",
@@ -4384,7 +4405,8 @@
     "k9b415a": "采集周期",
     "k71ea75": "跟随设备",
     "kd15d82": "留空表示跟随设备轮询周期；同一设备最多 4 个档位",
-    "viewRules": "报警规则"
+    "viewRules": "报警规则",
+    "nodeId": "节点标识（NodeId）"
   },
   "trendsView": {
     "aggregateBooleanAxis": "开关量采样均值（0–1）",

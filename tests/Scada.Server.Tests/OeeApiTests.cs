@@ -194,4 +194,21 @@ public sealed class OeeApiTests : IClassFixture<AuthorizationTests.Site>
         Assert.True(confirmed.GetProperty("confirmed").GetBoolean());
         Assert.Equal(reasonId, confirmed.GetProperty("reasonId").GetInt32());
     }
+
+    [Fact]
+    public async Task ConfirmDowntimeWithMissingReasonReturnsChinese()
+    {
+        var (lineA, _, _, t0) = await SeedAsync(2092);
+        var admin = await _site.ClientAsync("admin");
+        var draft = await Json(await admin.PostAsJsonAsync("/api/oee/downtimes", new
+        {
+            lineId = lineA, startTs = t0 + 10 * M, endTs = t0 + 20 * M, state = "Fault", confirmed = false
+        }));
+        var id = draft.GetProperty("id").GetInt64();
+        var response = await admin.PostAsJsonAsync($"/api/oee/downtimes/{id}/confirm", new { reasonId = 1_000_000 });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("停机原因不存在", body);
+        Assert.DoesNotContain("does not exist", body, StringComparison.OrdinalIgnoreCase);
+    }
 }

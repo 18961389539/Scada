@@ -81,7 +81,7 @@ public sealed class TraceabilityScannerHost(IDbContextFactory<ConfigDbContext> f
                 }
                 if (job.SnSource == TraceabilitySnSource.Tcp) await TraceabilityScannerConnection.ReceiveTcpAsync(options, State, Receive, ct);
                 else await TraceabilityScannerConnection.ReceiveSerialAsync(options, State, Receive, ct);
-                throw new IOException("Scanner disconnected; reconnecting.");
+                throw new IOException("扫码枪已断开，正在重新连接。");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex)

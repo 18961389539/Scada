@@ -73,7 +73,7 @@
         <el-divider>{{ $t('annunciatorView.outputs') }}</el-divider>
         <div v-for="(o, i) in form.outputs" :key="i" class="out-row">
           <el-select v-model="o.kind" style="width: 130px" data-test="ann-output-kind">
-            <el-option v-for="k in kinds" :key="k" :label="k" :value="k" :disabled="form.outputs.some((x, j) => j !== i && x.kind === k)" />
+            <el-option v-for="k in kinds" :key="k" :label="kindLabel(k)" :value="k" :disabled="form.outputs.some((x, j) => j !== i && x.kind === k)" />
           </el-select>
           <el-select v-model="o.tagId" filterable style="width: 220px" :placeholder="$t('annunciatorView.tag')">
             <el-option v-for="tg in writableTags" :key="tg.id" :label="`#${tg.id} ${tg.name}`" :value="tg.id" />
@@ -127,6 +127,15 @@ function canBindOutput(tag: Tag): boolean {
   return tag.writable && tag.kind !== 'Calculated' && tag.kind !== 'Derived' && canActOnDevice(auth.user, 'Configure', devices.value, tag.deviceId)
 }
 const kinds: AnnunciatorChannelKind[] = ['Horn', 'Beacon', 'TowerRed', 'TowerYellow', 'TowerBlue', 'TowerGreen']
+const kindLabels: Record<AnnunciatorChannelKind, string> = {
+  Horn: 'annunciatorView.kindHorn',
+  Beacon: 'annunciatorView.kindBeacon',
+  TowerRed: 'annunciatorView.kindTowerRed',
+  TowerYellow: 'annunciatorView.kindTowerYellow',
+  TowerBlue: 'annunciatorView.kindTowerBlue',
+  TowerGreen: 'annunciatorView.kindTowerGreen'
+}
+function kindLabel(kind: AnnunciatorChannelKind): string { return tr(kindLabels[kind]) }
 
 const form = reactive({
   id: 0 as number,
@@ -230,7 +239,7 @@ async function test(row: AnnunciatorPanel) {
   if (testing.value !== null) return
   const outputs = (row.outputs ?? []).filter(o => o.enabled)
   const message = outputs.length
-    ? tr('designReview.annTestConfirm', [row.name, outputs.map(o => o.kind).join('、')])
+    ? tr('designReview.annTestConfirm', [row.name, outputs.map(o => kindLabel(o.kind)).join('、')])
     : tr('designReview.annTestNoOutputs', [row.name])
   try { await ElMessageBox.confirm(message, tr('annunciatorView.test'), { type: 'warning' }) } catch { return }
   testing.value = row.id

@@ -45,12 +45,12 @@ public sealed class DowntimeCommandService
         CancellationToken cancellationToken)
     {
         var row = await runtime.DowntimeEvents.SingleOrDefaultAsync(x => x.Id == downtimeId, cancellationToken);
-        if (row is null) return DowntimeCommandResult.Failed(DowntimeCommandError.NotFound, "Downtime event does not exist.");
+        if (row is null) return DowntimeCommandResult.Failed(DowntimeCommandError.NotFound, "停机事件不存在");
         var line = await db.ProductionLines.AsNoTracking().SingleOrDefaultAsync(x => x.Id == row.LineId, cancellationToken);
         if (line is null)
-            return DowntimeCommandResult.Failed(DowntimeCommandError.LineMissing, "The production line of this downtime event no longer exists.", row);
+            return DowntimeCommandResult.Failed(DowntimeCommandError.LineMissing, "该停机事件所属产线已不存在。", row);
         if (reasonId is int classify && !await db.DowntimeReasons.AnyAsync(x => x.Id == classify, cancellationToken))
-            return DowntimeCommandResult.Failed(DowntimeCommandError.ReasonMissing, "Downtime reason does not exist.", row, line);
+            return DowntimeCommandResult.Failed(DowntimeCommandError.ReasonMissing, "停机原因不存在", row, line);
 
         var reasonChanged = reasonId is int target && target != row.ReasonId;
         var noteChanged = applyNote && note != row.Note;
@@ -60,7 +60,7 @@ public sealed class DowntimeCommandService
         if (finalReason is not int confirmedReason || confirmedReason <= 0)
             return DowntimeCommandResult.Failed(DowntimeCommandError.ReasonRequired, "确认停机必须填写停机原因", row, line);
         if (!await db.DowntimeReasons.AnyAsync(x => x.Id == confirmedReason, cancellationToken))
-            return DowntimeCommandResult.Failed(DowntimeCommandError.ReasonMissing, "Downtime reason does not exist.", row, line);
+            return DowntimeCommandResult.Failed(DowntimeCommandError.ReasonMissing, "停机原因不存在", row, line);
 
         var now = ScadaTime.NowMs();
         var already = row.Confirmed;

@@ -187,4 +187,15 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         Assert.Equal(1, records.GetProperty("total").GetInt32());
         Assert.Equal(idA, records.GetProperty("items")[0].GetProperty("jobId").GetInt32());
     }
+
+    [Fact]
+    public async Task RecordQueryRejectsInvalidRangeInChinese()
+    {
+        using var admin = await site.ClientAsync("admin");
+        var response = await admin.GetAsync("/api/traceability/records?from=20&to=10");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("序列号或时间范围无效", body);
+        Assert.DoesNotContain("Invalid SN", body, StringComparison.OrdinalIgnoreCase);
+    }
 }

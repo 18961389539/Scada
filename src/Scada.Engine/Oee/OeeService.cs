@@ -132,7 +132,7 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
 
     public async Task<OeeReport> AnalyzeAsync(long from, long to, IReadOnlyList<int> lineIds, int? productId, int? shiftId, long now, OeeThresholds th, CancellationToken ct)
     {
-        if (to <= from) throw new ArgumentException("empty range");
+        if (to <= from) throw new ArgumentException("结束时间须晚于开始时间");
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var lines = await db.ProductionLines.AsNoTracking().Where(x => lineIds.Contains(x.Id)).ToListAsync(ct);

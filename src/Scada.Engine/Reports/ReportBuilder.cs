@@ -345,6 +345,7 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
             foreach (var (rf, rt) in ranges)
             {
                 if (oeeCache.ContainsKey((rf, rt))) continue;
+                if (rt <= rf) throw new ReportTemplateException("结束时间须晚于开始时间");
                 var report = await oeeService.AnalyzeAsync(rf, rt, oeeLineIds, null, null, now, oeeTh!, ct);
                 oeeCache[(rf, rt)] = report.Kpi;
             }

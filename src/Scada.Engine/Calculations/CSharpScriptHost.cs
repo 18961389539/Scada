@@ -355,7 +355,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             if (payload.Length > CSharpScriptLimits.MaxFrameBytes) throw new CSharpScriptException("limits", "脚本请求过大。");
             await ScriptFrames.WriteAsync(slot.ToWorker, payload, deadline.Token);
             var replyBytes = await ScriptFrames.ReadAsync(slot.FromWorker, deadline.Token);
-            if (replyBytes is null) throw new IOException("Script worker closed the reply channel.");
+            if (replyBytes is null) throw new IOException("脚本工作进程关闭了应答通道。");
             var reply = JsonSerializer.Deserialize<CSharpScriptReply>(replyBytes, Json);
             if (reply is null || reply.Id != id || reply.OutputNames is null || reply.OutputNames.Length > CSharpScriptLimits.MaxOutputs
                 || !ValidOutputNames(reply.OutputNames)

@@ -204,7 +204,7 @@ public static class OeeEndpoints
             if (result.Error is DowntimeCommandError.LineMissing)
                 return await Audit.ForbidAsync(http, "确认停机", "无该区域的控制权限", "DowntimeEvent", id);
             if (result.Error is DowntimeCommandError.ReasonRequired) return EndpointHelpers.BadRequest(result.Message ?? ConfirmedReasonRequired);
-            if (result.Error is DowntimeCommandError.ReasonMissing) return EndpointHelpers.BadRequest(result.Message ?? "停机原因不存在");
+            if (result.Error is DowntimeCommandError.ReasonMissing) return EndpointHelpers.BadRequest("停机原因不存在");
             return Results.Ok(DowntimeView(result.Event!, result.Line!.Name));
         });
         group.MapDelete("/downtimes/{id:long}", async (long id, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeRollupService rollups, CancellationToken ct) =>

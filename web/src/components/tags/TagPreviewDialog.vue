@@ -16,7 +16,7 @@
       <el-form-item v-if="!isOpc && !text" :label="$t('tagsView.k67d2d7')">
         <el-input-number v-model="form.address" :min="0" :max="65535" style="width: 100%" />
       </el-form-item>
-      <el-form-item v-if="isOpc" label="NodeId"><el-input v-model="form.nodeId" /></el-form-item>
+      <el-form-item v-if="isOpc" :label="$t('tagsView.nodeId')"><el-input v-model="form.nodeId" /></el-form-item>
       <el-form-item v-if="text" :label="$t('tagsView.k67d2d7')"><el-input v-model="form.nodeId" :placeholder="text.addressPlaceholder" /></el-form-item>
       <el-form-item :label="$t('tagsView.kb031dc')">
         <el-select v-model="form.dataType" style="width: 100%">

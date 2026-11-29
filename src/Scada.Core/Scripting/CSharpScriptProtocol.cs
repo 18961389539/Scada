@@ -132,9 +132,9 @@ public sealed class ScriptContext
     public double Read(int tagId)
     {
         if (!_inputs.TryGetValue(tagId, out var input) || !input.Good || !double.IsFinite(input.Value))
-            throw new InvalidOperationException($"Input #{tagId} is not permitted, missing, stale or not Good.");
+            throw new InvalidOperationException($"输入 #{tagId} 未授权、缺失、过期或质量不是 Good。");
         if (input.Text is not null)
-            throw new InvalidOperationException($"Input #{tagId} is a string; use ReadText instead.");
+            throw new InvalidOperationException($"输入 #{tagId} 是字符串测点，请改用 ReadText。");
         if (Tracing) Note($"Read #{tagId} = {input.Value}");
         return input.Value;
     }
@@ -144,7 +144,7 @@ public sealed class ScriptContext
     public string ReadText(int tagId)
     {
         if (!_inputs.TryGetValue(tagId, out var input) || !input.Good || input.Text is null)
-            throw new InvalidOperationException($"Input #{tagId} is not a permitted, Good string input.");
+            throw new InvalidOperationException($"输入 #{tagId} 不是已授权且质量为 Good 的字符串输入。");
         if (Tracing) Note($"ReadText #{tagId} = {input.Text}");
         return input.Text;
     }
@@ -154,15 +154,15 @@ public sealed class ScriptContext
     public ScriptSample ReadSample(int tagId)
     {
         if (!_inputs.TryGetValue(tagId, out var input))
-            throw new InvalidOperationException($"Input #{tagId} is not permitted or missing.");
+            throw new InvalidOperationException($"输入 #{tagId} 未授权或不存在。");
         if (Tracing) Note($"ReadSample #{tagId} {input.Quality}");
         return new ScriptSample(input.Value, input.Quality, input.Timestamp, input.Good && double.IsFinite(input.Value), input.Simulated);
     }
 
     public IReadOnlyList<ScriptSample> History(int tagId)
     {
-        if (_history is null) throw new InvalidOperationException("History snapshot was not declared for this task.");
-        if (!_history.TryGetValue(tagId, out var points)) throw new InvalidOperationException($"History #{tagId} is not in the declared read list.");
+        if (_history is null) throw new InvalidOperationException("此任务未声明历史快照。");
+        if (!_history.TryGetValue(tagId, out var points)) throw new InvalidOperationException($"历史测点 #{tagId} 不在已声明的读取列表中。");
         if (Tracing) Note($"History #{tagId} {points.Length}");
         return points;
     }
@@ -171,7 +171,7 @@ public sealed class ScriptContext
 
     public IReadOnlyList<ScriptAlarm> Alarms()
     {
-        if (_alarms is null) throw new InvalidOperationException("Alarm snapshot was not declared for this task.");
+        if (_alarms is null) throw new InvalidOperationException("此任务未声明报警快照。");
         if (Tracing) Note($"Alarms {_alarms.Count}");
         return _alarms;
     }
@@ -185,17 +185,17 @@ public sealed class ScriptContext
 
     public async Task<string> SerialAsync(string profile, string command, int timeoutMs = 2000, CancellationToken cancellationToken = default)
     {
-        if (_serialExchange is null) throw new InvalidOperationException("Serial is not available in this host.");
-        if (string.IsNullOrWhiteSpace(profile) || profile.Length > 64) throw new InvalidOperationException("Serial profile name is invalid.");
+        if (_serialExchange is null) throw new InvalidOperationException("当前宿主不提供串口。");
+        if (string.IsNullOrWhiteSpace(profile) || profile.Length > 64) throw new InvalidOperationException("串口配置名称无效。");
         if (string.IsNullOrEmpty(command) || command.Length > CSharpScriptLimits.MaxSerialCommandChars)
-            throw new InvalidOperationException($"Serial command must contain 1 to {CSharpScriptLimits.MaxSerialCommandChars} characters.");
+            throw new InvalidOperationException($"串口命令长度须为 1～{CSharpScriptLimits.MaxSerialCommandChars} 个字符。");
         var token = cancellationToken.CanBeCanceled ? cancellationToken : _cancellation;
         var started = Stopwatch.GetTimestamp();
         try
         {
             var reply = await _serialExchange(profile, command, Math.Clamp(timeoutMs, 50, 60_000), token).ConfigureAwait(false);
             if (reply.Length > CSharpScriptLimits.MaxSerialReplyChars)
-                throw new InvalidOperationException($"Serial reply exceeds {CSharpScriptLimits.MaxSerialReplyChars} characters.");
+                throw new InvalidOperationException($"串口应答超过 {CSharpScriptLimits.MaxSerialReplyChars} 个字符。");
             if (Tracing) Note($"Serial {profile} {reply.Length} chars");
             RecordSerialUse(new(profile, true, Stopwatch.GetElapsedTime(started).TotalMilliseconds));
             return reply;
@@ -210,7 +210,7 @@ public sealed class ScriptContext
     public void Output(string name, double value)
     {
         if (!_outputNames.Contains(name) || !double.IsFinite(value))
-            throw new InvalidOperationException("Output must be declared with a constant name and a finite value.");
+            throw new InvalidOperationException("输出必须用常量名称和有限数值声明。");
         lock (_sync) Outputs[name] = value;
         if (Tracing) Note($"Output {name} = {value}");
     }
@@ -218,7 +218,7 @@ public sealed class ScriptContext
     public void Write(int tagId, double value)
     {
         if (!_writable.Contains(tagId) || !double.IsFinite(value))
-            throw new InvalidOperationException($"Write #{tagId} is not permitted or its value is not finite.");
+            throw new InvalidOperationException($"写入测点 #{tagId} 未授权，或其值不是有限数值。");
         lock (_sync) Writes[tagId] = value;
         if (Tracing) Note($"Write #{tagId} = {value}");
     }
@@ -228,7 +228,7 @@ public sealed class ScriptContext
     private int Require(string name)
     {
         if (string.IsNullOrEmpty(name) || !_names.TryGetValue(name, out var id))
-            throw new InvalidOperationException($"Tag '{name}' is not in the script whitelist.");
+            throw new InvalidOperationException($"测点 '{name}' 不在脚本白名单中。");
         return id;
     }
 
@@ -254,7 +254,7 @@ public sealed class ScriptContext
     {
         lock (_sync)
         {
-            if (Logs.Count >= CSharpScriptLimits.MaxLogs) throw new InvalidOperationException($"At most {CSharpScriptLimits.MaxLogs} log messages are allowed per execution.");
+            if (Logs.Count >= CSharpScriptLimits.MaxLogs) throw new InvalidOperationException($"单次执行最多允许 {CSharpScriptLimits.MaxLogs} 条日志。");
             Logs.Add((message ?? "")[..Math.Min(message?.Length ?? 0, CSharpScriptLimits.MaxLogChars)]);
         }
     }

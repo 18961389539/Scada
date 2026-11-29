@@ -140,19 +140,19 @@ public static class TraceabilityScannerConnection
             TraceabilityScanTerminator.CrLf => [13, 10],
             TraceabilityScanTerminator.Lf => [10],
             TraceabilityScanTerminator.Cr => [13],
-            _ => throw new InvalidOperationException("Invalid scanner terminator.")
+            _ => throw new InvalidOperationException("扫码枪终止符无效。")
         };
         private readonly Encoding _encoding = options.Encoding switch
         {
             TraceabilityScanEncoding.Utf8 => new UTF8Encoding(false, true),
             TraceabilityScanEncoding.Ascii => Encoding.GetEncoding("us-ascii", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback),
-            _ => throw new InvalidOperationException("Invalid scanner encoding.")
+            _ => throw new InvalidOperationException("扫码枪编码无效。")
         };
 
         public string? Push(byte value)
         {
             _bytes.Add(value);
-            if (_bytes.Count > 802) throw new IOException("Scanner frame exceeds the 200-character SN limit.");
+            if (_bytes.Count > 802) throw new IOException("扫码枪帧超过 200 个字符的序列号上限。");
             if (_bytes.Count < _terminator.Length || !_bytes.TakeLast(_terminator.Length).SequenceEqual(_terminator)) return null;
             var text = _encoding.GetString(_bytes.Take(_bytes.Count - _terminator.Length).ToArray());
             _bytes.Clear();

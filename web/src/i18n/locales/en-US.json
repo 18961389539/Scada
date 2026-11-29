@@ -519,7 +519,13 @@
     "test": "Test",
     "testFail": "Test failed",
     "testOk": "Test fired",
-    "yes": "Yes"
+    "yes": "Yes",
+    "kindHorn": "Horn",
+    "kindBeacon": "Beacon",
+    "kindTowerRed": "Tower red",
+    "kindTowerYellow": "Tower yellow",
+    "kindTowerBlue": "Tower blue",
+    "kindTowerGreen": "Tower green"
   },
   "appLayout": {
     "alarmCountFailed": "Unacknowledged alarm count is temporarily unavailable",
@@ -1289,7 +1295,10 @@
     "lastError": "Last error",
     "viewCertificates": "View certificates",
     "certExpired": "A trusted or own OPC certificate has expired: {0}",
-    "certExpiring": "A trusted or own OPC certificate expires within 30 days: {0}"
+    "certExpiring": "A trusted or own OPC certificate expires within 30 days: {0}",
+    "acquisitionLoadFailed": "Could not load acquisition path status. The device list is still shown, but path switching is disabled.",
+    "acquisitionLoadIssue": "Could not load acquisition path status",
+    "cpu": "CPU"
   },
   "editDialog": {
     "discard": "Discard changes",
@@ -1366,7 +1375,8 @@
     "modbusQualityUnknown": "The current policy has not been loaded yet",
     "modbusQualityBits": "Quality bits",
     "modbusNoQualityBits": "Modbus cannot carry quality bits",
-    "simulationExportQuality": "Quality used for simulated values"
+    "simulationExportQuality": "Quality used for simulated values",
+    "healthCertFailed": "Could not load health status, so report-signing or external TLS certificate warnings cannot be confirmed."
   },
   "gatewayAssignmentDialog": {
     "k01f2c1": "Device",
@@ -2336,7 +2346,9 @@
     "kfbfc58": "Save template",
     "kfe8edb": "High-high limit",
     "loadFailed": "Could not load the template",
-    "validateFailed": "Template validation failed"
+    "validateFailed": "Template validation failed",
+    "textLength": "Text length",
+    "s7Db": "S7 DB"
   },
   "objectTemplatesView": {
     "actionFailed": "Object template action failed",
@@ -2774,7 +2786,9 @@
     "verifyUnknown": "No problem details were returned",
     "downloadDiagnostics": "Download diagnostics",
     "diagnosticsReady": "Diagnostics pack downloaded. It includes version and configuration size, health metrics, database checks, notification status and recent logs. It does not include device credentials, tokens, or passwords.",
-    "peerTransportHint": "The HA peer key-replication channel is authenticated but not encrypted. Use HTTPS for the peer connection in production. This notice does not force site-wide HTTPS."
+    "peerTransportHint": "The HA peer key-replication channel is authenticated but not encrypted. Use HTTPS for the peer connection in production. This notice does not force site-wide HTTPS.",
+    "backupSecurityFailed": "Could not load the backup security check, so plaintext backup risk cannot be confirmed.",
+    "healthCertFailed": "Could not load health status, so report-signing or external TLS certificate warnings cannot be confirmed."
   },
   "overviewView": {
     "alarmListFailed": "Could not load alarms",
@@ -3744,7 +3758,12 @@
     "valueMapping": "Value mapping",
     "valueToWrite": "Value to write",
     "width": "Width",
-    "windowSeconds": "Window (seconds)"
+    "windowSeconds": "Window (seconds)",
+    "positionX": "X",
+    "positionY": "Y",
+    "recipeCatalogFailed": "Could not load the recipe catalog, so available options cannot be confirmed.",
+    "sequenceCatalogFailed": "Could not load the sequence catalog, so available options cannot be confirmed.",
+    "scriptCatalogFailed": "Could not load the script job catalog, so available options cannot be confirmed."
   },
   "workspace": {
     "allTabs": "All tabs",
@@ -3884,7 +3903,9 @@
     "sortName": "Name",
     "sortUpdated": "Recently updated",
     "statusLabel": "Screen publication status",
-    "unpublished": "Not published"
+    "unpublished": "Not published",
+    "areasFailed": "Could not load the area catalog, so screens still show area numbers. Retry before filtering by name or creating a screen.",
+    "areasRetry": "Reload areas"
   },
   "symbols": {
     "aGV": "AGV",
@@ -4384,7 +4405,8 @@
     "k9b415a": "Scan rate",
     "k71ea75": "Follow device",
     "kd15d82": "Leave empty to follow the device poll interval; at most 4 rates per device.",
-    "viewRules": "Alarm rules"
+    "viewRules": "Alarm rules",
+    "nodeId": "NodeId"
   },
   "trendsView": {
     "aggregateBooleanAxis": "Boolean sample mean (0–1)",

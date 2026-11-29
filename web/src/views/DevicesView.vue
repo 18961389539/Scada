@@ -70,9 +70,9 @@
             <el-tag size="small" :type="acquisitionByDevice[row.id]?.activePath === 'Standby' ? 'warning' : 'success'">{{ acquisitionByDevice[row.id]?.activePath === 'Standby' ? $t('devicesView.pathStandby') : $t('devicesView.pathPrimary') }}</el-tag>
             <el-tag v-if="acquisitionByDevice[row.id]?.manualLock" size="small" type="danger" data-test="device-path-locked">{{ $t('devicesView.pathLocked') }}</el-tag>
             <div v-if="pathChangeText(row)" class="tiny muted" data-test="device-path-reason">{{ pathChangeText(row) }}</div>
-            <el-button v-if="acquisitionByDevice[row.id]?.activePath === 'Standby'" link type="primary" :loading="switchingPath === row.id" data-test="device-switch-primary" @click="switchAcquisition(row, 'Primary')">{{ $t('devicesView.switchToPrimary') }}</el-button>
-            <el-button v-if="acquisitionByDevice[row.id]?.activePath === 'Standby' && acquisitionByDevice[row.id]?.manualLock" link :loading="switchingPath === row.id" data-test="device-resume-auto" @click="resumeAcquisitionAuto(row)">{{ $t('devicesView.resumeAuto') }}</el-button>
-            <el-button v-if="acquisitionByDevice[row.id]?.activePath !== 'Standby'" link type="warning" :loading="switchingPath === row.id" data-test="device-switch-standby" @click="switchAcquisition(row, 'Standby')">{{ $t('devicesView.switchToStandby') }}</el-button>
+            <el-button v-if="!acquisitionError && acquisitionByDevice[row.id]?.activePath === 'Standby'" link type="primary" :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-switch-primary" @click="switchAcquisition(row, 'Primary')">{{ $t('devicesView.switchToPrimary') }}</el-button>
+            <el-button v-if="!acquisitionError && acquisitionByDevice[row.id]?.activePath === 'Standby' && acquisitionByDevice[row.id]?.manualLock" link :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-resume-auto" @click="resumeAcquisitionAuto(row)">{{ $t('devicesView.resumeAuto') }}</el-button>
+            <el-button v-if="!acquisitionError && acquisitionByDevice[row.id]?.hasStandby && acquisitionByDevice[row.id]?.activePath !== 'Standby'" link type="warning" :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-switch-standby" @click="switchAcquisition(row, 'Standby')">{{ $t('devicesView.switchToStandby') }}</el-button>
           </div>
           <span v-else class="muted">—</span>
         </template>
@@ -255,11 +255,15 @@ function clearFilter(): void { const query = { ...route.query }; delete query.ga
 function openAssignment(id: number, suggested?: number): void { assignmentDeviceId.value = id; assignmentSuggested.value = suggested; assignmentVisible.value = true }
 const acquisitionByDevice = ref<Record<number, import('../types').DeviceAcquisitionInfo>>({})
 const switchingPath = ref<number | null>(null)
+const acquisitionError = ref('')
 async function loadAcquisition(): Promise<void> {
   try {
     const rows = await deviceApi.acquisition()
     acquisitionByDevice.value = Object.fromEntries(rows.map(r => [r.deviceId, r]))
-  } catch { /* 列表页仍可显示设备本身 */ }
+    acquisitionError.value = ''
+  } catch (error) {
+    acquisitionError.value = errorMessage(error, tr('devicesView.acquisitionLoadFailed'))
+  }
 }
 function sharesBusWith(left: Device, right: Device): boolean {
   if (left.id === right.id) return false
@@ -305,6 +309,7 @@ function activeEndpointText(device: Device): string {
   return `${address}（${path}）`
 }
 async function switchAcquisition(device: Device, path: 'Primary' | 'Standby'): Promise<void> {
+  if (acquisitionError.value) return
   if (!await confirmPathChange(device, path)) return
   switchingPath.value = device.id
   try {
@@ -316,6 +321,7 @@ async function switchAcquisition(device: Device, path: 'Primary' | 'Standby'): P
   } finally { switchingPath.value = null }
 }
 async function resumeAcquisitionAuto(device: Device): Promise<void> {
+  if (acquisitionError.value) return
   if (!await confirmPathChange(device, 'auto')) return
   switchingPath.value = device.id
   try {
@@ -336,12 +342,14 @@ const pageIssues = computed<PageIssue[]>(() => {
   if (areasError.value) issues.push({ id: 'areas', test: 'devices-areas-error', level: 'warning', message: areasError.value, action: tr('common.retry'), actionTest: 'devices-areas-retry' })
   if (healthError.value) issues.push({ id: 'health', test: 'devices-health-error', level: 'warning', message: healthError.value, action: tr('common.retry'), actionTest: 'devices-health-retry' })
   if (actionError.value) issues.push({ id: 'action', test: 'devices-action-error', level: 'error', message: actionError.value })
+  if (acquisitionError.value) issues.push({ id: 'acquisition', test: 'devices-acquisition-error', level: 'error', message: acquisitionError.value, action: tr('common.retry'), actionTest: 'devices-acquisition-retry' })
   if (certWarning.value) issues.push({ id: 'certs', test: 'devices-cert-expiry', level: 'warning', message: certWarning.value, action: tr('devicesView.viewCertificates'), actionTest: 'devices-cert-open' })
   return issues
 })
 function onStatusAction(id: string): void {
   if (id === 'load' || id === 'areas') void load()
   if (id === 'health') void loadHealth()
+  if (id === 'acquisition') void loadAcquisition()
   if (id === 'certs') certificatesVisible.value = true
 }
 function onMoreCommand(command: string): void {

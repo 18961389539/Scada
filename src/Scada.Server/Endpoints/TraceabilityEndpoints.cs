@@ -45,11 +45,11 @@ public static class TraceabilityEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var job = await db.TraceabilityJobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id, ct);
             if (job is null) return TypedResults.NotFound();
-            if (!(await http.GetAccessAsync()).CanTag(Permission.Control, job.TriggerTagId)) return await Audit.ForbidAsync(http, "Bind traceability SN", "Control permission is required", "TraceabilityJob", id);
+            if (!(await http.GetAccessAsync()).CanTag(Permission.Control, job.TriggerTagId)) return await Audit.ForbidAsync(http, "绑定追溯序列号", "需要控制权限", "TraceabilityJob", id);
             try
             {
                 var status = await service.ScanAsync(id, request.Sn, ct);
-                runtime.OperationLogs.Add(Audit.Change(http, "Bind traceability SN", "TraceabilityJob", id, null, new { status.PendingSn, status.ScanExpiresTs }));
+                runtime.OperationLogs.Add(Audit.Change(http, "绑定追溯序列号", "TraceabilityJob", id, null, new { status.PendingSn, status.ScanExpiresTs }));
                 await db.SaveChangesAsync(ct);
                 await runtime.SaveChangesAsync(ct);
                 return TypedResults.Ok(status);
@@ -62,9 +62,9 @@ public static class TraceabilityEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var job = await db.TraceabilityJobs.AsNoTracking().SingleOrDefaultAsync(job => job.Id == id, ct);
             if (job is null) return TypedResults.NotFound();
-            if (!(await http.GetAccessAsync()).CanTag(Permission.Control, job.TriggerTagId)) return await Audit.ForbidAsync(http, "Clear traceability SN", "Control permission is required", "TraceabilityJob", id);
+            if (!(await http.GetAccessAsync()).CanTag(Permission.Control, job.TriggerTagId)) return await Audit.ForbidAsync(http, "清除追溯序列号", "需要控制权限", "TraceabilityJob", id);
             await service.ClearScanAsync(id, ct);
-            runtime.OperationLogs.Add(Audit.Change(http, "Clear traceability SN", "TraceabilityJob", id, null, null));
+            runtime.OperationLogs.Add(Audit.Change(http, "清除追溯序列号", "TraceabilityJob", id, null, null));
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return TypedResults.NoContent();
@@ -72,8 +72,8 @@ public static class TraceabilityEndpoints
         group.MapGet("/records", async Task<IResult> (string? sn, int? jobId, long? from, long? to, int? page, int? pageSize, TraceabilityOutcome? outcome, bool? includeSimulated,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
-            if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "Invalid SN or time range." });
-            if (outcome.HasValue && !Enum.IsDefined(outcome.Value)) return TypedResults.BadRequest(new { message = "Invalid inspection outcome." });
+            if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
+            if (outcome.HasValue && !Enum.IsDefined(outcome.Value)) return TypedResults.BadRequest(new { message = "检验结果无效。" });
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -106,12 +106,12 @@ public static class TraceabilityEndpoints
             var access = await http.GetAccessAsync();
             var job = id is int existingId ? await db.TraceabilityJobs.SingleOrDefaultAsync(job => job.Id == existingId, ct) : new TraceabilityJob();
             if (job is null) return TypedResults.NotFound();
-            if (id.HasValue && !access.CanTag(Permission.Configure, job.TriggerTagId)) return await Audit.ForbidAsync(http, "Configure traceability", "无权配置该追溯任务", "TraceabilityJob", id);
+            if (id.HasValue && !access.CanTag(Permission.Configure, job.TriggerTagId)) return await Audit.ForbidAsync(http, "配置追溯任务", "无权配置该追溯任务", "TraceabilityJob", id);
             if (!access.CanTag(Permission.Configure, request.TriggerTagId) || !access.CanTag(Permission.Control, request.TriggerTagId))
-                return await Audit.ForbidAsync(http, "Configure traceability", "Configuration and control permission are required for the trigger", "Tag", request.TriggerTagId);
-            if (id.HasValue && job.Revision != request.Revision) return TypedResults.Conflict(new { message = "Configuration changed; reload before saving." });
+                return await Audit.ForbidAsync(http, "配置追溯任务", "触发测点需要配置权限和控制权限", "Tag", request.TriggerTagId);
+            if (id.HasValue && job.Revision != request.Revision) return TypedResults.Conflict(new { message = "配置已变化，请重新加载后再保存。" });
             if (id.HasValue && await runtime.TraceabilityAttempts.AnyAsync(attempt => attempt.JobId == job.Id && attempt.ClosedTs == null, ct))
-                return TypedResults.Conflict(new { message = "A capture is awaiting acknowledgement. Its configuration cannot be changed." });
+                return TypedResults.Conflict(new { message = "有一次采集正在等待确认，不能更改其配置。" });
             job.Name = request.Name?.Trim() ?? ""; job.Enabled = request.Enabled; job.TriggerTagId = request.TriggerTagId;
             job.SnSource = request.SnSource; job.SnFormat = request.SnFormat; job.ScanExpirySeconds = request.ScanExpirySeconds;
             job.DuplicateCheckEnabled = request.DuplicateCheckEnabled;
@@ -123,9 +123,9 @@ public static class TraceabilityEndpoints
             var errors = service.Validate(job);
             if (errors.Count > 0) return TypedResults.BadRequest(new { message = string.Join(" ", errors) });
             if (request.SnTagIds.Concat(request.Fields.Select(field => field.TagId)).Any(tagId => !access.CanTag(Permission.View, tagId)))
-                return await Audit.ForbidAsync(http, "Configure traceability", "View permission is required for every data point", "TraceabilityJob", id);
+                return await Audit.ForbidAsync(http, "配置追溯任务", "每个采集字段都需要查看权限", "TraceabilityJob", id);
             if (await db.TraceabilityJobs.AnyAsync(other => other.TriggerTagId == job.TriggerTagId && other.Id != job.Id, ct))
-                return TypedResults.Conflict(new { message = "The trigger is already assigned to another traceability job." });
+                return TypedResults.Conflict(new { message = "该触发测点已分配给另一个追溯任务。" });
             if (job.Enabled && job.SnSource is TraceabilitySnSource.Tcp or TraceabilitySnSource.Serial)
             {
                 var options = TraceabilityService.ScannerOptions(job);
@@ -137,7 +137,7 @@ public static class TraceabilityEndpoints
                         ? string.Equals(options.SerialPort, existing.SerialPort, StringComparison.OrdinalIgnoreCase)
                         : options.Port == existing.Port && options.TcpMode == existing.TcpMode &&
                             (options.TcpMode == TraceabilityTcpMode.Server || string.Equals(options.Host, existing.Host, StringComparison.OrdinalIgnoreCase));
-                    if (conflict) return TypedResults.Conflict(new { message = "The scanner connection is already assigned to another enabled job." });
+                    if (conflict) return TypedResults.Conflict(new { message = "该扫码枪连接已分配给另一个已启用的任务。" });
                 }
                 if (job.SnSource == TraceabilitySnSource.Serial)
                 {
@@ -149,7 +149,7 @@ public static class TraceabilityEndpoints
             job.Revision = id.HasValue ? job.Revision + 1 : 1;
             if (!id.HasValue) db.TraceabilityJobs.Add(job);
             try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateConcurrencyException) { return TypedResults.Conflict(new { message = "Configuration changed; reload before saving." }); }
+            catch (DbUpdateConcurrencyException) { return TypedResults.Conflict(new { message = "配置已变化，请重新加载后再保存。" }); }
             service.ResetScan(job.Id);
             var response = View(job, service, scanners, access);
             return id.HasValue ? TypedResults.Ok(response) : TypedResults.Created($"/api/traceability/jobs/{job.Id}", response);

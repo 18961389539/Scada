@@ -223,7 +223,7 @@ export function canAckAlarmEvent(
   }
   if (alarm.deviceId == null) return true
   const area = deviceAreas?.get(alarm.deviceId)
-  if (area == null) return true
+  if (area == null) return hasGlobal(user, 'AckAlarm')
   return hasInArea(user, 'AckAlarm', area)
 }
 

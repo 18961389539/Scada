@@ -298,9 +298,27 @@ public class OeeTests
         Assert.Null(unmapped);
     }
 
+
+    [Fact]
+    public async Task AnalyzeAsyncRejectsEmptyRangeInChinese()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        var options = new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite(connection).Options;
+        await using (var db = new ConfigDbContext(options)) await db.Database.MigrateAsync();
+        var service = new OeeService(new MemoryConfigFactory(connection), runtime, Options.Create(new ScadaSettings()));
+        var empty = await Assert.ThrowsAsync<ArgumentException>(() => service.AnalyzeAsync(1000, 1000, [1], null, null, 1000, new OeeThresholds(), default));
+        Assert.Equal("结束时间须晚于开始时间", empty.Message);
+        var inverted = await Assert.ThrowsAsync<ArgumentException>(() => service.AnalyzeAsync(2000, 1000, [1], null, null, 2000, new OeeThresholds(), default));
+        Assert.Equal("结束时间须晚于开始时间", inverted.Message);
+        Assert.DoesNotContain("empty range", inverted.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed class MemoryConfigFactory(SqliteConnection connection) : IDbContextFactory<ConfigDbContext>
     {
         public ConfigDbContext CreateDbContext() =>
             new(new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite(connection).Options);
     }
+
 }

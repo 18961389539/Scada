@@ -10,6 +10,7 @@
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="external-load-error" />
       <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="ext-areas-error" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="ext-action-error" />
+      <el-alert v-if="healthError" :title="healthError" type="error" :closable="false" show-icon data-test="ext-health-error" />
       <el-alert v-for="warning in certWarnings" :key="warning.code" type="warning" :closable="false" show-icon :title="warning.message" data-test="ext-cert-warning" />
 
       <div v-if="status" class="status-row" data-test="ext-status">
@@ -212,7 +213,7 @@ import { useEditDialog } from '../composables/useEditDialog'
 const loading = ref(false), saving = ref(false), dialog = ref(false), secretDialog = ref(false)
 const keys = ref<ExternalApiKey[]>([]), areas = ref<{ id: number; name: string }[]>([]), status = ref<ExternalStatus | null>(null)
 const certWarnings = ref<{ code: string; message: string }[]>([])
-const loadError = ref(''), areasError = ref(''), actionError = ref(''), createError = ref(''), copyError = ref('')
+const loadError = ref(''), areasError = ref(''), actionError = ref(''), createError = ref(''), copyError = ref(''), healthError = ref('')
 const secret = ref('')
 const form = reactive({ name: '', scopes: ['ReadTags'] as string[], areaIds: [] as number[], rateLimitPerMinute: 120, notes: '' })
 // 建 Key 要填名字、勾权限、选区域，中途关掉就白填。这里守一道，同时保证重开是干净表单
@@ -276,7 +277,7 @@ async function load() {
       externalApi.listKeys(),
       externalApi.status(),
       http.get('/areas').then(r => r.data).then(list => { areasError.value = ''; return list }).catch((error) => { areasError.value = errorMessage(error, tr('externalApiView.areasFailed')); return areas.value }),
-      healthApi.get().catch(() => null)
+      healthApi.get().then(value => { healthError.value = ''; return value }).catch((error) => { healthError.value = errorMessage(error, tr('externalApiView.healthCertFailed')); return null })
     ])
     keys.value = keyRows
     status.value = statusRow

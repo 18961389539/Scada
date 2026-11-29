@@ -7,6 +7,10 @@
         <small v-if="selectedNodes.length > 1 && selectedChangedCount" data-test="selection-dirty">{{ $t('screenDesignerView.dirtyCount', [selectedChangedCount]) }}</small>
         <small v-else-if="selectedNodes.length === 1 && selectedNodeChanged" data-test="node-dirty">{{ $t('screenDesignerView.unsaved') }}</small>
         <small v-if="tagValuesError" class="tag-values-error" data-test="designer-live-unavailable">{{ $t('screenDesignerView.liveUnavailable') }}</small>
+        <small v-if="recipeCatalogError" class="tag-values-error" data-test="designer-recipe-catalog-error">{{ recipeCatalogError }}</small>
+        <small v-if="recipeTemplateCatalogError" class="tag-values-error" data-test="designer-recipe-template-catalog-error">{{ recipeTemplateCatalogError }}</small>
+        <small v-if="sequenceCatalogError" class="tag-values-error" data-test="designer-sequence-catalog-error">{{ sequenceCatalogError }}</small>
+        <small v-if="scriptCatalogError" class="tag-values-error" data-test="designer-script-catalog-error">{{ scriptCatalogError }}</small>
       </div>
       <el-button class="mobile-panel-close" :icon="Close" circle size="small" :aria-label="$t('screenDesignerView.closePanel')" data-test="close-property-panel" @click="closePanel" />
     </div>
@@ -116,8 +120,8 @@
         <details class="prop-group" open data-test="property-group-basic">
           <summary>{{ $t('screenDesignerView.groupBasic') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAppearanceHelp')" data-test="property-reset-basic" @click.stop.prevent="resetAppearance">{{ $t('screenDesignerView.restoreDefaults') }}</el-button></summary>
           <el-form-item v-if="selected.type !== 'image'" :label="$t('screenDesignerView.text')"><el-input v-model="selected.text" maxlength="500" :aria-label="$t('screenDesignerView.elementText')" /></el-form-item>
-          <div class="field-pair"><el-form-item label="X"><el-input-number v-model="selected.x" :min="0" :max="document.width - selected.width" :controls="false" @change="commit" /></el-form-item>
-            <el-form-item label="Y"><el-input-number v-model="selected.y" :min="0" :max="document.height - selected.height" :controls="false" @change="commit" /></el-form-item></div>
+          <div class="field-pair"><el-form-item :label="$t('screenDesignerView.positionX')"><el-input-number v-model="selected.x" :min="0" :max="document.width - selected.width" :controls="false" @change="commit" /></el-form-item>
+            <el-form-item :label="$t('screenDesignerView.positionY')"><el-input-number v-model="selected.y" :min="0" :max="document.height - selected.height" :controls="false" @change="commit" /></el-form-item></div>
           <div class="field-pair"><el-form-item :label="$t('screenDesignerView.width')"><el-input-number v-model="selected.width" :min="16" :max="document.width - selected.x" :controls="false" @change="commit" /></el-form-item>
             <el-form-item :label="$t('screenDesignerView.high')"><el-input-number v-model="selected.height" :min="16" :max="document.height - selected.y" :controls="false" @change="commit" /></el-form-item></div>
           <el-form-item v-if="showEnglishText">
@@ -520,6 +524,7 @@ const props = defineProps<{ api: DesignerPanelApi }>()
 const {
   selected, selectedNodes, selectedIds, document, embedded,
   tags, devices, tagValues, tagValuesError, screens, sequences, calcJobs, recipes, recipeTemplates,
+  recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError,
   typeLabel, tagLabel, selectedIssues, selectedChangedCount, selectedNodeChanged, focusField, fieldError, closePanel,
   commonOf, mixedOf, commonAction, mixedAction, applyAll, applyNumber, applyAction,
   setBatchActionType, setActionType, syncBindings, batchActionType, batchShowsTarget, batchShowsCommand, batchShowFontSize,

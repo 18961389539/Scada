@@ -170,7 +170,7 @@
               <el-input-number v-model="form.address" :min="0" :max="65535" style="width: 100%" data-test="tag-address" />
             </el-form-item>
           </el-col>
-          <el-col v-if="formIsOpc" :span="24"><el-form-item label="NodeId" prop="nodeId" :error="fieldErrors.nodeId" required><el-input v-model="form.nodeId" data-test="tag-node-id" placeholder="nsu=urn:plant;s=Boiler.Temperature" /></el-form-item></el-col>
+          <el-col v-if="formIsOpc" :span="24"><el-form-item :label="$t('tagsView.nodeId')" prop="nodeId" :error="fieldErrors.nodeId" required><el-input v-model="form.nodeId" data-test="tag-node-id" placeholder="nsu=urn:plant;s=Boiler.Temperature" /></el-form-item></el-col>
           <el-col v-if="formText" :span="24"><el-form-item :label="$t('tagsView.k67d2d7')" prop="nodeId" :error="fieldErrors.nodeId" required><el-input v-model="form.nodeId" data-test="tag-text-address" :placeholder="formText.addressPlaceholder" /><el-text type="info" size="small">{{ formText.addressHelp }}</el-text></el-form-item></el-col>
           <el-col :xs="24" :sm="12" :md="8">
             <el-form-item :label="$t('tagsView.kb031dc')" prop="dataType">

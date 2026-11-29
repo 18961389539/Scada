@@ -10,6 +10,11 @@
       <el-button type="primary" data-test="handover-print" @click="print">{{ $t('dutyHandover.print') }}</el-button>
     </div>
     <el-alert v-if="error" class="no-print" :title="error" type="error" :closable="false" show-icon data-test="handover-error" />
+    <el-alert v-if="sectionErrorList.length" class="no-print" :title="$t('dutyHandover.sectionsFailed')" type="error" :closable="false" show-icon data-test="handover-section-errors">
+      <ul class="section-errors">
+        <li v-for="item in sectionErrorList" :key="item.key" :data-test="'handover-' + item.key + '-error'">{{ item.label }}：{{ item.message }}</li>
+      </ul>
+    </el-alert>
     <div class="panel handover-sheet" data-test="handover-sheet">
       <p class="meta">{{ $t('dutyHandover.generatedAt', [generatedAt]) }} · {{ $t('dutyHandover.operator', [operator]) }}</p>
 
@@ -34,8 +39,9 @@
           ·
           <router-link data-test="handover-oos-link" to="/config/rules?state=outOfService">{{ $t('dutyHandover.outOfService') }}：{{ outOfService }}</router-link>
         </p>
-        <p v-if="outOfService === 0" data-test="handover-oos-empty" class="tiny muted">{{ $t('dutyHandover.noOutOfService') }}</p>
-        <ul v-else data-test="handover-oos-reasons">
+        <p v-if="sectionErrors.outOfService || sectionErrors.summary" data-test="handover-oos-error" class="tiny danger">{{ sectionErrors.outOfService || sectionErrors.summary }}</p>
+        <p v-else-if="outOfService === 0" data-test="handover-oos-empty" class="tiny muted">{{ $t('dutyHandover.noOutOfService') }}</p>
+        <ul v-if="outOfServiceRules.length" data-test="handover-oos-reasons">
           <li v-for="rule in outOfServiceRules" :key="rule.id">
             <router-link :to="{ path: '/config/rules', query: { state: 'outOfService' } }">{{ rule.message || ('#' + rule.id) }}<template v-if="rule.outOfServiceReason"> — {{ rule.outOfServiceReason }}</template></router-link>
           </li>
@@ -45,7 +51,8 @@
 
       <section>
         <h2>{{ $t('dutyHandover.pendingReview') }}</h2>
-        <p v-if="!pending.length" data-test="handover-pending-empty">{{ $t('dutyHandover.noPending') }}</p>
+        <p v-if="sectionErrors.pending" data-test="handover-pending-error" class="danger">{{ sectionErrors.pending }}</p>
+        <p v-else-if="!pending.length" data-test="handover-pending-empty">{{ $t('dutyHandover.noPending') }}</p>
         <ul v-else data-test="handover-pending">
           <li v-for="row in pending" :key="row.request.id">
             <router-link data-test="handover-pending-link" to="/control">
@@ -57,7 +64,8 @@
 
       <section>
         <h2>{{ $t('dutyHandover.runningSequences') }}</h2>
-        <p v-if="!runningSequences.length">{{ $t('dutyHandover.noneRunning') }}</p>
+        <p v-if="sectionErrors.runs" class="danger" data-test="handover-runs-error">{{ sectionErrors.runs }}</p>
+        <p v-else-if="!runningSequences.length">{{ $t('dutyHandover.noneRunning') }}</p>
         <ul v-else data-test="handover-sequences">
           <li v-for="run in runningSequences" :key="run.id">
             <router-link data-test="handover-sequence-link" :to="{ path: '/control', query: { tab: 'sequences' } }">
@@ -69,7 +77,8 @@
 
       <section>
         <h2>{{ $t('dutyHandover.runningRecipes') }}</h2>
-        <p v-if="!runningRecipes.length">{{ $t('dutyHandover.noneRunning') }}</p>
+        <p v-if="sectionErrors.downloads" class="danger" data-test="handover-downloads-error">{{ sectionErrors.downloads }}</p>
+        <p v-else-if="!runningRecipes.length">{{ $t('dutyHandover.noneRunning') }}</p>
         <ul v-else data-test="handover-recipes">
           <li v-for="download in runningRecipes" :key="download.id">
             <router-link data-test="handover-recipe-link" to="/recipes#downloads">
@@ -81,8 +90,9 @@
       <section>
         <h2>{{ $t('dutyHandover.attention') }}</h2>
         <RuntimeBanners :health="health" />
-        <p v-if="!attentionItems.length" data-test="handover-attention-empty">{{ $t('dutyHandover.noAttention') }}</p>
-        <ul v-else data-test="handover-attention">
+        <p v-if="attentionFailed" data-test="handover-attention-error" class="danger">{{ attentionFailed }}</p>
+        <p v-else-if="!attentionItems.length" data-test="handover-attention-empty">{{ $t('dutyHandover.noAttention') }}</p>
+        <ul v-if="attentionItems.length" data-test="handover-attention">
           <li v-for="item in attentionItems" :key="item.key">
             <router-link :data-test="item.test" :to="item.to">{{ item.label }}</router-link>
           </li>
@@ -90,7 +100,8 @@
       </section>
       <section>
         <h2>{{ $t('dutyHandover.workOrders') }}</h2>
-        <p v-if="!openWorkOrders.length" data-test="handover-work-orders-empty">{{ $t('dutyHandover.noOpenWorkOrders') }}</p>
+        <p v-if="sectionErrors.workOrders" data-test="handover-work-orders-error" class="danger">{{ sectionErrors.workOrders }}</p>
+        <p v-else-if="!openWorkOrders.length" data-test="handover-work-orders-empty">{{ $t('dutyHandover.noOpenWorkOrders') }}</p>
         <ul v-else data-test="handover-work-orders">
           <li v-for="order in openWorkOrders" :key="order.id">
             <router-link data-test="handover-work-order-link" :to="{ path: '/assets', query: { tab: 'workOrders' } }">
@@ -102,7 +113,8 @@
       </section>
       <section>
         <h2>{{ $t('dutyHandover.unreleasedMomentary') }}</h2>
-        <p v-if="!momentaryLeases.length" data-test="handover-momentary-empty">{{ $t('dutyHandover.noUnreleasedMomentary') }}</p>
+        <p v-if="sectionErrors.leases" data-test="handover-momentary-error" class="danger">{{ sectionErrors.leases }}</p>
+        <p v-else-if="!momentaryLeases.length" data-test="handover-momentary-empty">{{ $t('dutyHandover.noUnreleasedMomentary') }}</p>
         <ul v-else data-test="handover-momentary">
           <li v-for="lease in momentaryLeases" :key="lease.id">
             <router-link data-test="handover-momentary-link" :to="{ path: '/config/tags', query: { q: lease.tagName || String(lease.tagId) } }">
@@ -116,7 +128,8 @@
       </section>
       <section>
         <h2>{{ $t('dutyHandover.offlineDesktops') }}</h2>
-        <p v-if="!offlineDesktops.length" data-test="handover-offline-desktops-empty">{{ $t('dutyHandover.noOfflineDesktops') }}</p>
+        <p v-if="sectionErrors.desktops" data-test="handover-offline-desktops-error" class="danger">{{ sectionErrors.desktops }}</p>
+        <p v-else-if="!offlineDesktops.length" data-test="handover-offline-desktops-empty">{{ $t('dutyHandover.noOfflineDesktops') }}</p>
         <ul v-else data-test="handover-offline-desktops">
           <li v-for="client in offlineDesktops" :key="client.clientId">
             <router-link data-test="handover-offline-desktop-link" to="/ops">
@@ -129,7 +142,8 @@
       </section>
       <section>
         <h2>{{ $t('dutyHandover.externalWrites') }}</h2>
-        <p v-if="!externalWrites.length" data-test="handover-external-writes-empty">{{ $t('dutyHandover.noExternalWrites') }}</p>
+        <p v-if="sectionErrors.externalWrites" data-test="handover-external-writes-error" class="danger">{{ sectionErrors.externalWrites }}</p>
+        <p v-else-if="!externalWrites.length" data-test="handover-external-writes-empty">{{ $t('dutyHandover.noExternalWrites') }}</p>
         <ul v-else data-test="handover-external-writes">
           <li v-for="item in externalWrites" :key="item.id">
             {{ formatTime(item.ts) }} · {{ item.tagName }} · {{ item.source || item.origin }} · {{ item.result }}
@@ -173,6 +187,41 @@ const { soundEnabled } = useAlarmSound()
 const { health, healthError, isStandby, primaryUrl, refreshHealth } = useServiceStatus()
 const loading = ref(false)
 const error = ref('')
+type SectionKey = 'summary' | 'shelves' | 'outOfService' | 'pending' | 'runs' | 'downloads' | 'lockouts' | 'modes' | 'workOrders' | 'externalWrites' | 'desktops' | 'leases'
+const sectionLabels: Record<SectionKey, string> = {
+  summary: tr('dutyHandover.unacked'),
+  shelves: tr('dutyHandover.shelved'),
+  outOfService: tr('dutyHandover.outOfService'),
+  pending: tr('dutyHandover.pendingReview'),
+  runs: tr('dutyHandover.runningSequences'),
+  downloads: tr('dutyHandover.runningRecipes'),
+  lockouts: tr('dutyHandover.activeLockout'),
+  modes: tr('dutyHandover.localDevice'),
+  workOrders: tr('dutyHandover.workOrders'),
+  externalWrites: tr('dutyHandover.externalWrites'),
+  desktops: tr('dutyHandover.offlineDesktops'),
+  leases: tr('dutyHandover.unreleasedMomentary')
+}
+const sectionErrors = ref<Partial<Record<SectionKey, string>>>({})
+const sectionErrorList = computed(() =>
+  (Object.entries(sectionErrors.value) as [SectionKey, string][])
+    .filter(([, message]) => !!message)
+    .map(([key, message]) => ({ key, message, label: sectionLabels[key] }))
+)
+const attentionFailed = computed(() =>
+  ['lockouts', 'modes', 'runs', 'downloads']
+    .map(key => sectionErrors.value[key as SectionKey])
+    .filter(Boolean)
+    .join('；')
+)
+
+async function readSection<T>(key: SectionKey, promise: Promise<T>): Promise<T | undefined> {
+  try { return await promise }
+  catch (err) {
+    sectionErrors.value = { ...sectionErrors.value, [key]: errorMessage(err, tr('dutyHandover.sectionFailed')) }
+    return undefined
+  }
+}
 const generatedAt = ref('--')
 const operator = computed(() => auth.user?.displayName || auth.user?.userName || '--')
 const unackedByLevel = ref<{ level: string; label: string; count: number }[]>([])
@@ -270,22 +319,23 @@ function print(): void {
 async function load(): Promise<void> {
   loading.value = true
   error.value = ''
+  sectionErrors.value = {}
   try {
     const [events, summary, shelves, oosPage, requests, runs, downloads, lockoutPage, modes, , orderRows, writeRows, desktopList, leaseRows] = await Promise.all([
       alarmApi.query({ live: true, unackedOnly: true, includeShelved: true, priorityFirst: true, limit: 2000 }),
-      alarmApi.summary().catch(() => null),
-      ruleApi.shelves().catch(() => []),
-      ruleApi.page({ state: 'outOfService', take: 20 }).catch(() => ({ items: [] as AlarmRule[], total: 0 })),
-      controlApi.requests().catch(() => []),
-      controlApi.runs().catch(() => ({ items: [] as ControlRun[] })),
-      recipeApi.downloads().catch(() => ({ items: [] as RecipeDownload[] })),
-      controlApi.lockouts().catch(() => ({ items: [] as ControlLockout[] })),
-      controlApi.modes().catch(() => [] as DeviceControlState[]),
+      readSection('summary', alarmApi.summary()),
+      readSection('shelves', ruleApi.shelves()),
+      readSection('outOfService', ruleApi.page({ state: 'outOfService', take: 20 })),
+      readSection('pending', controlApi.requests()),
+      readSection('runs', controlApi.runs()),
+      readSection('downloads', recipeApi.downloads()),
+      readSection('lockouts', controlApi.lockouts()),
+      readSection('modes', controlApi.modes()),
       refreshHealth(),
-      workOrderApi.list({ take: 100 }).catch(() => [] as MaintenanceWorkOrder[]),
-      controlApi.externalWrites(20).catch(() => [] as ExternalWrite[]),
-      opsApi.desktopClients().catch(() => null),
-      controlApi.momentaryLeases().catch(() => [] as MomentaryLease[])
+      readSection('workOrders', workOrderApi.list({ take: 100 })),
+      readSection('externalWrites', controlApi.externalWrites(20)),
+      readSection('desktops', opsApi.desktopClients()),
+      readSection('leases', controlApi.momentaryLeases())
     ])
     const counts: Record<string, number> = { Critical: 0, Warning: 0, Info: 0 }
     let simulated = 0
@@ -305,13 +355,13 @@ async function load(): Promise<void> {
       count: counts[level] ?? 0
     }))
     rtnUnack.value = summary?.rtnUnack ?? (events as AlarmEvent[]).filter(alarm => alarm.endTs && !alarm.ackTs && !alarm.simulated).length
-    shelved.value = summary?.shelved ?? shelves.length
+    shelved.value = summary?.shelved ?? (shelves?.length ?? 0)
     suppressed.value = summary?.suppressed ?? 0
-    outOfService.value = summary?.outOfServiceRules ?? oosPage.total
-    outOfServiceRules.value = oosPage.items
-    pending.value = pendingControlRequests(requests)
-    const runItems = Array.isArray(runs) ? runs : (runs as { items?: ControlRun[] }).items ?? []
-    const downloadItems = Array.isArray(downloads) ? downloads : (downloads as { items?: RecipeDownload[] }).items ?? []
+    outOfService.value = summary?.outOfServiceRules ?? oosPage?.total ?? 0
+    outOfServiceRules.value = oosPage?.items ?? []
+    pending.value = pendingControlRequests(requests ?? [])
+    const runItems = Array.isArray(runs) ? runs : (runs as { items?: ControlRun[] } | undefined)?.items ?? []
+    const downloadItems = Array.isArray(downloads) ? downloads : (downloads as { items?: RecipeDownload[] } | undefined)?.items ?? []
     runningSequences.value = runItems.filter(run => run.status === 'Running')
     const orderList = Array.isArray(orderRows) ? orderRows : []
     openWorkOrders.value = orderList.filter(order => order.status !== 'Completed' && order.status !== 'Cancelled')
@@ -324,9 +374,9 @@ async function load(): Promise<void> {
     interruptedSequences.value = runItems.filter(isInterruptedSequence)
     runningRecipes.value = downloadItems.filter(download => download.status === 'Pending' || download.status === 'Running')
     partialRecipes.value = downloadItems.filter(isAttentionRecipe)
-    const lockoutItems = Array.isArray(lockoutPage) ? lockoutPage : (lockoutPage as { items?: ControlLockout[] }).items ?? []
+    const lockoutItems = Array.isArray(lockoutPage) ? lockoutPage : (lockoutPage as { items?: ControlLockout[] } | undefined)?.items ?? []
     lockouts.value = lockoutItems.filter(row => !row.removedTs)
-    localDevices.value = (modes as DeviceControlState[]).filter(row => row.mode === 'Local')
+    localDevices.value = (modes ?? []).filter(row => row.mode === 'Local')
     generatedAt.value = formatTime(Date.now())
   } catch (err) {
     error.value = errorMessage(err, tr('dutyHandover.loadFailed'))
@@ -353,4 +403,6 @@ onMounted(() => { void load() })
   .handover-sheet { box-shadow: none; border: none; }
   .handover-sheet a { color: inherit; text-decoration: none; }
 }
+.danger { color: var(--el-color-danger); }
+.section-errors { margin: 8px 0 0; padding-left: 1.2em; }
 </style>

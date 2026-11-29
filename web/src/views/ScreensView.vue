@@ -24,13 +24,16 @@
       </el-select>
       <el-select v-model="areaFilter" :aria-label="$t('screensView.area')" class="screen-select" data-test="screens-area">
         <el-option :label="$t('screensView.allAreas')" value="" />
-        <el-option v-for="area in areas" :key="area.id" :label="area.name" :value="area.id" />
+        <el-option v-for="area in areas" :key="area.id" :label="`${area.name}（#${area.id}）`" :value="area.id" />
         <el-option :label="$t('screensView.crossArea')" :value="-1" />
       </el-select>
       <el-button v-if="hasFilters" link type="primary" data-test="screens-reset" @click="resetFilters">{{ $t('screensView.resetFilters') }}</el-button>
       <span v-if="!loading || screens.length" class="screen-count muted" role="status" data-test="screens-count">{{ $t('screensView.resultCount', [filteredScreens.length, screens.length]) }}</span>
     </div>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="screens-load-error" />
+    <el-alert v-if="areasError" :title="areasError" type="warning" :closable="false" show-icon data-test="screens-areas-error">
+      <el-button size="small" data-test="screens-areas-retry" @click="loadAreas">{{ $t('screensView.areasRetry') }}</el-button>
+    </el-alert>
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="screens-action-error" />
     <div class="screen-list" ref="screenListRef" v-loading="loading">
       <template v-for="section in screenSections" :key="section.key">
@@ -130,7 +133,7 @@ function canEdit(screen: ScreenSummary): boolean {
 }
 const quickCreate = ref<InstanceType<typeof QuickLayoutCreate>>()
 const previewVisible = ref(false), previewDoc = ref<ScreenDocument | null>(null), previewName = ref('')
-const screens = ref<ScreenSummary[]>([]), loading = ref(false), loadError = ref(''), actionError = ref('')
+const screens = ref<ScreenSummary[]>([]), loading = ref(false), loadError = ref(''), actionError = ref(''), areasError = ref('')
 const areas = ref<{ id: number; name: string }[]>([])
 const areaFilter = ref<number | ''>('')
 const screenListRef = ref<HTMLElement>()
@@ -171,7 +174,8 @@ watch([search, status, sort, areaFilter], () => {
 const hasFilters = computed(() => !!search.value || status.value !== 'all' || sort.value !== 'updated' || areaFilter.value !== '')
 function areaLabel(screen: ScreenSummary): string {
   if (screen.areaId == null) return tr('screensView.crossArea')
-  return areas.value.find(area => area.id === screen.areaId)?.name ?? `#${screen.areaId}`
+  const name = areas.value.find(area => area.id === screen.areaId)?.name
+  return name ? `${name}（#${screen.areaId}）` : `#${screen.areaId}`
 }
 function compareScreens(a: ScreenSummary, b: ScreenSummary): number {
   return sort.value === 'name'
@@ -279,7 +283,12 @@ function observeThumbnails(): void {
   for (const element of elements) thumbObserver.observe(element)
 }
 async function loadAreas(): Promise<void> {
-  try { areas.value = (await areaApi.list()).map(area => ({ id: area.id, name: area.name })) } catch { /* 区域名不可用时仍显示编号 */ }
+  try {
+    areas.value = (await areaApi.list()).map(area => ({ id: area.id, name: area.name }))
+    areasError.value = ''
+  } catch (error) {
+    areasError.value = errorMessage(error, tr('screensView.areasFailed'))
+  }
 }
 async function load(): Promise<void> {
   if (loading.value) return

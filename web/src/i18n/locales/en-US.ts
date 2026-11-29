@@ -6,6 +6,7 @@ export default {
     name: 'Name', namePlaceholder: 'Referenced by scripts, e.g. scanner',
     description: 'Description', source: 'Source', sourceDatabase: 'Database', sourceConfig: 'Configuration',
     port: 'Port', portPlaceholder: 'Select or type COM3', baudRate: 'Baud rate', dataBits: 'Data bits',
+    portsFailed: 'Could not enumerate serial ports. The last successful list is kept, and you can also type a port name.',
     parity: 'Parity', parityNone: 'None', parityOdd: 'Odd', parityEven: 'Even', stopBits: 'Stop bits',
     encoding: 'Encoding', newline: 'Newline', readTimeoutMs: 'Read timeout (ms)', maxReplyChars: 'Max reply length',
     dtr: 'DTR enable', rts: 'RTS enable', enabled: 'Enabled', on: 'Enabled', off: 'Disabled',
@@ -377,6 +378,8 @@ export default {
     notFound: 'The requested layout does not exist or has not been published. Select another layout.', unassigned: 'This workstation has no published layout assigned. Contact an administrator.', stationFailed: 'Could not resolve this workstation',
     targetRegion: 'Navigation target region', summaryFailed: 'Could not load alarm totals', summaryStale: 'Alarm totals unverified; counts unknown', alarmsStale: 'Alarm list unverified',
     screensFailed: 'Could not load screen catalog', versionFailed: 'Could not verify layout version', updateAvailable: 'Layout V{0} is available', applyUpdate: 'Apply new version',
+    devicesFailed: 'Could not load the device catalog, so alarm regions may show numbers only, and acknowledgement stays hidden until the area is known.',
+    areasFailed: 'Could not load the area catalog, so alarm regions may show numbers only.',
     applyConfirm: 'Applying this version closes floating panels, then reopens panels whose screen still exists. Regions that still exist keep their current screen, and removed regions close. Continue?', updatedAt: 'Alarm list updated: {0}; totals updated: {1}',
     stationsFailed: 'Could not load workstations', unsaved: 'Unsaved changes', discardChanges: 'Discard the changes that have not been saved?',
     replacePreset: 'Replace every monitor and region with the preset?', removeMonitor: 'Remove this monitor and all of its regions?',
@@ -454,7 +457,11 @@ export default {
     trendTag: 'Tag', trendLatest: 'Latest', trendUnit: 'Unit', tableDrillHint: 'Double-click to open this tag trend',
     issueRecipeTemplate: 'Recipe control must select a recipe template', issueRecipeTemplateMissing: 'The selected recipe template no longer exists',
     issueActionSequence: 'Sequence actions must select a control sequence', issueActionSequenceMissing: 'The selected control sequence no longer exists',
-    issueActionRecipe: 'Recipe actions must select a recipe', issueActionRecipeMissing: 'The selected recipe no longer exists'
+    issueActionRecipe: 'Recipe actions must select a recipe', issueActionRecipeMissing: 'The selected recipe no longer exists',
+    catalogFailedRecipe: 'Could not load the recipe catalog, so available options cannot be confirmed. Retry before selecting or publishing.',
+    catalogFailedSequence: 'Could not load the sequence catalog, so available options cannot be confirmed. Retry before selecting or publishing.',
+    catalogFailedScript: 'Could not load the script job catalog, so available options cannot be confirmed. Retry before selecting or publishing.',
+    catalogFailedRecipeTemplate: 'Could not load the recipe template catalog, so available options cannot be confirmed. Retry before selecting or publishing.',
   },
   traceability: {
     title: 'Traceability', keywords: 'production SN QR barcode current voltage traceability',
@@ -1139,6 +1146,8 @@ export default {
     noUnreleasedMomentary: "No unreleased or failed-to-release jog outputs",
     momentaryReleaseValue: "Release value",
     momentaryRetrying: "Release failed, retrying",
+    sectionFailed: 'This section failed to load',
+    sectionsFailed: 'Some handover sections failed to load and must not be treated as empty',
   },
 
   runtimeBanners: {
