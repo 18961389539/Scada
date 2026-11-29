@@ -17,7 +17,7 @@ public sealed record HaEvent(long Ts, string Kind, string Message, long Term, st
 public sealed record HaStatus(bool Enabled, string NodeId, string Role, long Term, long Generation, string? SelfUrl, string? PeerUrl, HaPeerStatus? Peer, long PeerSeenTs,
     string? Witness, HaLease? Lease, string? WitnessError, bool AutoFailover, long PromotedTs, long ConfigSyncTs, long HistorySyncTs, long HistoryRowsBehind,
     long ConfigApplied, long HistoryRowsApplied, long RuntimeSyncTs, long RuntimeRowsApplied, string? ReplicationError, long Switchovers, IReadOnlyList<HaEvent> Events,
-    long RuntimeRowsBehind = 0, long PeerSpoolBytes = 0, long PeerSpoolApproxCount = 0);
+    long RuntimeRowsBehind = 0, long PeerSpoolBytes = 0, long PeerSpoolApproxCount = 0, bool RuntimeSessionsTrusted = true);
 
 // 主备协调：心跳 + 仲裁租约（带任期）防双主；只有持有有效租约的节点是主机。
 // 主机续租失败且本地租约期限已到 → 自我隔离降为备机；备机仅在租约过期（加时钟偏差余量）后才能接管。
@@ -58,6 +58,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         if (!_options.Enabled) { _primary = true; return; }
         Directory.CreateDirectory(_stateDir);
         _state = LoadState();
+        _runtimeSessionsTrusted = RuntimeSessionTrust.Initial(_state.RuntimeSessionsTrusted) ? 1 : 0;
         if (!string.IsNullOrWhiteSpace(_options.WitnessPath)) _witness = new FileHaWitness(Path.GetFullPath(_options.WitnessPath));
         _peerClient = new HaPeerClient(_options);
         foreach (var line in ReadEventLines()) _events.AddLast(line);
@@ -87,7 +88,7 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         return new(_options.Enabled, _options.Enabled ? _options.NodeId : "standalone", _options.Enabled ? (_primary ? "Primary" : "Standby") : "Standalone", _state.Term, Generation,
             _options.SelfUrl, _options.Enabled ? _options.PeerUrl : null, _peer, _peerSeenTs, _witness?.Name, _lease, _witnessError, _options.AutoFailover && _witness is not null,
             _promotedTs, _replication.LastConfigSyncTs, _replication.LastHistorySyncTs, _replication.HistoryRowsBehind, _replication.ConfigApplied, _replication.HistoryRowsApplied,
-            _replication.LastRuntimeSyncTs, _replication.RuntimeRowsApplied, _replication.LastError, Interlocked.Read(ref _switchovers), events, _replication.RuntimeRowsBehind, _replication.PeerSpool?.Bytes ?? 0, _replication.PeerSpool?.ApproxCount ?? 0);
+            _replication.LastRuntimeSyncTs, _replication.RuntimeRowsApplied, _replication.LastError, Interlocked.Read(ref _switchovers), events, _replication.RuntimeRowsBehind, _replication.PeerSpool?.Bytes ?? 0, _replication.PeerSpool?.ApproxCount ?? 0, RuntimeSessionsTrusted);
     }
 
     public IEnumerable<SystemWarning> Warnings()
@@ -108,6 +109,8 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             yield return new("ha_runtime_behind", runtimeLag);
         if (!_primary && _peer?.Role == "Primary" && _replication.PeerSpool is { Bytes: >= HaReplication.SpoolUnreplicatedWarnBytes } spool)
             yield return new("ha_spool_unreplicated", $"主机历史暂存约 {spool.ApproxCount} 条（{spool.Bytes} 字节）尚未进入备机，接管时可能记为缺口");
+        if (_primary && !RuntimeSessionsTrusted)
+            yield return new("ha_sessions_untrusted", "主备接管后监视会话尚未确认对齐，已暂停下发。运行库追平后会自动恢复；也可在确认会话完整后手动恢复下发。");
     }
 
     // 健康聚合只认接口，不再按具体类型反查（见 IHealthContributor 的说明）。
@@ -128,7 +131,12 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
                 {
                     await TickAsync(stoppingToken);
                     // 复制在同一把锁内进行：接管与复制互斥，避免接管后又被旧快照覆盖。
-                    if (!_primary && _peer?.Role == "Primary") await ReplicateAsync(false, stoppingToken);
+                    if (!_primary && _peer?.Role == "Primary")
+                    {
+                        await ReplicateAsync(false, stoppingToken);
+                        if (!RuntimeSessionsTrusted && RuntimeSessionTrust.AfterReplicationCatchUp(_replication.RuntimeRowsBehind, RuntimeSessionsTrusted, _replication.LastRuntimeSyncTs > 0))
+                            await WriteSessionTrustAsync(true, "运行库已追平，已恢复监视会话信任与下发");
+                    }
                 }
                 finally { _gate.Release(); }
             }
@@ -269,9 +277,12 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             var tables = _replication.RuntimeLag.Tables.Count == 0 ? "未知" : string.Join("、", _replication.RuntimeLag.Tables);
             Record("runtime-gap", $"主备接管时运行库未同步尾段 {_replication.RuntimeRowsBehind} 行（表：{tables}；{reason}）");
             // 尾段未到齐时不能把监视会话重载标成成功，否则缺行的锁会变成可下发。
-            Volatile.Write(ref _runtimeSessionsTrusted, 0);
+            await WriteSessionTrustAsync(false, $"主备接管时运行库未同步尾段 {_replication.RuntimeRowsBehind} 行，已暂停下发");
         }
-        else Volatile.Write(ref _runtimeSessionsTrusted, 1);
+        else if (!RuntimeSessionTrust.AfterPromote(0, RuntimeSessionsTrusted))
+            await WriteSessionTrustAsync(false, "主备接管时仍有未确认的监视会话缺口，已继续暂停下发");
+        else
+            await WriteSessionTrustAsync(true);
         if (!_replication.HistoryArtifactsImported && _replication.PeerSpool is { } spool && (spool.ApproxCount > 0 || spool.Bytes > 0))
         {
             var from = spool.From ?? ScadaTime.NowMs();
@@ -454,6 +465,27 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         foreach (var line in File.ReadLines(path).TakeLast(200))
             try { if (JsonSerializer.Deserialize<HaEvent>(line, HaReplication.Json) is { } e) list.Add(e); } catch (JsonException) { }
         return list;
+    }
+
+    public async Task TrustSessionsAsync(int? userId, string actor, string reason, CancellationToken ct)
+    {
+        if (!_options.Enabled) return;
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (RuntimeSessionsTrusted) return;
+            await WriteSessionTrustAsync(true, $"操作员确认监视会话已对齐并恢复下发（{actor}）：{reason}");
+            await AuditAsync(userId, actor, "主备：确认监视会话对齐并恢复下发", reason, ct);
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task WriteSessionTrustAsync(bool trusted, string? reason = null)
+    {
+        Volatile.Write(ref _runtimeSessionsTrusted, trusted ? 1 : 0);
+        _state.RuntimeSessionsTrusted = trusted;
+        await SaveStateAsync();
+        if (!string.IsNullOrEmpty(reason)) Record(trusted ? "sessions-trusted" : "sessions-untrusted", reason);
     }
 
     private HaNodeState LoadState()

@@ -30,6 +30,12 @@ internal sealed class ClientForm : Form
     private readonly Label _overlayTitle = new();
     private readonly Label _overlayDetail = new();
     private readonly LinkLabel _overlayLink = new();
+    private readonly Panel _popupBanner = new();
+    private readonly Label _popupDetail = new();
+    private readonly Button _popupOpenHere = new();
+    private readonly Button _popupCopy = new();
+    private readonly Button _popupClose = new();
+    private string? _popupUrl;
     private readonly LinkLabel _toast = new();
     private readonly HaFailoverCoordinator _failover = new();
 
@@ -75,6 +81,7 @@ internal sealed class ClientForm : Form
         // 登录与网络重试阶段还没有 WebView2，覆盖层必须先挂在窗体上，
         // 否则无人值守终端在服务器未就绪时只会看到一片黑屏。
         Controls.Add(_overlay);
+        Controls.Add(_popupBanner);
         Controls.Add(_toast);
         ApplyMonitorBounds();
         try
@@ -219,6 +226,33 @@ internal sealed class ClientForm : Form
         stack.Controls.Add(_overlayLink);
         center.Controls.Add(stack, 0, 1);
         _overlay.Controls.Add(center);
+
+        _popupBanner.Dock = DockStyle.Top;
+        _popupBanner.Height = 108;
+        _popupBanner.BackColor = Color.FromArgb(36, 28, 16);
+        _popupBanner.Padding = new Padding(16, 10, 16, 10);
+        _popupBanner.Visible = false;
+        _popupDetail.AutoSize = true;
+        _popupDetail.MaximumSize = new Size(900, 0);
+        _popupDetail.ForeColor = Color.FromArgb(255, 230, 180);
+        _popupDetail.Font = new Font("Microsoft YaHei UI", 10F);
+        _popupOpenHere.Text = "在当前窗口打开";
+        _popupCopy.Text = "复制地址";
+        _popupClose.Text = "关闭";
+        _popupOpenHere.AutoSize = true;
+        _popupCopy.AutoSize = true;
+        _popupClose.AutoSize = true;
+        _popupOpenHere.Click += (_, _) => OpenPopupInCurrentWindow();
+        _popupCopy.Click += (_, _) => CopyPopupUrl();
+        _popupClose.Click += (_, _) => HidePopupBanner();
+        var popupStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true };
+        var popupButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+        popupButtons.Controls.Add(_popupOpenHere);
+        popupButtons.Controls.Add(_popupCopy);
+        popupButtons.Controls.Add(_popupClose);
+        popupStack.Controls.Add(_popupDetail);
+        popupStack.Controls.Add(popupButtons);
+        _popupBanner.Controls.Add(popupStack);
     }
 
     private void BuildToast()
@@ -267,6 +301,7 @@ internal sealed class ClientForm : Form
 
             _heartbeat = new ClientHeartbeat(() => _api, () => _session, BuildHeartbeatPayload);
             _heartbeat.PrimaryUrlDiscovered += OnPrimaryUrlDiscovered;
+            _heartbeat.LicenseBlocked += OnLicenseBlocked;
             var first = await _heartbeat.SendNowAsync();
             DesktopLogger.Info(first is null ? "首次心跳未返回策略，按未知版本继续" : "首次心跳完成");
             var gate = VersionPolicyEvaluator.Evaluate(AppVersion.Current, first?.Policy);
@@ -417,7 +452,9 @@ internal sealed class ClientForm : Form
         _core.NewWindowRequested += (_, args) =>
         {
             args.Handled = true;
+            var url = args.Uri?.ToString();
             DesktopLogger.Warn($"桌面客户端暂不支持弹出新窗口：{SafeUri(args.Uri)}");
+            ShowPopupBlocked(url);
         };
         _core.DownloadStarting += OnDownloadStarting;
         _core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
@@ -780,6 +817,66 @@ internal sealed class ClientForm : Form
         ResultCode = code;
         _allowClose = true;
         try { Close(); } catch { /* 关闭阶段忽略异常 */ }
+    }
+
+
+    private void OnLicenseBlocked(string message)
+    {
+        if (_shuttingDown || IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(new Action(() => OnLicenseBlocked(message))); } catch { }
+            return;
+        }
+        SetOverlay("软件授权已到期或无效", string.IsNullOrWhiteSpace(message)
+            ? "网页接口已暂停，采集仍继续。请在授权页安装有效许可证后重新打开画面。"
+            : message + "\n网页接口已暂停，采集仍继续。");
+    }
+
+    private void ShowPopupBlocked(string? url)
+    {
+        if (_shuttingDown || IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(new Action(() => ShowPopupBlocked(url))); } catch { }
+            return;
+        }
+        _popupUrl = string.IsNullOrWhiteSpace(url) ? null : url;
+        _popupDetail.Text = string.IsNullOrWhiteSpace(url)
+            ? "桌面客户端不能打开新窗口。"
+            : "桌面客户端不能打开新窗口：\n" + url;
+        _popupOpenHere.Enabled = !string.IsNullOrWhiteSpace(url);
+        _popupCopy.Enabled = !string.IsNullOrWhiteSpace(url);
+        _popupBanner.Visible = true;
+        _popupBanner.BringToFront();
+    }
+
+    private void HidePopupBanner()
+    {
+        _popupBanner.Visible = false;
+        _popupUrl = null;
+    }
+
+    private void OpenPopupInCurrentWindow()
+    {
+        if (string.IsNullOrWhiteSpace(_popupUrl) || _core is null) return;
+        if (!Uri.TryCreate(_popupUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return;
+        _core.Navigate(_popupUrl);
+        HidePopupBanner();
+    }
+
+    private void CopyPopupUrl()
+    {
+        if (string.IsNullOrWhiteSpace(_popupUrl)) return;
+        try
+        {
+            Clipboard.SetText(_popupUrl);
+        }
+        catch (Exception exception)
+        {
+            DesktopLogger.Warn("复制弹出地址失败：" + exception.Message);
+        }
     }
 
     private void SetOverlay(string title, string? detail)

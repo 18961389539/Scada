@@ -1155,6 +1155,18 @@ export default {
     open: 'Open alarms',
     dismiss: 'Dismiss'
   },
+  popupBlocked: {
+    title: 'Unable to open a new window',
+    body: 'This environment cannot open a new window: {0}',
+    openHere: 'Open in this window',
+    copy: 'Copy address',
+    copied: 'Address copied',
+    copyFailed: 'Could not copy the address'
+  },
+  batchStart: {
+    catalogFailed: 'The recipe or sequence catalog failed to load, so the available choices cannot be confirmed. Retry, and do not start a batch until it succeeds.',
+    retryCatalog: 'Reload catalog'
+  },
   haOps: {
     lagSummary: 'History is {0} rows behind, runtime is {1} rows behind, unreplicated spool is about {2} records.',
     lagConfirm: 'History is {0} rows behind, runtime is {1} rows behind, and unreplicated spool is about {2} records. Confirm you still want to switch over or take over.',
@@ -1163,7 +1175,16 @@ export default {
     runtimeBehind: 'Runtime sync',
     spoolBehind: 'Unreplicated spool',
     runtimeBehindValue: '{0} rows behind',
-    spoolBehindValue: 'About {0} records ({1} bytes)'
+    spoolBehindValue: 'About {0} records ({1} bytes)',
+    sessionTrust: 'Monitor session commands',
+    sessionTrusted: 'Commands allowed',
+    sessionPaused: 'Commands paused',
+    sessionPausedHint: 'After failover, monitor sessions are not confirmed aligned, so commands are paused. They resume when the runtime database catches up.',
+    sessionTrustAction: 'Confirm sessions are aligned and resume commands',
+    sessionTrustConfirm: 'Confirm that monitor sessions in the runtime database are complete, then resume commands.',
+    sessionTrustTitle: 'Resume commands',
+    eventSessionsTrusted: 'Commands resumed',
+    eventSessionsUntrusted: 'Commands paused'
   },
   oeeFreeze: {
     reason: 'This line is frozen because {0}. The last good values will be held until the tags recover.'

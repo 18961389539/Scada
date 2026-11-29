@@ -27,6 +27,6 @@ public static class BackupSecurity
     public static void RequireEncryptedOffsite(string path)
     {
         if (!BackupArchive.IsEncrypted(path))
-            throw new InvalidOperationException("Offsite upload refused: this backup is plaintext. Set Scada:BackupPassword, restart the server, create and verify a NEW encrypted backup. Existing local backups remain restorable; no files have been deleted.");
+            throw new InvalidOperationException("异地拷贝已拒绝：此备份为明文。请使用 tools/deployment/Set-BackupPassword.ps1 设置 Scada:BackupPassword 并重启服务器，再创建并校验一份新的加密备份。已有本地明文包仍可恢复，不会删除任何文件。");
     }
 }

@@ -31,6 +31,7 @@ internal sealed class ClientHeartbeat : IDisposable
     }
 
     public event Action<string>? PrimaryUrlDiscovered;
+    public event Action<string>? LicenseBlocked;
 
     /// <summary>
     /// 按服务端下发的周期启动。周期由服务端配置（DesktopClient.HeartbeatSeconds），
@@ -72,6 +73,11 @@ internal sealed class ClientHeartbeat : IDisposable
             {
                 try { PrimaryUrlDiscovered?.Invoke(exception.PrimaryUrl!); }
                 catch (Exception inner) { DesktopLogger.Warn("处理主备切换信号失败：" + inner.Message); }
+            }
+            if (exception.IsLicenseBlocked)
+            {
+                try { LicenseBlocked?.Invoke(exception.Message); }
+                catch (Exception inner) { DesktopLogger.Warn("处理授权阻断信号失败：" + inner.Message); }
             }
             LogOnce(exception.Message);
             return null;

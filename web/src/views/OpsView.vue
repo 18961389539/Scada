@@ -27,12 +27,16 @@
           <el-descriptions-item :label="$t('opsView.kb51418')">{{ $t('opsView.k81d109', [ha.historySyncTs ? formatTime(ha.historySyncTs) : '-', ha.historyRowsBehind]) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('haOps.runtimeBehind')">{{ $t('haOps.runtimeBehindValue', [ha.runtimeRowsBehind ?? 0]) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('haOps.spoolBehind')">{{ $t('haOps.spoolBehindValue', [ha.peerSpoolApproxCount ?? 0, ha.peerSpoolBytes ?? 0]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('haOps.sessionTrust')">{{ ha.runtimeSessionsTrusted === false ? $t('haOps.sessionPaused') : $t('haOps.sessionTrusted') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('opsView.k5387b4')">{{ ha.switchovers }}</el-descriptions-item>
         </el-descriptions>
         <el-alert type="info" :closable="false" show-icon data-test="ha-peer-transport"
           :title="$t('opsView.peerTransportHint')" style="margin-top: 8px" />
         <el-alert v-if="ha.witnessError" type="error" :closable="false" :title="$t('opsView.k98e6fc', [ha.witnessError])" style="margin-top: 8px" />
         <el-alert v-if="ha.replicationError" type="warning" :closable="false" :title="$t('opsView.k9f2469', [ha.replicationError])" style="margin-top: 8px" />
+        <el-alert v-if="ha.runtimeSessionsTrusted === false" type="error" :closable="false" show-icon data-test="ha-sessions-untrusted" :title="$t('haOps.sessionPausedHint')" style="margin-top: 8px">
+          <el-button type="danger" size="small" :loading="haBusy" data-test="ha-trust-sessions" @click="trustSessions">{{ $t('haOps.sessionTrustAction') }}</el-button>
+        </el-alert>
         <el-alert v-for="warning in certWarnings" :key="warning.code" type="warning" :closable="false" show-icon :title="warning.message" data-test="ops-cert-warning" style="margin-top: 8px" />
         <el-table :data="ha.events" size="small" style="margin-top: 8px" max-height="240" :empty-text="readError || $t('opsView.kfad64b')" data-test="ha-events">
           <el-table-column :label="$t('opsView.k89b4aa')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
@@ -189,7 +193,7 @@ const drilling = ref('')
 const readError = ref(''), statusError = ref(''), actionError = ref('')
 
 const roleText = (role: string) => ({ Primary: tr('opsView.k2e8a0c'), Standby: tr('opsView.k77c29d'), Standalone: tr('opsView.k59ff88') } as Record<string, string>)[role] ?? role
-const eventKinds: Record<string, string> = { start: tr('opsView.eventStart'), stop: tr('opsView.eventStop'), promote: tr('opsView.eventPromote'), demote: tr('opsView.eventDemote'), handover: tr('opsView.eventHandover') }
+const eventKinds: Record<string, string> = { start: tr('opsView.eventStart'), stop: tr('opsView.eventStop'), promote: tr('opsView.eventPromote'), 'sessions-trusted': tr('haOps.eventSessionsTrusted'), 'sessions-untrusted': tr('haOps.eventSessionsUntrusted'), demote: tr('opsView.eventDemote'), handover: tr('opsView.eventHandover') }
 function eventKind(kind: string): string { return eventKinds[kind] ?? kind }
 function targetKind(kind: string): string {
   const key = kind.trim().toLowerCase()
@@ -272,6 +276,21 @@ function haLagCounts() {
 function haIsBehind() {
   const lag = haLagCounts()
   return lag.history > 0 || lag.runtime > 0 || lag.spool > 0 || lag.spoolBytes > 0
+}
+
+async function trustSessions(): Promise<void> {
+  if (!ha.value) return
+  try {
+    await ElMessageBox.confirm(tr('haOps.sessionTrustConfirm'), tr('haOps.sessionTrustTitle'), { type: 'warning', confirmButtonText: tr('haOps.sessionTrustAction') })
+  } catch { return }
+  haBusy.value = true
+  actionError.value = ''
+  try {
+    await opsApi.trustSessions(tr('haOps.sessionTrustAction'))
+    await refresh()
+  } catch (e) {
+    actionError.value = errorMessage(e, tr('haOps.sessionTrustAction'))
+  } finally { haBusy.value = false }
 }
 
 async function act(kind: 'switchover' | 'promote'): Promise<void> {

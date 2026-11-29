@@ -257,11 +257,11 @@ public sealed class CalcJobEngine(
     public ScriptLimits Limits() => new(MaxSteps: options.Value.CalcScriptMaxSteps, TimeoutMs: options.Value.CalcScriptTimeoutMs);
     public bool CSharpEnabled => csharp?.Enabled == true;
     public Task<CSharpScriptReply> CompileCSharpAsync(string source, string? librarySource = null, CancellationToken ct = default) => csharp is null
-        ? Task.FromException<CSharpScriptReply>(new CSharpScriptException("disabled", "C# scripts are disabled.")) : csharp.CompileAsync(source, librarySource, ct);
+        ? Task.FromException<CSharpScriptReply>(new CSharpScriptException("disabled", "C# 脚本已关闭。")) : csharp.CompileAsync(source, librarySource, ct);
 
     public async Task<CSharpPreviewResult> PreviewCSharpAsync(CalcJob job, CancellationToken ct, double? argument = null, IReadOnlyList<ScriptPreviewOverride>? overrides = null)
     {
-        if (csharp is null) throw new CSharpScriptException("disabled", "C# scripts are disabled.");
+        if (csharp is null) throw new CSharpScriptException("disabled", "C# 脚本已关闭。");
         var now = ScadaTime.NowMs();
         var ids = CalcScript.ParseIds(job.ReadTags).ToArray();
         var writes = CalcScript.ParseIds(job.WriteTags).ToArray();
@@ -521,7 +521,7 @@ public sealed class CalcJobEngine(
         Dictionary<int, double> writes;
         if (job.Kind == CalcJobKind.CSharp)
         {
-            if (csharp is null) throw new CSharpScriptException("disabled", "C# scripts are disabled.");
+            if (csharp is null) throw new CSharpScriptException("disabled", "C# 脚本已关闭。");
             var plant = await PlantContextAsync(job, now, ct);
             if (plant.History.Values.Any(points => points.Any(point => point.Simulated))) running.State.PeriodIncludesSimulation = true;
             var argument = running.InvokeArgument;

@@ -48,9 +48,24 @@ public sealed class BackupSecurityTests
         var run = await scheduler.RunAsync("test", default);
         Assert.False(run.Ok);
         Assert.False(constructed);
-        Assert.Contains("NEW encrypted backup", Assert.Single(run.Targets).Error);
+        Assert.Contains("明文", Assert.Single(run.Targets).Error);
         Assert.False(Directory.Exists(remote));
         Assert.Single(rig.Backups.List());
+    }
+
+    [Fact]
+    public void RequireEncryptedOffsite_UsesChineseMessage()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".zip");
+        try
+        {
+            File.WriteAllText(path, "PK this is plaintext");
+            var error = Assert.Throws<InvalidOperationException>(() => BackupSecurity.RequireEncryptedOffsite(path));
+            Assert.Contains("明文", error.Message);
+            Assert.Contains("Set-BackupPassword.ps1", error.Message);
+            Assert.DoesNotContain("Offsite upload refused", error.Message);
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
     }
 
     [Fact]

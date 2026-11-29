@@ -23,6 +23,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { openUrl } from '../runtime/openUrl'
 import type { Health } from '../types'
 
 const props = withDefaults(defineProps<{
@@ -36,8 +37,8 @@ const takeoverMessage = computed(() => props.health?.takeoverRecovery?.active ? 
 const simulationDevices = computed(() => props.health?.simulationDevices ?? [])
 const visible = computed(() => isStandby.value || !!takeoverMessage.value || simulationDevices.value.length > 0)
 
-function openPrimary(): void {
-  if (primaryUrl.value) window.open(primaryUrl.value, '_blank', 'noopener')
+async function openPrimary(): Promise<void> {
+  if (primaryUrl.value) await openUrl(primaryUrl.value)
 }
 </script>
 

@@ -7,7 +7,7 @@ export interface HaStatus {
   enabled: boolean; nodeId: string; role: 'Primary' | 'Standby' | 'Standalone'; term: number; generation: number; selfUrl: string | null; peerUrl: string | null
   peer: HaPeer | null; peerSeenTs: number; witness: string | null; lease: HaLease | null; witnessError: string | null; autoFailover: boolean; promotedTs: number
   configSyncTs: number; historySyncTs: number; historyRowsBehind: number; configApplied: number; historyRowsApplied: number; replicationError: string | null
-  runtimeSyncTs?: number; runtimeRowsApplied?: number; runtimeRowsBehind?: number; peerSpoolBytes?: number; peerSpoolApproxCount?: number
+  runtimeSyncTs?: number; runtimeRowsApplied?: number; runtimeRowsBehind?: number; peerSpoolBytes?: number; peerSpoolApproxCount?: number; runtimeSessionsTrusted?: boolean
   switchovers: number; events: HaEvent[]
 }
 export interface BackupDrill { fileName: string; ok: boolean; problems: string[]; durationMs: number; devices: number; tags: number; historyFiles: number; ts: string }
@@ -44,6 +44,7 @@ export const opsApi = {
   status: async () => (await http.get<HaStatus>('/ha/status')).data,
   switchover: async (reason: string) => (await http.post('/ha/switchover', { reason })).data,
   promote: async (reason: string, force: boolean) => (await http.post('/ha/promote', { reason, force })).data,
+  trustSessions: async (reason: string) => (await http.post('/ha/trust-sessions', { reason })).data,
   backups: async () => (await http.get<BackupSummary[]>('/maintenance/backups')).data,
   backupSecurity: async () => (await http.get<BackupSecurity>('/maintenance/backups/security')).data,
   verify: async (fileName: string) => (await http.post<BackupVerification>(`/maintenance/backups/${encodeURIComponent(fileName)}/verify`, null, { timeout: 600000 })).data,

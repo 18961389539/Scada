@@ -1,6 +1,17 @@
 <template>
+  <el-alert
+    v-if="embedded && snapshot && (blocked || reminder)"
+    :type="blocked ? 'error' : 'warning'"
+    :closable="false"
+    show-icon
+    class="license-runtime-banner"
+    data-test="license-runtime-banner"
+    :title="snapshot.message || (blocked ? $t('license.blockedTitle') : $t('license.reminderTitle'))"
+  >
+    <p class="license-hint">{{ blocked ? $t('license.blockedHint') : $t('license.warningHint') }}</p>
+  </el-alert>
   <el-dialog
-    v-model="visible"
+    v-if="!embedded" v-model="visible"
     :title="blocked ? $t('license.blockedTitle') : $t('license.reminderTitle')"
     width="560px"
     :close-on-click-modal="false"
@@ -35,12 +46,14 @@ import { licenseApi, type LicenseSnapshot } from '../api/license'
 import { usePolling } from '../composables/usePolling'
 import { formatTime } from '../utils'
 
+const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const WARN_KEY = 'scada_license_warned_on'
 const auth = useAuthStore()
 const router = useRouter()
 const snapshot = ref<LicenseSnapshot | null>(null)
 const visible = ref(false)
 const blocked = computed(() => snapshot.value?.blocked === true)
+const reminder = computed(() => !blocked.value && !!snapshot.value && (snapshot.value.status === 'ExpiringSoon' || (snapshot.value.status === 'Trial' && snapshot.value.daysRemaining <= 15)))
 
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10)

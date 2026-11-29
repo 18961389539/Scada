@@ -26,6 +26,8 @@ public static class HaEndpoints
             RunAsync(http, factory, runtimeFactory, "主备手动切换", request, ct, (user, name, reason) => ha.SwitchoverAsync(user, name, reason, ct)));
         group.MapPost("/promote", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
             RunAsync(http, factory, runtimeFactory, request.Force ? "主备强制接管" : "主备人工接管", request, ct, (user, name, reason) => ha.PromoteManuallyAsync(user, name, reason, request.Force, ct)));
+        group.MapPost("/trust-sessions", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+            RunAsync(http, factory, runtimeFactory, "确认监视会话对齐并恢复下发", request, ct, (user, name, reason) => ha.TrustSessionsAsync(user, name, reason, ct)));
 
         var peer = app.MapGroup("/api/ha/peer").AllowAnonymous().AddEndpointFilter(async (context, next) =>
         {

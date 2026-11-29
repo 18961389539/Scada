@@ -1,5 +1,7 @@
 <template>
   <div class="console" :class="{ 'is-fullscreen': fullscreen }" role="main" data-test="console" :inert="!!previewLayout">
+    <LicenseGuard embedded />
+
     <div class="console-chrome">
     <div class="console-controls">
     <header class="console-bar">
@@ -188,6 +190,7 @@
 </template>
 
 <script setup lang="ts">
+import LicenseGuard from '../components/LicenseGuard.vue'
 import WorkbenchTooltip from '../components/console/WorkbenchTooltip.vue'
 import PageHelpButton from '../components/PageHelpButton.vue'
 import ServiceStatusChips from '../components/ServiceStatusChips.vue'

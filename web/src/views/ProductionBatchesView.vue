@@ -76,14 +76,17 @@
           </el-select>
         </el-form-item>
       </el-form>
+      <el-alert v-if="catalogError" :title="catalogError" type="error" :closable="false" show-icon data-test="batch-catalog-error" style="margin-bottom: 8px">
+        <el-button size="small" data-test="batch-catalog-retry" @click="reloadCatalog">{{ $t('batchStart.retryCatalog') }}</el-button>
+      </el-alert>
       <el-alert v-if="startError" :title="startError" type="error" :closable="false" show-icon style="margin-bottom: 8px" />
       <ul v-if="check?.refusals?.length" class="refusals">
         <li v-for="item in check.refusals" :key="item">{{ item }}</li>
       </ul>
       <template #footer>
         <el-button :disabled="submitting" @click="startOpen = false">{{ $t('productionBatches.cancel') }}</el-button>
-        <el-button :loading="checking" :disabled="!form.recipeId" data-test="batch-check" @click="prepare">{{ $t('productionBatches.check') }}</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="!check?.ok" data-test="batch-confirm" @click="confirm">{{ $t('productionBatches.confirm') }}</el-button>
+        <el-button :loading="checking" :disabled="!form.recipeId || !!catalogError" data-test="batch-check" @click="prepare">{{ $t('productionBatches.check') }}</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="!check?.ok || !!catalogError" data-test="batch-confirm" @click="confirm">{{ $t('productionBatches.confirm') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -128,6 +131,8 @@ let disposed = false
 let seq = 0
 const recipes = ref<Recipe[]>([])
 const sequences = ref<ControlSequence[]>([])
+const catalogError = ref('')
+const catalogReady = ref(false)
 
 async function reload(): Promise<void> {
   const token = ++seq
@@ -196,16 +201,28 @@ const form = reactive({ batchNumber: '', recipeId: null as number | null, sequen
 
 function onRecipeChange(): void { check.value = null }
 
+async function reloadCatalog(): Promise<void> {
+  catalogError.value = ''
+  const [recipeResult, sequenceResult] = await Promise.allSettled([recipeApi.list(), controlApi.sequences()])
+  const failed: string[] = []
+  if (recipeResult.status === 'fulfilled') recipes.value = recipeResult.value
+  else failed.push(errorMessage(recipeResult.reason, tr('productionBatches.recipe')))
+  if (sequenceResult.status === 'fulfilled') sequences.value = sequenceResult.value
+  else failed.push(errorMessage(sequenceResult.reason, tr('productionBatches.sequence')))
+  if (failed.length) {
+    catalogReady.value = false
+    catalogError.value = tr('batchStart.catalogFailed') + ' ' + failed.join('；')
+  } else {
+    catalogReady.value = true
+    catalogError.value = ''
+  }
+}
+
 async function openStart(preset?: { recipeId?: number; version?: number; sequenceId?: number }): Promise<void> {
   startError.value = ''
   check.value = null
   form.batchNumber = form.batchNumber || `B${Date.now().toString().slice(-8)}`
-  try {
-    await Promise.all([
-      recipeApi.list().then(list => { recipes.value = list }).catch(() => { recipes.value = [] }),
-      controlApi.sequences().then(list => { sequences.value = list }).catch(() => { sequences.value = [] })
-    ])
-  } catch { /* 列表失败时仍允许打开对话框 */ }
+  await reloadCatalog()
   if (preset?.recipeId) form.recipeId = preset.recipeId
   if (preset?.sequenceId) form.sequenceId = preset.sequenceId
   startOpen.value = true

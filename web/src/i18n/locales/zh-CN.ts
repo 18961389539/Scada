@@ -1155,6 +1155,18 @@ export default {
     open: '查看报警',
     dismiss: '知道了'
   },
+  popupBlocked: {
+    title: '无法打开新窗口',
+    body: '当前环境不能弹出新窗口：{0}',
+    openHere: '在当前窗口打开',
+    copy: '复制地址',
+    copied: '地址已复制',
+    copyFailed: '复制地址失败'
+  },
+  batchStart: {
+    catalogFailed: '配方或顺控目录加载失败，无法确认可选项。请重试，成功前不要开工。',
+    retryCatalog: '重新加载目录'
+  },
   haOps: {
     lagSummary: '历史落后 {0} 行，运行库落后 {1} 行，未复制暂存约 {2} 条。',
     lagConfirm: '当前历史落后 {0} 行、运行库落后 {1} 行、未复制暂存约 {2} 条。请确认仍然切换或接管。',
@@ -1163,7 +1175,16 @@ export default {
     runtimeBehind: '运行库同步',
     spoolBehind: '未复制暂存',
     runtimeBehindValue: '落后 {0} 行',
-    spoolBehindValue: '约 {0} 条（{1} 字节）'
+    spoolBehindValue: '约 {0} 条（{1} 字节）',
+    sessionTrust: '监视会话下发',
+    sessionTrusted: '已允许下发',
+    sessionPaused: '已暂停下发',
+    sessionPausedHint: '主备接管后监视会话尚未确认对齐，已暂停下发。运行库追平后会自动恢复。',
+    sessionTrustAction: '确认会话已对齐并恢复下发',
+    sessionTrustConfirm: '请确认运行库中的监视会话已经完整，再恢复下发。',
+    sessionTrustTitle: '恢复下发',
+    eventSessionsTrusted: '恢复下发',
+    eventSessionsUntrusted: '暂停下发'
   },
   oeeFreeze: {
     reason: '产线因{0}被冻结，将保持上一拍有效值，直到测点恢复。'

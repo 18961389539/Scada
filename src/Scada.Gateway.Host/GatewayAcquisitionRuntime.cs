@@ -22,6 +22,7 @@ public interface IGatewayAcquisitionRuntime
     GatewayConfiguration? Configuration { get; }
     IReadOnlyList<CollectorDeviceStatus> Statuses { get; }
     bool HasFaultedWorker { get; }
+    string? FaultedDeviceMessage(int deviceId) => null;
     void RetryFaultedWorkers();
     void Validate(GatewayConfiguration configuration);
     Task StartAsync(GatewayConfiguration configuration, CancellationToken ct);
@@ -45,6 +46,14 @@ public sealed class GatewayAcquisitionRuntime(GatewayAgentOptions options, Gatew
     public GatewayConfiguration? Configuration => _configuration;
     public IReadOnlyList<CollectorDeviceStatus> Statuses => _engine?.GetStatuses() ?? [];
     public bool HasFaultedWorker => _configuration?.Devices.Any(x => x.Device.Enabled && _engine?.GetDiagnostics(x.Device.Id)?.State == "Faulted") == true;
+    public string? FaultedDeviceMessage(int deviceId)
+    {
+        if (_configuration?.Devices.Any(x => x.Device.Id == deviceId && x.Device.Enabled) != true) return null;
+        var diagnostics = _engine?.GetDiagnostics(deviceId);
+        if (diagnostics?.State != "Faulted") return null;
+        var reason = string.IsNullOrWhiteSpace(diagnostics.CurrentError) ? "采集任务启动失败" : diagnostics.CurrentError;
+        return $"该设备采集任务启动失败，命令未下发：{reason}";
+    }
     public void RetryFaultedWorkers() => _engine?.RequestReload();
     public async Task<CommandExecutionResult> WriteAsync(GatewayCommand command, CancellationToken ct)
     {

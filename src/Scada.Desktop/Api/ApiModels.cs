@@ -75,12 +75,18 @@ internal sealed record LoginResult(LoginStatus Status, SessionData? Session, str
             : new LoginResult(LoginStatus.Success, session, string.Empty);
 }
 
-internal sealed class ApiException(string message, int? statusCode = null, string? primaryUrl = null) : Exception(message)
+internal sealed class ApiException(string message, int? statusCode = null, string? primaryUrl = null, string? code = null) : Exception(message)
 {
     public int? StatusCode { get; } = statusCode;
 
     /// <summary>备机 503 响应里的主机地址；客户端据此切换。</summary>
     public string? PrimaryUrl { get; } = primaryUrl;
+
+    /// <summary>服务端 JSON 中的 code，例如 license_blocked。</summary>
+    public string? Code { get; } = code;
+
+    public bool IsLicenseBlocked =>
+        string.Equals(Code, "license_blocked", StringComparison.OrdinalIgnoreCase);
 }
 
 internal sealed record VersionPolicy(

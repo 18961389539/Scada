@@ -1,6 +1,7 @@
 <template>
   <div class="kiosk" role="main">
     <h1 class="kiosk-title">{{ $t('common.kiosk') }}</h1>
+    <LicenseGuard embedded />
     <RuntimeBanners :health="health" />
     <div v-if="playlistLoadError" class="kiosk-error" role="alert" data-test="kiosk-playlist-error">{{ playlistLoadError }}</div>
     <div v-else-if="invalidId" class="kiosk-error" role="alert" data-test="kiosk-invalid-id">
@@ -10,7 +11,7 @@
     <div v-if="showStatusBar" class="kiosk-status-bar" role="status" data-test="kiosk-status-bar">
       <span v-if="hubIssue" data-test="kiosk-hub-issue">{{ hubIssue }}</span>
       <span v-if="isStandby" data-test="kiosk-standby">{{ $t('kioskStatus.standby') }}<template v-if="primaryUrl"> · {{ $t('kioskStatus.primary', [primaryUrl]) }}</template>
-        <a v-if="primaryUrl" data-test="kiosk-open-primary" :href="primaryUrl" target="_blank" rel="noopener">{{ $t('runtimeBanners.openPrimary') }}</a></span>
+        <el-button v-if="primaryUrl" link type="primary" data-test="kiosk-open-primary" @click="openPrimary">{{ $t('runtimeBanners.openPrimary') }}</el-button></span>
       <span v-else-if="healthAbnormal" data-test="kiosk-health">{{ $t('kioskStatus.healthIssue') }}</span>
     </div>
     <div v-if="criticalBanner" class="kiosk-critical-banner" role="alert" data-test="kiosk-critical-banner">
@@ -42,6 +43,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ScreenRuntime from '../components/ScreenRuntime.vue'
 import RuntimeBanners from '../components/RuntimeBanners.vue'
+import LicenseGuard from '../components/LicenseGuard.vue'
+import { openUrl } from '../runtime/openUrl'
 import { useAlarmSession } from '../composables/useAlarmSession'
 import { applyKioskAlarmEvent, emptyKioskAlarmPause, type KioskAlarmPauseState } from '../composables/kioskAlarmPause'
 import { kioskPlaylistApi, type KioskPlaylist } from '../api/kioskPlaylists'
@@ -185,6 +188,10 @@ onBeforeUnmount(() => {
   openAlarms = new Map()
   applyPause(emptyKioskAlarmPause())
 })
+
+async function openPrimary(): Promise<void> {
+  if (primaryUrl.value) await openUrl(primaryUrl.value)
+}
 </script>
 <style scoped>
 .kiosk { position: relative; height: 100vh; padding: 4px 8px; background: #0d1622; color: #dce6f0; display: flex; flex-direction: column; }

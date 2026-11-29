@@ -164,16 +164,16 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
     private async Task<CSharpScriptReply> ExecuteAsync(CSharpScriptRequest request, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!Enabled) throw new CSharpScriptException("disabled", "C# scripts are disabled. Configure Scada:CSharpScripts:Enabled after reviewing worker isolation.");
+        if (!Enabled) throw new CSharpScriptException("disabled", "C# 脚本已关闭。完成工作进程隔离评估后，再配置 Scada:CSharpScripts:Enabled。");
         // 与 Worker 使用同一组常量，避免"宿主少校验一项"这类漂移。
         if (string.IsNullOrWhiteSpace(request.Source) || request.Source.Length > CSharpScriptLimits.MaxSourceChars
             || request.LibrarySource?.Length > CSharpScriptLimits.MaxLibraryChars
             || request.Inputs?.Count > CSharpScriptLimits.MaxInputs || request.WritableTags?.Length > CSharpScriptLimits.MaxWritableTags)
-            throw new CSharpScriptException("limits", "Script or input limits exceeded.");
+            throw new CSharpScriptException("limits", "脚本或输入超出限制。");
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         if (!await _capacity.WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token))
-            throw new CSharpScriptException("busy", "All C# script workers are busy.");
-        if (!_available.TryDequeue(out var slot)) { _capacity.Release(); throw new CSharpScriptException("busy", "No script worker is available."); }
+            throw new CSharpScriptException("busy", "全部 C# 脚本工作进程正忙。");
+        if (!_available.TryDequeue(out var slot)) { _capacity.Release(); throw new CSharpScriptException("busy", "没有可用的脚本工作进程。"); }
         try
         {
             if (slot.Process is null || slot.Process.HasExited || slot.Executions >= 200) { Stop(slot); await StartAsync(slot, lifetime.Token); }
@@ -188,12 +188,12 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             if (request.Operation == "compile" && reply.Success) { slot.Source = cacheKey; slot.OutputNames = reply.OutputNames; }
             if (request.Operation == "run" && reply.Success && (!slot.OutputNames.ToHashSet(StringComparer.Ordinal).SetEquals(reply.OutputNames)
                 || reply.Outputs.Keys.Any(name => !slot.OutputNames.Contains(name, StringComparer.Ordinal))))
-                throw new CSharpScriptException("protocol", "Script output does not match the compiled manifest.");
+                throw new CSharpScriptException("protocol", "脚本输出与已编译清单不一致。");
             slot.Executions++;
             return reply;
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-        { Stop(slot); throw new CSharpScriptException("unavailable", "Cannot start or isolate the C# worker. Review executable permissions and operating system resource limits."); }
+        { Stop(slot); throw new CSharpScriptException("unavailable", "无法启动或隔离 C# 工作进程。请检查可执行文件权限和操作系统资源限制。"); }
         catch { Stop(slot); throw; }
         finally { _available.Enqueue(slot); _capacity.Release(); }
     }
@@ -202,7 +202,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
     {
         var path = string.IsNullOrWhiteSpace(_options.WorkerPath)
             ? Path.Combine(AppContext.BaseDirectory, "ScriptWorker", "Scada.ScriptWorker.dll") : Path.GetFullPath(_options.WorkerPath);
-        if (!File.Exists(path)) throw new CSharpScriptException("unavailable", "C# script worker is missing. Build or publish the complete server package.");
+        if (!File.Exists(path)) throw new CSharpScriptException("unavailable", "找不到 C# 脚本工作进程。请使用完整的服务器发布包构建或安装。");
         var directory = Path.Combine(Path.GetTempPath(), "scada-script-" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(directory);
         slot.Directory = directory;
@@ -228,7 +228,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         start.Environment["SCADA_SCRIPT_CACHE_DIR"] = CacheDirectory;
         try
         {
-            slot.Process = Process.Start(start) ?? throw new CSharpScriptException("unavailable", "Cannot start script worker.");
+            slot.Process = Process.Start(start) ?? throw new CSharpScriptException("unavailable", "无法启动脚本工作进程。");
             try { System.IO.File.WriteAllText(Path.Combine(directory, "worker.pid"), slot.Process.Id.ToString()); }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
         }
@@ -280,19 +280,19 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         }
         catch (OperationCanceledException)
         {
-            throw new CSharpScriptException("unavailable", "Script worker did not report its protocol version within 30 seconds." + Describe(slot));
+            throw new CSharpScriptException("unavailable", WithWorkerDetail("脚本工作进程未在 30 秒内报告协议版本。", slot));
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ObjectDisposedException)
         {
-            throw new CSharpScriptException("unavailable", "Script worker channel failed during the handshake." + Describe(slot));
+            throw new CSharpScriptException("unavailable", WithWorkerDetail("脚本工作进程在握手时通道失败。", slot));
         }
         if (frame is null)
-            throw new CSharpScriptException("unavailable", "Script worker exited before the protocol handshake." + Describe(slot));
+            throw new CSharpScriptException("unavailable", WithWorkerDetail("脚本工作进程在协议握手前已退出。", slot));
         CSharpScriptHello? hello = null;
         try { hello = JsonSerializer.Deserialize<CSharpScriptHello>(frame, Json); }
         catch (JsonException) { }
         if (ScriptHandshake.Validate(hello, ScriptProtocol.Version) is { } handshake)
-            throw new CSharpScriptException("protocol", handshake + Describe(slot));
+            throw new CSharpScriptException("protocol", WithWorkerDetail(handshake, slot));
     }
 
     private static async Task CaptureStderrAsync(Slot slot, Process process)
@@ -314,6 +314,12 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         catch (Exception exception) when (exception is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
+    private static string WithWorkerDetail(string message, Slot slot)
+    {
+        var detail = Describe(slot);
+        return string.IsNullOrEmpty(detail) ? message : message + "；工作进程标准错误：" + detail;
+    }
+
     private static string Describe(Slot slot)
     {
         lock (slot.StderrSync)
@@ -321,7 +327,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             if (slot.Stderr.Length == 0) return "";
             var text = slot.Stderr.ToString().Replace('\r', ' ').Replace('\n', ' ').Trim();
             if (text.Length > 512) text = text[^512..];
-            return " Worker stderr: " + text;
+            return text;
         }
     }
 
@@ -333,7 +339,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         IReadOnlyDictionary<string, SerialProfile>? profiles = _serialProfiles.Count == 0 ? null : _serialProfiles;
         if (_catalog is not null) profiles = (await _catalog.GetAsync(ct)).Profiles;
         if (profiles is { Count: > 0 } && _slots.Length > 1)
-            throw new CSharpScriptException("config", "Serial profiles require Scada:CSharpScripts:WorkerCount=1; change the setting and restart.");
+            throw new CSharpScriptException("config", "串口配置要求 Scada:CSharpScripts:WorkerCount=1，请修改设置并重启。");
         request = request with
         {
             Id = id,
@@ -344,9 +350,9 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         try
         {
             if (slot.ToWorker is null || slot.FromWorker is null)
-                throw new CSharpScriptException("unavailable", "Script worker channel is not available.");
+                throw new CSharpScriptException("unavailable", "脚本工作进程通道不可用。");
             var payload = JsonSerializer.SerializeToUtf8Bytes(request, Json);
-            if (payload.Length > CSharpScriptLimits.MaxFrameBytes) throw new CSharpScriptException("limits", "Script request is too large.");
+            if (payload.Length > CSharpScriptLimits.MaxFrameBytes) throw new CSharpScriptException("limits", "脚本请求过大。");
             await ScriptFrames.WriteAsync(slot.ToWorker, payload, deadline.Token);
             var replyBytes = await ScriptFrames.ReadAsync(slot.FromWorker, deadline.Token);
             if (replyBytes is null) throw new IOException("Script worker closed the reply channel.");
@@ -365,14 +371,14 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
                 || reply.SerialUses?.Any(use => use is null || string.IsNullOrWhiteSpace(use.Profile) || use.Profile.Length > 64
                     || !double.IsFinite(use.ElapsedMs) || use.ElapsedMs < 0 || use.Error is { Length: > CSharpScriptLimits.MaxLogChars }) == true
                 || reply.Error is { Length: > CSharpScriptLimits.MaxLogChars } || !ValidDetail(reply.ErrorDetail))
-                throw new CSharpScriptException("protocol", "Invalid script worker response.");
+                throw new CSharpScriptException("protocol", "脚本工作进程响应无效。");
             _telemetry?.Record(reply.SerialUses);
             return reply;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { throw new CSharpScriptException("timeout", "C# script exceeded its execution deadline; its worker was terminated." + Describe(slot)); }
+        { throw new CSharpScriptException("timeout", WithWorkerDetail("C# 脚本超过执行时限，工作进程已被终止。", slot)); }
         catch (Exception exception) when (exception is JsonException or IOException or InvalidOperationException or InvalidDataException or ObjectDisposedException)
-        { throw new CSharpScriptException("worker_failed", "C# script worker exited or returned an invalid response." + Describe(slot)); }
+        { throw new CSharpScriptException("worker_failed", WithWorkerDetail("C# 脚本工作进程已退出或返回了无效响应。", slot)); }
     }
 
     // 输出名同时约束长度、首字符与字符集：这些名字会直接进前端展示与响应 JSON，

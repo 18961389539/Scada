@@ -171,10 +171,7 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new ApiException(
-                    ErrorMessage(body, $"心跳失败（HTTP {(int)response.StatusCode}）"),
-                    (int)response.StatusCode,
-                    PrimaryFrom(response, body));
+                throw ApiError(body, (int)response.StatusCode, $"心跳失败（HTTP {(int)response.StatusCode}）", PrimaryFrom(response, body));
             }
             var result = JsonSerializer.Deserialize<HeartbeatResult>(body, Json);
             if (result is null) throw new ApiException("心跳响应格式无法识别");
@@ -215,10 +212,7 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
             if (response.StatusCode == HttpStatusCode.Unauthorized) throw new ApiException("登录会话已失效，请重新登录", 401);
             if (!response.IsSuccessStatusCode)
             {
-                throw new ApiException(
-                    ErrorMessage(body, $"读取数据失败（HTTP {(int)response.StatusCode}）"),
-                    (int)response.StatusCode,
-                    PrimaryFrom(response, body));
+                throw ApiError(body, (int)response.StatusCode, $"读取数据失败（HTTP {(int)response.StatusCode}）", PrimaryFrom(response, body));
             }
             var value = JsonSerializer.Deserialize<T>(body, Json);
             if (value is null) throw new ApiException("服务器返回内容为空");
@@ -279,6 +273,29 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
         catch (JsonException)
         {
             // 非 JSON 响应没有可用的主机地址。
+        }
+        return null;
+    }
+
+    private static ApiException ApiError(string body, int statusCode, string fallback, string? primaryUrl = null) =>
+        new(ErrorMessage(body, fallback), statusCode, primaryUrl, ParseCode(body));
+
+    private static string? ParseCode(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("code", out var code)
+                && code.ValueKind == JsonValueKind.String)
+            {
+                var text = code.GetString();
+                if (!string.IsNullOrWhiteSpace(text)) return text;
+            }
+        }
+        catch (JsonException)
+        {
         }
         return null;
     }

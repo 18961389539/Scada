@@ -23,6 +23,8 @@ public sealed class HaNodeState
     public string? ConfigSha { get; set; }
     public string? RuntimeSha { get; set; }
     public System.Collections.Concurrent.ConcurrentDictionary<string, long> Cursors { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>监视会话是否可下发。缺省（旧状态文件）视为已信任。</summary>
+    public bool? RuntimeSessionsTrusted { get; set; }
 }
 
 // 应用层复制。评估结论见 docs/high-availability.md：

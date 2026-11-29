@@ -174,14 +174,38 @@ public class GatewayCommandRunnerTests
             temp.Root);
         await using var _ = app;
         using var client = new GatewayAgentClient(options);
-        var runtime = new CountingRuntime(new(revision, [], [])) { Faulted = true };
+        var runtime = new CountingRuntime(new(revision, [], [])) { FaultedDeviceId = 7 };
         var runner = new GatewayCommandRunner(store, client, runtime, new EphemeralDataProtectionProvider());
 
         await runner.ExecuteAsync(command, session, now, default);
 
         Assert.Equal(0, grants);
         Assert.Equal(0, runtime.Writes);
-        Assert.Equal(GatewayCommandOutcome.NotSent, Assert.Single(await store.UnreportedResultsAsync()).Result!.Outcome);
+        var pending = Assert.Single(await store.UnreportedResultsAsync()).Result!;
+        Assert.Equal(GatewayCommandOutcome.NotSent, pending.Outcome);
+        Assert.Contains("该设备采集任务启动失败，命令未下发", pending.Message);
+    }
+
+    [Fact]
+    public async Task AFaultOnAnotherDeviceDoesNotBlockThisCommandGrant()
+    {
+        using var temp = new GatewayAgentStoreTests.StoreDirectory(); var store = temp.Open(); var now = ScadaTime.NowMs();
+        var revision = new string('A', 64); var session = Guid.NewGuid();
+        var command = new GatewayCommand(Guid.NewGuid(), 7, 11, 42.5, revision, now, now + 60_000);
+        var grants = 0;
+        var (app, options) = await StartCenterAsync(
+            () => { grants++; return Results.Json(new GatewayCommandGrant(command.Id, session, revision, new string('t', 43), now, command.ExpiresTs), GatewayProtocol.Json); },
+            async http => { var receipt = await http.Request.ReadFromJsonAsync<GatewayCommandReceipt>(GatewayProtocol.Json); return Results.Json(new GatewayCommandReceiptAcknowledgement(receipt!.CommandId), GatewayProtocol.Json); },
+            temp.Root);
+        await using var _ = app;
+        using var client = new GatewayAgentClient(options);
+        var runtime = new CountingRuntime(new(revision, [], [])) { FaultedDeviceId = 99 };
+        var runner = new GatewayCommandRunner(store, client, runtime, new EphemeralDataProtectionProvider());
+
+        await runner.ExecuteAsync(command, session, now, default);
+
+        Assert.Equal(1, grants);
+        Assert.Equal(1, runtime.Writes);
     }
 
     [Fact]
@@ -259,9 +283,11 @@ public class GatewayCommandRunnerTests
     private sealed class CountingRuntime(GatewayConfiguration configuration, Func<GatewayCommand, CancellationToken, Task<CommandExecutionResult>>? write = null) : IGatewayAcquisitionRuntime
     {
         public int Writes;
-        public bool Faulted { get; set; }
+        public int? FaultedDeviceId { get; set; }
         public GatewayConfiguration? Configuration => configuration; public IReadOnlyList<CollectorDeviceStatus> Statuses => [];
-        public bool HasFaultedWorker => Faulted; public void RetryFaultedWorkers() { } public void Validate(GatewayConfiguration value) { }
+        public bool HasFaultedWorker => FaultedDeviceId is not null;
+        public string? FaultedDeviceMessage(int deviceId) => FaultedDeviceId == deviceId ? $"该设备采集任务启动失败，命令未下发：模拟故障" : null;
+        public void RetryFaultedWorkers() { } public void Validate(GatewayConfiguration value) { }
         public Task StartAsync(GatewayConfiguration value, CancellationToken ct) => Task.CompletedTask; public Task StopAsync() => Task.CompletedTask;
         public Task<CommandExecutionResult> WriteAsync(GatewayCommand command, CancellationToken ct)
         {

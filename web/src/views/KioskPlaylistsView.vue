@@ -73,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+import { openUrl } from '../runtime/openUrl'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { errorMessage } from '../api/http'
@@ -166,7 +167,7 @@ async function remove(row: KioskPlaylist): Promise<void> {
 }
 function startKiosk(row: KioskPlaylist): void {
   const url = `/kiosk/playlists/${row.id}`
-  window.open(url, `scada-kiosk-playlist-${row.id}`, 'noopener')
+  void openUrl(url, `scada-kiosk-playlist-${row.id}`, 'noopener')
 }
 onMounted(() => { void reload() })
 </script>

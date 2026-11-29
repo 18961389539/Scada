@@ -32,7 +32,8 @@ public sealed class GatewayCommandRunner(GatewayAgentStore store, GatewayAgentCl
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (runtime.Configuration?.Revision != command.ConfigurationRevision || runtime.HasFaultedWorker) throw new InvalidDataException("采集配置尚未就绪");
+            if (runtime.Configuration?.Revision != command.ConfigurationRevision) throw new InvalidDataException("采集配置尚未就绪");
+            if (runtime.FaultedDeviceMessage(command.DeviceId) is { } fault) throw new InvalidDataException(fault);
             var requestedAt = Environment.TickCount64;
             var grant = await client.AuthorizeAsync(session, command.Id, ct);
             var elapsed = Environment.TickCount64 - requestedAt;
@@ -53,6 +54,8 @@ public sealed class GatewayCommandRunner(GatewayAgentStore store, GatewayAgentCl
         }
         catch (OperationCanceledException)
         { result = new(started ? GatewayCommandOutcome.Unknown : GatewayCommandOutcome.NotSent, started ? "命令已开始后超时或取消，执行结果未知；不会自动重发" : "命令在取得并保存执行授权前取消或过期，未下发"); }
+        catch (InvalidDataException ex) when (!started)
+        { result = new(GatewayCommandOutcome.NotSent, SafeMessage(string.IsNullOrWhiteSpace(ex.Message) ? "未取得有效的在线执行授权，命令未下发" : ex.Message)); }
         catch (Exception ex) when (ex is HttpRequestException or InvalidDataException or IOException or ArgumentException or CryptographicException or System.Text.Json.JsonException)
         { ObserveIdentityFailure(ex); result = new(started ? GatewayCommandOutcome.Unknown : GatewayCommandOutcome.NotSent, started ? "执行期间发生故障，结果未知；请检查现场反馈，不会自动重发" : "未取得有效的在线执行授权，命令未下发"); }
         if (started) await store.CompleteCommandAsync(command.Id, result, CancellationToken.None);
