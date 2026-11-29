@@ -44,6 +44,19 @@ internal sealed class ProjectDeleteApplier(ProjectApplyContext context) : Projec
             var point = await Db.ControlPoints.SingleOrDefaultAsync(x => x.TagId == tag.Id, ct); if (point is null) continue;
             Need(Permission.Configure, entry, await AreasOfAsync(tag, ct)); Db.ControlPoints.Remove(point);
         }
+        foreach (var entry in Deletes(work, "processUnits"))
+        {
+            if (!Ctx.UnitIdsByKey.TryGetValue(entry.FinalKey, out var unitId) && !Ctx.UnitIdsByKey.TryGetValue(entry.Key, out unitId))
+                continue;
+            var unit = await Db.ProcessUnits.SingleOrDefaultAsync(x => x.Id == unitId, ct);
+            if (unit is null) continue;
+            Need(Permission.Configure, entry, [unit.AreaId]);
+            if (await Db.RecipeTemplates.AnyAsync(x => x.UnitId == unit.Id, ct) || await Db.ControlSequences.AnyAsync(x => x.UnitId == unit.Id, ct))
+            { Error(entry, "过程单元仍被配方模板或顺控绑定，不能删除"); continue; }
+            if (await Runtime.ProductionBatches.AnyAsync(x => x.UnitId == unit.Id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running || x.Status == ProductionBatchStatus.NeedsConfirmation), ct))
+            { Error(entry, "过程单元仍有在途或待确认批次，不能删除"); continue; }
+            Db.ProcessUnits.Remove(unit);
+        }
         await SaveAsync(ct);
     }
 
@@ -112,6 +125,21 @@ internal sealed class ProjectDeleteApplier(ProjectApplyContext context) : Projec
             Db.ProcessScreens.Remove(screen);
         }
         await SaveAsync(ct);
+        foreach (var entry in Deletes(work, "screenFolders").OrderByDescending(x => x.FinalKey.Count(ch => ch == '/')))
+        {
+            if (!Ctx.FolderIdsByKey.TryGetValue(entry.FinalKey, out var folderId) && !Ctx.FolderIdsByKey.TryGetValue(entry.Key, out folderId))
+                continue;
+            var folder = await Db.ProcessScreenFolders.SingleOrDefaultAsync(x => x.Id == folderId, ct);
+            if (folder is null) continue;
+            if (folder.AreaId is int folderArea) Need(Permission.Configure, entry, [folderArea]); else NeedGlobal(Permission.Configure, entry);
+            if (await Db.ProcessScreenFolders.AnyAsync(x => x.ParentId == folder.Id, ct))
+            { Error(entry, "文件夹下仍有子文件夹，不能删除"); continue; }
+            foreach (var screen in await Db.ProcessScreens.Where(x => x.FolderId == folder.Id).ToListAsync(ct))
+                screen.FolderId = folder.ParentId;
+            Db.ProcessScreenFolders.Remove(folder);
+        }
+        await SaveAsync(ct);
+        await LoadAsync(ct);
         foreach (var entry in Deletes(work, "hmiLibrary"))
         {
             NeedGlobal(Permission.Configure, entry);

@@ -1460,6 +1460,11 @@ namespace Scada.Data.Migrations.Runtime
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("UnitId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProductionBatches_UnitId_InFlight")
+                        .HasFilter("Status IN (0, 1)");
+
                     b.HasIndex("UnitId", "Status");
 
                     b.ToTable("ProductionBatches", (string)null);

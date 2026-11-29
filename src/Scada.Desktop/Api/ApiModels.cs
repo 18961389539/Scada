@@ -93,9 +93,12 @@ internal sealed class ApiException(string message, int? statusCode = null, strin
 internal sealed record VersionPolicy(
     string? MinimumVersion, string? LatestVersion, string? DownloadUrl, bool UpdateRequired, bool UpdateAvailable);
 
+internal sealed record DesktopDisplayReport(string DeviceName, int X, int Y, int Width, int Height, bool Primary);
+
 internal sealed record HeartbeatPayload(
     string ClientId, string MachineName, string WindowsUser, string AppVersion, string? WebView2Version,
-    string? BootId, string? TargetKind, int? TargetId, string? TargetName, string? ConfigScope, string? BlockedReason);
+    string? BootId, string? TargetKind, int? TargetId, string? TargetName, string? ConfigScope, string? BlockedReason,
+    IReadOnlyList<DesktopDisplayReport>? Displays = null);
 
 internal sealed record HeartbeatResult(
     bool Ok, long ServerTs, string? Node, string? HaRole, VersionPolicy? Policy, int HeartbeatSeconds);

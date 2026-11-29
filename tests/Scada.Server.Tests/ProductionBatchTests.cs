@@ -246,4 +246,77 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         Assert.Contains("进行中的批次", await second.Content.ReadAsStringAsync());
     }
+
+    [Fact]
+    public async Task DeleteUnitRejectedWhenNeedsConfirmationBatchExists()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var unit = await Ok(await admin.PostAsJsonAsync("/api/process-units", new { name = "待删单元" + U(), areaId = _site.AreaA }));
+        var unitId = unit.GetProperty("id").GetInt32();
+        await using (var runtime = await Runtime.CreateDbContextAsync())
+        {
+            runtime.ProductionBatches.Add(new ProductionBatch
+            {
+                BatchNumber = "BN-del-" + U(),
+                AreaId = _site.AreaA,
+                UnitId = unitId,
+                UnitName = unit.GetProperty("name").GetString()!,
+                RecipeId = 0,
+                RecipeName = "占位",
+                Status = ProductionBatchStatus.NeedsConfirmation,
+                StartedTs = ScadaTime.NowMs(),
+                StartedBy = "admin",
+                Message = "服务重启，批次结果未知，不会自动续跑；请核对现场后重新开批"
+            });
+            await runtime.SaveChangesAsync();
+        }
+        var blocked = await admin.DeleteAsync($"/api/process-units/{unitId}");
+        Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+        Assert.Contains("在途或待确认批次", await blocked.Content.ReadAsStringAsync());
+
+        await using (var runtime = await Runtime.CreateDbContextAsync())
+        {
+            var row = await runtime.ProductionBatches.SingleAsync(x => x.UnitId == unitId);
+            row.Status = ProductionBatchStatus.Completed;
+            row.EndedTs = ScadaTime.NowMs();
+            await runtime.SaveChangesAsync();
+        }
+        var deleted = await admin.DeleteAsync($"/api/process-units/{unitId}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
+    [Fact]
+    public async Task UniqueIndexRejectsSecondInFlightBatchOnSameUnit()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var unit = await Ok(await admin.PostAsJsonAsync("/api/process-units", new { name = "占用单元" + U(), areaId = _site.AreaA }));
+        var unitId = unit.GetProperty("id").GetInt32();
+        await using var runtime = await Runtime.CreateDbContextAsync();
+        runtime.ProductionBatches.Add(new ProductionBatch
+        {
+            BatchNumber = "BN-ux1-" + U(),
+            AreaId = _site.AreaA,
+            UnitId = unitId,
+            UnitName = unit.GetProperty("name").GetString()!,
+            RecipeId = 0,
+            RecipeName = "占位",
+            Status = ProductionBatchStatus.Starting,
+            StartedTs = ScadaTime.NowMs(),
+            StartedBy = "admin"
+        });
+        await runtime.SaveChangesAsync();
+        runtime.ProductionBatches.Add(new ProductionBatch
+        {
+            BatchNumber = "BN-ux2-" + U(),
+            AreaId = _site.AreaA,
+            UnitId = unitId,
+            UnitName = unit.GetProperty("name").GetString()!,
+            RecipeId = 0,
+            RecipeName = "占位",
+            Status = ProductionBatchStatus.Running,
+            StartedTs = ScadaTime.NowMs(),
+            StartedBy = "admin"
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => runtime.SaveChangesAsync());
+    }
 }

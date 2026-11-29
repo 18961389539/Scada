@@ -169,8 +169,12 @@ public sealed class Dnp3Driver : IDeviceDriver
         var user = Dnp3Codec.WrapUser(NextTransport(), application);
         await SendLinkAsync(Dnp3Codec.MasterUnconfirmed, user, ct);
         var apdu = await ReadApplicationAsync(ct);
-        if (!Dnp3Codec.TryParseApplication(apdu, out var points, out _, out _, out var error))
+        if (!Dnp3Codec.TryParseApplication(apdu, out var points, out var iin, out _, out var acks, out var error))
             throw new IOException(error ?? "无法解析 DNP3 响应");
+        if (Dnp3Codec.RequestError(iin) is string iinError)
+            throw new IOException(iinError);
+        if (acks.Select(ack => Dnp3Codec.ControlStatusError(ack.Status)).FirstOrDefault(item => item is not null) is string statusError)
+            throw new IOException(statusError);
         foreach (var point in points)
             _points[(point.Kind, point.Index)] = point;
     }

@@ -20,7 +20,8 @@ export interface HmiLayoutMeta { id: number; name: string | null; revision: numb
 export interface HmiLayoutVersionSummary { revision: number; name: string; publishedTs: number; publishedBy: string; note: string; restoredFromRevision?: number | null; kind: string }
 export interface HmiLayoutVersion extends HmiLayoutVersionSummary { document: HmiLayoutDocument; screenRevisions?: Record<number, number> | null }
 export interface HmiMonitorMapping { logicalIndex: number; deviceName?: string | null; label?: string | null }
-export interface HmiWorkstation { id: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; updatedTs: number; updatedBy: string; lastSeenTs?: number; online?: boolean; layoutName?: string | null; monitorMap?: HmiMonitorMapping[] | null; monitorMapJson?: string | null }
+export interface HmiReportedDisplay { deviceName: string; x: number; y: number; width: number; height: number; primary?: boolean }
+export interface HmiWorkstation { id: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; updatedTs: number; updatedBy: string; lastSeenTs?: number; online?: boolean; layoutName?: string | null; monitorMap?: HmiMonitorMapping[] | null; monitorMapJson?: string | null; reportedDisplays?: HmiReportedDisplay[] | null; displaysJson?: string | null }
 export const WORKSTATION_KEY = 'scada_workstation'
 export const WORKSTATION_ID_KEY = 'scada_workstation_id'
 export function getLocalWorkstation(): { id: number | null; name: string | null } {

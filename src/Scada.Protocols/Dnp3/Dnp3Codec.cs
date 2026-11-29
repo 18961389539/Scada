@@ -187,15 +187,48 @@ public static class Dnp3Codec
         return dto.ToUnixTimeMilliseconds();
     }
 
-    public static bool TryParseApplication(ReadOnlySpan<byte> application, out IReadOnlyList<Dnp3Point> points, out ushort iin, out bool unsolicited, out string? error)
+    public readonly record struct Dnp3ControlAck(byte Group, int Index, byte Status);
+
+    public static string? RequestError(ushort iin)
     {
-        points = Array.Empty<Dnp3Point>(); iin = 0; unsolicited = false; error = null;
+        var iin2 = (byte)(iin >> 8);
+        if ((iin2 & 0x01) != 0) return "子站否定应答（功能码不支持）";
+        if ((iin2 & 0x02) != 0) return "子站否定应答（对象未知）";
+        if ((iin2 & 0x04) != 0) return "子站否定应答（参数无效）";
+        if ((iin2 & 0x10) != 0) return "子站否定应答（请求已在执行）";
+        if ((iin2 & 0x20) != 0) return "子站否定应答（配置损坏）";
+        return null;
+    }
+
+    public static string? ControlStatusError(byte status) => status switch
+    {
+        0 => null,
+        1 => "控制对象状态为失败（超时）",
+        2 => "控制对象状态为失败（未先选择）",
+        3 => "控制对象状态为失败（格式错误）",
+        4 => "控制对象状态为失败（不支持）",
+        5 => "控制对象状态为失败（已在动作）",
+        6 => "控制对象状态为失败（硬件故障）",
+        7 => "控制对象状态为失败（就地控制）",
+        8 => "控制对象状态为失败（对象过多）",
+        9 => "控制对象状态为失败（未授权）",
+        _ => $"控制对象状态为失败（状态码 {status.ToString(CultureInfo.InvariantCulture)}）"
+    };
+
+    public static bool TryParseApplication(ReadOnlySpan<byte> application, out IReadOnlyList<Dnp3Point> points, out ushort iin, out bool unsolicited, out string? error) =>
+        TryParseApplication(application, out points, out iin, out unsolicited, out _, out error);
+
+    public static bool TryParseApplication(ReadOnlySpan<byte> application, out IReadOnlyList<Dnp3Point> points, out ushort iin, out bool unsolicited, out IReadOnlyList<Dnp3ControlAck> acks, out string? error)
+    {
+
+        points = Array.Empty<Dnp3Point>(); acks = Array.Empty<Dnp3ControlAck>(); iin = 0; unsolicited = false; error = null;
         if (application.Length < 4) { error = "DNP3 应用层报文过短"; return false; }
         var fc = application[1];
         if (fc is not (FcResponse or FcUnsolicited)) { error = $"意外的 DNP3 功能码 {fc.ToString(CultureInfo.InvariantCulture)}"; return false; }
         unsolicited = fc == FcUnsolicited || (application[0] & 0x10) != 0;
         iin = BinaryPrimitives.ReadUInt16LittleEndian(application.Slice(2, 2));
         var list = new List<Dnp3Point>();
+        var ackList = new List<Dnp3ControlAck>();
         var cursor = application[4..];
         while (!cursor.IsEmpty)
         {
@@ -220,11 +253,12 @@ public static class Dnp3Codec
                     ? ReadIndex(ref cursor, prefixSize, out error)
                     : start + i;
                 if (error is not null) return false;
-                if (!TryReadObject(ref cursor, group, variation, index, list, out error))
+                if (!TryReadObject(ref cursor, group, variation, index, list, ackList, out error))
                     return false;
             }
         }
         points = list;
+        acks = ackList;
         return true;
     }
 
@@ -288,7 +322,7 @@ public static class Dnp3Codec
     }
 
     private static bool TryReadObject(ref ReadOnlySpan<byte> cursor, byte group, byte variation, int index,
-        List<Dnp3Point> points, out string? error)
+        List<Dnp3Point> points, List<Dnp3ControlAck> acks, out string? error)
     {
         error = null;
         switch (group, variation)
@@ -317,14 +351,16 @@ public static class Dnp3Codec
             case (40, 3): return ReadFloat(ref cursor, Dnp3ObjectKind.AnalogOutput, index, false, points, out error);
             case (12, 1):
                 if (cursor.Length < 11) { error = "DNP3 对象数据不足"; return false; }
+                acks.Add(new Dnp3ControlAck(12, index, cursor[10]));
                 cursor = cursor[11..];
                 return true;
             case (41, 1):
             case (41, 2):
             case (41, 3):
             case (41, 4):
-                var size = variation is 1 or 3 ? 5 : 3;
+                var size = variation == 4 ? 9 : variation is 1 or 3 ? 5 : 3;
                 if (cursor.Length < size) { error = "DNP3 对象数据不足"; return false; }
+                acks.Add(new Dnp3ControlAck(41, index, cursor[size - 1]));
                 cursor = cursor[size..];
                 return true;
             case (50, 1):

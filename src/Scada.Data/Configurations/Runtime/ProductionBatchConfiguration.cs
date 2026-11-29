@@ -13,6 +13,10 @@ public sealed class ProductionBatchConfiguration : IEntityTypeConfiguration<Prod
         entity.HasIndex(x => x.Status);
         entity.HasIndex(x => x.StartedTs);
         entity.HasIndex(x => new { x.UnitId, x.Status });
+        entity.HasIndex(x => x.UnitId)
+            .HasDatabaseName("IX_ProductionBatches_UnitId_InFlight")
+            .IsUnique()
+            .HasFilter("Status IN (0, 1)");
         entity.Property(x => x.BatchNumber).HasMaxLength(100);
         entity.Property(x => x.UnitName).HasMaxLength(100);
         entity.Property(x => x.RecipeName).HasMaxLength(100);

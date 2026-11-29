@@ -378,6 +378,7 @@ export default {
     notFound: '指定的运行布局不存在或尚未发布，请重新选择。', unassigned: '本机工作站尚未分配已发布的布局，请联系管理员。', stationFailed: '本机工作站解析失败',
     targetRegion: '导航目标分区', summaryFailed: '报警汇总读取失败', summaryStale: '报警汇总待校验，数量未知', alarmsStale: '报警明细待校验',
     screensFailed: '画面目录读取失败', versionFailed: '布局版本校验失败', updateAvailable: '发现布局新版本 V{0}', applyUpdate: '应用新版本',
+    foldersFailed: '画面文件夹目录读取失败，仍显示上次目录。请重试后再查看最新分组。',
     devicesFailed: '设备目录读取失败，报警分区可能只显示编号，确认按钮在区域未知时不开放。',
     areasFailed: '区域目录读取失败，报警分区可能只显示编号。',
     applyConfirm: '应用新版本会先关掉浮动面板，画面还在的面板会重新打开。编号还在的区域留在当前画面，消失的区域会关闭。是否继续？', updatedAt: '报警明细更新：{0}；汇总更新：{1}',

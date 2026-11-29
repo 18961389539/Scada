@@ -19,8 +19,10 @@ public sealed class HmiWorkstationConfiguration : IEntityTypeConfiguration<HmiWo
         entity.Property(x => x.UpdatedTs).IsConcurrencyToken();
         entity.HasOne<HmiLayout>().WithMany().HasForeignKey(x => x.LayoutId).OnDelete(DeleteBehavior.SetNull);
         entity.Property(x => x.MonitorMapJson).HasMaxLength(4000);
+        entity.Property(x => x.DisplaysJson).HasMaxLength(4000);
         entity.Ignore(x => x.Online);
         entity.Ignore(x => x.LayoutName);
         entity.Ignore(x => x.MonitorMap);
+        entity.Ignore(x => x.ReportedDisplays);
     }
 }

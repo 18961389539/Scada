@@ -32,11 +32,13 @@ internal static class LayoutMonitorLaunch
             .ThenBy(item => item.X)
             .ThenBy(item => item.Y)
             .ToArray();
+        var known = new HashSet<string>(ordered.Select(item => item.DeviceName), StringComparer.OrdinalIgnoreCase);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new LayoutMonitorTarget[count];
         for (var i = 0; i < count; i++)
         {
             var named = names is not null && i < names.Length && !string.IsNullOrWhiteSpace(names[i]) ? names[i] : null;
+            if (named is not null && known.Count > 0 && !known.Contains(named)) named = null;
             if (named is not null) used.Add(named);
             result[i] = new LayoutMonitorTarget(i, named);
         }

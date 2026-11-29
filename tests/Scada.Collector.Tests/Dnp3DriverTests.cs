@@ -56,6 +56,69 @@ public class Dnp3DriverTests
         await served;
     }
 
+    [Fact]
+    public async Task WriteAsyncRejectsNegativeControlStatus()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var serverCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var served = ServeNegativeWriteAsync(listener, serverCts.Token);
+
+        await using var driver = new Dnp3Driver();
+        var device = new Device
+        {
+            Id = 1, Name = "rtu", Protocol = ProtocolType.Dnp3, Host = "127.0.0.1", Port = port, TimeoutMs = 2000,
+            ProtocolOptions = """{"clockSync":false,"eventIntervalSec":0,"integrityIntervalSec":0}"""
+        };
+        await driver.ConnectAsync(device);
+        var tag = T(3, "BO:1;cmd=CROB", TagDataType.Bool, true);
+        var ex = await Assert.ThrowsAsync<IOException>(() => driver.WriteAsync(device, tag, 1));
+        Assert.Contains("控制对象状态为失败", ex.Message);
+        Assert.Contains("不支持", ex.Message);
+        driver.Disconnect();
+        serverCts.Cancel();
+        try { await served; } catch (OperationCanceledException) { }
+    }
+
+    private static async Task ServeNegativeWriteAsync(TcpListener listener, CancellationToken ct)
+    {
+        try
+        {
+            using var client = await listener.AcceptTcpClientAsync(ct);
+            using var stream = client.GetStream();
+            var leftover = Array.Empty<byte>();
+            var integrityDone = false;
+            while (!ct.IsCancellationRequested)
+            {
+                Dnp3LinkFrame frame;
+                try { (frame, leftover) = await ReadFrameAsync(stream, leftover, ct); }
+                catch (OperationCanceledException) { return; }
+                catch (IOException) { return; }
+                if (!Dnp3Codec.IsUserData(frame.Control) || frame.UserData.Length < 2) continue;
+                var app = frame.UserData.AsSpan(1);
+                if (app.Length < 2) continue;
+                var fc = app[1];
+                byte[] payload;
+                if (!integrityDone && fc == Dnp3Codec.FcRead)
+                {
+                    integrityDone = true;
+                    payload = [Dnp3Codec.AppControl(app[0] & 0x0F), Dnp3Codec.FcResponse, 0, 0];
+                }
+                else
+                {
+                    var crob = new byte[11];
+                    crob[0] = 0x03; crob[1] = 1; crob[10] = 4;
+                    payload = Dnp3Codec.Response(app[0] & 0x0F, [(12, 1, 1, crob)]);
+                }
+                var user = Dnp3Codec.WrapUser(0, payload);
+                var reply = Dnp3Codec.BuildLink(0x04, frame.Source, frame.Destination, user);
+                await stream.WriteAsync(reply, ct);
+            }
+        }
+        finally { listener.Stop(); }
+    }
+
     private static async Task ServeAsync(TcpListener listener, DateTime timestamp, CancellationToken ct)
     {
         try

@@ -9,6 +9,7 @@ using Scada.Core.Protocols;
 using Scada.Core.Scripting;
 using Scada.Core.Security;
 using Scada.Data;
+using Scada.Engine.Control;
 using Scada.Engine.Calculations;
 using Scada.Engine.Reports;
 using Scada.Server.Endpoints;
@@ -302,4 +303,33 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
         await SaveAsync(ct);
     }
 
+
+    internal async Task ApplyProcessUnitsAsync(IReadOnlyList<PlanEntry> work, CancellationToken ct)
+    {
+        foreach (var entry in Upserts(work, "processUnits"))
+        {
+            var data = Resolve(entry, entry.Data!); if (data is null) continue;
+            var incoming = data.Deserialize<ProcessUnit>(ProjectFormat.Json)!;
+            if (ProcessUnitRules.ValidateName(incoming.Name) is string nameError) { Error(entry, nameError); continue; }
+            if ((incoming.Description ?? "").Length > 200) { Error(entry, "说明最多 200 个字符"); continue; }
+            var (modulesJson, moduleError) = ProcessUnitRules.SerializeModules(ProcessUnitRules.ParseModules(incoming.EquipmentModulesJson));
+            if (moduleError is not null) { Error(entry, moduleError); continue; }
+            incoming.EquipmentModulesJson = modulesJson;
+            Need(Permission.Configure, entry, [incoming.AreaId]);
+            if (!await Db.Areas.AnyAsync(x => x.Id == incoming.AreaId, ct)) { Error(entry, "区域不存在"); continue; }
+            ProcessUnit? existing = null;
+            if (entry.Action != "add")
+            {
+                if (Ctx.UnitIdsByKey.TryGetValue(entry.Key, out var existingId) || Ctx.UnitIdsByKey.TryGetValue(entry.FinalKey, out existingId))
+                    existing = await Db.ProcessUnits.SingleOrDefaultAsync(x => x.Id == existingId, ct);
+            }
+            if (existing is not null && existing.AreaId != incoming.AreaId) { Error(entry, "过程单元所属区域不能修改"); continue; }
+            if (await Db.ProcessUnits.AnyAsync(x => x.AreaId == incoming.AreaId && x.Name == incoming.Name && x.Id != (existing == null ? 0 : existing.Id), ct))
+            { Error(entry, "同一区域已有同名过程单元"); continue; }
+            incoming.UpdatedTs = Now; incoming.UpdatedBy = UserName;
+            if (existing is null) { incoming.Id = 0; Db.ProcessUnits.Add(incoming); }
+            else { incoming.Id = existing.Id; Db.Entry(existing).CurrentValues.SetValues(incoming); }
+        }
+        await SaveAsync(ct);
+    }
 }

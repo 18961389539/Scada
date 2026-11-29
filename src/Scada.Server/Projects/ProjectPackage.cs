@@ -39,11 +39,11 @@ public sealed class ProjectPackage
 
 public static class ProjectFormat
 {
-    public static readonly string[] Sections = ["areas", "roles", "channels", "devices", "tags", "scriptLibraries", "calcJobs", "alarmRules", "reportTemplates", "objectTemplates", "hmiLibrary", "screens", "hmiLayouts", "kioskPlaylists", "controlPoints", "controlSequences", "recipeTemplates", "productionLines", "productionProducts", "productionShifts", "downtimeReasons", "annunciatorPanels"];
+    public static readonly string[] Sections = ["areas", "roles", "channels", "devices", "tags", "scriptLibraries", "calcJobs", "alarmRules", "reportTemplates", "objectTemplates", "hmiLibrary", "screenFolders", "screens", "hmiLayouts", "kioskPlaylists", "processUnits", "controlPoints", "controlSequences", "recipeTemplates", "productionLines", "productionProducts", "productionShifts", "downtimeReasons", "annunciatorPanels"];
     public static readonly Dictionary<string, string> SectionLabels = new()
     {
         ["areas"] = "区域", ["roles"] = "角色", ["channels"] = "采集通道", ["devices"] = "设备", ["tags"] = "测点", ["scriptLibraries"] = "脚本库", ["calcJobs"] = "计算任务", ["alarmRules"] = "报警规则",
-        ["reportTemplates"] = "报表模板", ["objectTemplates"] = "对象模板", ["hmiLibrary"] = "图库", ["screens"] = "画面", ["hmiLayouts"] = "运行布局", ["kioskPlaylists"] = "Kiosk 播放列表", ["controlPoints"] = "控制策略", ["controlSequences"] = "顺控", ["recipeTemplates"] = "配方", ["productionLines"] = "产线", ["productionProducts"] = "产品", ["productionShifts"] = "生产班次", ["downtimeReasons"] = "停机原因", ["annunciatorPanels"] = "声光面板"
+        ["reportTemplates"] = "报表模板", ["objectTemplates"] = "对象模板", ["hmiLibrary"] = "图库", ["screenFolders"] = "画面文件夹", ["screens"] = "画面", ["hmiLayouts"] = "运行布局", ["kioskPlaylists"] = "Kiosk 播放列表", ["processUnits"] = "过程单元", ["controlPoints"] = "控制策略", ["controlSequences"] = "顺控", ["recipeTemplates"] = "配方", ["productionLines"] = "产线", ["productionProducts"] = "产品", ["productionShifts"] = "生产班次", ["downtimeReasons"] = "停机原因", ["annunciatorPanels"] = "声光面板"
     };
     public static readonly HashSet<string> GlobalSections = ["areas", "roles", "scriptLibraries", "objectTemplates", "hmiLibrary", "hmiLayouts", "kioskPlaylists"];
     // 引用字段 → 被引用的分区；null 表示环境对象（网关、通知通道），不随工程迁移，只按名称匹配。
@@ -52,7 +52,7 @@ public static class ProjectFormat
         ["areaRef"] = "areas", ["deviceRef"] = "devices", ["gatewayRef"] = null, ["standbyGatewayRef"] = null, ["emailChannelRef"] = null, ["jobRef"] = "calcJobs",
         ["tagRef"] = "tags", ["tagRefs"] = "tags", ["alarmTagRef"] = "tags", ["inputTagRef"] = "tags", ["suppressTagRef"] = "tags", ["readTagRefs"] = "tags", ["writeTagRefs"] = "tags", ["publishedReadTagRefs"] = "tags", ["publishedWriteTagRefs"] = "tags", ["screenRef"] = "screens", ["screenRefs"] = "screens",
         ["stateTagRef"] = "tags", ["goodCountTagRef"] = "tags", ["rejectCountTagRef"] = "tags", ["totalCountTagRef"] = "tags", ["productRef"] = "productionProducts",
-        ["acquisitionChannelRef"] = "channels", ["standbyChannelRef"] = "channels", ["lineRef"] = "productionLines"
+        ["acquisitionChannelRef"] = "channels", ["standbyChannelRef"] = "channels", ["lineRef"] = "productionLines", ["unitRef"] = "processUnits", ["folderRef"] = "screenFolders", ["parentRef"] = "screenFolders"
     };
     public static readonly HashSet<string> ExpressionFields = ["expression", "script", "publishedScript", "permitExpression", "feedbackExpression", "confirmExpression"];
     public static readonly Regex KeyReference = new(@"#\{([^}]*)\}", RegexOptions.Compiled);
@@ -69,6 +69,10 @@ public static class ProjectFormat
         "alarmRules" => data["key"]?.GetValue<string>() is { Length: > 0 } ruleKey ? $"{data["tagRef"]?.GetValue<string>()}|{ruleKey}"
             : LegacyRuleKey(data, previousKey),
         "productionShifts" => $"{data["areaRef"]?.GetValue<string>()}/{Name(data)}",
+        "processUnits" => $"{data["areaRef"]?.GetValue<string>()}/{Name(data)}",
+        "screenFolders" => data["parentRef"]?.GetValue<string>() is { Length: > 0 } parent
+            ? $"{parent}/{Name(data)}"
+            : $"{data["areaRef"]?.GetValue<string>() ?? "@"}/{Name(data)}",
         "downtimeReasons" => data["code"]?.GetValue<string>() ?? Name(data),
         _ => Name(data)
     };
@@ -116,7 +120,7 @@ public static class ProjectFormat
         var root = new JsonObject();
         foreach (var section in Sections)
             // 新增分区为空时不参与哈希，旧工程包/旧快照的内容哈希保持不变。
-            if (section is not ("hmiLibrary" or "hmiLayouts" or "kioskPlaylists" or "productionLines" or "productionProducts" or "productionShifts" or "downtimeReasons" or "annunciatorPanels") || package.Section(section).Count > 0) root[section] = new JsonArray(package.Section(section).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => (JsonNode)new JsonObject { ["key"] = x.Key, ["data"] = x.Data.DeepClone() }).ToArray());
+            if (section is not ("hmiLibrary" or "hmiLayouts" or "kioskPlaylists" or "productionLines" or "productionProducts" or "productionShifts" or "downtimeReasons" or "annunciatorPanels" or "processUnits" or "screenFolders") || package.Section(section).Count > 0) root[section] = new JsonArray(package.Section(section).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => (JsonNode)new JsonObject { ["key"] = x.Key, ["data"] = x.Data.DeepClone() }).ToArray());
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToJsonString())));
     }
 
@@ -181,6 +185,8 @@ public static class ProjectExporter
         var templates = await db.ObjectTemplates.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var versions = await db.ObjectTemplateVersions.AsNoTracking().OrderBy(x => x.Version).ToListAsync(ct);
         var screens = await db.ProcessScreens.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var screenFolders = await db.ProcessScreenFolders.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var processUnits = await db.ProcessUnits.AsNoTracking().OrderBy(x => x.AreaId).ThenBy(x => x.Name).ToListAsync(ct);
         var acquisitionChannels = await db.Channels.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var library = await db.HmiLibrary.AsNoTracking().OrderBy(x => x.Key).ToListAsync(ct);
         var layouts = await db.HmiLayouts.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
@@ -192,6 +198,16 @@ public static class ProjectExporter
         var deviceArea = devices.ToDictionary(x => x.Id, x => x.AreaId);
         var jobNames = jobs.ToDictionary(x => x.Id, x => x.Name);
         var screenNames = screens.ToDictionary(x => x.Id, x => x.Name);
+        var unitKeys = processUnits.ToDictionary(x => x.Id, x => $"{areaNames.GetValueOrDefault(x.AreaId, $"#{x.AreaId}")}/{x.Name}");
+        var folderById = screenFolders.ToDictionary(x => x.Id);
+        string FolderKey(ProcessScreenFolder folder)
+        {
+            var area = folder.AreaId is int folderArea ? areaNames.GetValueOrDefault(folderArea, $"#{folderArea}") : "@";
+            if (folder.ParentId is int parentId && folderById.TryGetValue(parentId, out var parent))
+                return $"{FolderKey(parent)}/{folder.Name}";
+            return $"{area}/{folder.Name}";
+        }
+        var folderKeys = screenFolders.ToDictionary(x => x.Id, FolderKey);
         var channelNames = acquisitionChannels.ToDictionary(x => x.Id, x => x.Name);
         var lineNames = productionLines.ToDictionary(x => x.Id, x => x.Name);
         var tagKeys = tags.ToDictionary(x => x.Id, x => x.DeviceId is int d ? $"{deviceNames.GetValueOrDefault(d)}/{x.Name}" : $"@{x.Name}");
@@ -305,11 +321,25 @@ public static class ProjectExporter
                 ["placeholders"] = JsonNode.Parse(item.PlaceholdersJson), ["width"] = item.Width, ["height"] = item.Height
             });
         }
+        foreach (var unit in processUnits)
+        {
+            var node = Node(unit, "updatedTs", "updatedBy");
+            Ref(node, "areaId", "areaRef", areaNames);
+            Add("processUnits", unitKeys[unit.Id], [unit.AreaId], node);
+        }
+        foreach (var folder in screenFolders.OrderBy(x => folderKeys[x.Id], StringComparer.Ordinal))
+        {
+            var node = Node(folder, "parentId");
+            Ref(node, "areaId", "areaRef", areaNames);
+            node["parentRef"] = folder.ParentId is int parentId && folderKeys.TryGetValue(parentId, out var parentKey) ? parentKey : null;
+            Add("screenFolders", folderKeys[folder.Id], folder.AreaId is int folderOwned ? [folderOwned] : [], node);
+        }
         foreach (var screen in screens)
         {
             JsonNode? Doc(string? json) { if (json is null) return null; var node = JsonNode.Parse(json); ScreenRefs(node, tagKeys, screenNames, jobNames, lineNames); return node; }
             var screenNode = new JsonObject { ["name"] = screen.Name, ["draft"] = Doc(screen.DraftJson), ["published"] = Doc(screen.PublishedJson), ["publishedName"] = screen.PublishedName };
             screenNode["areaRef"] = screen.AreaId is int screenArea && areaNames.TryGetValue(screenArea, out var screenAreaName) ? screenAreaName : null;
+            screenNode["folderRef"] = screen.FolderId is int screenFolder && folderKeys.TryGetValue(screenFolder, out var screenFolderKey) ? screenFolderKey : null;
             Add("screens", screen.Name, screen.AreaId is int owned ? [owned] : [], screenNode);
         }
         // 运行布局入包（画面按名称引用）；工作站及其分配属于现场环境，不入包。
@@ -349,6 +379,7 @@ public static class ProjectExporter
         {
             var node = Node(sequence, "revision", "updatedTs", "updatedBy", "stepsJson");
             Ref(node, "areaId", "areaRef", areaNames);
+            Ref(node, "unitId", "unitRef", unitKeys);
             var steps = Scada.Engine.Control.ControlWorkflowService.Steps(sequence);
             // 纯线性写步骤按旧格式导出（与旧工程包/旧快照逐字一致，比较时不产生无意义差异）；含分支等新字段时导出完整步骤图。
             var legacy = steps.Select((x, i) => x.Type == "write" && x.Id == $"s{i + 1}" && x.Next is null && x.OnFailure is null && x.OnFailureGoto is null).All(x => x);
@@ -371,6 +402,7 @@ public static class ProjectExporter
         {
             var node = Node(template, "revision", "updatedTs", "updatedBy", "parametersJson");
             Ref(node, "areaId", "areaRef", areaNames);
+            Ref(node, "unitId", "unitRef", unitKeys);
             node["parameters"] = new JsonArray(Scada.Engine.Control.RecipeService.Parameters(template).Select(p => { var n = Node(p); Ref(n, "tagId", "tagRef", tagKeys); return (JsonNode)n; }).ToArray());
             node["recipes"] = new JsonArray(recipes.Where(x => x.TemplateId == template.Id).Select(r => (JsonNode)new JsonObject
             {

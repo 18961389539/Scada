@@ -378,6 +378,7 @@ export default {
     notFound: 'The requested layout does not exist or has not been published. Select another layout.', unassigned: 'This workstation has no published layout assigned. Contact an administrator.', stationFailed: 'Could not resolve this workstation',
     targetRegion: 'Navigation target region', summaryFailed: 'Could not load alarm totals', summaryStale: 'Alarm totals unverified; counts unknown', alarmsStale: 'Alarm list unverified',
     screensFailed: 'Could not load screen catalog', versionFailed: 'Could not verify layout version', updateAvailable: 'Layout V{0} is available', applyUpdate: 'Apply new version',
+    foldersFailed: 'Could not load the screen folder tree. The last folder list is still shown. Retry to refresh grouping.',
     devicesFailed: 'Could not load the device catalog, so alarm regions may show numbers only, and acknowledgement stays hidden until the area is known.',
     areasFailed: 'Could not load the area catalog, so alarm regions may show numbers only.',
     applyConfirm: 'Applying this version closes floating panels, then reopens panels whose screen still exists. Regions that still exist keep their current screen, and removed regions close. Continue?', updatedAt: 'Alarm list updated: {0}; totals updated: {1}',

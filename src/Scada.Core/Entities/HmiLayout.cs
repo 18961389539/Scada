@@ -52,9 +52,12 @@ public sealed class HmiWorkstation : IAuditedEntity
     public string? MonitorMapJson { get; set; }
     /// <summary>最近一次桌面或控制台心跳（Unix 毫秒）。</summary>
     public long LastSeenTs { get; set; }
+    /// <summary>桌面心跳上报的本机显示器名单 JSON，用于把逻辑映射对到 WinForms DeviceName。</summary>
+    public string? DisplaysJson { get; set; }
     [NotMapped] public bool Online { get; set; }
     [NotMapped] public string? LayoutName { get; set; }
     [NotMapped] public IReadOnlyList<HmiMonitorMapping>? MonitorMap { get; set; }
+    [NotMapped] public IReadOnlyList<HmiReportedDisplay>? ReportedDisplays { get; set; }
 
     [JsonIgnore] public string AuditTargetType => "HmiWorkstation";
     [JsonIgnore] public string AuditLabel => "工作站";

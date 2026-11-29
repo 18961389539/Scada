@@ -90,30 +90,42 @@ public sealed class ProductionBatchService(
         var (unit, unitError) = await ProcessUnitRules.RequireAsync(db, unitId, template.AreaId, template.UnitId, sequence?.UnitId, ct);
         if (unitError is not null)
             throw new ControlWorkflowException(unitError, 400);
-        if (await runtime.ProductionBatches.AnyAsync(x => x.UnitId == unit.Id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running), ct))
-            throw new ControlWorkflowException("该过程单元已有进行中的批次", 409);
-
-        var batch = new ProductionBatch
+        ProductionBatch batch;
+        await using (var transaction = await runtime.Database.BeginTransactionAsync(ct))
         {
-            BatchNumber = number,
-            AreaId = template.AreaId,
-            UnitId = unit.Id,
-            UnitName = unit.Name,
-            RecipeId = recipe.Id,
-            RecipeName = recipe.Name,
-            RecipeVersion = version.Version,
-            SequenceId = sequence?.Id,
-            SequenceName = sequence?.Name,
-            Status = ProductionBatchStatus.Starting,
-            StartedTs = ScadaTime.NowMs(),
-            StartedByUserId = actor.UserId,
-            StartedBy = actor.UserName
-        };
-        runtime.ProductionBatches.Add(batch);
-        await runtime.SaveChangesAsync(ct);
-        runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"开始批次 {number}",
-            sequence is null ? $"下发配方 {recipe.Name} v{version.Version}" : $"下发配方 {recipe.Name} v{version.Version} 后执行顺控 {sequence.Name}", batch.Id));
-        await runtime.SaveChangesAsync(ct);
+            if (await runtime.ProductionBatches.AnyAsync(x => x.UnitId == unit.Id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running), ct))
+                throw new ControlWorkflowException("该过程单元已有进行中的批次", 409);
+
+            batch = new ProductionBatch
+            {
+                BatchNumber = number,
+                AreaId = template.AreaId,
+                UnitId = unit.Id,
+                UnitName = unit.Name,
+                RecipeId = recipe.Id,
+                RecipeName = recipe.Name,
+                RecipeVersion = version.Version,
+                SequenceId = sequence?.Id,
+                SequenceName = sequence?.Name,
+                Status = ProductionBatchStatus.Starting,
+                StartedTs = ScadaTime.NowMs(),
+                StartedByUserId = actor.UserId,
+                StartedBy = actor.UserName
+            };
+            runtime.ProductionBatches.Add(batch);
+            try
+            {
+                await runtime.SaveChangesAsync(ct);
+                runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"开始批次 {number}",
+                    sequence is null ? $"下发配方 {recipe.Name} v{version.Version}" : $"下发配方 {recipe.Name} v{version.Version} 后执行顺控 {sequence.Name}", batch.Id));
+                await runtime.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+            }
+            catch (DbUpdateException ex) when (IsUnitOccupancyConflict(ex))
+            {
+                throw new ControlWorkflowException("该过程单元已有进行中的批次", 409);
+            }
+        }
 
         try
         {
@@ -383,6 +395,14 @@ public sealed class ProductionBatchService(
     };
 
     private static string Trim(string text) => text.Length > 1000 ? text[..1000] : text;
+
+    private static bool IsUnitOccupancyConflict(DbUpdateException exception)
+    {
+        var text = exception.InnerException?.Message ?? exception.Message;
+        return text.Contains("IX_ProductionBatches_UnitId_InFlight", StringComparison.OrdinalIgnoreCase)
+            || (text.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase)
+                && text.Contains("UnitId", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static OperationLog Audit(int? userId, string userName, string action, string result, int batchId) => new()
     {

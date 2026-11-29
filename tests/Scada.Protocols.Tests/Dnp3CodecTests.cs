@@ -117,4 +117,32 @@ public class Dnp3CodecTests
         Assert.Equal(8, ao[7]);
         Assert.Equal(12.5f, BinaryPrimitives.ReadSingleLittleEndian(ao.AsSpan(9, 4)));
     }
+
+    [Fact]
+    public void RequestErrorReadsIin2Bits()
+    {
+        Assert.Null(Dnp3Codec.RequestError(0x0040)); // IIN1 device trouble is not a request error
+        Assert.Equal("子站否定应答（功能码不支持）", Dnp3Codec.RequestError(0x0001 << 8));
+        Assert.Equal("子站否定应答（参数无效）", Dnp3Codec.RequestError(0x0004 << 8));
+    }
+
+    [Fact]
+    public void ParsesCrobAndAnalogStatusAndRejectsNegativeAck()
+    {
+        var crob = new byte[11];
+        crob[0] = 0x03; crob[1] = 1; crob[10] = 4;
+        var analog = new byte[5];
+        analog[4] = 6;
+        var ok = Dnp3Codec.Response(1, [(12, 1, 1, crob), (41, 3, 10, analog)]);
+        Assert.True(Dnp3Codec.TryParseApplication(ok, out _, out _, out _, out var acks, out var error));
+        Assert.Null(error);
+        Assert.Equal(2, acks.Count);
+        Assert.Equal("控制对象状态为失败（不支持）", Dnp3Codec.ControlStatusError(acks[0].Status));
+        Assert.Equal("控制对象状态为失败（硬件故障）", Dnp3Codec.ControlStatusError(acks[1].Status));
+
+        var iin = new byte[] { Dnp3Codec.AppControl(1), Dnp3Codec.FcResponse, 0, 0x04 };
+        Assert.True(Dnp3Codec.TryParseApplication(iin, out _, out var bits, out _, out var none, out _));
+        Assert.Equal("子站否定应答（参数无效）", Dnp3Codec.RequestError(bits));
+        Assert.Empty(none);
+    }
 }

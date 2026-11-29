@@ -67,6 +67,8 @@ public sealed class ProjectApplyContext(
     internal Dictionary<string, int> ChannelIdsByName { get; set; } = [];
     internal Dictionary<string, int> AcquisitionChannelIdsByName { get; set; } = [];
     internal Dictionary<string, int> LineIdsByName { get; set; } = [];
+    internal Dictionary<string, int> UnitIdsByKey { get; set; } = [];
+    internal Dictionary<string, int> FolderIdsByKey { get; set; } = [];
 
     private RuntimeDbContext? _runtime;
 
@@ -104,6 +106,19 @@ public sealed class ProjectApplyContext(
         ChannelIdsByName = await Db.NotificationChannels.AsNoTracking().ToDictionaryAsync(x => x.Name, x => x.Id, ct);
         AcquisitionChannelIdsByName = await Db.Channels.AsNoTracking().ToDictionaryAsync(x => x.Name, x => x.Id, ct);
         LineIdsByName = await Db.ProductionLines.AsNoTracking().ToDictionaryAsync(x => x.Name, x => x.Id, ct);
+        var areaNames = AreaIdsByName.ToDictionary(x => x.Value, x => x.Key);
+        UnitIdsByKey = (await Db.ProcessUnits.AsNoTracking().Select(x => new { x.Id, x.AreaId, x.Name }).ToListAsync(ct))
+            .ToDictionary(x => $"{areaNames.GetValueOrDefault(x.AreaId, $"#{x.AreaId}")}/{x.Name}", x => x.Id);
+        var folders = await Db.ProcessScreenFolders.AsNoTracking().ToListAsync(ct);
+        var folderById = folders.ToDictionary(x => x.Id);
+        string FolderKey(ProcessScreenFolder folder)
+        {
+            var area = folder.AreaId is int folderArea ? areaNames.GetValueOrDefault(folderArea, $"#{folderArea}") : "@";
+            if (folder.ParentId is int parentId && folderById.TryGetValue(parentId, out var parent))
+                return $"{FolderKey(parent)}/{folder.Name}";
+            return $"{area}/{folder.Name}";
+        }
+        FolderIdsByKey = folders.ToDictionary(FolderKey, x => x.Id);
     }
 
     internal async Task<Tag?> FindTagAsync(string key, CancellationToken ct) => TagIdsByKey.TryGetValue(key, out var id) ? await Db.Tags.SingleOrDefaultAsync(x => x.Id == id, ct) : null;
@@ -152,7 +167,13 @@ public sealed class ProjectApplyContext(
                                     else { ok = false; Error(entry, $"引用的{RefLabel(name)} {key} 不存在"); }
                                 }
                                 // acquisitionChannelRef 用来和通知通道区分，但设备外键仍是 ChannelId。
-                                obj[name == "acquisitionChannelRef" ? "channelId" : name[..^3] + "Id"] = id;
+                                // parentRef 对应文件夹的 ParentId，不能按默认规则写成 parentId 以外的名字以外再错写成 parentFolderId。
+                                obj[name switch
+                                {
+                                    "acquisitionChannelRef" => "channelId",
+                                    "parentRef" => "parentId",
+                                    _ => name[..^3] + "Id"
+                                }] = id;
                             }
                         }
                         else if (ProjectFormat.ExpressionFields.Contains(name) && value is JsonValue text && text.TryGetValue<string>(out var expression))
@@ -187,6 +208,8 @@ public sealed class ProjectApplyContext(
         "screens" => ScreenIdsByName.TryGetValue(key, out var s) ? s : null,
         "channels" => AcquisitionChannelIdsByName.TryGetValue(key, out var channel) ? channel : null,
         "productionLines" => LineIdsByName.TryGetValue(key, out var line) ? line : null,
+        "processUnits" => UnitIdsByKey.TryGetValue(key, out var unit) ? unit : null,
+        "screenFolders" => FolderIdsByKey.TryGetValue(key, out var folder) ? folder : null,
         _ => field is "gatewayRef" or "standbyGatewayRef" ? GatewayIdsByName.TryGetValue(key, out var g) ? g : null : ChannelIdsByName.TryGetValue(key, out var c) ? c : null
     };
 

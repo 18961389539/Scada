@@ -72,6 +72,8 @@ public sealed class ProjectApplier : ProjectSection
             // 顺序即依赖：区域→角色→设备→测点→脚本库→计算任务→表达式→报警规则→报表→模板→图库→画面→布局
             // →控制→配方→生产→信号盘→删除（受引用约束的子表先删）→主数据删除→发布校验→依赖图重建。
             await master.ApplyAreasAsync(work, ct);
+            await LoadAsync(ct);
+            await master.ApplyProcessUnitsAsync(work, ct);
             await master.ApplyRolesAsync(work, ct);
             await master.ApplyChannelsAsync(work, ct);
             await master.ApplyDevicesAsync(work, ct);
@@ -86,6 +88,7 @@ public sealed class ProjectApplier : ProjectSection
             await content.ApplyHmiLibraryAsync(work, ct);
             await production.ApplyProductionAsync(work, ct);
             await LoadAsync(ct);
+            await content.ApplyScreenFoldersAsync(work, ct);
             await content.ApplyScreensAsync(work, ct);
             await content.ApplyHmiLayoutsAsync(work, ct);
             await content.ApplyKioskPlaylistsAsync(work, ct);

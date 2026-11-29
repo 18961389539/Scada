@@ -17,7 +17,7 @@ public sealed class LayoutMonitorLaunchTests
     [Fact]
     public void DualLayoutOpensMappedWindowsAndAutoFillsMissing()
     {
-        var settings = Settings("layout", count: 2, names: ["\\\\.\\LEFT", ""]);
+        var settings = Settings("layout", count: 2, names: ["\\\\.\\PRIMARY", ""]);
         var screens = new[]
         {
             new PhysicalMonitor("\\\\.\\RIGHT", false, 1920, 0),
@@ -26,9 +26,22 @@ public sealed class LayoutMonitorLaunchTests
         var plan = LayoutMonitorLaunch.Plan(settings, screens);
         Assert.Equal(2, plan.Count);
         Assert.Equal(0, plan[0].Index);
-        Assert.Equal("\\\\.\\LEFT", plan[0].DeviceName);
+        Assert.Equal("\\\\.\\PRIMARY", plan[0].DeviceName);
         Assert.Equal(1, plan[1].Index);
-        Assert.Equal("\\\\.\\PRIMARY", plan[1].DeviceName);
+        Assert.Equal("\\\\.\\RIGHT", plan[1].DeviceName);
+    }
+
+    [Fact]
+    public void UnknownMappedNameFallsBackToAutoAllocation()
+    {
+        var settings = Settings("layout", count: 2, names: ["\\\\.\\MISSING", "\\\\.\\RIGHT"]);
+        var plan = LayoutMonitorLaunch.Plan(settings, [
+            new PhysicalMonitor("\\\\.\\PRIMARY", true, 0, 0),
+            new PhysicalMonitor("\\\\.\\RIGHT", false, 1920, 0)
+        ]);
+        Assert.Equal(2, plan.Count);
+        Assert.Equal("\\\\.\\PRIMARY", plan[0].DeviceName);
+        Assert.Equal("\\\\.\\RIGHT", plan[1].DeviceName);
     }
 
     [Fact]

@@ -32,7 +32,7 @@ import { computed, ref, watch } from 'vue'
 import { hmiLayoutApi, type HmiLayout, type HmiMonitorMapping } from '../../api/hmiLayouts'
 import { usePolling } from '../../composables/usePolling'
 import { tr } from '../../i18n'
-import { queryMonitors, openOnMonitor, windowManagementSupported, type MonitorInfo, type MonitorNotice } from './windowing'
+import { queryMonitors, openOnMonitor, windowManagementSupported, bindReportedDisplays, type MonitorInfo, type MonitorNotice } from './windowing'
 
 const props = defineProps<{ layout: HmiLayout; monitorIndex: number; stationKey: string }>()
 const visible = ref(false), monitors = ref<MonitorInfo[]>([]), mappings = ref<number[]>([]), currentPhysical = ref(-1), monitorNotice = ref<MonitorNotice>('')
@@ -67,6 +67,10 @@ watch(() => `${props.stationKey}:${props.layout.id}`, () => {
 })
 
 function findPhysical(saved: MonitorInfo): number {
+  if (saved.deviceName) {
+    const byName = monitors.value.findIndex(item => item.deviceName === saved.deviceName)
+    if (byName >= 0) return byName
+  }
   const exact = monitors.value.findIndex(item => item.label === saved.label && item.width === saved.width && item.height === saved.height && item.left === saved.left && item.top === saved.top)
   if (exact >= 0) return exact
   const matches = monitors.value.map((item, index) => ({ item, index })).filter(({ item }) => item.label === saved.label && item.width === saved.width && item.height === saved.height)
@@ -93,7 +97,7 @@ function saveMappings(): void {
   if (stationId == null) return
   const payload: HmiMonitorMapping[] = mappings.value.map((target, logicalIndex) => ({
     logicalIndex,
-    deviceName: target >= 0 ? (monitors.value[target]?.label ?? null) : null,
+    deviceName: target >= 0 ? (monitors.value[target]?.deviceName || monitors.value[target]?.label || null) : null,
     label: target >= 0 ? (monitors.value[target]?.label ?? null) : null
   }))
   void hmiLayoutApi.saveMonitorMap(stationId, payload).catch(() => { /* 本机映射仍保留在浏览器。 */ })
@@ -105,8 +109,6 @@ async function loadMapping(): Promise<boolean> {
   if (sequence !== preparation || `${props.layout.id}:${props.layout.revision}` !== current) return false
   monitors.value = physical.monitors
   monitorNotice.value = physical.notice
-  const centerX = window.screenX + window.outerWidth / 2, centerY = window.screenY + window.outerHeight / 2
-  currentPhysical.value = monitors.value.findIndex(item => centerX >= item.left && centerX < item.left + item.width && centerY >= item.top && centerY < item.top + item.height)
   let remembered = readMappings()
   const stationId = boundStationId()
   if (stationId != null) {
@@ -114,24 +116,29 @@ async function loadMapping(): Promise<boolean> {
       const stations = await hmiLayoutApi.workstations()
       if (sequence !== preparation) return false
       const station = stations.find(item => item.id === stationId)
+      monitors.value = bindReportedDisplays(physical.monitors, station?.reportedDisplays)
       const serverMap = station?.monitorMap ?? []
       if (serverMap.length) {
         remembered = props.layout.document.monitors.map((_, logicalIndex) => {
           const item = serverMap.find(entry => entry.logicalIndex === logicalIndex)
           const name = item?.deviceName || item?.label
           if (!name) return remembered[logicalIndex] ?? -1
-          const index = monitors.value.findIndex(monitor => monitor.label === name)
+          const index = monitors.value.findIndex(monitor => monitor.deviceName === name || monitor.label === name)
           return index >= 0 ? index : remembered[logicalIndex] ?? -1
         })
       } else if (remembered.some(index => index >= 0) && localStorage.getItem(migratedKey.value) == null) {
         mappings.value = props.layout.document.monitors.map((_, index) => index === props.monitorIndex ? currentPhysical.value : remembered[index] ?? -1)
         saveMappings()
         try { localStorage.setItem(migratedKey.value, '1') } catch { /* 下次仍可再迁一次。 */ }
+        const centerEarlyX = window.screenX + window.outerWidth / 2, centerEarlyY = window.screenY + window.outerHeight / 2
+        currentPhysical.value = monitors.value.findIndex(item => centerEarlyX >= item.left && centerEarlyX < item.left + item.width && centerEarlyY >= item.top && centerEarlyY < item.top + item.height)
         preparedLayout = current; windowError.value = ''; updateStatuses()
         return true
       }
     } catch { /* 工作站映射失败时沿用本机记录。 */ }
   }
+  const centerX = window.screenX + window.outerWidth / 2, centerY = window.screenY + window.outerHeight / 2
+  currentPhysical.value = monitors.value.findIndex(item => centerX >= item.left && centerX < item.left + item.width && centerY >= item.top && centerY < item.top + item.height)
   mappings.value = props.layout.document.monitors.map((_, index) => index === props.monitorIndex ? currentPhysical.value : remembered[index] ?? -1)
   preparedLayout = current; windowError.value = ''; updateStatuses()
   return true

@@ -11,6 +11,7 @@ using Scada.Data;
 using Scada.Engine.Calculations;
 using Scada.Engine.Reports;
 using Scada.Server.Endpoints;
+using Scada.Server.Screens;
 using Scada.Server.Services;
 
 using ExpressionMap = System.Collections.Generic.Dictionary<Scada.Core.Entities.Tag, (Scada.Server.Projects.PlanEntry Entry, string Expression)>;
@@ -90,6 +91,47 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
         await SaveAsync(ct);
     }
 
+    internal async Task ApplyScreenFoldersAsync(IReadOnlyList<PlanEntry> work, CancellationToken ct)
+    {
+        var entries = Upserts(work, "screenFolders")
+            .OrderBy(entry => entry.FinalKey.Count(ch => ch == '/'))
+            .ThenBy(entry => entry.FinalKey, StringComparer.Ordinal)
+            .ToList();
+        var depth = -1;
+        foreach (var entry in entries)
+        {
+            var currentDepth = entry.FinalKey.Count(ch => ch == '/');
+            if (depth >= 0 && currentDepth != depth)
+            {
+                await SaveAsync(ct);
+                await LoadAsync(ct);
+            }
+            depth = currentDepth;
+            var data = Resolve(entry, entry.Data!); if (data is null) continue;
+            var incoming = data.Deserialize<ProcessScreenFolder>(ProjectFormat.Json)!;
+            if (ProcessScreenFolderRules.ValidateName(incoming.Name) is string nameError) { Error(entry, nameError); continue; }
+            if (incoming.AreaId is int owned) Need(Permission.Configure, entry, [owned]); else NeedGlobal(Permission.Configure, entry);
+            ProcessScreenFolder? existing = null;
+            if (entry.Action != "add")
+            {
+                if (Ctx.FolderIdsByKey.TryGetValue(entry.Key, out var existingId) || Ctx.FolderIdsByKey.TryGetValue(entry.FinalKey, out existingId))
+                    existing = await Db.ProcessScreenFolders.SingleOrDefaultAsync(x => x.Id == existingId, ct);
+            }
+            if (await ProcessScreenFolderRules.EnsureParentAsync(Db, incoming.AreaId, incoming.ParentId, existing?.Id, ct) is string parentError)
+            { Error(entry, parentError); continue; }
+            if (await ProcessScreenFolderRules.EnsureUniqueNameAsync(Db, incoming.AreaId, incoming.ParentId, incoming.Name, existing?.Id, ct) is string uniqueError)
+            { Error(entry, uniqueError); continue; }
+            if (existing is null) { incoming.Id = 0; Db.ProcessScreenFolders.Add(incoming); }
+            else
+            {
+                incoming.Id = existing.Id;
+                Db.Entry(existing).CurrentValues.SetValues(incoming);
+            }
+        }
+        await SaveAsync(ct);
+        await LoadAsync(ct);
+    }
+
     internal async Task ApplyScreensAsync(IReadOnlyList<PlanEntry> work, CancellationToken ct)
     {
         // 画面：先建出所有新画面以便互相跳转引用，再写入内容。
@@ -102,9 +144,20 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
             int? areaId = string.IsNullOrEmpty(areaName) ? null : Ctx.AreaIdsByName.TryGetValue(areaName, out var found) ? found : null;
             if (!string.IsNullOrEmpty(areaName) && areaId is null) { Error(entry, $"引用的区域 {areaName} 不存在"); continue; }
             if (areaId is int owned) Need(Permission.Configure, entry, [owned]); else NeedGlobal(Permission.Configure, entry);
+            int? folderId = null;
+            var folderNode = entry.Data?["folderRef"];
+            var folderKey = folderNode is JsonValue folderValue && folderValue.TryGetValue<string>(out var folderText) ? folderText : null;
+            if (!string.IsNullOrEmpty(folderKey))
+            {
+                if (Ctx.FolderIdsByKey.TryGetValue(folderKey, out var foundFolder)) folderId = foundFolder;
+                else { Error(entry, $"引用的画面文件夹 {folderKey} 不存在"); continue; }
+            }
+            if (await ProcessScreenFolderRules.EnsureAssignableAsync(Db, folderId, areaId, ct) is string folderError)
+            { Error(entry, folderError); continue; }
             var screen = entry.Action == "update" ? await Db.ProcessScreens.SingleAsync(x => x.Name == entry.FinalKey, ct)
-                : Db.ProcessScreens.Add(new ProcessScreen { DraftJson = "{}", Revision = 0, AreaId = areaId }).Entity;
+                : Db.ProcessScreens.Add(new ProcessScreen { DraftJson = "{}", Revision = 0, AreaId = areaId, FolderId = folderId }).Entity;
             screen.AreaId = areaId;
+            screen.FolderId = folderId;
             await ProcessScreenHistory.PreserveCurrentAsync(Db, screen, ct);
             screen.Name = ProjectFormat.Name(entry.Data!); screenRows[entry] = screen;
         }

@@ -1,6 +1,35 @@
 import { tr } from '../../i18n'
 // 多显示器窗口：优先使用 Window Management API（Chromium，需用户授权）把窗口放到指定显示器；不可用时退化为普通新窗口。
-export interface MonitorInfo { label: string; left: number; top: number; width: number; height: number; isPrimary: boolean }
+export interface MonitorInfo { label: string; deviceName?: string; left: number; top: number; width: number; height: number; isPrimary: boolean }
+export interface ReportedDisplay { deviceName: string; x: number; y: number; width: number; height: number; primary?: boolean }
+
+/** 用桌面心跳上报的 WinForms DeviceName，按几何位置绑定到浏览器显示器。 */
+export function bindReportedDisplays(monitors: MonitorInfo[], reports: ReportedDisplay[] | null | undefined): MonitorInfo[] {
+  const list = (reports ?? []).filter(item => !!item.deviceName)
+  const result = monitors.map(item => ({ ...item }))
+  if (!list.length) return result
+  const used = new Set<number>()
+  const score = (monitor: MonitorInfo, display: ReportedDisplay): number => {
+    const mx = monitor.left + monitor.width / 2, my = monitor.top + monitor.height / 2
+    const dx = display.x + display.width / 2, dy = display.y + display.height / 2
+    return Math.hypot(mx - dx, my - dy)
+  }
+  for (const monitor of result) {
+    let best = -1, bestScore = Number.POSITIVE_INFINITY
+    list.forEach((display, index) => {
+      if (used.has(index)) return
+      const value = score(monitor, display)
+      if (value < bestScore) { bestScore = value; best = index }
+    })
+    const threshold = result.length === 1 && list.length === 1 ? Number.POSITIVE_INFINITY : Math.max(monitor.width, list[best]?.width ?? 0, 80)
+    if (best >= 0 && bestScore <= threshold) {
+      monitor.deviceName = list[best].deviceName
+      used.add(best)
+    }
+  }
+  return result
+}
+
 interface ScreenDetailed { label?: string; availLeft: number; availTop: number; availWidth: number; availHeight: number; isPrimary?: boolean }
 type WindowWithScreens = Window & { getScreenDetails?: () => Promise<{ screens: ScreenDetailed[] }> }
 

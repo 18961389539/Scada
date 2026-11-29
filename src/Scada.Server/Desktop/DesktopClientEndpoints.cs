@@ -15,7 +15,7 @@ public sealed record DesktopClientHeartbeatResponse(
 
 public static class DesktopClientEndpoints
 {
-    private const int MaxHeartbeatBytes = 4096;
+    private const int MaxHeartbeatBytes = 8192;
 
     public static void MapDesktopClientEndpoints(this IEndpointRouteBuilder app)
     {
@@ -63,7 +63,7 @@ public static class DesktopClientEndpoints
             if (string.Equals(request.TargetKind, "workstation", StringComparison.OrdinalIgnoreCase)
                 && request.TargetId is int workstationId && workstationId > 0)
             {
-                await HmiWorkstationPresenceService.TouchAsync(configFactory, workstationId, ct);
+                await HmiWorkstationPresenceService.TouchAsync(configFactory, workstationId, ct, request.Displays);
             }
 
             return Results.Ok(new DesktopClientHeartbeatResponse(

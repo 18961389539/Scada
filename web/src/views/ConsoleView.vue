@@ -143,7 +143,10 @@
             <p v-else-if="!alarmsUnavailable && !alarmScopeProblem(r)" class="alarm-empty">{{ $t('layoutMonitor.emptyAlarms') }}</p>
           </div>
         </div>
-        <ScreenDirectory v-else-if="r.kind === 'navigation'" :screens="screens" :folders="folders" :active-screen-id="activeScreenId" :storage-key="directoryKey" :target-label="activeRegionLabel" @navigate="navigateMain" />
+        <div v-else-if="r.kind === 'navigation'">
+          <p v-if="foldersError" class="alarm-error" data-test="console-folders-error">{{ foldersError }}</p>
+          <ScreenDirectory :screens="screens" :folders="folders" :active-screen-id="activeScreenId" :storage-key="directoryKey" :target-label="activeRegionLabel" @navigate="navigateMain" />
+        </div>
       </section>
     </div>
     <FaceplateWorkspace ref="faceplateWorkspace" :screen-name="screenName" :monitor-mode="monitorMode" :memory-key="panelMemoryKey" :screens-ready="screensLoaded" :verify-screens="!screensError" :known-screen-ids="screens.map(item => item.id)" @detach="detach" @error="clientError = $event" />
@@ -246,6 +249,7 @@ const quickCreate = ref<InstanceType<typeof QuickLayoutCreate>>()
 const layouts = ref<HmiLayout[]>([]), layout = ref<HmiLayout | null>(null), station = ref<HmiWorkstation | null>(null), loading = ref(true), layoutError = ref('')
 const screens = ref<ScreenSummary[]>([]), screensLoaded = ref(false)
 const folders = ref<ScreenFolder[]>([])
+const foldersError = ref('')
 useWorkstationHeartbeat()
 const areas = ref<Area[]>([]), devices = ref<Device[]>([])
 const screensError = ref(''), versionError = ref(''), pendingLayout = ref<HmiLayout | null>(null)
@@ -364,6 +368,18 @@ function canAckAlarm(alarm: AlarmEvent): boolean {
   return !props.previewLayout && canAckAlarmEvent(auth.user, alarm, deviceAreas.value)
 }
 
+
+async function loadFolders(isCurrent: () => boolean = () => true): Promise<void> {
+  try {
+    const list = await screenApi.folders()
+    if (!isCurrent()) return
+    folders.value = list
+    foldersError.value = ''
+  } catch (reason) {
+    if (!isCurrent()) return
+    foldersError.value = errorMessage(reason, tr('layoutMonitor.foldersFailed'))
+  }
+}
 async function load(): Promise<void> {
   const sequence = ++loadSequence
   const requestedLayoutId = route.params.layoutId
@@ -376,16 +392,17 @@ async function load(): Promise<void> {
       layout.value = props.previewLayout
       layouts.value = [props.previewLayout]
       layoutError.value = ''
-      try { screens.value = (await screenApi.list()).filter(screen => screen.publishedRevision != null); screensError.value = ''; try { folders.value = await screenApi.folders() } catch { folders.value = [] } }
+      try { screens.value = (await screenApi.list()).filter(screen => screen.publishedRevision != null); screensError.value = '' }
       catch (reason) { screensError.value = errorMessage(reason, tr('layoutMonitor.screensFailed')) }
+      await loadFolders(isCurrent)
       screensLoaded.value = true
       return
     }
     const [layoutResult, screenResult] = await Promise.allSettled([hmiLayoutApi.list(), screenApi.list()])
     if (!isCurrent()) return
     if (screenResult.status === 'fulfilled') { screens.value = screenResult.value.filter(screen => screen.publishedRevision != null); screensError.value = '' }
-    try { folders.value = await screenApi.folders() } catch { folders.value = folders.value }
     else screensError.value = errorMessage(screenResult.reason, tr('layoutMonitor.screensFailed'))
+    await loadFolders(isCurrent)
     screensLoaded.value = true
     if (layoutResult.status === 'rejected') throw layoutResult.reason
     layouts.value = layoutResult.value
@@ -439,10 +456,10 @@ async function refreshConsole(): Promise<void> {
     if (!layout.value) { await Promise.all([load(), refreshAlarms()]); return }
     await Promise.all([
       checkVersion(), refreshAlarms(),
-      screenApi.list().then(list => {
+      screenApi.list().then(async list => {
         if (disposed || sequence !== loadSequence) return
         screens.value = list.filter(screen => screen.publishedRevision != null); screensError.value = ''; screensLoaded.value = true
-        try { folders.value = await screenApi.folders() } catch { /* 导航区先按未分组显示。 */ }
+        await loadFolders(() => !disposed && sequence === loadSequence)
       }).catch(error => {
         if (!disposed && sequence === loadSequence) screensError.value = errorMessage(error, tr('layoutMonitor.screensFailed'))
       })
@@ -518,6 +535,7 @@ const monitorNotice = ref<MonitorNotice>('')
 const statusItems = computed(() => {
   const items: { test: string; text: string }[] = []
   if (screensError.value) items.push({ test: 'console-screens-error', text: screensError.value })
+  if (foldersError.value) items.push({ test: 'console-folders-error', text: foldersError.value })
   if (devicesError.value) items.push({ test: 'console-devices-error', text: devicesError.value })
   if (areasError.value) items.push({ test: 'console-areas-error', text: areasError.value })
   if (summaryError.value || summaryStale.value) items.push({ test: 'console-summary-error', text: summaryError.value || tr('layoutMonitor.summaryStale') })

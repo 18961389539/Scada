@@ -7,7 +7,11 @@ namespace Scada.Server.Services;
 
 public static class HmiWorkstationPresenceService
 {
-    public static async Task TouchAsync(IDbContextFactory<ConfigDbContext> factory, int workstationId, CancellationToken cancellationToken)
+    public static async Task TouchAsync(
+        IDbContextFactory<ConfigDbContext> factory,
+        int workstationId,
+        CancellationToken cancellationToken,
+        IEnumerable<HmiReportedDisplay>? displays = null)
     {
         if (workstationId <= 0) return;
         try
@@ -16,6 +20,8 @@ public static class HmiWorkstationPresenceService
             var row = await db.HmiWorkstations.SingleOrDefaultAsync(x => x.Id == workstationId, cancellationToken);
             if (row is null) return;
             row.LastSeenTs = ScadaTime.NowMs();
+            if (displays is not null)
+                row.DisplaysJson = HmiWorkstationPresence.SerializeDisplays(displays);
             await db.SaveChangesAsync(cancellationToken);
         }
         catch (Exception)

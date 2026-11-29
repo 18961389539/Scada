@@ -66,13 +66,12 @@
         <el-table-column v-if="showEngineering" prop="id" label="ID" width="60" sortable="custom" show-overflow-tooltip />
         <el-table-column :label="$t('devicesView.activePath')" min-width="260" data-test="device-acquisition-path">
         <template #default="{ row }">
-          <div v-if="acquisitionByDevice[row.id]?.hasStandby || acquisitionByDevice[row.id]?.activePath === 'Standby'">
-            <el-tag size="small" :type="acquisitionByDevice[row.id]?.activePath === 'Standby' ? 'warning' : 'success'">{{ acquisitionByDevice[row.id]?.activePath === 'Standby' ? $t('devicesView.pathStandby') : $t('devicesView.pathPrimary') }}</el-tag>
+          <div v-if="hasRedundantPath(row)">
+            <el-tag size="small" :type="activePathKind(row) === 'Standby' ? 'warning' : 'success'">{{ activePathLabel(row) }}</el-tag>
             <el-tag v-if="acquisitionByDevice[row.id]?.manualLock" size="small" type="danger" data-test="device-path-locked">{{ $t('devicesView.pathLocked') }}</el-tag>
             <div v-if="pathChangeText(row)" class="tiny muted" data-test="device-path-reason">{{ pathChangeText(row) }}</div>
-            <el-button v-if="!acquisitionError && acquisitionByDevice[row.id]?.activePath === 'Standby'" link type="primary" :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-switch-primary" @click="switchAcquisition(row, 'Primary')">{{ $t('devicesView.switchToPrimary') }}</el-button>
-            <el-button v-if="!acquisitionError && acquisitionByDevice[row.id]?.activePath === 'Standby' && acquisitionByDevice[row.id]?.manualLock" link :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-resume-auto" @click="resumeAcquisitionAuto(row)">{{ $t('devicesView.resumeAuto') }}</el-button>
-            <el-button v-if="!acquisitionError && acquisitionByDevice[row.id]?.hasStandby && acquisitionByDevice[row.id]?.activePath !== 'Standby'" link type="warning" :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-switch-standby" @click="switchAcquisition(row, 'Standby')">{{ $t('devicesView.switchToStandby') }}</el-button>
+            <el-button v-for="path in switchablePaths(row)" :key="path.pathId" link :type="path.sortOrder === 0 ? 'primary' : 'warning'" :disabled="!!acquisitionError" :loading="switchingPath === row.id" :data-test="path.sortOrder === 0 ? 'device-switch-primary' : `device-switch-standby-${path.sortOrder}`" @click="switchAcquisition(row, path.pathId < 0 ? 'Standby' : path.pathId)">{{ path.sortOrder === 0 ? $t('devicesView.switchToPrimary') : $t('devicesView.switchToStandbyN', [path.sortOrder]) }}</el-button>
+            <el-button v-if="!acquisitionError && activePathKind(row) === 'Standby' && acquisitionByDevice[row.id]?.manualLock" link :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-resume-auto" @click="resumeAcquisitionAuto(row)">{{ $t('devicesView.resumeAuto') }}</el-button>
           </div>
           <span v-else class="muted">—</span>
         </template>
@@ -278,6 +277,10 @@ async function busPeerNames(device: Device): Promise<string[]> {
 }
 
 function acquisitionOf(device: Device) { return acquisitionByDevice.value[device.id] }
+function hasRedundantPath(device: Device): boolean {
+  const acq = acquisitionOf(device)
+  return !!acq && (acq.hasStandby || (acq.paths?.length ?? 0) > 1 || acq.activePath === 'Standby' || (acq.activePathId ?? 0) !== 0)
+}
 function activePathKind(device: Device): 'Primary' | 'Standby' {
   const acq = acquisitionOf(device)
   if ((acq?.activePathId ?? 0) !== 0 || acq?.activePath === 'Standby') return 'Standby'

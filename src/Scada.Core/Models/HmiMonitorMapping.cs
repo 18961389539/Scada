@@ -11,6 +11,16 @@ public sealed class HmiMonitorMapping
     public string? Label { get; set; }
 }
 
+public sealed class HmiReportedDisplay
+{
+    public string DeviceName { get; set; } = "";
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Primary { get; set; }
+}
+
 public static class HmiWorkstationPresence
 {
     public const int OnlineWindowMs = 45_000;
@@ -61,5 +71,41 @@ public static class HmiWorkstationPresence
         row.Online = IsOnline(row.LastSeenTs, ts);
         row.LayoutName = layoutName;
         row.MonitorMap = ParseMap(row.MonitorMapJson);
+        row.ReportedDisplays = ParseDisplays(row.DisplaysJson);
     }
+
+    public static IReadOnlyList<HmiReportedDisplay> ParseDisplays(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            var items = JsonSerializer.Deserialize<List<HmiReportedDisplay>>(json, Json);
+            if (items is null) return [];
+            return NormalizeDisplays(items);
+        }
+        catch (JsonException) { return []; }
+    }
+
+    public static string? SerializeDisplays(IEnumerable<HmiReportedDisplay>? items)
+    {
+        var list = NormalizeDisplays(items ?? []);
+        return list.Count == 0 ? null : JsonSerializer.Serialize(list, Json);
+    }
+
+    private static IReadOnlyList<HmiReportedDisplay> NormalizeDisplays(IEnumerable<HmiReportedDisplay> items) =>
+        items
+            .Where(x => !string.IsNullOrWhiteSpace(x.DeviceName))
+            .Select(x => new HmiReportedDisplay
+            {
+                DeviceName = x.DeviceName.Trim(),
+                X = x.X,
+                Y = x.Y,
+                Width = x.Width,
+                Height = x.Height,
+                Primary = x.Primary
+            })
+            .GroupBy(x => x.DeviceName, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.Last())
+            .Take(8)
+            .ToList();
 }

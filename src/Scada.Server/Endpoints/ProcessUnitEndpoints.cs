@@ -29,7 +29,7 @@ public static class ProcessUnitEndpoints
             SaveAsync(null, request, http, factory, ct)).RequireAuthorization(AccessPolicies.Configure);
         group.MapPut("/{id:int}", (int id, ProcessUnitRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
             SaveAsync(id, request, http, factory, ct)).RequireAuthorization(AccessPolicies.Configure);
-        group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.ProcessUnits.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -38,6 +38,9 @@ public static class ProcessUnitEndpoints
                 return Results.Json(new { message = "需要该过程单元所属区域的配置权限" }, statusCode: StatusCodes.Status403Forbidden);
             if (await db.RecipeTemplates.AnyAsync(x => x.UnitId == id, ct) || await db.ControlSequences.AnyAsync(x => x.UnitId == id, ct))
                 return EndpointHelpers.BadRequest("过程单元仍被配方模板或顺控绑定，不能删除");
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            if (await runtime.ProductionBatches.AnyAsync(x => x.UnitId == id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running || x.Status == ProductionBatchStatus.NeedsConfirmation), ct))
+                return EndpointHelpers.BadRequest("过程单元仍有在途或待确认批次，不能删除");
             db.ProcessUnits.Remove(row);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
+using Scada.Core.Models;
 using Scada.Core.Options;
 
 namespace Scada.Server.Desktop;
@@ -17,6 +18,7 @@ public sealed class DesktopClientHeartbeatRequest
     public string? TargetName { get; set; }
     public string? ConfigScope { get; set; }
     public string? BlockedReason { get; set; }
+    public List<HmiReportedDisplay>? Displays { get; set; }
 }
 
 public sealed record DesktopClientHeartbeat(

@@ -1002,7 +1002,11 @@ internal sealed class ClientForm : Form
             targetId,
             _settings.Target.TargetName,
             _settings.ConfigScope,
-            _blockedReason);
+            _blockedReason,
+            Screen.AllScreens
+                .Select(item => new DesktopDisplayReport(item.DeviceName, item.Bounds.X, item.Bounds.Y, item.Bounds.Width, item.Bounds.Height, item.Primary))
+                .Take(8)
+                .ToList());
     }
 
     private void ShowFatal(string message)
