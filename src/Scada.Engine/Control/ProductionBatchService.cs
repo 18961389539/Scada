@@ -71,7 +71,7 @@ public sealed class ProductionBatchService(
         catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "恢复生产批次状态失败"); }
     }
 
-    public async Task<ProductionBatch> StartAsync(string batchNumber, int recipeId, int versionNo, int? sequenceId, ControlActor actor, CancellationToken ct)
+    public async Task<ProductionBatch> StartAsync(string batchNumber, int recipeId, int versionNo, int? sequenceId, int unitId, ControlActor actor, CancellationToken ct)
     {
         var number = batchNumber.Trim();
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -87,10 +87,18 @@ public sealed class ProductionBatchService(
         if (await runtime.ProductionBatches.AnyAsync(x => x.BatchNumber == number, ct))
             throw new ControlWorkflowException("批号已存在", 400);
 
+        var (unit, unitError) = await ProcessUnitRules.RequireAsync(db, unitId, template.AreaId, template.UnitId, sequence?.UnitId, ct);
+        if (unitError is not null)
+            throw new ControlWorkflowException(unitError, 400);
+        if (await runtime.ProductionBatches.AnyAsync(x => x.UnitId == unit.Id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running), ct))
+            throw new ControlWorkflowException("该过程单元已有进行中的批次", 409);
+
         var batch = new ProductionBatch
         {
             BatchNumber = number,
             AreaId = template.AreaId,
+            UnitId = unit.Id,
+            UnitName = unit.Name,
             RecipeId = recipe.Id,
             RecipeName = recipe.Name,
             RecipeVersion = version.Version,

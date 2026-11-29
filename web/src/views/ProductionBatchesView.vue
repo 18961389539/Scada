@@ -3,11 +3,15 @@
     <div class="toolbar">
       <el-input v-model="search" clearable :placeholder="$t('productionBatches.search')" :aria-label="$t('productionBatches.search')" class="search" data-test="batch-search" @clear="reload" @keyup.enter="reload" />
       <el-button type="primary" :disabled="mobileBlocked || !canStart" data-test="batch-start" @click="openStart()">{{ $t('productionBatches.start') }}</el-button>
+      <el-button data-test="batch-units" @click="openUnits">{{ $t('productionBatches.manageUnits') }}</el-button>
       <el-button :loading="loading" data-test="batch-refresh" @click="reload">{{ $t('productionBatches.refresh') }}</el-button>
     </div>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
     <el-table :data="rows" size="small" data-test="production-batches" :empty-text="loadError || $t('productionBatches.empty')" @row-click="openDetail">
       <el-table-column prop="batchNumber" :label="$t('productionBatches.batchNumber')" min-width="140" show-overflow-tooltip />
+      <el-table-column :label="$t('productionBatches.unit')" min-width="140" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.unitName || (row.unitId ? `#${row.unitId}` : '—') }}</template>
+      </el-table-column>
       <el-table-column prop="recipeName" :label="$t('productionBatches.recipe')" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ row.recipeName }} v{{ row.recipeVersion }}</template>
       </el-table-column>
@@ -33,6 +37,7 @@
     <el-drawer v-model="detailOpen" :title="detailTitle" size="640px" data-test="batch-detail">
       <template v-if="detail">
         <p><strong>{{ $t('productionBatches.batchNumber') }}</strong> {{ detail.batch.batchNumber }} · {{ detail.batch.statusLabel }}</p>
+        <p>{{ $t('productionBatches.unit') }}：{{ detail.batch.unitName || (detail.batch.unitId ? `#${detail.batch.unitId}` : '—') }}</p>
         <p class="muted">{{ detail.batch.message }}</p>
         <h4>{{ $t('productionBatches.recipeResults') }}</h4>
         <el-table v-if="detail.download" :data="detail.download.results" size="small" data-test="batch-recipe-results">
@@ -70,9 +75,14 @@
             <el-option v-for="r in recipes" :key="r.id" :label="`${r.name} v${r.version}`" :value="r.id" />
           </el-select>
         </el-form-item>
+        <el-form-item :label="$t('productionBatches.unit')" required>
+          <el-select v-model="form.unitId" filterable :placeholder="$t('productionBatches.pickUnit')" data-test="batch-unit">
+            <el-option v-for="unit in unitsForRecipe" :key="unit.id" :label="unit.name" :value="unit.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="$t('productionBatches.sequence')">
           <el-select v-model="form.sequenceId" clearable filterable :placeholder="$t('productionBatches.optionalSequence')" data-test="batch-sequence">
-            <el-option v-for="s in sequences" :key="s.id" :label="s.name" :value="s.id" />
+            <el-option v-for="s in sequencesForUnit" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -89,6 +99,25 @@
         <el-button type="primary" :loading="submitting" :disabled="!check?.ok || !!catalogError" data-test="batch-confirm" @click="confirm">{{ $t('productionBatches.confirm') }}</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="unitOpen" :title="$t('productionBatches.manageUnits')" width="640px" data-test="process-unit-dialog">
+      <p class="muted tiny">{{ $t('productionBatches.modulesHint') }}</p>
+      <el-form label-width="100px">
+        <el-form-item :label="$t('productionBatches.unitName')"><el-input v-model="unitForm.name" maxlength="100" data-test="process-unit-name" /></el-form-item>
+        <el-form-item :label="$t('recipesView.k17fc93')">
+          <el-select v-model="unitForm.areaId" data-test="process-unit-area">
+            <el-option v-for="area in unitAreas" :key="area.id" :label="area.name" :value="area.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('productionBatches.equipmentModules')"><el-input v-model="unitForm.modulesText" type="textarea" :rows="3" data-test="process-unit-modules" /></el-form-item>
+      </el-form>
+      <el-button type="primary" data-test="process-unit-save" :loading="unitSaving" @click="saveUnit">{{ $t('productionBatches.newUnit') }}</el-button>
+      <el-alert v-if="unitError" :title="unitError" type="error" :closable="false" show-icon style="margin: 8px 0" />
+      <el-table :data="units" size="small" data-test="process-units">
+        <el-table-column prop="name" :label="$t('productionBatches.unitName')" min-width="140" />
+        <el-table-column :label="$t('productionBatches.equipmentModules')" min-width="180"><template #default="{ row }">{{ (row.equipmentModules || []).join('、') || '—' }}</template></el-table-column>
+        <el-table-column width="90"><template #default="{ row }"><el-button size="small" type="danger" link @click="removeUnit(row)">{{ $t('screensView.delete') }}</el-button></template></el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -98,6 +127,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productionBatchApi, type ProductionBatch, type ProductionBatchCheck, type ProductionBatchDetail } from '../api/productionBatches'
 import { recipeApi, type Recipe } from '../api/recipes'
+import { processUnitApi, type ProcessUnit } from '../api/processUnits'
+import { areaApi } from '../api'
 import { controlApi, type ControlSequence } from '../api/control'
 import { errorMessage } from '../api/http'
 import { formatTime } from '../utils'
@@ -131,6 +162,41 @@ let disposed = false
 let seq = 0
 const recipes = ref<Recipe[]>([])
 const sequences = ref<ControlSequence[]>([])
+const units = ref<ProcessUnit[]>([])
+const unitAreas = ref<{ id: number; name: string }[]>([])
+const unitOpen = ref(false)
+const unitSaving = ref(false)
+const unitError = ref('')
+const unitForm = reactive({ name: '', areaId: 0, modulesText: '' })
+async function openUnits(): Promise<void> {
+  unitError.value = ''
+  try { unitAreas.value = (await areaApi.list()).map(area => ({ id: area.id, name: area.name })) } catch (error) { unitError.value = errorMessage(error, tr('productionBatches.manageUnits')) }
+  try { units.value = await processUnitApi.list() } catch (error) { unitError.value = errorMessage(error, tr('productionBatches.manageUnits')) }
+  unitForm.areaId = unitForm.areaId || unitAreas.value[0]?.id || 0
+  unitOpen.value = true
+}
+async function saveUnit(): Promise<void> {
+  const name = unitForm.name.trim()
+  if (!name || !unitForm.areaId) { unitError.value = tr('productionBatches.needUnit'); return }
+  unitSaving.value = true
+  try {
+    await processUnitApi.save({ name, areaId: unitForm.areaId, equipmentModules: unitForm.modulesText.split(/[\n,，、]/).map(item => item.trim()).filter(Boolean) })
+    unitForm.name = ''; unitForm.modulesText = ''
+    units.value = await processUnitApi.list(); unitError.value = ''
+  } catch (error) { unitError.value = errorMessage(error, tr('productionBatches.startFailed')) }
+  finally { unitSaving.value = false }
+}
+async function removeUnit(row: ProcessUnit): Promise<void> {
+  try {
+    await ElMessageBox.confirm(tr('productionBatches.deleteUnitConfirm', [row.name]), tr('screensView.delete'))
+    await processUnitApi.remove(row.id)
+    units.value = await processUnitApi.list()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    unitError.value = errorMessage(error, tr('productionBatches.startFailed'))
+  }
+}
+const templates = ref<{ id: number; unitId?: number | null; areaId: number }[]>([])
 const catalogError = ref('')
 const catalogReady = ref(false)
 
@@ -197,18 +263,36 @@ const submitting = ref(false)
 const checking = ref(false)
 const startError = ref('')
 const check = ref<ProductionBatchCheck | null>(null)
-const form = reactive({ batchNumber: '', recipeId: null as number | null, sequenceId: null as number | null })
+const form = reactive({ batchNumber: '', recipeId: null as number | null, sequenceId: null as number | null, unitId: null as number | null })
+const selectedRecipe = computed(() => recipes.value.find(item => item.id === form.recipeId))
+const unitsForRecipe = computed(() => {
+  const recipe = selectedRecipe.value
+  if (!recipe) return units.value
+  const template = templates.value.find(item => item.id === recipe.templateId)
+  if (template?.unitId) return units.value.filter(unit => unit.id === template.unitId)
+  return units.value.filter(unit => unit.areaId === recipe.areaId)
+})
+const sequencesForUnit = computed(() => sequences.value.filter(item => form.unitId == null || item.unitId == null || item.unitId === form.unitId))
 
-function onRecipeChange(): void { check.value = null }
+function onRecipeChange(): void {
+  check.value = null
+  const recipe = recipes.value.find(item => item.id === form.recipeId)
+  const template = recipe ? templates.value.find(item => item.id === recipe.templateId) : null
+  form.unitId = template?.unitId ?? unitsForRecipe.value[0]?.id ?? null
+  if (form.sequenceId != null && !sequencesForUnit.value.some(item => item.id === form.sequenceId)) form.sequenceId = null
+}
 
 async function reloadCatalog(): Promise<void> {
   catalogError.value = ''
-  const [recipeResult, sequenceResult] = await Promise.allSettled([recipeApi.list(), controlApi.sequences()])
+  const [recipeResult, sequenceResult, unitResult, templateResult] = await Promise.allSettled([recipeApi.list(), controlApi.sequences(), processUnitApi.list(), recipeApi.templates()])
   const failed: string[] = []
   if (recipeResult.status === 'fulfilled') recipes.value = recipeResult.value
   else failed.push(errorMessage(recipeResult.reason, tr('productionBatches.recipe')))
   if (sequenceResult.status === 'fulfilled') sequences.value = sequenceResult.value
   else failed.push(errorMessage(sequenceResult.reason, tr('productionBatches.sequence')))
+  if (unitResult.status === 'fulfilled') units.value = unitResult.value
+  else failed.push(errorMessage(unitResult.reason, tr('productionBatches.unit')))
+  if (templateResult.status === 'fulfilled') templates.value = templateResult.value
   if (failed.length) {
     catalogReady.value = false
     catalogError.value = tr('batchStart.catalogFailed') + ' ' + failed.join('；')
@@ -225,6 +309,7 @@ async function openStart(preset?: { recipeId?: number; version?: number; sequenc
   await reloadCatalog()
   if (preset?.recipeId) form.recipeId = preset.recipeId
   if (preset?.sequenceId) form.sequenceId = preset.sequenceId
+  onRecipeChange()
   startOpen.value = true
 }
 
@@ -234,7 +319,8 @@ async function prepare(): Promise<void> {
   startError.value = ''
   try {
     const recipe = recipes.value.find(r => r.id === form.recipeId)
-    check.value = await productionBatchApi.check(form.recipeId, recipe?.version ?? 0, form.sequenceId)
+    if (form.unitId == null) { startError.value = tr('productionBatches.needUnit'); checking.value = false; return }
+    check.value = await productionBatchApi.check(form.recipeId, recipe?.version ?? 0, form.sequenceId, form.unitId)
     if (!check.value.ok) startError.value = check.value.refusals.join('；') || tr('productionBatches.checkFailed')
   } catch (e) {
     check.value = null
@@ -252,7 +338,8 @@ async function confirm(): Promise<void> {
   startError.value = ''
   try {
     const recipe = recipes.value.find(r => r.id === form.recipeId)
-    const created = await productionBatchApi.start(form.batchNumber.trim(), form.recipeId, check.value.version || recipe?.version || 0, form.sequenceId, check.value.confirmationChallenge)
+    if (form.unitId == null) { startError.value = tr('productionBatches.needUnit'); return }
+    const created = await productionBatchApi.start(form.batchNumber.trim(), form.recipeId, check.value.version || recipe?.version || 0, form.sequenceId, form.unitId, check.value.confirmationChallenge)
     startOpen.value = false
     await reload()
     await openDetail(created)

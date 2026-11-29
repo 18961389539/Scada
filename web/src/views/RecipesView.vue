@@ -88,7 +88,8 @@
     <el-alert v-if="templateError" :title="templateError" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="recipe-template-error" />
     <el-form label-width="90px" :disabled="savingTemplate">
       <el-form-item :label="$t('recipesView.k1be7ae')"><el-input v-model="templateForm.name" maxlength="100" data-test="template-name" /></el-form-item>
-      <el-form-item :label="$t('recipesView.k17fc93')"><el-select v-model="templateForm.areaId" data-test="recipe-template-area"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item>
+      <el-form-item :label="$t('recipesView.k17fc93')"><el-select v-model="templateForm.areaId" data-test="recipe-template-area" @change="templateForm.unitId = null"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item>
+      <el-form-item :label="$t('productionBatches.unit')"><el-select v-model="templateForm.unitId" clearable filterable :placeholder="$t('productionBatches.pickUnit')" data-test="recipe-template-unit"><el-option v-for="unit in units.filter(item => item.areaId === templateForm.areaId)" :key="unit.id" :label="unit.name" :value="unit.id" /></el-select></el-form-item>
       <el-form-item :label="$t('recipesView.k26670d')"><el-input v-model="templateForm.description" maxlength="500" /></el-form-item>
       <el-form-item :label="$t('recipesView.k15f0c7')"><el-checkbox v-model="templateForm.dualApproval">{{ $t('recipesView.kbca2dc') }}</el-checkbox></el-form-item>
     </el-form>
@@ -177,6 +178,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { notifySubmittedForApproval } from '../composables/pendingApprovalToast'
 import { areaApi, deviceApi, realtimeApi, tagApi } from '../api'
 import { recipeApi, type Recipe, type RecipeCheck, type RecipeCompare, type RecipeDownload, type RecipeParameter, type RecipeTemplate, type RecipeValue, type RecipeVersion } from '../api/recipes'
+import { processUnitApi, type ProcessUnit } from '../api/processUnits'
 import { continueFrom, errorMessage } from '../api/http'
 import { useActionError } from '../composables/useActionError'
 import { formatTime } from '../utils'
@@ -202,6 +204,7 @@ const auth = useAuthStore()
 const canConfigureArea = (areaId?: number | null) => can(auth.user, 'Configure', areaId)
 const canControlArea = (areaId?: number | null) => can(auth.user, 'Control', areaId)
 const mobileBlocked = computed(() => controlBlockedOnMobile())
+const units = ref<ProcessUnit[]>([])
 const tags = ref<NamedTag[]>([]), devices = ref<{ id: number; name: string; areaId?: number | null }[]>([]), areas = ref<{ id: number; name: string }[]>([])
 const configurableAreas = computed(() => areas.value.filter(a => canConfigureArea(a.id)))
 const configurableTemplates = computed(() => templates.value.filter(t => canConfigureArea(t.areaId)))
@@ -269,14 +272,15 @@ async function refresh(): Promise<void> {
   const seq = ++refreshSeq; loading.value = true
   await Promise.all([loadDownloads(), (async () => {
     try {
-      const [d, t, a, allTemplates, allRecipes] = await Promise.all([
+      const [d, t, a, allTemplates, allRecipes, allUnits] = await Promise.all([
         deviceApi.list(), tagApi.list(),
         areaApi.list().then(list => ({ list, error: '' }), error => ({ list: areas.value, error: errorMessage(error, tr('recipesView.areasLoadFailed')) })),
-        recipeApi.templates(), recipeApi.list()
+        recipeApi.templates(), recipeApi.list(),
+        processUnitApi.list().catch(() => units.value)
       ])
       if (disposed || seq !== refreshSeq) return
       devices.value = d; tags.value = t; areas.value = a.list; areasError.value = a.error
-      templates.value = allTemplates; recipes.value = allRecipes; loadError.value = ''
+      templates.value = allTemplates; recipes.value = allRecipes; units.value = allUnits; loadError.value = ''
     } catch (e) {
       if (!disposed && seq === refreshSeq) loadError.value = errorMessage(e, tr('recipesView.kf6b7a4'))
     }
@@ -321,7 +325,7 @@ async function loadOlderDownloads(): Promise<void> {
 }
 
 const templateDialog = ref(false), savingTemplate = ref(false)
-const templateForm = reactive<{ id?: number; name: string; areaId: number; description: string | null; dualApproval: boolean; revision: number; parameters: RecipeParameter[] }>({ name: '', areaId: 1, description: null, dualApproval: false, revision: 0, parameters: [] })
+const templateForm = reactive<{ id?: number; name: string; areaId: number; unitId: number | null; description: string | null; dualApproval: boolean; revision: number; parameters: RecipeParameter[] }>({ name: '', areaId: 1, unitId: null, description: null, dualApproval: false, revision: 0, parameters: [] })
 const optionalText = (value: string | null | undefined): string | null => value === '' || value == null ? null : value
 const templateEditor = useEditDialog({ visible: templateDialog, saving: savingTemplate, snapshot: () => JSON.stringify({
   ...templateForm,
@@ -333,7 +337,7 @@ function editTemplate(t?: RecipeTemplate): void {
   const areaId = configurableAreas.value[0]?.id
   if (!t && areaId == null) return
   templateError.value = ''
-  Object.assign(templateForm, t ? { ...t, parameters: t.parameters.map(p => ({ ...p })) } : { id: undefined, name: '', areaId, description: null, dualApproval: false, revision: 0, parameters: [] })
+  Object.assign(templateForm, t ? { ...t, unitId: t.unitId ?? null, parameters: t.parameters.map(p => ({ ...p })) } : { id: undefined, name: '', areaId, unitId: null, description: null, dualApproval: false, revision: 0, parameters: [] })
   templateDialog.value = true
 }
 async function saveTemplate(): Promise<void> {

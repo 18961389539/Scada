@@ -92,6 +92,8 @@ public class ControlSequence
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int AreaId { get; set; } = Area.DefaultId;
+    /// <summary>可选绑定的过程单元，仅用于组织和开批校验。</summary>
+    public int? UnitId { get; set; }
     public string? Description { get; set; }
     public bool DualApproval { get; set; }
     public string StepsJson { get; set; } = "[]";

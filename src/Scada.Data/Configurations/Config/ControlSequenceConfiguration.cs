@@ -15,5 +15,6 @@ public sealed class ControlSequenceConfiguration : IEntityTypeConfiguration<Cont
         entity.HasIndex(x => x.Name).IsUnique();
         entity.Property(x => x.Name).HasMaxLength(100).IsRequired(); entity.Property(x => x.Description).HasMaxLength(500);
         entity.Property(x => x.UpdatedBy).HasMaxLength(100); entity.Property(x => x.Revision).IsConcurrencyToken();
+        entity.HasOne<ProcessUnit>().WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.Restrict);
     }
 }

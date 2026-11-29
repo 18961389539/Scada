@@ -27,7 +27,7 @@ export interface ControlStep {
   x?: number | null; y?: number | null
   target?: string | null; maxIterations?: number | null; onFailure?: 'stop' | 'continue' | 'goto' | null; onFailureGoto?: string | null
 }
-export interface ControlSequence { id: number; name: string; areaId: number; description: string | null; dualApproval: boolean; revision: number; updatedTs: number; updatedBy: string | null; steps: ControlStep[] }
+export interface ControlSequence { id: number; name: string; areaId: number; unitId?: number | null; description: string | null; dualApproval: boolean; revision: number; updatedTs: number; updatedBy: string | null; steps: ControlStep[] }
 export interface ControlStepResult { index: number; stepId?: string | null; type?: string; executions?: number; name: string; tagId: number | null; value: number; status: string; message: string | null; startedTs: number | null; endedTs: number | null }
 export interface ControlRun { id: number; sequenceId: number; sequenceName: string; areaId: number; status: string; startedTs: number; endedTs: number | null; startedBy: string; approvedBy: string | null; message: string | null; steps: ControlStepResult[] }
 export type ControlSubmission = CommandSubmissionResult & { pending?: boolean; approvalId?: string | null; refusals?: string[] | null }

@@ -10,10 +10,11 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Server.Auth;
+using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
-public sealed record RecipeTemplateRequest(string Name, int AreaId, string? Description, bool DualApproval, List<RecipeParameter> Parameters, long Revision = 0);
+public sealed record RecipeTemplateRequest(string Name, int AreaId, string? Description, bool DualApproval, List<RecipeParameter> Parameters, long Revision = 0, int? UnitId = null);
 public sealed record RecipeRequest(int TemplateId, string Name, string? Description, List<RecipeValue> Values, string? Note, int Version = 0);
 public sealed record RecipeUploadRequest(int TemplateId, int? RecipeId, string? Name, string? Note, bool ConfirmSimulated = false);
 public sealed record RecipeDownloadRequest(int Version, bool Confirmed, string? Challenge = null);
@@ -291,6 +292,8 @@ public static class RecipeEndpoints
         var denied = request.Parameters.FirstOrDefault(p => !access.CanTag(Permission.Configure, p.TagId));
         if (denied is not null) return await Audit.ForbidAsync(http, action, $"参数 {denied.Name} 的测点 #{denied.TagId} 不在可配置区域", "RecipeTemplate", id);
         if (await db.RecipeTemplates.AnyAsync(x => x.Name == name && x.Id != (id ?? 0), ct)) return EndpointHelpers.BadRequest("名称已存在");
+        var (_, unitError) = await ProcessUnitRules.LoadBoundAsync(db, request.UnitId, request.AreaId, ct);
+        if (unitError is not null) return EndpointHelpers.BadRequest(unitError);
         var before = existing is null ? null : View(existing);
         if (existing is not null)
         {
@@ -299,7 +302,7 @@ public static class RecipeEndpoints
             existing.Revision++;
         }
         var template = existing ?? db.RecipeTemplates.Add(new RecipeTemplate()).Entity;
-        template.Name = name; template.AreaId = request.AreaId; template.Description = Blank(request.Description); template.DualApproval = request.DualApproval;
+        template.Name = name; template.AreaId = request.AreaId; template.UnitId = request.UnitId is > 0 ? request.UnitId : null; template.Description = Blank(request.Description); template.DualApproval = request.DualApproval;
         template.ParametersJson = JsonSerializer.Serialize(request.Parameters, RecipeService.Json); template.UpdatedTs = ScadaTime.NowMs(); template.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
@@ -358,7 +361,7 @@ public static class RecipeEndpoints
         return existing is null ? Results.Created($"/api/recipes/{recipe.Id}", view) : Results.Ok(view);
     }
 
-    private static object View(RecipeTemplate x) => new { x.Id, x.Name, x.AreaId, x.Description, x.DualApproval, x.Revision, x.UpdatedTs, x.UpdatedBy, parameters = RecipeService.Parameters(x) };
+    private static object View(RecipeTemplate x) => new { x.Id, x.Name, x.AreaId, x.UnitId, x.Description, x.DualApproval, x.Revision, x.UpdatedTs, x.UpdatedBy, parameters = RecipeService.Parameters(x) };
     private static object RecipeView(Recipe x, RecipeTemplate t, RecipeVersion? v) => new
     {
         x.Id, x.TemplateId, templateName = t.Name, t.AreaId, x.Name, x.Description, version = x.CurrentVersion, x.UpdatedTs, x.UpdatedBy,

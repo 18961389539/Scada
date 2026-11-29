@@ -4797,6 +4797,15 @@
     "confirm": "Confirm start",
     "checkFailed": "Batch pre-check failed",
     "needNumber": "Enter a batch number and run pre-check first",
-    "startFailed": "Failed to start the batch"
+    "startFailed": "Failed to start the batch",
+    "unit": "Process unit",
+    "pickUnit": "Select a process unit",
+    "needUnit": "Select a process unit before pre-check",
+    "manageUnits": "Process units",
+    "equipmentModules": "Equipment modules",
+    "modulesHint": "Names are for organization and display only; they do not change writes or sequences.",
+    "unitName": "Unit name",
+    "newUnit": "New process unit",
+    "deleteUnitConfirm": "Delete process unit \"{0}\"?"
   }
 }

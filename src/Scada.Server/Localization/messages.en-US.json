@@ -1566,5 +1566,19 @@
   "文件夹最多嵌套 8 层": "Folders can be nested up to 8 levels.",
   "同一位置已有同名文件夹": "A folder with the same name already exists in this location.",
   "文件夹所属区域不能修改": "A folder's area cannot be changed.",
-  "文件夹无效": "The folder is invalid."
+  "文件夹无效": "The folder is invalid.",
+  "过程单元名称须为 1～100 个字符": "Process unit names must be 1-100 characters.",
+  "设备模块名称须为 1～80 个字符": "Equipment module names must be 1-80 characters.",
+  "设备模块名称不能重复": "Equipment module names must be unique.",
+  "一个过程单元最多 50 个设备模块": "A process unit can have at most 50 equipment modules.",
+  "过程单元不存在": "The process unit does not exist.",
+  "过程单元必须与配方或顺控属于同一区域": "The process unit must belong to the same area as the recipe or sequence.",
+  "开批必须指定过程单元": "A process unit is required to start a batch.",
+  "开批过程单元必须与配方模板绑定的单元一致": "The batch must use the process unit bound to the recipe template.",
+  "开批过程单元必须与顺控绑定的单元一致": "The batch must use the process unit bound to the sequence.",
+  "该过程单元已有进行中的批次": "This process unit already has a batch in progress.",
+  "过程单元仍被配方模板或顺控绑定，不能删除": "The process unit is still bound to a recipe template or sequence and cannot be deleted.",
+  "需要该过程单元所属区域的配置权限": "Configuration permission for the process unit's area is required.",
+  "过程单元所属区域不能修改": "A process unit's area cannot be changed.",
+  "同一区域已有同名过程单元": "A process unit with the same name already exists in this area."
 }

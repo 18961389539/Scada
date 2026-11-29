@@ -12,7 +12,9 @@ public sealed class ProductionBatchConfiguration : IEntityTypeConfiguration<Prod
         entity.HasIndex(x => x.BatchNumber).IsUnique();
         entity.HasIndex(x => x.Status);
         entity.HasIndex(x => x.StartedTs);
+        entity.HasIndex(x => new { x.UnitId, x.Status });
         entity.Property(x => x.BatchNumber).HasMaxLength(100);
+        entity.Property(x => x.UnitName).HasMaxLength(100);
         entity.Property(x => x.RecipeName).HasMaxLength(100);
         entity.Property(x => x.SequenceName).HasMaxLength(100);
         entity.Property(x => x.StartedBy).HasMaxLength(100);

@@ -59,6 +59,7 @@ public class ConfigDbContext : DbContext
     public DbSet<SpcChart> SpcCharts => Set<SpcChart>();
     public DbSet<QualityDefectCode> QualityDefectCodes => Set<QualityDefectCode>();
     public DbSet<ControlSequence> ControlSequences => Set<ControlSequence>();
+    public DbSet<ProcessUnit> ProcessUnits => Set<ProcessUnit>();
     public DbSet<RecipeTemplate> RecipeTemplates => Set<RecipeTemplate>();
     public DbSet<Recipe> Recipes => Set<Recipe>();
     public DbSet<RecipeVersion> RecipeVersions => Set<RecipeVersion>();

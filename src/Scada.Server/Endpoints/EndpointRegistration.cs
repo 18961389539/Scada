@@ -43,6 +43,7 @@ public static class EndpointRegistration
         app.MapNotificationEndpoints();
         app.MapCommandEndpoints();
         app.MapControlEndpoints();
+        app.MapProcessUnitEndpoints();
         app.MapRecipeEndpoints();
         app.MapProductionBatchEndpoints();
         app.MapTraceabilityEndpoints();

@@ -21,7 +21,7 @@ public sealed record DeviceModeRequest(DeviceControlMode Mode, string? Reason);
 public sealed record LockoutRequest(int? DeviceId, int? TagId, ControlLockoutKind Kind, string? Reason);
 public sealed record ReasonRequest(string? Reason);
 public sealed record DecisionRequest(string? Comment);
-public sealed record SequenceRequest(string Name, int AreaId, string? Description, bool DualApproval, List<ControlSequenceStep> Steps, long Revision = 0);
+public sealed record SequenceRequest(string Name, int AreaId, string? Description, bool DualApproval, List<ControlSequenceStep> Steps, long Revision = 0, int? UnitId = null);
 public sealed record SequenceStartRequest(bool Confirmed, string? Challenge = null);
 
 // 现场操作控制：控制点策略、就地/远程、挂牌、双人复核、顺控。除 /sequences/validate（只校验不保存）外按区域授权并写审计。
@@ -511,7 +511,9 @@ public static class ControlEndpoints
             if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == existing.Id && x.Status == ControlRunStatus.Running, ct)) return Results.Conflict(new { message = "顺控正在运行，不能修改" });
             sequence.Revision++;
         }
-        sequence.Name = name; sequence.AreaId = request.AreaId; sequence.Description = Blank(request.Description); sequence.DualApproval = request.DualApproval;
+        var (_, unitError) = await ProcessUnitRules.LoadBoundAsync(db, request.UnitId, request.AreaId, ct);
+        if (unitError is not null) return EndpointHelpers.BadRequest(unitError);
+        sequence.Name = name; sequence.AreaId = request.AreaId; sequence.UnitId = request.UnitId is > 0 ? request.UnitId : null; sequence.Description = Blank(request.Description); sequence.DualApproval = request.DualApproval;
         sequence.StepsJson = JsonSerializer.Serialize(steps, ControlWorkflowService.Json); sequence.UpdatedTs = ScadaTime.NowMs(); sequence.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
         runtime.OperationLogs.Add(Audit.Change(http, action, "ControlSequence", sequence.Id, before, View(sequence)));
@@ -527,7 +529,7 @@ public static class ControlEndpoints
             return CommandValuePolicy.TryGetRawValue(tag, step.Value, out _, out var error) ? null : error;
         });
 
-    private static object View(ControlSequence x) => new { x.Id, x.Name, x.AreaId, x.Description, x.DualApproval, x.Revision, x.UpdatedTs, x.UpdatedBy, steps = ControlWorkflowService.Steps(x) };
+    private static object View(ControlSequence x) => new { x.Id, x.Name, x.AreaId, x.UnitId, x.Description, x.DualApproval, x.Revision, x.UpdatedTs, x.UpdatedBy, steps = ControlWorkflowService.Steps(x) };
     private static object RunView(ControlSequenceRun x) => new
     {
         x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message,

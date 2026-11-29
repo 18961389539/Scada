@@ -1,7 +1,7 @@
 import { http, readPage } from './http'
 
 export interface RecipeParameter { key: string; name: string; tagId: number; unit: string | null; min: number | null; max: number | null; defaultValue: number | null }
-export interface RecipeTemplate { id: number; name: string; areaId: number; description: string | null; dualApproval: boolean; revision: number; updatedTs: number; updatedBy: string | null; parameters: RecipeParameter[] }
+export interface RecipeTemplate { id: number; name: string; areaId: number; unitId?: number | null; description: string | null; dualApproval: boolean; revision: number; updatedTs: number; updatedBy: string | null; parameters: RecipeParameter[] }
 export interface RecipeValue { key: string; value: number }
 export interface Recipe { id: number; templateId: number; templateName: string; areaId: number; name: string; description: string | null; version: number; updatedTs: number; updatedBy: string | null; values: RecipeValue[]; note: string | null; source: string | null }
 export interface RecipeVersion { version: number; note: string | null; source: string; createdTs: number; createdBy: string; values: RecipeValue[] }

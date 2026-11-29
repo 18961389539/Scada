@@ -20,6 +20,8 @@ public class RecipeTemplate
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public int AreaId { get; set; } = Area.DefaultId;
+    /// <summary>绑定的过程单元。开批须落到同一单元。</summary>
+    public int? UnitId { get; set; }
     public string? Description { get; set; }
     // 整批下发需双人复核（参数测点自身要求复核时，下发也一律走复核）。
     public bool DualApproval { get; set; }

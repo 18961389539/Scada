@@ -1070,6 +1070,9 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("UnitId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("UpdatedBy")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
@@ -1081,6 +1084,8 @@ namespace Scada.Data.Migrations.Config
 
                     b.HasIndex("Name")
                         .IsUnique();
+
+                    b.HasIndex("UnitId");
 
                     b.ToTable("ControlSequences");
                 });
@@ -2262,6 +2267,45 @@ namespace Scada.Data.Migrations.Config
                     b.ToTable("ProcessScreenVersion", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.ProcessUnit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EquipmentModulesJson")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AreaId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("ProcessUnit", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.ProductionLine", b =>
                 {
                     b.Property<int>("Id")
@@ -2551,6 +2595,9 @@ namespace Scada.Data.Migrations.Config
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("UnitId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("UpdatedBy")
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
@@ -2562,6 +2609,8 @@ namespace Scada.Data.Migrations.Config
 
                     b.HasIndex("Name")
                         .IsUnique();
+
+                    b.HasIndex("UnitId");
 
                     b.ToTable("RecipeTemplates");
                 });
@@ -3409,6 +3458,14 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.ControlSequence", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.ProcessUnit", null)
+                        .WithMany()
+                        .HasForeignKey("UnitId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.Device", b =>
                 {
                     b.HasOne("Scada.Core.Entities.AcquisitionChannel", null)
@@ -3569,6 +3626,15 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.ProcessUnit", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.Area", null)
+                        .WithMany()
+                        .HasForeignKey("AreaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.ProductionLine", b =>
                 {
                     b.HasOne("Scada.Core.Entities.Area", null)
@@ -3627,6 +3693,14 @@ namespace Scada.Data.Migrations.Config
                         .HasForeignKey("TemplateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.RecipeTemplate", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.ProcessUnit", null)
+                        .WithMany()
+                        .HasForeignKey("UnitId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.RecipeVersion", b =>

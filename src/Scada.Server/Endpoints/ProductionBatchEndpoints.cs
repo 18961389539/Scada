@@ -10,8 +10,8 @@ using Scada.Server.Auth;
 
 namespace Scada.Server.Endpoints;
 
-public sealed record ProductionBatchCheckRequest(int RecipeId, int Version, int? SequenceId);
-public sealed record ProductionBatchStartRequest(string BatchNumber, int RecipeId, int Version, int? SequenceId, bool Confirmed, string? Challenge = null);
+public sealed record ProductionBatchCheckRequest(int RecipeId, int Version, int? SequenceId, int UnitId);
+public sealed record ProductionBatchStartRequest(string BatchNumber, int RecipeId, int Version, int? SequenceId, int UnitId, bool Confirmed, string? Challenge = null);
 
 public static class ProductionBatchEndpoints
 {
@@ -66,15 +66,23 @@ public static class ProductionBatchEndpoints
             return Results.Ok(DetailView(batch, download, run, request, audits));
         });
 
-        group.MapPost("/check", async (ProductionBatchCheckRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, RecipeService recipes, ControlWorkflowService workflow, BatchConfirmationStore confirmations, CancellationToken ct) =>
+        group.MapPost("/check", async (ProductionBatchCheckRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, RecipeService recipes, ControlWorkflowService workflow, BatchConfirmationStore confirmations, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             try
             {
                 var (template, recipe, version, sequence, denied) = await LoadAndAuthorizeAsync(http, db, request.RecipeId, request.Version, request.SequenceId, ct);
                 if (denied is not null) return await Audit.ForbidAsync(http, $"预检查批次 {recipe.Name}", denied, "Recipe", recipe.Id);
+                var (unit, unitError) = await ProcessUnitRules.RequireAsync(db, request.UnitId, template.AreaId, template.UnitId, sequence?.UnitId, ct);
                 var check = await recipes.CheckAsync(template, recipe, version, ControlEndpoints.Actor(http), ct);
                 var refusals = check.Refusals.ToList();
+                if (unitError is not null) refusals.Add(unitError);
+                else
+                {
+                    await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+                    if (await runtime.ProductionBatches.AnyAsync(x => x.UnitId == unit.Id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running), ct))
+                        refusals.Add("该过程单元已有进行中的批次");
+                }
                 var dual = check.DualApproval;
                 if (sequence is not null)
                 {
@@ -82,10 +90,11 @@ public static class ProductionBatchEndpoints
                     if (!preflight.Ok) refusals.AddRange(preflight.Refusals);
                     dual = dual || sequence.DualApproval;
                 }
-                var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence));
+                var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId));
                 return Results.Ok(new
                 {
                     recipeId = recipe.Id, version = version.Version, sequenceId = sequence?.Id, sequenceName = sequence?.Name,
+                    unitId = unit?.Id ?? request.UnitId, unitName = unit?.Name,
                     areaId = template.AreaId, recipeName = recipe.Name, dualApproval = dual,
                     ok = refusals.Count == 0, refusals,
                     check.Parameters,
@@ -106,9 +115,9 @@ public static class ProductionBatchEndpoints
                 var (template, recipe, version, sequence, denied) = await LoadAndAuthorizeAsync(http, db, request.RecipeId, request.Version, request.SequenceId, ct);
                 if (denied is not null) return await Audit.ForbidAsync(http, $"开始批次 {number}", denied, "Recipe", recipe.Id);
                 if (!request.Confirmed) return EndpointHelpers.BadRequest("开始批次前须确认");
-                if (!confirmations.TryConsume(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence), request.Challenge))
+                if (!confirmations.TryConsume(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), request.Challenge))
                     return EndpointHelpers.BadRequest("开始批次前须先调用检查接口并在确认框中确认");
-                var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, ControlEndpoints.Actor(http), ct);
+                var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, request.UnitId, ControlEndpoints.Actor(http), ct);
                 return Results.Ok(ListView(batch));
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
@@ -140,17 +149,18 @@ public static class ProductionBatchEndpoints
         return (template, recipe, ver, sequence, denied);
     }
 
-    private static string Fingerprint(RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlSequence? sequence) =>
+    private static string Fingerprint(RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlSequence? sequence, int unitId) =>
         BatchConfirmationStore.Fingerprint(
             recipe.Id.ToString(CultureInfo.InvariantCulture),
             version.Version.ToString(CultureInfo.InvariantCulture),
             template.Revision.ToString(CultureInfo.InvariantCulture),
             (sequence?.Id ?? 0).ToString(CultureInfo.InvariantCulture),
-            (sequence?.Revision ?? 0).ToString(CultureInfo.InvariantCulture));
+            (sequence?.Revision ?? 0).ToString(CultureInfo.InvariantCulture),
+            unitId.ToString(CultureInfo.InvariantCulture));
 
     public static object ListView(ProductionBatch x) => new
     {
-        x.Id, x.BatchNumber, x.AreaId, x.RecipeId, x.RecipeName, x.RecipeVersion,
+        x.Id, x.BatchNumber, x.AreaId, x.UnitId, x.UnitName, x.RecipeId, x.RecipeName, x.RecipeVersion,
         x.SequenceId, x.SequenceName, x.RecipeDownloadId, x.ControlSequenceRunId, x.SequenceRequestId,
         status = x.Status.ToString(), statusLabel = ProductionBatchService.Label(x.Status),
         x.StartedTs, x.EndedTs, x.StartedBy, x.Message

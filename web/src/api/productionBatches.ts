@@ -5,6 +5,8 @@ export interface ProductionBatch {
   id: number
   batchNumber: string
   areaId: number
+  unitId: number
+  unitName: string
   recipeId: number
   recipeName: string
   recipeVersion: number
@@ -58,6 +60,8 @@ export interface ProductionBatchCheck {
   sequenceId: number | null
   sequenceName: string | null
   areaId: number
+  unitId: number
+  unitName?: string | null
   recipeName: string
   dualApproval: boolean
   ok: boolean
@@ -71,9 +75,9 @@ export const productionBatchApi = {
   list: async (batchNumber?: string, before?: number) =>
     readPage(await http.get<ProductionBatch[]>('/production-batches', { params: { batchNumber, before } })) as Promise<ItemPage<ProductionBatch>>,
   get: async (id: number) => (await http.get<ProductionBatchDetail>(`/production-batches/${id}`)).data,
-  check: async (recipeId: number, version: number, sequenceId?: number | null) =>
-    (await http.post<ProductionBatchCheck>('/production-batches/check', { recipeId, version, sequenceId: sequenceId ?? null })).data,
-  start: async (batchNumber: string, recipeId: number, version: number, sequenceId: number | null | undefined, challenge: string) =>
-    (await http.post<ProductionBatch>('/production-batches', { batchNumber, recipeId, version, sequenceId: sequenceId ?? null, confirmed: true, challenge })).data,
+  check: async (recipeId: number, version: number, sequenceId: number | null | undefined, unitId: number) =>
+    (await http.post<ProductionBatchCheck>('/production-batches/check', { recipeId, version, sequenceId: sequenceId ?? null, unitId })).data,
+  start: async (batchNumber: string, recipeId: number, version: number, sequenceId: number | null | undefined, unitId: number, challenge: string) =>
+    (await http.post<ProductionBatch>('/production-batches', { batchNumber, recipeId, version, sequenceId: sequenceId ?? null, unitId, confirmed: true, challenge })).data,
   abort: async (id: number) => { await http.post(`/production-batches/${id}/abort`) }
 }

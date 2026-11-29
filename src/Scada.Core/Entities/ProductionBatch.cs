@@ -18,6 +18,8 @@ public class ProductionBatch
     public int Id { get; set; }
     public string BatchNumber { get; set; } = "";
     public int AreaId { get; set; }
+    public int UnitId { get; set; }
+    public string UnitName { get; set; } = "";
     public int RecipeId { get; set; }
     public string RecipeName { get; set; } = "";
     public int RecipeVersion { get; set; }

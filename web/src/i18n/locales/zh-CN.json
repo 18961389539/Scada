@@ -4797,6 +4797,15 @@
     "confirm": "确认开批",
     "checkFailed": "批次预检查失败",
     "needNumber": "请填写批号并先做预检查",
-    "startFailed": "开始批次失败"
+    "startFailed": "开始批次失败",
+    "unit": "过程单元",
+    "pickUnit": "选择过程单元",
+    "needUnit": "请选择过程单元后再预检查",
+    "manageUnits": "过程单元",
+    "equipmentModules": "设备模块",
+    "modulesHint": "名称仅用于组织显示，不会改变写值或顺控。",
+    "unitName": "单元名称",
+    "newUnit": "新建过程单元",
+    "deleteUnitConfirm": "删除过程单元“{0}”？"
   }
 }

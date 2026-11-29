@@ -1443,6 +1443,14 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("UnitId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("UnitName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("BatchNumber")
@@ -1451,6 +1459,8 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("StartedTs");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("UnitId", "Status");
 
                     b.ToTable("ProductionBatches", (string)null);
                 });

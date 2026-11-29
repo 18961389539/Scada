@@ -46,14 +46,17 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         return (await Ok(await admin.PostAsJsonAsync("/api/tags", payload))).GetProperty("id").GetInt32();
     }
 
-    private async Task<(int Recipe, int[] Tags)> SetupRecipeAsync(HttpClient admin)
+    private async Task<(int Recipe, int Unit, int[] Tags)> SetupRecipeAsync(HttpClient admin)
     {
         var tags = new[] { await TagAsync(admin, "批温"), await TagAsync(admin, "批压") };
         foreach (var t in tags) Set(t, 1);
+        var unit = await Ok(await admin.PostAsJsonAsync("/api/process-units", new { name = "单元" + U(), areaId = _site.AreaA, description = "过程单元", equipmentModules = new[] { "模块A" } }));
+        var unitId = unit.GetProperty("id").GetInt32();
         var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
         {
             name = "批次模板" + U(),
             areaId = _site.AreaA,
+            unitId,
             dualApproval = false,
             parameters = new object[]
             {
@@ -68,7 +71,7 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
             values = new[] { new { key = "temp", value = 80 }, new { key = "press", value = 20 } },
             note = "初版"
         }));
-        return (recipe.GetProperty("recipe").GetProperty("id").GetInt32(), tags);
+        return (recipe.GetProperty("recipe").GetProperty("id").GetInt32(), unitId, tags);
     }
 
     private async Task<int> SetupSequenceAsync(HttpClient admin, int tagId, double value = 5)
@@ -83,15 +86,15 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         return seq.GetProperty("id").GetInt32();
     }
 
-    private static async Task<HttpResponseMessage> StartBatchAsync(HttpClient client, string number, int recipeId, int version, int? sequenceId, bool confirmed = true, bool monitorOnly = false)
+    private static async Task<HttpResponseMessage> StartBatchAsync(HttpClient client, string number, int recipeId, int version, int? sequenceId, int unitId, bool confirmed = true, bool monitorOnly = false)
     {
         string? challenge = null;
-        var check = await client.PostAsJsonAsync("/api/production-batches/check", new { recipeId, version, sequenceId });
+        var check = await client.PostAsJsonAsync("/api/production-batches/check", new { recipeId, version, sequenceId, unitId });
         if (check.IsSuccessStatusCode)
             challenge = (await check.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("confirmationChallenge").GetString();
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/production-batches")
         {
-            Content = JsonContent.Create(new { batchNumber = number, recipeId, version, sequenceId, confirmed, challenge })
+            Content = JsonContent.Create(new { batchNumber = number, recipeId, version, sequenceId, unitId, confirmed, challenge })
         };
         if (monitorOnly) req.Headers.Add("X-Scada-Monitor-Only", "1");
         return await client.SendAsync(req);
@@ -107,14 +110,14 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
     public async Task StartBatchDownloadsRecipeAndCompletesWithQueryableRecord()
     {
         var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA"); var cfg = await _site.ClientAsync("cfgA");
-        var (rid, tags) = await SetupRecipeAsync(admin);
+        var (rid, unitId, tags) = await SetupRecipeAsync(admin);
         var number = "BN-" + U();
         var missingRecipe = await op.PostAsJsonAsync("/api/production-batches", new { batchNumber = number, recipeId = 0, version = 0, confirmed = true });
         Assert.Equal(HttpStatusCode.BadRequest, missingRecipe.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await StartBatchAsync(cfg, number, rid, 0, null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await StartBatchAsync(op, number + "m", rid, 0, null, monitorOnly: true)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await StartBatchAsync(cfg, number, rid, 0, null, unitId)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await StartBatchAsync(op, number + "m", rid, 0, null, unitId, monitorOnly: true)).StatusCode);
 
-        var started = await Ok(await StartBatchAsync(op, number, rid, 0, null));
+        var started = await Ok(await StartBatchAsync(op, number, rid, 0, null, unitId));
         var id = started.GetProperty("id").GetInt32();
         var detail = await WaitBatchAsync(op, id);
         var batch = detail.GetProperty("batch");
@@ -139,13 +142,13 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
     public async Task RecipeDownloadFailureFailsBatchAndDoesNotStartSequence()
     {
         var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
-        var (rid, tags) = await SetupRecipeAsync(admin);
+        var (rid, unitId, tags) = await SetupRecipeAsync(admin);
         var seqId = await SetupSequenceAsync(admin, tags[0]);
         lock (Collector.Writes) Collector.Fail.Add(tags[0]);
         try
         {
             var number = "BN-fail-" + U();
-            var started = await Ok(await StartBatchAsync(op, number, rid, 0, seqId));
+            var started = await Ok(await StartBatchAsync(op, number, rid, 0, seqId, unitId));
             var detail = await WaitBatchAsync(op, started.GetProperty("id").GetInt32());
             Assert.Equal("Failed", detail.GetProperty("batch").GetProperty("status").GetString());
             Assert.Contains("未启动顺控", detail.GetProperty("batch").GetProperty("message").GetString());
@@ -161,10 +164,10 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
     public async Task StartBatchMayRunSequenceAndAbortPendingDownload()
     {
         var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
-        var (rid, tags) = await SetupRecipeAsync(admin);
+        var (rid, unitId, tags) = await SetupRecipeAsync(admin);
         var seqId = await SetupSequenceAsync(admin, tags[0], 9);
         var number = "BN-seq-" + U();
-        var started = await Ok(await StartBatchAsync(op, number, rid, 0, seqId));
+        var started = await Ok(await StartBatchAsync(op, number, rid, 0, seqId, unitId));
         var detail = await WaitBatchAsync(op, started.GetProperty("id").GetInt32());
         Assert.Equal("Completed", detail.GetProperty("batch").GetProperty("status").GetString());
         Assert.Equal("Completed", detail.GetProperty("download").GetProperty("status").GetString());
@@ -175,7 +178,7 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         // 双人复核下发未批准时中止批次：不能自动开顺控，下发应被驳回。
         var dual = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
         {
-            name = "复核模板" + U(), areaId = _site.AreaA, dualApproval = true,
+            name = "复核模板" + U(), areaId = _site.AreaA, unitId, dualApproval = true,
             parameters = new object[] { new { key = "temp", name = "温度", tagId = tags[0], unit = "℃", min = 0, max = 200 } }
         }));
         var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
@@ -184,7 +187,7 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
             values = new[] { new { key = "temp", value = 70.0 } }
         }));
         var pendingNumber = "BN-abort-" + U();
-        var pending = await Ok(await StartBatchAsync(op, pendingNumber, recipe.GetProperty("recipe").GetProperty("id").GetInt32(), 0, seqId));
+        var pending = await Ok(await StartBatchAsync(op, pendingNumber, recipe.GetProperty("recipe").GetProperty("id").GetInt32(), 0, seqId, unitId));
         Assert.Equal("Starting", pending.GetProperty("status").GetString());
         Assert.Equal(HttpStatusCode.Accepted, (await op.PostAsync($"/api/production-batches/{pending.GetProperty("id").GetInt32()}/abort", null)).StatusCode);
         var aborted = await Ok(await op.GetAsync($"/api/production-batches/{pending.GetProperty("id").GetInt32()}"));
@@ -198,7 +201,7 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
     public async Task TakeoverMarksOrphanBatchNeedsConfirmationWithoutStartingSequence()
     {
         var admin = await _site.ClientAsync("admin");
-        var (rid, tags) = await SetupRecipeAsync(admin);
+        var (rid, unitId, tags) = await SetupRecipeAsync(admin);
         var seqId = await SetupSequenceAsync(admin, tags[0]);
         var number = "BN-orphan-" + U();
         await using (var runtime = await Runtime.CreateDbContextAsync())
@@ -219,5 +222,28 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         Assert.True(row.GetProperty("controlSequenceRunId").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined);
         await using var check = await Runtime.CreateDbContextAsync();
         Assert.False(await check.ControlSequenceRuns.AnyAsync(x => x.SequenceId == seqId));
+    }
+
+    [Fact]
+    public async Task UnitOccupancyRejectsSecondStartingBatch()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (rid, unitId, tags) = await SetupRecipeAsync(admin);
+        var dual = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "占用模板" + U(), areaId = _site.AreaA, unitId, dualApproval = true,
+            parameters = new object[] { new { key = "temp", name = "温度", tagId = tags[0], unit = "℃", min = 0, max = 200 } }
+        }));
+        var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+        {
+            templateId = dual.GetProperty("id").GetInt32(), name = "占用配方" + U(),
+            values = new[] { new { key = "temp", value = 70.0 } }
+        }));
+        var first = await Ok(await StartBatchAsync(admin, "BN-occ-" + U(), recipe.GetProperty("recipe").GetProperty("id").GetInt32(), 0, null, unitId));
+        Assert.Equal("Starting", first.GetProperty("status").GetString());
+        Assert.Equal(unitId, first.GetProperty("unitId").GetInt32());
+        var second = await StartBatchAsync(admin, "BN-occ2-" + U(), recipe.GetProperty("recipe").GetProperty("id").GetInt32(), 0, null, unitId);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Contains("进行中的批次", await second.Content.ReadAsStringAsync());
     }
 }
