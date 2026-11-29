@@ -198,7 +198,34 @@ export const tagApi = {
     })).data
   },
   importApply: async (previewId: string) =>
-    (await http.post<ImportResult>(`/tags/import/${previewId}`)).data
+    (await http.post<ImportResult>(`/tags/import/${previewId}`)).data,
+  parseScl: async (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return (await http.post<SclParseResult>('/protocols/iec61850/scl/parse', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })).data
+  }
+}
+
+export interface SclAttribute {
+  iedName: string
+  logicalDevice: string
+  logicalNode: string
+  fc: string
+  path: string
+  nodeId: string
+  cdc?: string | null
+  bType: string
+  dataType: string
+  writable: boolean
+  suggestedName: string
+}
+
+export interface SclParseResult {
+  iedNames: string[]
+  attributes: SclAttribute[]
+  truncated: number
 }
 
 export interface AlarmRuleSimulateResult {

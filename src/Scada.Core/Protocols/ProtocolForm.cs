@@ -247,4 +247,22 @@ public static class ProtocolForms
         AddressHelpKey: "protocols.deltaAddressHelp",
         NoticeKey: "protocols.deltaNotice",
         LabelKey: "protocols.deltaLabel");
+
+    public static ProtocolFormSpec Dnp3 { get; } = new(
+        DefaultPort: 20000,
+        Fields:
+        [
+            FormField.Number("localAddress", 1, labelKey: "protocols.dnp3LocalAddress", min: 0, max: 65535),
+            FormField.Number("remoteAddress", 1, labelKey: "protocols.dnp3RemoteAddress", min: 0, max: 65535),
+            FormField.Number("eventIntervalSec", 5, labelKey: "protocols.dnp3EventInterval", min: 0, max: 86400, helpKey: "protocols.dnp3EventIntervalHelp"),
+            FormField.Number("integrityIntervalSec", 900, labelKey: "protocols.dnp3IntegrityInterval", min: 0, max: 86400, helpKey: "protocols.dnp3IntegrityIntervalHelp"),
+            FormField.Bool("clockSync", true, labelKey: "protocols.dnp3ClockSync", helpKey: "protocols.dnp3ClockSyncHelp"),
+            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.dnp3DeviceTimeUtc"),
+            FormField.Bool("enableUnsolicited", false, labelKey: "protocols.dnp3Unsolicited", helpKey: "protocols.dnp3UnsolicitedHelp"),
+        ],
+        AddressPlaceholder: "",
+        AddressPlaceholderKey: "protocols.dnp3AddressPlaceholder",
+        AddressHelpKey: "protocols.dnp3AddressHelp",
+        NoticeKey: "protocols.dnp3Notice",
+        LabelKey: "protocols.dnp3Label");
 }

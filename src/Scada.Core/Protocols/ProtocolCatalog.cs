@@ -25,7 +25,7 @@ public static class ProtocolCatalog
     private static readonly object Gate = new();
     private static readonly List<IProtocolSpec> BuiltIn =
     [
-        new MqttSpec(), new SparkplugSpec(), new MitsubishiMcSpec(), new OmronFinsSpec(), new Iec104Spec(), new BacnetSpec(), new OpcDaSpec(), new Iec61850Spec(), new EtherNetIpSpec(), new InovanceSpec(), new XinjeSpec(), new DeltaSpec(),
+        new MqttSpec(), new SparkplugSpec(), new MitsubishiMcSpec(), new OmronFinsSpec(), new Iec104Spec(), new BacnetSpec(), new OpcDaSpec(), new Iec61850Spec(), new EtherNetIpSpec(), new InovanceSpec(), new XinjeSpec(), new DeltaSpec(), new Dnp3Spec(),
     ];
     private static readonly Dictionary<ProtocolType, IProtocolSpec> Specs = BuiltIn.ToDictionary(x => x.Protocol);
     private static readonly IReadOnlyList<IProtocolSpec> Snapshot = BuiltIn.AsReadOnly();

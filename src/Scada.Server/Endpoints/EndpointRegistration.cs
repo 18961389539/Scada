@@ -18,6 +18,7 @@ public static class EndpointRegistration
         app.MapAuthEndpoints();
         app.MapDeviceEndpoints();
         app.MapProtocolCatalogEndpoints();
+        app.MapIec61850SclEndpoints();
         app.MapChannelEndpoints();
         app.MapSimulationEndpoints();
         app.MapAssetEndpoints();

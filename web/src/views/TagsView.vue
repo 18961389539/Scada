@@ -18,6 +18,7 @@
               <el-dropdown-item command="calculations" data-test="tag-calculations">{{ $t('tagsView.k4e0387') }}</el-dropdown-item>
               <el-dropdown-item command="export" data-test="tag-export">{{ $t('tagsView.kc7f85b') }}</el-dropdown-item>
               <el-dropdown-item v-if="canImport" command="import" :disabled="importing" data-test="tag-import">{{ $t('tagsView.k7d6dc8') }}</el-dropdown-item>
+              <el-dropdown-item v-if="sclDevices.length" command="scl-import" data-test="tag-scl-import">{{ $t('tagsView.sclImport') }}</el-dropdown-item>
               <el-dropdown-item v-if="batchableDevices.length" command="batch-create" data-test="tag-batch-create">{{ $t('tagsView.k5342be') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -247,6 +248,7 @@
       </template>
     </el-dialog>
 
+    <SclImportDialog v-model="sclOpen" :devices="sclDevices" :default-device-id="filterDevice" @created="load(true)" />
     <TagBatchDialog ref="batchDialog" :devices="batchableDevices" :initial-device-id="appliedDeviceId" @saved="onBatchSaved" />
 
     <TagPreviewDialog ref="previewDialog" :devices="controllableDevices" :initial-device-id="appliedDeviceId" />
@@ -278,6 +280,7 @@ import { useCatalogQuery } from '../composables/useCatalogQuery'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import PageState from '../components/PageState.vue'
 import TagBatchDialog from '../components/tags/TagBatchDialog.vue'
+import SclImportDialog from '../components/tags/SclImportDialog.vue'
 import TagPreviewDialog from '../components/tags/TagPreviewDialog.vue'
 import TagUsageDialog from '../components/tags/TagUsageDialog.vue'
 import { emptyTagInput, tagToInput } from '../components/tags/tagInput'
@@ -417,6 +420,8 @@ const canSave = computed(() => {
 
 // 批量建点只对支持连续地址的协议开放；弹窗内部维护表单与校验。
 const batchableDevices = computed(() => configurableDevices.value.filter(d => d.protocol !== 'OpcUa' && !protocolDef(d.protocol)))
+const sclDevices = computed(() => configurableDevices.value.filter(d => d.protocol === 'Iec61850'))
+const sclOpen = ref(false)
 const batchDialog = ref<InstanceType<typeof TagBatchDialog>>()
 const previewDialog = ref<InstanceType<typeof TagPreviewDialog>>()
 const usageDialog = ref<InstanceType<typeof TagUsageDialog>>()
@@ -739,6 +744,7 @@ function onMoreCommand(command: string): void {
   if (command === 'calculations') void router.push('/config/calculations')
   else if (command === 'export') void exportTags()
   else if (command === 'import') chooseImport()
+  else if (command === 'scl-import') sclOpen.value = true
   else if (command === 'batch-create') openBatch()
 }
 async function importTags(file: File): Promise<void> {
