@@ -13,5 +13,7 @@ public sealed class DeviceAcquisitionStateConfiguration : IEntityTypeConfigurati
         entity.Property(x => x.ChangedBy).HasMaxLength(100);
         entity.Property(x => x.Reason).HasMaxLength(1000);
         entity.HasIndex(x => x.ActivePath);
+        entity.Property(x => x.ActivePathId).HasDefaultValue(0);
+        entity.HasIndex(x => x.ActivePathId);
     }
 }

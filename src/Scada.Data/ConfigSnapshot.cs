@@ -40,7 +40,7 @@ public sealed class ConfigSnapshot : IConfigSnapshot
         try
         {
             await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
-            var devices = await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken);
+            var devices = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).OrderBy(x => x.Id).ToListAsync(cancellationToken);
             var channels = await db.Channels.AsNoTracking().ToDictionaryAsync(x => x.Id, cancellationToken);
             Scada.Core.Acquisition.DeviceAcquisitionRules.StampUnstampedStandby(devices, channels);
             var tags = await db.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken);

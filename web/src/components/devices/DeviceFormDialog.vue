@@ -110,26 +110,34 @@
       <template v-if="!form.simulationEnabled">
         <h4>{{ $t('devicesView.standbyTitle') }}</h4>
         <p class="tiny muted">{{ $t('devicesView.standbyHint') }}</p>
-        <el-form-item :label="$t('devicesView.standbyGateway')">
-          <el-select v-model="form.standbyGatewayId" clearable style="width: 100%" data-test="device-standby-gateway">
-            <el-option :label="$t('devicesView.standbyGatewayNone')" :value="null" />
-            <el-option v-for="g in standbyGateways" :key="g.id" :label="`#${g.id} · ${g.name}`" :value="g.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="channelChoices.length || form.standbyChannelId || channelsError" :label="$t('devicesView.standbyChannel')">
-          <el-select v-model="form.standbyChannelId" clearable style="width: 100%" data-test="device-standby-channel" :disabled="!!channelsError">
-            <el-option :label="$t('devicesView.channelNone')" :value="null" />
-            <el-option v-for="c in channelChoices" :key="c.id" :label="`#${c.id} · ${c.name}`" :value="c.id" />
-            <el-option v-if="form.standbyChannelId && !channelChoices.some(c => c.id === form.standbyChannelId)" :label="`#${form.standbyChannelId}`" :value="form.standbyChannelId" />
-          </el-select>
-          <div v-if="channelsError" class="tiny danger">{{ $t('devicesView.channelsUnavailable') }}</div>
-        </el-form-item>
-        <el-form-item v-if="showHostPort" :label="$t('devicesView.standbyHost')">
-          <el-input v-model="form.standbyHost" data-test="device-standby-host" placeholder="10.0.0.2" />
-        </el-form-item>
-        <el-form-item v-if="showHostPort" :label="$t('devicesView.standbyPort')">
-          <el-input-number v-model="form.standbyPort" data-test="device-standby-port" :min="1" :max="65535" controls-position="right" style="width: 100%" />
-        </el-form-item>
+        <div v-for="(path, index) in form.acquisitionPaths" :key="path.id || index" class="standby-path" :data-test="`device-standby-path-${index}`">
+          <div class="standby-path-head">
+            <strong>{{ $t('devicesView.standbyPathN', [index + 1]) }}</strong>
+            <el-switch v-model="path.enabled" :active-text="$t('devicesView.pathEnabled')" />
+            <el-button link type="danger" data-test="device-standby-remove" @click="removeStandbyPath(index)">{{ $t('devicesView.removeStandbyPath') }}</el-button>
+          </div>
+          <el-form-item :label="$t('devicesView.standbyGateway')">
+            <el-select v-model="path.gatewayId" clearable style="width: 100%" :data-test="`device-standby-gateway-${index}`">
+              <el-option :label="$t('devicesView.standbyGatewayNone')" :value="null" />
+              <el-option v-for="g in standbyGateways" :key="g.id" :label="`#${g.id} · ${g.name}`" :value="g.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="channelChoices.length || path.channelId || channelsError" :label="$t('devicesView.standbyChannel')">
+            <el-select v-model="path.channelId" clearable style="width: 100%" :data-test="`device-standby-channel-${index}`" :disabled="!!channelsError">
+              <el-option :label="$t('devicesView.channelNone')" :value="null" />
+              <el-option v-for="c in channelChoices" :key="c.id" :label="`#${c.id} · ${c.name}`" :value="c.id" />
+              <el-option v-if="path.channelId && !channelChoices.some(c => c.id === path.channelId)" :label="`#${path.channelId}`" :value="path.channelId" />
+            </el-select>
+            <div v-if="channelsError" class="tiny danger">{{ $t('devicesView.channelsUnavailable') }}</div>
+          </el-form-item>
+          <el-form-item v-if="showHostPort" :label="$t('devicesView.standbyHost')">
+            <el-input v-model="path.host" :data-test="`device-standby-host-${index}`" placeholder="10.0.0.2" />
+          </el-form-item>
+          <el-form-item v-if="showHostPort" :label="$t('devicesView.standbyPort')">
+            <el-input-number v-model="path.port" :data-test="`device-standby-port-${index}`" :min="1" :max="65535" controls-position="right" style="width: 100%" />
+          </el-form-item>
+        </div>
+        <el-button v-if="(form.acquisitionPaths?.length ?? 0) < 3" data-test="device-standby-add" @click="addStandbyPath">{{ $t('devicesView.addStandbyPath') }}</el-button>
         <el-form-item :label="$t('devicesView.failoverHoldSec')">
           <el-input-number :model-value="Math.round((form.failoverHoldMs || 10000) / 1000)" :min="1" :max="600" style="width: 100%" data-test="device-failover-hold" @update:model-value="(v: number | undefined) => form.failoverHoldMs = Math.round((v ?? 10) * 1000)" />
         </el-form-item>
@@ -174,7 +182,7 @@ import { deviceApi } from '../../api'
 import { channelUsesSerial, type ChannelInfo } from '../../api/channels'
 import { useAuthStore } from '../../stores/auth'
 import { errorMessage } from '../../api/http'
-import type { Area, Device, DeviceInput } from '../../types'
+import type { Area, Device, DeviceInput, DeviceAcquisitionPathDraft } from '../../types'
 import { formatValue } from '../../utils'
 import { can } from '../../access/policies'
 import { defaultOptions, parseOptions, protocolDef, textProtocols, protocolOptionsComplete } from '../../protocols'
@@ -270,12 +278,48 @@ const emptyForm = (): DeviceInput => ({
   areaId: 1,
   channelId: null,
   standbyGatewayId: null, standbyChannelId: null, standbyHost: '', standbyPort: null,
+  acquisitionPaths: [],
   failoverHoldMs: 10000, switchbackHoldMs: 30000,
   serialPort: 'COM1', baudRate: 9600, dataBits: 8, parity: 'None', stopBits: 'One', cpu: 'S71200', rack: 0, slot: 1,
   opcEndpointUrl: 'opc.tcp://localhost:4840', opcSecurityMode: 'SignAndEncrypt', opcSecurityPolicy: 'Basic256Sha256', opcUserName: '', opcPassword: '', clearOpcPassword: false,
   simulationEnabled: false,
   simulationOptions: ''
 })
+
+function emptyStandbyPath(sortOrder = 1): DeviceAcquisitionPathDraft {
+  return { id: 0, sortOrder, enabled: true, gatewayId: null, channelId: null, host: '', port: null }
+}
+function pathsFromDevice(device: Device): DeviceAcquisitionPathDraft[] {
+  if (device.acquisitionPaths?.length)
+    return device.acquisitionPaths.map((path, index) => ({
+      id: path.id ?? 0,
+      sortOrder: path.sortOrder ?? index + 1,
+      enabled: path.enabled !== false,
+      gatewayId: path.gatewayId ?? null,
+      channelId: path.channelId ?? null,
+      host: path.host ?? '',
+      port: path.port ?? null,
+      serialPort: path.serialPort ?? null,
+      baudRate: path.baudRate ?? null,
+      dataBits: path.dataBits ?? null,
+      parity: path.parity ?? null,
+      stopBits: path.stopBits ?? null,
+      timeoutMs: path.timeoutMs ?? null
+    }))
+  if (device.standbyGatewayId || device.standbyChannelId || device.standbyHost || device.standbyPort)
+    return [{ id: 0, sortOrder: 1, enabled: true, gatewayId: device.standbyGatewayId ?? null, channelId: device.standbyChannelId ?? null, host: device.standbyHost ?? '', port: device.standbyPort ?? null }]
+  return []
+}
+function addStandbyPath(): void {
+  const list = form.acquisitionPaths ?? (form.acquisitionPaths = [])
+  if (list.length >= 3) return
+  list.push(emptyStandbyPath(list.length + 1))
+}
+function removeStandbyPath(index: number): void {
+  form.acquisitionPaths?.splice(index, 1)
+  form.acquisitionPaths?.forEach((path, i) => { path.sortOrder = i + 1 })
+}
+
 const form = reactive<DeviceInput>(emptyForm())
 // 可选通道按协议过滤：一条通道只承载一种帧格式，跨协议绑定没有意义。
 const standbyGateways = ref<{ id: number; name: string }[]>([])
@@ -393,6 +437,7 @@ function openEdit(device: Device): void {
     channelId: device.channelId ?? null,
     standbyGatewayId: device.standbyGatewayId ?? null, standbyChannelId: device.standbyChannelId ?? null,
     standbyHost: device.standbyHost ?? '', standbyPort: device.standbyPort ?? null,
+    acquisitionPaths: pathsFromDevice(device),
     failoverHoldMs: device.failoverHoldMs ?? 10000, switchbackHoldMs: device.switchbackHoldMs ?? 30000,
     serialPort: device.serialPort, baudRate: device.baudRate, dataBits: device.dataBits, parity: device.parity,
     stopBits: device.stopBits, cpu: device.cpu, rack: device.rack, slot: device.slot,
@@ -421,6 +466,7 @@ function fillFromDevice(device: Device, nameOverride?: string): void {
     channelId: device.channelId ?? null,
     standbyGatewayId: device.standbyGatewayId ?? null, standbyChannelId: device.standbyChannelId ?? null,
     standbyHost: device.standbyHost ?? '', standbyPort: device.standbyPort ?? null,
+    acquisitionPaths: pathsFromDevice(device),
     failoverHoldMs: device.failoverHoldMs ?? 10000, switchbackHoldMs: device.switchbackHoldMs ?? 30000,
     serialPort: device.serialPort, baudRate: device.baudRate, dataBits: device.dataBits, parity: device.parity,
     stopBits: device.stopBits, cpu: device.cpu, rack: device.rack, slot: device.slot,
@@ -477,10 +523,25 @@ function devicePayload(): DeviceInput {
     opcPassword: form.opcPassword?.length ? form.opcPassword : null,
     protocolOptions: currentDef.value ? JSON.stringify(iec61850 ? { ...options, useReports: false } : options) : '',
     simulationOptions: form.simulationEnabled ? JSON.stringify(simOptions) : '',
-    standbyGatewayId: form.standbyGatewayId || null,
-    standbyChannelId: form.standbyChannelId || null,
-    standbyHost: form.standbyHost?.trim() ? form.standbyHost.trim() : null,
-    standbyPort: form.standbyPort || null,
+    standbyGatewayId: form.acquisitionPaths?.[0]?.gatewayId || null,
+    standbyChannelId: form.acquisitionPaths?.[0]?.channelId || null,
+    standbyHost: form.acquisitionPaths?.[0]?.host?.trim() ? form.acquisitionPaths[0].host!.trim() : null,
+    standbyPort: form.acquisitionPaths?.[0]?.port || null,
+    acquisitionPaths: (form.acquisitionPaths ?? []).map((path, index) => ({
+      id: path.id ?? 0,
+      sortOrder: index + 1,
+      enabled: path.enabled !== false,
+      gatewayId: path.gatewayId || null,
+      channelId: path.channelId || null,
+      host: path.host?.trim() ? path.host.trim() : null,
+      port: path.port || null,
+      serialPort: path.serialPort || null,
+      baudRate: path.baudRate ?? null,
+      dataBits: path.dataBits ?? null,
+      parity: path.parity ?? null,
+      stopBits: path.stopBits ?? null,
+      timeoutMs: path.timeoutMs ?? null
+    })),
     failoverHoldMs: form.failoverHoldMs || 10000,
     switchbackHoldMs: form.switchbackHoldMs || 30000,
     revision: editingRevision.value

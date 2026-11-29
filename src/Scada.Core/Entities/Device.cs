@@ -54,6 +54,7 @@ public class Device : IAuditedEntity
     public int? StandbyTimeoutMs { get; set; }
     public int FailoverHoldMs { get; set; } = 10_000;
     public int SwitchbackHoldMs { get; set; } = 30_000;
+    public IList<DeviceAcquisitionPath> AcquisitionPaths { get; set; } = new List<DeviceAcquisitionPath>();
     // 组态并发令牌。省略修订号的旧客户端仍可保存；带上则必须与当前值一致。
     public long Revision { get; set; } = 1;
     public bool HasOpcPassword => !string.IsNullOrEmpty(OpcPasswordProtected);
@@ -113,5 +114,7 @@ public class Device : IAuditedEntity
         StandbyTimeoutMs = source.StandbyTimeoutMs;
         FailoverHoldMs = source.FailoverHoldMs;
         SwitchbackHoldMs = source.SwitchbackHoldMs;
+        if (source.AcquisitionPaths is not null)
+            AcquisitionPaths = source.AcquisitionPaths;
     }
 }

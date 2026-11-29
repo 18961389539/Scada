@@ -1281,6 +1281,69 @@ namespace Scada.Data.Migrations.Config
                     b.ToTable("Device", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.DeviceAcquisitionPath", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("BaudRate")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ChannelId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("DataBits")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Enabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<int?>("GatewayId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Host")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Parity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SerialPort")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1);
+
+                    b.Property<int?>("StopBits")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("TimeoutMs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChannelId");
+
+                    b.HasIndex("GatewayId");
+
+                    b.HasIndex("DeviceId", "SortOrder")
+                        .IsUnique();
+
+                    b.ToTable("DeviceAcquisitionPath", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.DeviceObjectInstance", b =>
                 {
                     b.Property<int>("Id")
@@ -3322,6 +3385,22 @@ namespace Scada.Data.Migrations.Config
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.DeviceAcquisitionPath", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.Device", "Device")
+                        .WithMany("AcquisitionPaths")
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Scada.Core.Entities.AcquisitionGateway", null)
+                        .WithMany()
+                        .HasForeignKey("GatewayId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Device");
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.DeviceObjectInstance", b =>
                 {
                     b.HasOne("Scada.Core.Entities.Device", null)
@@ -3576,6 +3655,11 @@ namespace Scada.Data.Migrations.Config
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.Device", b =>
+                {
+                    b.Navigation("AcquisitionPaths");
                 });
 #pragma warning restore 612, 618
         }

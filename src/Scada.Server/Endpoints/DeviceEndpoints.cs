@@ -32,14 +32,22 @@ public sealed record DeviceRequest(
     OpcSecurityPolicy OpcSecurityPolicy = OpcSecurityPolicy.Basic256Sha256, string OpcUserName = "", string? OpcPassword = null, bool ClearOpcPassword = false, int? AreaId = null, string? ProtocolOptions = null,
     bool SimulationEnabled = false, string? SimulationOptions = null, int? ChannelId = null,
     int? StandbyGatewayId = null, int? StandbyChannelId = null, string? StandbyHost = null, int? StandbyPort = null,
-    int FailoverHoldMs = 10_000, int SwitchbackHoldMs = 30_000, long? Revision = null);
+    int FailoverHoldMs = 10_000, int SwitchbackHoldMs = 30_000,
+    IReadOnlyList<DevicePathDraft>? AcquisitionPaths = null, long? Revision = null);
 
 // 未保存设备的试连：沿用保存时的设备校验，但不落库；网关设备必须保存后由网关执行。
 public sealed record DeviceDraftTestRequest(int? Id, DeviceRequest Device, DeviceProbeRequest? Probe = null);
-public sealed record DeviceAcquisitionPathRequest(AcquisitionPathKind Path, string? Reason = null);
+public sealed record DevicePathDraft(
+    int Id = 0, int SortOrder = 1, bool Enabled = true,
+    int? GatewayId = null, int? ChannelId = null, string? Host = null, int? Port = null,
+    string? SerialPort = null, int? BaudRate = null, int? DataBits = null,
+    SerialParity? Parity = null, SerialStopBits? StopBits = null, int? TimeoutMs = null);
+public sealed record DeviceAcquisitionPathRequest(AcquisitionPathKind? Path = null, int? PathId = null, string? Reason = null);
+public sealed record DeviceAcquisitionPathInfo(int PathId, int SortOrder, bool Enabled, bool Active, bool IsLocal,
+    int? GatewayId, int? ChannelId, string? Host, int? Port, string? SerialPort);
 public sealed record DeviceAcquisitionInfo(int DeviceId, string Name, int AreaId, AcquisitionPathKind ActivePath,
     int? ActiveGatewayId, int? ActiveChannelId, string? ActiveHost, int? ActivePort, bool HasStandby, bool ManualLock, string? Reason, string? ChangedBy, long ChangedTs,
-    string? ActiveSerialPort = null);
+    string? ActiveSerialPort = null, int ActivePathId = 0, IReadOnlyList<DeviceAcquisitionPathInfo>? Paths = null);
 
 
 public static class DeviceEndpoints
@@ -65,7 +73,7 @@ public static class DeviceEndpoints
             var access = await http.GetAccessAsync();
             await using var db = await configFactory.CreateDbContextAsync(cancellationToken);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-            var devices = (await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken))
+            var devices = (await db.Devices.AsNoTracking().IncludeAcquisitionPaths().OrderBy(x => x.Id).ToListAsync(cancellationToken))
                 .Where(x => access.Has(Permission.View, x.AreaId)).ToList();
             var states = await runtime.DeviceAcquisitionStates.AsNoTracking().ToDictionaryAsync(x => x.DeviceId, cancellationToken);
             return Results.Ok(devices.Select(device => ToAcquisitionInfo(device, paths, states.GetValueOrDefault(device.Id))));
@@ -81,7 +89,7 @@ public static class DeviceEndpoints
         {
             if (await EndpointHelpers.RequireDeviceAsync(http, id, Permission.View, $"查看设备采集路径 #{id}") is { } denied) return denied;
             await using var db = await configFactory.CreateDbContextAsync(cancellationToken);
-            var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+            var device = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (device is null) return Results.NotFound();
             await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var state = await runtime.DeviceAcquisitionStates.AsNoTracking().SingleOrDefaultAsync(x => x.DeviceId == id, cancellationToken);
@@ -99,7 +107,11 @@ public static class DeviceEndpoints
             try
             {
                 var user = http.User.Identity?.Name ?? "user";
-                await paths.SwitchManualAsync(id, request.Path, request.Reason ?? "", user, cancellationToken);
+                if (request.PathId is int pathId)
+                    await paths.SwitchManualAsync(id, pathId, request.Reason ?? "", user, cancellationToken);
+                else if (request.Path is AcquisitionPathKind kind)
+                    await paths.SwitchManualAsync(id, kind, request.Reason ?? "", user, cancellationToken);
+                else throw new InvalidOperationException("请指定要切换的采集路径");
                 return Results.Ok();
             }
             catch (InvalidOperationException ex)
@@ -146,7 +158,7 @@ public static class DeviceEndpoints
             // take 省略时保持原行为：一次返回调用方可见的全部设备，已有 list() 不用改。
             if (take is not int requestedTake)
             {
-                var devices = await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken);
+                var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().OrderBy(x => x.Id).ToListAsync(cancellationToken);
                 var visible = devices.Where(x => access.Has(Permission.View, x.AreaId)).ToList();
                 if (gatewayId is int unpagedGateway)
                     visible = visible.Where(x => paths.Resolve(x).GatewayId == unpagedGateway).ToList();
@@ -154,7 +166,7 @@ public static class DeviceEndpoints
                 return Results.Ok(visible);
             }
 
-            var scoped = db.Devices.AsNoTracking().AsQueryable();
+            var scoped = db.Devices.AsNoTracking().IncludeAcquisitionPaths().AsQueryable();
             if (access.AreasWith(Permission.View) is { } areas)
             {
                 if (areas.Count == 0)
@@ -200,7 +212,7 @@ public static class DeviceEndpoints
             }
 
             if (gatewayId is int gateway)
-                filtered = filtered.Where(x => x.GatewayId == gateway || x.StandbyGatewayId == gateway);
+                filtered = filtered.UsingGateway(gateway);
 
             IReadOnlyList<Device> page;
             int total;
@@ -233,7 +245,7 @@ public static class DeviceEndpoints
         {
             var access = await http.GetAccessAsync();
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            var device = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             return device is null || !access.Has(Permission.View, device.AreaId) ? Results.NotFound() : Results.Ok(device);
         }).Produces<Device>(StatusCodes.Status200OK);
 
@@ -287,7 +299,7 @@ public static class DeviceEndpoints
             CancellationToken cancellationToken) =>
         {
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var device = await db.Devices.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            var device = await db.Devices.IncludeAcquisitionPaths().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (device is null)
             {
                 return Results.NotFound();
@@ -341,7 +353,7 @@ public static class DeviceEndpoints
             CancellationToken cancellationToken) =>
         {
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var device = await db.Devices.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            var device = await db.Devices.IncludeAcquisitionPaths().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (device is null)
             {
                 return Results.NotFound();
@@ -367,7 +379,7 @@ public static class DeviceEndpoints
             GatewayEndpoints.Run(http, async () =>
         {
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            var device = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (device is null)
             {
                 return Results.NotFound();
@@ -400,7 +412,7 @@ public static class DeviceEndpoints
             Device? stored = null;
             if (request.Id is int id)
             {
-                stored = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+                stored = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             }
 
             if (stored is not null)
@@ -513,28 +525,59 @@ public static class DeviceEndpoints
         var route = paths.Resolve(device);
         device.ActiveGatewayId = route.GatewayId;
         device.ConfiguredStandby = filteredGatewayId is int gateway
-            && device.StandbyGatewayId == gateway && device.GatewayId != gateway;
+            && DeviceAcquisitionRules.AllRoutes(device).Any(item => !item.IsPrimary && item.GatewayId == gateway);
     }
 
     private static DeviceAcquisitionInfo ToAcquisitionInfo(Device device, IDeviceAcquisitionPaths paths, DeviceAcquisitionState? state)
     {
         var route = paths.Resolve(device);
         var applied = paths.Apply(device);
+        var activeId = DeviceAcquisitionRules.ResolveStatePathId(device, state);
+        if (paths.CurrentPathId(device.Id) is int live) activeId = live;
+        var list = DeviceAcquisitionRules.AllRoutes(device).Select(item => new DeviceAcquisitionPathInfo(
+            item.PathId, item.SortOrder, item.Enabled, item.PathId == activeId, item.IsLocal,
+            item.GatewayId, item.ChannelId, item.Host, item.Port, item.SerialPort)).ToList();
         return new DeviceAcquisitionInfo(
-            device.Id, device.Name, device.AreaId, route.Path, route.GatewayId, route.ChannelId, route.Host, route.Port,
+            device.Id, device.Name, device.AreaId, route.Kind, route.GatewayId, route.ChannelId, route.Host, route.Port,
             DeviceAcquisitionRules.HasStandby(device), state?.ManualLock == true, state?.Reason, state?.ChangedBy, state?.ChangedTs ?? 0,
-            string.IsNullOrWhiteSpace(applied.SerialPort) ? null : applied.SerialPort);
+            string.IsNullOrWhiteSpace(applied.SerialPort) ? null : applied.SerialPort,
+            activeId, list);
     }
 
     internal static void ApplyStandbySettings(Device device, DeviceRequest request)
     {
+        device.FailoverHoldMs = request.FailoverHoldMs;
+        device.SwitchbackHoldMs = request.SwitchbackHoldMs;
+        if (request.AcquisitionPaths is { } drafts)
+        {
+            DeviceAcquisitionRules.ReplaceStoredPaths(device, drafts.Select(ToPathEntity));
+            return;
+        }
         device.StandbyGatewayId = request.StandbyGatewayId;
         device.StandbyChannelId = request.StandbyChannelId;
         device.StandbyHost = string.IsNullOrWhiteSpace(request.StandbyHost) ? null : request.StandbyHost.Trim();
         device.StandbyPort = request.StandbyPort;
-        device.FailoverHoldMs = request.FailoverHoldMs;
-        device.SwitchbackHoldMs = request.SwitchbackHoldMs;
+        DeviceAcquisitionRules.EnsureStoredPathFromScalars(device);
+        if (device.AcquisitionPaths is { Count: > 0 })
+            DeviceAcquisitionRules.SyncScalarsFromPaths(device);
     }
+
+    private static DeviceAcquisitionPath ToPathEntity(DevicePathDraft draft) => new()
+    {
+        Id = draft.Id,
+        SortOrder = draft.SortOrder <= 0 ? 1 : draft.SortOrder,
+        Enabled = draft.Enabled,
+        GatewayId = draft.GatewayId,
+        ChannelId = draft.ChannelId,
+        Host = string.IsNullOrWhiteSpace(draft.Host) ? null : draft.Host.Trim(),
+        Port = draft.Port,
+        SerialPort = draft.SerialPort,
+        BaudRate = draft.BaudRate,
+        DataBits = draft.DataBits,
+        Parity = draft.Parity,
+        StopBits = draft.StopBits,
+        TimeoutMs = draft.TimeoutMs
+    };
 
     internal static string? ApplyOpcSettings(Device device, DeviceRequest request, IDeviceCredentials credentials)
     {

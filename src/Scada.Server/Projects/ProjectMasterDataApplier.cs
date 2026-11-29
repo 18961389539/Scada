@@ -83,7 +83,7 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
             var data = Resolve(entry, entry.Data!); if (data is null) continue;
             var incoming = data.Deserialize<Device>(ProjectFormat.Json)!;
             SoftElementByteOrder.Normalize(incoming);
-            var existing = entry.Action == "update" ? await Db.Devices.SingleAsync(x => x.Name == entry.FinalKey, ct) : null;
+            var existing = entry.Action == "update" ? await Db.Devices.IncludeAcquisitionPaths().SingleAsync(x => x.Name == entry.FinalKey, ct) : null;
             Need(Permission.Configure, entry, [incoming.AreaId, .. existing is null ? Array.Empty<int>() : [existing.AreaId]]);
             // 旧工程包只带数据库编号。本机还有这条通道就沿用，否则解开绑定，避免指到别的通道。
             if (incoming.ChannelId is int legacy && !entry.Data!.ContainsKey("acquisitionChannelRef") && !await Db.Channels.AnyAsync(x => x.Id == legacy, ct))
@@ -102,7 +102,14 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
                     continue;
                 }
             }
-            var standbyChannelIssues = await DeviceCommandService.ApplyStandbyChannelEndpointIssuesAsync(Db, incoming, ct);
+            if (incoming.AcquisitionPaths is { Count: > 0 })
+            {
+                var target = existing ?? incoming;
+                Scada.Core.Acquisition.DeviceAcquisitionRules.ReplaceStoredPaths(target, incoming.AcquisitionPaths.ToList());
+                if (!ReferenceEquals(target, incoming)) incoming.AcquisitionPaths = target.AcquisitionPaths;
+            }
+            else Scada.Core.Acquisition.DeviceAcquisitionRules.EnsureStoredPathFromScalars(existing ?? incoming);
+            var standbyChannelIssues = await DeviceCommandService.ApplyStandbyChannelEndpointIssuesAsync(Db, existing ?? incoming, ct);
             if (standbyChannelIssues.Count > 0)
             {
                 Error(entry, string.Join("；", standbyChannelIssues.Select(x => x.Message)));

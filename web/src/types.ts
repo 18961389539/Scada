@@ -110,9 +110,38 @@ export interface Device {
   switchbackHoldMs?: number
   activeGatewayId?: number | null
   configuredStandby?: boolean
+  acquisitionPaths?: DeviceAcquisitionPathDraft[]
+}
+
+export interface DeviceAcquisitionPathDraft {
+  id?: number
+  sortOrder?: number
+  enabled?: boolean
+  gatewayId?: number | null
+  channelId?: number | null
+  host?: string | null
+  port?: number | null
+  serialPort?: string | null
+  baudRate?: number | null
+  dataBits?: number | null
+  parity?: 'None' | 'Odd' | 'Even' | null
+  stopBits?: 'One' | 'Two' | null
+  timeoutMs?: number | null
 }
 
 export type AcquisitionPathKind = 'Primary' | 'Standby'
+export interface DeviceAcquisitionPathInfo {
+  pathId: number
+  sortOrder: number
+  enabled: boolean
+  active: boolean
+  isLocal: boolean
+  gatewayId: number | null
+  channelId: number | null
+  host: string | null
+  port: number | null
+  serialPort: string | null
+}
 export interface DeviceAcquisitionInfo {
   deviceId: number
   name: string
@@ -128,6 +157,8 @@ export interface DeviceAcquisitionInfo {
   changedBy?: string | null
   changedTs: number
   activeSerialPort?: string | null
+  activePathId?: number
+  paths?: DeviceAcquisitionPathInfo[]
 }
 
 export type DeviceInput = Omit<Device, 'id' | 'protocol' | 'hasOpcPassword' | 'gatewayId'> & { protocol: string; opcPassword?: string | null; clearOpcPassword?: boolean }

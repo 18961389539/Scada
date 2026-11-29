@@ -110,7 +110,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
         await using var transaction = SqliteTx.BeginDeferred(db);
         await db.Database.UseTransactionAsync(transaction, ct);
         var gateways = await db.Gateways.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var devices = await db.Devices.AsNoTracking().Where(x => x.GatewayId != null || x.StandbyGatewayId != null).OrderBy(x => x.Id).ToListAsync(ct);
+        var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().Where(x => x.GatewayId != null || x.StandbyGatewayId != null || x.AcquisitionPaths.Any(path => path.GatewayId != null)).OrderBy(x => x.Id).ToListAsync(ct);
         var ids = devices.Select(x => x.Id).ToArray();
         var tags = await db.Tags.AsNoTracking().Where(x => x.DeviceId.HasValue && ids.Contains(x.DeviceId.Value)).OrderBy(x => x.Id).ToListAsync(ct);
         var tagGroups = tags.ToLookup(x => x.DeviceId);
@@ -233,7 +233,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
             await SessionAsync(db, caller, sessionId, ct); var configuration = await BuildConfigurationAsync(db, caller.Id, ct);
             if (configuration.Revision == knownRevision)
             { await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return null; }
-            var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().Where(x => x.GatewayId == caller.Id || x.StandbyGatewayId == caller.Id).ToListAsync(ct), caller.Id);
+            var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(caller.Id).ToListAsync(ct), caller.Id);
             var secrets = devices.ToDictionary(x => x.Id, x => !UsesCredentials(x.Protocol) || x.OpcPasswordProtected is null ? null : _credentials.Unprotect(x.OpcPasswordProtected));
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             return configuration with { Devices = configuration.Devices.Select(x => x with { OpcPassword = secrets[x.Device.Id] }).ToArray() };
@@ -253,7 +253,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
             if (heartbeat.AppliedRevision is not null && !await db.GatewayConfigurations.AnyAsync(x => x.GatewayId == caller.Id && x.Revision == heartbeat.AppliedRevision, ct))
                 throw new GatewayRequestException(409, "配置版本尚未下发给此网关");
-            var owned = ActiveDevicesFor(await db.Devices.AsNoTracking().Where(x => x.GatewayId == caller.Id || x.StandbyGatewayId == caller.Id).ToListAsync(ct), caller.Id).ToDictionary(x => x.Id);
+            var owned = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(caller.Id).ToListAsync(ct), caller.Id).ToDictionary(x => x.Id);
             if (heartbeat.Devices is not null && (heartbeat.Devices.Any(x => x is null || !owned.ContainsKey(x.DeviceId) || x.LastPollTs < 0 || x.LastPollTs > Now + 120000 || x.StatusTs is < 1 || x.StatusTs > Now + 120000 || !double.IsFinite(x.LastCycleMs) || x.LastCycleMs < 0 || x.ReconnectAttempts < 0 || x.CommFailures < 0 || x.Error?.Length > 1000)
                 || heartbeat.Devices.Select(x => x.DeviceId).Distinct().Count() != heartbeat.Devices.Count)) throw new GatewayRequestException(400, "心跳包含无效或不属于此网关的设备状态");
             gateway.AppliedRevision = heartbeat.AppliedRevision; gateway.PendingBatches = heartbeat.PendingBatches; gateway.PendingBytes = heartbeat.PendingBytes;
@@ -592,7 +592,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
 
     private async Task<GatewayConfiguration> BuildConfigurationAsync(ConfigDbContext db, int gatewayId, CancellationToken ct, bool recordRevision = true)
     {
-        var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().Where(x => x.GatewayId == gatewayId || x.StandbyGatewayId == gatewayId).ToListAsync(ct), gatewayId); var ids = devices.Select(x => x.Id).ToArray();
+        var devices = ActiveDevicesFor(await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(gatewayId).ToListAsync(ct), gatewayId); var ids = devices.Select(x => x.Id).ToArray();
         var tags = await db.Tags.AsNoTracking().Where(x => x.DeviceId.HasValue && ids.Contains(x.DeviceId.Value)).OrderBy(x => x.Id).ToListAsync(ct);
         var configuration = ConfigurationMetadata(devices, tags); var revision = configuration.Revision;
         if (recordRevision && !await db.GatewayConfigurations.AnyAsync(x => x.GatewayId == gatewayId && x.Revision == revision, ct))
@@ -616,7 +616,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
         try
         {
             await using var db = await _factory.CreateDbContextAsync(ct);
-            var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new GatewayRequestException(404, "设备不存在");
+            var device = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().SingleOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new GatewayRequestException(404, "设备不存在");
             var name = device.GatewayId is int gatewayId ? await db.Gateways.Where(x => x.Id == gatewayId).Select(x => x.Name).SingleAsync(ct) : null;
             var route = _paths.Resolve(device);
             string? activeName = route.GatewayId is int activeId
@@ -631,7 +631,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
         if (!await db.Gateways.AnyAsync(x => x.Id == gatewayId, ct)) throw new GatewayRequestException(404, "网关不存在");
-        var candidates = await db.Devices.AsNoTracking().Where(x => x.GatewayId == gatewayId || x.StandbyGatewayId == gatewayId).OrderBy(x => x.Id).ToListAsync(ct);
+        var candidates = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().UsingGateway(gatewayId).OrderBy(x => x.Id).ToListAsync(ct);
         var devices = ActiveDevicesFor(candidates, gatewayId);
         var ids = devices.Select(x => x.Id).ToArray();
         var counts = await db.Tags.Where(x => x.DeviceId.HasValue && ids.Contains(x.DeviceId.Value)).GroupBy(x => x.DeviceId!.Value).Select(x => new { Id = x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct);

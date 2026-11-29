@@ -163,7 +163,7 @@ public static class ProjectExporter
     {
         var areas = await db.Areas.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var roles = await db.AccessRoles.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var devices = await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().OrderBy(x => x.Id).ToListAsync(ct);
         var tags = await db.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var jobs = await db.CalcJobs.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var libraries = await db.ScriptLibraries.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);

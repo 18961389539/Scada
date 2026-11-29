@@ -120,8 +120,8 @@ export const deviceApi = {
   create: async (input: DeviceInput) => (await http.post<Device>('/devices', input)).data,
   update: async (id: number, input: DeviceInput) => (await http.put<Device>(`/devices/${id}`, input)).data,
   acquisition: async () => (await http.get<import('../types').DeviceAcquisitionInfo[]>('/devices/acquisition')).data,
-  switchAcquisitionPath: async (id: number, path: 'Primary' | 'Standby', reason?: string) =>
-    (await http.post(`/devices/${id}/acquisition-path`, { path, reason })).data,
+  switchAcquisitionPath: async (id: number, path: 'Primary' | 'Standby' | { pathId: number }, reason?: string) =>
+    (await http.post(`/devices/${id}/acquisition-path`, typeof path === 'object' ? { pathId: path.pathId, reason } : { path, reason })).data,
   resumeAcquisitionAuto: async (id: number) =>
     (await http.post(`/devices/${id}/acquisition-path/auto`)).data,
   remove: async (id: number) => http.delete(`/devices/${id}`),

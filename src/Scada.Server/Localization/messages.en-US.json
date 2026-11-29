@@ -1550,5 +1550,11 @@
   "脚本工作进程未报告协议版本。": "Script worker did not announce its protocol version.",
   "脚本工作进程协议版本为 v{0}，与服务器版本 v{1} 不一致，请把服务器和 ScriptWorker 目录一并重新部署。": "Script worker protocol is v{0}, which does not match server v{1}; redeploy the server and its ScriptWorker directory together.",
   "脚本工作进程协议版本为 {0}，请求携带的版本为 {1}，请把服务器和 ScriptWorker 从同一发布包重新部署。": "Script worker protocol is {0}, the request carried {1}; redeploy the server and ScriptWorker from the same package.",
-  "只有 C# 脚本支持编译和预览。": "Only C# scripts support compile and preview."
+  "只有 C# 脚本支持编译和预览。": "Only C# scripts support compile and preview.",
+  "一台设备最多配置 3 条采集备路径": "A device can have at most 3 standby collection paths",
+  "备路径不能与主路径或其他备路径相同": "A standby path cannot be the same as the primary path or another standby path",
+  "该设备未配置这条采集备路径": "This device does not have that standby collection path",
+  "不能切到已停用的采集路径": "Cannot switch to a disabled collection path",
+  "共享通道上的设备必须使用相同的有序采集路径，否则切换时会把同一条总线拆到两个采集进程": "Devices on a shared channel must use the same ordered collection paths; otherwise a switch would split the same bus across two collectors",
+  "请指定要切换的采集路径": "Specify the collection path to switch to"
 }

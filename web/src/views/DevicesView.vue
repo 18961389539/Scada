@@ -276,17 +276,39 @@ async function busPeerNames(device: Device): Promise<string[]> {
   try { catalog = await deviceApi.list() } catch { /* 确认框仍可用当前页已加载的设备 */ }
   return catalog.filter(item => item.enabled && sharesBusWith(device, item)).map(item => item.name)
 }
-async function confirmPathChange(device: Device, path: 'Primary' | 'Standby' | 'auto'): Promise<boolean> {
+
+function acquisitionOf(device: Device) { return acquisitionByDevice.value[device.id] }
+function activePathKind(device: Device): 'Primary' | 'Standby' {
+  const acq = acquisitionOf(device)
+  if ((acq?.activePathId ?? 0) !== 0 || acq?.activePath === 'Standby') return 'Standby'
+  return 'Primary'
+}
+function activePathLabel(device: Device): string {
+  const acq = acquisitionOf(device)
+  const current = acq?.paths?.find(path => path.active) ?? acq?.paths?.find(path => path.pathId === (acq?.activePathId ?? 0))
+  if (current && current.sortOrder > 0) return tr('devicesView.pathStandbyN', [current.sortOrder])
+  return activePathKind(device) === 'Standby' ? tr('devicesView.pathStandby') : tr('devicesView.pathPrimary')
+}
+function switchablePaths(device: Device) {
+  const acq = acquisitionOf(device)
+  const paths = acq?.paths?.filter(path => path.enabled) ?? []
+  if (paths.length) return paths.filter(path => !path.active)
+  if (acq?.hasStandby && acq.activePath !== 'Standby') return [{ pathId: -1, sortOrder: 1, enabled: true, active: false, isLocal: false, gatewayId: null, channelId: null, host: null, port: null, serialPort: null }]
+  if (acq?.activePath === 'Standby') return [{ pathId: 0, sortOrder: 0, enabled: true, active: false, isLocal: false, gatewayId: null, channelId: null, host: null, port: null, serialPort: null }]
+  return []
+}
+async function confirmPathChange(device: Device, path: 'Primary' | 'Standby' | 'auto' | number): Promise<boolean> {
   const peers = await busPeerNames(device)
   const lines: string[] = []
-  if (path === 'Standby') lines.push(tr('devicesView.switchStandbyConfirm'))
-  else if (path === 'Primary') lines.push(tr('devicesView.switchPrimaryConfirm'))
-  else lines.push(tr('devicesView.resumeAutoConfirm'))
+  if (path === 'auto') lines.push(tr('devicesView.resumeAutoConfirm'))
+  else if (path === 'Primary' || path === 0) lines.push(tr('devicesView.switchPrimaryConfirm'))
+  else if (typeof path === 'number') lines.push(tr('devicesView.switchStandbyNConfirm', [standbyOrder(device, path)]))
+  else lines.push(tr('devicesView.switchStandbyConfirm'))
   if (peers.length) lines.push(tr('devicesView.switchSharedBusConfirm', [peers.join('、')]))
   try {
     await ElMessageBox.confirm(lines.join('\n\n'), tr('devicesView.switchConfirmTitle', [device.name]), {
       type: 'warning',
-      confirmButtonText: path === 'auto' ? tr('devicesView.resumeAuto') : path === 'Standby' ? tr('devicesView.switchToStandby') : tr('devicesView.switchToPrimary'),
+      confirmButtonText: path === 'auto' ? tr('devicesView.resumeAuto') : (path === 'Primary' || path === 0) ? tr('devicesView.switchToPrimary') : typeof path === 'number' ? tr('devicesView.switchToStandbyN', [standbyOrder(device, path)]) : tr('devicesView.switchToStandby'),
       cancelButtonText: tr('devicesView.k4d0b46')
     })
     return true
@@ -306,17 +328,21 @@ function activeEndpointText(device: Device): string {
   const host = acq.activeHost || device.host
   const port = acq.activePort ?? device.port
   const address = rtu ? `${serial} · ${device.baudRate}` : `${host}:${port}`
-  const path = acq.activePath === 'Standby' ? tr('devicesView.pathStandby') : tr('devicesView.pathPrimary')
+  const path = activePathLabel(device)
   return `${address}（${path}）`
 }
-async function switchAcquisition(device: Device, path: 'Primary' | 'Standby'): Promise<void> {
+function standbyOrder(device: Device, pathId: number): number {
+  return acquisitionOf(device)?.paths?.find(path => path.pathId === pathId)?.sortOrder ?? 1
+}
+async function switchAcquisition(device: Device, path: 'Primary' | 'Standby' | number): Promise<void> {
   if (acquisitionError.value) return
   if (!await confirmPathChange(device, path)) return
   switchingPath.value = device.id
   try {
-    await deviceApi.switchAcquisitionPath(device.id, path)
+    await deviceApi.switchAcquisitionPath(device.id, typeof path === 'number' ? { pathId: path } : path)
     await loadAcquisition()
-    ElMessage.success(path === 'Standby' ? tr('devicesView.switchSuccessStandby') : tr('devicesView.switchSuccessPrimary'))
+    const toPrimary = path === 'Primary' || path === 0
+    ElMessage.success(toPrimary ? tr('devicesView.switchSuccessPrimary') : typeof path === 'number' ? tr('devicesView.switchSuccessStandbyN', [standbyOrder(device, path)]) : tr('devicesView.switchSuccessStandby'))
   } catch (e) {
     ElMessage.error(errorMessage(e, tr('devicesView.switchFailed')))
   } finally { switchingPath.value = null }

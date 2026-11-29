@@ -304,16 +304,20 @@ public sealed class DeviceCommandService(
     public static async Task<IReadOnlyList<ValidationIssue>> ApplyStandbyChannelEndpointIssuesAsync(
         ConfigDbContext db, Device device, CancellationToken ct)
     {
-        if (device.StandbyChannelId is not int channelId)
-        {
-            DeviceAcquisitionRules.ClearStandbyChannelEndpoint(device);
-            return [];
-        }
         if (await ValidateStandbyChannelAsync(db, device, ct) is { } issue) return [issue];
-        var channel = await db.Channels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == channelId, ct);
-        if (channel is null)
-            return [new ValidationIssue("device.standby.channelNotFound", nameof(Device.StandbyChannelId), "备用通道不存在")];
-        DeviceAcquisitionRules.StampStandbyFromChannel(device, channel);
+        var stamped = false;
+        foreach (var path in DeviceAcquisitionRules.ExtraPaths(device))
+        {
+            if (path.ChannelId is not int channelId) continue;
+            var channel = await db.Channels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == channelId, ct);
+            if (channel is null)
+                return [new ValidationIssue("device.standby.channelNotFound", nameof(Device.StandbyChannelId), "备用通道不存在")];
+            DeviceAcquisitionRules.StampStandbyFromChannel(device, channel);
+            stamped = true;
+        }
+        if (!stamped && device.StandbyChannelId is null)
+            return [];
+        DeviceAcquisitionRules.SyncScalarsFromPaths(device);
         return [];
     }
 
@@ -353,12 +357,11 @@ public sealed class DeviceCommandService(
     // 同一通道上的站号必须唯一：否则两台设备的请求会打到同一个从站，读数互相覆盖。
     private static async Task<ValidationIssue?> ValidateSharedBusStandbyAsync(ConfigDbContext db, Device device, int? excludeDeviceId, CancellationToken ct)
     {
-        if (!device.Enabled || (device.ChannelId is null && device.StandbyChannelId is null)) return null;
-        var peers = await db.Devices.AsNoTracking()
-            .Where(x => x.Enabled && (excludeDeviceId == null || x.Id != excludeDeviceId) && x.Id != device.Id
-                && (device.ChannelId != null && x.ChannelId == device.ChannelId
-                    || device.StandbyChannelId != null && x.StandbyChannelId == device.StandbyChannelId))
-            .ToListAsync(ct);
+        if (!device.Enabled) return null;
+        var peers = (await db.Devices.AsNoTracking().IncludeAcquisitionPaths()
+            .Where(x => x.Enabled && (excludeDeviceId == null || x.Id != excludeDeviceId) && x.Id != device.Id)
+            .ToListAsync(ct)).Where(x => DeviceAcquisitionRules.SharesBusWith(device, x)).ToList();
+        if (peers.Count == 0 && device.ChannelId is null && !DeviceAcquisitionRules.HasStandbyConfigured(device)) return null;
         return DeviceAcquisitionRules.ValidateSharedBusStandby(device, peers) is string message
             ? new ValidationIssue("device.standby.sharedBus", nameof(Device.StandbyChannelId), message)
             : null;
@@ -366,27 +369,35 @@ public sealed class DeviceCommandService(
 
     private static async Task<ValidationIssue?> ValidateStandbyGatewayAsync(ConfigDbContext db, Device device, CancellationToken ct)
     {
-        if (device.StandbyGatewayId is not int gatewayId) return null;
-        return await db.Gateways.AnyAsync(x => x.Id == gatewayId, ct)
-            ? null
-            : new ValidationIssue("device.standby.gatewayNotFound", nameof(Device.StandbyGatewayId), "备用网关不存在");
+        var ids = DeviceAcquisitionRules.ExtraPaths(device).Select(x => x.GatewayId).OfType<int>().ToList();
+        if (device.StandbyGatewayId is int scalarId) ids.Add(scalarId);
+        foreach (var gatewayId in ids.Distinct())
+        {
+            if (!await db.Gateways.AnyAsync(x => x.Id == gatewayId, ct))
+                return new ValidationIssue("device.standby.gatewayNotFound", nameof(Device.StandbyGatewayId), "备用网关不存在");
+        }
+        return null;
     }
 
     private static async Task<ValidationIssue?> ValidateStandbyChannelAsync(ConfigDbContext db, Device device, CancellationToken ct)
     {
-        if (device.StandbyChannelId is not int channelId) return null;
-        if (!ChannelProtocols.Supports(device.Protocol))
-            return new ValidationIssue("device.standby.channelProtocol", nameof(Device.StandbyChannelId),
-                "该协议无法共享物理通道；备路径不能绑定通道");
-        if (SoftElementByteOrder.Applies(device.Protocol) && !SoftElementByteOrder.IsRtu(device))
-            return new ValidationIssue("device.standby.channelSerialOnly", nameof(Device.StandbyChannelId),
-                "汇川、信捷、台达只有 RTU 可以绑定备用通道");
-        var channel = await db.Channels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == channelId, ct);
-        if (channel is null)
-            return new ValidationIssue("device.standby.channelNotFound", nameof(Device.StandbyChannelId), "备用通道不存在");
-        if (channel.Protocol != device.Protocol)
-            return new ValidationIssue("device.standby.channelMismatch", nameof(Device.StandbyChannelId),
-                $"备用通道「{channel.Name}」使用 {channel.Protocol}，与设备协议 {device.Protocol} 不一致");
+        var channelIds = DeviceAcquisitionRules.ExtraPaths(device).Select(x => x.ChannelId).OfType<int>().ToList();
+        if (device.StandbyChannelId is int scalarChannel) channelIds.Add(scalarChannel);
+        foreach (var channelId in channelIds.Distinct())
+        {
+            if (!ChannelProtocols.Supports(device.Protocol))
+                return new ValidationIssue("device.standby.channelProtocol", nameof(Device.StandbyChannelId),
+                    "该协议无法共享物理通道；备路径不能绑定通道");
+            if (SoftElementByteOrder.Applies(device.Protocol) && !SoftElementByteOrder.IsRtu(device))
+                return new ValidationIssue("device.standby.channelSerialOnly", nameof(Device.StandbyChannelId),
+                    "汇川、信捷、台达只有 RTU 可以绑定备用通道");
+            var channel = await db.Channels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == channelId, ct);
+            if (channel is null)
+                return new ValidationIssue("device.standby.channelNotFound", nameof(Device.StandbyChannelId), "备用通道不存在");
+            if (channel.Protocol != device.Protocol)
+                return new ValidationIssue("device.standby.channelMismatch", nameof(Device.StandbyChannelId),
+                    $"备用通道「{channel.Name}」使用 {channel.Protocol}，与设备协议 {device.Protocol} 不一致");
+        }
         return null;
     }
 

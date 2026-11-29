@@ -29,7 +29,7 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Null(DeviceAcquisitionRules.Validate(device));
         var standby = DeviceAcquisitionRules.StandbyOf(device);
         Assert.Equal("10.0.0.2", standby.Host);
-        Assert.Equal(AcquisitionPathKind.Standby, standby.Path);
+        Assert.Equal(AcquisitionPathKind.Standby, standby.Kind);
         Assert.NotEqual(DeviceAcquisitionRules.PrimaryOf(device).Host, standby.Host);
 
         device.StandbyHost = device.Host; device.StandbyPort = device.Port;
@@ -60,8 +60,8 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Null(DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: false, primaryHealthy: false, now: 11_000));
         var failover = DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: false, primaryHealthy: false, now: 12_000);
         Assert.NotNull(failover);
-        Assert.Equal(AcquisitionPathKind.Standby, failover!.Value.Path);
-        Assert.Contains("切到备路径", failover.Value.Reason);
+        Assert.Equal(DeviceAcquisitionRules.LegacyStandbyPathId, failover!.Value.PathId);
+        Assert.Contains("切到第 1 条备路径", failover.Value.Reason);
 
         state.ActivePath = AcquisitionPathKind.Standby;
         state.ActiveUnhealthySince = null;
@@ -71,7 +71,7 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Null(DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: true, primaryHealthy: true, now: 49_000));
         var back = DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: true, primaryHealthy: true, now: 50_000);
         Assert.NotNull(back);
-        Assert.Equal(AcquisitionPathKind.Primary, back!.Value.Path);
+        Assert.Equal(DeviceAcquisitionRules.PrimaryPathId, back!.Value.PathId);
         Assert.Contains("自动切回", back.Value.Reason);
     }
     [Fact]
@@ -91,7 +91,7 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Null(DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: true, primaryHealthy: true, now: 99_000));
         var back = DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: true, primaryHealthy: true, now: 100_000);
         Assert.NotNull(back);
-        Assert.Equal(AcquisitionPathKind.Primary, back!.Value.Path);
+        Assert.Equal(DeviceAcquisitionRules.PrimaryPathId, back!.Value.PathId);
     }
 
     [Fact]
@@ -216,6 +216,34 @@ public sealed class DeviceAcquisitionPathTests
         var state = new DeviceAcquisitionState { DeviceId = 1, ActivePath = AcquisitionPathKind.Primary, ActiveUnhealthySince = 1_000 };
         Assert.NotNull(DeviceAcquisitionPathService.Evaluate(device, state, false, false, 12_000, localCollectionEnabled: true));
         Assert.Null(DeviceAcquisitionPathService.Evaluate(device, state, false, false, 12_000, localCollectionEnabled: false));
+    }
+
+    [Fact]
+    public void EvaluateFailsOverAlongOrderedStandbyPaths()
+    {
+        var device = new Device
+        {
+            Name = "multi", Host = "10.0.0.1", Port = 502, FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000,
+            AcquisitionPaths =
+            [
+                new DeviceAcquisitionPath { Id = 11, SortOrder = 1, Enabled = true, Host = "10.0.0.2", Port = 502 },
+                new DeviceAcquisitionPath { Id = 12, SortOrder = 2, Enabled = true, Host = "10.0.0.3", Port = 502 }
+            ]
+        };
+        var state = new DeviceAcquisitionState { DeviceId = 1, ActivePath = AcquisitionPathKind.Primary, ActivePathId = 0 };
+        Assert.Null(DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: false, primaryHealthy: false, now: 1_000));
+        var first = DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: false, primaryHealthy: false, now: 11_000);
+        Assert.Equal(11, first!.Value.PathId);
+        state.ActivePath = AcquisitionPathKind.Standby;
+        state.ActivePathId = 11;
+        state.ActiveUnhealthySince = 12_000;
+        var second = DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: false, primaryHealthy: false, now: 22_000);
+        Assert.Equal(12, second!.Value.PathId);
+        state.ActivePathId = 12;
+        state.ActiveUnhealthySince = null;
+        Assert.Null(DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: true, primaryHealthy: true, now: 23_000));
+        var back = DeviceAcquisitionPathService.Evaluate(device, state, activeHealthy: true, primaryHealthy: true, now: 53_000);
+        Assert.Equal(DeviceAcquisitionRules.PrimaryPathId, back!.Value.PathId);
     }
 
     [Fact]

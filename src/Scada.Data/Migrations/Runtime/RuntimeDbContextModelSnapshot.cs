@@ -570,6 +570,11 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<int>("ActivePath")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("ActivePathId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<long?>("ActiveUnhealthySince")
                         .HasColumnType("INTEGER");
 
@@ -593,6 +598,8 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasKey("DeviceId");
 
                     b.HasIndex("ActivePath");
+
+                    b.HasIndex("ActivePathId");
 
                     b.ToTable("DeviceAcquisitionStates", (string)null);
                 });

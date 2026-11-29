@@ -11,6 +11,7 @@ public sealed class PrimaryDeviceAcquisitionPaths : IDeviceAcquisitionPaths
     public Device Apply(Device device) => device;
     public bool HasStandby(Device device) => false;
     public AcquisitionPathKind Current(int deviceId) => AcquisitionPathKind.Primary;
+    public int CurrentPathId(int deviceId) => DeviceAcquisitionRules.PrimaryPathId;
     public event Action<int, AcquisitionPathKind, string>? PathChanged
     {
         add { }

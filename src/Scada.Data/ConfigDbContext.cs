@@ -19,6 +19,7 @@ public class ConfigDbContext : DbContext
     }
 
     public DbSet<Device> Devices => Set<Device>();
+    public DbSet<DeviceAcquisitionPath> DeviceAcquisitionPaths => Set<DeviceAcquisitionPath>();
     public DbSet<AcquisitionChannel> Channels => Set<AcquisitionChannel>();
     public DbSet<Tag> Tags => Set<Tag>();
     public DbSet<TagDependency> TagDependencies => Set<TagDependency>();

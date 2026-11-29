@@ -95,6 +95,7 @@ public sealed class AcquisitionRoutingTests
             Path == AcquisitionPathKind.Standby ? DeviceAcquisitionRules.StandbyOf(device) : DeviceAcquisitionRules.PrimaryOf(device);
         public Device Apply(Device device) => DeviceAcquisitionRules.Apply(device, Resolve(device));
         public bool HasStandby(Device device) => DeviceAcquisitionRules.HasStandby(device);
+        public int CurrentPathId(int deviceId) => Current(deviceId) == AcquisitionPathKind.Primary ? 0 : -1;
         public AcquisitionPathKind Current(int deviceId) => Path;
         public event Action<int, AcquisitionPathKind, string>? PathChanged { add { } remove { } }
     }
