@@ -29,7 +29,7 @@ export interface ControlStep {
 }
 export interface ControlSequence { id: number; name: string; areaId: number; unitId?: number | null; description: string | null; dualApproval: boolean; revision: number; updatedTs: number; updatedBy: string | null; steps: ControlStep[] }
 export interface ControlStepResult { index: number; stepId?: string | null; type?: string; executions?: number; name: string; tagId: number | null; value: number; status: string; message: string | null; startedTs: number | null; endedTs: number | null }
-export interface ControlRun { id: number; sequenceId: number; sequenceName: string; areaId: number; status: string; startedTs: number; endedTs: number | null; startedBy: string; approvedBy: string | null; message: string | null; steps: ControlStepResult[] }
+export interface ControlRun { id: number; sequenceId: number; sequenceName: string; areaId: number; status: string; startedTs: number; endedTs: number | null; startedBy: string; approvedBy: string | null; message: string | null; steps: ControlStepResult[]; definition?: ControlStep[] | null }
 export type ControlSubmission = CommandSubmissionResult & { pending?: boolean; approvalId?: string | null; refusals?: string[] | null }
 
 

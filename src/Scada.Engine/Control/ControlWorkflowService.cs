@@ -229,7 +229,8 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         {
             SequenceId = sequence.Id, SequenceName = sequence.Name, AreaId = sequence.AreaId, Status = ControlRunStatus.Running, StartedTs = ScadaTime.NowMs(),
             StartedByUserId = actor.UserId, StartedBy = actor.UserName, ApprovedBy = approvedBy,
-            StepsJson = JsonSerializer.Serialize(InitialResults(steps), Json)
+            StepsJson = JsonSerializer.Serialize(InitialResults(steps), Json),
+            DefinitionJson = JsonSerializer.Serialize(steps, Json)
         };
         runtime.ControlSequenceRuns.Add(run);
         await db.SaveChangesAsync(ct);

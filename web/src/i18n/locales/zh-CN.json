@@ -3103,7 +3103,13 @@
     "dnp3ClockSyncHelp": "默认开启，但不是连通的前置条件：同步失败仍保持已连接。",
     "dnp3DeviceTimeUtc": "子站时标按 UTC 解释",
     "dnp3Unsolicited": "允许子站自发上送",
-    "dnp3UnsolicitedHelp": "可选。开启后在连接时请求允许 Class 1–3 自发报文。"
+    "dnp3UnsolicitedHelp": "可选。开启后在连接时请求允许 Class 1–3 自发报文。",
+    "keyenceLabel": "基恩士 KV（上位链路）",
+    "keyenceNotice": "KV 上位链路客户端，TCP 默认端口 8501。适用于已打开上位链路的 KV-Nano、KV-3000、KV-5000、KV-5500、KV-7500、KV-8000。地址用软元件，如 DM100、DM100.0、MR200。不含串口上位链路。",
+    "keyenceAddressPlaceholder": "DM100、DM100.0、MR200、R100",
+    "keyenceAddressHelp": "字软元件 DM/EM/FM/ZF/W/TM/CM/TC/TS/CC/CS/AT/CTH/CTC，格式由数据类型决定（可写 .U/.S/.D/.L/.F/.DF）。Bool 字位写成 DM100.0。位软元件 R/B/MR/LR/CR/VB/T/C 只用于 Bool；T 与 C 是触点，只读。",
+    "keyenceMaxBatch": "单次读取个数",
+    "keyenceMaxBatchHelp": "连续软元件合并成一条 RDS 的上限。1～256，默认 64。"
   },
   "realtimeView": {
     "confirmTextTitle": "确认写入文本",

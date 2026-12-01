@@ -521,6 +521,9 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("DefinitionJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("EndedTs")
                         .HasColumnType("INTEGER");
 
@@ -2135,11 +2138,13 @@ namespace Scada.Data.Migrations.Runtime
 
             modelBuilder.Entity("Scada.Core.Entities.AlarmActivity", b =>
                 {
-                    b.HasOne("Scada.Core.Entities.AlarmEvent", null)
+                    b.HasOne("Scada.Core.Entities.AlarmEvent", "Event")
                         .WithMany()
                         .HasForeignKey("AlarmEventId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Event");
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.AlarmNotificationLog", b =>

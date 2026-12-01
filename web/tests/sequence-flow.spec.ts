@@ -115,3 +115,34 @@ test('Vue Flow condition links delete, reconnect and save without losing branch 
   expect(saved.steps).toHaveLength(3)
   await request.delete(`/api/control/sequences/${sequence.id}`, { headers: admin.headers })
 })
+
+test('run chart keeps the definition from when the run started', async ({ page, request }) => {
+  const admin = await auth(request)
+  const name = `冻结图-${Date.now()}`
+  const created = await (await request.post('/api/control/sequences', { headers: admin.headers, data: {
+    name, areaId: 1, dualApproval: false,
+    steps: [
+      { id: 's1', type: 'wait', name: '等', expression: '1 == 1', timeoutMs: 1000, next: 's2', x: 40, y: 20 },
+      { id: 's2', type: 'end', name: '结束', x: 40, y: 160 }
+    ]
+  } })).json()
+  const grant = await (await request.post(`/api/control/sequences/${created.id}/check-start`, { headers: admin.headers })).json()
+  const started = await (await request.post(`/api/control/sequences/${created.id}/start`, { headers: admin.headers, data: { confirmed: true, challenge: grant.challenge } })).json()
+  await expect.poll(async () => (await (await request.get(`/api/control/runs/${started.runId}`, { headers: admin.headers })).json()).status).toBe('Completed')
+  const put = await request.put(`/api/control/sequences/${created.id}`, { headers: admin.headers, data: {
+    name, areaId: 1, dualApproval: false, revision: created.revision,
+    steps: [{ id: 's9', type: 'end', name: '新结束', x: 40, y: 20 }]
+  } })
+  expect(put.ok()).toBeTruthy()
+
+  await signIn(page, admin)
+  await page.goto('/control')
+  await page.getByRole('tab', { name: '顺控' }).click()
+  await page.locator(`[data-test="run-flow-${started.runId}"]`).click()
+  const dialog = page.locator('[data-test="run-flow-dialog"]')
+  await expect(dialog.locator('[data-test="flow-node-s1"]')).toBeVisible()
+  await expect(dialog.locator('[data-test="flow-node-s2"]')).toBeVisible()
+  await expect(dialog.locator('[data-test="flow-node-s9"]')).toHaveCount(0)
+  await expect(dialog.locator('[data-test="run-flow-stale"]')).toHaveCount(0)
+  await request.delete(`/api/control/sequences/${created.id}`, { headers: admin.headers })
+})

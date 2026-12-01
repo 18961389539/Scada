@@ -22,7 +22,7 @@ public sealed class DeviceDriverFactory : IDeviceDriverFactory
         ProtocolType.ModbusTcp, ProtocolType.ModbusRtu, ProtocolType.ModbusAscii, ProtocolType.ModbusRtuOverTcp,
         ProtocolType.SiemensS7, ProtocolType.OpcUa, ProtocolType.Mqtt, ProtocolType.SparkplugB,
         ProtocolType.MitsubishiMc, ProtocolType.OmronFins, ProtocolType.Iec104, ProtocolType.BacnetIp,
-        ProtocolType.OpcDa, ProtocolType.EtherNetIp, ProtocolType.Inovance, ProtocolType.Xinje, ProtocolType.Delta, ProtocolType.Dnp3
+        ProtocolType.OpcDa, ProtocolType.EtherNetIp, ProtocolType.Inovance, ProtocolType.Xinje, ProtocolType.Delta, ProtocolType.Dnp3, ProtocolType.Keyence
     };
 
     private readonly ILogger _log;
@@ -56,7 +56,8 @@ public sealed class DeviceDriverFactory : IDeviceDriverFactory
             [ProtocolType.Inovance] = new("Inovance", () => new Inovance.InovanceDriver()),
             [ProtocolType.Xinje] = new("Xinje", () => new Xinje.XinjeDriver()),
             [ProtocolType.Delta] = new("Delta", () => new Delta.DeltaDriver()),
-            [ProtocolType.Dnp3] = new("Dnp3", () => new Dnp3.Dnp3Driver())
+            [ProtocolType.Dnp3] = new("Dnp3", () => new Dnp3.Dnp3Driver()),
+            [ProtocolType.Keyence] = new("Keyence", () => new Keyence.KeyenceDriver())
             // IEC 61850 没有内置实现：libiec61850 为 GPLv3/商业双许可，不能随产品分发。
             // 由插件提供；未安装插件时 Iec61850Spec 会阻止设备启用，工厂再兜底报清晰错误。
         };

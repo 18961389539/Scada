@@ -147,6 +147,7 @@ export function protocolLabel(protocol: string): string {
   if (protocol === 'Inovance') return tr('protocols.inovanceLabel')
   if (protocol === 'Xinje') return tr('protocols.xinjeLabel')
   if (protocol === 'Delta') return tr('protocols.deltaLabel')
+  if (protocol === 'Keyence') return tr('protocols.keyenceLabel')
   return protocolDef(protocol)?.label ?? protocol
 }
 

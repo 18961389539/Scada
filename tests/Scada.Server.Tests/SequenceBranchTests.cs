@@ -280,4 +280,31 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
         var confirmOkRun = await Ok(await admin.GetAsync($"/api/control/runs/{confirmOkId}"));
         Assert.Equal("Completed", confirmOkRun.GetProperty("status").GetString());
     }
+
+    [Fact]
+    public async Task RunKeepsTheDefinitionItStartedWith()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var name = "冻结" + U();
+        var created = await Ok(await SaveAsync(admin, name, [
+            new { id = "s1", type = "wait", name = "等", expression = "1 == 1", timeoutMs = 1000, next = "s2" },
+            new { id = "s2", type = "end", name = "结束" }]));
+        var id = created.GetProperty("id").GetInt32();
+        var revision = created.GetProperty("revision").GetInt64();
+        var run = await RunAsync(admin, id);
+        Assert.Equal(["s1", "s2"], run.GetProperty("definition").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToArray());
+
+        var listed = (await Ok(await admin.GetAsync($"/api/control/runs?sequenceId={id}"))).EnumerateArray().Single();
+        Assert.False(listed.TryGetProperty("definition", out _));
+
+        await Ok(await admin.PutAsJsonAsync($"/api/control/sequences/{id}", new
+        {
+            name, areaId = _site.AreaA, dualApproval = false, revision,
+            steps = new object[] { new { id = "s9", type = "end", name = "新结束" } }
+        }));
+        var again = await Ok(await admin.GetAsync($"/api/control/runs/{run.GetProperty("id").GetInt32()}"));
+        Assert.Equal(["s1", "s2"], again.GetProperty("definition").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToArray());
+        var current = (await Ok(await admin.GetAsync("/api/control/sequences"))).EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == id);
+        Assert.Equal("s9", current.GetProperty("steps")[0].GetProperty("id").GetString());
+    }
 }

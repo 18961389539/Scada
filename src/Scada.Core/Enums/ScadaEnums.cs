@@ -26,7 +26,9 @@ public enum ProtocolType
     // 台达 DVP / AS：软元件换成 Modbus 地址。两系列的区首地址不同。
     Delta = 17,
     // DNP3 TCP 主站（出站客户端）。不做从站、安全认证或文件传输。
-    Dnp3 = 18
+    Dnp3 = 18,
+    // 基恩士 KV 上位链路（TCP，默认 8501）。地址是软元件，如 DM100、MR200。
+    Keyence = 19
 }
 public enum OpcSecurityMode { None = 0, Sign = 1, SignAndEncrypt = 2 }
 public enum OpcSecurityPolicy { Basic256Sha256 = 0, Aes128Sha256RsaOaep = 1, Aes256Sha256RsaPss = 2, None = 3 }

@@ -180,7 +180,8 @@
   <SequenceEditorDialog ref="sequenceDialog" :areas="configurableAreas" :tags="configurableTags" :tag-name="tagName" :describe-step="describeStep" @saved="reloadSequences" />
 
   <el-dialog v-model="runFlowVisible" :title="runFlow ? $t('controlView.k27f0ec', [runFlow.id, runFlow.sequenceName, runLabels[runFlow.status] ?? runFlow.status]) : ''" width="1000px" data-test="run-flow-dialog" @opened="fitRunFlow">
-    <template v-if="runFlow && runFlowSteps">
+    <div v-if="runFlow && runFlowChartPending" v-loading="true" style="min-height: 80px" data-test="run-flow-pending" />
+    <template v-else-if="runFlow && runFlowSteps">
       <div v-if="runFlowFailure" class="run-failure" :class="runFlow.status === 'Failed' ? 'is-failed' : 'is-aborted'" data-test="run-failure">
         <div class="run-failure-head">
           <el-tag size="small" :class="{ 'tag-quiet': listedType(runType, runFlow.status) == null }" :type="listedType(runType, runFlow.status)">{{ runLabels[runFlow.status] ?? runFlow.status }}</el-tag>
@@ -193,7 +194,7 @@
       </div>
       <!-- 有摘要块时把画布收窄，总高度与原来持平，避免流程图被挤出可视区 -->
       <SequenceFlow ref="runFlowRef" :steps="runFlowSteps" :results="runFlow.steps" :describe="describeStep" :height="runFlowFailure ? 440 : 520" />
-      <p v-if="runFlowRevisionChanged" class="tiny muted">{{ $t('controlView.k00bc51') }}</p>
+      <p v-if="runFlowRevisionChanged" class="tiny muted" data-test="run-flow-stale">{{ $t('controlView.k00bc51') }}</p>
     </template>
     <p v-else class="muted">{{ $t('controlView.kf65452') }}</p>
     <template #footer>
@@ -528,8 +529,16 @@ async function reloadSequences(): Promise<void> {
 const runFlowVisible = ref(false), runFlowId = ref<number | null>(null)
 const runFlow = computed(() => runs.value.find(r => r.id === runFlowId.value) ?? null)
 const runFlowSequence = computed(() => sequences.value.find(s => s.id === runFlow.value?.sequenceId) ?? null)
-const runFlowSteps = computed(() => runFlowSequence.value?.steps ?? null)
-const runFlowRevisionChanged = computed(() => !!runFlow.value && !!runFlowSequence.value && runFlowSequence.value.updatedTs > runFlow.value.startedTs)
+// undefined：单条运行还没返回；null：没有快照（旧运行）；数组：启动时冻结的步骤图。
+const runFlowDefinition = ref<ControlStep[] | null | undefined>(undefined)
+const runFlowChartPending = computed(() => runFlowDefinition.value === undefined)
+const runFlowSteps = computed(() => {
+  const frozen = runFlowDefinition.value
+  if (Array.isArray(frozen) && frozen.length > 0) return frozen
+  if (frozen === undefined) return null
+  return runFlowSequence.value?.steps ?? null
+})
+const runFlowRevisionChanged = computed(() => runFlowDefinition.value === null && !!runFlow.value && !!runFlowSequence.value && runFlowSequence.value.updatedTs > runFlow.value.startedTs)
 // 失败/中止的运行，光看节点图看不出「哪一步失败、为什么、现场动到哪一步了」。
 // 这里把操作员真正要判断的三件事算出来：失败原因、已执行（现场已被改变）、未执行。
 const runFlowFailure = computed(() => {
@@ -549,7 +558,25 @@ const runFlowFailure = computed(() => {
     unknown
   }
 })
-function openRunFlow(row: ControlRun): void { runFlowId.value = row.id; runFlowVisible.value = true }
+let runFlowToken = 0
+function openRunFlow(row: ControlRun): void {
+  runFlowId.value = row.id
+  runFlowDefinition.value = undefined
+  runFlowVisible.value = true
+  void loadRunDefinition(row.id)
+}
+async function loadRunDefinition(id: number): Promise<void> {
+  const token = ++runFlowToken
+  try {
+    const detail = await controlApi.run(id)
+    if (token !== runFlowToken || runFlowId.value !== id) return
+    const definition = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail.definition : null
+    runFlowDefinition.value = Array.isArray(definition) && definition.length > 0 ? definition : null
+  } catch {
+    if (token !== runFlowToken || runFlowId.value !== id) return
+    runFlowDefinition.value = null
+  }
+}
 function runIdFromQuery(value: unknown): number | null {
   const id = Number(value)
   return Number.isSafeInteger(id) && id > 0 ? id : null

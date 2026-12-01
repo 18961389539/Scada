@@ -350,7 +350,7 @@ public static class ControlEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var run = await runtime.ControlSequenceRuns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-            return run is null || !(await http.GetAccessAsync()).Has(Permission.View, run.AreaId) ? Results.NotFound() : Results.Ok(RunView(run));
+            return run is null || !(await http.GetAccessAsync()).Has(Permission.View, run.AreaId) ? Results.NotFound() : Results.Ok(RunView(run, includeDefinition: true));
         });
         group.MapPost("/runs/{id:int}/abort", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlWorkflowService workflow, CancellationToken ct) =>
         {
@@ -530,11 +530,21 @@ public static class ControlEndpoints
         });
 
     private static object View(ControlSequence x) => new { x.Id, x.Name, x.AreaId, x.UnitId, x.Description, x.DualApproval, x.Revision, x.UpdatedTs, x.UpdatedBy, steps = ControlWorkflowService.Steps(x) };
-    private static object RunView(ControlSequenceRun x) => new
+    // 列表不带定义快照：顺控页按秒轮询，一次最多 200 条，整图放进列表会把轮询撑大。打开流程图时走单条接口。
+    private static object RunView(ControlSequenceRun x, bool includeDefinition = false)
     {
-        x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message,
-        steps = JsonSerializer.Deserialize<List<ControlStepResult>>(x.StepsJson, ControlWorkflowService.Json)
-    };
+        var steps = JsonSerializer.Deserialize<List<ControlStepResult>>(x.StepsJson, ControlWorkflowService.Json);
+        if (!includeDefinition)
+            return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps };
+        return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, definition = DefinitionOf(x) };
+    }
+
+    private static List<ControlSequenceStep>? DefinitionOf(ControlSequenceRun x)
+    {
+        if (string.IsNullOrWhiteSpace(x.DefinitionJson)) return null;
+        try { return JsonSerializer.Deserialize<List<ControlSequenceStep>>(x.DefinitionJson, ControlWorkflowService.Json); }
+        catch (JsonException) { return null; }
+    }
     private static ControlPoint Copy(ControlPoint p) => new()
     {
         Id = p.Id, TagId = p.TagId, RequireConfirm = p.RequireConfirm, DualApproval = p.DualApproval, ApprovalTimeoutSec = p.ApprovalTimeoutSec, PermitExpression = p.PermitExpression,

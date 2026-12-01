@@ -3103,7 +3103,13 @@
     "dnp3ClockSyncHelp": "Enabled by default, but not a connectivity precondition: a failed sync still leaves the connection up.",
     "dnp3DeviceTimeUtc": "Interpret outstation timestamps as UTC",
     "dnp3Unsolicited": "Allow unsolicited responses",
-    "dnp3UnsolicitedHelp": "Optional. When enabled, the master requests Class 1–3 unsolicited responses after connect."
+    "dnp3UnsolicitedHelp": "Optional. When enabled, the master requests Class 1–3 unsolicited responses after connect.",
+    "keyenceLabel": "Keyence KV (host link)",
+    "keyenceNotice": "KV host-link client. TCP port 8501 by default. For KV-Nano, KV-3000, KV-5000, KV-5500, KV-7500 and KV-8000 with host link enabled. Addresses are soft elements such as DM100, DM100.0 and MR200. Serial host link is not included.",
+    "keyenceAddressPlaceholder": "DM100, DM100.0, MR200, R100",
+    "keyenceAddressHelp": "Word devices DM/EM/FM/ZF/W/TM/CM/TC/TS/CC/CS/AT/CTH/CTC. The data type selects .U/.S/.D/.L/.F/.DF. A Bool bit inside a word is written DM100.0. Bit devices R/B/MR/LR/CR/VB/T/C are Bool only; timer contact T and counter contact C are read-only.",
+    "keyenceMaxBatch": "Values per read",
+    "keyenceMaxBatchHelp": "Maximum number of consecutive elements merged into one RDS. 1–256, default 64."
   },
   "realtimeView": {
     "confirmTextTitle": "Confirm text write",

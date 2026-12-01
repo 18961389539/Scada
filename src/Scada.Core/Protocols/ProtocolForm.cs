@@ -265,4 +265,16 @@ public static class ProtocolForms
         AddressHelpKey: "protocols.dnp3AddressHelp",
         NoticeKey: "protocols.dnp3Notice",
         LabelKey: "protocols.dnp3Label");
+
+    public static ProtocolFormSpec Keyence { get; } = new(
+        DefaultPort: 8501,
+        Fields:
+        [
+            FormField.Number("maxBatch", 64, labelKey: "protocols.keyenceMaxBatch", min: 1, max: 256, helpKey: "protocols.keyenceMaxBatchHelp"),
+        ],
+        AddressPlaceholder: "",
+        AddressPlaceholderKey: "protocols.keyenceAddressPlaceholder",
+        AddressHelpKey: "protocols.keyenceAddressHelp",
+        NoticeKey: "protocols.keyenceNotice",
+        LabelKey: "protocols.keyenceLabel");
 }

@@ -153,6 +153,8 @@ public class ControlSequenceRun
     public string StartedBy { get; set; } = "";
     public string? ApprovedBy { get; set; }
     public string StepsJson { get; set; } = "[]"; // ControlStepResult 数组
+    // 启动时的步骤定义（规范化后的 ControlSequenceStep 数组）。空表示这次运行早于快照，流程图回退到当前定义。
+    public string? DefinitionJson { get; set; }
     public string? Message { get; set; }
 }
 
