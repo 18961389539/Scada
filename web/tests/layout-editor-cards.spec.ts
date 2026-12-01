@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures'
+import { test, expect, type Page, mockProtocolCatalog } from './fixtures'
 import type { HmiLayout, HmiMonitor, HmiRegion, HmiWorkstation } from '../src/api/hmiLayouts'
 
 const region = (id = 'pump', overrides: Partial<HmiRegion> = {}): HmiRegion => ({ id, kind: 'screen', screenId: 10, title: '监视泵组', row: 1, col: 1, rowSpan: 2, colSpan: 2, ...overrides })
@@ -50,6 +50,7 @@ async function fixture(page: Page, monitors = [monitor('主屏'), monitor('副�
     if (path === '/api/alarms/summary') return route.fulfill({ json: { unack: 0, acked: 0, rtnUnack: 0, flood: false } })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   return state
 }
 const control = (page: Page, name: string) => page.locator(`[data-test="${name}"]:visible`)

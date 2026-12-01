@@ -1,4 +1,4 @@
-import { revealConsoleControl, test, expect, type Page, type APIRequestContext } from './fixtures'
+import { revealConsoleControl, test, expect, type Page, type APIRequestContext, mockProtocolCatalog } from './fixtures'
 import path from 'node:path'
 import type { HmiLayout, HmiLayoutDocument, HmiLayoutVersion } from '../src/api/hmiLayouts'
 
@@ -167,6 +167,7 @@ async function mockFixture(page: Page) {
     if (pathname === '/api/alarms/summary') return route.fulfill({ json: { unack: 0, acked: 0, rtnUnack: 0, flood: false } })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   return state
 }
 

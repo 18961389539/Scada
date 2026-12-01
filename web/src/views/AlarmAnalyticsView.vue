@@ -42,7 +42,12 @@
           <el-tooltip :content="$t('alarmAnalytics.ratingHint', [th.acceptablePer10Min, th.manageablePer10Min])" placement="top">
             <div class="card" :class="ratingClass" data-test="kpi-rate10"><div class="value">{{ kpi.perOperator10Min }}</div><div class="label">{{ $t('alarmAnalytics.per10', [kpi.operatorPositions]) }} · {{ $t(`alarmAnalytics.rating.${kpi.rating}`) }}</div></div>
           </el-tooltip>
-          <div class="card" :class="{ bad: kpi.perOperatorHour > hourLimits.manageable, warn: kpi.perOperatorHour > hourLimits.acceptable && kpi.perOperatorHour <= hourLimits.manageable }"><div class="value">{{ kpi.perOperatorHour }}</div><div class="label">{{ $t('alarmAnalytics.perHour') }}</div></div>
+          <div
+            class="card"
+            :class="{ bad: kpi.perOperatorHour > hourLimits.manageable, warn: kpi.perOperatorHour > hourLimits.acceptable && kpi.perOperatorHour <= hourLimits.manageable }">
+            <div class="value">{{ kpi.perOperatorHour }}</div>
+            <div class="label">{{ $t('alarmAnalytics.perHour') }}</div>
+          </div>
           <div class="card" :class="{ bad: kpi.perOperatorDay > dayLimits.manageable, warn: kpi.perOperatorDay > dayLimits.acceptable && kpi.perOperatorDay <= dayLimits.manageable }"><div class="value">{{ kpi.perOperatorDay }}</div><div class="label">{{ $t('alarmAnalytics.perDay') }}</div></div>
           <div class="card" :class="{ bad: kpi.peak10Min > th.floodStartPer10Min * kpi.operatorPositions }"><div class="value">{{ kpi.peak10Min }}</div><div class="label">{{ $t('alarmAnalytics.peak10') }}</div></div>
           <div class="card" :class="{ bad: kpi.percentTimeInFlood > 1 }" data-test="kpi-flood"><div class="value">{{ kpi.percentTimeInFlood }}%</div><div class="label">{{ $t('alarmAnalytics.floodPct', [kpi.floods.length]) }}</div></div>
@@ -51,8 +56,18 @@
           <div class="card" :class="{ warn: kpi.standing.length > 0 }"><div class="value">{{ kpi.standing.length }} / {{ kpi.stale.length }}</div><div class="label">{{ $t('alarmAnalytics.standingStale', [th.standingHours]) }}</div></div>
           <div class="card"><div class="value">{{ kpi.shelveCount }} · {{ kpi.shelvedHours }}h</div><div class="label">{{ $t('alarmAnalytics.shelved') }}</div></div>
           <div class="card"><div class="value">{{ kpi.suppressed }} · {{ kpi.suppressedHours }}h</div><div class="label">{{ $t('alarmAnalytics.suppressed') }}</div></div>
-          <div class="card clickable" role="button" tabindex="0" data-test="kpi-fleeting" @click="drillFleeting" @keydown.enter.prevent="drillFleeting" @keydown.space.prevent="drillFleeting"><div class="value">{{ kpi.fleetingTotal }}</div><div class="label">{{ $t('alarmAnalytics.fleetingCard', [th.fleetingSec]) }}</div></div>
-          <div class="card clickable" role="button" tabindex="0" data-test="kpi-chattering" @click="drillChattering" @keydown.enter.prevent="drillChattering" @keydown.space.prevent="drillChattering"><div class="value">{{ kpi.chattering }}</div><div class="label">{{ $t('alarmAnalytics.chatteringCard') }}</div></div>
+          <div
+            class="card clickable" role="button" tabindex="0" data-test="kpi-fleeting" @click="drillFleeting"
+            @keydown.enter.prevent="drillFleeting" @keydown.space.prevent="drillFleeting">
+            <div class="value">{{ kpi.fleetingTotal }}</div>
+            <div class="label">{{ $t('alarmAnalytics.fleetingCard', [th.fleetingSec]) }}</div>
+          </div>
+          <div
+            class="card clickable" role="button" tabindex="0" data-test="kpi-chattering" @click="drillChattering"
+            @keydown.enter.prevent="drillChattering" @keydown.space.prevent="drillChattering">
+            <div class="value">{{ kpi.chattering }}</div>
+            <div class="label">{{ $t('alarmAnalytics.chatteringCard') }}</div>
+          </div>
         </div>
 
         <el-row :gutter="16">
@@ -136,7 +151,11 @@
           <el-tab-pane :label="$t('alarmAnalytics.tabSuggestions', [report.suggestions.length])" name="suggestions">
             <el-alert type="info" :closable="false" show-icon :title="$t('alarmAnalytics.suggestionsNote')" class="note" />
             <el-table :data="report.suggestions" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-suggestions">
-              <el-table-column :label="$t('alarmAnalytics.kind')" width="110" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :type="row.severity >= 3 ? 'danger' : row.severity === 2 ? 'warning' : 'info'">{{ $t(`alarmAnalytics.kinds.${row.kind}`) }}</el-tag></template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.kind')" width="110" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <el-tag size="small" :type="row.severity >= 3 ? 'danger' : row.severity === 2 ? 'warning' : 'info'">{{ $t(`alarmAnalytics.kinds.${row.kind}`) }}</el-tag>
+                </template>
+              </el-table-column>
               <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="160" show-overflow-tooltip />
               <el-table-column :label="$t('alarmAnalytics.advice')" min-width="220" show-overflow-tooltip><template #default="{ row }">{{ $t(`alarmAnalytics.advices.${row.kind}`) }}</template></el-table-column>
               <el-table-column :label="$t('alarmAnalytics.evidence')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ kv(row.evidence) }}</template></el-table-column>

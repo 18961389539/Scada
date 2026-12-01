@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 报警值是判断严重程度的直接依据。只显示「500.00」而不带单位时，
 // 一屏里压力、温度、流量混排，操作员得靠报警文案去猜量级；开关量再套两位小数
@@ -21,6 +21,7 @@ async function openAlarms(page: Page, request: APIRequestContext) {
     localStorage.setItem('scada_user', JSON.stringify(user))
   }, auth)
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
   await page.route(url => url.pathname === '/api/alarms/page', route => route.fulfill({ json: { items: alarms, total: alarms.length } }))
   await page.route(url => url.pathname === '/api/alarms/summary', route => route.fulfill({
     json: { unack: alarms.length, acked: 0, rtnUnack: 0, shelved: 0, suppressed: 0, chattering: 0, shelvedRules: 0, outOfServiceRules: 0, flood: { active: false } }

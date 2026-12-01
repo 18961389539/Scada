@@ -82,6 +82,33 @@
   --scada-alarm-returned-ink: #c4cfdd;
   --scada-alarm-returned-bg: #eef2f6;
 
+  /* Operator console, kiosk and layout previews: always dark, independent of html.dark */
+  --console-bg: #0d1622;
+  --console-bg-deep: #0a111b;
+  --console-panel: #101b2d;
+  --console-header: #1b2838;
+  --console-banner: #1a2533;
+  --console-group: #172438;
+  --console-raised: #22344d;
+  --console-divider: #1f2d3f;
+  --console-table-border: #304159;
+  --console-border: #22344d;
+  --console-border-strong: #3b5878;
+  --console-text: #dce6f0;
+  --console-text-secondary: #b6c4d5;
+  --console-text-muted: #a7bacd;
+  --console-link: #afd5ff;
+  --console-focus: #94c9ff;
+  --console-accent: #61ddaa;
+  --console-accent-ink: #aaf0d0;
+  --console-accent-bg: #244d46;
+  --console-notice-bg: #3a2a10;
+  --console-notice-ink: #ffe8c2;
+  --console-warning-bg: #5c3b10;
+  --console-critical-bg: #7a1010;
+  --console-danger-ink: #ffd9d9;
+  --console-nav-tile: #2c3e50;
+
   /* Radius & elevation */
   --scada-radius-sm: 6px;
   --scada-radius: 9px;

@@ -50,7 +50,12 @@
 
   <div v-if="centerTab === 'archives'" class="panel" style="margin-top: 12px">
     <div class="toolbar"><h3>{{ $t('reportCenterView.kb11f52') }}</h3><span class="hint">{{ selected ? $t('reportCenterView.k11d276', [selected.name]) : $t('ux.reports.allArchives') }}</span><span class="spacer" />
-      <el-select :model-value="selected?.id" clearable filterable :placeholder="$t('ux.reports.templateFilter')" :aria-label="$t('ux.reports.templateFilter')" data-test="report-archive-template" style="width: 240px" @change="filterArchives"><el-option v-for="template in templates" :key="template.id" :value="template.id" :label="template.name" /></el-select>
+      <el-select
+        :model-value="selected?.id" clearable filterable :placeholder="$t('ux.reports.templateFilter')"
+        :aria-label="$t('ux.reports.templateFilter')" data-test="report-archive-template" style="width: 240px"
+        @change="filterArchives">
+        <el-option v-for="template in templates" :key="template.id" :value="template.id" :label="template.name" />
+      </el-select>
       <el-button v-if="selected" link @click="selectTemplate(null)">{{ $t('reportCenterView.k82f076') }}</el-button></div>
     <el-table v-loading="loading" :data="runs" row-key="id" :empty-text="readError && !runs.length ? readError : $t('reportCenterView.kc50145')" data-test="report-run-table">
       <el-table-column :label="$t('reportCenterView.kca53e6')" min-width="200" show-overflow-tooltip><template #default="{ row }"><strong>{{ row.templateName }}</strong> <el-tag class="tag-quiet" :type="undefined" size="small">v{{ row.version }}</el-tag>
@@ -61,7 +66,13 @@
       <el-table-column :label="$t('reportCenterView.k4af806')" width="150"><template #default="{ row }">
         <el-tag v-if="row.signed" class="tag-quiet" size="small" :data-test="`report-signed-${row.id}`">{{ $t('reportCenterView.kd7dfc4') }}</el-tag>
         <el-tooltip v-else :content="row.signatureError ?? $t('reportCenterView.k3d1f9f')"><el-tag size="small" type="warning">{{ $t('reportCenterView.k7bda7d') }}</el-tag></el-tooltip>
-        <div><el-tag size="small" :class="{ 'tag-quiet': (row.approvalStatus ?? 'none') === 'approved' }" :type="statusTypes[(row.approvalStatus ?? 'none') as ApprovalStatus]" :data-test="`report-approval-${row.id}`">{{ statusLabels[(row.approvalStatus ?? 'none') as ApprovalStatus] }}</el-tag></div></template></el-table-column>
+        <div>
+          <el-tag
+            size="small" :class="{ 'tag-quiet': (row.approvalStatus ?? 'none') === 'approved' }"
+            :type="statusTypes[(row.approvalStatus ?? 'none') as ApprovalStatus]" :data-test="`report-approval-${row.id}`">{{ statusLabels[(row.approvalStatus ?? 'none') as ApprovalStatus] }}</el-tag>
+        </div>
+        </template>
+        </el-table-column>
       <el-table-column :label="$t('reportCenterView.kf3ea6d')" width="260"><template #default="{ row }">
         <el-button link type="primary" :data-test="`report-view-${row.id}`" @click="preview(row)">{{ $t('reportCenterView.kf7acef') }}</el-button>
         <el-button link :disabled="!!row.purgedTs" @click="download(row, 'xlsx')">Excel</el-button>
@@ -94,7 +105,11 @@
     </el-table>
   </el-dialog>
 
-  <el-dialog v-model="verifier" :title="verifyRun ? $t('reportCenterView.k9f1581', [verifyRun.templateName, verifyRun.periodKey, verifyRun.version]) : $t('reportCenterView.kc1c297')" width="820px" :close-on-click-modal="!signing" :close-on-press-escape="!signing" :show-close="!signing" data-test="report-verify-dialog">
+  <el-dialog
+    v-model="verifier"
+    :title="verifyRun ? $t('reportCenterView.k9f1581', [verifyRun.templateName, verifyRun.periodKey, verifyRun.version]) : $t('reportCenterView.kc1c297')"
+    width="820px" :close-on-click-modal="!signing" :close-on-press-escape="!signing" :show-close="!signing"
+    data-test="report-verify-dialog">
     <div v-if="verifyLoading" v-loading="true" style="min-height: 100px" data-test="report-verify-loading" />
     <el-alert v-if="verifyError" :title="verifyError" type="error" :closable="false" show-icon data-test="report-verify-error" />
     <template v-if="verification">
@@ -105,7 +120,11 @@
         <span v-if="verification.signerThumbprint && verification.currentThumbprint !== verification.signerThumbprint"> {{ $t('reportCenterView.k031115') }}</span></div>
       <el-table :data="verification.files" size="small">
         <el-table-column prop="format" :label="$t('reportCenterView.k49deaf')" width="70" show-overflow-tooltip />
-        <el-table-column label="SHA256" width="90" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :type="row.hashOk ? 'success' : 'danger'">{{ row.hashOk ? $t('reportCenterView.k5ab754') : row.exists ? $t('reportCenterView.kea88dc') : $t('reportCenterView.k2fe9b7') }}</el-tag></template></el-table-column>
+        <el-table-column label="SHA256" width="90" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.hashOk ? 'success' : 'danger'">{{ row.hashOk ? $t('reportCenterView.k5ab754') : row.exists ? $t('reportCenterView.kea88dc') : $t('reportCenterView.k2fe9b7') }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('reportCenterView.kcb9e71')" min-width="220" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :type="row.signature.valid ? 'success' : 'danger'">{{ row.signature.valid ? $t('reportCenterView.kad385d') : row.signature.error }}</el-tag>
           <span v-if="row.signature.valid" class="tiny muted"> {{ row.signature.selfSigned ? $t('reportCenterView.kd9bcdf') : row.signature.chainTrusted ? $t('reportCenterView.k86e956') : $t('reportCenterView.kc8aa91') }}</span></template></el-table-column>
         <el-table-column label="" width="90"><template #default="{ row }"><el-button link :disabled="!verification.signed" @click="downloadSignature(row.format)">{{ $t('reportCenterView.k8fe812') }}</el-button></template></el-table-column>
@@ -118,11 +137,17 @@
 
       <h4 style="margin: 12px 0 6px">{{ $t('reportCenterView.kf8696a') }} <el-tag size="small" :class="{ 'tag-quiet': verification.status === 'approved' }" :type="statusTypes[verification.status]">{{ statusLabels[verification.status] }}</el-tag></h4>
       <el-table :data="verification.approvals" size="small" :empty-text="$t('reportCenterView.k4233bc')" data-test="report-approval-table">
-        <el-table-column :label="$t('reportCenterView.kd13bfa')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.approval.step === 'review' ? $t('reportCenterView.kfe945e') : $t('reportCenterView.k62e26d') }}{{ row.approval.decision === 'rejected' ? $t('reportCenterView.k69922c') : '' }}</template></el-table-column>
+        <el-table-column :label="$t('reportCenterView.kd13bfa')" width="110" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.approval.step === 'review' ? $t('reportCenterView.kfe945e') : $t('reportCenterView.k62e26d') }}{{ row.approval.decision === 'rejected' ? $t('reportCenterView.k69922c') : '' }}</template>
+        </el-table-column>
         <el-table-column :label="$t('reportCenterView.k86369d')" width="120" show-overflow-tooltip><template #default="{ row }">{{ row.approval.displayName || row.approval.userName }}</template></el-table-column>
         <el-table-column :label="$t('reportCenterView.ka20700')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.approval.reason }}</template></el-table-column>
         <el-table-column :label="$t('reportCenterView.k89b4aa')" width="160" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.approval.ts) }}</template></el-table-column>
-        <el-table-column :label="$t('reportCenterView.k80144e')" width="80" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :type="row.ok ? 'success' : 'danger'">{{ row.ok ? $t('reportCenterView.kad385d') : $t('reportCenterView.keb645a') }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('reportCenterView.k80144e')" width="80" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.ok ? 'success' : 'danger'">{{ row.ok ? $t('reportCenterView.kad385d') : $t('reportCenterView.keb645a') }}</el-tag>
+          </template>
+        </el-table-column>
       </el-table>
       <el-form v-if="nextStep" :disabled="signing" label-width="80px" style="margin-top: 10px" data-test="report-sign-form" @submit.prevent>
         <el-form-item :label="nextStep === 'review' ? $t('reportCenterView.kfe945e') : $t('reportCenterView.k62e26d')">
@@ -149,7 +174,13 @@
         <el-col v-if="form.period === 'Shift'" :span="12"><el-form-item :label="$t('reportCenterView.kb41bd4')"><el-input v-model="form.shiftStarts" placeholder="08:00,20:00" /></el-form-item></el-col>
         <el-col :span="6"><el-form-item :label="$t('reportCenterView.k392cb2')"><el-switch v-model="form.scheduleEnabled" /></el-form-item></el-col>
         <el-col v-if="form.scheduleEnabled" :span="6"><el-form-item :label="$t('reportCenterView.k3b6748')" label-width="80px"><el-input-number v-model="form.scheduleDelayMin" :min="0" :max="1440" controls-position="right" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item :label="$t('reportCenterView.kdfc9b8')"><el-select v-model="form.emailChannelId" clearable :placeholder="$t('reportCenterView.k5741e3')" data-test="report-email-channel"><el-option v-for="c in emailChannels" :key="c.id" :value="c.id" :label="c.name" /></el-select></el-form-item></el-col>
+        <el-col :span="12">
+          <el-form-item :label="$t('reportCenterView.kdfc9b8')">
+            <el-select v-model="form.emailChannelId" clearable :placeholder="$t('reportCenterView.k5741e3')" data-test="report-email-channel">
+              <el-option v-for="c in emailChannels" :key="c.id" :value="c.id" :label="c.name" />
+            </el-select>
+          </el-form-item>
+        </el-col>
         <el-col v-if="form.emailChannelId" :span="12"><el-form-item :label="$t('reportCenterView.k529414')"><el-input v-model="form.emailRecipients" :placeholder="$t('reportCenterView.k4db6b8')" /></el-form-item></el-col>
       </el-row>
       <el-form-item :label="$t('reportCenterView.kad3ee6')">
@@ -161,7 +192,11 @@
             <el-select v-if="c.kind.startsWith('Tag')" v-model="c.tagId" filterable :placeholder="$t('reportCenterView.k8cff1c')" style="width: 180px" :data-test="`report-column-tag-${i}`"><el-option v-for="t in tags" :key="t.id" :value="t.id" :label="`#${t.id} · ${t.name}`" /></el-select>
             <template v-if="c.kind === 'CalcSnapshot'"><el-select v-model="c.jobId" :placeholder="$t('reportCenterView.k8efdcf')" style="width: 140px" :data-test="`report-column-job-${i}`"><el-option v-for="j in jobs" :key="j.job.id" :value="j.job.id" :label="j.job.name" /></el-select>
               <el-input v-model="c.output" :placeholder="$t('reportCenterView.k68ad85')" style="width: 90px" /></template>
-            <el-select v-if="c.kind === 'AlarmCount'" v-model="c.minLevel" clearable :placeholder="$t('reportCenterView.k7b715f')" style="width: 110px"><el-option :value="0" :label="$t('reportCenterView.kab3656')" /><el-option :value="1" :label="$t('reportCenterView.k5521e3')" /><el-option :value="2" :label="$t('reportCenterView.k81ffc6')" /></el-select>
+            <el-select v-if="c.kind === 'AlarmCount'" v-model="c.minLevel" clearable :placeholder="$t('reportCenterView.k7b715f')" style="width: 110px">
+              <el-option :value="0" :label="$t('reportCenterView.kab3656')" />
+              <el-option :value="1" :label="$t('reportCenterView.k5521e3')" />
+              <el-option :value="2" :label="$t('reportCenterView.k81ffc6')" />
+            </el-select>
             <el-select v-if="c.kind === 'AlarmKpi'" v-model="c.output" :placeholder="$t('alarmAnalytics.chooseMetric')" style="width: 180px" :data-test="`report-kpi-metric-${i}`"><el-option v-for="m in alarmKpiMetrics" :key="m" :value="m" :label="$t(`alarmAnalytics.metric.${m}`)" /></el-select>
             <el-select v-if="c.kind === 'OeeKpi'" v-model="c.output" :placeholder="$t('oee.chooseMetric')" style="width: 180px" :data-test="`report-oee-metric-${i}`"><el-option v-for="m in oeeKpiMetrics" :key="m" :value="m" :label="$t(`oee.metric.${m}`)" /></el-select>
             <el-input v-if="c.kind === 'Formula'" v-model="c.formula" :placeholder="$t('reportCenterView.kefe743')" style="width: 180px" />

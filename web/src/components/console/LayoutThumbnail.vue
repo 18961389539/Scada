@@ -38,7 +38,7 @@ function position(monitor: HmiMonitor, region: HmiRegion): Record<string, string
 .layout-thumbnails { display: flex; align-items: start; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .thumbnail-monitor { min-width: 0; flex: 1 1 120px; max-width: 240px; }
 .thumbnail-name { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.7; }
-.thumbnail-console { display: flex; flex-direction: column; background: #0a111b; overflow: hidden; border: 1px solid #36516f; border-radius: 3px; }
+.thumbnail-console { display: flex; flex-direction: column; background: var(--console-bg-deep); overflow: hidden; border: 1px solid #36516f; border-radius: 3px; }
 .thumbnail-header { height: 5px; background: #26394e; flex-shrink: 0; }
 .thumbnail-banner { height: 4px; background: #916338; flex-shrink: 0; }
 .thumbnail-grid { display: grid; gap: 2px; flex: 1; min-height: 0; padding: 2px; }

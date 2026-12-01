@@ -2,6 +2,7 @@ import axios from 'axios'
 import { tr } from '../i18n'
 import { isMobileUserAgent } from '../clientKind'
 import { currentRedirectTarget } from '../nav/query'
+import { invalidateCatalogs, writeInvalidatesCatalogs } from './catalogCache'
 
 export interface SessionUpdate { token: string; expiresAt?: string; user?: unknown }
 
@@ -139,10 +140,15 @@ function goToAuthPage(path: string, options?: { expired?: boolean }): void {
 }
 
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (writeInvalidatesCatalogs(response.config.method, response.config.url)) invalidateCatalogs()
+    return response
+  },
   async (error) => {
     const status = error.response?.status
     const config = error.config as (import('axios').InternalAxiosRequestConfig & { _retried?: boolean }) | undefined
+    // 写请求失败也可能已部分落库（批量导入、超时后服务端仍完成），目录同样作废。
+    if (writeInvalidatesCatalogs(config?.method, config?.url)) invalidateCatalogs()
     // 401 先尝试续期并重试一次原请求；只有续期也失败才按会话过期处理。
     if (status === 401 && config && !config._retried && !isAuthEndpoint(config.url)) {
       const token = await refreshSession()

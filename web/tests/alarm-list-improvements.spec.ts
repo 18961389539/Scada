@@ -58,7 +58,6 @@ test('first-out, shelved time, silence and screen lookup stay on the alarm page'
   await expect(page.locator('[data-test="alarm-silence-until"]')).toContainText('消音至')
 
   const warning = page.getByRole('row').filter({ hasText: '出口预警' })
-  await warning.locator('[data-test="alarm-row-more"]').click()
   await warning.locator('[data-test="alarm-open-screen"]').click()
   await expect(page).toHaveURL(/\/screens\/7/)
 })
@@ -71,7 +70,6 @@ test('an alarm without a published screen says so instead of leaving the list', 
   await page.route(url => url.pathname === '/api/screens', route => route.fulfill({ json: [] }))
   await page.goto('/alarms')
   const isolated = page.getByRole('row').filter({ hasText: '孤立测点' })
-  await isolated.locator('[data-test="alarm-row-more"]').click()
   await isolated.locator('[data-test="alarm-open-screen"]').click()
   await expect(page.locator('[data-test="alarms-action-error"]')).toContainText('没有包含这个测点的已发布画面')
   await expect(page).toHaveURL(/\/alarms/)

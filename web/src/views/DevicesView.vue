@@ -64,28 +64,20 @@
         </template>
         <el-table-column type="selection" width="48" :selectable="canConfigureDevice" />
         <el-table-column v-if="showEngineering" prop="id" label="ID" width="60" sortable="custom" show-overflow-tooltip />
-        <el-table-column :label="$t('devicesView.activePath')" min-width="260" data-test="device-acquisition-path">
-        <template #default="{ row }">
-          <div v-if="hasRedundantPath(row)">
-            <el-tag size="small" :type="activePathKind(row) === 'Standby' ? 'warning' : 'success'">{{ activePathLabel(row) }}</el-tag>
-            <el-tag v-if="acquisitionByDevice[row.id]?.manualLock" size="small" type="danger" data-test="device-path-locked">{{ $t('devicesView.pathLocked') }}</el-tag>
-            <div v-if="pathChangeText(row)" class="tiny muted" data-test="device-path-reason">{{ pathChangeText(row) }}</div>
-            <el-button v-for="path in switchablePaths(row)" :key="path.pathId" link :type="path.sortOrder === 0 ? 'primary' : 'warning'" :disabled="!!acquisitionError" :loading="switchingPath === row.id" :data-test="path.sortOrder === 0 ? 'device-switch-primary' : `device-switch-standby-${path.sortOrder}`" @click="switchAcquisition(row, path.pathId < 0 ? 'Standby' : path.pathId)">{{ path.sortOrder === 0 ? $t('devicesView.switchToPrimary') : $t('devicesView.switchToStandbyN', [path.sortOrder]) }}</el-button>
-            <el-button v-if="!acquisitionError && activePathKind(row) === 'Standby' && acquisitionByDevice[row.id]?.manualLock" link :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-resume-auto" @click="resumeAcquisitionAuto(row)">{{ $t('devicesView.resumeAuto') }}</el-button>
-          </div>
-          <span v-else class="muted">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="name" :label="$t('devicesView.k1be7ae')" min-width="180" sortable="custom" show-overflow-tooltip>
+        <el-table-column prop="name" :label="$t('devicesView.k1be7ae')" min-width="180" sortable="custom" show-overflow-tooltip>
           <template #default="{ row }">
-            <div>{{ row.name }} <el-tag v-if="row.simulationEnabled" type="warning" size="small" data-test="device-simulation-badge">{{ $t('simulation.badge') }}</el-tag><el-tag v-if="row.channelId != null" type="info" size="small" data-test="device-channel-badge">{{ channelName(row.channelId) }}</el-tag></div>
+            <div>{{ row.name }} <el-tag v-if="row.simulationEnabled" type="warning" size="small" data-test="device-simulation-badge">{{ $t('simulation.badge') }}</el-tag>
+              <el-tag v-if="row.channelId != null" type="info" size="small" data-test="device-channel-badge">{{ channelName(row.channelId) }}</el-tag>
+            </div>
             <router-link v-if="canConfigureDevice(row)" :to="{ path: '/config/tags', query: { deviceId: String(row.id) } }" class="tiny" data-test="device-tags">{{ $t('devicesView.viewTags') }}</router-link>
           </template>
         </el-table-column>
         <el-table-column :label="$t('devicesView.k17fc93')" width="110" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
         <el-table-column :label="$t('devicesView.kb0c431')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ protocolLabel(row.protocol) }}</template></el-table-column>
         <el-table-column :label="$t('devicesView.k5dfe3e')" width="180" show-overflow-tooltip data-test="device-active-gateway"><template #default="{ row }">
-          <router-link v-if="displayGatewayId(row) !== null && globalConfigure" :to="{ path: '/config/gateways', query: { gatewayId: String(displayGatewayId(row)) } }">{{ $t('devicesView.k38b4cc', [displayGatewayId(row)]) }}</router-link><span v-else-if="displayGatewayId(row) !== null">{{ $t('devicesView.k38b4cc', [displayGatewayId(row)]) }}</span><span v-else>{{ $t('devicesView.k3963d7') }}</span>
+          <router-link v-if="displayGatewayId(row) !== null && globalConfigure" :to="{ path: '/config/gateways', query: { gatewayId: String(displayGatewayId(row)) } }">{{ $t('devicesView.k38b4cc', [displayGatewayId(row)]) }}</router-link>
+          <span v-else-if="displayGatewayId(row) !== null">{{ $t('devicesView.k38b4cc', [displayGatewayId(row)]) }}</span>
+          <span v-else>{{ $t('devicesView.k3963d7') }}</span>
           <el-tag v-if="row.configuredStandby || isConfiguredStandby(row)" size="small" type="warning" style="margin-left: 4px">{{ $t('devicesView.configuredStandby') }}</el-tag>
         </template></el-table-column>
         <el-table-column :label="$t('devicesView.k67d2d7')" min-width="190" show-overflow-tooltip>
@@ -104,6 +96,25 @@
             <el-tooltip :content="healthTooltip(row)" placement="top">
               <el-tag :class="{ 'tag-quiet': deviceHealthKind(row.id) === 'online' }" :type="healthTagType(row.id)" size="small" :data-test="`device-health-${row.id}`">{{ healthLabel(row.id) }}</el-tag>
             </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="showPathColumn" :label="$t('devicesView.activePath')" min-width="260" data-test="device-acquisition-path">
+          <template #default="{ row }">
+            <div v-if="hasRedundantPath(row)">
+              <el-tag size="small" :type="activePathKind(row) === 'Standby' ? 'warning' : 'success'">{{ activePathLabel(row) }}</el-tag>
+              <el-tag v-if="acquisitionByDevice[row.id]?.manualLock" size="small" type="danger" data-test="device-path-locked">{{ $t('devicesView.pathLocked') }}</el-tag>
+              <div v-if="pathChangeText(row)" class="tiny muted" data-test="device-path-reason">{{ pathChangeText(row) }}</div>
+              <el-button
+                v-for="path in switchablePaths(row)" :key="path.pathId" link :type="path.sortOrder === 0 ? 'primary' : 'warning'"
+                :disabled="!!acquisitionError" :loading="switchingPath === row.id"
+                :data-test="path.sortOrder === 0 ? 'device-switch-primary' : `device-switch-standby-${path.sortOrder}`"
+                @click="switchAcquisition(row, path.pathId < 0 ? 'Standby' : path.pathId)">{{ path.sortOrder === 0 ? $t('devicesView.switchToPrimary') : $t('devicesView.switchToStandbyN', [path.sortOrder]) }}</el-button>
+              <el-button
+                v-if="!acquisitionError && activePathKind(row) === 'Standby' && acquisitionByDevice[row.id]?.manualLock" link
+                :disabled="!!acquisitionError" :loading="switchingPath === row.id" data-test="device-resume-auto"
+                @click="resumeAcquisitionAuto(row)">{{ $t('devicesView.resumeAuto') }}</el-button>
+            </div>
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <el-table-column v-if="showEngineering" :label="$t('devicesView.lastPoll')" width="150" show-overflow-tooltip>
@@ -281,6 +292,8 @@ function hasRedundantPath(device: Device): boolean {
   const acq = acquisitionOf(device)
   return !!acq && (acq.hasStandby || (acq.paths?.length ?? 0) > 1 || acq.activePath === 'Standby' || (acq.activePathId ?? 0) !== 0)
 }
+// 没有任何备用采集路径时整列都是“—”，直接隐藏，让设备名称和状态靠前。
+const showPathColumn = computed(() => devices.value.some(hasRedundantPath))
 function activePathKind(device: Device): 'Primary' | 'Standby' {
   const acq = acquisitionOf(device)
   if ((acq?.activePathId ?? 0) !== 0 || acq?.activePath === 'Standby') return 'Standby'

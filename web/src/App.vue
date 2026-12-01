@@ -2,7 +2,7 @@
   <el-config-provider :locale="locale">
     <main v-if="showProtocolError" role="alert" data-test="protocol-catalog-error" style="padding: 32px">
       <h1>{{ $t('protocolRecovery.title') }}</h1>
-      <router-link v-if="route.path.startsWith('/config/')" to="/overview">{{ $t('index.kc122e1') }}</router-link>
+      <router-link v-if="route.path.startsWith('/config/')" to="/overview">{{ $t('index.overview') }}</router-link>
       <p>{{ $t('protocolRecovery.hint') }}</p>
       <el-button type="primary" :loading="protocolCatalogLoading" data-test="protocol-catalog-retry" @click="retryProtocols">{{ $t('protocolRecovery.retry') }}</el-button>
     </main>

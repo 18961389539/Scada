@@ -356,6 +356,8 @@ export default {
     noScreen: '没有包含这个测点的已发布画面。',
     screenLookupFailed: '画面目录读取失败。',
     pickScreen: '选择画面',
+    ackAndNext: '确认并下一条',
+    ackShortcutHint: '{0}+Enter 确认并下一条',
     shelfLeft: '剩余时间',
     shelfMinutes: '剩余 {0} 分钟',
     shelfHours: '剩余 {0} 小时 {1} 分钟',

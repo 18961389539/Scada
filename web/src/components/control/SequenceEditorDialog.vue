@@ -41,15 +41,30 @@
               <el-form-item :label="$t('controlView.k2f6f9d')"><el-select v-model="selectedStep.branches" multiple @change="scheduleValidate()"><el-option v-for="id in stepIds" :key="id" :value="id" :label="id" /></el-select></el-form-item>
               <el-form-item :label="$t('controlView.k871c34')"><el-select v-model="selectedStep.join" @change="scheduleValidate()"><el-option v-for="id in joinIds" :key="id" :value="id" :label="id" /></el-select></el-form-item>
             </template>
-            <el-form-item v-if="selectedStep.type === 'join'" :label="$t('controlView.k2607fc')"><el-radio-group v-model="selectedStep.joinMode" @change="scheduleValidate()"><el-radio-button value="all">{{ $t('controlView.k778fc8') }}</el-radio-button><el-radio-button value="any">{{ $t('controlView.k31af9a') }}</el-radio-button></el-radio-group></el-form-item>
+            <el-form-item v-if="selectedStep.type === 'join'" :label="$t('controlView.k2607fc')">
+              <el-radio-group v-model="selectedStep.joinMode" @change="scheduleValidate()">
+                <el-radio-button value="all">{{ $t('controlView.k778fc8') }}</el-radio-button>
+                <el-radio-button value="any">{{ $t('controlView.k31af9a') }}</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
             <template v-if="selectedStep.type === 'jump'">
               <el-form-item :label="$t('controlView.kfb25a9')"><el-select v-model="selectedStep.target" @change="scheduleValidate()"><el-option v-for="id in stepIds" :key="id" :value="id" :label="id" /></el-select></el-form-item>
               <el-form-item :label="$t('controlView.k046305')"><el-input-number v-model="selectedStep.maxIterations" :min="1" :max="1000" data-test="prop-max" @change="scheduleValidate()" /></el-form-item>
             </template>
-            <el-form-item v-if="['write', 'wait', 'join'].includes(selectedStep.type ?? 'write')" :label="$t('controlView.kea0ef2')"><el-select v-model="selectedStep.next" clearable :placeholder="$t('controlView.k25bc02')" @change="scheduleValidate()"><el-option v-for="id in stepIds" :key="id" :value="id" :label="id" /></el-select></el-form-item>
+            <el-form-item v-if="['write', 'wait', 'join'].includes(selectedStep.type ?? 'write')" :label="$t('controlView.kea0ef2')">
+              <el-select v-model="selectedStep.next" clearable :placeholder="$t('controlView.k25bc02')" @change="scheduleValidate()">
+                <el-option v-for="id in stepIds" :key="id" :value="id" :label="id" />
+              </el-select>
+            </el-form-item>
             <el-form-item v-if="['write', 'wait'].includes(selectedStep.type ?? 'write')" :label="$t('controlView.k16436e')"><el-input-number v-model="selectedStep.timeoutMs" :min="100" :max="600000" :step="1000" data-test="prop-timeout" @change="scheduleValidate()" /></el-form-item>
             <el-form-item v-if="!['end', 'join'].includes(selectedStep.type ?? 'write')" :label="$t('controlView.kb05bd8')">
-              <el-select v-model="selectedStep.onFailure" clearable :placeholder="$t('controlView.ka17f70')" style="width: 90px" data-test="prop-failure" @change="scheduleValidate()"><el-option value="stop" :label="$t('controlView.ka17f70')" /><el-option value="continue" :label="$t('controlView.k1fc1af')" /><el-option value="goto" :label="$t('controlView.kfb25a9')" /></el-select>
+              <el-select
+                v-model="selectedStep.onFailure" clearable :placeholder="$t('controlView.ka17f70')" style="width: 90px"
+                data-test="prop-failure" @change="scheduleValidate()">
+                <el-option value="stop" :label="$t('controlView.ka17f70')" />
+                <el-option value="continue" :label="$t('controlView.k1fc1af')" />
+                <el-option value="goto" :label="$t('controlView.kfb25a9')" />
+              </el-select>
               <el-select v-if="selectedStep.onFailure === 'goto'" v-model="selectedStep.onFailureGoto" style="width: 90px" @change="scheduleValidate()"><el-option v-for="id in stepIds" :key="id" :value="id" :label="id" /></el-select>
             </el-form-item>
           </el-form>
@@ -85,11 +100,21 @@
         </div>
         <span v-else class="tiny muted">{{ $t('controlView.k4f4393') }}</span>
       </template></el-table-column>
-      <el-table-column :label="$t('controlView.kea0ef2')" width="95"><template #default="{ row }"><el-select v-if="['write', 'wait', 'join'].includes(row.type)" v-model="row.next" size="small" clearable :placeholder="$t('controlView.k25bc02')"><el-option v-for="id in stepIds" :key="id" :value="id" :label="id" /></el-select></template></el-table-column>
+      <el-table-column :label="$t('controlView.kea0ef2')" width="95">
+        <template #default="{ row }">
+          <el-select v-if="['write', 'wait', 'join'].includes(row.type)" v-model="row.next" size="small" clearable :placeholder="$t('controlView.k25bc02')">
+            <el-option v-for="id in stepIds" :key="id" :value="id" :label="id" />
+          </el-select>
+        </template>
+      </el-table-column>
       <el-table-column :label="$t('controlView.k16436e')" width="90"><template #default="{ row }"><el-input-number v-if="['write', 'wait'].includes(row.type)" v-model="row.timeoutMs" :controls="false" size="small" style="width: 75px" /></template></el-table-column>
       <el-table-column :label="$t('controlView.kb05bd8')" width="170"><template #default="{ row }">
         <template v-if="!['end', 'join'].includes(row.type)">
-          <el-select v-model="row.onFailure" size="small" style="width: 75px" clearable :placeholder="$t('controlView.ka17f70')"><el-option value="stop" :label="$t('controlView.ka17f70')" /><el-option value="continue" :label="$t('controlView.k1fc1af')" /><el-option value="goto" :label="$t('controlView.kfb25a9')" /></el-select>
+          <el-select v-model="row.onFailure" size="small" style="width: 75px" clearable :placeholder="$t('controlView.ka17f70')">
+            <el-option value="stop" :label="$t('controlView.ka17f70')" />
+            <el-option value="continue" :label="$t('controlView.k1fc1af')" />
+            <el-option value="goto" :label="$t('controlView.kfb25a9')" />
+          </el-select>
           <el-select v-if="row.onFailure === 'goto'" v-model="row.onFailureGoto" size="small" style="width: 80px"><el-option v-for="id in stepIds" :key="id" :value="id" :label="id" /></el-select>
         </template>
       </template></el-table-column>

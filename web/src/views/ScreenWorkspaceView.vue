@@ -25,7 +25,10 @@
               <el-dropdown-item v-for="tab in tabs" :key="tab.key" :command="tab.key" :class="{ 'ws-all-active': tab.key === activeKey }" :data-test="`workspace-all-tab-${tab.key}`">
                 <span class="ws-all-name">{{ tab.name }}</span>
                 <span class="ws-all-id">#{{ tab.screenId }}</span>
-                <button v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-all-alarm is-button" :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)" :aria-label="tabAlarmTitle(tab)" data-test="workspace-all-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
+                <button
+                  v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-all-alarm is-button"
+                  :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
+                  :aria-label="tabAlarmTitle(tab)" data-test="workspace-all-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -78,7 +81,10 @@
         <span v-if="tab.pinned" class="ws-tab-pin" data-test="workspace-pin-icon" :title="$t('workspace.pinned')"><el-icon><StarFilled /></el-icon></span>
         <span class="ws-tab-name" :title="tab.name">{{ tab.name }}</span>
         <span class="ws-tab-id">#{{ tab.screenId }}</span>
-        <button v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button" :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)" :aria-label="tabAlarmTitle(tab)" data-test="workspace-tab-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
+        <button
+          v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button"
+          :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
+          :aria-label="tabAlarmTitle(tab)" data-test="workspace-tab-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
         <span v-if="tab.key !== activeKey && cachePages" class="ws-tab-paused" :title="$t('workspace.backgroundPaused')" aria-hidden="true">Ⅱ</span>
         <span
           v-if="!tab.pinned"
@@ -140,7 +146,10 @@
           <header class="ws-cell-head" @click="activate(tab.key)">
             <span class="ws-cell-name" :title="tab.name">{{ tab.name }}</span>
             <span class="ws-tab-id">#{{ tab.screenId }}</span>
-            <button v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button" :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)" :aria-label="tabAlarmTitle(tab)" data-test="workspace-cell-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
+            <button
+              v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button"
+              :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
+              :aria-label="tabAlarmTitle(tab)" data-test="workspace-cell-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
             <button v-if="!tab.pinned" type="button" class="ws-cell-close" :aria-label="$t('workspace.close', [tab.name])" data-test="workspace-cell-close" @click.stop="closeTab(tab.key)"><el-icon><Close /></el-icon></button>
           </header>
           <ScreenRuntime
@@ -300,7 +309,7 @@ const menu = ref<{ x: number; y: number; tabKey: number } | null>(null)
 const closedStack = ref<StoredTab[]>([])
 let nextKey = 1
 // 报警摘要（标签红点）与绑定测点预取拆到 composable：视图只负责展示与交互。
-const { tabAlarmCount, tabAlarmSummary, tabAlarmBadgeText, setTabTags } = useWorkspaceAlarms(tabs)
+const { tabAlarmSummary, tabAlarmBadgeText, setTabTags } = useWorkspaceAlarms(tabs)
 
 const alarmPopoverVisible = ref(false)
 const alarmPopoverRef = ref<HTMLElement | null>(null)

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures'
+import { test, expect, type Page, mockProtocolCatalog } from './fixtures'
 import type { HmiLayout, HmiMonitor, HmiRegion, HmiWorkstation } from '../src/api/hmiLayouts'
 
 const region = (id: string, row = 1, col = 1, screenId = 10): HmiRegion => ({ id, kind: 'screen', screenId, row, col, rowSpan: 1, colSpan: 1 })
@@ -38,6 +38,7 @@ async function fixture(page: Page, monitors = [monitor('主屏')], binding: { na
     if (path === '/api/alarms/summary') return route.fulfill({ json: { unack: 0, acked: 0, rtnUnack: 0, flood: false } })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   return state
 }
 

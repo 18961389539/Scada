@@ -39,7 +39,7 @@
           <el-checkbox :model-value="pageAllSelected" :indeterminate="pageSomeSelected" :aria-label="$t('tagsView.sclSelectPage')" data-test="scl-page-check" @change="togglePage" />
         </template>
         <template #default="{ row }">
-          <el-checkbox :model-value="selectedIds.has(row.nodeId)" :aria-label="$t('tagsView.sclSelectRow')" @change="(value) => toggleRow(row, value === true)" />
+          <el-checkbox :model-value="selectedIds.has(row.nodeId)" :aria-label="$t('tagsView.sclSelectRow')" @change="(value: string | number | boolean) => toggleRow(row, value === true)" />
         </template>
       </el-table-column>
       <el-table-column prop="iedName" :label="$t('tagsView.sclIed')" width="100" />

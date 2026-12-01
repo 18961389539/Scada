@@ -1,6 +1,9 @@
 <template>
   <div ref="workspace" class="faceplate-workspace" data-test="faceplate-workspace">
-    <div v-for="panel in panels" v-show="!panel.minimized" :key="panel.key" :ref="el => setElement(panel.key, el)" class="faceplate" :class="{ 'is-docked': panel.dock }" :style="panelStyle(panel)" :data-faceplate-key="panel.key" data-test="faceplate" @pointerdown="raise(panel)" @focusin="raise(panel)" @keydown.esc.stop="close(panel.key)">
+    <div
+      v-for="panel in panels" v-show="!panel.minimized" :key="panel.key" :ref="el => setElement(panel.key, el)"
+      class="faceplate" :class="{ 'is-docked': panel.dock }" :style="panelStyle(panel)" :data-faceplate-key="panel.key"
+      data-test="faceplate" @pointerdown="raise(panel)" @focusin="raise(panel)" @keydown.esc.stop="close(panel.key)">
       <div class="faceplate-head" tabindex="0" :aria-label="screenName(panel.screenId)" @pointerdown="startMove($event, panel)">
         <span :title="screenName(panel.screenId)">{{ screenName(panel.screenId) }}</span>
         <el-tooltip :content="$t('consoleImprovements.minimize')" placement="top">
@@ -24,7 +27,10 @@
     </div>
     <div v-if="panels.length" class="panel-tray" data-test="faceplate-tray" :aria-label="$t('consoleImprovements.openPanels')">
       <span v-if="panels.length >= 6" class="panel-limit" data-test="faceplate-limit">{{ $t('consoleUx.panelLimit', [panels.map(item => screenName(item.screenId)).join('、')]) }}</span>
-      <button v-for="panel in panels" :key="panel.key" :class="{ minimized: panel.minimized }" :title="screenName(panel.screenId)" :aria-label="$t('consoleImprovements.restorePanel', [screenName(panel.screenId)])" :data-test="`faceplate-restore-${panel.screenId}`" @click="restore(panel)">{{ screenName(panel.screenId) }}</button>
+      <button
+        v-for="panel in panels" :key="panel.key" :class="{ minimized: panel.minimized }" :title="screenName(panel.screenId)"
+        :aria-label="$t('consoleImprovements.restorePanel', [screenName(panel.screenId)])"
+        :data-test="`faceplate-restore-${panel.screenId}`" @click="restore(panel)">{{ screenName(panel.screenId) }}</button>
       <el-button size="small" data-test="faceplate-arrange" @click="arrange">{{ $t('consoleImprovements.arrange') }}</el-button>
       <el-button size="small" data-test="faceplate-close-all" @click="clear()">{{ $t('consoleImprovements.closeAll') }}</el-button>
     </div>
@@ -199,15 +205,15 @@ defineExpose({ open, close, clear })
 
 <style scoped>
 .faceplate-workspace { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.faceplate { position: absolute; pointer-events: auto; min-width: min(260px, calc(100% - 16px)); min-height: min(180px, calc(100% - 64px)); background: #101b2d; border: 1px solid #3b5878; border-radius: 6px; box-shadow: 0 8px 30px #000a; display: flex; flex-direction: column; overflow: hidden; }
+.faceplate { position: absolute; pointer-events: auto; min-width: min(260px, calc(100% - 16px)); min-height: min(180px, calc(100% - 64px)); background: var(--console-panel); border: 1px solid var(--console-border-strong); border-radius: 6px; box-shadow: 0 8px 30px #000a; display: flex; flex-direction: column; overflow: hidden; }
 .faceplate-resize { position: absolute; z-index: 4; right: 0; bottom: 0; width: 18px; height: 18px; padding: 0; border: 0; background: linear-gradient(135deg, transparent 50%, #8fb4d8 50%); cursor: nwse-resize; touch-action: none; }
-.faceplate-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #22344d; cursor: move; font-size: 12px; user-select: none; touch-action: none; }
+.faceplate-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--console-raised); cursor: move; font-size: 12px; user-select: none; touch-action: none; }
 .faceplate-head > span:first-child { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.faceplate-head .el-button { flex-shrink: 0; color: #dce6f0; }
+.faceplate-head .el-button { flex-shrink: 0; color: var(--console-text); }
 .faceplate-body { flex: 1; min-height: 0; padding: 4px; }
-.panel-tray { pointer-events: auto; position: absolute; bottom: 0; left: 0; right: 0; height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 6px; overflow-x: auto; background: #101b2d; border-top: 1px solid #3b5878; z-index: 2147480000; }
+.panel-tray { pointer-events: auto; position: absolute; bottom: 0; left: 0; right: 0; height: 44px; padding: 6px 8px; display: flex; align-items: center; gap: 6px; overflow-x: auto; background: var(--console-panel); border-top: 1px solid var(--console-border-strong); z-index: 2147480000; }
 .panel-tray > button { flex-shrink: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.panel-tray > button:not(.el-button) { padding: 5px 10px; border: 1px solid #55779c; border-radius: 4px; background: #22344d; color: #dce6f0; cursor: pointer; }
+.panel-tray > button:not(.el-button) { padding: 5px 10px; border: 1px solid #55779c; border-radius: 4px; background: var(--console-raised); color: var(--console-text); cursor: pointer; }
 .panel-tray > button.minimized { border-style: dashed; opacity: .8; }
 .panel-limit { flex: 0 0 auto; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ffd8a8; }
 @media (max-width: 760px) { .faceplate-head { gap: 3px; padding: 4px; } }

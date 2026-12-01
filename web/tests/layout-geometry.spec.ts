@@ -1,4 +1,4 @@
-import { test, expect, type Page } from './fixtures'
+import { test, expect, type Page, mockProtocolCatalog } from './fixtures'
 import type { HmiLayout, HmiMonitor, HmiRegion } from '../src/api/hmiLayouts'
 import { fitRegionsToGrid } from '../src/components/console/layoutEditing'
 
@@ -29,6 +29,7 @@ async function fixture(page: Page, first = monitor(), second = { ...monitor([reg
     if (path === '/api/alarms/summary') return route.fulfill({ json: { unack: 0, acked: 0, rtnUnack: 0, flood: false } })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   return state
 }
 const control = (page: Page, name: string) => page.locator(`[data-test="${name}"]:visible`)

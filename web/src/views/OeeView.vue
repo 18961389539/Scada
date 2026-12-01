@@ -115,7 +115,11 @@
                   <el-table-column label="Q" width="90" show-overflow-tooltip><template #default="{ row }">{{ pct(row.quality) }}</template></el-table-column>
                   <el-table-column prop="good" :label="$t('oee.good')" width="90" show-overflow-tooltip />
                   <el-table-column label="MTBF (h)" width="100" show-overflow-tooltip><template #default="{ row }">{{ num(row.mtbfHours) }}</template></el-table-column>
-                  <el-table-column :label="$t('oeeHierarchy.viewDay')" min-width="120" show-overflow-tooltip><template #default="{ row }"><el-button link type="primary" :disabled="loading || exporting || pendingConditions" data-test="oee-view-day" @click="drillDay(row)">{{ $t('oeeHierarchy.viewDay') }}</el-button></template></el-table-column>
+                  <el-table-column :label="$t('oeeHierarchy.viewDay')" min-width="120" show-overflow-tooltip>
+                    <template #default="{ row }">
+                      <el-button link type="primary" :disabled="loading || exporting || pendingConditions" data-test="oee-view-day" @click="drillDay(row)">{{ $t('oeeHierarchy.viewDay') }}</el-button>
+                    </template>
+                  </el-table-column>
                 </el-table>
               </el-tab-pane>
             </el-tabs>

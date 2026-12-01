@@ -7,9 +7,16 @@
     <el-tabs v-model="tab">
       <el-tab-pane :label="$t('objectTemplatesView.k772a18')" name="templates">
         <div class="template-cards"><article v-for="template in templates" :key="template.id" class="template-card">
-          <div class="card-top"><span class="template-icon">▦</span><el-tag :class="{ 'tag-quiet': !!template.latestVersion }" :type="template.latestVersion ? undefined : 'info'">{{ template.latestVersion ? $t('objectTemplatesView.kaae34f', [template.latestVersion]) : $t('objectTemplatesView.k0f4368') }}</el-tag></div>
+          <div class="card-top">
+            <span class="template-icon">▦</span>
+            <el-tag :class="{ 'tag-quiet': !!template.latestVersion }" :type="template.latestVersion ? undefined : 'info'">{{ template.latestVersion ? $t('objectTemplatesView.kaae34f', [template.latestVersion]) : $t('objectTemplatesView.k0f4368') }}</el-tag>
+          </div>
           <h3>{{ template.name }}</h3><p class="muted">{{ $t('objectTemplatesView.keadec0', [template.instanceCount, formatTime(template.updatedTs)]) }}</p>
-          <div class="toolbar"><el-button @click="router.push(`/config/object-templates/${template.id}`)">{{ $t('objectTemplatesView.kf5b7af') }}</el-button><el-button type="primary" data-test="tpl-instantiate" :disabled="!template.latestVersion" @click="openCreate(template)">{{ $t('objectTemplatesView.k3d2981') }}</el-button><el-button type="danger" link @click="deleteTemplate(template)">{{ $t('objectTemplatesView.k3755f5') }}</el-button></div>
+          <div class="toolbar">
+            <el-button @click="router.push(`/config/object-templates/${template.id}`)">{{ $t('objectTemplatesView.kf5b7af') }}</el-button>
+            <el-button type="primary" data-test="tpl-instantiate" :disabled="!template.latestVersion" @click="openCreate(template)">{{ $t('objectTemplatesView.k3d2981') }}</el-button>
+            <el-button type="danger" link @click="deleteTemplate(template)">{{ $t('objectTemplatesView.k3755f5') }}</el-button>
+          </div>
         </article></div>
         <el-empty v-if="!templates.length && !loading" :description="loadError || $t('objectTemplatesView.k46216f')" :image-size="80">
           <el-button v-if="!loadError" type="primary" @click="createTemplate">{{ $t('objectTemplatesView.ka38a51') }}</el-button>
@@ -20,9 +27,22 @@
           <el-button :disabled="!selected.length" type="primary" @click="openUpgrade(selected)">{{ $t('objectTemplatesView.k5c03b0') }}</el-button></div>
         <el-table :data="filteredInstances" row-key="id" @selection-change="setSelection">
           <el-table-column type="selection" width="45" /><el-table-column prop="name" :label="$t('objectTemplatesView.kd17761')" min-width="130" show-overflow-tooltip /><el-table-column prop="deviceName" :label="$t('objectTemplatesView.k14b858')" min-width="130" show-overflow-tooltip />
-          <el-table-column prop="templateName" :label="$t('objectTemplatesView.k935a81')" min-width="130" show-overflow-tooltip /><el-table-column :label="$t('objectTemplatesView.kbd3da4')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.startAddress || row.baseAddress }}</template></el-table-column>
-          <el-table-column :label="$t('objectTemplatesView.k989d1a')" width="140" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': !(row.appliedVersion < row.latestVersion) }" :type="row.appliedVersion < row.latestVersion ? 'warning' : undefined">v{{ row.appliedVersion }} / v{{ row.latestVersion }}</el-tag></template></el-table-column>
-          <el-table-column :label="$t('objectTemplatesView.kf3ea6d')" min-width="240"><template #default="{ row }"><el-button link type="primary" @click="router.push(`/config/screens/${row.screenId}`)">{{ $t('objectTemplatesView.k164a47') }}</el-button><el-button link :disabled="row.appliedVersion >= row.latestVersion" @click="openUpgrade([row])">{{ $t('objectTemplatesView.k542c56') }}</el-button><el-button link type="danger" @click="detach(row)">{{ $t('objectTemplatesView.k25a139') }}</el-button></template></el-table-column>
+          <el-table-column prop="templateName" :label="$t('objectTemplatesView.k935a81')" min-width="130" show-overflow-tooltip />
+          <el-table-column :label="$t('objectTemplatesView.kbd3da4')" width="110" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.startAddress || row.baseAddress }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('objectTemplatesView.k989d1a')" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag :class="{ 'tag-quiet': !(row.appliedVersion < row.latestVersion) }" :type="row.appliedVersion < row.latestVersion ? 'warning' : undefined">v{{ row.appliedVersion }} / v{{ row.latestVersion }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('objectTemplatesView.kf3ea6d')" min-width="240">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="router.push(`/config/screens/${row.screenId}`)">{{ $t('objectTemplatesView.k164a47') }}</el-button>
+              <el-button link :disabled="row.appliedVersion >= row.latestVersion" @click="openUpgrade([row])">{{ $t('objectTemplatesView.k542c56') }}</el-button>
+              <el-button link type="danger" @click="detach(row)">{{ $t('objectTemplatesView.k25a139') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
@@ -30,7 +50,11 @@
 
     <el-dialog v-model="createVisible" :title="$t('objectTemplatesView.kb92d02', [creatingTemplate?.name ?? ''])" width="900px" :close-on-click-modal="false" :before-close="createGuard.beforeClose">
       <div :inert="busy"><el-form inline label-width="90px">
-        <el-form-item :label="$t('objectTemplatesView.k136cdd')"><el-select v-model="createVersion" style="width: 130px" :aria-label="$t('objectTemplatesView.k5cb827')" @change="loadCreateDocument"><el-option v-for="v in createVersions" :key="v.version" :label="`v${v.version}`" :value="v.version" /></el-select></el-form-item>
+        <el-form-item :label="$t('objectTemplatesView.k136cdd')">
+          <el-select v-model="createVersion" style="width: 130px" :aria-label="$t('objectTemplatesView.k5cb827')" @change="loadCreateDocument">
+            <el-option v-for="v in createVersions" :key="v.version" :label="`v${v.version}`" :value="v.version" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="$t('objectTemplatesView.k14b858')"><el-select v-model="batch.deviceId" filterable style="width: 220px" :aria-label="$t('objectTemplatesView.k4390e7')"><el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" /></el-select></el-form-item>
         <el-form-item :label="$t('objectTemplatesView.kdd4f17')"><el-input v-model="batch.prefix" data-test="tpl-batch-prefix" :aria-label="$t('objectTemplatesView.k955619')" maxlength="35" style="width: 160px" /></el-form-item>
         <el-form-item :label="$t('objectTemplatesView.k01857d')"><el-input-number v-model="batch.first" :min="1" :max="99999" :aria-label="$t('objectTemplatesView.k01857d')" /></el-form-item>
@@ -42,15 +66,39 @@
       <el-alert v-if="createDocumentError" data-test="object-document-error" :title="createDocumentError" type="error" :closable="false" />
       <el-alert v-if="createError" data-test="object-create-error" :title="createError" type="error" :closable="false" />
       <el-alert v-if="createBlockReason" data-test="object-address-error" :title="createBlockReason" type="warning" :closable="false" />
-      <el-table :data="createParameters" max-height="230" size="small" :row-class-name="createRowClass"><el-table-column prop="name" :label="$t('objectTemplatesView.kd17761')" show-overflow-tooltip /><el-table-column prop="startAddress" :label="$t('objectTemplatesView.kbd3da4')" show-overflow-tooltip /><el-table-column :label="$t('objectTemplatesView.k767b3d')" show-overflow-tooltip><template #default="{ row }">{{ $t('objectTemplatesView.kb634c6', [row.startAddress, shiftAddress(row.startAddress, maxTagOffset)]) }}</template></el-table-column></el-table>
+      <el-table :data="createParameters" max-height="230" size="small" :row-class-name="createRowClass">
+        <el-table-column prop="name" :label="$t('objectTemplatesView.kd17761')" show-overflow-tooltip />
+        <el-table-column prop="startAddress" :label="$t('objectTemplatesView.kbd3da4')" show-overflow-tooltip />
+        <el-table-column :label="$t('objectTemplatesView.k767b3d')" show-overflow-tooltip>
+          <template #default="{ row }">{{ $t('objectTemplatesView.kb634c6', [row.startAddress, shiftAddress(row.startAddress, maxTagOffset)]) }}</template>
+        </el-table-column>
+      </el-table>
       <div v-if="createPlan" class="preview-results"><el-alert v-for="(error, i) in createPlan.errors" :key="i" :title="error" type="error" :closable="false" />
-        <div v-for="plan in createPlan.plans" :key="plan.name" class="plan-row"><strong>{{ plan.name }}</strong><span>{{ $t('objectTemplatesView.kc5d67a', [plan.tagCount, plan.alarmCount, plan.panelNodeCount]) }}</span><el-tag :type="plan.canApply ? 'success' : 'danger'">{{ plan.canApply ? $t('objectTemplatesView.k535b37') : $t('objectTemplatesView.k5da1c3') }}</el-tag><p v-for="error in plan.errors" :key="error" class="error">{{ error }}</p></div>
+        <div v-for="plan in createPlan.plans" :key="plan.name" class="plan-row">
+          <strong>{{ plan.name }}</strong>
+          <span>{{ $t('objectTemplatesView.kc5d67a', [plan.tagCount, plan.alarmCount, plan.panelNodeCount]) }}</span>
+          <el-tag :type="plan.canApply ? 'success' : 'danger'">{{ plan.canApply ? $t('objectTemplatesView.k535b37') : $t('objectTemplatesView.k5da1c3') }}</el-tag>
+          <p v-for="error in plan.errors" :key="error" class="error">{{ error }}</p>
+        </div>
       </div></div>
-      <template #footer><el-button :disabled="busy" @click="createGuard.close()">{{ $t('objectTemplatesView.k4d0b46') }}</el-button><el-button :loading="busy" :disabled="!!createBlockReason || !!createDocumentError" @click="previewCreate">{{ $t('objectTemplatesView.k888a50') }}</el-button><el-button type="primary" :loading="busy" :disabled="!createPlan?.canApply" @click="applyCreate">{{ $t('objectTemplatesView.kbce024') }}</el-button></template>
+      <template #footer>
+        <el-button :disabled="busy" @click="createGuard.close()">{{ $t('objectTemplatesView.k4d0b46') }}</el-button>
+        <el-button :loading="busy" :disabled="!!createBlockReason || !!createDocumentError" @click="previewCreate">{{ $t('objectTemplatesView.k888a50') }}</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!createPlan?.canApply" @click="applyCreate">{{ $t('objectTemplatesView.kbce024') }}</el-button>
+      </template>
     </el-dialog>
 
     <el-dialog v-model="upgradeVisible" :title="$t('objectTemplatesView.k21aa98')" width="1000px" :close-on-click-modal="false">
-      <div :inert="busy"><div class="toolbar"><span>{{ $t('objectTemplatesView.kd56fb1', [upgrading.length]) }}</span><el-select v-model="upgradeVersion" :aria-label="$t('objectTemplatesView.kec167c')" style="width: 180px"><el-option v-for="v in upgradeVersions" :key="v.version" :value="v.version" :label="$t('objectTemplatesView.k12268c', [v.version])" /></el-select><span class="spacer" /><el-button @click="resetResolutions">{{ $t('objectTemplatesView.kd9a726') }}</el-button><el-button @click="previewUpgrade">{{ upgradePlans.length ? $t('objectTemplatesView.k15fec6') : $t('objectTemplatesView.k542c56') }}</el-button></div>
+      <div :inert="busy">
+        <div class="toolbar">
+          <span>{{ $t('objectTemplatesView.kd56fb1', [upgrading.length]) }}</span>
+          <el-select v-model="upgradeVersion" :aria-label="$t('objectTemplatesView.kec167c')" style="width: 180px">
+            <el-option v-for="v in upgradeVersions" :key="v.version" :value="v.version" :label="$t('objectTemplatesView.k12268c', [v.version])" />
+          </el-select>
+          <span class="spacer" />
+          <el-button @click="resetResolutions">{{ $t('objectTemplatesView.kd9a726') }}</el-button>
+          <el-button @click="previewUpgrade">{{ upgradePlans.length ? $t('objectTemplatesView.k15fec6') : $t('objectTemplatesView.k542c56') }}</el-button>
+        </div>
       <el-alert :title="$t('objectTemplatesView.keccc36')" type="info" :closable="false" />
       <el-alert v-if="upgradeError" data-test="object-upgrade-error" :title="upgradeError" type="error" :closable="false" />
       <section v-for="plan in upgradePlans" :key="plan.instanceId!" class="upgrade-plan">
@@ -67,7 +115,11 @@
         <ul class="change-list"><li v-for="(change, i) in plan.changes" :key="i">{{ change.key }} · {{ change.detail }}</li></ul>
         <p v-if="!plan.changes.length && !plan.conflicts.length" class="muted">{{ $t('objectTemplatesView.k49c9fe') }}</p>
       </section></div>
-      <template #footer><el-button :disabled="busy" @click="upgradeVisible = false">{{ $t('objectTemplatesView.k4d0b46') }}</el-button><el-button :loading="busy" @click="previewUpgrade">{{ $t('objectTemplatesView.k15fec6') }}</el-button><el-button type="primary" :loading="busy" :disabled="!upgradeVerified || !upgradePlans.length || upgradePlans.some(p => !p.canApply)" @click="applyUpgrade">{{ $t('objectTemplatesView.k8c3fd9') }}</el-button></template>
+      <template #footer>
+        <el-button :disabled="busy" @click="upgradeVisible = false">{{ $t('objectTemplatesView.k4d0b46') }}</el-button>
+        <el-button :loading="busy" @click="previewUpgrade">{{ $t('objectTemplatesView.k15fec6') }}</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!upgradeVerified || !upgradePlans.length || upgradePlans.some(p => !p.canApply)" @click="applyUpgrade">{{ $t('objectTemplatesView.k8c3fd9') }}</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>

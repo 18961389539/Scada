@@ -1,11 +1,18 @@
 <template>
   <div class="region-screen" :data-test="`region-${region.id}`">
-    <ScreenRuntime :key="current" :screen-id="current" :edit-return-to="editReturnTo" :monitor-mode="monitorMode" :as-of-ts="asOfTs" :historic-revision="historicRevision" :replay-at="effectiveReplayAt" toolbar-mode="embedded" navigate-mode="emit" compact fill initial-zoom="fit" @screen-loaded="screenLoaded" @navigate="navigate" @popup="id => $emit('popup', id)">
+    <ScreenRuntime
+      :key="current" :screen-id="current" :edit-return-to="editReturnTo" :monitor-mode="monitorMode" :as-of-ts="asOfTs"
+      :historic-revision="historicRevision" :replay-at="effectiveReplayAt" toolbar-mode="embedded" navigate-mode="emit"
+      compact fill initial-zoom="fit" @screen-loaded="screenLoaded" @navigate="navigate" @popup="id => $emit('popup', id)">
       <template #toolbar-start>
         <div class="region-nav">
           <el-button-group size="small">
             <WorkbenchTooltip :content="$t('workbenchTips.historyBack')" :disabled-trigger="(index <= 0)"><el-button :disabled="index <= 0" :data-test="`region-back-${region.id}`" :icon="ArrowLeft" :aria-label="$t('regionScreen.k4cf4c1')" @click="go(-1)" /></WorkbenchTooltip>
-            <WorkbenchTooltip :content="$t('workbenchTips.historyForward')" :disabled-trigger="(index >= stack.length - 1)"><el-button :disabled="index >= stack.length - 1" :data-test="`region-forward-${region.id}`" :icon="ArrowRight" :aria-label="$t('regionScreen.k320ffe')" @click="go(1)" /></WorkbenchTooltip>
+            <WorkbenchTooltip :content="$t('workbenchTips.historyForward')" :disabled-trigger="(index >= stack.length - 1)">
+              <el-button
+                :disabled="index >= stack.length - 1" :data-test="`region-forward-${region.id}`" :icon="ArrowRight"
+                :aria-label="$t('regionScreen.k320ffe')" @click="go(1)" />
+            </WorkbenchTooltip>
             <WorkbenchTooltip :content="$t('workbenchTips.historyHome')" :disabled-trigger="(current === region.screenId)"><el-button :disabled="current === region.screenId" :icon="House" :aria-label="$t('regionScreen.k25c408')" @click="navigateHome" /></WorkbenchTooltip>
           </el-button-group>
           <strong class="region-title" :title="regionLabel" data-test="region-current-screen">{{ regionLabel }}</strong>
@@ -78,9 +85,9 @@ defineExpose({ navigate, current, history, restore })
 .region-nav { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .region-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .region-nav .el-button-group, .region-nav > .el-button { flex-shrink: 0; }
-.region-nav > .el-button { color: #dce6f0; }
+.region-nav > .el-button { color: var(--console-text); }
 .region-replay { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
 .region-screen :deep(.runtime) { flex: 1; min-height: 0; }
-.region-screen :deep(.runtime-toolbar.embedded) { align-items: center; gap: 8px; margin: 0; padding: 2px 4px; background: #1b2838; color: #cfd8e3; }
+.region-screen :deep(.runtime-toolbar.embedded) { align-items: center; gap: 8px; margin: 0; padding: 2px 4px; background: var(--console-header); color: #cfd8e3; }
 .region-screen :deep(.runtime-stage) { margin: 0 4px 4px; }
 </style>

@@ -20,7 +20,15 @@
       <el-header ref="headerRef" class="header" :class="{ mobile: isMobile }">
         <div class="header-left">
           <el-button v-if="isMobile" text class="nav-toggle" :aria-label="$t('appLayout.k708245')" :aria-expanded="drawer" aria-controls="primary-navigation" data-test="mobile-menu" @click="drawer = true"><el-icon :size="20"><Menu /></el-icon></el-button>
-          <el-button v-else text class="nav-toggle" :title="$t(isMini ? 'nav.expand' : 'nav.collapse')" :aria-label="$t(isMini ? 'nav.expand' : 'nav.collapse')" :aria-expanded="!isMini" aria-controls="primary-navigation" data-test="sidebar-toggle" @click="toggleSidebar"><el-icon :size="20"><Expand v-if="isMini" /><Fold v-else /></el-icon></el-button>
+          <el-button
+            v-else text class="nav-toggle" :title="$t(isMini ? 'nav.expand' : 'nav.collapse')"
+            :aria-label="$t(isMini ? 'nav.expand' : 'nav.collapse')" :aria-expanded="!isMini" aria-controls="primary-navigation"
+            data-test="sidebar-toggle" @click="toggleSidebar">
+            <el-icon :size="20">
+              <Expand v-if="isMini" />
+              <Fold v-else />
+            </el-icon>
+          </el-button>
           <div class="page-heading">
             <div class="site-context">
               <span v-if="siteInfo" class="site-name" :title="siteInfo.siteName" data-test="header-site-name">{{ siteInfo.siteName }}</span>

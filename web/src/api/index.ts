@@ -1,4 +1,5 @@
 import { http, readPage } from './http'
+import { cachedCatalog } from './catalogCache'
 import type { CommandSubmissionResult, GatewayCommandStatus } from './commandTypes'
 import { createCommandId } from './commandTypes'
 import type {
@@ -60,8 +61,10 @@ import type {
   Tag,
   TagInput,
   TagValue,
-  UserItem
-} from '../types, DeviceAcquisitionInfo, AcquisitionPathKind}
+  UserItem,
+  DeviceAcquisitionInfo,
+  AcquisitionPathKind
+} from '../types'
 
 export interface SiteInfo { siteName: string; demoMode: boolean }
 
@@ -87,7 +90,7 @@ function headerText(headers: unknown, name: string): string {
 }
 
 export const deviceApi = {
-  list: async () => (await http.get<Device[]>('/devices')).data,
+  list: () => cachedCatalog('devices', async () => (await http.get<Device[]>('/devices')).data),
   get: async (id: number) => (await http.get<Device>(`/devices/${id}`)).data,
   page: async (params: {
     search?: string
@@ -119,8 +122,8 @@ export const deviceApi = {
   },
   create: async (input: DeviceInput) => (await http.post<Device>('/devices', input)).data,
   update: async (id: number, input: DeviceInput) => (await http.put<Device>(`/devices/${id}`, input)).data,
-  acquisition: async () => (await http.get<import('../types').DeviceAcquisitionInfo[]>('/devices/acquisition')).data,
-  switchAcquisitionPath: async (id: number, path: 'Primary' | 'Standby' | { pathId: number }, reason?: string) =>
+  acquisition: async () => (await http.get<DeviceAcquisitionInfo[]>('/devices/acquisition')).data,
+  switchAcquisitionPath: async (id: number, path: AcquisitionPathKind | { pathId: number }, reason?: string) =>
     (await http.post(`/devices/${id}/acquisition-path`, typeof path === 'object' ? { pathId: path.pathId, reason } : { path, reason })).data,
   resumeAcquisitionAuto: async (id: number) =>
     (await http.post(`/devices/${id}/acquisition-path/auto`)).data,
@@ -159,8 +162,9 @@ export interface TagUsage { tagId: number; tagName: string; references: TagUsage
 export interface TagRebindResult { screens: number; templates: number; alarmRules: number; sequences: number; recipes: number; publishedScreens: TagUsageRef[] }
 
 export const tagApi = {
-  list: async (params?: { deviceId?: number; search?: string; ids?: number[] }) =>
-    (await http.get<Tag[]>('/tags', { params: params?.ids ? { ...params, ids: params.ids.join(',') } : params })).data,
+  list: async (params?: { deviceId?: number; search?: string; ids?: number[] }) => params
+    ? (await http.get<Tag[]>('/tags', { params: params.ids ? { ...params, ids: params.ids.join(',') } : params })).data
+    : cachedCatalog('tags', async () => (await http.get<Tag[]>('/tags')).data),
   page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; skip: number; take: number }) => {
     const response = await http.get<Tag[]>('/tags', {
       params: { ...params, deviceIds: params.deviceIds?.join(','), quality: params.quality, sort: params.sort, order: params.order }
@@ -482,7 +486,7 @@ export const userApi = {
 }
 
 export const areaApi = {
-  list: async () => (await http.get<Area[]>('/areas')).data,
+  list: () => cachedCatalog('areas', async () => (await http.get<Area[]>('/areas')).data),
   create: async (input: { name: string; description?: string | null; revision?: number }) => (await http.post<Area>('/areas', input)).data,
   update: async (id: number, input: { name: string; description?: string | null; revision?: number }) => (await http.put<Area>(`/areas/${id}`, input)).data,
   remove: async (id: number) => http.delete(`/areas/${id}`)

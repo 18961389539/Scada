@@ -160,7 +160,10 @@ test('workbench onboarding: empty runtime explains screen/layout separation and 
 test('workbench onboarding: published screen creates a previewed draft and publishes only after confirmation', async ({ page, request }) => {
   const state = await setup(page, request)
   await page.goto('/screens')
+  await page.locator('[data-test="screen-more-102"]').click()
   await expect(page.locator('[data-test="screen-create-workbench-102"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.locator('[data-test="screen-more-101"]').click()
   await page.locator('[data-test="screen-create-workbench-101"]').click()
   await expect(page.locator('[data-test="quick-layout-screen"]')).toContainText(publishedScreen.name)
   await expect(page.locator('[data-test="quick-layout-template"]')).toContainText('单屏：全屏画面')

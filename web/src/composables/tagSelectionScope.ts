@@ -16,7 +16,7 @@ export function tagQueryHasFilters(query: TagCatalogQuery): boolean {
 }
 
 /** 导出接口会拉全部测点时，只要当前有筛选就不能默默导出。无筛选时也要先说明范围。 */
-export function tagExportNeedsDisclosure(query: TagCatalogQuery): boolean {
+export function tagExportNeedsDisclosure(_query: TagCatalogQuery): boolean {
   return true
 }
 

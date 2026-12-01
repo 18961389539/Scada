@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 「趋势」链接是报警页里最常用的下钻：现场看到报警，第一反应是把曲线调出来看前后走势。
 // 以前只带 tagId，落到趋势页的默认区间（最近 1 小时）——几小时前的报警点开就是空图。
@@ -14,6 +14,7 @@ async function open(page: Page, request: APIRequestContext) {
   }, auth)
   const ranges: { from: number; to: number }[] = []
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
   await page.route(url => url.pathname === '/api/history', route => {
     const params = new URL(route.request().url()).searchParams
     ranges.push({ from: Number(params.get('from')), to: Number(params.get('to')) })

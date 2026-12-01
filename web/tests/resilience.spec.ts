@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 这三处都属于「服务端少给一个字段 / 窄屏少一条提示」的退化，类型检查看不出来，
 // 只有真跑浏览器才暴露，所以单独固化成用例。
@@ -6,6 +6,7 @@ import { test, expect, type APIRequestContext, type Page, loginApi } from './fix
 async function mockApiFallback(page: Page) {
   // 未显式 mock 的接口一律回空数组：否则请求会落到静态服务器，把 index.html 当 JSON 解析
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
 }
 
 async function signInAs(page: Page, request: APIRequestContext) {

@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, MOCK_PROTOCOL_CATALOG } from './fixtures'
 
 // 测点/设备/报警规则三个台账页的批量操作是逐条串行的。一次勾几百条时，
 // 中途发现勾错了（比如把生产测点当成测试测点）必须能停下，而不是关页面或等它跑完。
@@ -6,12 +6,7 @@ import { test, expect, type APIRequestContext, type Page, loginApi } from './fix
 
 const total = 8
 
-// 应用启动时会先取协议目录；全局兜底 mock 若返回 [] 会触发"协议目录加载失败"整页阻断，
-// 这些用例就看不到任何表格。给出一项最小合法目录即可，协议本身不参与批量操作断言。
-const protocolCatalog = [{
-  value: 'ModbusTcp', label: 'Modbus TCP', defaultPort: 502, hostPort: true, credentials: false,
-  fields: [], addressPlaceholder: '40001'
-}]
+const protocolCatalog = MOCK_PROTOCOL_CATALOG
 
 async function prepare(page: Page, request: APIRequestContext) {
   const auth = await loginApi(request)

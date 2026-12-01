@@ -99,7 +99,7 @@ export function buildTrendChart(traces: TrendTrace[], options: {
         tooltip: { valueFormatter: value => formatTrendValue(Number(Array.isArray(value) ? value[1] : value), trace, aggregated, labels) },
         data: trace.points.map(point => [point.ts, point.value]),
         markPoint: markPoint(trace.tagId, options.marks ?? []),
-        markArea: gapAreas(trace.tagId, options.gaps ?? [], palette)
+        markArea: gapAreas(trace.tagId, options.gaps ?? [])
       })
     }
     top += height + 44
@@ -121,7 +121,7 @@ export function buildTrendChart(traces: TrendTrace[], options: {
 }
 
 
-function gapAreas(tagId: number, gaps: HistoryGap[], palette: ChartPalette): LineSeriesOption['markArea'] {
+function gapAreas(tagId: number, gaps: HistoryGap[]): LineSeriesOption['markArea'] {
   const items = gaps.filter(gap => gap.tagId == null || gap.tagId === tagId)
   if (!items.length) return undefined
   const color = (kind: HistoryGap['kind']) => kind === 'BadQuality' ? 'rgba(200, 80, 80, 0.18)'

@@ -1,5 +1,5 @@
 import { test as pureTest } from '@playwright/test'
-import { test, expect, type Page } from './fixtures'
+import { test, expect, type Page, mockProtocolCatalog } from './fixtures'
 import type { LibraryInput } from '../src/api/hmiLibrary'
 import type { LibraryItem, ScreenDocument, ScreenNode } from '../src/screens/model'
 import { TemplateBindingError, templateFromEditor, templatePlaceholderInUse, templateToEditor, type TemplatePlaceholder } from '../src/screens/templateBindings'
@@ -111,6 +111,7 @@ async function fixture(page: Page, options: { beforeFirstSave?: () => Promise<vo
     if (path === '/api/alarms/summary') return route.fulfill({ json: { unack: 0, acked: 0, rtnUnack: 0, flood: false } })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   return state
 }
 async function openEditor(page: Page): Promise<void> {

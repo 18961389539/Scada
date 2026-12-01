@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { AccessHolder } from './access/policies'
-import { canAckAlarmEvent, expressionTagIds, minuteToTime, timeToMinute } from './utils'
+import { canAckAlarmEvent, expressionTagIds, healthWarningSummary, minuteToTime, timeToMinute } from './utils'
+
+describe('healthWarningSummary', () => {
+  it('replaces engineering history warnings with a short localized summary', () => {
+    const summary = healthWarningSummary({ code: 'history_config_capacity_risk', message: 'History planning scenario exceeds the size/disk budget: 9000 tags' })
+    expect(summary).not.toContain('History planning scenario')
+    expect(summary.length).toBeGreaterThan(0)
+  })
+  it('keeps server text for warnings without a local summary', () => {
+    expect(healthWarningSummary({ code: 'ha_peer_down', message: '主备对端不可达' })).toBe('主备对端不可达')
+  })
+})
 
 describe('expressionTagIds', () => {
   it('extracts unique positive tag ids from alarm expressions', () => {

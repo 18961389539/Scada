@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 键盘 / 快捷键 / 选点器这几处都依赖「弹层是否打开」的判断。
 // Element Plus 把 .el-overlay 常驻在 DOM 里（关闭只是 display:none），
@@ -7,6 +7,7 @@ import { test, expect, type APIRequestContext, type Page, loginApi } from './fix
 async function mockApiFallback(page: Page) {
   // 未显式 mock 的接口一律回空数组：否则请求会落到静态服务器，把 index.html 当 JSON 解析
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
 }
 
 async function prepareAlarms(page: Page, request: APIRequestContext) {

@@ -26,7 +26,11 @@
               </template>
             </el-table-column>
             <el-table-column prop="recipients" :label="$t('notificationsView.k529414')" min-width="160" show-overflow-tooltip />
-            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag></template></el-table-column>
+            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column :label="$t('notificationsView.kf3ea6d')" width="120" fixed="right">
               <template #default="{ row }">
                 <el-button v-if="canRoute(row.areaId)" link type="primary" @click="openRoute(row)">{{ $t('notificationsView.ka7f814') }}</el-button>
@@ -51,7 +55,11 @@
               <template #default="{ row }">{{ row.type === 'Email' ? `${row.settings.host}:${row.settings.port}` : row.settings.url }}</template>
             </el-table-column>
             <el-table-column :label="$t('notificationsView.k131caf')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.hasSecret ? '***' : $t('notificationsView.k720777') }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag></template></el-table-column>
+            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column v-if="globalConfigure" :label="$t('notificationsView.kf3ea6d')" width="170" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openChannel(row)">{{ $t('notificationsView.ka7f814') }}</el-button>
@@ -73,7 +81,11 @@
             <el-table-column prop="name" :label="$t('notificationsView.k1be7ae')" show-overflow-tooltip />
             <el-table-column :label="$t('notificationsView.k89b4aa')" width="160" show-overflow-tooltip><template #default="{ row }">{{ minuteToTime(row.startMinute) }} - {{ minuteToTime(row.endMinute) }}</template></el-table-column>
             <el-table-column :label="$t('notificationsView.ke35269')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ dayNames.filter((_, i) => row.days & (1 << i)).join(' ') }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag></template></el-table-column>
+            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column v-if="globalConfigure" :label="$t('notificationsView.kf3ea6d')" width="120">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openShift(row)">{{ $t('notificationsView.ka7f814') }}</el-button>
@@ -100,7 +112,12 @@
             <el-table-column prop="attempts" :label="$t('notificationsView.kd4a97e')" width="70" show-overflow-tooltip />
             <el-table-column prop="lastError" :label="$t('notificationsView.k03af10')" min-width="220" show-overflow-tooltip />
             <el-table-column :label="$t('notificationsView.k09e8b7')" width="170" show-overflow-tooltip><template #default="{ row }">{{ row.finishedTs ? formatTime(row.finishedTs) : '--' }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kf3ea6d')" width="160"><template #default="{ row }"><el-button link type="warning" @click="acknowledge([row.id])">{{ $t('notificationsView.kfa4d47') }}</el-button><el-button link type="primary" data-test="outbox-retry-one" @click="retry([row.id])">{{ $t('designReview.retryOutbox') }}</el-button></template></el-table-column>
+            <el-table-column :label="$t('notificationsView.kf3ea6d')" width="160">
+              <template #default="{ row }">
+                <el-button link type="warning" @click="acknowledge([row.id])">{{ $t('notificationsView.kfa4d47') }}</el-button>
+                <el-button link type="primary" data-test="outbox-retry-one" @click="retry([row.id])">{{ $t('designReview.retryOutbox') }}</el-button>
+              </template>
+            </el-table-column>
           </el-table>
         </el-tab-pane>
       </el-tabs>

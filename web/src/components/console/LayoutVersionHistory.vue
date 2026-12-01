@@ -10,7 +10,10 @@
           <p class="help">{{ $t('layoutLifecycle.historyLimit') }}</p>
           <div class="version-list" data-test="layout-version-list">
             <el-empty v-if="!versions.length" :description="$t('layoutLifecycle.noHistory')" :image-size="56" />
-            <button v-for="version in versions" :key="version.revision" type="button" class="version-row" :class="{ selected: selectedRevision === version.revision }" :aria-pressed="selectedRevision === version.revision" :data-test="`layout-version-${version.revision}`" @click="viewVersion(version.revision)">
+            <button
+              v-for="version in versions" :key="version.revision" type="button" class="version-row"
+              :class="{ selected: selectedRevision === version.revision }" :aria-pressed="selectedRevision === version.revision"
+              :data-test="`layout-version-${version.revision}`" @click="viewVersion(version.revision)">
               <span class="version-heading"><strong>V{{ version.revision }} · {{ version.name }}</strong><el-tag v-if="version.revision === draft.publishedRevision" size="small" type="info">{{ $t('layoutLifecycle.currentPublished') }}</el-tag></span>
               <span>{{ version.publishedBy }} · {{ formatTime(version.publishedTs) }} · {{ versionKind(version) }}</span>
               <span class="version-note">{{ version.note }}</span>
@@ -19,13 +22,26 @@
         </template>
         <div v-if="candidate" v-loading="versionLoading" class="review-content">
           <section class="impact-review" data-test="layout-impact">
-            <div class="comparison-heading"><h4>{{ $t('layoutSafety.impactTitle') }}</h4><WorkbenchTooltip :content="$t('workbenchTips.impactRefresh')" :disabled-trigger="(submitting || loading) || (impactLoading)"><el-button size="small" :loading="impactLoading" :disabled="submitting || loading" data-test="layout-impact-refresh" @click="refreshImpact">{{ $t('layoutSafety.refreshImpact') }}</el-button></WorkbenchTooltip></div>
+            <div class="comparison-heading">
+              <h4>{{ $t('layoutSafety.impactTitle') }}</h4>
+              <WorkbenchTooltip :content="$t('workbenchTips.impactRefresh')" :disabled-trigger="(submitting || loading) || (impactLoading)">
+                <el-button size="small" :loading="impactLoading" :disabled="submitting || loading" data-test="layout-impact-refresh" @click="refreshImpact">{{ $t('layoutSafety.refreshImpact') }}</el-button>
+              </WorkbenchTooltip>
+            </div>
             <el-alert v-if="impactError" :title="impactError" type="error" :closable="false" show-icon data-test="layout-impact-error" />
             <template v-else>
               <p class="help">{{ draft.publishedRevision != null ? $t('layoutSafety.currentPublication', [draft.publishedName || draft.name, draft.publishedRevision]) : $t('layoutLifecycle.unpublished') }} · {{ $t('layoutSafety.impactCount', [impactStations.length]) }}</p>
               <p v-if="impactReadTs" class="help">{{ $t('layoutSafety.impactReadAt', [formatTime(impactReadTs)]) }}</p>
               <p v-if="!impactStations.length" class="help" data-test="layout-impact-empty">{{ $t('layoutSafety.noImpact') }}</p>
-              <ul v-else class="impact-stations"><li v-for="station in impactStations" :key="station.id"><span><strong>{{ station.name }}</strong> <el-tag v-if="isLocalWorkstation(station)" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag><span v-if="station.description" class="help"> · {{ station.description }}</span></span><el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.ka18e06') }}</el-tag></li></ul>
+              <ul v-else class="impact-stations">
+                <li v-for="station in impactStations" :key="station.id">
+                  <span>
+                    <strong>{{ station.name }}</strong> <el-tag v-if="isLocalWorkstation(station)" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag>
+                    <span v-if="station.description" class="help"> · {{ station.description }}</span>
+                  </span>
+                  <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.ka18e06') }}</el-tag>
+                </li>
+              </ul>
             </template>
             <p class="help">{{ $t('layoutSafety.applyEffect') }}</p>
             <el-alert v-if="impactChanged" :title="$t('layoutSafety.impactChanged')" type="warning" :closable="false" show-icon data-test="layout-impact-changed" />
@@ -40,42 +56,97 @@
               <div class="static-console" :style="{ aspectRatio: `${previewSize(monitor).width} / ${previewSize(monitor).height}` }">
               <div class="static-toolbar">{{ $t('layoutPreview.consoleToolbar') }}</div><div class="static-alarm">{{ $t('layoutPreview.fixedAlarm') }}</div>
               <div class="static-grid" :style="{ gridTemplateColumns: `repeat(${monitor.columns}, minmax(0,1fr))`, gridTemplateRows: `repeat(${monitor.rows}, minmax(0,1fr))` }">
-                <div v-for="(region, regionIndex) in monitor.regions" :key="regionIndex" :class="`kind-${region.kind}`" :style="previewRegion(monitor, region)" :title="`${region.id} · ${region.kind} · ${region.title || ''}`"><span>{{ region.id || '?' }}</span><span>{{ region.title || region.kind }}</span></div>
+                <div
+                  v-for="(region, regionIndex) in monitor.regions" :key="regionIndex" :class="`kind-${region.kind}`"
+                  :style="previewRegion(monitor, region)" :title="`${region.id} · ${region.kind} · ${region.title || ''}`">
+                  <span>{{ region.id || '?' }}</span>
+                  <span>{{ region.title || region.kind }}</span>
+                </div>
               </div>
               </div>
             </div>
           </div>
           <p class="help">{{ $t('layoutLifecycle.previewStatic') }}</p>
-          <WorkbenchTooltip :content="$t('layoutPreview.readOnlyHelp')" :disabled-trigger="(!!issues.length)"><el-button data-test="layout-version-runtime-preview" :disabled="!!issues.length" @click="runtimePreviewVisible = true">{{ $t('layoutPreview.runtimePreview') }}</el-button></WorkbenchTooltip>
+          <WorkbenchTooltip :content="$t('layoutPreview.readOnlyHelp')" :disabled-trigger="(!!issues.length)">
+            <el-button data-test="layout-version-runtime-preview" :disabled="!!issues.length" @click="runtimePreviewVisible = true">{{ $t('layoutPreview.runtimePreview') }}</el-button>
+          </WorkbenchTooltip>
           </details>
           <h4>{{ $t('layoutLifecycle.references') }}</h4>
           <el-alert v-if="screenError" :title="screenError" type="warning" :closable="false" show-icon />
           <p v-if="!references.length" class="help">{{ $t('layoutLifecycle.noReferences') }}</p>
-          <ul v-else class="references" data-test="layout-publish-references"><li v-for="reference in references" :key="reference.location"><span>{{ reference.location }} → {{ reference.screen }}</span><el-tag size="small" :type="reference.valid && !screenError ? 'success' : 'danger'">{{ $t(reference.valid && !screenError ? 'layoutLifecycle.referenceValid' : 'layoutLifecycle.referenceInvalid') }}</el-tag></li></ul>
+          <ul v-else class="references" data-test="layout-publish-references">
+            <li v-for="reference in references" :key="reference.location">
+              <span>{{ reference.location }} → {{ reference.screen }}</span>
+              <el-tag size="small" :type="reference.valid && !screenError ? 'success' : 'danger'">{{ $t(reference.valid && !screenError ? 'layoutLifecycle.referenceValid' : 'layoutLifecycle.referenceInvalid') }}</el-tag>
+            </li>
+          </ul>
           <div v-if="issues.length" class="validation" role="status" data-test="layout-publish-issues"><strong>{{ $t('layoutLifecycle.publishBlocked', [issues.length]) }}</strong><ul><li v-for="(issue, index) in issues" :key="index">{{ issue }}</li></ul></div>
           <details class="publication-details" :class="{ 'is-compact': compact }" :open="!compact" data-test="layout-publication-comparison-details">
           <summary>{{ $t('workbench.comparisonDetails') }}</summary>
-          <div class="comparison-heading"><h4>{{ $t('layoutLifecycle.comparison') }}</h4><WorkbenchTooltip v-if="mode === 'history'" :content="$t('workbenchTips.compare')"><el-select v-model="compareTarget" size="small" data-test="layout-version-compare"><el-option value="published" :label="$t('layoutLifecycle.comparePublished')" /><el-option value="draft" :label="$t('layoutLifecycle.compareDraft')" /></el-select></WorkbenchTooltip></div>
+          <div class="comparison-heading">
+            <h4>{{ $t('layoutLifecycle.comparison') }}</h4>
+            <WorkbenchTooltip v-if="mode === 'history'" :content="$t('workbenchTips.compare')">
+              <el-select v-model="compareTarget" size="small" data-test="layout-version-compare">
+                <el-option value="published" :label="$t('layoutLifecycle.comparePublished')" />
+                <el-option value="draft" :label="$t('layoutLifecycle.compareDraft')" />
+              </el-select>
+            </WorkbenchTooltip>
+          </div>
           <p class="help" data-test="layout-comparison-summary">{{ mode === 'history' && compareTarget === 'draft' ? $t('layoutLifecycle.diffDraftToVersion', [selectedRevision]) : $t('layoutLifecycle.diffPublishedToCandidate', [draft.publishedRevision ?? '—', mode === 'publish' ? $t('layoutLifecycle.draft') : `V${selectedRevision}`]) }}</p>
           <p v-if="!differences.length" class="help" data-test="layout-no-differences">{{ $t('layoutLifecycle.noDifferences') }}</p>
           <ul v-if="comparison.summary.length" class="diff-summary" data-test="layout-diff-summary"><li v-for="item in comparison.summary" :key="item">{{ item }}</li></ul>
-          <div v-if="differences.length" class="diff-scroll"><table class="diff-table" data-test="layout-version-diff"><thead><tr><th>{{ $t('layoutLifecycle.diffField') }}</th><th>{{ $t('layoutLifecycle.diffBefore') }}</th><th>{{ $t('layoutLifecycle.diffAfter') }}</th></tr></thead><tbody><tr v-for="difference in differences" :key="difference.path"><td>{{ difference.path }}</td><td>{{ difference.before }}</td><td>{{ difference.after }}</td></tr></tbody></table></div>
+          <div v-if="differences.length" class="diff-scroll">
+            <table class="diff-table" data-test="layout-version-diff">
+              <thead>
+                <tr>
+                  <th>{{ $t('layoutLifecycle.diffField') }}</th>
+                  <th>{{ $t('layoutLifecycle.diffBefore') }}</th>
+                  <th>{{ $t('layoutLifecycle.diffAfter') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="difference in differences" :key="difference.path">
+                  <td>{{ difference.path }}</td>
+                  <td>{{ difference.before }}</td>
+                  <td>{{ difference.after }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           </details>
-          <WorkbenchTooltip v-if="mode === 'history' && !rollbackConfirm" :content="$t('workbenchTips.rollback')" :disabled-trigger="(versionLoading || submitting || impactLoading || !!impactError || !!screenError || !!issues.length || selectedRevision === draft.publishedRevision)"><el-button :disabled="versionLoading || submitting || impactLoading || !!impactError || !!screenError || !!issues.length || selectedRevision === draft.publishedRevision" type="warning" data-test="layout-rollback-start" @click="rollbackConfirm = true">{{ $t('layoutLifecycle.rollbackTo', [selectedRevision]) }}</el-button></WorkbenchTooltip>
+          <WorkbenchTooltip
+            v-if="mode === 'history' && !rollbackConfirm" :content="$t('workbenchTips.rollback')"
+            :disabled-trigger="(versionLoading || submitting || impactLoading || !!impactError || !!screenError || !!issues.length || selectedRevision === draft.publishedRevision)">
+            <el-button
+              :disabled="versionLoading || submitting || impactLoading || !!impactError || !!screenError || !!issues.length || selectedRevision === draft.publishedRevision"
+              type="warning" data-test="layout-rollback-start" @click="rollbackConfirm = true">{{ $t('layoutLifecycle.rollbackTo', [selectedRevision]) }}</el-button>
+          </WorkbenchTooltip>
           <div v-if="mode === 'publish' || rollbackConfirm" class="publish-form">
             <el-alert v-if="rollbackConfirm" :title="$t('layoutLifecycle.rollbackEffect', [selectedRevision, candidate.name])" type="warning" :closable="false" show-icon data-test="layout-rollback-confirmation" />
             <el-form label-position="top" @submit.prevent>
-              <el-form-item :label="$t(mode === 'publish' ? 'layoutLifecycle.publishNote' : 'layoutLifecycle.rollbackNote')" data-test="layout-lifecycle-note"><WorkbenchTooltip :content="$t('workbenchTips.publishNote')"><el-input v-model="note" type="textarea" :rows="3" maxlength="500" show-word-limit :disabled="submitting" /></WorkbenchTooltip></el-form-item>
+              <el-form-item :label="$t(mode === 'publish' ? 'layoutLifecycle.publishNote' : 'layoutLifecycle.rollbackNote')" data-test="layout-lifecycle-note">
+                <WorkbenchTooltip :content="$t('workbenchTips.publishNote')">
+                  <el-input v-model="note" type="textarea" :rows="3" maxlength="500" show-word-limit :disabled="submitting" />
+                </WorkbenchTooltip>
+              </el-form-item>
             </el-form>
             <el-checkbox v-if="rollbackConfirm" v-model="rollbackAcknowledged" :disabled="submitting" data-test="layout-rollback-ack">{{ $t('layoutLifecycle.rollbackAcknowledge') }}</el-checkbox>
           </div>
         </div>
       </template>
     </div>
-    <template #footer><el-button :disabled="submitting" @click="close()">{{ $t('layoutLifecycle.close') }}</el-button><WorkbenchTooltip v-if="mode === 'publish' || rollbackConfirm" :content="mode === 'publish' ? $t('workbenchTips.publishReview') : $t('workbenchTips.rollback')" :disabled-trigger="(!canSubmit) || (submitting)"><el-button type="primary" :loading="submitting" :disabled="!canSubmit" data-test="layout-lifecycle-submit" @click="submit">{{ $t(mode === 'publish' ? 'layoutLifecycle.confirmPublish' : 'layoutLifecycle.confirmRollback') }}</el-button></WorkbenchTooltip></template>
+    <template #footer>
+      <el-button :disabled="submitting" @click="close()">{{ $t('layoutLifecycle.close') }}</el-button>
+      <WorkbenchTooltip
+        v-if="mode === 'publish' || rollbackConfirm"
+        :content="mode === 'publish' ? $t('workbenchTips.publishReview') : $t('workbenchTips.rollback')"
+        :disabled-trigger="(!canSubmit) || (submitting)">
+        <el-button type="primary" :loading="submitting" :disabled="!canSubmit" data-test="layout-lifecycle-submit" @click="submit">{{ $t(mode === 'publish' ? 'layoutLifecycle.confirmPublish' : 'layoutLifecycle.confirmRollback') }}</el-button>
+      </WorkbenchTooltip>
+    </template>
   </el-dialog>
   <el-dialog v-model="runtimePreviewVisible" :title="$t('layoutPreview.runtimePreview')" class="layout-runtime-dialog" append-to-body destroy-on-close>
-    <LayoutRuntimePreview v-if="runtimePreviewVisible && candidate" :document="candidate.document" :name="candidate.name" :as-of="mode === 'history' ? candidate.publishedTs : null" :screen-revisions="mode === 'history' ? (candidate as any).screenRevisions ?? null : null" />
+    <LayoutRuntimePreview v-if="runtimePreviewVisible && candidate" :document="candidate.document" :name="candidate.name" :as-of="mode === 'history' ? candidate.publishedTs : null" :screen-revisions="mode === 'history' ? selectedVersion?.screenRevisions ?? null : null" />
   </el-dialog>
 </template>
 
@@ -219,13 +290,13 @@ h4 { margin: 18px 0 10px; }
 .static-monitors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 12px; }
 .static-monitor { min-width: 0; border: 1px solid var(--scada-border); border-radius: 6px; padding: 8px; }
 .static-monitor > strong { display: block; font-size: 12px; margin-bottom: 6px; overflow-wrap: anywhere; }
-.static-console { display: flex; flex-direction: column; overflow: hidden; background: #0a111b; }
-.static-toolbar, .static-alarm { font-size: 10px; color: #e1ebf4; padding: 3px; background: #101b2d; }
-.static-alarm { background: #1a2533; border-block: 1px solid #3b5878; }
-.static-grid { display: grid; flex: 1; min-height: 0; gap: 2px; background: #0a111b; overflow: hidden; }
-.static-grid > div { min-width: 0; min-height: 0; font-size: 10px; background: #22344d; color: #e1ebf4; padding: 3px; overflow: hidden; }
+.static-console { display: flex; flex-direction: column; overflow: hidden; background: var(--console-bg-deep); }
+.static-toolbar, .static-alarm { font-size: 10px; color: #e1ebf4; padding: 3px; background: var(--console-panel); }
+.static-alarm { background: var(--console-banner); border-block: 1px solid var(--console-border-strong); }
+.static-grid { display: grid; flex: 1; min-height: 0; gap: 2px; background: var(--console-bg-deep); overflow: hidden; }
+.static-grid > div { min-width: 0; min-height: 0; font-size: 10px; background: var(--console-raised); color: #e1ebf4; padding: 3px; overflow: hidden; }
 .static-grid span { display: block; }
-.static-grid .kind-alarmBanner { background: #7a1010; }.static-grid .kind-alarmList { background: #5c3b10; }.static-grid .kind-navigation { background: #2c3e50; }
+.static-grid .kind-alarmBanner { background: var(--console-critical-bg); }.static-grid .kind-alarmList { background: var(--console-warning-bg); }.static-grid .kind-navigation { background: var(--console-nav-tile); }
 .references { padding-left: 20px; font-size: 12px; }
 .references li { margin: 5px 0; overflow-wrap: anywhere; }.references .el-tag { margin-left: 8px; }
 .validation { padding: 12px; border: 1px solid var(--scada-warning); border-radius: 6px; font-size: 12px; }.validation ul { margin-bottom: 0; padding-left: 20px; }

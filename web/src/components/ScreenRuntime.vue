@@ -18,7 +18,13 @@
         <div class="runtime-options">
           <el-tag v-if="!isPreview && detail?.publishedRevision != null" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-version">{{ $t('screenRuntime.runtimeVersion', [detail.publishedRevision]) }}</el-tag>
           <el-tag v-if="usesAlarms" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-alarm-scope">{{ $t('screenMonitor.systemAlarms') }}</el-tag>
-          <label class="runtime-zoom-option"><span>{{ $t('screenRuntime.screenZoom') }}</span><el-select v-model="zoomChoice" :aria-label="$t('screenRuntime.screenZoom')" data-test="runtime-zoom"><el-option :label="$t('screenRuntime.fit')" value="fit" /><el-option v-for="z in zoomOptions" :key="z" :label="`${Math.round(z * 100)}%`" :value="z" /></el-select></label>
+          <label class="runtime-zoom-option">
+            <span>{{ $t('screenRuntime.screenZoom') }}</span>
+            <el-select v-model="zoomChoice" :aria-label="$t('screenRuntime.screenZoom')" data-test="runtime-zoom">
+              <el-option :label="$t('screenRuntime.fit')" value="fit" />
+              <el-option v-for="z in zoomOptions" :key="z" :label="`${Math.round(z * 100)}%`" :value="z" />
+            </el-select>
+          </label>
           <el-button v-if="toolbarMode === 'embedded'" :loading="loading" :disabled="anyBusy" data-test="runtime-local-refresh" @click="refresh">{{ $t('runtimeImprovements.refreshScreen') }}</el-button>
           <el-button v-else :loading="loading" :disabled="anyBusy" data-test="runtime-refresh" @click="refresh">{{ $t('screenRuntime.refresh') }}</el-button>
           <el-button v-if="editLocation && !monitorMode" data-test="runtime-edit" @click="router.push(editLocation)">{{ $t('screenRuntime.editCurrentScreen') }}</el-button>
@@ -64,7 +70,15 @@
     <ScreenTrendDialog v-model="trendVisible" :title="trendTitle" :series="trendSeries" :unavailable="historyUnavailable" />
     <RecipeDownloadDialog v-model="recipeDialogVisible" :recipe="recipeTarget" @completed="onRecipeDownloaded" />
     <div v-if="document" ref="stage" v-loading="loading" class="runtime-stage" :class="{ fill: fill, touch: isMobile }" :data-zoom="zoom" data-test="runtime-stage">
-      <ScreenCanvas :document="document" :highlight-tag-ids="highlightTagIds" :values="values" :sample-max-age="sampleMaxAge" :history="history" :alarm-events="alarmEvents" :alarm-unavailable="alarmUnavailable" :alarm-limited="alarmLimited" :history-unavailable="historyUnavailable" :oee-unavailable="oeeUnavailable" :tag-meta="tagMeta" :oee="oeeByLine" :zoom="zoom" :viewport="viewport" :library="runtimeLibrary" :library-failed="usesLibrary && !!library.error" :can-command="canCommandTag" :control-busy="readOnly" :replay-at="replayMode ? replayAt : null" :busy-node-ids="busyNodeIds" :command-feedback="commandFeedback" :recipe-templates="recipeTemplates" :recipes="recipes" :can-recipe="canControlRecipeTemplate" @activate="activate" @command="activateCommand" @momentary="activateMomentary" @trend="openTrend" @trend-tag="openTagTrend" @recipe="openRecipeDownload" />
+      <ScreenCanvas
+        :document="document" :highlight-tag-ids="highlightTagIds" :values="values" :sample-max-age="sampleMaxAge"
+        :history="history" :alarm-events="alarmEvents" :alarm-unavailable="alarmUnavailable" :alarm-limited="alarmLimited"
+        :history-unavailable="historyUnavailable" :oee-unavailable="oeeUnavailable" :tag-meta="tagMeta" :oee="oeeByLine"
+        :zoom="zoom" :viewport="viewport" :library="runtimeLibrary" :library-failed="usesLibrary && !!library.error"
+        :can-command="canCommandTag" :control-busy="readOnly" :replay-at="replayMode ? replayAt : null"
+        :busy-node-ids="busyNodeIds" :command-feedback="commandFeedback" :recipe-templates="recipeTemplates" :recipes="recipes"
+        :can-recipe="canControlRecipeTemplate" @activate="activate" @command="activateCommand" @momentary="activateMomentary"
+        @trend="openTrend" @trend-tag="openTagTrend" @recipe="openRecipeDownload" />
     </div>
     <el-empty v-else-if="!loading && !error" :description="$t('screenRuntime.noScreenToRun')" />
     <Teleport to="body">
@@ -74,7 +88,11 @@
         <button type="button" class="runtime-popup-close" :aria-label="$t('screenUx.closeDialog')" @click="popupVisible = false">×</button>
       </div>
       <div class="runtime-popup-body">
-        <ScreenRuntime v-if="popupId" :key="popupId" :screen-id="popupId" :preview="isPreview" :published-preview="publishedPreview" :as-of-ts="asOfTs" :historic-revision="null" :depth="depth + 1" :monitor-mode="monitorMode" :replay-at="replayMode ? replayAt : null" toolbar-mode="embedded" :navigate-mode="navigateMode === 'tabs' ? 'tabs' : 'router'" @navigate="onPopupNavigate" @screen-loaded="onPopupLoaded" />
+        <ScreenRuntime
+          v-if="popupId" :key="popupId" :screen-id="popupId" :preview="isPreview" :published-preview="publishedPreview"
+          :as-of-ts="asOfTs" :historic-revision="null" :depth="depth + 1" :monitor-mode="monitorMode"
+          :replay-at="replayMode ? replayAt : null" toolbar-mode="embedded"
+          :navigate-mode="navigateMode === 'tabs' ? 'tabs' : 'router'" @navigate="onPopupNavigate" @screen-loaded="onPopupLoaded" />
       </div>
     </div>
     </Teleport>

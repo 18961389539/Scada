@@ -36,17 +36,34 @@
         <div class="gallery" data-test="builtin-gallery">
           <figure v-for="s in builtinSymbols" :key="s.key" :data-symbol="s.key"><div class="preview" :style="{ color: previewColor }" v-html="safeSvg(s.svg)" /><figcaption>{{ locale === 'en-US' ? s.nameEn : s.name }}<small>{{ s.key }}</small></figcaption></figure>
         </div>
-        <div class="toolbar"><span class="tiny">{{ $t('hmiLibraryView.k2a9a07') }}</span><el-radio-group v-model="previewState" size="small" :aria-label="$t('hmiLibraryView.k2a9a07')"><el-radio-button value="stopped">{{ $t('hmiLibraryView.ka17f70') }}</el-radio-button><el-radio-button value="running">{{ $t('hmiLibraryView.k0c3acd') }}</el-radio-button><el-radio-button value="alarm">{{ $t('hmiLibraryView.k9f45b3') }}</el-radio-button><el-radio-button value="unknown">{{ $t('hmiLibraryView.kd9c32a') }}</el-radio-button></el-radio-group></div>
+        <div class="toolbar">
+          <span class="tiny">{{ $t('hmiLibraryView.k2a9a07') }}</span>
+          <el-radio-group v-model="previewState" size="small" :aria-label="$t('hmiLibraryView.k2a9a07')">
+            <el-radio-button value="stopped">{{ $t('hmiLibraryView.ka17f70') }}</el-radio-button>
+            <el-radio-button value="running">{{ $t('hmiLibraryView.k0c3acd') }}</el-radio-button>
+            <el-radio-button value="alarm">{{ $t('hmiLibraryView.k9f45b3') }}</el-radio-button>
+            <el-radio-button value="unknown">{{ $t('hmiLibraryView.kd9c32a') }}</el-radio-button>
+          </el-radio-group>
+        </div>
       </el-tab-pane>
       <el-tab-pane :label="$t('hmiLibraryView.k0d94c6', [library.items.length])" name="user">
         <el-table v-loading="loading" :data="library.items" size="small" data-test="library-items" :empty-text="loadError && !library.items.length ? loadError : $t('hmiLibraryView.k4827ec')">
-          <el-table-column :label="$t('hmiLibraryView.kde61aa')" width="90" show-overflow-tooltip><template #default="{ row }"><div v-if="row.kind === 'symbol'" class="preview small" v-html="safeSvg(row.svg)" /><el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('hmiLibraryView.k06d0f3') }}</el-tag></template></el-table-column>
+          <el-table-column :label="$t('hmiLibraryView.kde61aa')" width="90" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div v-if="row.kind === 'symbol'" class="preview small" v-html="safeSvg(row.svg)" />
+              <el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('hmiLibraryView.k06d0f3') }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="key" :label="$t('hmiLibraryView.k5a8c89')" min-width="140" show-overflow-tooltip />
           <el-table-column prop="name" :label="$t('hmiLibraryView.k1be7ae')" min-width="140" show-overflow-tooltip />
           <el-table-column prop="category" :label="$t('hmiLibraryView.k435c52')" width="110" show-overflow-tooltip />
           <el-table-column :label="$t('hmiLibraryView.ka6ea64')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placeholders.join('、') }}</span></template></el-table-column>
           <el-table-column :label="$t('hmiLibraryView.kc9c775')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">r{{ row.revision }} · {{ row.updatedBy }}</span></template></el-table-column>
-          <el-table-column :label="$t('hmiLibraryView.usedBy')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny" :class="{ muted: !row.usedBy?.length }" :data-used-by="row.usedBy?.length ?? 0">{{ row.usedBy?.length ? row.usedBy.join('、') : $t('hmiLibraryView.unused') }}</span></template></el-table-column>
+          <el-table-column :label="$t('hmiLibraryView.usedBy')" min-width="150" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="tiny" :class="{ muted: !row.usedBy?.length }" :data-used-by="row.usedBy?.length ?? 0">{{ row.usedBy?.length ? row.usedBy.join('、') : $t('hmiLibraryView.unused') }}</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('hmiLibraryView.kf3ea6d')" width="160"><template #default="{ row }">
             <el-button v-if="row.kind === 'template'" size="small" :data-test="`library-edit-${row.key}`" @click="editTemplate(row)">{{ $t('hmiLibraryView.ka7f814') }}</el-button>
             <el-button size="small" type="danger" :data-test="`library-delete-${row.key}`" @click="remove(row)">{{ $t('hmiLibraryView.k3755f5') }}</el-button>
@@ -180,7 +197,7 @@ const allocatePlaceholder = (key: string): TemplatePlaceholder => ({ key, tagId:
 const placeholderTags = computed<Tag[]>(() => placeholders.value.map(p => ({
   id: p.tagId, name: p.key, writable: true, unit: '', deviceId: null, kind: 'Physical', expression: '', calculationEnabled: false,
   calculationIntervalMs: 1000, inputMaxAgeMs: 1000, calculationRevision: 0, area: 'HoldingRegister', address: 0, dbNumber: 0,
-  bitOffset: 0, nodeId: '', dataType: 'Double', textLength: 0, scale: 1, offset: 0, archiveMode: 'None', deadband: 0, archivePeriodSec: 60, registerCount: 1
+  bitOffset: 0, nodeId: '', dataType: 'Double', textLength: 0, scale: 1, offset: 0, archiveMode: 'None', deadband: 0, archivePeriodSec: 60
 })))
 function templateError(error: unknown): string {
   return error instanceof TemplateBindingError ? tr('hmiTemplateEditing.invalidBinding', [error.nodeId, error.binding]) : errorMessage(error, tr('hmiLibraryView.k40525a'))

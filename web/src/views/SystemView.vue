@@ -140,7 +140,9 @@
                 <div class="label">{{ $t('systemView.k9ef115') }}</div>
                 <div class="value">{{ health.busBacklog }}</div>
                 <div class="sub" data-test="health-bus-sub">
-                  {{ $t('designReview.busBacklogSub') }}<span v-if="health.busDropped" class="bus-dropped">{{ $t('designReview.busDropped', [health.busDropped]) }}</span><span v-if="health.busHistoryRejected" class="bus-dropped">{{ $t('designReview.busHistoryRejected', [health.busHistoryRejected]) }}</span><span v-if="health.busHistoryGapRejected" class="bus-dropped">{{ $t('designReview.busHistoryGapRejected', [health.busHistoryGapRejected]) }}</span>
+                  {{ $t('designReview.busBacklogSub') }}<span v-if="health.busDropped" class="bus-dropped">{{ $t('designReview.busDropped', [health.busDropped]) }}</span>
+                  <span v-if="health.busHistoryRejected" class="bus-dropped">{{ $t('designReview.busHistoryRejected', [health.busHistoryRejected]) }}</span>
+                  <span v-if="health.busHistoryGapRejected" class="bus-dropped">{{ $t('designReview.busHistoryGapRejected', [health.busHistoryGapRejected]) }}</span>
                 </div>
               </div>
               <div class="stat-card">
@@ -241,7 +243,17 @@
                 </div>
 
             </section>
-            <el-alert v-for="warning in health.warnings ?? []" :key="warning.code" :title="warning.message" type="warning" :closable="false" show-icon class="capacity-warning" />
+            <el-alert
+              v-for="warning in health.warnings ?? []"
+              :key="warning.code"
+              :title="healthWarningSummary(warning)"
+              :description="healthWarningSummary(warning) === warning.message ? undefined : warning.message"
+              type="warning"
+              :closable="false"
+              show-icon
+              class="capacity-warning"
+              data-test="system-health-warning"
+            />
 
             <el-table :data="health.devices" border stripe style="margin-top: 16px">
               <el-table-column prop="name" :label="$t('systemView.k01f2c1')" min-width="160" show-overflow-tooltip />
@@ -320,7 +332,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { healthApi, logApi, userApi } from '../api'
@@ -330,7 +343,7 @@ import UserAssignmentsDialog from '../components/UserAssignmentsDialog.vue'
 import { errorMessage } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import type { Health, OperationLog, Role, UserItem } from '../types'
-import { formatBytes, formatTime, roleLabels } from '../utils'
+import { formatBytes, formatTime, healthWarningSummary, roleLabels } from '../utils'
 import { canGlobal } from '../access/policies'
 import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
@@ -392,7 +405,8 @@ async function rebuildAggregates(): Promise<void> {
   }
 }
 const canAccess = computed(() => canGlobal(auth.user, 'ManageUsers') || canGlobal(auth.user, 'Configure'))
-const activeTab = ref(canUsers.value ? 'users' : canAccess.value ? 'access' : 'logs')
+const requestedTab = useRoute().query.tab
+const activeTab = ref(requestedTab === 'health' && canSystem.value ? 'health' : canUsers.value ? 'users' : canAccess.value ? 'access' : 'logs')
 const assignDialog = ref(false)
 const assignTarget = ref<UserItem | null>(null)
 
@@ -675,6 +689,9 @@ usePolling(() => loadHealth(true), 10_000, { enabled: () => canSystem.value })
 
 onMounted(async () => {
   await Promise.all([canUsers.value ? loadUsers() : Promise.resolve(), canSystem.value ? loadLogs() : Promise.resolve(), canSystem.value ? loadHealth() : Promise.resolve()])
+  if (activeTab.value !== 'health' || !health.value?.warnings?.length) return
+  await nextTick()
+  document.querySelector('[data-test="system-health-warning"]')?.scrollIntoView({ block: 'center' })
 })
 </script>
 

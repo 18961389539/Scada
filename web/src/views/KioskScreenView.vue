@@ -201,11 +201,11 @@ async function openPrimary(): Promise<void> {
 }
 </script>
 <style scoped>
-.kiosk { position: relative; height: 100vh; padding: 4px 8px; background: #0d1622; color: #dce6f0; display: flex; flex-direction: column; }
+.kiosk { position: relative; height: 100vh; padding: 4px 8px; background: var(--console-bg); color: var(--console-text); display: flex; flex-direction: column; }
 .kiosk-title { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.kiosk-error { margin: 16px auto; max-width: 640px; padding: 12px 16px; border: 1px solid #7d3535; border-radius: 6px; background: #341b20; color: #ffd9d9; }
+.kiosk-error { margin: 16px auto; max-width: 640px; padding: 12px 16px; border: 1px solid #7d3535; border-radius: 6px; background: #341b20; color: var(--console-danger-ink); }
 .kiosk-status-bar { position: absolute; top: 8px; left: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; max-width: min(640px, calc(100% - 24px)); padding: 6px 10px; border: 1px solid #8a6a2b; border-radius: 6px; background: #2a2214cc; color: #f0d48a; font-size: 12px; }
-.kiosk-critical-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 8px; max-width: min(920px, calc(100% - 24px)); padding: 8px 14px; border: 1px solid #7d3535; border-radius: 6px; background: #341b20; color: #ffd9d9; font-size: 13px; }
+.kiosk-critical-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 8px; max-width: min(920px, calc(100% - 24px)); padding: 8px 14px; border: 1px solid #7d3535; border-radius: 6px; background: #341b20; color: var(--console-danger-ink); font-size: 13px; }
 .kiosk-chrome { position: absolute; right: 14px; bottom: 10px; display: flex; align-items: center; gap: 8px; z-index: 5; }
 .kiosk-mute { padding: 3px 8px; border: 1px solid #36516f; border-radius: 10px; background: #0b1624cc; color: #9fb3c8; font-size: 11px; cursor: pointer; }
 .kiosk-mute[aria-pressed="true"] { border-color: #8a6a2b; color: #f0d48a; }

@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   registerShortcuts: vi.fn(() => () => {}),
   onHubEvent: vi.fn(() => () => {}),
-  onHubReconnected: vi.fn(() => () => {})
+  onHubReconnected: vi.fn((..._args: unknown[]) => () => {})
 }))
 
 vi.mock('../api', () => ({

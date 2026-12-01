@@ -2,8 +2,18 @@
   <div class="designer" v-loading="loading" :class="{ busy, embedded }">
     <div class="designer-toolbar" :inert="busy">
       <div class="mobile-panel-tools">
-        <el-tooltip :content="$t('screenDesignerView.componentPanel')"><el-button :icon="MenuIcon" :aria-label="$t('screenDesignerView.componentPanel')" aria-controls="designer-component-panel" :aria-pressed="mobilePanel === 'palette'" data-test="toggle-component-panel" @click="mobilePanel = mobilePanel === 'palette' ? null : 'palette'" /></el-tooltip>
-        <el-tooltip :content="$t('screenDesignerView.propertyPanel')"><el-button :icon="Setting" :aria-label="$t('screenDesignerView.propertyPanel')" aria-controls="designer-property-panel" :aria-pressed="mobilePanel === 'properties'" data-test="toggle-property-panel" @click="mobilePanel = mobilePanel === 'properties' ? null : 'properties'" /></el-tooltip>
+        <el-tooltip :content="$t('screenDesignerView.componentPanel')">
+          <el-button
+            :icon="MenuIcon" :aria-label="$t('screenDesignerView.componentPanel')" aria-controls="designer-component-panel"
+            :aria-pressed="mobilePanel === 'palette'" data-test="toggle-component-panel"
+            @click="mobilePanel = mobilePanel === 'palette' ? null : 'palette'" />
+        </el-tooltip>
+        <el-tooltip :content="$t('screenDesignerView.propertyPanel')">
+          <el-button
+            :icon="Setting" :aria-label="$t('screenDesignerView.propertyPanel')" aria-controls="designer-property-panel"
+            :aria-pressed="mobilePanel === 'properties'" data-test="toggle-property-panel"
+            @click="mobilePanel = mobilePanel === 'properties' ? null : 'properties'" />
+        </el-tooltip>
       </div>
       <template v-if="!embedded"><el-button @click="router.push('/screens')">{{ $t('screenDesignerView.screens') }}</el-button>
         <el-button :disabled="!publishedRevision || !!loadError" data-test="designer-open-runtime" @click="router.push(runtimePath)">{{ $t(returnToRuntime ? 'screenDesignerView.returnToRuntime' : 'screenDesignerView.openRuntime') }}</el-button>
@@ -78,15 +88,36 @@
         <el-input v-model="layerQuery" type="search" clearable :aria-label="$t('screenDesignerView.searchLayers')" :placeholder="$t('screenDesignerView.searchLayers')" />
         <div class="layers" data-test="designer-layers">
           <template v-for="entry in layerEntries" :key="entry.key">
-            <div v-if="entry.kind === 'group'" class="layer-group" role="button" tabindex="0" :data-group-id="entry.id" :aria-expanded="collapsedGroups[entry.id] ? 'false' : 'true'" @click="toggleGroup(entry.id)" @keydown.enter.prevent="toggleGroup(entry.id)">{{ $t('screenUx.groupCount', [entry.nodes.length]) }}</div>
+            <div
+              v-if="entry.kind === 'group'" class="layer-group" role="button" tabindex="0" :data-group-id="entry.id"
+              :aria-expanded="collapsedGroups[entry.id] ? 'false' : 'true'" @click="toggleGroup(entry.id)"
+              @keydown.enter.prevent="toggleGroup(entry.id)">{{ $t('screenUx.groupCount', [entry.nodes.length]) }}</div>
             <div v-for="node in entry.nodes" v-show="entry.kind === 'node' || !collapsedGroups[entry.id]" :key="node.id" class="layer-row" :class="{ active: selectedIds.includes(node.id), 'layer-hidden': node.hidden }">
               <button class="layer-select" :aria-pressed="selectedIds.includes(node.id)" :data-layer-id="node.id" :title="`${layerTitle(node)} (#${node.id})`" draggable="true"
                 @dragstart="startLayerDrag(node.id, $event)" @dragover.prevent @drop="dropLayer(node.id, $event)" @click="selectLayer(node.id, $event.shiftKey)">
                 <input v-if="renamingId === node.id" v-model="renameDraft" class="layer-rename" data-test="layer-rename" :aria-label="$t('screenUx.renameLayer')" @click.stop @keydown.enter.stop.prevent="commitRename(node)" @keydown.esc.stop.prevent="renamingId = null" @blur="commitRename(node)" />
                 <span v-else @dblclick.stop="startRename(node)">{{ layerTitle(node) }}</span><small>#{{ node.id.slice(0, 6) }}</small></button>
               <span class="layer-flags">
-                <span class="layer-flag" role="button" tabindex="0" :aria-label="node.hidden ? $t('screenDesignerView.showLayer') : $t('screenDesignerView.hideLayer')" :title="node.hidden ? $t('screenDesignerView.showLayer') : $t('screenDesignerView.hideLayer')" @click.stop="toggleNodeFlag(node, 'hidden')" @keydown.enter.stop="toggleNodeFlag(node, 'hidden')"><el-icon><View v-if="node.hidden" /><Hide v-else /></el-icon></span>
-                <span class="layer-flag" role="button" tabindex="0" :aria-label="node.locked ? $t('screenDesignerView.unlockLayer') : $t('screenDesignerView.lockLayer')" :title="node.locked ? $t('screenDesignerView.unlockLayer') : $t('screenDesignerView.lockLayer')" @click.stop="toggleNodeFlag(node, 'locked')" @keydown.enter.stop="toggleNodeFlag(node, 'locked')"><el-icon><Unlock v-if="node.locked" /><Lock v-else /></el-icon></span>
+                <span
+                  class="layer-flag" role="button" tabindex="0"
+                  :aria-label="node.hidden ? $t('screenDesignerView.showLayer') : $t('screenDesignerView.hideLayer')"
+                  :title="node.hidden ? $t('screenDesignerView.showLayer') : $t('screenDesignerView.hideLayer')"
+                  @click.stop="toggleNodeFlag(node, 'hidden')" @keydown.enter.stop="toggleNodeFlag(node, 'hidden')">
+                  <el-icon>
+                    <View v-if="node.hidden" />
+                    <Hide v-else />
+                  </el-icon>
+                </span>
+                <span
+                  class="layer-flag" role="button" tabindex="0"
+                  :aria-label="node.locked ? $t('screenDesignerView.unlockLayer') : $t('screenDesignerView.lockLayer')"
+                  :title="node.locked ? $t('screenDesignerView.unlockLayer') : $t('screenDesignerView.lockLayer')"
+                  @click.stop="toggleNodeFlag(node, 'locked')" @keydown.enter.stop="toggleNodeFlag(node, 'locked')">
+                  <el-icon>
+                    <Unlock v-if="node.locked" />
+                    <Lock v-else />
+                  </el-icon>
+                </span>
               </span>
             </div>
           </template>
@@ -106,7 +137,10 @@
           <el-dropdown trigger="click" @command="arrange">
             <el-button size="small" :icon="Operation" :disabled="selectedIds.length < 2" data-test="designer-arrange">{{ $t('screenDesignerView.arrange') }}<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
             <template #dropdown><el-dropdown-menu>
-              <el-dropdown-item v-for="(operation, index) in arrangeOperations" :key="operation" :command="operation" :disabled="operation.startsWith('space-') && selectedIds.length < 3" :divided="index === 6 || index === 8" :data-test="`arrange-${operation}`">{{ $t(`screenDesignerView.arrange_${operation}`) }}</el-dropdown-item>
+              <el-dropdown-item
+                v-for="(operation, index) in arrangeOperations" :key="operation" :command="operation"
+                :disabled="operation.startsWith('space-') && selectedIds.length < 3" :divided="index === 6 || index === 8"
+                :data-test="`arrange-${operation}`">{{ $t(`screenDesignerView.arrange_${operation}`) }}</el-dropdown-item>
             </el-dropdown-menu></template>
           </el-dropdown>
           <el-tooltip :content="$t('screenDesignerView.layerForward')"><el-button size="small" :icon="ArrowUp" :aria-label="$t('screenDesignerView.layerForward')" :disabled="!selectedIds.length" data-test="layer-forward" @click="moveLayer(true)" /></el-tooltip>
@@ -122,7 +156,13 @@
           <ScreenCanvas :document="document" editing :zoom="zoom" :viewport="canvasViewport" :library="library.items" :library-failed="!!library.error" :recipe-templates="recipeTemplates" :selected-ids="selectedIds" :selection-box="selectionBox" :guides="guides" @background="beginSelection" @drop="drop"
             @node-pointer-down="beginDrag" @waypoint="beginWaypoint" />
         </div>
-        <div class="status-line"><button type="button" class="status-link" data-test="canvas-size" @click="openCanvasSettings">{{ document.width }} × {{ document.height }}</button><span>{{ $t('screenDesignerView.elementsSelected', [selectedIds.length]) }}</span><span v-if="document.nodes.length >= 900" data-test="designer-node-limit">{{ $t('screenUx.nearNodeLimit', [document.nodes.length]) }}</span><span v-if="savedAt" data-test="designer-saved-at">{{ $t('screenDesignerView.savedAt', [savedAt]) }}</span><span v-if="localSavedAt" data-test="designer-local-saved">{{ $t('screenDesignerView.localDraftSaved', [formatTime(localSavedAt)]) }}</span></div>
+        <div class="status-line">
+          <button type="button" class="status-link" data-test="canvas-size" @click="openCanvasSettings">{{ document.width }} × {{ document.height }}</button>
+          <span>{{ $t('screenDesignerView.elementsSelected', [selectedIds.length]) }}</span>
+          <span v-if="document.nodes.length >= 900" data-test="designer-node-limit">{{ $t('screenUx.nearNodeLimit', [document.nodes.length]) }}</span>
+          <span v-if="savedAt" data-test="designer-saved-at">{{ $t('screenDesignerView.savedAt', [savedAt]) }}</span>
+          <span v-if="localSavedAt" data-test="designer-local-saved">{{ $t('screenDesignerView.localDraftSaved', [formatTime(localSavedAt)]) }}</span>
+        </div>
       </div>
       <aside id="designer-property-panel" class="properties" ref="propertiesPanel" :class="{ 'mobile-open': mobilePanel === 'properties' }" tabindex="-1" :aria-label="$t('screenDesignerView.propertyPanel')" @change="commit" @keydown="trapPanelFocus" @keydown.esc="onPanelEscape">
         <ScreenPropertiesPanel :api="panelApi" />

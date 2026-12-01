@@ -93,7 +93,7 @@
             <el-tooltip v-if="row.outOfService" :content="row.outOfServiceReason || ''"><el-tag type="warning" size="small" data-test="oos-tag">{{ $t('alarmRulesView.ka3f7d9') }}</el-tag></el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRulesView.kf3ea6d')" width="240" fixed="right">
+        <el-table-column :label="$t('alarmRulesView.kf3ea6d')" width="170" fixed="right">
           <template #default="{ row }">
             <AlarmRuleRowActions :rule="row" :can-configure="canConfigureRule(row)" @edit="openEdit" @out-of-service="setOutOfService" @remove="remove" @simulate="openSimulate" @copy="openCopy" />
           </template>
@@ -131,6 +131,7 @@ import { runBatch, summarizeBatch } from '../composables/batchRunner'
 import { readLastNumber } from '../composables/lastChoice'
 import { positiveQueryId } from '../nav/query'
 import { useCatalogQuery } from '../composables/useCatalogQuery'
+import { confirmExcelImportPreview } from '../composables/importPreview'
 import { useAlarmRuleTagPicker, withPinnedTags } from '../composables/useAlarmRuleTagPicker'
 
 const auth = useAuthStore()
@@ -397,6 +398,11 @@ async function resetFilters(): Promise<void> {
 
 async function remove(rule: AlarmRule): Promise<void> {
   actionError.value = ''
+  try {
+    await ElMessageBox.confirm(tr('alarmRulesView.k2343c0'), tr('ux.tables.confirmDelete', [`${tagName(rule.tagId)} · ${alarmTypeLabels[rule.type] ?? rule.type}`]), { type: 'warning', confirmButtonText: tr('alarmRulesView.k3755f5'), cancelButtonText: tr('alarmRulesView.k4d0b46') })
+  } catch {
+    return
+  }
   try {
     await ruleApi.remove(rule.id)
     actionError.value = ''

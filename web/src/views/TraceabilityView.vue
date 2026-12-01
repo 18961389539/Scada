@@ -24,7 +24,9 @@
           <p v-if="displayedQuery" class="trace-error-context">{{ $t('traceQueryReview.failedKeepsPrevious') }}</p>
         </el-alert>
         <p v-if="displayedQuery" class="trace-result-context" role="status" data-test="trace-result-context">{{ resultContext }}</p>
-        <el-table :data="records" v-loading="queryLoading" row-key="id" data-test="trace-records" :empty-text="queryError || (displayedQuery ? (displayedQuery.conditions.sn ? $t('designReview2.traceSnNotFound', [displayedQuery.conditions.sn]) : $t('traceability.empty')) : $t('traceQueryReview.notQueried'))">
+        <el-table
+          :data="records" v-loading="queryLoading" row-key="id" data-test="trace-records"
+          :empty-text="queryError || (displayedQuery ? (displayedQuery.conditions.sn ? $t('designReview2.traceSnNotFound', [displayedQuery.conditions.sn]) : $t('traceability.empty')) : $t('traceQueryReview.notQueried'))">
           <el-table-column type="expand"><template #default="{ row }">
             <el-table :data="row.values" class="trace-values" size="small">
               <el-table-column prop="name" :label="$t('traceability.fieldName')" min-width="140" show-overflow-tooltip />
@@ -37,7 +39,11 @@
           <el-table-column prop="jobName" :label="$t('traceability.job')" min-width="160" show-overflow-tooltip />
           <el-table-column :label="$t('ux.trace.result')" width="120" show-overflow-tooltip><template #default="{ row }"><el-tag :type="outcomeType(row.outcome)" :data-test="'trace-outcome-' + row.id">{{ outcomeLabel(row.outcome) }}</el-tag></template></el-table-column>
           <el-table-column :label="$t('traceability.time')" min-width="170" show-overflow-tooltip><template #default="{ row }"><div>{{ formatTime(Date.parse(row.capturedAt)) }}</div><span class="tiny muted">{{ $t('ux.trace.saved') }}</span></template></el-table-column>
-          <el-table-column :label="$t('traceability.ack')" width="140" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': row.acknowledged }" :type="row.acknowledged ? undefined : 'warning'">{{ $t(row.acknowledged ? 'traceability.acknowledged' : 'traceability.awaitingReply') }}</el-tag></template></el-table-column>
+          <el-table-column :label="$t('traceability.ack')" width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag :class="{ 'tag-quiet': row.acknowledged }" :type="row.acknowledged ? undefined : 'warning'">{{ $t(row.acknowledged ? 'traceability.acknowledged' : 'traceability.awaitingReply') }}</el-tag>
+            </template>
+          </el-table-column>
         </el-table>
         <p class="tiny muted" data-test="trace-outcome-hint">{{ $t('ux.trace.historyHint') }}</p>
         <el-pagination :current-page="page" :page-size="50" :total="total" :disabled="queryLoading || pendingConditions || !displayedQuery" layout="prev, pager, next, total" data-test="trace-pagination" @current-change="changePage" />
@@ -74,7 +80,14 @@
           <el-table-column :label="$t('traceability.snSource')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ sourceLabel(row.snSource) }}</template></el-table-column>
           <el-table-column :label="$t('traceability.enabled')" width="100" show-overflow-tooltip><template #default="{ row }">{{ $t(row.enabled ? 'traceability.yes' : 'traceability.no') }}</template></el-table-column>
           <el-table-column :label="$t('traceability.state')" min-width="160" show-overflow-tooltip><template #default="{ row }"><el-tooltip :content="row.status.error || stateLabel(row.status.state)"><span>{{ stateLabel(row.status.state) }}</span></el-tooltip></template></el-table-column>
-          <el-table-column :label="$t('traceability.connection')" min-width="140" show-overflow-tooltip><template #default="{ row }"><el-tooltip v-if="isScanner(row.snSource)" :content="row.scannerStatus?.error || scannerStateLabel(row.scannerStatus?.state)"><span>{{ scannerStateLabel(row.scannerStatus?.state) }}</span></el-tooltip><span v-else>-</span></template></el-table-column>
+          <el-table-column :label="$t('traceability.connection')" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tooltip v-if="isScanner(row.snSource)" :content="row.scannerStatus?.error || scannerStateLabel(row.scannerStatus?.state)">
+                <span>{{ scannerStateLabel(row.scannerStatus?.state) }}</span>
+              </el-tooltip>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('traceability.warning')" min-width="200" show-overflow-tooltip><template #default="{ row }"><span v-if="row.warning" data-test="trace-job-warning">{{ row.warning }}</span><span v-else>-</span></template></el-table-column>
           <el-table-column width="70"><template #default="{ row }"><el-tooltip :content="$t('traceability.edit')"><el-button v-if="row.canConfigure" :icon="Edit" :aria-label="$t('traceability.edit')" data-test="trace-edit" @click="edit(row)" /></el-tooltip></template></el-table-column>
         </el-table>
@@ -87,7 +100,11 @@
         <div class="trace-form-grid">
           <el-form-item :label="$t('traceability.job')" required><el-input v-model="form.name" maxlength="100" data-test="trace-name" /></el-form-item>
           <el-form-item :label="$t('traceability.enabled')"><el-switch v-model="form.enabled" data-test="trace-enabled" /></el-form-item>
-          <el-form-item :label="$t('traceability.device')" required><el-select v-model="formDeviceId" filterable data-test="trace-device" @change="deviceChanged"><el-option v-for="device in deviceChoices" :key="device.id" :label="traceLabel(device)" :value="device.id" :disabled="!!traceBlock(device)" /></el-select></el-form-item>
+          <el-form-item :label="$t('traceability.device')" required>
+            <el-select v-model="formDeviceId" filterable data-test="trace-device" @change="deviceChanged">
+              <el-option v-for="device in deviceChoices" :key="device.id" :label="traceLabel(device)" :value="device.id" :disabled="!!traceBlock(device)" />
+            </el-select>
+          </el-form-item>
           <el-form-item :label="$t('traceability.trigger')" required><el-select v-model="form.triggerTagId" filterable data-test="trace-trigger"><el-option v-for="tag in triggerTags" :key="tag.id" :label="tag.name" :value="tag.id" /></el-select></el-form-item>
           <el-form-item :label="$t('traceability.duplicateCheck')"><el-switch v-model="form.duplicateCheckEnabled" data-test="trace-duplicate-check" /></el-form-item>
         </div>
@@ -99,7 +116,13 @@
           <el-radio-group v-model="form.snSource" class="trace-source-options" data-test="trace-source" @change="sourceChanged"><el-radio-button v-for="source in snSources" :key="source" :value="source">{{ sourceLabel(source) }}</el-radio-button></el-radio-group>
         </el-form-item>
         <template v-if="form.snSource === 'Plc'">
-          <el-form-item :label="$t('traceability.snFormat')"><el-select v-model="form.snFormat" data-test="trace-sn-format" @change="form.snTagIds = []"><el-option value="Numeric" :label="$t('traceability.numeric')" /><el-option value="AsciiLowByteFirst" :label="$t('traceability.asciiLow')" /><el-option value="AsciiHighByteFirst" :label="$t('traceability.asciiHigh')" /></el-select></el-form-item>
+          <el-form-item :label="$t('traceability.snFormat')">
+            <el-select v-model="form.snFormat" data-test="trace-sn-format" @change="form.snTagIds = []">
+              <el-option value="Numeric" :label="$t('traceability.numeric')" />
+              <el-option value="AsciiLowByteFirst" :label="$t('traceability.asciiLow')" />
+              <el-option value="AsciiHighByteFirst" :label="$t('traceability.asciiHigh')" />
+            </el-select>
+          </el-form-item>
           <el-form-item :label="$t('traceability.snRegisters')" required>
             <el-select v-if="form.snFormat === 'Numeric'" :model-value="form.snTagIds[0]" filterable data-test="trace-sn-registers" @update:model-value="form.snTagIds = [$event]"><el-option v-for="tag in dataTags" :key="tag.id" :label="tag.name" :value="tag.id" /></el-select>
             <el-select v-else v-model="form.snTagIds" multiple filterable data-test="trace-sn-registers"><el-option v-for="tag in asciiTags" :key="tag.id" :label="tag.name" :value="tag.id" /></el-select>
@@ -107,7 +130,12 @@
         </template>
         <el-form-item v-else :label="$t('traceability.scanExpiry')"><el-input-number v-model="form.scanExpirySeconds" :min="5" :max="3600" :step="30" /></el-form-item>
         <template v-if="isScanner(form.snSource)">
-          <el-form-item v-if="form.snSource === 'Tcp'" :label="$t('traceability.tcpMode')"><el-radio-group v-model="form.scanner.tcpMode" data-test="trace-tcp-mode"><el-radio-button value="Client">{{ $t('traceability.tcpClient') }}</el-radio-button><el-radio-button value="Server">{{ $t('traceability.tcpServer') }}</el-radio-button></el-radio-group></el-form-item>
+          <el-form-item v-if="form.snSource === 'Tcp'" :label="$t('traceability.tcpMode')">
+            <el-radio-group v-model="form.scanner.tcpMode" data-test="trace-tcp-mode">
+              <el-radio-button value="Client">{{ $t('traceability.tcpClient') }}</el-radio-button>
+              <el-radio-button value="Server">{{ $t('traceability.tcpServer') }}</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
           <div class="trace-form-grid">
             <template v-if="form.snSource === 'Tcp'">
               <el-form-item :label="$t(form.scanner.tcpMode === 'Client' ? 'traceability.tcpHost' : 'traceability.listenHost')" required><el-input v-model="form.scanner.host" maxlength="253" data-test="trace-tcp-host" /></el-form-item>
@@ -128,7 +156,14 @@
             <el-form-item :label="$t('traceability.encoding')"><el-select v-model="form.scanner.encoding"><el-option value="Utf8" label="UTF-8" /><el-option value="Ascii" label="ASCII" /></el-select></el-form-item>
           </div>
         </template>
-        <div class="trace-field-heading"><h3>{{ $t('traceability.fields') }}</h3><el-tooltip :content="$t('traceability.addField')"><el-button :icon="Plus" :disabled="form.fields.length >= 64" :aria-label="$t('traceability.addField')" data-test="trace-add-field" @click="form.fields.push({ name: '', tagId: 0 })" /></el-tooltip></div>
+        <div class="trace-field-heading">
+          <h3>{{ $t('traceability.fields') }}</h3>
+          <el-tooltip :content="$t('traceability.addField')">
+            <el-button
+              :icon="Plus" :disabled="form.fields.length >= 64" :aria-label="$t('traceability.addField')" data-test="trace-add-field"
+              @click="form.fields.push({ name: '', tagId: 0 })" />
+          </el-tooltip>
+        </div>
         <div v-for="(field, index) in form.fields" :key="index" class="trace-field-row">
           <el-input v-model="field.name" maxlength="100" :placeholder="$t('traceability.fieldName')" :aria-label="$t('traceability.fieldName')" :data-test="'trace-field-name-' + index" />
           <el-select v-model="field.tagId" filterable :placeholder="$t('traceability.tag')" :aria-label="$t('traceability.tag')" :data-test="'trace-field-tag-' + index"><el-option v-for="tag in dataTags" :key="tag.id" :label="tag.name" :value="tag.id" /></el-select>

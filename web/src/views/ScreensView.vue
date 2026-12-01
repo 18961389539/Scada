@@ -61,15 +61,29 @@
       <template v-for="section in screenSections" :key="section.key">
       <h4 v-if="section.title" class="screen-section" :data-test="`screens-section-${section.key}`">{{ section.title }}</h4>
       <article v-for="screen in section.screens" :key="screen.id" class="screen-card" :data-test="`screen-card-${screen.id}`">
-        <div class="screen-preview" :data-screen-thumb="screen.id">
+        <div
+          class="screen-preview" :class="{ 'is-openable': primaryAction(screen) }" :data-screen-thumb="screen.id"
+          aria-hidden="true" @click="openPrimary(screen)">
           <ScreenThumbnail v-if="thumbnails[screen.id]" :document="thumbnails[screen.id] ?? emptyThumbnail" />
           <div v-else class="screen-preview-empty" aria-hidden="true" />
         </div>
         <div class="screen-info">
           <div class="screen-heading">
-            <button type="button" class="screen-favorite" :class="{ selected: favoriteIds.includes(screen.id) }" :aria-pressed="favoriteIds.includes(screen.id)" :aria-label="$t(favoriteIds.includes(screen.id) ? 'screenListUx.unfavorite' : 'screenListUx.favorite', [screen.name])" :data-test="`screen-favorite-${screen.id}`" @click="toggleFavorite(screen.id)">{{ favoriteIds.includes(screen.id) ? '★' : '☆' }}</button>
-            <h3>{{ screen.name }}</h3>
-            <el-tag :disable-transitions="true" size="small" :class="{ 'tag-quiet': screen.publishedRevision && !screen.hasDraftChanges }" :type="screen.publishedRevision && screen.hasDraftChanges ? 'warning' : screen.publishedRevision ? undefined : 'info'">{{ screen.publishedRevision && screen.hasDraftChanges ? $t('screensView.pendingChanges') : screen.publishedRevision ? $t('screensView.published') : $t('screensView.draft') }}</el-tag>
+            <button
+              type="button" class="screen-favorite" :class="{ selected: favoriteIds.includes(screen.id) }"
+              :aria-pressed="favoriteIds.includes(screen.id)"
+              :aria-label="$t(favoriteIds.includes(screen.id) ? 'screenListUx.unfavorite' : 'screenListUx.favorite', [screen.name])"
+              :data-test="`screen-favorite-${screen.id}`" @click="toggleFavorite(screen.id)">{{ favoriteIds.includes(screen.id) ? '★' : '☆' }}</button>
+            <h3>
+              <button
+                v-if="primaryAction(screen)" type="button" class="screen-name-link"
+                :title="$t(primaryAction(screen) === 'run' ? 'screensView.run' : 'screensView.edit')"
+                :data-test="`screen-open-${screen.id}`" @click="openPrimary(screen)">{{ screen.name }}</button>
+              <template v-else>{{ screen.name }}</template>
+            </h3>
+            <el-tag
+              :disable-transitions="true" size="small" :class="{ 'tag-quiet': screen.publishedRevision && !screen.hasDraftChanges }"
+              :type="screen.publishedRevision && screen.hasDraftChanges ? 'warning' : screen.publishedRevision ? undefined : 'info'">{{ screen.publishedRevision && screen.hasDraftChanges ? $t('screensView.pendingChanges') : screen.publishedRevision ? $t('screensView.published') : $t('screensView.draft') }}</el-tag>
           </div>
           <p class="screen-meta muted"><span v-if="admin && screen.hasDraftChanges">{{ $t('screenMonitor.draftName') }}</span><span data-test="screen-area">{{ areaLabel(screen) }}</span><span>{{ screen.updatedBy }}</span><span>{{ formatTime(screen.updatedTs) }}</span></p>
         </div>
@@ -81,17 +95,23 @@
         </div>
         <div class="card-actions">
           <el-button v-if="admin || screen.publishedRevision" :icon="View" :aria-label="$t('screensView.preview')" :data-test="`screen-preview-${screen.id}`" @click="preview(screen)">{{ $t('screensView.preview') }}</el-button>
-          <el-button v-if="screen.publishedRevision" :type="screenCardPrimaryAction(screen, canEdit(screen)) === 'run' ? 'primary' : undefined" :icon="VideoPlay" :aria-label="$t('screenMonitor.runVersion', [screen.publishedRevision])" :data-test="`screen-run-${screen.id}`" @click="router.push({ path: `/screens/${screen.id}`, query: route.query })">{{ $t('screensView.run') }}</el-button>
+          <el-button
+            v-if="screen.publishedRevision"
+            :type="screenCardPrimaryAction(screen, canEdit(screen)) === 'run' ? 'primary' : undefined" :icon="VideoPlay"
+            :aria-label="$t('screenMonitor.runVersion', [screen.publishedRevision])" :data-test="`screen-run-${screen.id}`"
+            @click="router.push({ path: `/screens/${screen.id}`, query: route.query })">{{ $t('screensView.run') }}</el-button>
           <el-button v-if="canEdit(screen) && screenCardPrimaryAction(screen, true) === 'edit'" type="primary" :icon="Edit" :data-test="`screen-edit-${screen.id}`" @click="router.push(`/config/screens/${screen.id}`)">{{ $t('screensView.edit') }}</el-button>
-          <WorkbenchTooltip v-if="screen.publishedRevision" :content="$t('workspace.openInWorkspace')"><el-button :icon="Collection" :aria-label="$t('screensView.openWorkspace')" :data-test="`screen-workspace-${screen.id}`" @click="openInWorkspace(screen)">{{ $t('screensView.openWorkspace') }}</el-button></WorkbenchTooltip>
-          <WorkbenchTooltip v-if="admin && screen.publishedRevision" :content="$t('workbenchTips.quickCreate')"><el-button :data-test="`screen-create-workbench-${screen.id}`" @click="quickCreate?.open(screen.id)">{{ $t('workbench.createFromScreen') }}</el-button></WorkbenchTooltip>
-          <el-dropdown v-if="canEdit(screen)" trigger="click" @command="screenAction($event, screen)">
+          <el-dropdown v-if="canEdit(screen) || screen.publishedRevision" trigger="click" @command="screenAction($event, screen)">
             <el-button :icon="MoreFilled" :title="$t('screenMonitor.more')" :aria-label="$t('screenMonitor.moreFor', [screen.name])" :data-test="`screen-more-${screen.id}`" circle />
             <template #dropdown><el-dropdown-menu>
-              <el-dropdown-item v-if="screenCardPrimaryAction(screen, canEdit(screen)) !== 'edit'" command="edit" :icon="Edit">{{ $t('screensView.edit') }}</el-dropdown-item>
-              <el-dropdown-item command="duplicate" :icon="CopyDocument">{{ $t('screensView.duplicate') }}</el-dropdown-item>
-              <el-dropdown-item command="move">{{ $t('screensView.moveToFolder') }}</el-dropdown-item>
-              <el-dropdown-item command="delete" :icon="Delete" divided>{{ $t('screensView.delete') }}</el-dropdown-item>
+              <el-dropdown-item v-if="screen.publishedRevision" command="workspace" :icon="Collection" :data-test="`screen-workspace-${screen.id}`">{{ $t('screensView.openWorkspace') }}</el-dropdown-item>
+              <el-dropdown-item v-if="admin && screen.publishedRevision" command="createWorkbench" :data-test="`screen-create-workbench-${screen.id}`">{{ $t('workbench.createFromScreen') }}</el-dropdown-item>
+              <template v-if="canEdit(screen)">
+                <el-dropdown-item v-if="screenCardPrimaryAction(screen, true) !== 'edit'" command="edit" :icon="Edit" :divided="!!screen.publishedRevision">{{ $t('screensView.edit') }}</el-dropdown-item>
+                <el-dropdown-item command="duplicate" :icon="CopyDocument">{{ $t('screensView.duplicate') }}</el-dropdown-item>
+                <el-dropdown-item command="move">{{ $t('screensView.moveToFolder') }}</el-dropdown-item>
+                <el-dropdown-item command="delete" :icon="Delete" divided>{{ $t('screensView.delete') }}</el-dropdown-item>
+              </template>
             </el-dropdown-menu></template>
           </el-dropdown>
         </div>
@@ -111,6 +131,7 @@
       <ScreenRuntime v-if="previewVisible && previewDoc" :preview-document="previewDoc" :preview-name="previewName" />
     </el-dialog>
     <el-dialog v-model="createVisible" :title="$t('screensView.newProcessScreen')" width="420px" :close-on-click-modal="false">
+      <el-alert v-if="createError" :title="createError" type="error" :closable="false" show-icon data-test="screen-create-error" style="margin-bottom: 12px" />
       <el-form label-width="90px">
         <el-form-item :label="$t('screensView.screenName')"><el-input v-model="createName" maxlength="100" data-test="screen-create-name" /></el-form-item>
         <el-form-item :label="$t('screensView.area')">
@@ -151,7 +172,6 @@
   </div>
 </template>
 <script setup lang="ts">
-import WorkbenchTooltip from '../components/console/WorkbenchTooltip.vue'
 import ScreenThumbnail from '../components/ScreenThumbnail.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -175,7 +195,7 @@ const admin = computed(() => can(auth.user, 'Configure'))
 const isGlobal = computed(() => canGlobal(auth.user, 'Configure'))
 const canViewWorkspace = computed(() => can(auth.user, 'View'))
 const configurableAreas = ref<{ id: number; name: string }[]>([])
-const createVisible = ref(false), createName = ref(''), createAreaId = ref<number | null>(null), createFolderId = ref<number | null>(null)
+const createVisible = ref(false), createName = ref(''), createAreaId = ref<number | null>(null), createFolderId = ref<number | null>(null), createError = ref('')
 const folders = ref<ScreenFolder[]>([]), foldersError = ref(''), folderFilter = ref<number | ''>('')
 const folderVisible = ref(false)
 const folderForm = ref<{ id?: number; name: string; areaId: number | null; parentId: number | null; revision?: number }>({ name: '', areaId: null, parentId: null })
@@ -286,8 +306,18 @@ const screenSections = computed(() => {
 })
 const filteredScreens = computed(() => screenSections.value.flatMap(section => section.screens))
 function resetFilters(): void { search.value = ''; status.value = 'all'; sort.value = 'updated'; areaFilter.value = '' }
+function primaryAction(screen: ScreenSummary): 'edit' | 'run' | null {
+  return screenCardPrimaryAction(screen, canEdit(screen))
+}
+function openPrimary(screen: ScreenSummary): void {
+  const action = primaryAction(screen)
+  if (action === 'run') void router.push({ path: `/screens/${screen.id}`, query: route.query })
+  else if (action === 'edit') void router.push(`/config/screens/${screen.id}`)
+}
 function screenAction(command: string, screen: ScreenSummary): void {
-  if (command === 'edit') void router.push(`/config/screens/${screen.id}`)
+  if (command === 'workspace') openInWorkspace(screen)
+  else if (command === 'createWorkbench') quickCreate.value?.open(screen.id)
+  else if (command === 'edit') void router.push(`/config/screens/${screen.id}`)
   else if (command === 'duplicate') void duplicate(screen)
   else if (command === 'move') void moveScreen(screen)
   else if (command === 'delete') void remove(screen)
@@ -446,18 +476,20 @@ async function create(): Promise<void> {
   createName.value = ''
   createAreaId.value = isGlobal.value ? null : configurableAreas.value[0]?.id ?? null
   createFolderId.value = typeof folderFilter.value === 'number' && folderFilter.value > 0 ? folderFilter.value : null
+  createError.value = ''
   createVisible.value = true
 }
+// 创建失败留在对话框里提示：页面上的 actionError 会被模态遮罩挡住，用户只看到按钮没反应。
 async function confirmCreate(): Promise<void> {
   const name = createName.value.trim()
-  if (!name || name.length > 100) { actionError.value = tr('screensView.enter1100Characters'); return }
-  if (!isGlobal.value && createAreaId.value == null) { actionError.value = tr('screensView.areaRequired'); return }
-  actionError.value = ''
+  if (!name || name.length > 100) { createError.value = tr('screensView.enter1100Characters'); return }
+  if (!isGlobal.value && createAreaId.value == null) { createError.value = tr('screensView.areaRequired'); return }
+  createError.value = ''
   try {
     const screen = await screenApi.create(name, createAreaId.value, createFolderId.value)
     createVisible.value = false
     await router.push(`/config/screens/${screen.id}`)
-  } catch (e) { actionError.value = errorMessage(e, tr('screensView.actionFailed')) }
+  } catch (e) { createError.value = errorMessage(e, tr('screensView.actionFailed')) }
 }
 async function remove(screen: ScreenSummary): Promise<void> {
   let extra = ''
@@ -502,6 +534,11 @@ onBeforeUnmount(() => thumbObserver?.disconnect())
 .screen-list { flex: 1; min-width: 0; }
 .screen-card { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(160px, .4fr) auto; align-items: center; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--scada-border); }
 .screen-preview { width: 128px; align-self: center; }
+.screen-preview.is-openable { cursor: pointer; }
+.screen-preview.is-openable:hover { opacity: .85; }
+.screen-name-link { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.screen-name-link:hover { color: var(--scada-primary); text-decoration: underline; }
+.screen-name-link:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: 2px; border-radius: 2px; }
 .screen-preview-empty { aspect-ratio: 16 / 9; border: 1px solid var(--scada-border); border-radius: 4px; background: var(--scada-panel-muted); }
 .screen-info { min-width: 0; }
 .screen-section { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--scada-text-muted); }

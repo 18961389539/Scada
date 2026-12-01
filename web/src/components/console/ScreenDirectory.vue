@@ -68,7 +68,7 @@ function sortScreens(items: ScreenSummary[]): ScreenSummary[] {
 function folderChildren(parentId: number | null, folders: ScreenFolder[], screensByFolder: Map<number, ScreenSummary[]>, unfiled: ScreenSummary[], depth: number): DirectoryNode[] {
   const children = folders.filter(folder => (folder.parentId ?? null) === parentId)
     .sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, undefined, { numeric: true }))
-    .map(folder => {
+    .map((folder): DirectoryNode | null => {
       const nested = folderChildren(folder.id, folders, screensByFolder, [], depth + 1)
       const own = sortScreens(screensByFolder.get(folder.id) ?? [])
       if (!nested.length && !own.length) return null
@@ -107,23 +107,23 @@ const treeNodes = computed((): DirectoryNode[] => {
 </script>
 
 <style scoped>
-.screen-directory { display: flex; flex-direction: column; height: 100%; min-height: 0; color: #dce6f0; font-size: 12px; }
-.directory-heading { padding: 6px 8px; font-weight: 600; background: #1b2838; }
-.directory-target { margin: 0; padding: 4px 8px; color: #aaf0d0; background: #17352e; }
+.screen-directory { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--console-text); font-size: 12px; }
+.directory-heading { padding: 6px 8px; font-weight: 600; background: var(--console-header); }
+.directory-target { margin: 0; padding: 4px 8px; color: var(--console-accent-ink); background: #17352e; }
 .directory-search { padding: 8px; }
 .directory-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
-.directory-filters button { flex: 1; min-height: 28px; border: 1px solid #3b5878; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; font-size: 12px; padding: 3px 6px; }
-.directory-filters button[aria-pressed="true"] { background: #244d46; color: #aaf0d0; border-color: #61ddaa; }
+.directory-filters button { flex: 1; min-height: 28px; border: 1px solid var(--console-border-strong); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; font-size: 12px; padding: 3px 6px; }
+.directory-filters button[aria-pressed="true"] { background: var(--console-accent-bg); color: var(--console-accent-ink); border-color: var(--console-accent); }
 .directory-results { overflow: auto; min-height: 0; flex: 1; }
-.directory-group h3 { font-size: 11px; color: #a7bacd; background: #172438; padding: 6px 8px; margin: 0; overflow-wrap: anywhere; }
-.directory-row { display: flex; align-items: stretch; border-bottom: 1px solid #1f2d3f; }
+.directory-group h3 { font-size: 11px; color: var(--console-text-muted); background: var(--console-group); padding: 6px 8px; margin: 0; overflow-wrap: anywhere; }
+.directory-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--console-divider); }
 .directory-screen, .directory-favorite { border: 0; background: transparent; color: inherit; cursor: pointer; }
 .directory-screen { min-width: 0; flex: 1; text-align: left; padding: 9px 8px; overflow-wrap: anywhere; }
-.directory-favorite { flex-shrink: 0; width: 30px; min-height: 34px; font-size: 17px; color: #a7bacd; }
+.directory-favorite { flex-shrink: 0; width: 30px; min-height: 34px; font-size: 17px; color: var(--console-text-muted); }
 .directory-favorite.selected { color: #f4cd72; }
-.directory-row.current { background: #203c3a; box-shadow: inset 3px 0 #61ddaa; }
-.directory-row:hover { background: #1b2838; }
-.directory-screen[aria-current="page"] { color: #aaf0d0; font-weight: 600; }
-button:focus-visible { outline: 2px solid #61ddaa; outline-offset: -2px; }
-.directory-empty { margin: 0; padding: 12px 8px; color: #a7bacd; overflow-wrap: anywhere; }
+.directory-row.current { background: #203c3a; box-shadow: inset 3px 0 var(--console-accent); }
+.directory-row:hover { background: var(--console-header); }
+.directory-screen[aria-current="page"] { color: var(--console-accent-ink); font-weight: 600; }
+button:focus-visible { outline: 2px solid var(--console-accent); outline-offset: -2px; }
+.directory-empty { margin: 0; padding: 12px 8px; color: var(--console-text-muted); overflow-wrap: anywhere; }
 </style>

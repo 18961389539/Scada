@@ -118,7 +118,7 @@ import { Download, Search } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
 import { alarmApi, deviceApi, historyApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
-import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryPoint, HistoryGap, HistorySeries, Tag, TagQuality } from '../types'
+import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryPoint, HistoryGap, HistoryQualityInterval, HistorySeries, Tag, TagQuality } from '../types'
 import { exportCsv, formatTime, levelLabel, levelType } from '../utils'
 import { formatValue } from '../utils'
 import { usePolling } from '../composables/usePolling'
@@ -342,7 +342,7 @@ interface AnalysisRow {
   goodSamples: number
   samples: number
   simulatedMs: number
-  quality: { quality: TagQuality; from: number; to: number }[]
+  quality: HistoryQualityInterval[]
   qualityTruncated: boolean
 }
 

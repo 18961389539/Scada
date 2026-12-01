@@ -13,6 +13,15 @@ function needsOpcSimulator(specFile: string): boolean {
 }
 
 export const test = base.extend<{ isolatedServer: void }>({
+  // 本机静音（scada_sound=off，很多用例为免出声这样设）时，每次整页加载都会弹「报警声当前为静音」确认框，
+  // 遮罩挡住后续所有点击。它与被测流程无关，出现就按「保持静音」关掉。
+  page: async ({ page }, use) => {
+    const muteConfirm = page.locator('.el-message-box').filter({ hasText: /报警声当前为静音|Alarm sound is muted/ })
+    await page.addLocatorHandler(muteConfirm, async box => {
+      await box.getByRole('button', { name: /^(已知悉，保持静音|Keep muted)$/ }).click()
+    })
+    await use(page)
+  },
   isolatedServer: [async ({}, use, testInfo) => {
     if (process.env.PW_BASE_URL) {
       throw new Error('Isolated tests cannot use PW_BASE_URL. Run package smoke with its dedicated runner instead.')
@@ -55,6 +64,16 @@ export const test = base.extend<{ isolatedServer: void }>({
 
 // 每个 worker 的端口不同，baseURL 必须在 fixtures 里覆盖（config 在 runner 进程解析，拿不到 worker 索引）。
 test.use({ baseURL: SERVER_URL })
+
+// 应用启动先取协议目录，空数组会触发整页「协议目录加载失败」阻断，组态页什么都看不到。
+// 用 page.route('**/api/**') 全量兜底的用例，注册兜底之后调用 mockProtocolCatalog（后注册的路由优先）。
+export const MOCK_PROTOCOL_CATALOG = [{
+  value: 'ModbusTcp', label: 'Modbus TCP', defaultPort: 502, hostPort: true, credentials: false,
+  fields: [], addressPlaceholder: '40001'
+}]
+export async function mockProtocolCatalog(page: Page): Promise<void> {
+  await page.route(url => url.pathname === '/api/protocols', route => route.fulfill({ json: MOCK_PROTOCOL_CATALOG }))
+}
 
 export async function revealConsoleControl(page: Page, testId: string): Promise<Locator> {
   const control = page.locator(`[data-test="${testId}"]`)

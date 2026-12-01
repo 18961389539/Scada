@@ -161,7 +161,7 @@ export interface DeviceAcquisitionInfo {
   paths?: DeviceAcquisitionPathInfo[]
 }
 
-export type DeviceInput = Omit<Device, 'id' | 'protocol' | 'hasOpcPassword' | 'gatewayId'> & { protocol: string; opcPassword?: string | null; clearOpcPassword?: boolean }
+export type DeviceInput = Omit<Device, 'id' | 'protocol' | 'hasOpcPassword' | 'gatewayId' | 'activeGatewayId' | 'configuredStandby'> & { protocol: string; opcPassword?: string | null; clearOpcPassword?: boolean }
 
 export interface SimulationTagView {
   tagId: number
@@ -199,7 +199,6 @@ export interface Tag {
   calculationIntervalMs: number
   inputMaxAgeMs: number
   calculationRevision: number
-  revision?: number
   name: string
   description?: string | null
   area: TagArea
@@ -221,10 +220,9 @@ export interface Tag {
   scanRateMs?: number | null
   minValue?: number | null
   maxValue?: number | null
-  registerCount: number
 }
 
-export type TagInput = Omit<Tag, 'id' | 'registerCount' | 'kind' | 'expression' | 'calculationEnabled' | 'calculationIntervalMs' | 'inputMaxAgeMs' | 'calculationRevision' | 'deviceId'> & { deviceId: number; revision?: number }
+export type TagInput = Omit<Tag, 'id' | 'areaId' | 'kind' | 'jobId' | 'jobOutput' | 'expression' | 'calculationEnabled' | 'calculationIntervalMs' | 'inputMaxAgeMs' | 'calculationRevision' | 'deviceId'> & { deviceId: number; revision?: number }
 
 export interface AlarmRule {
   id: number

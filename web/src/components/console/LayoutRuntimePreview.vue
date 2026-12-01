@@ -3,7 +3,14 @@
     <p class="preview-description">{{ $t(asOf ? 'layoutPreview.historicalHelp' : 'layoutPreview.readOnlyHelp') }}</p>
     <div class="preview-controls">
       <ScreenReplayControls v-if="asOf" v-model="replayAt" data-test="layout-preview-replay" />
-      <label>{{ $t('layoutPreview.monitor') }} <WorkbenchTooltip :content="$t('workbenchTips.previewMonitor')"><el-select v-model="monitorIndex" data-test="runtime-preview-monitor"><el-option v-for="(monitor, index) in document.monitors" :key="index" :value="index" :label="monitor.name || $t('layoutLifecycle.monitorLocation', [index + 1])" /></el-select></WorkbenchTooltip></label>
+      <label>{{ $t('layoutPreview.monitor') }} <WorkbenchTooltip :content="$t('workbenchTips.previewMonitor')">
+          <el-select v-model="monitorIndex" data-test="runtime-preview-monitor">
+            <el-option
+              v-for="(monitor, index) in document.monitors" :key="index" :value="index"
+              :label="monitor.name || $t('layoutLifecycle.monitorLocation', [index + 1])" />
+          </el-select>
+        </WorkbenchTooltip>
+      </label>
       <label>{{ $t('layoutPreview.viewport') }} <WorkbenchTooltip :content="$t('workbenchTips.previewResolution')"><el-select v-model="resolution" data-test="runtime-preview-resolution"><el-option v-for="size in sizes" :key="size" :value="size" :label="size" /></el-select></WorkbenchTooltip></label>
       <span data-test="runtime-preview-size">{{ width }} × {{ height }} · {{ Math.round(scale * 100) }}%</span>
     </div>
@@ -54,7 +61,7 @@ onBeforeUnmount(() => { observer?.disconnect(); window.removeEventListener('mess
 .preview-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 12px 0; font-size: 12px; }
 .preview-controls label { display: flex; align-items: center; gap: 8px; }
 .preview-controls .el-select { width: 170px; }
-.preview-container { width: 100%; min-width: 0; overflow: hidden; background: #0d1622; }
+.preview-container { width: 100%; min-width: 0; overflow: hidden; background: var(--console-bg); }
 .preview-scaled-frame { position: relative; margin: auto; }
 iframe { display: block; border: 0; transform-origin: top left; pointer-events: none; }
 </style>

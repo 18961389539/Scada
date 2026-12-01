@@ -86,6 +86,18 @@ export function alarmMessage(alarm: { message: string; messageEn?: string | null
   return currentLocale() === 'en-US' ? alarm.messageEn || alarm.message : alarm.message
 }
 
+export function alarmStateLabel(alarm: { endTs?: number | null; ackTs?: number | null }): string {
+  if (alarm.endTs != null) return tr('layoutMonitor.returnedUnack')
+  return alarm.ackTs == null ? tr('layoutMonitor.activeUnack') : tr('layoutMonitor.activeAcked')
+}
+
+// 历史容量类告警由服务端以英文工程说明下发；面向操作员只给一句本地化摘要，原文留在系统页详情里。
+export function healthWarningSummary(warning: { code: string; message: string }): string {
+  if (warning.code === 'history_config_capacity_risk') return tr('healthWarning.historyCapacityRisk')
+  if (warning.code === 'history_size_guard_disabled') return tr('healthWarning.historySizeGuardDisabled')
+  return warning.message
+}
+
 // 原因/处置等双语文本同样按界面语言选择，缺失时回退中文。
 export function localizedText(zh?: string | null, en?: string | null): string {
   return currentLocale() === 'en-US' ? en || zh || '' : zh || en || ''

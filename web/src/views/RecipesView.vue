@@ -18,18 +18,45 @@
         </div>
         <p class="catalog-result muted" role="status" data-test="recipe-result-count">{{ $t('listFilters.resultCount', [filteredRecipes.length, recipes.length]) }}</p>
         <el-table :data="filteredRecipes" v-loading="loading" size="small" data-test="recipes" :empty-text="loadError || (recipes.length ? $t('listFilters.noMatches') : $t('recipesView.kd7a48c'))">
-          <el-table-column :label="$t('recipesView.k85ad5d')" min-width="180"><template #default="{ row }"><strong>{{ row.name }}</strong><div class="recipe-meta muted">{{ row.templateName }} · v{{ row.version }}</div><div v-if="row.description" class="recipe-meta muted">{{ row.description }}</div><el-button link :data-test="`recipe-records-${row.id}`" @click="showDownloads(row.id)">{{ $t('recipesView.viewDownloads') }}</el-button></template></el-table-column>
+          <el-table-column :label="$t('recipesView.k85ad5d')" min-width="180">
+            <template #default="{ row }">
+              <strong>{{ row.name }}</strong>
+              <div class="recipe-meta muted">{{ row.templateName }} · v{{ row.version }}</div>
+              <div v-if="row.description" class="recipe-meta muted">{{ row.description }}</div>
+              <el-button link :data-test="`recipe-records-${row.id}`" @click="showDownloads(row.id)">{{ $t('recipesView.viewDownloads') }}</el-button>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('recipesView.k749d76')" min-width="240" show-overflow-tooltip><template #default="{ row }">
             <dl class="recipe-parameters" data-test="recipe-parameters">
-              <div v-for="parameter in recipeParameters(row).slice(0, 3)" :key="parameter.key" :data-test="`recipe-parameter-${parameter.key}`"><dt>{{ parameter.name }}</dt><dd><strong>{{ parameter.value }}</strong><span v-if="parameter.unit" class="recipe-parameter-unit">{{ parameter.unit }}</span></dd></div>
+              <div v-for="parameter in recipeParameters(row).slice(0, 3)" :key="parameter.key" :data-test="`recipe-parameter-${parameter.key}`">
+                <dt>{{ parameter.name }}</dt>
+                <dd>
+                  <strong>{{ parameter.value }}</strong>
+                  <span v-if="parameter.unit" class="recipe-parameter-unit">{{ parameter.unit }}</span>
+                </dd>
+              </div>
             </dl>
             <span v-if="!row.values.length" class="muted">—</span>
             <details v-if="row.values.length > 3" class="recipe-parameter-details">
               <summary>{{ $t('recipeListReview.moreParameters', [row.values.length - 3]) }}</summary>
-              <dl class="recipe-parameters"><div v-for="parameter in recipeParameters(row).slice(3)" :key="parameter.key" :data-test="`recipe-parameter-${parameter.key}`"><dt>{{ parameter.name }}</dt><dd><strong>{{ parameter.value }}</strong><span v-if="parameter.unit" class="recipe-parameter-unit">{{ parameter.unit }}</span></dd></div></dl>
+              <dl class="recipe-parameters">
+                <div v-for="parameter in recipeParameters(row).slice(3)" :key="parameter.key" :data-test="`recipe-parameter-${parameter.key}`">
+                  <dt>{{ parameter.name }}</dt>
+                  <dd>
+                    <strong>{{ parameter.value }}</strong>
+                    <span v-if="parameter.unit" class="recipe-parameter-unit">{{ parameter.unit }}</span>
+                  </dd>
+                </div>
+              </dl>
             </details>
           </template></el-table-column>
-          <el-table-column :label="$t('recipesView.k97bfba')" min-width="150" show-overflow-tooltip><template #default="{ row }"><div class="recipe-meta">{{ row.updatedBy }}</div><div class="recipe-meta muted">{{ formatTime(row.updatedTs) }}</div><div v-if="row.note" class="recipe-meta muted">{{ row.note }}</div></template></el-table-column>
+          <el-table-column :label="$t('recipesView.k97bfba')" min-width="150" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div class="recipe-meta">{{ row.updatedBy }}</div>
+              <div class="recipe-meta muted">{{ formatTime(row.updatedTs) }}</div>
+              <div v-if="row.note" class="recipe-meta muted">{{ row.note }}</div>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('recipesView.kf3ea6d')" width="220"><template #default="{ row }"><div class="recipe-actions">
             <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :loading="checking && downloadRecipe?.id === row.id" :disabled="mobileBlocked || submitting" :data-test="`recipe-download-${row.id}`" @click="prepareDownload(row)">{{ $t('recipesView.ka1468f') }}</el-button>
             <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editRecipe(row)">{{ $t('recipesView.ka7f814') }}</el-button>
@@ -49,47 +76,102 @@
         <div id="downloads" ref="downloadSection" class="download-section">
         <h4>{{ $t('recipesView.kde9501') }}</h4>
         <p v-if="latestDownload?.status === 'Completed'" class="recipe-latest muted" data-test="recipe-latest-download">{{ $t('recipesView.latestDownload', [latestDownload.id, latestDownload.recipeName, latestDownload.version, latestDownload.statusLabel]) }}</p>
-        <el-alert v-else-if="latestDownload" :type="['Pending', 'Running'].includes(latestDownload.status) ? 'warning' : ['Failed', 'PartiallyApplied', 'Rejected'].includes(latestDownload.status) ? 'error' : 'info'" :title="$t('recipesView.latestDownload', [latestDownload.id, latestDownload.recipeName, latestDownload.version, latestDownload.statusLabel])" :closable="false" show-icon data-test="recipe-latest-download" />
+        <el-alert
+          v-else-if="latestDownload"
+          :type="['Pending', 'Running'].includes(latestDownload.status) ? 'warning' : ['Failed', 'PartiallyApplied', 'Rejected'].includes(latestDownload.status) ? 'error' : 'info'"
+          :title="$t('recipesView.latestDownload', [latestDownload.id, latestDownload.recipeName, latestDownload.version, latestDownload.statusLabel])"
+          :closable="false" show-icon data-test="recipe-latest-download" />
         <p class="tiny muted">{{ $t('recipesView.downloadsHint') }}</p>
         <div class="catalog-filters">
           <el-input v-model="downloadSearch" clearable :aria-label="$t('recipesView.searchDownloads')" :placeholder="$t('recipesView.searchDownloads')" class="catalog-search" />
-          <el-select v-model="downloadRecipeId" clearable filterable :placeholder="$t('recipesView.allRecipes')" :aria-label="$t('recipesView.filterRecipe')" class="catalog-select" data-test="download-recipe-filter"><el-option v-for="r in downloadRecipeOptions" :key="r.id" :value="r.id" :label="`#${r.id} · ${r.name}`" /></el-select>
-          <el-select v-model="downloadState" :aria-label="$t('recipesView.k62e951')" class="catalog-select" data-test="download-state-filter"><el-option value="all" :label="$t('recipesView.allStates')" /><el-option value="active" :label="$t('recipesView.activeStates')" /><el-option value="attention" :label="$t('recipesView.attentionStates')" /><el-option value="completed" :label="$t('recipesView.completedState')" /></el-select>
+          <el-select
+            v-model="downloadRecipeId" clearable filterable :placeholder="$t('recipesView.allRecipes')"
+            :aria-label="$t('recipesView.filterRecipe')" class="catalog-select" data-test="download-recipe-filter">
+            <el-option v-for="r in downloadRecipeOptions" :key="r.id" :value="r.id" :label="`#${r.id} · ${r.name}`" />
+          </el-select>
+          <el-select v-model="downloadState" :aria-label="$t('recipesView.k62e951')" class="catalog-select" data-test="download-state-filter">
+            <el-option value="all" :label="$t('recipesView.allStates')" />
+            <el-option value="active" :label="$t('recipesView.activeStates')" />
+            <el-option value="attention" :label="$t('recipesView.attentionStates')" />
+            <el-option value="completed" :label="$t('recipesView.completedState')" />
+          </el-select>
           <el-button v-if="hasDownloadFilters" data-test="download-clear-filters" @click="clearDownloadFilters">{{ $t('listFilters.clear') }}</el-button>
           <span class="catalog-count muted" role="status" data-test="download-result-count">{{ $t('recipesView.downloadCount', [filteredDownloads.length, downloads.length, activeDownloads]) }}</span>
         </div>
         <el-table :data="filteredDownloads" size="small" data-test="recipe-downloads" :empty-text="downloadsError || loadError || (downloads.length ? $t('listFilters.noMatches') : $t('recipesView.k099342'))">
           <el-table-column :label="$t('recipesView.ka1468f')" min-width="150" show-overflow-tooltip><template #default="{ row }">#{{ row.id }} {{ row.recipeName }} v{{ row.version }}</template></el-table-column>
-          <el-table-column :label="$t('recipesView.k62e951')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :class="{ 'tag-quiet': listedType(downloadType, row.status) == null }" :type="listedType(downloadType, row.status)" :data-test="`download-status-${row.id}`">{{ row.statusLabel }}</el-tag></template></el-table-column>
+          <el-table-column :label="$t('recipesView.k62e951')" width="100" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag
+                size="small" :class="{ 'tag-quiet': listedType(downloadType, row.status) == null }"
+                :type="listedType(downloadType, row.status)" :data-test="`download-status-${row.id}`">{{ row.statusLabel }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('recipesView.k749d76')" min-width="320" show-overflow-tooltip><template #default="{ row }">
-            <div v-for="r in row.results" :key="r.key" class="tiny"><el-tag size="small" :class="{ 'tag-quiet': listedType(paramType, r.status) == null }" :type="listedType(paramType, r.status)">{{ paramLabels[r.status] ?? r.status }}</el-tag> {{ r.name }}：{{ fmt(r.before) }} → <strong>{{ r.target }}</strong><span v-if="r.readBack != null">{{ $t('recipesView.k08b3a6', [r.readBack]) }}</span> <span class="muted">{{ r.status === 'done' ? '' : r.message }}</span></div>
+            <div v-for="r in row.results" :key="r.key" class="tiny">
+              <el-tag size="small" :class="{ 'tag-quiet': listedType(paramType, r.status) == null }" :type="listedType(paramType, r.status)">{{ paramLabels[r.status] ?? r.status }}</el-tag> {{ r.name }}：{{ fmt(r.before) }} → <strong>{{ r.target }}</strong>
+              <span v-if="r.readBack != null">{{ $t('recipesView.k08b3a6', [r.readBack]) }}</span> <span class="muted">{{ r.status === 'done' ? '' : r.message }}</span>
+            </div>
           </template></el-table-column>
-          <el-table-column :label="$t('recipesView.k28febb')" min-width="220" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.requestedBy }}{{ row.approvedBy ? $t('recipesView.kabef81', [row.approvedBy]) : '' }} · {{ formatTime(row.createdTs) }}</span><div class="tiny" :class="row.status === 'PartiallyApplied' ? 'danger' : 'muted'">{{ row.message }}</div></template></el-table-column>
-          <el-table-column label="" width="80"><template #default="{ row }"><el-button v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked" :data-test="`recipe-abort-${row.id}`" @click="abort(row)">{{ $t('recipesView.k67847e') }}</el-button></template></el-table-column>
+          <el-table-column :label="$t('recipesView.k28febb')" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="tiny">{{ row.requestedBy }}{{ row.approvedBy ? $t('recipesView.kabef81', [row.approvedBy]) : '' }} · {{ formatTime(row.createdTs) }}</span>
+              <div class="tiny" :class="row.status === 'PartiallyApplied' ? 'danger' : 'muted'">{{ row.message }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="" width="80">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked"
+                :data-test="`recipe-abort-${row.id}`" @click="abort(row)">{{ $t('recipesView.k67847e') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <el-button v-if="downloadsMore" :loading="downloadsLoadingOlder" data-test="downloads-older" @click="loadOlderDownloads">{{ $t('designReview2.loadOlder') }}</el-button>
         </div>
       </el-tab-pane>
 
       <el-tab-pane :label="$t('recipesView.k06d0f3')" name="templates">
-        <div class="toolbar"><el-input v-model="templateSearch" clearable :aria-label="$t('recipesView.searchTemplates')" :placeholder="$t('recipesView.searchTemplates')" class="catalog-search" /><el-button v-if="configurableAreas.length" type="primary" data-test="template-new" @click="editTemplate()">{{ $t('recipesView.ka38a51') }}</el-button><span class="catalog-count muted" role="status" data-test="recipe-template-count">{{ $t('listFilters.resultCount', [filteredTemplates.length, templates.length]) }}</span></div>
+        <div class="toolbar">
+          <el-input
+            v-model="templateSearch" clearable :aria-label="$t('recipesView.searchTemplates')"
+            :placeholder="$t('recipesView.searchTemplates')" class="catalog-search" />
+          <el-button v-if="configurableAreas.length" type="primary" data-test="template-new" @click="editTemplate()">{{ $t('recipesView.ka38a51') }}</el-button>
+          <span class="catalog-count muted" role="status" data-test="recipe-template-count">{{ $t('listFilters.resultCount', [filteredTemplates.length, templates.length]) }}</span>
+        </div>
         <el-table :data="filteredTemplates" v-loading="loading" size="small" data-test="recipe-templates" :empty-text="loadError || (templates.length ? $t('listFilters.noMatches') : $t('recipesView.kdf2250'))">
           <el-table-column prop="name" :label="$t('recipesView.k06d0f3')" min-width="160" show-overflow-tooltip />
           <el-table-column :label="$t('recipesView.k17fc93')" width="120" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
-          <el-table-column :label="$t('recipesView.k749d76')" min-width="320" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.parameters.map((p: RecipeParameter) => `${p.name}(${tagName(p.tagId)}${p.unit ? ' ' + p.unit : ''} [${p.min ?? '-'}, ${p.max ?? '-'}])`).join('；') }}</span></template></el-table-column>
+          <el-table-column :label="$t('recipesView.k749d76')" min-width="320" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="tiny">{{ row.parameters.map((p: RecipeParameter) => `${p.name}(${tagName(p.tagId)}${p.unit ? ' ' + p.unit : ''} [${p.min ?? '-'}, ${p.max ?? '-'}])`).join('；') }}</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('recipesView.kb38c92')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.dualApproval ? $t('recipesView.k1b5fdf') : '-' }}</template></el-table-column>
-          <el-table-column :label="$t('recipesView.kf3ea6d')" width="150"><template #default="{ row }"><el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editTemplate(row)">{{ $t('recipesView.ka7f814') }}</el-button><el-button v-if="canConfigureArea(row.areaId)" size="small" type="danger" @click="removeTemplate(row)">{{ $t('recipesView.k3755f5') }}</el-button></template></el-table-column>
+          <el-table-column :label="$t('recipesView.kf3ea6d')" width="150">
+            <template #default="{ row }">
+              <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editTemplate(row)">{{ $t('recipesView.ka7f814') }}</el-button>
+              <el-button v-if="canConfigureArea(row.areaId)" size="small" type="danger" @click="removeTemplate(row)">{{ $t('recipesView.k3755f5') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
   </div>
 
-  <el-dialog v-model="templateDialog" :title="templateForm.id ? $t('recipesView.k472812') : $t('recipesView.ka50f21')" width="900px" :close-on-click-modal="!savingTemplate" :close-on-press-escape="!savingTemplate" :show-close="!savingTemplate" :before-close="templateEditor.beforeClose" data-test="recipe-template-dialog" @keydown="templateEditor.onKey">
+  <el-dialog
+    v-model="templateDialog" :title="templateForm.id ? $t('recipesView.k472812') : $t('recipesView.ka50f21')" width="900px"
+    :close-on-click-modal="!savingTemplate" :close-on-press-escape="!savingTemplate" :show-close="!savingTemplate"
+    :before-close="templateEditor.beforeClose" data-test="recipe-template-dialog" @keydown="templateEditor.onKey">
     <el-alert v-if="templateError" :title="templateError" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="recipe-template-error" />
     <el-form label-width="90px" :disabled="savingTemplate">
       <el-form-item :label="$t('recipesView.k1be7ae')"><el-input v-model="templateForm.name" maxlength="100" data-test="template-name" /></el-form-item>
       <el-form-item :label="$t('recipesView.k17fc93')"><el-select v-model="templateForm.areaId" data-test="recipe-template-area" @change="templateForm.unitId = null"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item>
-      <el-form-item :label="$t('productionBatches.unit')"><el-select v-model="templateForm.unitId" clearable filterable :placeholder="$t('productionBatches.pickUnit')" data-test="recipe-template-unit"><el-option v-for="unit in units.filter(item => item.areaId === templateForm.areaId)" :key="unit.id" :label="unit.name" :value="unit.id" /></el-select></el-form-item>
+      <el-form-item :label="$t('productionBatches.unit')">
+        <el-select v-model="templateForm.unitId" clearable filterable :placeholder="$t('productionBatches.pickUnit')" data-test="recipe-template-unit">
+          <el-option v-for="unit in units.filter(item => item.areaId === templateForm.areaId)" :key="unit.id" :label="unit.name" :value="unit.id" />
+        </el-select>
+      </el-form-item>
       <el-form-item :label="$t('recipesView.k26670d')"><el-input v-model="templateForm.description" maxlength="500" /></el-form-item>
       <el-form-item :label="$t('recipesView.k15f0c7')"><el-checkbox v-model="templateForm.dualApproval">{{ $t('recipesView.kbca2dc') }}</el-checkbox></el-form-item>
     </el-form>
@@ -102,14 +184,24 @@
       <el-table-column :label="$t('recipesView.k0517c1')" width="100"><template #default="{ row }"><el-input-number v-model="row.max" size="small" :controls="false" style="width: 80px" /></template></el-table-column>
       <el-table-column label="" width="60"><template #default="{ $index }"><el-button size="small" link type="danger" @click="templateForm.parameters.splice($index, 1)">{{ $t('recipesView.k38cadf') }}</el-button></template></el-table-column>
     </el-table>
-    <el-button size="small" :disabled="savingTemplate" style="margin-top: 8px" data-test="template-add-param" @click="templateForm.parameters.push({ key: `p${templateForm.parameters.length + 1}`, name: '', tagId: configurableTags[0]?.id ?? 0, unit: null, min: null, max: null, defaultValue: null })">{{ $t('recipesView.k4be702') }}</el-button>
+    <el-button
+      size="small" :disabled="savingTemplate" style="margin-top: 8px" data-test="template-add-param"
+      @click="templateForm.parameters.push({ key: `p${templateForm.parameters.length + 1}`, name: '', tagId: configurableTags[0]?.id ?? 0, unit: null, min: null, max: null, defaultValue: null })">{{ $t('recipesView.k4be702') }}</el-button>
     <template #footer><el-button :disabled="savingTemplate" @click="templateEditor.close()">{{ $t('recipesView.k4d0b46') }}</el-button><el-button type="primary" :loading="savingTemplate" data-test="template-save" @click="saveTemplate()">{{ $t('recipesView.kfadf24') }}</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="recipeDialog" :title="recipeForm.id ? $t('recipesView.k3d3567', [recipeForm.version + 1]) : $t('recipesView.k91fabd')" width="680px" :close-on-click-modal="!savingRecipe" :close-on-press-escape="!savingRecipe" :show-close="!savingRecipe" :before-close="recipeEditor.beforeClose" data-test="recipe-edit-dialog" @keydown="recipeEditor.onKey">
+  <el-dialog
+    v-model="recipeDialog"
+    :title="recipeForm.id ? $t('recipesView.k3d3567', [recipeForm.version + 1]) : $t('recipesView.k91fabd')" width="680px"
+    :close-on-click-modal="!savingRecipe" :close-on-press-escape="!savingRecipe" :show-close="!savingRecipe"
+    :before-close="recipeEditor.beforeClose" data-test="recipe-edit-dialog" @keydown="recipeEditor.onKey">
     <el-alert v-if="recipeError" :title="recipeError" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="recipe-save-error" />
     <el-form label-width="90px" :disabled="savingRecipe">
-      <el-form-item :label="$t('recipesView.k06d0f3')"><el-select v-model="recipeForm.templateId" :disabled="!!recipeForm.id" data-test="recipe-template" @change="fillDefaults()"><el-option v-for="t in (recipeForm.id ? templates : configurableTemplates)" :key="t.id" :value="t.id" :label="t.name" /></el-select></el-form-item>
+      <el-form-item :label="$t('recipesView.k06d0f3')">
+        <el-select v-model="recipeForm.templateId" :disabled="!!recipeForm.id" data-test="recipe-template" @change="fillDefaults()">
+          <el-option v-for="t in (recipeForm.id ? templates : configurableTemplates)" :key="t.id" :value="t.id" :label="t.name" />
+        </el-select>
+      </el-form-item>
       <el-form-item :label="$t('recipesView.k1be7ae')"><el-input v-model="recipeForm.name" maxlength="100" data-test="recipe-name" /></el-form-item>
       <el-form-item :label="$t('recipesView.k26670d')"><el-input v-model="recipeForm.description" maxlength="500" /></el-form-item>
       <el-form-item v-for="p in formTemplate?.parameters ?? []" :key="p.key" :label="p.name">
@@ -136,12 +228,20 @@
         <el-table-column prop="name" :label="$t('recipesView.k749d76')" width="120" show-overflow-tooltip />
         <el-table-column prop="tagName" :label="$t('recipesView.k8cff1c')" min-width="160" show-overflow-tooltip />
         <el-table-column :label="$t('recipesView.k6ac269')" width="170" show-overflow-tooltip><template #default="{ row }">{{ fmt(row.current) }} → <strong>{{ row.target }}</strong> {{ row.unit }}</template></el-table-column>
-        <el-table-column :label="$t('recipesView.k40ffb3')" min-width="220" show-overflow-tooltip><template #default="{ row }"><span v-if="row.refusals.length" class="tiny danger">{{ row.refusals.join('；') }}</span><el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('recipesView.kdcc423') }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('recipesView.k40ffb3')" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.refusals.length" class="tiny danger">{{ row.refusals.join('；') }}</span>
+            <el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('recipesView.kdcc423') }}</el-tag>
+          </template>
+        </el-table-column>
       </el-table>
       <p v-if="!checkResult.ok" class="danger tiny">{{ $t('recipesView.kf75999') }}</p>
       <p v-for="reason in checkResult.refusals" :key="reason" class="danger tiny">{{ reason }}</p>
     </template>
-    <template #footer><el-button :disabled="submitting" @click="downloadDialog = false">{{ $t('recipesView.k4d0b46') }}</el-button><el-button type="primary" :loading="submitting" :disabled="mobileBlocked || !canConfirmDownload" data-test="recipe-download-confirm" @click="confirmDownload()">{{ checkResult?.dualApproval ? $t('recipesView.k61385c') : $t('recipesView.k00bb4a') }}</el-button></template>
+    <template #footer>
+      <el-button :disabled="submitting" @click="downloadDialog = false">{{ $t('recipesView.k4d0b46') }}</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="mobileBlocked || !canConfirmDownload" data-test="recipe-download-confirm" @click="confirmDownload()">{{ checkResult?.dualApproval ? $t('recipesView.k61385c') : $t('recipesView.k00bb4a') }}</el-button>
+    </template>
   </el-dialog>
 
   <el-dialog v-model="versionsDialog" :title="$t('recipesView.kedfc09', [versionsRecipe?.name ?? ''])" width="760px">

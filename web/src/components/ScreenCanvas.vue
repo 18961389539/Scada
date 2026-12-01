@@ -102,7 +102,10 @@
             </div>
           </template>
           <form v-else class="numeric-form" @submit.prevent="submitInput(node)">
-            <input type="number" required :aria-label="label(node) || $t('hmi.value')" :value="inputDrafts[node.id] ?? (controlReferenceGood(node) ? ctrlValue(node) : '')" :min="node.min" :max="node.max" :step="10 ** -node.decimals" :disabled="!commandEnabled(node.action.tagId, node)" @input="updateInput(node, $event)" />
+            <input
+              type="number" required :aria-label="label(node) || $t('hmi.value')"
+              :value="inputDrafts[node.id] ?? (controlReferenceGood(node) ? ctrlValue(node) : '')" :min="node.min" :max="node.max"
+              :step="10 ** -node.decimals" :disabled="!commandEnabled(node.action.tagId, node)" @input="updateInput(node, $event)" />
             <span v-if="node.unit" class="input-unit" :title="node.unit">{{ node.unit }}</span>
             <button type="submit" :title="$t('hmi.apply')" :aria-label="$t('hmi.apply')" :disabled="!commandEnabled(node.action.tagId, node)"><Check aria-hidden="true" /></button>
           </form>
@@ -187,7 +190,11 @@
         <line x1="4" :x2="node.width - 4" y1="24" y2="24" stroke="#243449" />
         <g v-for="(t, i) in tableRows(node)" :key="t" class="table-row" :class="{ selected: tableSelections[node.id] === t }" @click.stop="selectTableRow(node, t)">
           <rect class="row-bg" x="2" :y="27 + i * 20" :width="node.width - 4" height="19" fill="transparent" />
-          <text v-for="column in tableColumnLayout(node)" :key="column.key" :x="column.x" :y="42 + i * 20" :text-anchor="column.anchor" font-size="12" :fill="column.key === 'name' ? '#e5effa' : column.key === 'value' ? (tagGood(t) ? '#e5effa' : '#fbbf24') : '#9fb3c8'" pointer-events="none">{{ tableCellText(node, t, column.key) }}</text>
+          <text
+            v-for="column in tableColumnLayout(node)" :key="column.key" :x="column.x" :y="42 + i * 20" :text-anchor="column.anchor"
+            font-size="12"
+            :fill="column.key === 'name' ? '#e5effa' : column.key === 'value' ? (tagGood(t) ? '#e5effa' : '#fbbf24') : '#9fb3c8'"
+            pointer-events="none">{{ tableCellText(node, t, column.key) }}</text>
         </g>
         <foreignObject v-if="!editing" :x="node.width - 52" :y="node.height - 20" width="48" height="18">
           <div xmlns="http://www.w3.org/1999/xhtml" class="widget-tools"><button type="button" data-test="table-export" @click.stop="exportTable(node)">CSV</button></div>
@@ -256,7 +263,10 @@
         <circle :cx="switchOn(node) ? node.width - node.height / 2 : node.height / 2" :cy="node.height / 2" :r="node.height / 2 - 6" :fill="switchOn(node) ? '#34d399' : '#64748b'" />
         <text :x="switchOn(node) ? node.height * 0.5 : node.width - node.height * 0.5" :y="node.height / 2" text-anchor="middle" dominant-baseline="central" :font-size="nodeFontSize(node, 11)" fill="#e5effa">{{ !controlReferenceGood(node) ? '?' : switchOn(node) ? 'ON' : 'OFF' }}</text>
       </g>
-      <g v-else-if="node.type === 'slider'" :class="{ actionable: !editing }" @pointerdown.stop="!editing && sliderStart(node, $event)" @pointermove="!editing && sliderMove(node, $event)" @pointerup="!editing && sliderEnd(node)" @pointercancel="sliderCancel(node)" @lostpointercapture="sliderCancel(node)">
+      <g
+        v-else-if="node.type === 'slider'" :class="{ actionable: !editing }"
+        @pointerdown.stop="!editing && sliderStart(node, $event)" @pointermove="!editing && sliderMove(node, $event)"
+        @pointerup="!editing && sliderEnd(node)" @pointercancel="sliderCancel(node)" @lostpointercapture="sliderCancel(node)">
         <rect x="1" :y="node.height / 2 - 5" :width="node.width - 2" height="10" rx="5" fill="#1e293b" :stroke="node.color" stroke-width="1" />
         <rect x="1" :y="node.height / 2 - 5" :width="Math.max(2, (node.width - 2) * sliderRatio(node))" height="10" rx="5" :fill="active(node) ? node.activeColor : node.color" />
         <circle :cx="2 + (node.width - 6) * sliderRatio(node)" :cy="node.height / 2" r="9" fill="#e5effa" />
@@ -266,7 +276,10 @@
         <rect x="1" y="1" :width="node.width - 2" :height="node.height - 2" rx="6" fill="#0f172a" :stroke="node.color" stroke-width="2" />
         <text :x="node.width / 2" :y="node.height / 2" text-anchor="middle" dominant-baseline="central" :font-size="nodeFontSize(node, 16)" fill="#e5effa">{{ controlReferenceGood(node) ? ctrlValue(node).toFixed(node.decimals) : '--' }} {{ node.unit }}</text>
         <g @click.stop="!editing && stepValue(node, -1)"><rect x="4" y="6" width="22" :height="node.height - 12" rx="4" fill="#243449" /><text :x="15" :y="node.height / 2" text-anchor="middle" dominant-baseline="central" :font-size="nodeFontSize(node, 16)" fill="#e5effa">−</text></g>
-        <g @click.stop="!editing && stepValue(node, 1)"><rect :x="node.width - 26" y="6" width="22" :height="node.height - 12" rx="4" fill="#243449" /><text :x="node.width - 15" :y="node.height / 2" text-anchor="middle" dominant-baseline="central" :font-size="nodeFontSize(node, 16)" fill="#e5effa">＋</text></g>
+        <g @click.stop="!editing && stepValue(node, 1)">
+          <rect :x="node.width - 26" y="6" width="22" :height="node.height - 12" rx="4" fill="#243449" />
+          <text :x="node.width - 15" :y="node.height / 2" text-anchor="middle" dominant-baseline="central" :font-size="nodeFontSize(node, 16)" fill="#e5effa">＋</text>
+        </g>
       </g>
       <g v-else-if="chartTypes.includes(node.type)" data-chart :data-unavailable="chartUnavailable(node) ? 'true' : undefined" v-html="chartSvg(node)" />
       <g v-if="isTrendChart(node) && !editing" class="trend-hit" :data-test="`trend-hit-${node.id}`" @pointermove.stop="trendMove(node, $event)" @pointerleave.stop="trendLeave(node)" @click.stop="emit('trend', node)">
@@ -295,7 +308,10 @@
       <text v-if="node.tagId && !isGood(node)" :x="node.width - 10" y="14" fill="#fbbf24" font-size="16">?</text>
       <rect v-if="editing && !node.ownerId && selectedIds.includes(node.id)" x="-3" y="-3" :width="node.width + 6" :height="node.height + 6" fill="none" stroke="#63e6be" stroke-width="2" stroke-dasharray="5 3" pointer-events="none" />
       <g v-if="editing && node.type === 'polyline' && !node.source && !node.target && selectedIds.includes(node.id)" data-test="pipe-waypoints">
-        <circle v-for="(point, index) in node.points" :key="index" :cx="point.x * node.width / 100" :cy="point.y * node.height / 100" :r="5 / zoom" fill="#e5effa" stroke="#159f80" :stroke-width="2 / zoom" style="cursor: crosshair" :data-waypoint="index" @pointerdown.stop.prevent="emit('waypoint', node, index, $event)" @mousedown.stop @touchstart.stop />
+        <circle
+          v-for="(point, index) in node.points" :key="index" :cx="point.x * node.width / 100" :cy="point.y * node.height / 100"
+          :r="5 / zoom" fill="#e5effa" stroke="#159f80" :stroke-width="2 / zoom" style="cursor: crosshair" :data-waypoint="index"
+          @pointerdown.stop.prevent="emit('waypoint', node, index, $event)" @mousedown.stop @touchstart.stop />
       </g>
     </g>
     <rect v-if="editing && selectionBox" :x="selectionBox.x" :y="selectionBox.y" :width="selectionBox.width" :height="selectionBox.height"
@@ -904,14 +920,14 @@ const dialTicks = computed(() => Array.from({ length: 11 }, (_, i) => {
 
 <style scoped>
 .screen-canvas, .canvas-preview { display: block; flex-shrink: 0; user-select: none; touch-action: none; font-family: inherit; }
-.editing g { cursor: move; } .editing g.locked { cursor: default; } .actionable { cursor: pointer; } .actionable:focus { outline: none; filter: drop-shadow(0 0 5px #63e6be); }
+.editing g { cursor: move; } .editing g.locked { cursor: default; } .actionable { cursor: pointer; } .actionable:focus { outline: none; filter: drop-shadow(0 0 5px var(--scada-accent)); }
 .held { filter: drop-shadow(0 0 8px #34d399); }
 .invalid { opacity: .7; } .alarm { animation: blink 1s steps(2, start) infinite; }
 @keyframes blink { to { opacity: .45; } } .spinning { animation: spin 2s linear infinite; } .flowing { animation: flow 1s linear infinite; }
 .widget-tools { display: flex; justify-content: flex-end; gap: 2px; height: 100%; align-items: center; opacity: .55; transition: opacity .15s; }
 .widget-tools:hover { opacity: 1; }
 .widget-tools button { padding: 1px 5px; border: 1px solid #46576a; border-radius: 3px; background: #0b1622ee; color: #cbd5e1; font-size: 10px; line-height: 14px; cursor: pointer; }
-.widget-tools button:hover { border-color: #63e6be; color: #e5effa; }
+.widget-tools button:hover { border-color: var(--scada-accent); color: #e5effa; }
 @keyframes spin { to { transform: rotate(360deg); } } @keyframes flow { to { stroke-dashoffset: -25; } }
 .lit { filter: drop-shadow(0 0 6px currentColor); } .marquee-text { animation: marquee 10s linear infinite; }
 .equipment-control { box-sizing: border-box; height: 100%; padding: 6px 8px; border: 1px solid; border-radius: 6px; background: #162538; color: #e5effa; display: flex; flex-direction: column; gap: 5px; overflow: hidden; font-size: 13px; }
@@ -919,7 +935,7 @@ const dialTicks = computed(() => Array.from({ length: 11 }, (_, i) => {
 .equipment-control button { border: 1px solid #637990; border-radius: 4px; background: #253e50; color: #f0f7fa; min-height: 30px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; font: inherit; }
 .equipment-control button:disabled, .equipment-control input:disabled { opacity: .5; cursor: not-allowed; }
 .equipment-control button svg { width: 18px; height: 18px; flex: 0 0 18px; }
-.equipment-control button:focus-visible, .equipment-control input:focus-visible { outline: 2px solid #63e6be; outline-offset: -2px; }
+.equipment-control button:focus-visible, .equipment-control input:focus-visible { outline: 2px solid var(--scada-accent); outline-offset: -2px; }
 .numeric-form { display: flex; gap: 4px; min-width: 0; }
 .numeric-form input { width: 0; flex: 1; min-width: 32px; border: 1px solid #637990; border-radius: 3px; background: #0c1825; color: #f0f7fa; font: inherit; padding: 4px; user-select: text; }
 .numeric-form button { width: 32px; flex: 0 0 32px; }
@@ -939,7 +955,7 @@ const dialTicks = computed(() => Array.from({ length: 11 }, (_, i) => {
 .recipe-pick select { flex: 1; min-width: 0; padding: 2px 4px; }
 .recipe-pick button { flex: 0 0 auto; padding: 0 10px; background: #253e50; cursor: pointer; }
 .recipe-pick button:disabled { opacity: .5; cursor: not-allowed; }
-.recipe-pick button:focus-visible, .recipe-pick select:focus-visible { outline: 2px solid #63e6be; outline-offset: -2px; }
+.recipe-pick button:focus-visible, .recipe-pick select:focus-visible { outline: 2px solid var(--scada-accent); outline-offset: -2px; }
 .recipe-hint { color: #9fb3c8; font-size: 11px; overflow-wrap: anywhere; }
 .trend-hit { cursor: crosshair; }
 .table-sort { cursor: pointer; } .table-row { cursor: pointer; }

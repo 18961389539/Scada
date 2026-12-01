@@ -110,7 +110,9 @@
         <el-table-column :label="$t('overviewStatus.locate')" min-width="160">
           <template #default="{ row }">
             <div class="alarm-actions">
-              <el-button v-if="!row.ackTs && canAckRow(row)" link :type="confirmAckId === row.id ? 'danger' : 'primary'" :loading="ackingIds.has(row.id)" data-test="overview-ack" @click.stop="requestAck(row)">{{ $t(confirmAckId === row.id ? 'overviewUx.ackConfirm' : 'overviewUx.ackAlarm') }}</el-button>
+              <el-button
+                v-if="!row.ackTs && canAckRow(row)" link :type="confirmAckId === row.id ? 'danger' : 'primary'"
+                :loading="ackingIds.has(row.id)" data-test="overview-ack" @click.stop="requestAck(row)">{{ $t(confirmAckId === row.id ? 'overviewUx.ackConfirm' : 'overviewUx.ackAlarm') }}</el-button>
               <el-button v-if="row.tagId && canGo('/screens')" link type="primary" data-test="overview-open-screen" @click="openScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
               <el-button v-else-if="canGo('/alarms')" link type="primary" data-test="overview-open-alarm" @click="openAlarm(row)">{{ $t('overviewUx.openAlarm') }}</el-button>
               <el-dropdown v-if="!isMobile && overviewOverflow(row)" trigger="click">
@@ -133,7 +135,9 @@
           <div class="row-detail">
             <span>{{ formatTime(alarm.startTs) }}</span>
             <el-tag :type="alarmStateType(alarm)" size="small">{{ $t(alarmStateKey(alarm)) }}</el-tag>
-            <el-button v-if="!alarm.ackTs && canAckRow(alarm)" link :type="confirmAckId === alarm.id ? 'danger' : 'primary'" :loading="ackingIds.has(alarm.id)" data-test="overview-ack" @click="requestAck(alarm)">{{ $t(confirmAckId === alarm.id ? 'overviewUx.ackConfirm' : 'overviewUx.ackAlarm') }}</el-button>
+            <el-button
+              v-if="!alarm.ackTs && canAckRow(alarm)" link :type="confirmAckId === alarm.id ? 'danger' : 'primary'"
+              :loading="ackingIds.has(alarm.id)" data-test="overview-ack" @click="requestAck(alarm)">{{ $t(confirmAckId === alarm.id ? 'overviewUx.ackConfirm' : 'overviewUx.ackAlarm') }}</el-button>
             <el-button v-if="alarm.tagId && canGo('/screens')" link type="primary" data-test="overview-open-screen" @click="openScreen(alarm)">{{ $t('alarmUx.openScreen') }}</el-button>
             <el-button v-else-if="canGo('/alarms')" link type="primary" data-test="overview-open-alarm" @click="openAlarm(alarm)">{{ $t('overviewUx.openAlarm') }}</el-button>
             <el-dropdown v-if="isMobile && overviewOverflow(alarm)" trigger="click">
@@ -163,7 +167,9 @@
           <template #default="{ row }"><el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(row.deviceId)">{{ row.name }}</el-button><span v-else>{{ row.name }}</span></template>
         </el-table-column>
         <el-table-column :label="$t('overviewView.k62e951')" width="110" show-overflow-tooltip>
-          <template #default="{ row }"><el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.k0373ff' : 'overviewView.k211357') }}</el-tag></template>
+          <template #default="{ row }">
+            <el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.k0373ff' : 'overviewView.k211357') }}</el-tag>
+          </template>
         </el-table-column>
         <el-table-column :label="$t('overviewView.k014935')" min-width="165">
           <template #default="{ row }">
@@ -179,7 +185,11 @@
       </el-table>
       <div class="mobile-list" data-test="overview-device-cards">
         <div v-for="device in visibleDevices" :key="device.deviceId" class="mobile-row">
-          <div class="row-heading"><el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(device.deviceId)">{{ device.name }}</el-button><strong v-else>{{ device.name }}</strong><el-tag :class="{ 'tag-quiet': !loadError && device.online }" :type="loadError ? 'info' : device.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(device.online ? 'overviewView.k0373ff' : 'overviewView.k211357') }}</el-tag></div>
+          <div class="row-heading">
+            <el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(device.deviceId)">{{ device.name }}</el-button>
+            <strong v-else>{{ device.name }}</strong>
+            <el-tag :class="{ 'tag-quiet': !loadError && device.online }" :type="loadError ? 'info' : device.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(device.online ? 'overviewView.k0373ff' : 'overviewView.k211357') }}</el-tag>
+          </div>
           <p v-if="device.error" class="tiny tag-fail">{{ device.error }}</p>
           <div class="muted tiny">{{ $t('overviewView.k014935') }} {{ devicePollText(device) }}</div>
         </div>
@@ -288,7 +298,7 @@ import { errorMessage } from '../api/http'
 import { screenApi } from '../api/screens'
 import type { AlarmEvent, AlarmListState, AlarmRule, AlarmSummary, Health, Tag } from '../types'
 import { collectScreenTags } from '../screens/screenTags'
-import { alarmMessage, alarmTrendQuery, canAckAlarmEvent, formatBytes, formatTime, formatValue, levelLabel, levelType } from '../utils'
+import { alarmMessage, alarmTrendQuery, canAckAlarmEvent, formatBytes, formatTime, formatValue, healthWarningSummary, levelLabel, levelType } from '../utils'
 import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 import { findNavByPath, visibleNavItems, type NavItemDef } from '../nav/catalog'
@@ -365,7 +375,10 @@ const pageIssues = computed<PageIssue[]>(() => {
   if (tagError.value) issues.push({ id: 'tags', test: 'overview-tags-error', level: 'warning', message: tagError.value, detail: tr('overviewUx.tagsRecovery') })
   if (alarmListError.value) issues.push({ id: 'alarms', test: 'overview-list-error', level: 'error', message: alarmListError.value })
   if (summaryError.value) issues.push({ id: 'summary', test: 'overview-summary-error', level: 'warning', message: summaryError.value, detail: tr('overviewView.summaryFallback') })
-  if (health.value?.warnings?.length) issues.push({ id: 'health-warnings', test: 'overview-health-warning', level: 'warning', message: health.value.warnings.map(warning => warning.message).join(' · ') })
+  if (health.value?.warnings?.length) {
+    const detail = canGo('/system') ? { action: tr('healthWarning.viewDetails'), actionTest: 'overview-health-warning-details' } : {}
+    issues.push({ id: 'health-warnings', test: 'overview-health-warning', level: 'warning', message: health.value.warnings.map(healthWarningSummary).join(' · '), ...detail })
+  }
   if (returnedError.value) issues.push({ id: 'returned', test: 'overview-returned-error', level: 'warning', message: returnedError.value })
   if (screenError.value) issues.push({ id: 'screens', test: 'overview-screen-error', level: 'warning', message: screenError.value })
   return issues
@@ -543,6 +556,7 @@ async function loadDeviceAreas(force = false): Promise<void> {
 }
 function onStatusAction(id: string): void {
   if (id === 'devices') void loadDeviceAreas(true)
+  else if (id === 'health-warnings' && canGo('/system')) void router.push({ path: '/system', query: { tab: 'health' } })
 }
 // 两步确认代替弹窗：第一次点击亮出报警内容，5 秒内再点一次才真正确认。
 function requestAck(alarm: AlarmEvent): void {

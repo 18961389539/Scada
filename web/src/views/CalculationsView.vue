@@ -10,14 +10,42 @@
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="calc-action-error" />
     <p class="page-desc">{{ $t('calculationsView.k698e88') }}</p>
     <el-table :data="filtered" v-loading="loading" row-key="tag.id" :empty-text="readError && !filtered.length ? readError : $t('calculationsView.k4180bf')">
-      <el-table-column :label="$t('calculationsView.k8cff1c')" min-width="165" show-overflow-tooltip><template #default="{ row }"><strong>#{{ row.tag.id }} · {{ row.tag.name }}</strong><div class="tiny muted">{{ $t('calculationsView.kf41ad7', [row.tag.unit || $t('calculationsView.k8f4056'), row.tag.calculationRevision]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calculationsView.kc89b06')" min-width="240" show-overflow-tooltip><template #default="{ row }"><code class="formula">{{ row.tag.expression }}</code><div class="tiny muted">{{ row.dependencies.map((id: number) => `#${id}`).join('、') || $t('calculationsView.k353fcf') }}</div></template></el-table-column>
-      <el-table-column :label="$t('calculationsView.k1ffb1e')" width="160" show-overflow-tooltip><template #default="{ row }">{{ row.tag.calculationEnabled ? $t('calculationsView.kd4e9ca') : $t('calculationsView.kd989e5') }} · {{ row.tag.calculationIntervalMs }} ms<div class="tiny muted">{{ $t('calculationsView.k6ed298', [row.tag.inputMaxAgeMs]) }}</div></template></el-table-column>
+      <el-table-column :label="$t('calculationsView.k8cff1c')" min-width="165" show-overflow-tooltip>
+        <template #default="{ row }">
+          <strong>#{{ row.tag.id }} · {{ row.tag.name }}</strong>
+          <div class="tiny muted">{{ $t('calculationsView.kf41ad7', [row.tag.unit || $t('calculationsView.k8f4056'), row.tag.calculationRevision]) }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('calculationsView.kc89b06')" min-width="240" show-overflow-tooltip>
+        <template #default="{ row }">
+          <code class="formula">{{ row.tag.expression }}</code>
+          <div class="tiny muted">{{ row.dependencies.map((id: number) => `#${id}`).join('、') || $t('calculationsView.k353fcf') }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('calculationsView.k1ffb1e')" width="160" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.tag.calculationEnabled ? $t('calculationsView.kd4e9ca') : $t('calculationsView.kd989e5') }} · {{ row.tag.calculationIntervalMs }} ms<div class="tiny muted">{{ $t('calculationsView.k6ed298', [row.tag.inputMaxAgeMs]) }}</div>
+        </template>
+      </el-table-column>
       <el-table-column :label="$t('calculationsView.k05b199')" width="170" show-overflow-tooltip><template #default="{ row }"><strong>{{ row.current ? formatValue(row.current.value) : '--' }}</strong>
-        <div><el-tag :class="{ 'tag-quiet': !stale && row.current?.quality === 'Good' }" :type="stale ? 'info' : row.current?.quality === 'Good' ? undefined : 'warning'" data-test="calc-quality">{{ qualityLabel(row.current) }}</el-tag><span v-if="stale" class="tiny muted" data-test="calc-stale"> {{ $t('calculationsView.k98f3fb') }}</span></div>
+        <div>
+          <el-tag
+            :class="{ 'tag-quiet': !stale && row.current?.quality === 'Good' }"
+            :type="stale ? 'info' : row.current?.quality === 'Good' ? undefined : 'warning'" data-test="calc-quality">{{ qualityLabel(row.current) }}</el-tag>
+          <span v-if="stale" class="tiny muted" data-test="calc-stale"> {{ $t('calculationsView.k98f3fb') }}</span>
+        </div>
       </template></el-table-column>
-      <el-table-column :label="$t('calculationsView.kc23cba')" min-width="220" show-overflow-tooltip><template #default="{ row }"><div class="tiny">{{ row.current ? formatTime(row.current.ts) : $t('calculationsView.k046113') }}</div><span>{{ row.definitionError || row.current?.error }}</span></template></el-table-column>
-      <el-table-column :label="$t('calculationsView.kf3ea6d')" width="125"><template #default="{ row }"><el-button v-if="canEditCalc(row)" link type="primary" :disabled="saving" @click="open(row.tag)">{{ $t('calculationsView.ka7f814') }}</el-button><el-button v-if="canEditCalc(row)" link type="danger" :disabled="saving" @click="remove(row.tag)">{{ $t('calculationsView.k3755f5') }}</el-button></template></el-table-column>
+      <el-table-column :label="$t('calculationsView.kc23cba')" min-width="220" show-overflow-tooltip>
+        <template #default="{ row }">
+          <div class="tiny">{{ row.current ? formatTime(row.current.ts) : $t('calculationsView.k046113') }}</div>
+          <span>{{ row.definitionError || row.current?.error }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column :label="$t('calculationsView.kf3ea6d')" width="125">
+        <template #default="{ row }">
+          <el-button v-if="canEditCalc(row)" link type="primary" :disabled="saving" @click="open(row.tag)">{{ $t('calculationsView.ka7f814') }}</el-button>
+          <el-button v-if="canEditCalc(row)" link type="danger" :disabled="saving" @click="remove(row.tag)">{{ $t('calculationsView.k3755f5') }}</el-button>
+        </template>
+      </el-table-column>
     </el-table>
   </div>
     <el-dialog v-model="editor" :title="editing === null ? $t('calculationsView.ke33a29') : $t('calculationsView.kc07dfd')" width="820px" :close-on-click-modal="false" :before-close="beforeClose">
@@ -39,13 +67,38 @@
         <p class="tiny muted expression-help">{{ $t('calculationsView.k5de168') }}</p>
         <el-row :gutter="12"><el-col :span="12"><el-form-item :label="$t('calculationsView.kb1fbaf')"><el-input-number v-model="form.intervalMs" :min="100" :max="600000" :step="100" /></el-form-item></el-col>
           <el-col :span="12"><el-form-item :label="$t('calculationsView.ka59f03')"><el-input-number v-model="form.inputMaxAgeMs" :min="100" :max="3600000" :step="1000" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item :label="$t('calculationsView.k8ec8c8')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col><el-col :span="12"><el-form-item :label="$t('calculationsView.k30a088')"><el-select v-model="form.archiveMode"><el-option v-for="(label, value) in archiveModeLabels" :key="value" :value="value" :label="label" /></el-select></el-form-item></el-col>
-          <el-col v-if="form.archiveMode !== 'None'" :span="12"><el-form-item :label="$t('calculationsView.kd020e2')"><el-input-number v-model="form.deadband" :min="0" /></el-form-item></el-col><el-col v-if="form.archiveMode === 'Periodic'" :span="12"><el-form-item :label="$t('calculationsView.k9ed289')"><el-input-number v-model="form.archivePeriodSec" :min="1" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item :label="$t('calculationsView.k8ec8c8')">
+              <el-input v-model="form.unit" maxlength="32" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item :label="$t('calculationsView.k30a088')">
+              <el-select v-model="form.archiveMode">
+                <el-option v-for="(label, value) in archiveModeLabels" :key="value" :value="value" :label="label" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col v-if="form.archiveMode !== 'None'" :span="12">
+            <el-form-item :label="$t('calculationsView.kd020e2')">
+              <el-input-number v-model="form.deadband" :min="0" />
+            </el-form-item>
+          </el-col>
+          <el-col v-if="form.archiveMode === 'Periodic'" :span="12">
+            <el-form-item :label="$t('calculationsView.k9ed289')">
+              <el-input-number v-model="form.archivePeriodSec" :min="1" />
+            </el-form-item>
+          </el-col>
         </el-row>
       </el-form>
       <el-alert v-if="preview" :type="preview.value.quality === 'Good' ? 'info' : 'warning'" :closable="false" :title="$t('calculationsView.kfe0166', [formatValue(preview.value.value), qualityLabels[preview.value.quality], preview.value.error ? `：${preview.value.error}` : ''])" />
       <p v-if="preview" class="tiny muted">{{ $t('calculationsView.kdc2401', [preview.dependencies.map(id => `#${id}`).join('、') || $t('calculationsView.k720777')]) }}</p>
-      <template #footer><el-button v-if="editing !== null" :disabled="saving" @click="reread">{{ $t('calculationsView.k1bedea') }}</el-button><el-button :disabled="saving" @click="close">{{ $t('calculationsView.k4d0b46') }}</el-button><el-button :loading="previewing" :disabled="saving" @click="evaluate">{{ $t('calculationsView.k0de057') }}</el-button><el-button type="primary" data-test="calc-save" :loading="saving" :disabled="!form.name.trim() || !form.expression.trim()" @click="save">{{ $t('calculationsView.k33d0d9') }}</el-button></template>
+      <template #footer>
+        <el-button v-if="editing !== null" :disabled="saving" @click="reread">{{ $t('calculationsView.k1bedea') }}</el-button>
+        <el-button :disabled="saving" @click="close">{{ $t('calculationsView.k4d0b46') }}</el-button>
+        <el-button :loading="previewing" :disabled="saving" @click="evaluate">{{ $t('calculationsView.k0de057') }}</el-button>
+        <el-button type="primary" data-test="calc-save" :loading="saving" :disabled="!form.name.trim() || !form.expression.trim()" @click="save">{{ $t('calculationsView.k33d0d9') }}</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>

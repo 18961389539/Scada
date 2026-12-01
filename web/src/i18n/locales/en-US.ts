@@ -356,6 +356,8 @@ export default {
     noScreen: 'No published screen contains this tag.',
     screenLookupFailed: 'Could not load the screen catalog.',
     pickScreen: 'Choose a screen',
+    ackAndNext: 'Acknowledge and next',
+    ackShortcutHint: '{0}+Enter acknowledges and opens the next',
     shelfLeft: 'Time left',
     shelfMinutes: '{0} min left',
     shelfHours: '{0} h {1} min left',

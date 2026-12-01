@@ -57,10 +57,19 @@
         </div>
         <el-divider>{{ $t('screenDesignerView.multiBindTitle') }}</el-divider>
         <el-form-item :label="$t('screenDesignerView.alarmStateTag')">
-          <TagSelect :model-value="commonOf('alarmTagId')" :tags="tags" :devices="devices" :values="tagValues" :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.alarmStateTag')" :placeholder="mixedOf('alarmTagId') ? $t('screenDesignerView.mixedValue') : ''" @update:model-value="(v: number | null | undefined) => applyAll('alarmTagId', v ?? null)" />
+          <TagSelect
+            :model-value="commonOf('alarmTagId')" :tags="tags" :devices="devices" :values="tagValues"
+            :remote="!embedded && tags.length > 400" :label-formatter="tagLabel"
+            :aria-label="$t('screenDesignerView.alarmStateTag')"
+            :placeholder="mixedOf('alarmTagId') ? $t('screenDesignerView.mixedValue') : ''"
+            @update:model-value="(v: number | null | undefined) => applyAll('alarmTagId', v ?? null)" />
         </el-form-item>
         <el-form-item :label="$t('screenDesignerView.inputTag')">
-          <TagSelect :model-value="commonOf('tagId')" :tags="tags" :devices="devices" :values="tagValues" :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.inputTag')" :placeholder="mixedOf('tagId') ? $t('screenDesignerView.mixedValue') : ''" @update:model-value="(v: number | null | undefined) => applyAll('tagId', v ?? null)" />
+          <TagSelect
+            :model-value="commonOf('tagId')" :tags="tags" :devices="devices" :values="tagValues"
+            :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.inputTag')"
+            :placeholder="mixedOf('tagId') ? $t('screenDesignerView.mixedValue') : ''"
+            @update:model-value="(v: number | null | undefined) => applyAll('tagId', v ?? null)" />
         </el-form-item>
         <el-divider>{{ $t('screenDesignerView.clickAction') }}</el-divider>
         <p class="muted tiny">{{ $t('screenDesignerView.multiActionHint') }}</p>
@@ -100,7 +109,10 @@
         </el-form-item>
         <template v-if="batchShowsCommand">
           <el-form-item :label="$t('screenDesignerView.outputTag')">
-            <TagSelect :model-value="commonAction(action => action.tagId)" :tags="tags" :devices="devices" :values="tagValues" writable :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.outputTag')" @update:model-value="(v: number | null | undefined) => applyAction({ type: 'command', tagId: v ?? null })" />
+            <TagSelect
+              :model-value="commonAction(action => action.tagId)" :tags="tags" :devices="devices" :values="tagValues" writable
+              :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.outputTag')"
+              @update:model-value="(v: number | null | undefined) => applyAction({ type: 'command', tagId: v ?? null })" />
           </el-form-item>
           <el-form-item :label="$t('screenDesignerView.valueToWrite')">
             <el-input-number :model-value="commonAction(action => action.value)" :controls="false" @change="(v: number | undefined) => v !== undefined && applyAction({ value: v })" />
@@ -118,7 +130,8 @@
         </div>
 
         <details class="prop-group" open data-test="property-group-basic">
-          <summary>{{ $t('screenDesignerView.groupBasic') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAppearanceHelp')" data-test="property-reset-basic" @click.stop.prevent="resetAppearance">{{ $t('screenDesignerView.restoreDefaults') }}</el-button></summary>
+          <summary>{{ $t('screenDesignerView.groupBasic') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAppearanceHelp')" data-test="property-reset-basic" @click.stop.prevent="resetAppearance">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
+          </summary>
           <el-form-item v-if="selected.type !== 'image'" :label="$t('screenDesignerView.text')"><el-input v-model="selected.text" maxlength="500" :aria-label="$t('screenDesignerView.elementText')" /></el-form-item>
           <div class="field-pair"><el-form-item :label="$t('screenDesignerView.positionX')"><el-input-number v-model="selected.x" :min="0" :max="document.width - selected.width" :controls="false" @change="commit" /></el-form-item>
             <el-form-item :label="$t('screenDesignerView.positionY')"><el-input-number v-model="selected.y" :min="0" :max="document.height - selected.height" :controls="false" @change="commit" /></el-form-item></div>
@@ -163,7 +176,11 @@
           </el-form-item>
           <div v-if="showShapeStyle" class="field-pair">
             <el-form-item :label="$t('screenDesignerView.shapeBorder')"><el-input-number :model-value="selected.borderWidth ?? 2" :min="0" :max="10" :step="1" @update:model-value="(v: number | undefined) => setStyleNumber('borderWidth', v)" /></el-form-item>
-            <el-form-item v-if="selected.type !== 'ellipse'" :label="$t('screenDesignerView.shapeRadius')"><el-input-number :model-value="selected.radius ?? (selected.type === 'button' ? 8 : 2)" :min="0" :max="200" :step="1" @update:model-value="(v: number | undefined) => setStyleNumber('radius', v)" /></el-form-item>
+            <el-form-item v-if="selected.type !== 'ellipse'" :label="$t('screenDesignerView.shapeRadius')">
+              <el-input-number
+                :model-value="selected.radius ?? (selected.type === 'button' ? 8 : 2)" :min="0" :max="200" :step="1"
+                @update:model-value="(v: number | undefined) => setStyleNumber('radius', v)" />
+            </el-form-item>
           </div>
         </details>
         <details v-if="hasTypeSection" class="prop-group" open data-test="property-group-type">
@@ -184,7 +201,11 @@
           <div v-for="end in pipeEnds" :key="end">
             <el-form-item :label="$t(`hmi.${end}`)"><el-select :model-value="selected[end]?.nodeId" filterable clearable :aria-label="$t(`hmi.${end}`)" :data-test="`pipe-${end}`" @update:model-value="pipeEndUpdates[end]">
               <el-option v-for="node in document.nodes.filter(node => node.id !== selected?.id && !['polyline', 'template'].includes(node.type))" :key="node.id" :value="node.id" :label="node.text || node.id" /></el-select></el-form-item>
-            <el-form-item v-if="selected[end]" :label="$t('hmi.port')"><el-select :model-value="selected[end]?.port" :aria-label="`${$t(`hmi.${end}`)} ${$t('hmi.port')}`" @update:model-value="pipePortUpdates[end]"><el-option v-for="port in pipePorts" :key="port" :value="port" :label="$t(`hmi.${port}`)" /></el-select></el-form-item>
+            <el-form-item v-if="selected[end]" :label="$t('hmi.port')">
+              <el-select :model-value="selected[end]?.port" :aria-label="`${$t(`hmi.${end}`)} ${$t('hmi.port')}`" @update:model-value="pipePortUpdates[end]">
+                <el-option v-for="port in pipePorts" :key="port" :value="port" :label="$t(`hmi.${port}`)" />
+              </el-select>
+            </el-form-item>
           </div>
           <template v-if="!selected.source && !selected.target">
             <el-divider>{{ $t('hmi.points') }}</el-divider>
@@ -356,14 +377,28 @@
             <el-option :label="$t('screenDesignerView.stateTrigger')" value="state" />
           </el-select></el-form-item>
           <el-form-item v-if="selected.animation?.source === 'value'" :label="$t('screenDesignerView.driverTag')">
-            <TagSelect :model-value="selected.animation.tagId" :tags="tags" :devices="devices" :values="tagValues" :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.driverTag')" data-test="node-anim-tag" @update:model-value="(v: number | null | undefined) => setAnimField('tagId', v ?? null)" />
+            <TagSelect
+              :model-value="selected.animation.tagId" :tags="tags" :devices="devices" :values="tagValues"
+              :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.driverTag')"
+              data-test="node-anim-tag" @update:model-value="(v: number | null | undefined) => setAnimField('tagId', v ?? null)" />
             <p v-if="tagLiveText(selected.animation.tagId)" class="tag-live-row" :class="tagLiveClass(selected.animation.tagId)" :title="tagLiveTitle(selected.animation.tagId)">{{ $t('screenDesignerView.currentValue') }} · {{ tagLiveText(selected.animation.tagId) }}</p>
           </el-form-item>
-          <div v-if="selected.animation?.source === 'value'" class="field-pair"><el-form-item :label="$t('screenDesignerView.inputMin')"><el-input-number :model-value="selected.animation.from" :controls="false" :step="1" @update:model-value="(v: number | undefined) => setAnimField('from', v ?? 0)" /></el-form-item>
+          <div v-if="selected.animation?.source === 'value'" class="field-pair">
+            <el-form-item :label="$t('screenDesignerView.inputMin')">
+              <el-input-number
+                :model-value="selected.animation.from" :controls="false" :step="1"
+                @update:model-value="(v: number | undefined) => setAnimField('from', v ?? 0)" />
+            </el-form-item>
             <el-form-item :label="$t('screenDesignerView.inputMax')"><el-input-number :model-value="selected.animation.to" :controls="false" :step="1" @update:model-value="(v: number | undefined) => setAnimField('to', v ?? 100)" /></el-form-item></div>
-          <div v-if="selected.animation && selected.animation.type !== 'flow'" class="field-pair"><el-form-item :label="$t('screenDesignerView.outputMin')"><el-input-number :model-value="selected.animation.outFrom" :controls="false" :step="1" @update:model-value="(v: number | undefined) => setAnimField('outFrom', v ?? 0)" /></el-form-item>
+          <div v-if="selected.animation && selected.animation.type !== 'flow'" class="field-pair">
+            <el-form-item :label="$t('screenDesignerView.outputMin')">
+              <el-input-number
+                :model-value="selected.animation.outFrom" :controls="false" :step="1"
+                @update:model-value="(v: number | undefined) => setAnimField('outFrom', v ?? 0)" />
+            </el-form-item>
             <el-form-item :label="$t('screenDesignerView.outputMax')"><el-input-number :model-value="selected.animation.outTo" :controls="false" :step="1" @update:model-value="(v: number | undefined) => setAnimField('outTo', v ?? 360)" /></el-form-item></div>
-          <p v-if="selected.animation" class="animation-summary" data-test="animation-preview">{{ animationSummary(selected.animation) }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAnimationHelp')" data-test="property-reset-animation" @click.stop.prevent="resetAnimation">{{ $t('screenDesignerView.restoreDefaults') }}</el-button></p>
+          <p v-if="selected.animation" class="animation-summary" data-test="animation-preview">{{ animationSummary(selected.animation) }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAnimationHelp')" data-test="property-reset-animation" @click.stop.prevent="resetAnimation">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
+          </p>
           <p v-if="fieldError('animation')" class="field-error">{{ fieldError('animation') }}</p>
         </template>
         <el-form-item v-if="selected.type === 'oee-kpi'" :error="fieldError('oee')" data-field="oee">
@@ -373,7 +408,8 @@
         </template>
         </details>
         <details v-if="hasDataSection" class="prop-group" open data-test="property-group-data">
-          <summary>{{ isControlSelected ? $t('screenDesignerView.controlConfig') : $t('screenDesignerView.groupData') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetDataHelp')" data-test="property-reset-data" @click.stop.prevent="resetData">{{ $t('screenDesignerView.restoreDefaults') }}</el-button></summary>
+          <summary>{{ isControlSelected ? $t('screenDesignerView.controlConfig') : $t('screenDesignerView.groupData') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetDataHelp')" data-test="property-reset-data" @click.stop.prevent="resetData">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
+          </summary>
           <template v-if="isControlSelected">
           <el-form-item :label="$t('screenDesignerView.controlTag')" :error="fieldError('control')" data-field="control">
             <TagSelect v-model="selected.action.tagId" :tags="tags" :devices="devices" :values="tagValues" writable :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="$t('screenDesignerView.controlTag')" data-test="node-control-tag" @change="setControlTag" />
@@ -459,7 +495,9 @@
         </details>
         <details v-if="hasActionSection" class="prop-group" open data-test="property-group-action">
           <summary>{{ $t('screenDesignerView.groupAction') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetActionHelp')" data-test="property-reset-action" @click.stop.prevent="resetAction">{{ $t('screenDesignerView.restoreDefaults') }}</el-button></summary>
-          <el-form-item :label="$t('screenDesignerView.action')" :error="fieldError('action')" data-field="action"><el-select v-model="selected.action.type" :aria-label="$t('screenDesignerView.clickAction')" @change="setActionType"><el-option :label="$t('screenDesignerView.noAction')" value="none" />
+          <el-form-item :label="$t('screenDesignerView.action')" :error="fieldError('action')" data-field="action">
+            <el-select v-model="selected.action.type" :aria-label="$t('screenDesignerView.clickAction')" @change="setActionType">
+              <el-option :label="$t('screenDesignerView.noAction')" value="none" />
             <el-option :label="$t('screenDesignerView.navigateToScreen')" value="navigate" /><el-option :label="$t('screenDesignerView.popupScreen')" value="popup" /><el-option :label="$t('screenDesignerView.controlWrite')" value="command" />
             <el-option :label="$t('hmi.sequence')" value="sequence" /><el-option :label="$t('hmi.recipeAction')" value="recipe" /><el-option :label="$t('hmi.scriptAction')" value="script" /></el-select></el-form-item>
           <el-form-item v-if="['navigate', 'popup'].includes(selected.action.type)" :label="$t('screenDesignerView.targetScreen')"><el-select v-model="selected.action.screenId" filterable @change="commit">

@@ -10,7 +10,11 @@
     <el-button v-if="listError" :disabled="blocked || listLoading" data-test="screen-versions-list-retry" @click="loadVersions(failedAppend)">{{ $t('screenVersions.retry') }}</el-button>
     <div v-loading="listLoading" class="version-list" data-test="screen-version-list" :aria-busy="listLoading">
       <el-empty v-if="!listLoading && !listError && !versions.length" :description="$t('screenVersions.empty')" :image-size="56" data-test="screen-versions-empty" />
-      <button v-for="version in versions" :key="version.revision" type="button" class="version-row" :class="{ selected: selectedRevision === version.revision }" :disabled="blocked || listLoading" :aria-pressed="selectedRevision === version.revision" :data-test="`screen-version-${version.revision}`" @click="selectVersion(version.revision)">
+      <button
+        v-for="version in versions" :key="version.revision" type="button" class="version-row"
+        :class="{ selected: selectedRevision === version.revision }" :disabled="blocked || listLoading"
+        :aria-pressed="selectedRevision === version.revision" :data-test="`screen-version-${version.revision}`"
+        @click="selectVersion(version.revision)">
         <span class="version-heading"><strong>r{{ version.revision }} · {{ version.name }}</strong><el-tag v-if="version.revision === publishedRevision" type="info" size="small" data-test="screen-version-current">{{ $t('screenVersions.current') }}</el-tag></span>
         <span>{{ version.publishedBy }} · {{ formatTime(version.publishedTs) }} · {{ kindLabel(version.kind) }}</span>
         <span v-if="version.restoredFromRevision != null">{{ $t('screenVersions.restoredFrom', [version.restoredFromRevision]) }}</span>
@@ -51,7 +55,10 @@
         </el-form>
       </template>
     </section>
-    <template #footer><el-button :disabled="blocked" data-test="screen-versions-close" @click="close()">{{ $t('screenVersions.close') }}</el-button><el-button type="warning" :disabled="!canSubmit" :loading="submitting" data-test="screen-rollback-submit" @click="submit">{{ $t('screenVersions.confirmRollback') }}</el-button></template>
+    <template #footer>
+      <el-button :disabled="blocked" data-test="screen-versions-close" @click="close()">{{ $t('screenVersions.close') }}</el-button>
+      <el-button type="warning" :disabled="!canSubmit" :loading="submitting" data-test="screen-rollback-submit" @click="submit">{{ $t('screenVersions.confirmRollback') }}</el-button>
+    </template>
   </el-dialog>
 </template>
 

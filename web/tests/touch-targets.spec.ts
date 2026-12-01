@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 现场大量使用 1024×768 的触摸一体机/壁挂屏。表格里的行选择框只有 12×12、
 // 文字链接只有一行高（约 16px），是鼠标尺寸：批量确认的第一步（勾选报警）就点不中。
@@ -17,6 +17,7 @@ async function openAlarms(page: Page, request: APIRequestContext) {
     message: `出口压力高高限 ${i + 1}`, state: 'Active', shelved: false, suppressed: false
   }))
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
   await page.route(url => url.pathname === '/api/alarms/page', route => route.fulfill({ json: { items: alarms, total: alarms.length } }))
   await page.route(url => url.pathname === '/api/alarms/summary', route => route.fulfill({
     json: { unack: alarms.length, acked: 0, rtnUnack: 0, shelved: 0, suppressed: 0, chattering: 0, shelvedRules: 0, outOfServiceRules: 0, flood: { active: false } }

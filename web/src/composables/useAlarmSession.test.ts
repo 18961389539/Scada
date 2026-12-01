@@ -23,7 +23,7 @@ vi.mock('../stores/auth', () => ({
 }))
 
 const { statusMock, startAlarmLoop, stopAlarmLoop } = vi.hoisted(() => ({
-  statusMock: vi.fn(async () => []),
+  statusMock: vi.fn(async (): Promise<{ enabled: boolean; soundKey: string | null; silenced: boolean }[]> => []),
   startAlarmLoop: vi.fn(),
   stopAlarmLoop: vi.fn()
 }))

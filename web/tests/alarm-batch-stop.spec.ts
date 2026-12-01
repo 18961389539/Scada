@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 批量确认是逐条串行的，期间页面所有按钮都被禁用。报警洪峰下可能几十上百条，
 // 慢速网络里要跑几分钟——必须能中途停下，去处理新来的严重报警。
@@ -40,6 +40,7 @@ async function openAlarms(page: Page, request: APIRequestContext, ackDelayMs: nu
     if (path === '/api/alarms') return route.fulfill({ json: alarms })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   await page.goto('/alarms')
   await page.locator('.alarm-desktop-table tbody tr').first().waitFor()
   await page.locator('.alarm-desktop-table thead .el-checkbox').first().click()

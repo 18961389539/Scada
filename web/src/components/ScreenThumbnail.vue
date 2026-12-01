@@ -44,6 +44,6 @@ function fontSize(node: ScreenThumbnailNode): number { return Math.max(8, Math.m
 </template>
 
 <style scoped>
-.screen-thumbnail { width: 100%; overflow: hidden; background: #0a111b; border: 1px solid var(--scada-border); border-radius: 4px; }
+.screen-thumbnail { width: 100%; overflow: hidden; background: var(--console-bg-deep); border: 1px solid var(--scada-border); border-radius: 4px; }
 .screen-thumbnail svg { display: block; width: 100%; height: 100%; }
 </style>

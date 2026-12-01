@@ -85,7 +85,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { HistoryGap, TagQuality } from '../types'
+import type { HistoryGap, HistoryQualityInterval, TagQuality } from '../types'
 import { formatTime, formatValue, qualityLabels } from '../utils'
 import { tr } from '../i18n'
 
@@ -101,7 +101,7 @@ export interface TrendAnalysisRow {
   goodSamples: number
   samples: number
   simulatedMs: number
-  quality: { quality: TagQuality; from: number; to: number }[]
+  quality: HistoryQualityInterval[]
   qualityTruncated: boolean
 }
 

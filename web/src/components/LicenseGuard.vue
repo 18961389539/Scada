@@ -46,7 +46,7 @@ import { licenseApi, type LicenseSnapshot } from '../api/license'
 import { usePolling } from '../composables/usePolling'
 import { formatTime } from '../utils'
 
-const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const WARN_KEY = 'scada_license_warned_on'
 const auth = useAuthStore()
 const router = useRouter()

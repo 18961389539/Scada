@@ -1,4 +1,4 @@
-import { http, readPage, type ItemPage } from './http'
+import { http, readPage } from './http'
 import type { RecipeDownload, RecipeParamCheck } from './recipes'
 
 export interface ProductionBatch {
@@ -73,7 +73,7 @@ export interface ProductionBatchCheck {
 
 export const productionBatchApi = {
   list: async (batchNumber?: string, before?: number) =>
-    readPage(await http.get<ProductionBatch[]>('/production-batches', { params: { batchNumber, before } })) as Promise<ItemPage<ProductionBatch>>,
+    readPage(await http.get<ProductionBatch[]>('/production-batches', { params: { batchNumber, before } })),
   get: async (id: number) => (await http.get<ProductionBatchDetail>(`/production-batches/${id}`)).data,
   check: async (recipeId: number, version: number, sequenceId: number | null | undefined, unitId: number) =>
     (await http.post<ProductionBatchCheck>('/production-batches/check', { recipeId, version, sequenceId: sequenceId ?? null, unitId })).data,

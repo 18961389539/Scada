@@ -114,7 +114,11 @@
       <el-form ref="productFormRef" :model="productForm" :rules="productRules" label-width="120px" status-icon :disabled="saving">
         <el-form-item :label="$t('oee.name')" prop="name" :error="fieldErrors.name"><el-input v-model="productForm.name" maxlength="100" data-test="oee-product-name" /></el-form-item>
         <el-form-item :label="$t('oee.code')" prop="code" :error="fieldErrors.code"><el-input v-model="productForm.code" maxlength="60" /></el-form-item>
-        <el-form-item :label="$t('oee.area')"><el-select v-model="productForm.areaId" :clearable="isGlobalConfigure" :placeholder="$t('oee.global')" class="dialog-select" data-test="oee-product-area"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item>
+        <el-form-item :label="$t('oee.area')">
+          <el-select v-model="productForm.areaId" :clearable="isGlobalConfigure" :placeholder="$t('oee.global')" class="dialog-select" data-test="oee-product-area">
+            <el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="$t('oee.idealCycle')" prop="idealCycleSec" :error="fieldErrors.idealCycleSec"><el-input-number v-model="productForm.idealCycleSec" :min="0.001" /></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="productGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-product-save" @click="saveProduct">{{ $t('oee.save') }}</el-button></template>
@@ -136,7 +140,11 @@
         <el-form-item :label="$t('oee.code')" prop="code" :error="fieldErrors.code"><el-input v-model="reasonForm.code" maxlength="30" data-test="oee-reason-code" /></el-form-item>
         <el-form-item :label="$t('oee.name')" prop="name" :error="fieldErrors.name"><el-input v-model="reasonForm.name" maxlength="100" data-test="oee-reason-name" /></el-form-item>
         <el-form-item :label="$t('oee.category')"><el-select v-model="reasonForm.category" class="dialog-select" data-test="oee-reason-category"><el-option v-for="(label, key) in categoryLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item>
-        <el-form-item :label="$t('oee.area')"><el-select v-model="reasonForm.areaId" :clearable="isGlobalConfigure" :placeholder="$t('oee.global')" class="dialog-select" data-test="oee-reason-area"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item>
+        <el-form-item :label="$t('oee.area')">
+          <el-select v-model="reasonForm.areaId" :clearable="isGlobalConfigure" :placeholder="$t('oee.global')" class="dialog-select" data-test="oee-reason-area">
+            <el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="$t('oee.planned')"><el-switch v-model="reasonForm.isPlanned" /></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="reasonGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-reason-save" @click="saveReason">{{ $t('oee.save') }}</el-button></template>
@@ -355,7 +363,7 @@ const corrRules = computed<FormRules>(() => ({
   reason: textRule(t('oee.reasonRequired'))
 }))
 
-type LineForm = Omit<ProductionLine, 'id' | 'areaId' | 'updatedTs' | 'updatedBy'> & { areaId?: number; revision?: number }
+type LineForm = Omit<ProductionLine, 'id' | 'areaId' | 'revision' | 'updatedTs' | 'updatedBy'> & { areaId?: number; revision?: number }
 const lineDlg = ref(false), lineForm = ref<LineForm>({ name: '', areaId: configurableAreas.value[0]?.id, idealCycleSec: 60, enabled: true, stateMapJson: '{}' }), lineIdEdit = ref<number | null>(null)
 function editLine(row?: ProductionLine) {
   if (disposed || saving.value || thOpening.value) return
@@ -371,7 +379,7 @@ async function saveLine(): Promise<void> {
 
 async function removeLine(id: number) { await confirmRemove(() => oeeApi.removeLine(id), refreshMeta) }
 
-type ProductForm = Omit<ProductionProduct, 'id'> & { revision?: number }
+type ProductForm = Omit<ProductionProduct, 'id' | 'revision'> & { revision?: number }
 const productDlg = ref(false), productForm = ref<ProductForm>({ name: '', code: '', areaId: defaultAreaId(), idealCycleSec: 60 }), productIdEdit = ref<number | null>(null)
 function defaultAreaId(): number | null {
   if (canGlobal(auth.user, 'Configure')) return null
@@ -390,7 +398,7 @@ async function saveProduct(): Promise<void> {
 }
 async function removeProduct(id: number) { await confirmRemove(() => oeeApi.removeProduct(id), refreshMeta) }
 
-type ShiftForm = Omit<ProductionShift, 'id' | 'areaId'> & { areaId?: number | null; revision?: number }
+type ShiftForm = Omit<ProductionShift, 'id' | 'areaId' | 'revision'> & { areaId?: number | null; revision?: number }
 const shiftDlg = ref(false), shiftForm = ref<ShiftForm>({ name: '', areaId: configurableAreas.value[0]?.id ?? null, startMinute: 480, endMinute: 1200, days: 127, enabled: true }), shiftIdEdit = ref<number | null>(null)
 function editShift(row?: ProductionShift) {
   if (disposed || saving.value || thOpening.value) return
@@ -405,7 +413,7 @@ async function saveShift(): Promise<void> {
 }
 async function removeShift(id: number) { await confirmRemove(() => oeeApi.removeShift(id), refreshMeta) }
 
-type ReasonForm = Omit<DowntimeReason, 'id'> & { revision?: number }
+type ReasonForm = Omit<DowntimeReason, 'id' | 'revision'> & { revision?: number }
 const reasonDlg = ref(false), reasonForm = ref<ReasonForm>({ code: '', name: '', category: 'Availability', isPlanned: false, enabled: true, areaId: defaultAreaId() }), reasonIdEdit = ref<number | null>(null)
 function editReason(row?: DowntimeReason) {
   if (disposed || saving.value || thOpening.value) return

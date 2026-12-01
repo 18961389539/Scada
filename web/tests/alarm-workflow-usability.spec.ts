@@ -215,7 +215,6 @@ test('changing filters clears selection and acknowledged rows cannot be selected
   await prepare(page, request)
   await row(page, 'Boiler High').locator('.el-checkbox').click()
   await expect(page.locator('[data-test="batch-ack"]')).toContainText('(1)')
-  await page.locator('[data-test="alarm-filters"]').click()
   await page.locator('[data-test="level-filter"]').click()
   await page.getByRole('option', { name: '警告', exact: true }).click()
   await expect(rows(page)).toHaveCount(1)

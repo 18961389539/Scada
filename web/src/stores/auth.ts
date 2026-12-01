@@ -3,6 +3,7 @@ import { resetProtocolCatalog } from '../protocols'
 import { computed, ref } from 'vue'
 import { authApi } from '../api'
 import { bindSessionListener, EXPIRES_KEY, TOKEN_KEY, USER_KEY } from '../api/http'
+import { invalidateCatalogs } from '../api/catalogCache'
 import type { AuthUser } from '../types'
 import { currentLocale, LOCALE_KEY, normalizeLocale, tr } from '../i18n'
 
@@ -30,6 +31,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(userName: string, password: string): Promise<boolean> {
     const result = await authApi.login(userName, password)
     resetProtocolCatalog()
+    invalidateCatalogs()
     token.value = result.token
     user.value = result.user
     localStorage.setItem(EXPIRES_KEY, result.expiresAt)
@@ -71,6 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function changePassword(currentPassword: string, newPassword: string): Promise<boolean> {
     const result = await authApi.changePassword(currentPassword, newPassword)
     resetProtocolCatalog()
+    invalidateCatalogs()
     token.value = result.token
     user.value = result.user
     localStorage.setItem(EXPIRES_KEY, result.expiresAt)
@@ -80,6 +83,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function logout(): void {
     resetProtocolCatalog()
+    invalidateCatalogs()
     token.value = ''
     user.value = null
     localStorage.removeItem(EXPIRES_KEY)

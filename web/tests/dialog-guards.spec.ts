@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 填了一半的新建表单，误点遮罩、按 Esc 或点取消就整段丢掉——建 Key 要勾权限选区域，
 // 批量实例化要算地址区间，重来一次成本不低。这里固化：改过才问、没改不问、取消能留住输入、
@@ -21,6 +21,7 @@ test('建 External API Key 填了内容再取消，先确认；放弃后重开�
     if (path === '/api/areas') return route.fulfill({ json: [{ id: 1, name: '一车间' }] })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   await page.goto('/config/external-api')
   const open = page.locator('[data-test="ext-add"]')
   await open.click()
@@ -65,6 +66,7 @@ test('批量实例化改过参数后取消会先确认，继续编辑保住参�
     if (path === '/api/devices') return route.fulfill({ json: [{ id: 11, name: '一号柜', areaId: 1, protocol: 'ModbusTcp', enabled: true }] })
     return route.fulfill({ json: [] })
   })
+  await mockProtocolCatalog(page)
   await page.goto('/config/object-templates')
   await page.locator('[data-test="tpl-instantiate"]').first().click()
   const dialog = page.locator('.el-dialog').filter({ hasText: '泵模板' })

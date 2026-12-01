@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 现场动作失败时，措辞必须区分两种情况：
 //   1) 服务端回了错误码 —— 命令被拒绝，现场没被改，可以直接改条件重试；
@@ -7,6 +7,7 @@ import { test, expect, type APIRequestContext, type Page, loginApi } from './fix
 
 async function mockApiFallback(page: Page) {
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
 }
 
 const writableTag = {

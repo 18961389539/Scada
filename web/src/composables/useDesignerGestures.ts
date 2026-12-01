@@ -1,6 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import Moveable from 'moveable'
-import Selecto from 'selecto'
+import type Moveable from 'moveable'
+import type Selecto from 'selecto'
 import { clampNode, portPoint, translateNodes } from '../screens/model'
 import type { ScreenDocument, ScreenNode, ScreenPort } from '../screens/model'
 
@@ -23,6 +23,10 @@ export function useDesignerGestures(options: GestureOptions) {
   const { document, selectedIds, busy, zoom, snap, stage, canvasViewport, groupMembers, select, commit } = options
   const dragState = { value: null as { x: number; y: number; nodes: ScreenNode[]; resize: boolean; moved: boolean } | null }
   let moveable: Moveable | null = null, selecto: Selecto | null = null
+  // 两个库压缩前约 700 KB，是设计器 chunk 的大头。组合式函数创建时就开始下载，与画面数据请求并行，
+  // initializeInteractions 本来就要等数据加载完才调用，通常不会多等。
+  const gestureLibraries = Promise.all([import('moveable'), import('selecto')])
+  gestureLibraries.catch(() => { /* 由 initializeInteractions 上报 */ })
   let waypointGesture: AbortController | undefined
   const guides = ref<{ vertical: number[]; horizontal: number[] } | null>(null)
   const marquee = ref<{ startX: number; startY: number; x: number; y: number; baseIds: string[]; originalIds: string[] } | null>(null)
@@ -173,10 +177,11 @@ export function useDesignerGestures(options: GestureOptions) {
     moveable.updateRect()
   }
 
-  function initializeInteractions(): void {
+  async function initializeInteractions(): Promise<void> {
+    const [{ default: MoveableClass }, { default: SelectoClass }] = await gestureLibraries
     const viewport = stage.value
-    if (!viewport) return
-    moveable = new Moveable(viewport, { container: viewport, draggable: true, resizable: true, origin: false,
+    if (!viewport || options.isDisposed() || moveable) return
+    moveable = new MoveableClass(viewport, { container: viewport, draggable: true, resizable: true, origin: false,
       renderDirections: ['se'], throttleDrag: 0, throttleResize: 0, preventDefault: true })
     moveable.on('dragStart', event => { if (busy.value) event.stop(); else startTransform(event) })
       .on('drag', transformNodes).on('dragEnd', finishTransform)
@@ -184,7 +189,7 @@ export function useDesignerGestures(options: GestureOptions) {
       .on('dragGroup', transformNodes).on('dragGroupEnd', finishTransform)
       .on('resizeStart', event => { if (busy.value) event.stop(); else startTransform(event, true) })
       .on('resize', transformNodes).on('resizeEnd', finishTransform)
-    selecto = new Selecto({ container: viewport, dragContainer: viewport, className: 'designer-selecto',
+    selecto = new SelectoClass({ container: viewport, dragContainer: viewport, className: 'designer-selecto',
       selectableTargets: ['.screen-canvas > g[data-node-id]:not(.inner)'], selectByClick: false, selectFromInside: false,
       hitRate: 0, checkInput: true, boundContainer: viewport })
     selecto.on('dragStart', event => {

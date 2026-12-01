@@ -35,8 +35,18 @@
             </span>
             <span v-else class="muted tiny">-</span>
           </template></el-table-column>
-          <el-table-column :label="$t('controlView.k62e951')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :class="{ 'tag-quiet': listedType(statusType, requestStatus(row.request)) == null }" :type="listedType(statusType, requestStatus(row.request))">{{ statusLabels[requestStatus(row.request)] ?? row.request.status }}</el-tag></template></el-table-column>
-          <el-table-column :label="$t('controlView.k0a2c91')" min-width="200" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.request.decidedBy ? `${row.request.decidedBy}：` : '' }}{{ row.request.resultMessage ?? row.request.comment ?? '' }}</span></template></el-table-column>
+          <el-table-column :label="$t('controlView.k62e951')" width="100" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag
+                size="small" :class="{ 'tag-quiet': listedType(statusType, requestStatus(row.request)) == null }"
+                :type="listedType(statusType, requestStatus(row.request))">{{ statusLabels[requestStatus(row.request)] ?? row.request.status }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('controlView.k0a2c91')" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="tiny">{{ row.request.decidedBy ? `${row.request.decidedBy}：` : '' }}{{ row.request.resultMessage ?? row.request.comment ?? '' }}</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('controlView.kf3ea6d')" width="190"><template #default="{ row }">
             <template v-if="requestStatus(row.request) === 'Pending'">
               <el-button v-if="!row.mine" size="small" type="primary" :disabled="mobileBlocked" :loading="deciding.has(row.request.id)" :data-test="`approve-${row.request.id}`" @click="decide(row, true)">{{ $t('controlView.kea39c9') }}</el-button>
@@ -60,7 +70,11 @@
         <p v-if="lockouts.length" class="tiny muted control-kbd-hint">{{ $t('controlUx.kbdLockouts') }}</p>
         <el-table :data="lockouts" size="small" row-key="id" data-test="lockouts" :row-class-name="lockoutRowClass" :empty-text="loadError && !lockouts.length ? loadError : $t('controlView.k1aab4e')">
           <el-table-column :label="$t('controlView.k539cb3')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.deviceId ? $t('controlView.k065e16', [deviceName(row.deviceId)]) : $t('controlView.k87f55c', [tagName(row.tagId)]) }}</template></el-table-column>
-          <el-table-column :label="$t('controlView.k265dc5')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :type="row.kind === 'NoOperate' ? 'danger' : 'warning'">{{ row.kind === 'NoOperate' ? $t('controlView.k7966a0') : $t('controlView.k3799ee') }}</el-tag></template></el-table-column>
+          <el-table-column :label="$t('controlView.k265dc5')" width="100" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.kind === 'NoOperate' ? 'danger' : 'warning'">{{ row.kind === 'NoOperate' ? $t('controlView.k7966a0') : $t('controlView.k3799ee') }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column prop="reason" :label="$t('controlView.k1ff9c3')" min-width="160" show-overflow-tooltip />
           <el-table-column :label="$t('controlView.k8d2356')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placedBy }} · {{ formatTime(row.placedTs) }}</span></template></el-table-column>
           <el-table-column :label="$t('controlView.k0e3083')" min-width="160"><template #default="{ row }">
@@ -75,10 +89,23 @@
       <el-tab-pane :label="$t('controlView.k0e9ffe')" name="modes">
         <el-table :data="devices" size="small" data-test="modes">
           <el-table-column prop="name" :label="$t('controlView.k01f2c1')" min-width="160" show-overflow-tooltip />
-          <el-table-column :label="$t('controlView.k0e9ffe')" width="120" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :class="{ 'tag-quiet': modesReady && modeOf(row.id)?.mode !== 'Local' }" :type="!modesReady ? 'info' : modeOf(row.id)?.mode === 'Local' ? 'warning' : undefined" :data-test="`mode-state-${row.id}`">{{ !modesReady ? $t('operationsReview.modeUnknown') : modeOf(row.id)?.mode === 'Local' ? $t('controlView.kee521f') : $t('controlView.k801947') }}</el-tag></template></el-table-column>
-          <el-table-column :label="$t('controlView.k0ca7ec')" min-width="220" show-overflow-tooltip><template #default="{ row }"><span v-if="modeOf(row.id)" class="tiny">{{ modeOf(row.id)!.changedBy }} · {{ formatTime(modeOf(row.id)!.changedTs) }} · {{ modeOf(row.id)!.reason }}</span></template></el-table-column>
+          <el-table-column :label="$t('controlView.k0e9ffe')" width="120" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag
+                size="small" :class="{ 'tag-quiet': modesReady && modeOf(row.id)?.mode !== 'Local' }"
+                :type="!modesReady ? 'info' : modeOf(row.id)?.mode === 'Local' ? 'warning' : undefined"
+                :data-test="`mode-state-${row.id}`">{{ !modesReady ? $t('operationsReview.modeUnknown') : modeOf(row.id)?.mode === 'Local' ? $t('controlView.kee521f') : $t('controlView.k801947') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('controlView.k0ca7ec')" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="modeOf(row.id)" class="tiny">{{ modeOf(row.id)!.changedBy }} · {{ formatTime(modeOf(row.id)!.changedTs) }} · {{ modeOf(row.id)!.reason }}</span>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('controlView.kf3ea6d')" width="140"><template #default="{ row }">
-            <el-button v-if="canControlDevice(row.id)" size="small" :disabled="mobileBlocked || !modesReady" :loading="changingModes.has(row.id)" :data-test="`mode-${row.id}`" @click="toggleMode(row.id)">{{ !modesReady ? $t('operationsReview.modeUnknown') : $t('controlView.kb3190e', [modeOf(row.id)?.mode === 'Local' ? $t('controlView.k801947') : $t('controlView.kee521f')]) }}</el-button>
+            <el-button
+              v-if="canControlDevice(row.id)" size="small" :disabled="mobileBlocked || !modesReady"
+              :loading="changingModes.has(row.id)" :data-test="`mode-${row.id}`" @click="toggleMode(row.id)">{{ !modesReady ? $t('operationsReview.modeUnknown') : $t('controlView.kb3190e', [modeOf(row.id)?.mode === 'Local' ? $t('controlView.k801947') : $t('controlView.kee521f')]) }}</el-button>
           </template></el-table-column>
         </el-table>
         <p class="tiny muted">{{ $t('controlView.k4ac15d') }}</p>
@@ -101,12 +128,33 @@
         <p v-if="runs.length" class="tiny muted control-kbd-hint">{{ $t('controlUx.kbdRuns') }}</p>
         <el-table :data="runs" size="small" row-key="id" data-test="runs" :row-class-name="runRowClass" :empty-text="loadError && !runs.length ? loadError : $t('controlView.k58c81e')">
           <el-table-column :label="$t('controlView.k0c3acd')" min-width="160" show-overflow-tooltip><template #default="{ row }">#{{ row.id }} {{ row.sequenceName }}</template></el-table-column>
-          <el-table-column :label="$t('controlView.k62e951')" width="90" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :class="{ 'tag-quiet': listedType(runType, row.status) == null }" :type="listedType(runType, row.status)" :data-test="`run-status-${row.id}`">{{ runLabels[row.status] ?? row.status }}</el-tag></template></el-table-column>
+          <el-table-column :label="$t('controlView.k62e951')" width="90" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag
+                size="small" :class="{ 'tag-quiet': listedType(runType, row.status) == null }" :type="listedType(runType, row.status)"
+                :data-test="`run-status-${row.id}`">{{ runLabels[row.status] ?? row.status }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('controlView.kd13bfa')" min-width="320" show-overflow-tooltip><template #default="{ row }">
-            <div v-for="s in row.steps" :key="s.index" class="tiny"><el-tag size="small" :class="{ 'tag-quiet': listedType(stepType, s.status) == null }" :type="listedType(stepType, s.status)">{{ stepLabels[s.status] ?? s.status }}</el-tag> {{ s.stepId ?? s.index }}. {{ s.name }}<span v-if="(s.executions ?? 0) > 1" class="muted">{{ $t('controlView.k61803b', [s.executions]) }}</span> <span class="muted">{{ s.message }}</span></div>
+            <div v-for="s in row.steps" :key="s.index" class="tiny">
+              <el-tag size="small" :class="{ 'tag-quiet': listedType(stepType, s.status) == null }" :type="listedType(stepType, s.status)">{{ stepLabels[s.status] ?? s.status }}</el-tag> {{ s.stepId ?? s.index }}. {{ s.name }}<span v-if="(s.executions ?? 0) > 1" class="muted">{{ $t('controlView.k61803b', [s.executions]) }}</span> <span class="muted">{{ s.message }}</span>
+            </div>
           </template></el-table-column>
-          <el-table-column :label="$t('controlView.k28febb')" min-width="170" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.startedBy }}{{ row.approvedBy ? $t('controlView.kabef81', [row.approvedBy]) : '' }} · {{ formatTime(row.startedTs) }}</span><div class="tiny muted">{{ row.message }}</div></template></el-table-column>
-          <el-table-column label="" width="190"><template #default="{ row }"><el-button size="small" link :data-test="`run-flow-${row.id}`" @click="openRunFlow(row)">{{ $t('controlView.k3bffba') }}</el-button><el-button v-if="(row.status === 'Failed' || row.status === 'Aborted') && sequences.some(s => s.id === row.sequenceId) && canControlArea(row.areaId)" size="small" link type="primary" :disabled="mobileBlocked" :data-test="`run-rerun-${row.id}`" @click="rerunRun(row)">{{ $t('controlUx.rerun') }}</el-button><el-button v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked" @click="abort(row)">{{ $t('controlView.k67847e') }}</el-button></template></el-table-column>
+          <el-table-column :label="$t('controlView.k28febb')" min-width="170" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="tiny">{{ row.startedBy }}{{ row.approvedBy ? $t('controlView.kabef81', [row.approvedBy]) : '' }} · {{ formatTime(row.startedTs) }}</span>
+              <div class="tiny muted">{{ row.message }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="" width="190">
+            <template #default="{ row }">
+              <el-button size="small" link :data-test="`run-flow-${row.id}`" @click="openRunFlow(row)">{{ $t('controlView.k3bffba') }}</el-button>
+              <el-button
+                v-if="(row.status === 'Failed' || row.status === 'Aborted') && sequences.some(s => s.id === row.sequenceId) && canControlArea(row.areaId)"
+                size="small" link type="primary" :disabled="mobileBlocked" :data-test="`run-rerun-${row.id}`" @click="rerunRun(row)">{{ $t('controlUx.rerun') }}</el-button>
+              <el-button v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked" @click="abort(row)">{{ $t('controlView.k67847e') }}</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <el-button v-if="runsMore" :loading="runsLoadingOlder" data-test="runs-older" @click="loadOlderRuns">{{ $t('designReview2.loadOlder') }}</el-button>
       </el-tab-pane>
@@ -157,7 +205,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled } from '@element-plus/icons-vue'
@@ -170,14 +218,17 @@ import { formatTime } from '../utils'
 import { controlBlockedOnMobile, loadClientPolicy } from '../mobile'
 import { can } from '../access/policies'
 import { useAuthStore } from '../stores/auth'
-import SequenceFlow from '../components/sequence/SequenceFlow.vue'
 import ControlPointDialog from '../components/control/ControlPointDialog.vue'
-import SequenceEditorDialog from '../components/control/SequenceEditorDialog.vue'
+import { whenMounted } from '../composables/whenMounted'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
 import { registerShortcuts } from '../shortcuts/registry'
 import { modalOpen } from '../ui/overlay'
+
+// 流程图依赖 @vue-flow（压缩前约 320 KB），只在顺控编辑和运行详情对话框里出现，不随控制页首屏下载。
+const SequenceFlow = defineAsyncComponent(() => import('../components/sequence/SequenceFlow.vue'))
+const SequenceEditorDialog = defineAsyncComponent(() => import('../components/control/SequenceEditorDialog.vue'))
 
 interface NamedDevice { id: number; name: string; areaId?: number | null }
 interface NamedTag { id: number; name: string; deviceId: number | null; writable: boolean; kind?: string }
@@ -459,7 +510,7 @@ async function removePoint(tagId: number): Promise<void> {
 
 const stepTypeLabels: Record<string, string> = { write: tr('controlView.kc570f0'), wait: tr('controlView.k25d23b'), condition: tr('controlView.k315a7e'), parallel: tr('controlView.k090e93'), join: tr('controlView.k871c34'), jump: tr('controlView.k817b2f'), end: tr('controlView.k76b988') }
 const sequenceDialog = ref<InstanceType<typeof SequenceEditorDialog>>()
-function editSequence(row?: ControlSequence): void { sequenceDialog.value?.open(row) }
+async function editSequence(row?: ControlSequence): Promise<void> { (await whenMounted(sequenceDialog))?.open(row) }
 async function reloadSequences(): Promise<void> {
   await guard(async () => { sequences.value = await controlApi.sequences() }, tr('controlView.kf6b7a4'), loadError)
 }
@@ -507,10 +558,11 @@ watch([() => route.query.run, runs, tab], async () => {
 // 弹窗里的画布首次渲染时容器还没有尺寸，组件内那次 fit 会落空，等打开动画结束再处理一次。
 // 失败/中止的运行直接定位到出错那一步（保持 100%），其余情况整览。
 const runFlowRef = ref<{ fit: (options?: { padding?: number; minZoom?: number }) => void; focusNode: (id: string) => void } | null>(null)
-function fitRunFlow(): void {
+async function fitRunFlow(): Promise<void> {
+  const flow = await whenMounted(runFlowRef)
   const failedId = runFlowFailure.value?.failedSteps[0]?.id
-  if (failedId) runFlowRef.value?.focusNode(failedId)
-  else runFlowRef.value?.fit({ padding: 0.1, minZoom: 0.8 })
+  if (failedId) flow?.focusNode(failedId)
+  else flow?.fit({ padding: 0.1, minZoom: 0.8 })
 }
 // 失败后重跑：直接复用「执行」的确认流程，确认框里列出的是当前定义，不是当时那一版
 function rerunRun(row: ControlRun): void {

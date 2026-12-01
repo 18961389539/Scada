@@ -38,7 +38,11 @@
     </el-table>
   </div>
 
-  <el-dialog v-model="editor" class="calc-editor" :title="editing === null ? $t('calcJobsView.k26083b') : $t('calcJobsView.keba89c')" width="min(1100px, calc(100vw - 24px))" :close-on-click-modal="false" :before-close="closeEditor" destroy-on-close @keydown.ctrl.s.prevent="onEditorSaveKey" @keydown.meta.s.prevent="onEditorSaveKey" @keydown.ctrl.enter.prevent="onPreviewKey">
+  <el-dialog
+    v-model="editor" class="calc-editor" :title="editing === null ? $t('calcJobsView.k26083b') : $t('calcJobsView.keba89c')"
+    width="min(1100px, calc(100vw - 24px))" :close-on-click-modal="false" :before-close="closeEditor" destroy-on-close
+    @keydown.ctrl.s.prevent="onEditorSaveKey" @keydown.meta.s.prevent="onEditorSaveKey"
+    @keydown.ctrl.enter.prevent="onPreviewKey">
     <el-alert v-if="mutationError" :title="mutationError" type="error" :closable="false" data-test="calc-job-error" />
     <el-form label-width="130px" :disabled="saving" @submit.prevent>
       <el-row :gutter="12">
@@ -53,8 +57,19 @@
         <el-form-item :label="inputLabel" required><el-select v-model="form.inputTagId" filterable style="width: 100%" data-test="calc-job-input">
           <el-option v-for="t in tags" :key="t.id" :value="t.id" :label="`#${t.id} · ${t.name}${t.unit ? ` (${t.unit})` : ''}`" /></el-select></el-form-item>
         <el-row :gutter="12">
-          <el-col v-if="form.kind === 'Accumulator'" :span="12"><el-form-item :label="$t('calcJobsView.k4c8020')"><el-radio-group v-model="form.mode"><el-radio-button value="Pulse">{{ $t('calcJobsView.k43dbfd') }}</el-radio-button><el-radio-button value="Flow">{{ $t('calcJobsView.k43fc5e') }}</el-radio-button></el-radio-group></el-form-item></el-col>
-          <el-col v-if="form.kind !== 'RunHours'" :span="12"><el-form-item :label="form.kind === 'Accumulator' && form.mode === 'Pulse' ? $t('calcJobsView.k1b30a5') : $t('calcJobsView.k70993e')"><el-input-number v-model="form.factor" :min="0" :step="0.1" :precision="8" controls-position="right" /></el-form-item></el-col>
+          <el-col v-if="form.kind === 'Accumulator'" :span="12">
+            <el-form-item :label="$t('calcJobsView.k4c8020')">
+              <el-radio-group v-model="form.mode">
+                <el-radio-button value="Pulse">{{ $t('calcJobsView.k43dbfd') }}</el-radio-button>
+                <el-radio-button value="Flow">{{ $t('calcJobsView.k43fc5e') }}</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+          </el-col>
+          <el-col v-if="form.kind !== 'RunHours'" :span="12">
+            <el-form-item :label="form.kind === 'Accumulator' && form.mode === 'Pulse' ? $t('calcJobsView.k1b30a5') : $t('calcJobsView.k70993e')">
+              <el-input-number v-model="form.factor" :min="0" :step="0.1" :precision="8" controls-position="right" />
+            </el-form-item>
+          </el-col>
           <el-col v-if="form.kind === 'Accumulator' && form.mode === 'Pulse'" :span="12"><el-form-item :label="$t('calcJobsView.k855788')"><el-input-number v-model="form.counterMax" :min="1" :placeholder="$t('calcJobsView.k25c5d5')" controls-position="right" /></el-form-item></el-col>
           <el-col v-if="form.kind === 'Accumulator' && form.mode === 'Pulse'" :span="12"><el-form-item :label="$t('calcJobsView.kb486bb')"><el-input-number v-model="form.maxDelta" :min="0" :placeholder="$t('calcJobsView.kca6ffc')" controls-position="right" /></el-form-item></el-col>
           <el-col v-if="form.kind === 'RunHours'" :span="12"><el-form-item :label="$t('calcJobsView.kff9e08')"><el-input-number v-model="form.runThreshold" :step="0.5" controls-position="right" /></el-form-item></el-col>
@@ -89,7 +104,10 @@
         <el-alert v-if="form.kind === 'CSharp' && capabilities && !capabilities.licensed" :title="$t('designReview2.scriptLicenseMissing')" type="warning" :closable="false" show-icon data-test="csharp-unlicensed" />
         <el-alert v-else-if="form.kind === 'CSharp' && !capabilities?.enabled" :title="capabilitiesError || $t('calcJobsView.csharpDisabled')" type="warning" :closable="false" show-icon data-test="csharp-disabled" />
         <template v-if="form.kind === 'CSharp'">
-          <ScriptCodeEditor ref="scriptEditor" v-model="form.script" :diagnostics="spans" :read-tags="readCompletion" :write-tags="writeCompletion" :functions="completionFunctions" :known="knownTag" :accept-tag="acceptTag" :max-length="16384" :disabled="saving" @save="save" @preview="checkScript(true)" />
+          <ScriptCodeEditor
+            ref="scriptEditor" v-model="form.script" :diagnostics="spans" :read-tags="readCompletion" :write-tags="writeCompletion"
+            :functions="completionFunctions" :known="knownTag" :accept-tag="acceptTag" :max-length="16384" :disabled="saving"
+            @save="save" @preview="checkScript(true)" />
           <div class="script-check">
             <div class="script-check-toolbar">
               <el-dropdown trigger="click" @command="insertScriptSnippet">
@@ -143,19 +161,61 @@
                   <el-col :span="6"><el-form-item :label="$t('designReview2.scriptCooldown')" label-width="80px"><el-input-number v-model="form.changeCooldownMs" :min="0" :max="3600000" :step="500" controls-position="right" /></el-form-item></el-col>
                 </template>
                 <template v-if="form.trigger === 'OnAlarm'">
-                  <el-col :span="12"><el-form-item :label="$t('designReview2.scriptAlarmLevel')"><el-select v-model="form.alarmMinLevel"><el-option value="Info" :label="$t('designReview2.scriptAlarmInfo')" /><el-option value="Warning" :label="$t('designReview2.scriptAlarmWarning')" /><el-option value="Critical" :label="$t('designReview2.scriptAlarmCritical')" /></el-select></el-form-item></el-col>
-                  <el-col :span="24"><el-form-item :label="$t('designReview2.scriptAlarmEdge')"><el-checkbox v-model="form.alarmOnRaise">{{ $t('designReview2.scriptAlarmRaise') }}</el-checkbox><el-checkbox v-model="form.alarmOnAck">{{ $t('designReview2.scriptAlarmAck') }}</el-checkbox><el-checkbox v-model="form.alarmOnRecover">{{ $t('designReview2.scriptAlarmRecover') }}</el-checkbox></el-form-item></el-col>
+                  <el-col :span="12">
+                    <el-form-item :label="$t('designReview2.scriptAlarmLevel')">
+                      <el-select v-model="form.alarmMinLevel">
+                        <el-option value="Info" :label="$t('designReview2.scriptAlarmInfo')" />
+                        <el-option value="Warning" :label="$t('designReview2.scriptAlarmWarning')" />
+                        <el-option value="Critical" :label="$t('designReview2.scriptAlarmCritical')" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="24">
+                    <el-form-item :label="$t('designReview2.scriptAlarmEdge')">
+                      <el-checkbox v-model="form.alarmOnRaise">{{ $t('designReview2.scriptAlarmRaise') }}</el-checkbox>
+                      <el-checkbox v-model="form.alarmOnAck">{{ $t('designReview2.scriptAlarmAck') }}</el-checkbox>
+                      <el-checkbox v-model="form.alarmOnRecover">{{ $t('designReview2.scriptAlarmRecover') }}</el-checkbox>
+                    </el-form-item>
+                  </el-col>
                 </template>
               </el-row>
               <el-row :gutter="12">
-                <el-col :span="12"><el-form-item :label="$t('calcJobsView.kb9c22b')"><TagSelect :model-value="tagIds(form.readTags)" multiple :tags="tags" :devices="devices" :remote="tags.length > 400" data-test="calc-job-read-pick" @update:model-value="(ids: number[]) => setTagIds('readTags', ids)" /><el-input v-model="form.readTags" :placeholder="$t('designReview2.scriptReadHint')" data-test="calc-job-read" /></el-form-item></el-col>
-                <el-col :span="12"><el-form-item :label="$t('calcJobsView.k2f2422')"><TagSelect :model-value="tagIds(form.writeTags)" multiple writable :tags="tags" :devices="devices" :remote="tags.length > 400" data-test="calc-job-write-pick" @update:model-value="(ids: number[]) => setTagIds('writeTags', ids)" /><el-input v-model="form.writeTags" :placeholder="$t('designReview2.scriptWriteHint')" data-test="calc-job-write" /></el-form-item></el-col>
+                <el-col :span="12">
+                  <el-form-item :label="$t('calcJobsView.kb9c22b')">
+                    <TagSelect
+                      :model-value="tagIds(form.readTags)" multiple :tags="tags" :devices="devices" :remote="tags.length > 400"
+                      data-test="calc-job-read-pick" @update:model-value="(ids: number[]) => setTagIds('readTags', ids)" />
+                    <el-input v-model="form.readTags" :placeholder="$t('designReview2.scriptReadHint')" data-test="calc-job-read" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item :label="$t('calcJobsView.k2f2422')">
+                    <TagSelect
+                      :model-value="tagIds(form.writeTags)" multiple writable :tags="tags" :devices="devices" :remote="tags.length > 400"
+                      data-test="calc-job-write-pick" @update:model-value="(ids: number[]) => setTagIds('writeTags', ids)" />
+                    <el-input v-model="form.writeTags" :placeholder="$t('designReview2.scriptWriteHint')" data-test="calc-job-write" />
+                  </el-form-item>
+                </el-col>
                 <el-col :span="12"><el-form-item :label="$t('calcJobsView.k053a91')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
                 <el-col :span="12"><el-form-item :label="$t('calcJobsView.k0f1b6b')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
-                <el-col :span="12"><el-form-item :label="$t('designReview2.scriptHistory')"><el-input-number v-model="form.historyWindowSec" :min="0" :max="3600" :step="60" controls-position="right" data-test="calc-job-history" /></el-form-item><p class="tiny muted">{{ $t('designReview2.scriptHistoryHint') }}</p></el-col>
+                <el-col :span="12">
+                  <el-form-item :label="$t('designReview2.scriptHistory')">
+                    <el-input-number v-model="form.historyWindowSec" :min="0" :max="3600" :step="60" controls-position="right" data-test="calc-job-history" />
+                  </el-form-item>
+                  <p class="tiny muted">{{ $t('designReview2.scriptHistoryHint') }}</p>
+                </el-col>
                 <el-col :span="12"><el-form-item :label="$t('designReview2.scriptAlarmSnapshot')"><el-switch v-model="form.alarmSnapshot" data-test="calc-job-alarms" /></el-form-item></el-col>
               </el-row>
-              <el-form-item :label="$t('designReview2.scriptLibraryPick')"><el-select :model-value="libraryNames" multiple filterable data-test="calc-job-library-pick" @update:model-value="(names: string[]) => form.libraries = names.join(', ')"><el-option v-for="item in libraries" :key="item.id" :value="item.name" :label="item.publishedRevision ? item.name : `${item.name} · ${$t('screenDesignerView.unpublished')}`" /></el-select><p v-if="librariesError" class="tiny danger">{{ librariesError }}</p></el-form-item>
+              <el-form-item :label="$t('designReview2.scriptLibraryPick')">
+                <el-select
+                  :model-value="libraryNames" multiple filterable data-test="calc-job-library-pick"
+                  @update:model-value="(names: string[]) => form.libraries = names.join(', ')">
+                  <el-option
+                    v-for="item in libraries" :key="item.id" :value="item.name"
+                    :label="item.publishedRevision ? item.name : `${item.name} · ${$t('screenDesignerView.unpublished')}`" />
+                </el-select>
+                <p v-if="librariesError" class="tiny danger">{{ librariesError }}</p>
+              </el-form-item>
               <div v-if="editing && (references || referencesError)" data-test="calc-job-references">
                 <el-alert v-if="referencesError" :title="referencesError" type="warning" :closable="false" show-icon data-test="calc-job-references-error" />
                 <template v-if="references">
@@ -176,13 +236,41 @@
               <el-col :span="6"><el-form-item :label="$t('designReview2.scriptCooldown')" label-width="80px"><el-input-number v-model="form.changeCooldownMs" :min="0" :max="3600000" :step="500" controls-position="right" /></el-form-item></el-col>
             </template>
             <template v-if="form.trigger === 'OnAlarm'">
-              <el-col :span="12"><el-form-item :label="$t('designReview2.scriptAlarmLevel')"><el-select v-model="form.alarmMinLevel"><el-option value="Info" :label="$t('designReview2.scriptAlarmInfo')" /><el-option value="Warning" :label="$t('designReview2.scriptAlarmWarning')" /><el-option value="Critical" :label="$t('designReview2.scriptAlarmCritical')" /></el-select></el-form-item></el-col>
-              <el-col :span="24"><el-form-item :label="$t('designReview2.scriptAlarmEdge')"><el-checkbox v-model="form.alarmOnRaise">{{ $t('designReview2.scriptAlarmRaise') }}</el-checkbox><el-checkbox v-model="form.alarmOnAck">{{ $t('designReview2.scriptAlarmAck') }}</el-checkbox><el-checkbox v-model="form.alarmOnRecover">{{ $t('designReview2.scriptAlarmRecover') }}</el-checkbox></el-form-item></el-col>
+              <el-col :span="12">
+                <el-form-item :label="$t('designReview2.scriptAlarmLevel')">
+                  <el-select v-model="form.alarmMinLevel">
+                    <el-option value="Info" :label="$t('designReview2.scriptAlarmInfo')" />
+                    <el-option value="Warning" :label="$t('designReview2.scriptAlarmWarning')" />
+                    <el-option value="Critical" :label="$t('designReview2.scriptAlarmCritical')" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="24">
+                <el-form-item :label="$t('designReview2.scriptAlarmEdge')">
+                  <el-checkbox v-model="form.alarmOnRaise">{{ $t('designReview2.scriptAlarmRaise') }}</el-checkbox>
+                  <el-checkbox v-model="form.alarmOnAck">{{ $t('designReview2.scriptAlarmAck') }}</el-checkbox>
+                  <el-checkbox v-model="form.alarmOnRecover">{{ $t('designReview2.scriptAlarmRecover') }}</el-checkbox>
+                </el-form-item>
+              </el-col>
             </template>
           </el-row>
           <el-row :gutter="12">
-            <el-col :span="12"><el-form-item :label="$t('calcJobsView.kb9c22b')"><TagSelect :model-value="tagIds(form.readTags)" multiple :tags="tags" :devices="devices" :remote="tags.length > 400" data-test="calc-job-read-pick" @update:model-value="(ids: number[]) => setTagIds('readTags', ids)" /><el-input v-model="form.readTags" :placeholder="$t('designReview2.scriptReadHint')" data-test="calc-job-read" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item :label="$t('calcJobsView.k2f2422')"><TagSelect :model-value="tagIds(form.writeTags)" multiple writable :tags="tags" :devices="devices" :remote="tags.length > 400" data-test="calc-job-write-pick" @update:model-value="(ids: number[]) => setTagIds('writeTags', ids)" /><el-input v-model="form.writeTags" :placeholder="$t('designReview2.scriptWriteHint')" data-test="calc-job-write" /></el-form-item></el-col>
+            <el-col :span="12">
+              <el-form-item :label="$t('calcJobsView.kb9c22b')">
+                <TagSelect
+                  :model-value="tagIds(form.readTags)" multiple :tags="tags" :devices="devices" :remote="tags.length > 400"
+                  data-test="calc-job-read-pick" @update:model-value="(ids: number[]) => setTagIds('readTags', ids)" />
+                <el-input v-model="form.readTags" :placeholder="$t('designReview2.scriptReadHint')" data-test="calc-job-read" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item :label="$t('calcJobsView.k2f2422')">
+                <TagSelect
+                  :model-value="tagIds(form.writeTags)" multiple writable :tags="tags" :devices="devices" :remote="tags.length > 400"
+                  data-test="calc-job-write-pick" @update:model-value="(ids: number[]) => setTagIds('writeTags', ids)" />
+                <el-input v-model="form.writeTags" :placeholder="$t('designReview2.scriptWriteHint')" data-test="calc-job-write" />
+              </el-form-item>
+            </el-col>
             <el-col :span="12"><el-form-item :label="$t('calcJobsView.k053a91')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
             <el-col :span="12"><el-form-item :label="$t('calcJobsView.k0f1b6b')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
           </el-row>
@@ -201,7 +289,12 @@
         </template>
       </template>
     </el-form>
-    <template #footer><el-button :disabled="saving" @click="closeEditor(() => editor = false)">{{ $t('calcJobsView.k4d0b46') }}</el-button><el-button v-if="isScript(form.kind) && editing" :loading="saving" data-test="calc-job-rollback" @click="openRollback">{{ $t('designReview2.scriptRollback') }}</el-button><el-button v-if="isScript(form.kind)" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-publish" @click="publish">{{ $t('designReview2.scriptPublish') }}</el-button><el-button type="primary" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-save" @click="save">{{ $t('calcJobsView.kfadf24') }}</el-button></template>
+    <template #footer>
+      <el-button :disabled="saving" @click="closeEditor(() => editor = false)">{{ $t('calcJobsView.k4d0b46') }}</el-button>
+      <el-button v-if="isScript(form.kind) && editing" :loading="saving" data-test="calc-job-rollback" @click="openRollback">{{ $t('designReview2.scriptRollback') }}</el-button>
+      <el-button v-if="isScript(form.kind)" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-publish" @click="publish">{{ $t('designReview2.scriptPublish') }}</el-button>
+      <el-button type="primary" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-save" @click="save">{{ $t('calcJobsView.kfadf24') }}</el-button>
+    </template>
   </el-dialog>
 
   <el-dialog v-model="libraryDialog" :title="$t('designReview2.scriptLibraries')" width="min(960px, calc(100vw - 24px))" @keydown.ctrl.s.prevent="onLibrarySaveKey" @keydown.meta.s.prevent="onLibrarySaveKey">
@@ -215,7 +308,16 @@
     </el-table>
     <el-form label-width="90px" class="library-form">
       <el-form-item :label="$t('designReview2.scriptLibraryName')"><el-input v-model="libraryForm.name" maxlength="64" :disabled="libraryForm.id !== null" data-test="script-library-name" /></el-form-item>
-      <el-form-item v-if="libraryDialog" :label="$t('designReview2.scriptLibrarySource')"><el-tag v-if="libraryPassed" type="success" data-test="script-library-passed">{{ $t('designReview2.scriptLibraryPassed') }}</el-tag><ScriptCodeEditor ref="libraryEditor" v-model="libraryForm.source" file="library.cs" :diagnostics="librarySpans" :read-tags="readCompletion" :write-tags="writeCompletion" :functions="libraryEditorFunctions" :known="knownTag" :accept-tag="acceptTag" :max-length="8192" :disabled="librarySaving" @save="saveLibrary(false)" /><div v-if="librarySpans.length" class="script-diagnostics danger" data-test="script-library-diagnostics"><button v-for="(span, index) in librarySpans" :key="index" type="button" class="script-jump" @click="libraryEditor?.reveal(span.startLine, span.startColumn)">library.cs({{ span.startLine }},{{ span.startColumn }}): {{ span.message }}</button></div></el-form-item>
+      <el-form-item v-if="libraryDialog" :label="$t('designReview2.scriptLibrarySource')">
+        <el-tag v-if="libraryPassed" type="success" data-test="script-library-passed">{{ $t('designReview2.scriptLibraryPassed') }}</el-tag>
+        <ScriptCodeEditor
+          ref="libraryEditor" v-model="libraryForm.source" file="library.cs" :diagnostics="librarySpans"
+          :read-tags="readCompletion" :write-tags="writeCompletion" :functions="libraryEditorFunctions" :known="knownTag"
+          :accept-tag="acceptTag" :max-length="8192" :disabled="librarySaving" @save="saveLibrary(false)" />
+        <div v-if="librarySpans.length" class="script-diagnostics danger" data-test="script-library-diagnostics">
+          <button v-for="(span, index) in librarySpans" :key="index" type="button" class="script-jump" @click="libraryEditor?.reveal(span.startLine, span.startColumn)">library.cs({{ span.startLine }},{{ span.startColumn }}): {{ span.message }}</button>
+        </div>
+      </el-form-item>
       <p v-if="libraryDraftDiffers" class="tiny">{{ $t('designReview2.scriptDrift') }}</p>
     </el-form>
     <template #footer>
@@ -232,7 +334,13 @@
       <el-table-column prop="revision" width="80" />
       <el-table-column :label="$t('designReview2.scriptTrigger')" width="110"><template #default="{ row }">{{ triggerLabel(row.trigger) }}</template></el-table-column>
       <el-table-column show-overflow-tooltip><template #default="{ row }">{{ row.script }}</template></el-table-column>
-      <el-table-column width="160"><template #default="{ row }"><el-button link data-test="calc-job-publication-source" @click="sourcePreview = row">{{ $t('designReview2.scriptViewSource') }}</el-button><el-button v-if="row.id !== rollbackHistory[0]?.id" link type="primary" data-test="calc-job-rollback-version" @click="rollbackTo(row)">{{ $t('designReview2.scriptRollback') }}</el-button><span v-else class="tiny muted">{{ $t('designReview2.scriptRollbackCurrent') }}</span></template></el-table-column>
+      <el-table-column width="160">
+        <template #default="{ row }">
+          <el-button link data-test="calc-job-publication-source" @click="sourcePreview = row">{{ $t('designReview2.scriptViewSource') }}</el-button>
+          <el-button v-if="row.id !== rollbackHistory[0]?.id" link type="primary" data-test="calc-job-rollback-version" @click="rollbackTo(row)">{{ $t('designReview2.scriptRollback') }}</el-button>
+          <span v-else class="tiny muted">{{ $t('designReview2.scriptRollbackCurrent') }}</span>
+        </template>
+      </el-table-column>
     </el-table>
   </el-dialog>
 

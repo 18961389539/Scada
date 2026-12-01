@@ -13,12 +13,18 @@
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="gateway-action-error" />
       <el-alert v-else-if="stale" :title="$t('gatewaysView.k3ffa86')" type="warning" :closable="false" />
       <el-table :data="filtered" v-loading="loading" :empty-text="readError && !filtered.length ? readError : $t('gatewaysView.kb32145')" row-key="id">
-        <el-table-column :label="$t('gatewaysView.k86ab11')" min-width="200" show-overflow-tooltip><template #default="{ row }"><strong>#{{ row.id }} · {{ row.name }}</strong><div class="tiny muted">{{ row.agentVersion ? $t('gatewaysView.k719151', [row.agentVersion]) : $t('gatewaysView.k6d9feb') }}</div></template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.k86ab11')" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <strong>#{{ row.id }} · {{ row.name }}</strong>
+            <div class="tiny muted">{{ row.agentVersion ? $t('gatewaysView.k719151', [row.agentVersion]) : $t('gatewaysView.k6d9feb') }}</div>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('gatewaysView.k7b19fd')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': connectionType(row) == null }" :type="connectionType(row)">{{ connectionLabel(row) }}</el-tag></template></el-table-column>
         <el-table-column :label="$t('gatewaysView.kfe6728')" min-width="150" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': confirmed(row) }" :type="confirmed(row) ? undefined : 'info'">{{ configurationLabel(row) }}</el-tag></template></el-table-column>
         <el-table-column :label="$t('gatewaysView.k01f2c1')" width="105" show-overflow-tooltip><template #default="{ row }">{{ $t('gatewaysView.k1be22b', [row.deviceCount]) }}<div class="tiny muted">{{ $t('gatewaysView.k573a02', [row.enabledDeviceCount]) }}</div></template></el-table-column>
         <el-table-column :label="$t('gatewaysView.k534682')" width="175" show-overflow-tooltip><template #default="{ row }">{{ time(row.lastSeenTs) }}</template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.k52edc8')" min-width="155" show-overflow-tooltip><template #default="{ row }">{{ row.pendingBatches < 0 ? $t('gatewaysView.kaf807e') : $t('gatewaysView.k6f5d5d', [row.pendingBatches, bytes(row.pendingBytes)]) }}<div class="tiny muted">{{ $t('gatewaysView.k13f190', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
+        <el-table-column :label="$t('gatewaysView.k52edc8')" min-width="155" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.pendingBatches < 0 ? $t('gatewaysView.kaf807e') : $t('gatewaysView.k6f5d5d', [row.pendingBatches, bytes(row.pendingBytes)]) }}<div class="tiny muted">{{ $t('gatewaysView.k13f190', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
           <div v-if="row.deadLetterBatches > 0" class="tiny dead-letter" data-test="gateway-dead-letter-count">{{ $t('designReview2.deadLetterCount', [row.deadLetterBatches, bytes(row.deadLetterBytes)]) }}</div></template></el-table-column>
         <el-table-column :label="$t('gatewaysView.kf3ea6d')" width="205" fixed="right"><template #default="{ row }">
           <el-button link type="primary" :disabled="busy" @click="openDetails(row.id)">{{ $t('gatewaysView.k4f55ee') }}</el-button>
@@ -63,20 +69,50 @@
     <el-dialog v-if="detail" v-model="detailsVisible" :title="$t('gatewaysView.kc3a1fc', [detail.id, detail.name])" width="1080px" top="4vh" @closed="closeDetails">
       <el-alert v-if="stale" :title="$t('gatewaysView.kaaa1d1')" type="warning" :closable="false" />
       <el-descriptions :column="3" border>
-        <el-descriptions-item :label="$t('gatewaysView.k7b19fd')">{{ connectionLabel(detail) }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.k534682')">{{ time(detail.lastSeenTs) }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.k74be69')">{{ time(detail.leaseUntilTs) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.kaea9d8')">{{ detail.agentVersion ?? $t('gatewaysView.kaf807e') }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.k8b977d')">{{ configurationLabel(detail) }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.k8841e7')">{{ detail.capabilities.includes('engineering-v1') ? $t('gatewaysView.ka9aab1') : detail.agentVersion ? $t('gatewaysView.k5b82c5') : $t('gatewaysView.kaf807e') }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k0ba548')">{{ detail.pendingBatches < 0 ? $t('gatewaysView.kaf807e') : $t('gatewaysView.k7b4e1f', [detail.pendingBatches, bytes(detail.pendingBytes)]) }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.k9bab88')">{{ time(detail.oldestPendingTs) }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.kf1aa52')">{{ $t('gatewaysView.k7b4e1f', [detail.inboxBatches, bytes(detail.inboxBytes)]) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k7b19fd')">{{ connectionLabel(detail) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k534682')">{{ time(detail.lastSeenTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k74be69')">{{ time(detail.leaseUntilTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.kaea9d8')">{{ detail.agentVersion ?? $t('gatewaysView.kaf807e') }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k8b977d')">{{ configurationLabel(detail) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k8841e7')">{{ detail.capabilities.includes('engineering-v1') ? $t('gatewaysView.ka9aab1') : detail.agentVersion ? $t('gatewaysView.k5b82c5') : $t('gatewaysView.kaf807e') }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k0ba548')">{{ detail.pendingBatches < 0 ? $t('gatewaysView.kaf807e') : $t('gatewaysView.k7b4e1f', [detail.pendingBatches, bytes(detail.pendingBytes)]) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.k9bab88')">{{ time(detail.oldestPendingTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.kf1aa52')">{{ $t('gatewaysView.k7b4e1f', [detail.inboxBatches, bytes(detail.inboxBytes)]) }}</el-descriptions-item>
         <el-descriptions-item :label="$t('gatewaysView.k5bfdb5')" :span="3"><code class="digest">{{ detail.currentRevision }}</code></el-descriptions-item>
         <el-descriptions-item :label="$t('gatewaysView.kdb2092')" :span="3"><code class="digest">{{ detail.appliedRevision ?? $t('gatewaysView.k98832f') }}</code></el-descriptions-item>
       </el-descriptions>
       <el-alert v-if="detail.reportedError" :title="$t('gatewaysView.kf9a96b', [detail.reportedError])" type="warning" :closable="false" />
       <el-alert v-if="detail.inboxError" :title="$t('gatewaysView.k303566', [detail.inboxError])" type="error" :closable="false" />
-      <div class="toolbar" style="margin-top: 18px"><strong>{{ $t('gatewaysView.k571870') }}</strong><el-input v-model="deviceKeyword" size="small" clearable :placeholder="$t('gatewaysView.deviceFilter')" style="width: 180px; margin-left: 8px" data-test="gateway-device-filter" /><span class="spacer" /><el-button :disabled="busy" @click="router.push({ path: '/config/devices', query: { gatewayId: String(detail.id) } })">{{ $t('gatewaysView.k5ee80f') }}</el-button></div>
+      <div class="toolbar" style="margin-top: 18px">
+        <strong>{{ $t('gatewaysView.k571870') }}</strong>
+        <el-input
+          v-model="deviceKeyword" size="small" clearable :placeholder="$t('gatewaysView.deviceFilter')"
+          style="width: 180px; margin-left: 8px" data-test="gateway-device-filter" />
+        <span class="spacer" />
+        <el-button :disabled="busy" @click="router.push({ path: '/config/devices', query: { gatewayId: String(detail.id) } })">{{ $t('gatewaysView.k5ee80f') }}</el-button>
+      </div>
       <el-table :data="filteredAssigned" :empty-text="$t('gatewaysView.k77f270')" max-height="320" data-test="gateway-devices">
-        <el-table-column prop="name" :label="$t('gatewaysView.k01f2c1')" min-width="180" show-overflow-tooltip /><el-table-column :label="$t('gatewaysView.configuredPath')" width="110" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.configuredStandby" type="warning">{{ $t('gatewaysView.configuredStandby') }}</el-tag></template></el-table-column><el-table-column :label="$t('gatewaysView.kb0c431')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ protocolLabel(row.protocol) }}</template></el-table-column><el-table-column prop="tagCount" :label="$t('gatewaysView.k8cff1c')" width="75" show-overflow-tooltip />
-        <el-table-column :label="$t('gatewaysView.k62e951')" width="120" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': row.enabled && row.online && !stale }" :type="!row.enabled ? 'info' : stale ? 'warning' : row.online ? undefined : 'danger'">{{ !row.enabled ? $t('gatewaysView.kd989e5') : stale ? $t('gatewaysView.k98f3fb') : row.online ? $t('gatewaysView.k0373ff') : $t('gatewaysView.k6fbfd1') }}</el-tag></template></el-table-column>
+        <el-table-column prop="name" :label="$t('gatewaysView.k01f2c1')" min-width="180" show-overflow-tooltip />
+        <el-table-column :label="$t('gatewaysView.configuredPath')" width="110" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag v-if="row.configuredStandby" type="warning">{{ $t('gatewaysView.configuredStandby') }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('gatewaysView.kb0c431')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ protocolLabel(row.protocol) }}</template>
+        </el-table-column>
+        <el-table-column prop="tagCount" :label="$t('gatewaysView.k8cff1c')" width="75" show-overflow-tooltip />
+        <el-table-column :label="$t('gatewaysView.k62e951')" width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag :class="{ 'tag-quiet': row.enabled && row.online && !stale }" :type="!row.enabled ? 'info' : stale ? 'warning' : row.online ? undefined : 'danger'">{{ !row.enabled ? $t('gatewaysView.kd989e5') : stale ? $t('gatewaysView.k98f3fb') : row.online ? $t('gatewaysView.k0373ff') : $t('gatewaysView.k6fbfd1') }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="error" :label="$t('gatewaysView.k85a349')" min-width="150" show-overflow-tooltip />
-        <el-table-column :label="$t('gatewaysView.kf3ea6d')" width="140" show-overflow-tooltip><template #default="{ row }"><el-button link type="primary" :disabled="busy" @click="assignmentId = row.id; assignmentVisible = true">{{ $t('gatewaysView.k5ad09b') }}</el-button></template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.kf3ea6d')" width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-button link type="primary" :disabled="busy" @click="assignmentId = row.id; assignmentVisible = true">{{ $t('gatewaysView.k5ad09b') }}</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <template v-if="detail.deadLetterBatches > 0 || deadLetters.length">
         <div class="toolbar" style="margin-top: 18px"><strong>{{ $t('designReview2.deadLetters') }}</strong>

@@ -114,8 +114,8 @@ const isGlobalConfigure = computed(() => canGlobal(auth.user, 'Configure'))
 const canConfigurePanel = (areaId?: number | null): boolean =>
   areaId == null ? isGlobalConfigure.value : can(auth.user, 'Configure', areaId)
 const canAckPanel = (areaId?: number | null): boolean =>
-const mobileBlocked = computed(() => controlBlockedOnMobile())
   areaId == null ? canAck.value : can(auth.user, 'AckAlarm', areaId)
+const mobileBlocked = computed(() => controlBlockedOnMobile())
 const loading = ref(false), saving = ref(false), dialog = ref(false), loadError = ref(''), catalogError = ref(''), actionError = ref(''), saveError = ref('')
 const panels = ref<AnnunciatorPanel[]>([])
 const statuses = ref<AnnunciatorStatus[]>([])

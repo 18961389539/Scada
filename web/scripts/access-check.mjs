@@ -55,6 +55,7 @@ export const ROUTE_POLICY_EXEMPTIONS = new Set([
   '/change-password',     // forced first stop for mustChangePassword sessions
   '/console',             // runtime workbench (normalized /console/:layoutId?); control actions guarded in-page
   '/kiosk/screens/:id',   // unattended read-only display window
+  '/kiosk/playlists/:id', // same kiosk window cycling saved screens
   '/license',             // LicenseGuard must be reachable for every signed-in role
   '/calc-jobs',
   '/report-center',
@@ -66,7 +67,8 @@ export const ROUTE_POLICY_EXEMPTIONS = new Set([
   '/alarms',
   '/alarm-analytics',
   '/oee',
-  '/reports'
+  '/reports',
+  '/handover'             // read-only duty summary aggregating APIs that each enforce their own access
 ])
 
 /** Read public / catch-all markers from the same source line. Kept separate so collect()'s shape stays stable. */

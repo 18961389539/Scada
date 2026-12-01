@@ -20,10 +20,22 @@
         <div class="metrics">
           <div><small>{{ $t('collectorDiagnosticsDialog.k1910c5') }}</small><strong>{{ snapshot.metrics.pollSuccesses }} / {{ snapshot.metrics.pollAttempts }}</strong><small>{{ $t('collectorDiagnosticsDialog.k41aeb7', [snapshot.metrics.degradedPolls]) }}</small></div>
           <div><small>{{ $t('collectorDiagnosticsDialog.keb88c7') }}</small><strong>{{ snapshot.metrics.connectFailures }} / {{ snapshot.metrics.connectAttempts }}</strong><small>{{ $t('collectorDiagnosticsDialog.kf2c2cd', [snapshot.metrics.consecutiveFailures]) }}</small></div>
-          <div><small>{{ $t('collectorDiagnosticsDialog.kcc68a7') }}</small><strong>{{ ms(snapshot.metrics.windowAvgMs) }} / {{ ms(snapshot.metrics.windowP95Ms) }}</strong><small>{{ $t('collectorDiagnosticsDialog.k8f532e', [snapshot.metrics.windowSamples, ms(snapshot.metrics.windowMaxMs)]) }}</small></div>
-          <div><small>{{ $t('collectorDiagnosticsDialog.k25e69c') }}</small><strong>{{ snapshot.quality.good }} / {{ snapshot.quality.bad + snapshot.quality.uncertain + snapshot.quality.commFailure }} / {{ snapshot.quality.unknown }}</strong><small>{{ $t('collectorDiagnosticsDialog.kfad9c5', [snapshot.quality.stale, snapshot.staleAfterMs]) }}</small></div>
+          <div>
+            <small>{{ $t('collectorDiagnosticsDialog.kcc68a7') }}</small>
+            <strong>{{ ms(snapshot.metrics.windowAvgMs) }} / {{ ms(snapshot.metrics.windowP95Ms) }}</strong>
+            <small>{{ $t('collectorDiagnosticsDialog.k8f532e', [snapshot.metrics.windowSamples, ms(snapshot.metrics.windowMaxMs)]) }}</small>
+          </div>
+          <div>
+            <small>{{ $t('collectorDiagnosticsDialog.k25e69c') }}</small>
+            <strong>{{ snapshot.quality.good }} / {{ snapshot.quality.bad + snapshot.quality.uncertain + snapshot.quality.commFailure }} / {{ snapshot.quality.unknown }}</strong>
+            <small>{{ $t('collectorDiagnosticsDialog.kfad9c5', [snapshot.quality.stale, snapshot.staleAfterMs]) }}</small>
+          </div>
           <div><small>{{ $t('collectorDiagnosticsDialog.ka67967') }}</small><strong>{{ snapshot.pendingCommands }} / 128</strong><small>{{ operations[snapshot.operation] ?? snapshot.operation }}{{ snapshot.operationTagId ? ` #${snapshot.operationTagId}` : '' }}</small></div>
-          <div><small>{{ $t('collectorDiagnosticsDialog.k2b0eb8') }}</small><strong>{{ snapshot.metrics.commandsSucceeded }} / {{ snapshot.metrics.commandsFailed }} / {{ snapshot.metrics.commandsExpired + snapshot.metrics.commandsRejected }}</strong><small>{{ $t('collectorDiagnosticsDialog.k25e35f') }}</small></div>
+          <div>
+            <small>{{ $t('collectorDiagnosticsDialog.k2b0eb8') }}</small>
+            <strong>{{ snapshot.metrics.commandsSucceeded }} / {{ snapshot.metrics.commandsFailed }} / {{ snapshot.metrics.commandsExpired + snapshot.metrics.commandsRejected }}</strong>
+            <small>{{ $t('collectorDiagnosticsDialog.k25e35f') }}</small>
+          </div>
         </div>
         <el-descriptions :column="3" size="small" border>
           <el-descriptions-item :label="$t('collectorDiagnosticsDialog.ka188d4')">{{ formatTime(snapshot.metrics.lastAttemptTs) }}</el-descriptions-item>
@@ -39,7 +51,11 @@
           <el-tab-pane :label="$t('collectorDiagnosticsDialog.k8ec829')" name="points">
             <div class="toolbar">
               <el-input v-model="search" clearable :placeholder="$t('collectorDiagnosticsDialog.k5c8441')" :aria-label="$t('collectorDiagnosticsDialog.k87a5e2')" style="width: 280px" @change="filter" />
-              <el-select v-model="quality" clearable :placeholder="$t('collectorDiagnosticsDialog.k3ba93a')" :aria-label="$t('collectorDiagnosticsDialog.k07eae2')" style="width: 160px" @change="filter"><el-option v-for="(label, key) in qualityLabels" :key="key" :label="label" :value="key" /></el-select>
+              <el-select
+                v-model="quality" clearable :placeholder="$t('collectorDiagnosticsDialog.k3ba93a')"
+                :aria-label="$t('collectorDiagnosticsDialog.k07eae2')" style="width: 160px" @change="filter">
+                <el-option v-for="(label, key) in qualityLabels" :key="key" :label="label" :value="key" />
+              </el-select>
               <el-checkbox v-model="staleOnly" @change="filter">{{ $t('collectorDiagnosticsDialog.k98a8e7') }}</el-checkbox>
               <span class="muted">{{ $t('collectorDiagnosticsDialog.k732ae7', [snapshot.pointCount]) }}</span>
             </div>
@@ -51,7 +67,13 @@
               <el-table-column prop="dataType" :label="$t('collectorDiagnosticsDialog.ke4e46c')" width="80" show-overflow-tooltip />
               <el-table-column :label="$t('collectorDiagnosticsDialog.k17f869')" width="90" show-overflow-tooltip><template #default="{ row }">{{ formatValue(row.rawValue) }}</template></el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.k494eaf')" width="90" show-overflow-tooltip><template #default="{ row }">{{ formatValue(row.value) }}</template></el-table-column>
-              <el-table-column :label="$t('collectorDiagnosticsDialog.k82f516')" width="120" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :class="{ 'tag-quiet': !row.stale && row.quality === 'Good' }" :type="row.stale ? 'danger' : row.quality ? qualityType(row.quality) : 'info'">{{ row.quality ? qualityLabels[row.quality as TagQuality] : $t('collectorDiagnosticsDialog.kaef833') }}{{ row.stale ? $t('collectorDiagnosticsDialog.kcdba5a') : '' }}</el-tag></template></el-table-column>
+              <el-table-column :label="$t('collectorDiagnosticsDialog.k82f516')" width="120" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <el-tag
+                    size="small" :class="{ 'tag-quiet': !row.stale && row.quality === 'Good' }"
+                    :type="row.stale ? 'danger' : row.quality ? qualityType(row.quality) : 'info'">{{ row.quality ? qualityLabels[row.quality as TagQuality] : $t('collectorDiagnosticsDialog.kaef833') }}{{ row.stale ? $t('collectorDiagnosticsDialog.kcdba5a') : '' }}</el-tag>
+                </template>
+              </el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.kbaf2e6')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.ageMs === null ? '-' : `${(row.ageMs / 1000).toFixed(1)} s` }}</template></el-table-column>
               <el-table-column prop="error" :label="$t('collectorDiagnosticsDialog.kb859c7')" min-width="180" show-overflow-tooltip />
             </el-table>
@@ -59,7 +81,10 @@
           </el-tab-pane>
           <el-tab-pane :label="$t('collectorDiagnosticsDialog.k546344')" name="groups">
             <el-table :data="snapshot.readGroups" max-height="350" size="small">
-              <el-table-column prop="index" :label="$t('collectorDiagnosticsDialog.k97d8a6')" width="65" show-overflow-tooltip /><el-table-column :label="$t('collectorDiagnosticsDialog.k17fc93')" width="180" show-overflow-tooltip><template #default="{ row }">{{ areaLabels[row.area] ?? row.area }}{{ row.dbNumber !== null ? ` ${row.dbNumber}` : '' }}</template></el-table-column>
+              <el-table-column prop="index" :label="$t('collectorDiagnosticsDialog.k97d8a6')" width="65" show-overflow-tooltip />
+              <el-table-column :label="$t('collectorDiagnosticsDialog.k17fc93')" width="180" show-overflow-tooltip>
+                <template #default="{ row }">{{ areaLabels[row.area] ?? row.area }}{{ row.dbNumber !== null ? ` ${row.dbNumber}` : '' }}</template>
+              </el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.kae79aa')" width="130" show-overflow-tooltip><template #default="{ row }">{{ row.startAddress ?? $t('collectorDiagnosticsDialog.k7fb9ec') }}</template></el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.ka53949')" width="130" show-overflow-tooltip><template #default="{ row }">{{ row.length }} {{ row.unit }}</template></el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.k4a27e9')" min-width="400" show-overflow-tooltip><template #default="{ row }">{{ row.tagIds.join(', ') }}</template></el-table-column>
@@ -69,14 +94,23 @@
             <el-table :data="snapshot.samples" max-height="350" size="small">
               <el-table-column :label="$t('collectorDiagnosticsDialog.k89b4aa')" width="180" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.k8862c8')" width="140" show-overflow-tooltip><template #default="{ row }">{{ ms(row.durationMs) }} ms</template></el-table-column>
-              <el-table-column :label="$t('collectorDiagnosticsDialog.k0a2c91')" width="130" show-overflow-tooltip><template #default="{ row }">{{ row.success ? row.bad ? $t('collectorDiagnosticsDialog.k6bceb6') : $t('collectorDiagnosticsDialog.k51991a') : $t('collectorDiagnosticsDialog.k6ac251') }}</template></el-table-column>
-              <el-table-column prop="good" :label="$t('collectorDiagnosticsDialog.kb74b15')" width="90" show-overflow-tooltip /><el-table-column prop="bad" :label="$t('collectorDiagnosticsDialog.k073fa6')" width="90" show-overflow-tooltip /><el-table-column :label="$t('collectorDiagnosticsDialog.ke4e46c')" width="110" show-overflow-tooltip><template #default="{ row }">{{ !row.errorKind || row.errorKind === 'None' ? '-' : errorKindLabels[row.errorKind] ?? row.errorKind }}</template></el-table-column><el-table-column prop="error" :label="$t('collectorDiagnosticsDialog.kb859c7')" show-overflow-tooltip />
+              <el-table-column :label="$t('collectorDiagnosticsDialog.k0a2c91')" width="130" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.success ? row.bad ? $t('collectorDiagnosticsDialog.k6bceb6') : $t('collectorDiagnosticsDialog.k51991a') : $t('collectorDiagnosticsDialog.k6ac251') }}</template>
+              </el-table-column>
+              <el-table-column prop="good" :label="$t('collectorDiagnosticsDialog.kb74b15')" width="90" show-overflow-tooltip />
+              <el-table-column prop="bad" :label="$t('collectorDiagnosticsDialog.k073fa6')" width="90" show-overflow-tooltip />
+              <el-table-column :label="$t('collectorDiagnosticsDialog.ke4e46c')" width="110" show-overflow-tooltip>
+                <template #default="{ row }">{{ !row.errorKind || row.errorKind === 'None' ? '-' : errorKindLabels[row.errorKind] ?? row.errorKind }}</template>
+              </el-table-column>
+              <el-table-column prop="error" :label="$t('collectorDiagnosticsDialog.kb859c7')" show-overflow-tooltip />
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('collectorDiagnosticsDialog.k8a95b9')" name="events">
             <el-table :data="snapshot.events" max-height="350" size="small">
               <el-table-column :label="$t('collectorDiagnosticsDialog.k89b4aa')" width="180" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
-              <el-table-column prop="level" :label="$t('collectorDiagnosticsDialog.k254849')" width="100" show-overflow-tooltip /><el-table-column prop="tagId" :label="$t('collectorDiagnosticsDialog.k6b0394')" width="90" show-overflow-tooltip /><el-table-column prop="message" :label="$t('collectorDiagnosticsDialog.k550e32')" show-overflow-tooltip />
+              <el-table-column prop="level" :label="$t('collectorDiagnosticsDialog.k254849')" width="100" show-overflow-tooltip />
+              <el-table-column prop="tagId" :label="$t('collectorDiagnosticsDialog.k6b0394')" width="90" show-overflow-tooltip />
+              <el-table-column prop="message" :label="$t('collectorDiagnosticsDialog.k550e32')" show-overflow-tooltip />
             </el-table>
           </el-tab-pane>
         </el-tabs>

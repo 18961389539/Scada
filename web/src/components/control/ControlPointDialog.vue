@@ -3,8 +3,13 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="point-save-error" />
     <el-form v-if="form" label-width="120px" size="small" :disabled="saving">
       <el-form-item :label="$t('controlView.k2f3719')"><el-switch v-model="form.requireConfirm" /><span class="tiny muted">　{{ $t('controlView.k613065') }}</span></el-form-item>
-      <el-form-item :label="$t('controlView.kfabc6b')"><el-switch v-model="form.dualApproval" data-test="point-dual" />　{{ $t('controlView.k222460') }} <template v-if="form.dualApproval"><el-input-number v-model="form.approvalTimeoutSec" :min="30" :max="3600" /> {{ $t('controlView.keb6aab') }}</template></el-form-item>
-      <el-form-item :label="$t('controlView.kb3bb3c')"><el-input-number v-model="form.limitMin" :controls="false" :placeholder="$t('controlView.kaf3af1')" style="width: 110px" /> ～ <el-input-number v-model="form.limitMax" :controls="false" :placeholder="$t('controlView.k0517c1')" style="width: 110px" data-test="point-max" /></el-form-item>
+      <el-form-item :label="$t('controlView.kfabc6b')">
+        <el-switch v-model="form.dualApproval" data-test="point-dual" />　{{ $t('controlView.k222460') }} <template v-if="form.dualApproval">
+          <el-input-number v-model="form.approvalTimeoutSec" :min="30" :max="3600" /> {{ $t('controlView.keb6aab') }}</template>
+      </el-form-item>
+      <el-form-item :label="$t('controlView.kb3bb3c')">
+        <el-input-number v-model="form.limitMin" :controls="false" :placeholder="$t('controlView.kaf3af1')" style="width: 110px" /> ～ <el-input-number v-model="form.limitMax" :controls="false" :placeholder="$t('controlView.k0517c1')" style="width: 110px" data-test="point-max" />
+      </el-form-item>
       <el-form-item :label="$t('controlView.k2a415d')"><el-input-number v-model="form.maxStep" :controls="false" :min="0" :placeholder="$t('controlView.k09c4fc')" style="width: 110px" /></el-form-item>
       <el-form-item :label="$t('controlView.k0f7d64')"><el-input v-model="form.permitExpression" :placeholder="$t('controlView.k89c17f')" data-test="point-permit" /></el-form-item>
       <el-form-item v-if="form.permitExpression?.trim()" :label="$t('controlView.k296eb0')"><el-input v-model="form.permitMessage" maxlength="200" :placeholder="$t('controlView.k0aa008')" /></el-form-item>

@@ -37,14 +37,6 @@
         class="console-pending"
         data-test="console-pending-count"
       >{{ $t('pendingApprovals.count', [pendingCount > 99 ? '99+' : pendingCount]) }}</span>
-      <PageHelpButton v-if="!previewLayout" help-key="console" compact />
-      <el-button v-if="!previewLayout && !soundEnabled" type="warning" plain size="small" data-test="console-sound-muted" @click="soundEnabled = true">{{ $t('uxShell.soundMuted') }}</el-button>
-      <el-tooltip v-if="!previewLayout" :content="$t('appLayout.soundHint')" placement="bottom">
-        <el-switch v-model="soundEnabled" size="small" data-test="console-sound-switch" :aria-label="$t('appLayout.soundHint')" />
-      </el-tooltip>
-      <el-button size="small" data-test="console-more" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">{{ $t('consoleUx.more') }}</el-button>
-    </header>
-    <div v-show="moreOpen" class="console-more-panel" data-test="console-more-panel">
       <WorkbenchTooltip v-if="layouts.length" :content="$t('workbenchTips.runtimeLayout')"><el-select :model-value="layout?.id" :aria-label="$t('workbench.navTitle')" size="small" class="layout-select" data-test="console-layout" @change="selectLayout">
         <el-option v-for="l in layouts" :key="l.id" :value="l.id" :label="l.name" />
       </el-select></WorkbenchTooltip>
@@ -53,8 +45,16 @@
         <el-option v-for="region in screenRegions" :key="region.id" :value="region.id" :label="region.title || region.id" />
       </el-select></WorkbenchTooltip></label>
       <WorkbenchTooltip :content="$t('workbenchTips.monitorOnly')"><el-switch :model-value="monitorMode" :active-text="$t('consoleImprovements.monitorOnly')" data-test="console-monitor-mode" @change="setMonitorMode" /></WorkbenchTooltip>
+      <WorkbenchTooltip :content="$t('workbenchTips.refreshRuntime')" :disabled-trigger="(loading || refreshing)"><el-button size="small" :loading="loading || refreshing" data-test="console-refresh" @click="refreshConsole">{{ $t('layoutsView.k38108e') }}</el-button></WorkbenchTooltip>
+      <PageHelpButton v-if="!previewLayout" help-key="console" compact />
+      <el-button v-if="!previewLayout && !soundEnabled" type="warning" plain size="small" data-test="console-sound-muted" @click="soundEnabled = true">{{ $t('uxShell.soundMuted') }}</el-button>
+      <el-tooltip v-if="!previewLayout" :content="$t('appLayout.soundHint')" placement="bottom">
+        <el-switch v-model="soundEnabled" size="small" data-test="console-sound-switch" :aria-label="$t('appLayout.soundHint')" />
+      </el-tooltip>
+      <el-button size="small" data-test="console-more" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">{{ $t('consoleUx.more') }}</el-button>
+    </header>
+    <div v-show="moreOpen" class="console-more-panel" data-test="console-more-panel">
       <div class="console-more-actions">
-        <WorkbenchTooltip :content="$t('workbenchTips.refreshRuntime')" :disabled-trigger="(loading || refreshing)"><el-button size="small" :loading="loading || refreshing" data-test="console-refresh" @click="refreshFromMore">{{ $t('layoutsView.k38108e') }}</el-button></WorkbenchTooltip>
         <el-button v-if="layout && layout.document.monitors.length > 1 && !previewLayout" size="small" data-test="console-open-monitors" @click="openMonitorsFromMore">{{ $t('consoleUx.openMonitors') }}</el-button>
         <el-button v-if="canConfigure" size="small" data-test="console-configure" @click="runMore('configure')">{{ $t('workbench.configure') }}</el-button>
         <el-button v-if="layout && layout.document.monitors.length > 1" size="small" data-test="console-open-all" @click="runMore('monitors')">{{ $t('consoleView.k6f3df7') }}</el-button>
@@ -79,7 +79,10 @@
     </div>
         <div class="banner global-banner" :class="!alarmsUnavailable && topAlarm && topAlarm.endTs == null ? `lvl-${topAlarm.level}` : ''" data-test="alarm-banner" role="status">
           <button v-if="!alarmsUnavailable && topAlarm" type="button" class="banner-jump" data-test="alarm-banner-jump" :aria-label="$t('consoleUx.bannerJump')" @click="focusTopAlarm" @keydown="onBannerKey">
-            <strong data-test="alarm-banner-level">{{ levelLabel(topAlarm.level) }}</strong><span data-test="alarm-banner-state">{{ alarmStateLabel(topAlarm) }}</span><span class="alarm-message" :title="alarmMessage(topAlarm)">{{ alarmMessage(topAlarm) }}</span><span class="muted">{{ formatTime(topAlarm.startTs) }}</span>
+            <strong data-test="alarm-banner-level">{{ levelLabel(topAlarm.level) }}</strong>
+            <span data-test="alarm-banner-state">{{ alarmStateLabel(topAlarm) }}</span>
+            <span class="alarm-message" :title="alarmMessage(topAlarm)">{{ alarmMessage(topAlarm) }}</span>
+            <span class="muted">{{ formatTime(topAlarm.startTs) }}</span>
           </button>
           <span v-else-if="alarmsUnavailable" data-test="console-alarm-error">{{ alarmError || $t('layoutMonitor.alarmsStale') }}</span>
           <span v-else>{{ $t('consoleView.k9d0a39') }}</span>
@@ -96,53 +99,25 @@
     <div v-if="controlLock" class="control-lock" data-test="console-control-lock">{{ controlLock }}</div>
     <div v-if="monitor" class="console-workspace" data-test="console-workspace">
     <div class="grid" :class="{ 'is-focused': !!focusedRegionId }" :style="{ gridTemplateColumns: `repeat(${monitor.columns}, 1fr)`, gridTemplateRows: `repeat(${monitor.rows}, 1fr)` }">
-      <section v-for="r in monitor.regions" v-show="!focusedRegionId || focusedRegionId === r.id" :key="`${layout?.id}-${monitorIndex}-${r.id}`" class="region" :class="{ 'is-active': r.kind === 'screen' && activeRegionId === r.id, 'is-focused': focusedRegionId === r.id }" :style="regionStyle(r)" @pointerdown.capture="r.kind === 'screen' && (activeRegionId = r.id)" @focusin="r.kind === 'screen' && (activeRegionId = r.id)">
+      <section
+        v-for="r in monitor.regions" v-show="!focusedRegionId || focusedRegionId === r.id"
+        :key="`${layout?.id}-${monitorIndex}-${r.id}`" class="region"
+        :class="{ 'is-active': r.kind === 'screen' && activeRegionId === r.id, 'is-focused': focusedRegionId === r.id }"
+        :style="regionStyle(r)" @pointerdown.capture="r.kind === 'screen' && (activeRegionId = r.id)"
+        @focusin="r.kind === 'screen' && (activeRegionId = r.id)">
         <span v-if="r.kind === 'screen' && activeRegionId === r.id" class="region-mark" data-test="region-active-name">{{ r.title || r.id }}</span>
-        <RegionScreen v-if="r.kind === 'screen' && r.screenId" :ref="el => setRegionRef(r.id, el)" :region="r" :layout-id="layout?.id" :monitor-index="monitorIndex" :screen-name="screenName" :monitor-mode="monitorMode" :as-of-ts="previewAsOf" :screen-revisions="previewScreenRevisions" :use-shared-replay="!!previewLayout" :shared-replay-at="previewReplayAt" :focused="focusedRegionId === r.id" @screen-change="setRegionScreen(r.id, $event)" @popup="openFaceplate" @detach="id => detach(id)" @focus="toggleRegionFocus(r.id)" />
-        <div v-else-if="r.kind === 'alarmList'" class="alarm-list" data-test="alarm-list">
-          <div class="region-head alarm-list-head">
-            <strong :id="`alarm-heading-${r.id}`">{{ $t('layoutMonitor.alarmTitle') }}</strong>
-            <span v-if="alarmScopeLabel(r)" class="alarm-context" :title="alarmScopeLabel(r)">{{ alarmScopeLabel(r) }}</span>
-            <span v-else-if="r.title" class="alarm-context" :title="r.title">{{ r.title }}</span>
-            <span class="spacer" />
-            <span class="alarm-keys" data-test="console-alarm-keys">{{ $t('consoleUx.alarmKeys') }}</span>
-            <span v-if="truncated && !alarmScopeBound(r)" class="alarm-limit" data-test="alarm-truncated" role="status" :title="$t('consoleView.truncated', [ALARM_LIMIT])">{{ $t('layoutMonitor.alarmLimit', [ALARM_LIMIT]) }}</span>
-            <el-button v-if="!previewLayout && ackableFor(r).length" size="small" link data-test="alarm-ack-visible" :disabled="alarmsUnavailable || !!alarmScopeProblem(r) || ackBusy" :loading="ackBusy" @click="ackVisible(r)">{{ $t('consoleUx.ackVisible') }}</el-button>
-            <router-link to="/alarms?state=live" class="alarm-all">{{ $t('layoutMonitor.allAlarms') }}</router-link>
-          </div>
-          <p v-if="alarmsUnavailable" class="alarm-error" data-test="console-alarm-error">{{ alarmError || $t('layoutMonitor.alarmsStale') }}</p>
-          <p v-else-if="alarmScopeProblem(r)" class="alarm-error" data-test="console-alarm-scope">{{ alarmScopeProblem(r) }}</p>
-          <div class="alarm-table-scroll" role="region" tabindex="0" :aria-label="$t('layoutMonitor.alarmTable')" @keydown="onAlarmKey($event, r)">
-            <table v-if="alarmsFor(r).length" class="alarm-table" :aria-labelledby="`alarm-heading-${r.id}`">
-              <colgroup><col class="alarm-level-col" /><col class="alarm-state-col" /><col class="alarm-time-col" /><col /><col class="alarm-action-col" /></colgroup>
-              <thead><tr>
-                <th scope="col">{{ $t('layoutMonitor.alarmLevel') }}</th><th scope="col">{{ $t('layoutMonitor.alarmState') }}</th>
-                <th scope="col">{{ $t('layoutMonitor.alarmStartedAt') }}</th><th scope="col">{{ $t('layoutMonitor.alarmMessage') }}</th><th scope="col">{{ $t('layoutMonitor.alarmAction') }}</th>
-              </tr></thead>
-              <tbody><tr v-for="a in alarmsFor(r)" :key="a.id" class="alarm-row" :class="[`lvl-${a.level}`, { 'is-selected': focusedAlarmId === a.id }]" tabindex="0" :data-alarm-id="a.id" @focus="focusedAlarmId = a.id">
-                <td><span class="alarm-level">{{ levelLabel(a.level) }}</span></td>
-                <td><span class="alarm-state" :class="{ 'is-returned': a.endTs != null }">{{ alarmStateLabel(a) }}</span></td>
-                <td class="alarm-time">{{ formatTime(a.startTs) }}</td>
-                <td><span class="alarm-content" :title="alarmMessage(a)">{{ alarmMessage(a) }}<el-tag v-if="a.firstOut" size="small" effect="dark" type="danger" data-test="console-first-out">{{ $t('alarmsView.firstOut') }}</el-tag></span></td>
-                <td class="alarm-action">
-                  <WorkbenchTooltip v-if="!a.ackTs && canAckAlarm(a)" :content="$t('workbenchTips.acknowledge')" :disabled-trigger="(alarmsUnavailable)"><el-button :disabled="alarmsUnavailable" :aria-label="$t('layoutMonitor.ackAlarm', [alarmMessage(a)])" size="small" link @click="ack(a)">{{ $t('consoleView.kb56d9a') }}</el-button></WorkbenchTooltip>
-                  <el-button v-else-if="a.tagId" size="small" link data-test="alarm-open-screen" @click="openAlarmHere(a)">{{ $t('alarmUx.openScreen') }}</el-button>
-                  <span v-else-if="a.ackTs" class="muted">{{ $t('consoleView.kd9fea6') }}</span>
-                  <span v-else class="muted">{{ $t('layoutMonitor.ackUnavailable') }}</span>
-                  <el-dropdown v-if="a.tagId && !a.ackTs && canAckAlarm(a)" trigger="click">
-                    <el-button size="small" link data-test="alarm-row-more" :aria-label="$t('alarmUx.rowMore')">{{ $t('alarmUx.rowMore') }}</el-button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item data-test="alarm-open-screen" @click="openAlarmHere(a)">{{ $t('alarmUx.openScreen') }}</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </td>
-              </tr></tbody>
-            </table>
-            <p v-else-if="!alarmsUnavailable && !alarmScopeProblem(r)" class="alarm-empty">{{ $t('layoutMonitor.emptyAlarms') }}</p>
-          </div>
-        </div>
+        <RegionScreen
+          v-if="r.kind === 'screen' && r.screenId" :ref="el => setRegionRef(r.id, el)" :region="r" :layout-id="layout?.id"
+          :monitor-index="monitorIndex" :screen-name="screenName" :monitor-mode="monitorMode" :as-of-ts="previewAsOf"
+          :screen-revisions="previewScreenRevisions" :use-shared-replay="!!previewLayout" :shared-replay-at="previewReplayAt"
+          :focused="focusedRegionId === r.id" @screen-change="setRegionScreen(r.id, $event)" @popup="openFaceplate"
+          @detach="id => detach(id)" @focus="toggleRegionFocus(r.id)" />
+        <ConsoleAlarmList
+          v-else-if="r.kind === 'alarmList'" v-model:focused-alarm-id="focusedAlarmId" :region-id="r.id"
+          :context="alarmScopeLabel(r) || r.title || ''" :alarms="alarmsFor(r)" :ackable-count="ackableFor(r).length"
+          :scope-problem="alarmScopeProblem(r)" :truncated="truncated && !alarmScopeBound(r)" :limit="ALARM_LIMIT"
+          :unavailable="alarmsUnavailable" :error="alarmError" :ack-busy="ackBusy" :preview="!!previewLayout" :can-ack="canAckAlarm"
+          @ack-visible="ackVisible(r)" @ack="ack" @open-screen="openAlarmHere" @keydown="onAlarmKey($event, r)" />
         <div v-else-if="r.kind === 'navigation'">
           <p v-if="foldersError" class="alarm-error" data-test="console-folders-error">{{ foldersError }}</p>
           <ScreenDirectory :screens="screens" :folders="folders" :active-screen-id="activeScreenId" :storage-key="directoryKey" :target-label="activeRegionLabel" @navigate="navigateMain" />
@@ -169,7 +144,10 @@
       <el-radio-group v-model="pickedScreenId" style="display: flex; flex-direction: column; align-items: flex-start">
         <el-radio v-for="item in screenChoices" :key="item.id" :value="item.id">{{ item.name }}</el-radio>
       </el-radio-group>
-      <template #footer><el-button @click="screenPicker = false">{{ $t('consoleView.k4d0b46') }}</el-button><el-button type="primary" data-test="console-screen-open" :disabled="pickedScreenId == null" @click="pickedScreenId != null && showAlarmScreen(pickedScreenId)">{{ $t('alarmUx.openScreen') }}</el-button></template>
+      <template #footer>
+        <el-button @click="screenPicker = false">{{ $t('consoleView.k4d0b46') }}</el-button>
+        <el-button type="primary" data-test="console-screen-open" :disabled="pickedScreenId == null" @click="pickedScreenId != null && showAlarmScreen(pickedScreenId)">{{ $t('alarmUx.openScreen') }}</el-button>
+      </template>
     </el-dialog>
     <el-drawer v-model="timelineVisible" :title="$t('alarmsView.kb2da68')" size="min(440px, 100%)" append-to-body data-test="alarm-timeline">
       <div v-if="timelineAlarm" class="alarm-dialog-context"><strong>{{ alarmMessage(timelineAlarm) }}</strong></div>
@@ -187,7 +165,12 @@
       <el-radio-group v-model="pickIndex" style="display: flex; flex-direction: column; align-items: flex-start">
         <el-radio v-for="(m, i) in monitors" :key="i" :value="i">{{ m.label }}（{{ m.width }}×{{ m.height }}{{ m.isPrimary ? $t('consoleView.k0f9378') : '' }}）</el-radio>
       </el-radio-group>
-      <template #footer><el-button @click="monitorPick = false">{{ $t('consoleView.k4d0b46') }}</el-button><WorkbenchTooltip :content="$t('workbenchTips.detach')"><el-button type="primary" data-test="monitor-open" @click="confirmDetach()">{{ $t('consoleView.k65fc81') }}</el-button></WorkbenchTooltip></template>
+      <template #footer>
+        <el-button @click="monitorPick = false">{{ $t('consoleView.k4d0b46') }}</el-button>
+        <WorkbenchTooltip :content="$t('workbenchTips.detach')">
+          <el-button type="primary" data-test="monitor-open" @click="confirmDetach()">{{ $t('consoleView.k65fc81') }}</el-button>
+        </WorkbenchTooltip>
+      </template>
     </el-dialog>
   </div>
 </template>
@@ -203,6 +186,7 @@ import { ElMessageBox } from 'element-plus'
 import RegionScreen from '../components/console/RegionScreen.vue'
 import FaceplateWorkspace from '../components/console/FaceplateWorkspace.vue'
 import ScreenDirectory from '../components/console/ScreenDirectory.vue'
+import ConsoleAlarmList from '../components/console/ConsoleAlarmList.vue'
 import MonitorWindows from '../components/console/MonitorWindows.vue'
 import QuickLayoutCreate from '../components/console/QuickLayoutCreate.vue'
 import { canGlobal } from '../access/policies'
@@ -221,7 +205,7 @@ import { onCriticalAlarmRaise, useAlarmSession } from '../composables/useAlarmSe
 import { useServiceStatus } from '../composables/useServiceStatus'
 import { onHubReconnected } from '../realtime/hub'
 import { pendingApprovalsPath, usePendingApprovals } from '../composables/pendingApprovals'
-import { alarmMessage, canAckAlarmEvent, formatTime, levelLabel } from '../utils'
+import { alarmMessage, alarmStateLabel, canAckAlarmEvent, formatTime, levelLabel } from '../utils'
 import type { AlarmEvent, AlarmSummary, AlarmTimeline, Area, Device } from '../types'
 import type { ScreenSummary } from '../screens/model'
 import { tr } from '../i18n'
@@ -229,6 +213,7 @@ import { controlBlockedOnMobile, loadClientPolicy } from '../mobile'
 import { contentMonitor } from '../components/console/layoutGeometry'
 import { alarmMatchesScope, alarmScopeBound } from '../components/console/alarmScope'
 import { collectScreenTags } from '../screens/screenTags'
+import { readLastNumber, rememberNumber } from '../composables/lastChoice'
 import { registerShortcuts } from '../shortcuts/registry'
 import { modalOpen } from '../ui/overlay'
 
@@ -283,7 +268,6 @@ function regionStyle(region: HmiRegion): Record<string, string> {
 function toggleRegionFocus(id: string): void { focusedRegionId.value = focusedRegionId.value === id ? '' : id }
 function monitorMemoryKey(layoutId: number): string { return `scada-console-monitor:${auth.user?.id ?? auth.user?.userName ?? 'unknown'}:${layoutId}` }
 function selectLayout(id: number): void {
-  moreOpen.value = false
   let remembered = 0
   try {
     const saved = Number(localStorage.getItem(monitorMemoryKey(id)))
@@ -351,10 +335,6 @@ function runMore(command: string | number): void {
   else if (command === 'monitors') void monitorWindows.value?.prepare()
   else if (command === 'fullscreen') toggleFullscreen()
   else if (command === 'overview') void router.push('/overview')
-}
-function refreshFromMore(): void {
-  moreOpen.value = false
-  void refreshConsole()
 }
 function openMonitorsFromMore(): void {
   moreOpen.value = false
@@ -593,10 +573,6 @@ const topAlarm = computed(() => ranked(unacked.value.length ? unacked.value : al
 const unackShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack + summary.value.rtnUnack : '--')
 const activeShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack + summary.value.acked : '--')
 const returnedShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.rtnUnack : '--')
-function alarmStateLabel(alarm: AlarmEvent): string {
-  if (alarm.endTs != null) return tr('layoutMonitor.returnedUnack')
-  return alarm.ackTs == null ? tr('layoutMonitor.activeUnack') : tr('layoutMonitor.activeAcked')
-}
 async function refreshAlarms(): Promise<void> {
   if (alarmsRefreshing || disposed) return
   alarmsRefreshing = true
@@ -718,6 +694,7 @@ function navigateMain(id: number): void {
 function openFaceplate(screenId: number): void { faceplateWorkspace.value?.open(screenId) }
 const focusedAlarmId = ref<number | null>(null)
 const screenPicker = ref(false), screenChoices = ref<{ id: number; name: string }[]>([]), pickedScreenId = ref<number | null>(null)
+let screenPickTagId: number | null = null
 const timelineVisible = ref(false), timelineLoading = ref(false), timelineError = ref(''), timeline = ref<AlarmTimeline | null>(null), timelineAlarm = ref<AlarmEvent | null>(null)
 let timelineSeq = 0
 let screenIndex: Map<number, { id: number; name: string }[]> | null = null
@@ -756,6 +733,8 @@ async function ensureScreenIndex(): Promise<void> {
   await screenIndexPromise
 }
 function showAlarmScreen(screenId: number): void {
+  if (screenPickTagId != null) rememberNumber(`alarm_screen_${screenPickTagId}`, screenId)
+  screenPickTagId = null
   screenPicker.value = false
   const region = screenRegions.value.find(item => item.id === activeRegionId.value) ?? screenRegions.value[0]
   const target = region ? regionRefs.get(region.id) : null
@@ -770,14 +749,20 @@ async function openAlarmHere(alarm: AlarmEvent, quiet = false): Promise<boolean>
   const matches = screenIndex?.get(alarm.tagId) ?? []
   if (!matches.length) { if (!quiet) screenOpenError.value = tr('alarmUx.noScreen'); return false }
   const openIds = new Set(screenRegions.value.map(region => regionScreens.value[region.id] ?? region.screenId).filter((id): id is number => id != null))
-  const preferred = matches.find(item => openIds.has(item.id)) ?? (matches.length === 1 ? matches[0] : null)
+  const last = readLastNumber(`alarm_screen_${alarm.tagId}`)
+  const preferred = matches.find(item => openIds.has(item.id))
+    ?? (matches.length === 1 ? matches[0] : null)
+    ?? matches.find(item => item.id === last)
+    ?? null
   if (!preferred) {
     if (quiet) return false
+    screenPickTagId = alarm.tagId
     screenChoices.value = matches
-    pickedScreenId.value = matches[0]?.id ?? null
+    pickedScreenId.value = matches.find(item => item.id === last)?.id ?? matches[0]?.id ?? null
     screenPicker.value = true
     return false
   }
+  screenPickTagId = alarm.tagId
   showAlarmScreen(preferred.id)
   return true
 }
@@ -873,23 +858,23 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.console { height: 100vh; display: flex; flex-direction: column; background: #0d1622; color: #dce6f0; overflow: hidden; }
+.console { height: 100vh; display: flex; flex-direction: column; background: var(--console-bg); color: var(--console-text); overflow: hidden; }
 .console.is-fullscreen .console-bar { display: none; }
-.console-chrome { position: relative; z-index: 2; flex: 0 0 auto; background: #0d1622; }
+.console-chrome { position: relative; z-index: 2; flex: 0 0 auto; background: var(--console-bg); }
 .console-controls { max-height: 38dvh; overflow: auto; }
 .console-workspace { position: relative; flex: 1; min-height: 0; isolation: isolate; overflow: hidden; }
 .console-empty-workspace { flex: 1; min-height: 0; overflow: auto; padding: 24px 16px; }
 .console-empty-workspace :deep(.el-empty) { max-width: 760px; margin: 0 auto; padding: 16px 0; }
-.empty-help { margin: 0 0 16px; color: #b6c4d5; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
+.empty-help { margin: 0 0 16px; color: var(--console-text-secondary); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .empty-actions :deep(.el-button) { margin: 0; }
 .target-region { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; flex: 0 0 auto; white-space: nowrap; }
 .target-region > span { flex-shrink: 0; }
-.console-bar :deep(.el-switch__label) { color: #dce6f0; }
-.console-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: #101b2d; border-bottom: 1px solid #22344d; flex-wrap: wrap; }
-.station-quiet, .version-quiet { --el-tag-bg-color: transparent; --el-tag-border-color: #3b5878; --el-tag-text-color: #dce6f0; }
-.console-more-panel { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 8px 10px 10px; background: #101b2d; border-bottom: 1px solid #22344d; color: #dce6f0; }
-.console-more-panel :deep(.el-switch__label) { color: #dce6f0; }
+.console-bar :deep(.el-switch__label) { color: var(--console-text); }
+.console-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--console-panel); border-bottom: 1px solid var(--console-border); flex-wrap: wrap; }
+.station-quiet, .version-quiet { --el-tag-bg-color: transparent; --el-tag-border-color: var(--console-border-strong); --el-tag-text-color: var(--console-text); }
+.console-more-panel { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 8px 10px 10px; background: var(--console-panel); border-bottom: 1px solid var(--console-border); color: var(--console-text); }
+.console-more-panel :deep(.el-switch__label) { color: var(--console-text); }
 .console-more-panel .layout-select,
 .console-more-panel .target-region { width: 100%; }
 .console-more-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -900,64 +885,26 @@ onBeforeUnmount(() => {
 .console :deep(.runtime-toolbar > strong) { min-width: 0; max-width: min(280px, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spacer { flex: 1; }
 .layout-select { width: 180px; }
-.update-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 10px; font-size: 12px; background: #5c3b10; }
-.missed-critical-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; font-size: 12px; background: #5c2020; color: #ffd9d9; }
-.console-status { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; background: #3a2a10; color: #ffe8c2; font-size: 12px; }
+.update-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 10px; font-size: 12px; background: var(--console-warning-bg); }
+.missed-critical-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; font-size: 12px; background: #5c2020; color: var(--console-danger-ink); }
+.console-status { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; background: var(--console-notice-bg); color: var(--console-notice-ink); font-size: 12px; }
 .console-status-item { margin: 0; overflow-wrap: anywhere; }
-.control-lock { padding: 4px 10px; background: #3a2a10; color: #ffe8c2; font-size: 12px; }
+.control-lock { padding: 4px 10px; background: var(--console-notice-bg); color: var(--console-notice-ink); font-size: 12px; }
 .region { position: relative; }
-.region.is-active { outline: 3px solid #61ddaa; outline-offset: -3px; }
+.region.is-active { outline: 3px solid var(--console-accent); outline-offset: -3px; }
 .region-mark { position: absolute; z-index: 3; top: 4px; right: 6px; max-width: 40%; padding: 1px 6px; border-radius: 3px; background: #14634a; color: #e7fff6; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .grid { height: 100%; display: grid; gap: 4px; padding: 4px; min-height: 0; }
-.region { background: #101b2d; border: 1px solid #22344d; border-radius: 4px; overflow: hidden; min-height: 0; min-width: 0; }
-.banner { height: 100%; display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 4px 10px; padding: 4px 8px; overflow: auto; font-size: 14px; background: #1a2533; }
+.region { background: var(--console-panel); border: 1px solid var(--console-border); border-radius: 4px; overflow: hidden; min-height: 0; min-width: 0; }
+.banner { height: 100%; display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 4px 10px; padding: 4px 8px; overflow: auto; font-size: 14px; background: var(--console-banner); }
 .banner-jump { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 180px; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .banner-fresh, .banner-silence { font-size: 12px; color: #e6edf5; white-space: nowrap; }
-.global-banner { height: auto; min-height: 48px; max-height: 112px; border-bottom: 1px solid #3b5878; }
+.global-banner { height: auto; min-height: 48px; max-height: 112px; border-bottom: 1px solid var(--console-border-strong); }
 .alarm-message { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .banner .muted { color: #e6edf5; }
-.alarm-state { display: inline-block; margin: 0 6px; font-size: 12px; }
 .banner.lvl-Critical { background: var(--scada-alarm-critical-solid); } .banner.lvl-Warning { background: var(--scada-alarm-warning-solid); } .banner.lvl-Info { background: var(--scada-alarm-info-solid); }
-.region-head { font-weight: 600; padding: 4px 8px; background: #1b2838; font-size: 12px; }
-.alarm-list { height: 100%; display: flex; flex-direction: column; overflow: hidden; font-size: 12px; container-type: inline-size; }
-.alarm-list-head { display: flex; align-items: center; flex-wrap: wrap; flex: 0 0 auto; gap: 4px 12px; min-height: 32px; }
-.alarm-context { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #b6c4d5; font-weight: 400; }
-.alarm-limit { color: #b6c4d5; font-weight: 400; }
-.alarm-all { flex-shrink: 0; padding: 2px; color: #afd5ff; text-underline-offset: 3px; }
-.alarm-table-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-color: #708298 #152238; }
-.alarm-table-scroll:focus-visible { outline: 2px solid #94c9ff; outline-offset: -2px; }
-.alarm-table { width: 100%; min-width: 800px; border-collapse: collapse; table-layout: fixed; }
-.alarm-level-col { width: 72px; } .alarm-state-col { width: 152px; } .alarm-time-col { width: 164px; } .alarm-action-col { width: 132px; }
-.alarm-table th { position: sticky; top: 0; z-index: 1; background: #1b2838; color: #b6c4d5; text-align: left; font-weight: 500; white-space: nowrap; }
-.alarm-table th, .alarm-table td { padding: 4px 8px; border-bottom: 1px solid #304159; line-height: 20px; vertical-align: top; }
-.alarm-row.lvl-Critical { border-left: 4px solid var(--scada-alarm-critical); } .alarm-row.lvl-Warning { border-left: 4px solid var(--scada-alarm-warning); } .alarm-row.lvl-Info { border-left: 4px solid var(--scada-alarm-info); }
-.alarm-row.is-selected { background: #1c334c; }
-.alarm-row:focus-visible { outline: 2px solid #94c9ff; outline-offset: -2px; }
-.alarm-keys { color: #b6c4d5; font-weight: 400; }
-.alarm-content :deep(.el-tag) { margin-left: 6px; }
-.alarm-level { display: inline-block; padding: 0 5px; border-radius: 3px; font-weight: 600; }
-.lvl-Critical .alarm-level { color: var(--scada-alarm-critical-ink); background: var(--scada-alarm-critical-chip); } .lvl-Warning .alarm-level { color: var(--scada-alarm-warning-ink); background: var(--scada-alarm-warning-chip); } .lvl-Info .alarm-level { color: var(--scada-alarm-info-ink); background: var(--scada-alarm-info-chip); }
-.alarm-row .alarm-state { margin: 0; padding: 0 5px; border: 1px solid #52647a; border-radius: 3px; line-height: 18px; }
-.alarm-row .alarm-state.is-returned { border-style: dashed; color: var(--scada-alarm-returned-ink); border-color: var(--scada-alarm-returned); }
-.alarm-time { color: #b6c4d5; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.alarm-content { display: block; overflow-wrap: anywhere; }
-.alarm-action, .alarm-table th:last-child { position: sticky; right: 0; background: #101b2d; }
-.alarm-table th:last-child { z-index: 2; background: #1b2838; }
-.alarm-action .muted { color: #b6c4d5; }
-.alarm-action :deep(.el-button) { --el-button-text-color: #afd5ff; --el-button-hover-text-color: #e2efff; --el-button-disabled-text-color: #9ca8b8; min-height: 24px; margin: 0; padding: 2px 6px; }
-.alarm-all:focus-visible, .alarm-action :deep(.el-button:focus-visible) { outline: 2px solid #94c9ff; outline-offset: 2px; }
-.alarm-empty { margin: 0; padding: 12px 8px; color: #b6c4d5; }
-@container (max-width: 640px) {
-  .alarm-table { min-width: 0; }
-  .alarm-table thead { display: none; }
-  .alarm-table, .alarm-table tbody, .alarm-table tr, .alarm-table td { display: block; width: auto; }
-  .alarm-table tr { padding: 6px 0; border-bottom: 1px solid #304159; }
-  .alarm-table td { border: 0; padding: 2px 8px; }
-  .alarm-action, .alarm-table th:last-child { position: static; }
-}
 .alarm-error { margin: 0; padding: 4px 8px; color: #ffc9c9; background: #5c1a1a; }
 .muted { color: #8796a8; }
-.console :deep(.el-empty__description p) { color: #b6c4d5; line-height: 1.6; overflow-wrap: anywhere; }
+.console :deep(.el-empty__description p) { color: var(--console-text-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .console :deep(.el-empty__image) { opacity: 0.45; }
 :global(.monitor-dialog) { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; }
 @media (max-width: 760px) {

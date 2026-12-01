@@ -85,7 +85,10 @@
         <el-table-column v-if="showEngineering" :label="$t('tagsView.k17fc93')" width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ row.kind === 'Calculated' ? $t('tagsView.k513c1c') : row.kind === 'Derived' ? $t('tagsView.k8efdcf') : areaLabels[row.area] }}</template>
         </el-table-column>
-        <el-table-column :label="$t('tagsView.k67d2d7')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ addressLabel(row) }}<div class="tiny muted">{{ row.kind === 'Calculated' ? $t('tagsView.k513c1c') : row.kind === 'Derived' ? $t('tagsView.k8efdcf') : areaLabels[row.area] }}</div></template></el-table-column>
+        <el-table-column :label="$t('tagsView.k67d2d7')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ addressLabel(row) }}<div class="tiny muted">{{ row.kind === 'Calculated' ? $t('tagsView.k513c1c') : row.kind === 'Derived' ? $t('tagsView.k8efdcf') : areaLabels[row.area] }}</div>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('tagsView.ke4e46c')" width="80" show-overflow-tooltip>
           <template #default="{ row }">{{ dataTypeLabels[row.dataType] }}</template>
         </el-table-column>
@@ -126,7 +129,11 @@
       <el-pagination v-model:current-page="page" :page-size="PAGE_SIZE" :total="tagTotal" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="tag-pagination" @current-change="clearSelection" />
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="editingId ? $t('tagsView.k4521a6') : (copying ? $t('tagsView.k40056b') : $t('tagsView.k573b8c'))" width="720px" data-test="tag-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened">
+    <el-dialog
+      v-model="dialogVisible"
+      :title="editingId ? $t('tagsView.k4521a6') : (copying ? $t('tagsView.k40056b') : $t('tagsView.k573b8c'))" width="720px"
+      data-test="tag-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving"
+      :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened">
       <el-alert
         v-if="!editingId"
         type="info"
@@ -172,7 +179,12 @@
             </el-form-item>
           </el-col>
           <el-col v-if="formIsOpc" :span="24"><el-form-item :label="$t('tagsView.nodeId')" prop="nodeId" :error="fieldErrors.nodeId" required><el-input v-model="form.nodeId" data-test="tag-node-id" placeholder="nsu=urn:plant;s=Boiler.Temperature" /></el-form-item></el-col>
-          <el-col v-if="formText" :span="24"><el-form-item :label="$t('tagsView.k67d2d7')" prop="nodeId" :error="fieldErrors.nodeId" required><el-input v-model="form.nodeId" data-test="tag-text-address" :placeholder="formText.addressPlaceholder" /><el-text type="info" size="small">{{ formText.addressHelp }}</el-text></el-form-item></el-col>
+          <el-col v-if="formText" :span="24">
+            <el-form-item :label="$t('tagsView.k67d2d7')" prop="nodeId" :error="fieldErrors.nodeId" required>
+              <el-input v-model="form.nodeId" data-test="tag-text-address" :placeholder="formText.addressPlaceholder" />
+              <el-text type="info" size="small">{{ formText.addressHelp }}</el-text>
+            </el-form-item>
+          </el-col>
           <el-col :xs="24" :sm="12" :md="8">
             <el-form-item :label="$t('tagsView.kb031dc')" prop="dataType">
               <el-select v-model="form.dataType" style="width: 100%" data-test="tag-data-type">
@@ -218,9 +230,15 @@
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k9b415a')">
+            <el-form-item>
+              <template #label>
+                <span class="label-with-hint">{{ $t('tagsView.k9b415a') }}
+                  <el-tooltip :content="$t('tagsView.kd15d82')" placement="top">
+                    <el-icon class="label-hint" tabindex="0" role="img" :aria-label="$t('tagsView.kd15d82')" data-test="tag-scan-rate-hint"><InfoFilled /></el-icon>
+                  </el-tooltip>
+                </span>
+              </template>
               <el-input-number v-model="form.scanRateMs" :min="10" :max="3600000" :step="100" :controls="false" style="width: 100%" :placeholder="$t('tagsView.k71ea75')" data-test="tag-scan-rate" />
-              <p class="tiny" data-test="tag-scan-rate-hint">{{ $t('tagsView.kd15d82') }}</p>
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric" :xs="24" :sm="12" :md="8">
@@ -260,7 +278,7 @@
 import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type DropdownInstance, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
-import { ArrowDown, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
+import { ArrowDown, InfoFilled, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
 import { deviceApi, tagApi } from '../api'
 import { errorMessage, errorText } from '../api/http'
 import type { Device, Tag, TagInput } from '../types'
@@ -788,6 +806,9 @@ onMounted(async () => { await Promise.all([loadDevices(), load()]) })
   min-width: 0;
 }
 .hidden-file { display: none; }
+.label-with-hint { display: inline-flex; align-items: center; gap: 4px; }
+.label-hint { color: var(--scada-text-muted); cursor: help; }
+.label-hint:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: 1px; border-radius: 50%; }
 .more-caret { margin-left: 4px; }
 
 @media (max-width: 768px) {

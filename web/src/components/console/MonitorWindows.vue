@@ -17,12 +17,19 @@
             </el-select></WorkbenchTooltip>
             <el-tag :class="{ 'tag-quiet': statuses[index] === 'open' }" :type="statuses[index] === 'open' ? undefined : 'info'" size="small" :data-test="`console-monitor-status-${index}`">{{ statusLabel(index) }}</el-tag>
             <WorkbenchTooltip :content="$t('workbenchTips.openMonitor')"><el-button size="small" :data-test="`console-monitor-reopen-${index}`" @click="openOne(index)">{{ $t('monitorImprovements.openScreen') }}</el-button></WorkbenchTooltip>
-            <WorkbenchTooltip :content="$t('workbenchTips.focusMonitor')" :disabled-trigger="(statuses[index] !== 'open')"><el-button size="small" :disabled="statuses[index] !== 'open'" :data-test="`console-monitor-focus-${index}`" @click="focusWindow(index)">{{ $t('monitorImprovements.findWindow') }}</el-button></WorkbenchTooltip>
+            <WorkbenchTooltip :content="$t('workbenchTips.focusMonitor')" :disabled-trigger="(statuses[index] !== 'open')">
+              <el-button size="small" :disabled="statuses[index] !== 'open'" :data-test="`console-monitor-focus-${index}`" @click="focusWindow(index)">{{ $t('monitorImprovements.findWindow') }}</el-button>
+            </WorkbenchTooltip>
           </template>
         </div>
       </el-form-item>
     </el-form>
-    <template #footer><el-button @click="visible = false">{{ $t('consoleView.k4d0b46') }}</el-button><WorkbenchTooltip :content="$t('workbenchTips.openAll')"><el-button type="primary" data-test="console-open-mapped" @click="openAll">{{ $t('consoleView.k65fc81') }}</el-button></WorkbenchTooltip></template>
+    <template #footer>
+      <el-button @click="visible = false">{{ $t('consoleView.k4d0b46') }}</el-button>
+      <WorkbenchTooltip :content="$t('workbenchTips.openAll')">
+        <el-button type="primary" data-test="console-open-mapped" @click="openAll">{{ $t('consoleView.k65fc81') }}</el-button>
+      </WorkbenchTooltip>
+    </template>
   </el-dialog>
 </template>
 

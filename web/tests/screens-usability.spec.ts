@@ -110,6 +110,21 @@ test('screen catalog separates draft and running versions and hides maintenance 
   await expect(page.locator('[data-test="screen-run-101"]')).toHaveCount(0)
 })
 
+test('screen catalog keeps two row buttons and opens the primary action from the screen name', async ({ page, request }) => {
+  await openScreens(page, request)
+  const row = page.locator('[data-test="screen-card-102"]')
+  await expect(row.locator('.card-actions > .el-button')).toHaveText(['预览', '运行'])
+  await expect(page.locator('[data-test="screen-workspace-102"]')).toBeHidden()
+  await page.locator('[data-test="screen-more-102"]').click()
+  await expect(page.locator('[data-test="screen-workspace-102"]')).toBeVisible()
+  await expect(page.locator('[data-test="screen-create-workbench-102"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-test="screen-open-101"]')).toHaveAttribute('title', '编辑')
+  await page.route(url => url.pathname === '/api/screens/102', route => route.fulfill({ json: { ...screens[1], document: { schemaVersion: 1, width: 1200, height: 720, background: '#101b2d', nodes: [] } } }))
+  await page.locator('[data-test="screen-open-102"]').click()
+  await expect(page).toHaveURL(/\/screens\/102(\?|$)/)
+})
+
 test('screen catalog compact rows fit desktop and narrow mobile widths', async ({ page, request }) => {
   await openScreens(page, request)
   for (const width of [1600, 390, 320]) {
@@ -117,7 +132,7 @@ test('screen catalog compact rows fit desktop and narrow mobile widths', async (
     await page.reload()
     await expect(page.locator('.screen-card')).toHaveCount(3)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    // 窄屏下预览/运行/创建工作台/加入多标签监视按钮会换行到第二行，行高上限放宽。
+    // 窄屏下预览/运行/更多按钮会换行到第二行，行高上限放宽。
     const maxRowHeight = width >= 760 ? 190 : 260
     expect(await page.locator('.screen-card').evaluateAll(rows => Math.max(...rows.map(row => row.getBoundingClientRect().height)))).toBeLessThan(maxRowHeight)
     await page.screenshot({ path: test.info().outputPath(`screen-list-${width}.png`), animations: 'disabled' })

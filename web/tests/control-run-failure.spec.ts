@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page, loginApi } from './fixtures'
+import { test, expect, type APIRequestContext, type Page, loginApi, mockProtocolCatalog } from './fixtures'
 
 // 顺控执行到一半失败时，操作员要判断三件事：失败在哪一步、为什么、现场已经被动到哪一步。
 // 原来「流程图」弹窗只有节点图，失败原因只存在于运行列表的窄列里；这里固化摘要与重跑入口。
@@ -39,6 +39,7 @@ async function openSequences(page: Page, request: APIRequestContext, runs: reado
     localStorage.setItem('scada_user', JSON.stringify(user))
   }, auth)
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
   await page.route(url => url.pathname === '/api/devices', route => route.fulfill({
     json: [{ id: 8301, name: '验证设备', areaId: 1, protocol: 'ModbusTcp', enabled: true, host: '127.0.0.1', port: 502, slaveId: 1 }]
   }))
@@ -122,6 +123,7 @@ test('停留在顺控页时，别人启动的运行会自动出现', async ({ pa
     localStorage.setItem('scada_user', JSON.stringify(user))
   }, auth)
   await page.route('**/api/**', route => route.fulfill({ json: [] }))
+  await mockProtocolCatalog(page)
   await page.route(url => url.pathname === '/api/devices', route => route.fulfill({ json: [{ id: 8301, name: '验证设备', areaId: 1, protocol: 'ModbusTcp', enabled: true }] }))
   await page.route(url => url.pathname === '/api/tags', route => route.fulfill({ json: [] }))
   await page.route(url => url.pathname === '/api/control/sequences', route => route.fulfill({ json: [sequence] }))

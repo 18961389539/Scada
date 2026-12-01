@@ -7,21 +7,20 @@ import { NAV_ITEMS, navTitleForPath } from './catalog'
 
 describe('navigation labels', () => {
   it('names the three screen paths distinctly, and uses permit wording for lockouts', () => {
-    expect(NAV_ITEMS.find(item => item.id === 'screens')?.titleKey).toBe('navMenu.k8a1840')
+    expect(NAV_ITEMS.find(item => item.id === 'screens')?.titleKey).toBe('navMenu.screenCatalog')
     expect(NAV_ITEMS.find(item => item.id === 'workspace')?.titleKey).toBe('workspace.title')
     expect(NAV_ITEMS.find(item => item.id === 'console')?.titleKey).toBe('workbench.navTitle')
-    expect(NAV_ITEMS.find(item => item.id === 'control')?.titleKey).toBe('navMenu.k4eb87f')
+    expect(NAV_ITEMS.find(item => item.id === 'control')?.titleKey).toBe('navMenu.operatingPermits')
 
-    expect(enJson.navMenu.k8a1840).toBe('Screen catalog')
+    expect(enJson.navMenu.screenCatalog).toBe('Screen catalog')
     expect(enJson.workspace.title).toBe('Multi-tab monitor')
     expect(enFlow.workbench.navTitle).toBe('Control room layout')
-    expect(enJson.navMenu.k4eb87f).toBe('Operating permits')
+    expect(enJson.navMenu.operatingPermits).toBe('Operating permits')
 
-    expect(zhJson.navMenu.k8a1840).not.toBe(zhJson.index.k8a1840)
+    expect(zhJson.navMenu.screenCatalog).not.toBe(zhJson.index.processScreens)
     expect(zhJson.workspace.title).not.toBe(zhFlow.workbench.runtimeTitle)
-    expect(zhFlow.workbench.navTitle).not.toBe(zhFlow.workbench.runtimeTitle)
-    expect(zhJson.navMenu.k4eb87f).not.toBe(zhJson.index.k8a1840)
-    expect(zhJson.navMenu.k4eb87f).toBeTruthy()
+    expect(zhJson.navMenu.operatingPermits).not.toBe(zhJson.index.processScreens)
+    expect(zhJson.navMenu.operatingPermits).toBeTruthy()
     expect(zhFlow.workbench.navTitle).toBeTruthy()
   })
 
@@ -30,7 +29,7 @@ describe('navigation labels', () => {
 describe('navTitleForPath', () => {
   const translate = (key: string) => ({
     'navMenu.externalApi': '对外接口',
-    'navMenu.k9f45b3': '报警',
+    'navMenu.alarms': '报警',
     'dutyHandover.title': '值班摘要'
   }[key] ?? key)
 

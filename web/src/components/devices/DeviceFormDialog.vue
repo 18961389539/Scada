@@ -1,5 +1,10 @@
 <template>
-  <el-dialog v-model="visible" :title="editingId ? $t('devicesView.ke1db1a') : (copying ? $t('devicesView.k9d4ba0') : $t('devicesView.k56ac09'))" width="600px" top="5vh" data-test="device-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened" @closed="form.opcPassword = ''; form.clearOpcPassword = false">
+  <el-dialog
+    v-model="visible"
+    :title="editingId ? $t('devicesView.ke1db1a') : (copying ? $t('devicesView.k9d4ba0') : $t('devicesView.k56ac09'))"
+    width="600px" top="5vh" data-test="device-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving"
+    :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened"
+    @closed="form.opcPassword = ''; form.clearOpcPassword = false">
     <el-alert v-if="!editingId && creatingForGateway" :title="$t('devicesView.kace170', [creatingForGateway])" type="info" :closable="false" />
     <el-alert
       v-if="!editingId"
@@ -51,7 +56,13 @@
         <el-form-item :label="$t('devicesView.kedd09e')" required><el-input v-model="form.serialPort" :disabled="channelBound" :placeholder="$t('devicesView.kdd7399')" /></el-form-item>
         <el-form-item :label="$t('devicesView.k917c91')"><el-input-number v-model="form.baudRate" :disabled="channelBound" :min="300" :max="921600" /></el-form-item>
         <el-form-item :label="$t('devicesView.k39a52f')"><el-select v-model="form.dataBits" :disabled="channelBound"><el-option :value="8" /></el-select></el-form-item>
-        <el-form-item :label="$t('devicesView.k20feec')"><el-select v-model="form.parity" :disabled="channelBound"><el-option :label="$t('devicesView.k720777')" value="None" /><el-option :label="$t('devicesView.kc23797')" value="Odd" /><el-option :label="$t('devicesView.k4421c7')" value="Even" /></el-select></el-form-item>
+        <el-form-item :label="$t('devicesView.k20feec')">
+          <el-select v-model="form.parity" :disabled="channelBound">
+            <el-option :label="$t('devicesView.k720777')" value="None" />
+            <el-option :label="$t('devicesView.kc23797')" value="Odd" />
+            <el-option :label="$t('devicesView.k4421c7')" value="Even" />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="$t('devicesView.ka04650')"><el-select v-model="form.stopBits" :disabled="channelBound"><el-option label="1" value="One" /><el-option label="2" value="Two" /></el-select></el-form-item>
       </template>
       <template v-if="form.protocol === 'SiemensS7'">
@@ -62,8 +73,21 @@
       </template>
       <template v-if="form.protocol === 'OpcUa'">
         <el-form-item :label="$t('devicesView.k285482')" prop="opcEndpointUrl"><el-input v-model="form.opcEndpointUrl" data-test="device-opc-url" placeholder="opc.tcp://host:4840/path" /></el-form-item>
-        <el-form-item :label="$t('devicesView.k38ba2b')"><el-select v-model="form.opcSecurityMode" @change="opcModeChanged"><el-option :label="$t('devicesView.kc870dd')" value="SignAndEncrypt" /><el-option :label="$t('devicesView.k8ba46c')" value="Sign" /><el-option :label="$t('devicesView.k6e017f')" value="None" /></el-select></el-form-item>
-        <el-form-item :label="$t('devicesView.k7fb276')"><el-select v-model="form.opcSecurityPolicy"><el-option v-if="form.opcSecurityMode === 'None'" value="None" /><template v-else><el-option v-for="policy in ['Basic256Sha256', 'Aes128Sha256RsaOaep', 'Aes256Sha256RsaPss']" :key="policy" :value="policy" /></template></el-select></el-form-item>
+        <el-form-item :label="$t('devicesView.k38ba2b')">
+          <el-select v-model="form.opcSecurityMode" @change="opcModeChanged">
+            <el-option :label="$t('devicesView.kc870dd')" value="SignAndEncrypt" />
+            <el-option :label="$t('devicesView.k8ba46c')" value="Sign" />
+            <el-option :label="$t('devicesView.k6e017f')" value="None" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('devicesView.k7fb276')">
+          <el-select v-model="form.opcSecurityPolicy">
+            <el-option v-if="form.opcSecurityMode === 'None'" value="None" />
+            <template v-else>
+              <el-option v-for="policy in ['Basic256Sha256', 'Aes128Sha256RsaOaep', 'Aes256Sha256RsaPss']" :key="policy" :value="policy" />
+            </template>
+          </el-select>
+        </el-form-item>
         <el-form-item :label="$t('devicesView.ka1aaf3')"><el-input v-model="form.opcUserName" autocomplete="off" :placeholder="$t('devicesView.k4d54b9')" /></el-form-item>
         <el-form-item :label="$t('devicesView.kc839a8')"><el-input v-model="form.opcPassword" type="password" autocomplete="new-password" show-password :placeholder="storedPassword ? $t('devicesView.k050138') : $t('devicesView.ke22306')" /></el-form-item>
         <el-form-item v-if="storedPassword" :label="$t('devicesView.kbcf73a')"><el-checkbox v-model="form.clearOpcPassword">{{ $t('devicesView.k1ee6d7') }}</el-checkbox></el-form-item>

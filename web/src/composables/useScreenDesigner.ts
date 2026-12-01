@@ -871,7 +871,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     // 加载失败时画布本身就是隐藏的（模板里 v-if="!loadError"），再初始化交互只会
     // 在空文档上挂一堆监听和测点轮询。
     if (disposed || loadError.value) return
-    initializeInteractions()
+    initializeInteractions().catch(() => { if (!disposed) actionError.value = tr('screenDesignerView.gestureToolsLoadFailed') })
     startTagValues()
     window.addEventListener('keydown', keydown); window.addEventListener('beforeunload', beforeUnload)
     window.addEventListener('pagehide', persistLocalDraft)
