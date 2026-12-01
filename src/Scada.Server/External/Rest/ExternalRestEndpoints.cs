@@ -70,7 +70,7 @@ public static class ExternalRestEndpoints
             var access = await http.GetAccessAsync();
             var values = cache.GetMany(request.TagIds.Distinct().ToArray());
             return Results.Ok(values.Where(x => access.CanTag(Permission.View, x.TagId)).Select(ValueDto).ToList());
-        }).Produces<IReadOnlyList<ExternalValueView>>(StatusCodes.Status200OK).WithSummary("当前值（批量）");
+        }).Produces<IReadOnlyList<ExternalValueView>>(StatusCodes.Status200OK).WithSummary("当前值（批量）").MarkReadOnlyQuery();
 
         v1.MapGet("/history", async (string? tagIds, string? from, string? to, HttpContext http, HistoryQueryService query, CancellationToken ct) =>
         {
@@ -116,7 +116,7 @@ public static class ExternalRestEndpoints
                 "外部 REST API", request.Confirmed, requestId, Text: request.Text), ct);
             return Results.Ok(new ExternalCommandView(result.Success, result.Message, result.ReadBack, result.CommandId,
                 result.Outcome, result.Pending, result.ApprovalId, result.Refusals));
-        }).Produces<ExternalCommandView>(StatusCodes.Status200OK).WithSummary("下发控制（走现场控制闭环）");
+        }).Produces<ExternalCommandView>(StatusCodes.Status200OK).WithSummary("下发控制（走现场控制闭环）").RequireControlSession();
     }
 
     public static void MapExternalAdminEndpoints(this IEndpointRouteBuilder app)
@@ -176,7 +176,7 @@ public static class ExternalRestEndpoints
                 return Results.Ok(new { key = created.Key, secret = created.Secret });
             }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        });
+        }).MarkConfigurationWrite();
 
         group.MapPost("/keys/{id:int}/revoke", async (int id, HttpContext http, ExternalApiKeyService keys, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -188,7 +188,7 @@ public static class ExternalRestEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(key);
-        });
+        }).MarkConfigurationWrite();
 
         group.MapPut("/keys/{id:int}/enabled", async (int id, EnableKeyRequest request, HttpContext http, ExternalApiKeyService keys, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -200,7 +200,7 @@ public static class ExternalRestEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(key);
-        });
+        }).MarkConfigurationWrite();
     }
 
     private static async Task<IResult?> RequireScopeAsync(HttpContext http, ExternalApiScope need)

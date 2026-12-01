@@ -43,9 +43,9 @@ public static class ReportTemplateEndpoints
             return Results.Ok((await db.ReportTemplates.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct)).Where(x => access.Has(Permission.View, x.AreaId)).Select(View));
         });
         templates.MapPost("", (ReportTemplateRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ReportTemplateCommandService commands, CancellationToken ct) =>
-            SaveAsync(null, request, http, factory, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.Configure);
+            SaveAsync(null, request, http, factory, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         templates.MapPut("/{id:int}", (int id, ReportTemplateRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ReportTemplateCommandService commands, CancellationToken ct) =>
-            SaveAsync(id, request, http, factory, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.Configure);
+            SaveAsync(id, request, http, factory, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         templates.MapDelete("/{id:int}", async (int id, long revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -56,7 +56,7 @@ public static class ReportTemplateEndpoints
             if (template.Revision != revision) return Results.Conflict(new { message = "模板已被修改，请重新读取后核对" });
             db.ReportTemplates.Remove(template); await db.SaveChangesAsync(ct);
             return Results.NoContent(); // 已生成报表保留
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         templates.MapPost("/{id:int}/generate", async (int id, ReportGenerateRequest? request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ReportArchiveService archive, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -72,7 +72,7 @@ public static class ReportTemplateEndpoints
                 return Results.Created($"/api/report-runs/{run.Id}", RunView(run));
             }
             catch (ReportTemplateException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         var runs = app.MapGroup("/api/report-runs").RequireAuthorization();
         runs.MapGet("", async (int? templateId, int? take, long? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>

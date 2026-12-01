@@ -29,7 +29,7 @@ public static class LicenseEndpoints
                 var (preview, error) = license.Preview(request.Code ?? "", devices, tags);
                 return preview is null ? EndpointHelpers.BadRequest(error ?? "激活码无效") : Results.Ok(preview);
             })
-            .RequireAuthorization(AccessPolicies.GlobalManageUsers);
+            .RequireAuthorization(AccessPolicies.GlobalManageUsers).MarkReadOnlyQuery();
 
         app.MapPost("/api/license/activate", async (
                 LicenseActivateRequest request,
@@ -57,6 +57,6 @@ public static class LicenseEndpoints
                     : Results.BadRequest(new { message = error });
             })
             .RequireAuthorization(AccessPolicies.GlobalManageUsers)
-            .AddEndpointFilter<AuditFailuresFilter>();
+            .AddEndpointFilter<AuditFailuresFilter>().MarkConfigurationWrite();
     }
 }

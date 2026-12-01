@@ -4477,7 +4477,10 @@
     "sclSelectAll": "Select current list",
     "sclClear": "Clear selection",
     "sclFilter": "Filter",
-    "sclIeds": "IEDs found: {0}"
+    "sclIeds": "IEDs found: {0}",
+    "sclTruncated": "Only the first {0} data attributes are shown. Anything left unexpanded or over the limit is omitted and will not become a tag.",
+    "sclSelectPage": "Select this page",
+    "sclSelectRow": "Select this data attribute"
   },
   "trendsView": {
     "aggregateBooleanAxis": "Boolean sample mean (0–1)",

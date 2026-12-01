@@ -25,7 +25,7 @@ public static class ReportExcel
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add(L("报表"));
         sheet.Cell(1, 1).Value = table.Title; sheet.Cell(1, 1).Style.Font.Bold = true; sheet.Cell(1, 1).Style.Font.FontSize = 14;
-        var period = L($"周期 {table.PeriodKey}（{Local(table.From, zone)} ～ {Local(table.To, zone)}） · {versionLabel}");
+        var period = L($"周期 {table.PeriodKey}（{Local(table.From, zone, locale)} ～ {Local(table.To, zone, locale)}） · {versionLabel}");
         var coverage = CoverageCaption(table, L);
         sheet.Cell(2, 1).Value = string.IsNullOrEmpty(coverage) ? period : period + " · " + coverage;
         var header = 4;
@@ -64,7 +64,8 @@ public static class ReportExcel
         return stream.ToArray();
     }
 
-    public static string Local(long ts, TimeZoneInfo zone) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), zone).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    public static string Local(long ts, TimeZoneInfo zone, string? reportLocale = null) =>
+        TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), zone).ToString("yyyy-MM-dd HH:mm", ReportCultures.Display(reportLocale));
 }
 
 // PDF：SkiaSharp（MIT，底层 Google Skia BSD-3）。直接绘制表格并嵌入字体子集，支持 TTC/OTF(CFF) 中文字体。
@@ -126,7 +127,7 @@ public static class ReportPdf
                 pageNo++;
                 var canvas = document.BeginPage(width, height);
                 canvas.DrawText(table.Title, margin, margin + 12, SKTextAlign.Left, title, ink);
-                var period = L($"周期 {table.PeriodKey}（{ReportExcel.Local(table.From, zone)} ～ {ReportExcel.Local(table.To, zone)}） · {versionLabel}");
+                var period = L($"周期 {table.PeriodKey}（{ReportExcel.Local(table.From, zone, locale)} ～ {ReportExcel.Local(table.To, zone, locale)}） · {versionLabel}");
                 var coverage = ReportExcel.CoverageCaption(table, L);
                 canvas.DrawText(string.IsNullOrEmpty(coverage) ? period : period + " · " + coverage, margin, margin + 30, SKTextAlign.Left, text, ink);
                 var y = margin + 46f;
@@ -154,7 +155,7 @@ public static class ReportPdf
                     }
                     y += rowHeight;
                 }
-                canvas.DrawText(L($"第 {pageNo}/{pages.Count} 页 · 生成于 {ReportExcel.Local(table.GeneratedTs, zone)}"), width - margin, height - margin / 2, SKTextAlign.Right, text, ink);
+                canvas.DrawText(L($"第 {pageNo}/{pages.Count} 页 · 生成于 {ReportExcel.Local(table.GeneratedTs, zone, locale)}"), width - margin, height - margin / 2, SKTextAlign.Right, text, ink);
                 document.EndPage();
             }
             document.Close();

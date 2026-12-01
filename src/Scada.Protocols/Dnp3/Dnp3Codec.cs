@@ -24,6 +24,7 @@ public static class Dnp3Codec
     public const byte FcRead = 1;
     public const byte FcWrite = 2;
     public const byte FcOperate = 5;
+    public const byte FcConfirm = 0;
     public const byte FcEnableUnsolicited = 20;
     public const byte FcResponse = 0x81;
     public const byte FcUnsolicited = 0x82;
@@ -137,6 +138,14 @@ public static class Dnp3Codec
 
     public static byte[] EnableUnsolicited(int appSeq) =>
         [AppControl(appSeq), FcEnableUnsolicited, 60, 2, 0x06, 60, 3, 0x06, 60, 4, 0x06];
+
+    /// <summary>确认一帧要求确认的非请求上送。序号与 UNS 位沿用被确认的那一帧，不再等待应答。</summary>
+    public static byte[] Confirm(int appSeq) =>
+        [AppControl(appSeq, unsolicited: true), FcConfirm];
+
+    public static int ApplicationSequence(byte appControl) => appControl & 0x0F;
+
+    public static bool RequestsConfirm(byte appControl) => (appControl & 0x20) != 0;
 
     public static byte[] CrobOperate(int appSeq, int index, bool on)
     {

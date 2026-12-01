@@ -96,7 +96,8 @@ def report(data: list[dict]) -> None:
             print("  最大的迁移      : " + ", ".join(f"{x['name']}({x['lines']}行)" for x in item["largest"]))
     total = sum(x["count"] for x in data)
     print("\n" + "=" * 68)
-    print(f"合计 {total} 个迁移。判断要不要 squash，看三个信号，缺一不可：")
+    print(f"合计 {total} 个迁移。--warn 按每个库单独比较，不把配置库和运行库加在一起。")
+    print("判断要不要 squash，看三个信号，缺一不可：")
     print("  1) /metrics 的 scada_migrations_duration_seconds：新装/升级实测启动耗时；")
     print("  2) scada_migrations_total：条数是否还在稳定增长；")
     print("  3) 本报告的 designer_snapshot_lines：编译与部署包体积。")
@@ -118,7 +119,15 @@ def main() -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
         report(data)
-    return 1 if args.warn and sum(x["count"] for x in data) > args.warn else 0
+    # 运行库明确不参与折叠。把两个库的条数相加，会在配置库还没到阈值时先把 CI 打红。
+    over = [item for item in data if args.warn and item["count"] > args.warn]
+    for item in over:
+        print(
+            f"{item['context']}DbContext 已有 {item['count']} 条迁移，超过 {args.warn}。"
+            "请按 docs/quality/migration-baseline.md 安排折叠窗口，不要在这里直接删迁移。",
+            file=sys.stderr,
+        )
+    return 1 if over else 0
 
 
 if __name__ == "__main__":

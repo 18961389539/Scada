@@ -76,7 +76,7 @@ public static class QualityEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("缺陷代码已存在"); }
             return Results.Created($"/api/quality/defect-codes/{code.Id}", View(code));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (int id, QualityDefectCodeRequest request, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -94,7 +94,7 @@ public static class QualityEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("缺陷代码已存在"); }
             return Results.Ok(View(code));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -108,7 +108,7 @@ public static class QualityEndpoints
             db.QualityDefectCodes.Remove(code);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }
 
     private static void MapInspections(IEndpointRouteBuilder app)
@@ -378,7 +378,7 @@ public static class QualityEndpoints
             await runtime.SaveChangesAsync(ct);
             return Results.Created($"/api/quality/inspections/{inspection.Id}",
                 (await ViewManyAsync(db, [inspection], ct))[0]);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPut("/{id:int}", async (int id, QualityInspectionRequest request, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -408,7 +408,7 @@ public static class QualityEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok((await ViewManyAsync(db, [inspection], ct))[0]);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
 
         group.MapGet("/{id:int}/revisions", async (int id, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -443,7 +443,7 @@ public static class QualityEndpoints
             runtime.OperationLogs.Add(Audit.Change(http, $"删除质量检验：{inspection.Sn}", "QualityInspection", inspection.Id, before, inspection));
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
 
         group.MapDelete("/{id:int}", async (int id, string? reason, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -464,7 +464,7 @@ public static class QualityEndpoints
             runtime.OperationLogs.Add(Audit.Change(http, $"删除质量检验：{inspection.Sn}", "QualityInspection", inspection.Id, before, inspection));
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
     }
 
     private static string? RequireReason(string? reason)

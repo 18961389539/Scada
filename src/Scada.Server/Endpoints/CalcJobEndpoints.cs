@@ -46,7 +46,7 @@ public static class CalcJobEndpoints
             })).RequireAuthorization(AccessPolicies.Configure)
                 .WithName(isPreview ? "PreviewCSharpScript" : "CompileCSharpScript")
                 .WithSummary(isPreview ? "Preview a snapshot without submitting control commands or saving configuration" : "Compile a C# script without executing it")
-                .Produces<CSharpScriptCheckResponse>().Produces(400).Produces(403).Produces(503).Produces(504);
+                .Produces<CSharpScriptCheckResponse>().Produces(400).Produces(403).Produces(503).Produces(504).MarkReadOnlyQuery();
         }
         group.MapPost("/csharp/compile-library", (ScriptLibraryCompileRequest request, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
@@ -54,7 +54,7 @@ public static class CalcJobEndpoints
             return TypedResults.Ok(CheckResponse(await service.CompileLibraryAsync(request.Source, ct)));
         })).RequireAuthorization(AccessPolicies.Configure)
             .WithName("CompileCSharpLibrary").WithSummary("Compile a script library without saving it")
-            .Produces<CSharpScriptCheckResponse>().Produces(400).Produces(403).Produces(503).Produces(504);
+            .Produces<CSharpScriptCheckResponse>().Produces(400).Produces(403).Produces(503).Produces(504).MarkConfigurationWrite();
         group.MapGet("/libraries", (CalcJobConfiguration service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.View) && !(await http.GetAccessAsync()).HasGlobal(Permission.Configure))
@@ -67,21 +67,21 @@ public static class CalcJobEndpoints
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.Configure))
                 return await Audit.ForbidAsync(http, "保存脚本库", "完整 C# 脚本需要全部区域的配置权限", "ScriptLibrary", null);
             return Results.Ok(await service.SaveLibraryAsync(null, request, http.User.GetUserName(), ct));
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPut("/libraries/{id:int}", (int id, ScriptLibraryInput request, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (CSharpLicense(license) is { } unlicensed) return unlicensed;
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.Configure))
                 return await Audit.ForbidAsync(http, $"保存脚本库 #{id}", "完整 C# 脚本需要全部区域的配置权限", "ScriptLibrary", id);
             return Results.Ok(await service.SaveLibraryAsync(id, request, http.User.GetUserName(), ct));
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPost("/libraries/{id:int}/publish", (int id, long revision, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (CSharpLicense(license) is { } unlicensed) return unlicensed;
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.Configure))
                 return await Audit.ForbidAsync(http, $"发布脚本库 #{id}", "完整 C# 脚本需要全部区域的配置权限", "ScriptLibrary", id);
             return Results.Ok(await service.PublishLibraryAsync(id, revision, http.User.GetUserName(), ct));
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapDelete("/libraries/{id:int}", (int id, long revision, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (CSharpLicense(license) is { } unlicensed) return unlicensed;
@@ -89,7 +89,7 @@ public static class CalcJobEndpoints
                 return await Audit.ForbidAsync(http, $"删除脚本库 #{id}", "完整 C# 脚本需要全部区域的配置权限", "ScriptLibrary", id);
             await service.DeleteLibraryAsync(id, revision, ct);
             return Results.NoContent();
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapGet("/libraries/{id:int}/references", (int id, CalcJobConfiguration service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.View) && !(await http.GetAccessAsync()).HasGlobal(Permission.Configure))
@@ -113,14 +113,14 @@ public static class CalcJobEndpoints
             if (await CheckAsync(http, service, null, request, $"创建计算任务：{request.Name}", ct) is { } denied) return denied;
             var job = await service.SaveAsync(null, request, http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             await reloader.ReloadAsync(CancellationToken.None); return Results.Created($"/api/calc-jobs/{job.Id}", job);
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPut("/{id:int}", (int id, CalcJobRequest request, CalcJobConfiguration service, ConfigReloader reloader, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (request.Kind == CalcJobKind.CSharp && CSharpLicense(license) is { } unlicensed) return unlicensed;
             if (await CheckAsync(http, service, id, request, $"修改计算任务 #{id}", ct) is { } denied) return denied;
             var job = await service.SaveAsync(id, request, http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             await reloader.ReloadAsync(CancellationToken.None); return Results.Ok(job);
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapDelete("/{id:int}", (int id, long revision, CalcJobConfiguration service, ConfigReloader reloader, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();
@@ -128,11 +128,11 @@ public static class CalcJobEndpoints
                 return await Audit.ForbidAsync(http, $"删除计算任务 #{id}", "无权配置该区域的计算任务", "CalcJob", id);
             await service.DeleteAsync(id, revision, http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             await reloader.ReloadAsync(CancellationToken.None); return Results.NoContent();
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPost("/{id:int}/reset", (int id, CalcJobConfiguration service, CalcJobEngine engine, HttpContext http, CancellationToken ct) =>
-            Operate(http, service, id, "手动复位计算任务", job => engine.ResetAsync(job.Id, "手动复位", ct), ct)).RequireAuthorization(AccessPolicies.Control);
+            Operate(http, service, id, "手动复位计算任务", job => engine.ResetAsync(job.Id, "手动复位", ct), ct)).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapPost("/{id:int}/maintenance-done", (int id, CalcJobConfiguration service, CalcJobEngine engine, HttpContext http, CancellationToken ct) =>
-            Operate(http, service, id, "确认设备维护", job => engine.MaintenanceDoneAsync(job.Id, ct), ct)).RequireAuthorization(AccessPolicies.Control);
+            Operate(http, service, id, "确认设备维护", job => engine.MaintenanceDoneAsync(job.Id, ct), ct)).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/{id:int}/references", (int id, CalcJobConfiguration service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();
@@ -154,7 +154,7 @@ public static class CalcJobEndpoints
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, job.AreaId))
                 return await Audit.ForbidAsync(http, $"发布计算任务 #{id}", "无权配置该区域的计算任务", "CalcJob", id);
             return Results.Ok(await service.PublishAsync(id, revision, http.User.GetUserId()!.Value, http.User.GetUserName(), ct));
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPost("/{id:int}/rollback", (int id, long publicationId, long revision, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();
@@ -164,7 +164,7 @@ public static class CalcJobEndpoints
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, job.AreaId))
                 return await Audit.ForbidAsync(http, $"回退计算任务 #{id}", "无权配置该区域的计算任务", "CalcJob", id);
             return Results.Ok(await service.RollbackAsync(id, publicationId, revision, http.User.GetUserId()!.Value, http.User.GetUserName(), ct));
-        })).RequireAuthorization(AccessPolicies.Configure);
+        })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPost("/{id:int}/invoke", (int id, double? argument, CalcJobConfiguration service, CalcJobEngine engine, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();
@@ -174,7 +174,7 @@ public static class CalcJobEndpoints
             await engine.InvokeAsync(id, argument, ct);
             await service.AuditAsync(job, "从画面运行已发布脚本", http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             return Results.NoContent();
-        })).RequireAuthorization(AccessPolicies.Control);
+        })).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapPost("/{id:int}/acknowledge-writes", (int id, CalcJobConfiguration service, CalcJobEngine engine, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return TypedResults.NotFound();
@@ -186,7 +186,7 @@ public static class CalcJobEndpoints
             await service.AuditAsync(job, "确认已核实脚本未知命令并保留原目标值不重发", http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             return TypedResults.NoContent();
         }))
-            .RequireAuthorization(AccessPolicies.Control).WithName("AcknowledgeScriptWrites").WithSummary("Acknowledge physically verified unknown commands without resending their values");
+            .RequireAuthorization(AccessPolicies.Control).WithName("AcknowledgeScriptWrites").WithSummary("Acknowledge physically verified unknown commands without resending their values").RequireControlSession();
     }
 
     private static IResult? CSharpLicense(LicenseService license) =>

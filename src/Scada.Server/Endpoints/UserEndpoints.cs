@@ -89,7 +89,7 @@ public static class UserEndpoints
                 role = user.Role.ToString(),
                 user.Enabled
             });
-        });
+        }).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id,
@@ -162,7 +162,7 @@ public static class UserEndpoints
                 role = user.Role.ToString(),
                 user.Enabled
             });
-        });
+        }).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/password", async (
             int id,
@@ -202,7 +202,7 @@ public static class UserEndpoints
             tokenCache.Invalidate(user.Id);
             kioskMonitors.LeaveUser(user.Id);
             return Results.Ok(new { success = true });
-        });
+        }).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (
             int id,
@@ -246,7 +246,7 @@ public static class UserEndpoints
             tokenCache.Invalidate(id);
             kioskMonitors.LeaveUser(id);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
     }
 
     private static object Snapshot(User user) => new { user.UserName, user.DisplayName, Role = user.Role.ToString(), user.Enabled };

@@ -287,6 +287,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/protocols/iec61850/scl/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Parse an SCD/ICD/CID file offline and list data attributes */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/realtime": {
         parameters: {
             query?: never;
@@ -889,6 +923,148 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["SessionResponse"];
                     };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/acquisition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/acquisition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/acquisition-path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeviceAcquisitionPathRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/acquisition-path/auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -2375,6 +2551,7 @@ export interface paths {
                     to?: number | string;
                     page?: number | string;
                     pageSize?: number | string;
+                    includeDeleted?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -2455,7 +2632,9 @@ export interface paths {
         post?: never;
         delete: {
             parameters: {
-                query?: never;
+                query?: {
+                    reason?: string;
+                };
                 header?: never;
                 path: {
                     id: number;
@@ -2478,6 +2657,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quality/inspections/{id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/inspections/{id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityDeleteRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quality/summary": {
         parameters: {
             query?: never;
@@ -2492,6 +2745,51 @@ export interface paths {
                     deviceId?: number | string;
                     product?: string;
                     batchNo?: string;
+                    from?: number | string;
+                    to?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    format?: string;
+                    search?: string;
+                    sn?: string;
+                    batchNo?: string;
+                    product?: string;
+                    result?: components["schemas"]["QualityResult"];
+                    defectCodeId?: number | string;
+                    areaId?: number | string;
+                    deviceId?: number | string;
                     from?: number | string;
                     to?: number | string;
                 };
@@ -2757,6 +3055,80 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gateways/{id}/dead-letters/{streamId}/{sequence}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    streamId: string;
+                    sequence: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gateways/{id}/dead-letters/{streamId}/{sequence}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    streamId: string;
+                    sequence: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4033,7 +4405,13 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    deviceId?: number | string;
+                    search?: string;
+                    ids?: string;
+                    deviceIds?: string;
+                    quality?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -4051,6 +4429,82 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        file: components["schemas"]["IFormFile"];
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/import/{previewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    previewId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ImportResult"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -6097,6 +6551,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alarm-rules/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        file: components["schemas"]["IFormFile"];
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarm-rules/import/{previewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    previewId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmRuleImportResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarm-rules/import": {
         parameters: {
             query?: never;
@@ -6244,6 +6774,7 @@ export interface paths {
                     category?: components["schemas"]["AlarmCategory"];
                     keyword?: string;
                     tagId?: number | string;
+                    tagIds?: string;
                     offset?: number | string;
                     limit?: number | string;
                 };
@@ -6553,6 +7084,7 @@ export interface paths {
                     kind?: string;
                     ids?: string;
                     limit?: number | string;
+                    includeSimulated?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -7673,7 +8205,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["DowntimeConfirmRequest"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -7837,6 +8373,60 @@ export interface paths {
             };
         };
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oee/shift-timezone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ShiftTimeZoneRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         post?: never;
         delete?: never;
         options?: never;
@@ -8023,6 +8613,43 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": components["schemas"]["OutboxAcknowledgeRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notification-outbox/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["OutboxRetryRequest"];
                 };
             };
             responses: {
@@ -9191,6 +9818,201 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/control/external-writes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    take?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/control/momentary-leases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/process-units": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    areaId?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProcessUnitView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProcessUnitRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProcessUnitView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/process-units/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProcessUnitRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProcessUnitView"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recipes/templates": {
         parameters: {
             query?: never;
@@ -9696,6 +10518,170 @@ export interface paths {
         trace?: never;
     };
     "/api/recipes/downloads/{id}/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    batchNumber?: string;
+                    before?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProductionBatchStartRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProductionBatchCheckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/{id}/abort": {
         parameters: {
             query?: never;
             header?: never;
@@ -10465,6 +11451,172 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/screens/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    areaId?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScreenFolderView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ScreenFolderRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScreenFolderView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/folders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ScreenFolderRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScreenFolderView"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/{id}/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ScreenFolderMoveRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/screens/{id}": {
         parameters: {
             query?: never;
@@ -10476,6 +11628,8 @@ export interface paths {
             parameters: {
                 query?: {
                     draft?: boolean;
+                    asOf?: number | string;
+                    revision?: number | string;
                 };
                 header?: never;
                 path: {
@@ -11505,6 +12659,281 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/workstations/{id}/monitor-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HmiMonitorMapping"][];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/workstations/{id}/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskPlaylistRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskPlaylistRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: {
+                    revision?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/enter-monitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/leave-monitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12963,6 +14392,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance/backups/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/maintenance/backups/{fileName}/drill": {
         parameters: {
             query?: never;
@@ -13101,6 +14563,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance/aggregates/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AggregateRebuildRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ha/status": {
         parameters: {
             query?: never;
@@ -13172,6 +14671,43 @@ export interface paths {
         trace?: never;
     };
     "/api/ha/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HaActionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/trust-sessions": {
         parameters: {
             query?: never;
             header?: never;
@@ -13414,6 +14950,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ha/peer/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/peer/spool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/peer/history-loss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ha/peer/handover": {
         parameters: {
             query?: never;
@@ -13515,6 +15150,14 @@ export interface components {
             note: null | string;
             /** Format: int32 */
             limit: null | number | string;
+        };
+        /** @enum {unknown} */
+        AcquisitionPathKind: "Primary" | "Standby" | null;
+        AggregateRebuildRequest: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
         };
         AiAlarmsResponse: {
             items: unknown[];
@@ -13684,6 +15327,8 @@ export interface components {
             /** Format: int32 */
             responseTimeSec?: number | string;
             autoPriority?: boolean;
+            /** Format: int64 */
+            revision?: number | string;
             /** Format: int32 */
             delaySec?: number | string;
             /** Format: double */
@@ -13714,6 +15359,11 @@ export interface components {
             /** Format: int32 */
             skipped: number | string;
             errors: string[];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            conflicts: number | string;
         };
         AlarmRuleRequest: {
             /** Format: int32 */
@@ -13754,6 +15404,8 @@ export interface components {
             /** Format: int32 */
             bitIndex?: null | number | string;
             expression?: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         AlarmRuleSimulateRequest: {
             /** Format: double */
@@ -13847,12 +15499,16 @@ export interface components {
             browserSound: boolean;
             outputs: null | components["schemas"]["AnnunciatorOutputInput"][];
             levels: null | components["schemas"]["AnnunciatorLevelMapInput"][];
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         /** @enum {unknown} */
         ArchiveMode: "None" | "OnChange" | "Periodic";
         AreaRequest: {
             name: string;
             description: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         AssetRequest: {
             code: string;
@@ -13874,6 +15530,7 @@ export interface components {
             description: null | string;
             /** @default true */
             enabled: boolean;
+            statusReason?: null | string;
         };
         /** @enum {unknown} */
         AssetStatus: "InService" | "Standby" | "Maintenance" | "Retired" | null;
@@ -14053,6 +15710,8 @@ export interface components {
             timeoutMs: number | string;
             /** @default true */
             enabled: boolean;
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         ChannelTestRequest: {
             recipients: null | string;
@@ -14241,6 +15900,7 @@ export interface components {
             targetName?: null | string;
             configScope?: null | string;
             blockedReason?: null | string;
+            displays?: null | components["schemas"]["HmiReportedDisplay"][];
         };
         DesktopClientHeartbeatResponse: {
             ok: boolean;
@@ -14344,7 +16004,64 @@ export interface components {
             protocolOptions?: string;
             simulationEnabled?: boolean;
             simulationOptions?: string;
+            /** Format: int32 */
+            standbyGatewayId?: null | number | string;
+            /** Format: int32 */
+            standbyChannelId?: null | number | string;
+            standbyHost?: null | string;
+            /** Format: int32 */
+            standbyPort?: null | number | string;
+            standbySerialPort?: null | string;
+            /** Format: int32 */
+            standbyBaudRate?: null | number | string;
+            /** Format: int32 */
+            standbyDataBits?: null | number | string;
+            standbyParity?: null | components["schemas"]["SerialParity"];
+            standbyStopBits?: null | components["schemas"]["SerialStopBits"];
+            /** Format: int32 */
+            standbyTimeoutMs?: null | number | string;
+            /** Format: int32 */
+            failoverHoldMs?: number | string;
+            /** Format: int32 */
+            switchbackHoldMs?: number | string;
+            acquisitionPaths?: components["schemas"]["DeviceAcquisitionPath"][];
+            /** Format: int64 */
+            revision?: number | string;
             hasOpcPassword?: boolean;
+            /** Format: int32 */
+            activeGatewayId?: null | number | string;
+            configuredStandby?: boolean;
+        };
+        DeviceAcquisitionPath: {
+            /** Format: int32 */
+            id?: number | string;
+            /** Format: int32 */
+            deviceId?: number | string;
+            /** Format: int32 */
+            sortOrder?: number | string;
+            enabled?: boolean;
+            /** Format: int32 */
+            gatewayId?: null | number | string;
+            /** Format: int32 */
+            channelId?: null | number | string;
+            host?: null | string;
+            /** Format: int32 */
+            port?: null | number | string;
+            serialPort?: null | string;
+            /** Format: int32 */
+            baudRate?: null | number | string;
+            /** Format: int32 */
+            dataBits?: null | number | string;
+            parity?: null | components["schemas"]["SerialParity"];
+            stopBits?: null | components["schemas"]["SerialStopBits"];
+            /** Format: int32 */
+            timeoutMs?: null | number | string;
+        };
+        DeviceAcquisitionPathRequest: {
+            path?: null | components["schemas"]["AcquisitionPathKind"];
+            /** Format: int32 */
+            pathId?: null | number | string;
+            reason?: null | string;
         };
         /** @enum {unknown} */
         DeviceControlMode: "Remote" | "Local";
@@ -14357,6 +16074,36 @@ export interface components {
         DeviceModeRequest: {
             mode: components["schemas"]["DeviceControlMode"];
             reason: null | string;
+        };
+        DevicePathDraft: {
+            /**
+             * Format: int32
+             * @default 0
+             */
+            id: number | string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            sortOrder: number | string;
+            /** @default true */
+            enabled: boolean;
+            /** Format: int32 */
+            gatewayId?: null | number | string;
+            /** Format: int32 */
+            channelId?: null | number | string;
+            host?: null | string;
+            /** Format: int32 */
+            port?: null | number | string;
+            serialPort?: null | string;
+            /** Format: int32 */
+            baudRate?: null | number | string;
+            /** Format: int32 */
+            dataBits?: null | number | string;
+            parity?: null | components["schemas"]["SerialParity"];
+            stopBits?: null | components["schemas"]["SerialStopBits"];
+            /** Format: int32 */
+            timeoutMs?: null | number | string;
         };
         DeviceProbeRequest: {
             area?: null | components["schemas"]["TagArea"];
@@ -14448,6 +16195,30 @@ export interface components {
             simulationOptions?: null | string;
             /** Format: int32 */
             channelId?: null | number | string;
+            /** Format: int32 */
+            standbyGatewayId?: null | number | string;
+            /** Format: int32 */
+            standbyChannelId?: null | number | string;
+            standbyHost?: null | string;
+            /** Format: int32 */
+            standbyPort?: null | number | string;
+            /**
+             * Format: int32
+             * @default 10000
+             */
+            failoverHoldMs: number | string;
+            /**
+             * Format: int32
+             * @default 30000
+             */
+            switchbackHoldMs: number | string;
+            acquisitionPaths?: null | components["schemas"]["DevicePathDraft"][];
+            /** Format: int64 */
+            revision?: null | number | string;
+        };
+        DowntimeConfirmRequest: {
+            /** Format: int32 */
+            reasonId: number | string;
         };
         DowntimeEventRequest: {
             /** Format: int32 */
@@ -14557,6 +16328,8 @@ export interface components {
             sourceTs: null | number | string;
             error: null | string;
             text?: null | string;
+            /** @default false */
+            simulated: boolean;
         };
         GatewayAssignmentRequest: {
             /** Format: int32 */
@@ -14643,6 +16416,8 @@ export interface components {
             value: number | string;
             quality: components["schemas"]["TagQuality"];
             text?: null | string;
+            /** @default false */
+            simulated: boolean;
         };
         HistorySeries: {
             /** Format: int32 */
@@ -14712,6 +16487,12 @@ export interface components {
             previewHeight?: null | number | string;
             regions?: components["schemas"]["HmiRegion"][];
         };
+        HmiMonitorMapping: {
+            /** Format: int32 */
+            logicalIndex?: number | string;
+            deviceName?: null | string;
+            label?: null | string;
+        };
         HmiRegion: {
             id?: string;
             kind?: string;
@@ -14733,6 +16514,18 @@ export interface components {
             /** Format: int32 */
             colSpan?: number | string;
         };
+        HmiReportedDisplay: {
+            deviceName?: string;
+            /** Format: int32 */
+            x?: number | string;
+            /** Format: int32 */
+            y?: number | string;
+            /** Format: int32 */
+            width?: number | string;
+            /** Format: int32 */
+            height?: number | string;
+            primary?: boolean;
+        };
         HmiWorkstationRequest: {
             name: string;
             description: null | string;
@@ -14753,9 +16546,23 @@ export interface components {
             /** Format: int32 */
             skipped: number | string;
             errors: string[];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            conflicts: number | string;
         };
         JsonElement: unknown;
         JsonObject: Record<string, never>;
+        KioskPlaylistRequest: {
+            name?: null | string;
+            screenIds?: null | (number | string)[];
+            /** Format: int32 */
+            intervalSeconds?: number | string;
+            monitorOnly?: boolean;
+            /** Format: int64 */
+            revision?: null | number | string;
+        };
         LicenseActivateRequest: {
             code: string;
         };
@@ -14782,6 +16589,8 @@ export interface components {
             enabled: boolean;
             settings: null | components["schemas"]["NotificationChannelSettings"];
             secret: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         NotificationChannelSettings: {
             host?: null | string;
@@ -14812,6 +16621,10 @@ export interface components {
             onRecover: boolean;
             /** Format: int32 */
             escalateAfterMinutes: null | number | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** @default false */
+            includeSimulated: boolean;
         };
         ObjectAlarmDefinition: {
             key?: string;
@@ -14938,6 +16751,9 @@ export interface components {
         OutboxAcknowledgeRequest: {
             ids: null | (number | string)[];
         };
+        OutboxRetryRequest: {
+            ids: null | (number | string)[];
+        };
         PasswordChangeRequest: {
             currentPassword: string;
             newPassword: string;
@@ -14952,6 +16768,52 @@ export interface components {
             status?: null | number | string;
             detail?: null | string;
             instance?: null | string;
+        };
+        ProcessUnitRequest: {
+            name: string;
+            /** Format: int32 */
+            areaId: number | string;
+            description: null | string;
+            equipmentModules: null | string[];
+            /** Format: int64 */
+            revision?: null | number | string;
+        };
+        ProcessUnitView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            name: string;
+            description: null | string;
+            equipmentModules: string[];
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
+            /** Format: int64 */
+            revision: number | string;
+        };
+        ProductionBatchCheckRequest: {
+            /** Format: int32 */
+            recipeId: number | string;
+            /** Format: int32 */
+            version: number | string;
+            /** Format: int32 */
+            sequenceId: null | number | string;
+            /** Format: int32 */
+            unitId: number | string;
+        };
+        ProductionBatchStartRequest: {
+            batchNumber: string;
+            /** Format: int32 */
+            recipeId: number | string;
+            /** Format: int32 */
+            version: number | string;
+            /** Format: int32 */
+            sequenceId: null | number | string;
+            /** Format: int32 */
+            unitId: number | string;
+            confirmed: boolean;
+            challenge?: null | string;
         };
         ProductionLineRequest: {
             name: string;
@@ -15047,7 +16909,7 @@ export interface components {
             note: null | string;
         };
         /** @enum {unknown} */
-        ProtocolType: "ModbusTcp" | "ModbusRtu" | "SiemensS7" | "OpcUa" | "Mqtt" | "SparkplugB" | "MitsubishiMc" | "OmronFins" | "Iec104" | "BacnetIp" | "OpcDa" | "Iec61850" | "ModbusAscii" | "ModbusRtuOverTcp" | "EtherNetIp" | "Inovance" | "Xinje" | "Delta";
+        ProtocolType: "ModbusTcp" | "ModbusRtu" | "SiemensS7" | "OpcUa" | "Mqtt" | "SparkplugB" | "MitsubishiMc" | "OmronFins" | "Iec104" | "BacnetIp" | "OpcDa" | "Iec61850" | "ModbusAscii" | "ModbusRtuOverTcp" | "EtherNetIp" | "Inovance" | "Xinje" | "Delta" | "Dnp3";
         QualityDefectCodeRequest: {
             code: string;
             name: string;
@@ -15055,6 +16917,9 @@ export interface components {
             description: null | string;
             /** @default true */
             enabled: boolean;
+        };
+        QualityDeleteRequest: {
+            reason: null | string;
         };
         QualityInspectionRequest: {
             sn: null | string;
@@ -15073,6 +16938,7 @@ export interface components {
             /** Format: int64 */
             ts: null | number | string;
             note: null | string;
+            amendmentReason?: null | string;
         };
         /** @enum {unknown} */
         QualityResult: "Passed" | "Failed" | "Rework" | "Scrap" | null;
@@ -15126,6 +16992,8 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+            /** Format: int32 */
+            unitId?: null | number | string;
         };
         RecipeUploadRequest: {
             /** Format: int32 */
@@ -15134,6 +17002,8 @@ export interface components {
             recipeId: null | number | string;
             name: null | string;
             note: null | string;
+            /** @default false */
+            confirmSimulated: boolean;
         };
         RecipeValue: {
             key?: string;
@@ -15157,6 +17027,7 @@ export interface components {
             /** Format: int32 */
             decimals?: number | string;
             unit?: null | string;
+            includeSimulated?: boolean;
         };
         /** @enum {unknown} */
         ReportColumnKind: "TagAvg" | "TagMax" | "TagMin" | "TagDiff" | "TagSum" | "CalcSnapshot" | "AlarmCount" | "Formula" | "AlarmKpi" | "OeeKpi";
@@ -15251,6 +17122,8 @@ export interface components {
             name: string;
             /** Format: int32 */
             areaId?: null | number | string;
+            /** Format: int32 */
+            folderId?: null | number | string;
         };
         ScreenDocument: {
             /** Format: int32 */
@@ -15265,6 +17138,37 @@ export interface components {
                 [key: string]: string;
             };
             allowExternalImages?: null | boolean;
+        };
+        ScreenFolderMoveRequest: {
+            /** Format: int32 */
+            folderId: null | number | string;
+        };
+        ScreenFolderRequest: {
+            name: string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            /** Format: int32 */
+            parentId?: null | number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            sortOrder: number | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+        };
+        ScreenFolderView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            /** Format: int32 */
+            parentId: null | number | string;
+            name: string;
+            /** Format: int32 */
+            sortOrder: number | string;
+            /** Format: int64 */
+            revision: number | string;
         };
         ScreenGaugeBand: {
             /** Format: double */
@@ -15402,6 +17306,10 @@ export interface components {
             areaId?: null | number | string;
             /** @default false */
             updateArea: boolean;
+            /** Format: int32 */
+            folderId?: null | number | string;
+            /** @default false */
+            updateFolder: boolean;
         };
         ScreenState: {
             /** Format: double */
@@ -15464,6 +17372,8 @@ export interface components {
             /** Format: int64 */
             timestamp: number | string;
             good: boolean;
+            /** @default false */
+            simulated: boolean;
         };
         SequenceRequest: {
             name: string;
@@ -15477,6 +17387,8 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+            /** Format: int32 */
+            unitId?: null | number | string;
         };
         SequenceStartRequest: {
             confirmed: boolean;
@@ -15568,6 +17480,9 @@ export interface components {
             mustChangePassword: boolean;
             access: components["schemas"]["AccessView"];
         };
+        ShiftTimeZoneRequest: {
+            timeZone: null | string;
+        };
         SilenceRequest: {
             /** Format: int32 */
             minutes: null | number | string;
@@ -15621,6 +17536,7 @@ export interface components {
             description: null | string;
             /** @default true */
             enabled: boolean;
+            stockReason?: null | string;
         };
         SpcChartRequest: {
             name: string;
@@ -15845,6 +17761,8 @@ export interface components {
              * @default 0
              */
             textLength: number | string;
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         TagUsageRef: {
             category: string;
@@ -15891,6 +17809,13 @@ export interface components {
             scanner?: null | components["schemas"]["TraceabilityScannerOptions"];
             /** @default false */
             duplicateCheckEnabled: boolean;
+            /**
+             * Format: int32
+             * @default 10
+             */
+            duplicateCheckWindowDays: number | string;
+            /** @default false */
+            allowSimulated: boolean;
         };
         TraceabilityJobResponse: {
             /** Format: int32 */
@@ -15913,6 +17838,11 @@ export interface components {
             status: components["schemas"]["TraceabilityStatus"];
             scanner: components["schemas"]["TraceabilityScannerOptions"];
             scannerStatus: components["schemas"]["TraceabilityScannerStatus"];
+            /** Format: int32 */
+            duplicateCheckWindowDays: number | string;
+            warning: null | string;
+            /** @default false */
+            allowSimulated: boolean;
         };
         /** @enum {unknown} */
         TraceabilityOutcome: "NotEvaluated" | "Passed" | "Failed" | "Unknown" | null;
@@ -15938,6 +17868,7 @@ export interface components {
             stopBits?: components["schemas"]["SerialStopBits"];
             terminator?: components["schemas"]["TraceabilityScanTerminator"];
             encoding?: components["schemas"]["TraceabilityScanEncoding"];
+            allowedSources?: string[];
         };
         TraceabilityScannerStatus: {
             state: string;
@@ -16319,6 +18250,7 @@ export interface operations {
                 page?: number | string;
                 pageSize?: number | string;
                 outcome?: components["schemas"]["TraceabilityOutcome"];
+                includeSimulated?: boolean;
             };
             header?: never;
             path?: never;

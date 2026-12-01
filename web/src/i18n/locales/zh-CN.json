@@ -4477,7 +4477,10 @@
     "sclSelectAll": "全选当前列表",
     "sclClear": "清除选择",
     "sclFilter": "筛选",
-    "sclIeds": "已识别 IED：{0}"
+    "sclIeds": "已识别 IED：{0}",
+    "sclTruncated": "只显示前 {0} 条数据属性。其余未展开或超出上限的条目不会出现在列表中，也不会生成测点。",
+    "sclSelectPage": "选择本页",
+    "sclSelectRow": "选择该数据属性"
   },
   "trendsView": {
     "aggregateBooleanAxis": "开关量采样均值（0–1）",

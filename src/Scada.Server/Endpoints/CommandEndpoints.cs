@@ -35,7 +35,7 @@ public static class CommandEndpoints
                 commandId = result.CommandId, outcome = result.Outcome,
                 pending = result.Pending, approvalId = result.ApprovalId, refusals = result.Refusals
             });
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         app.MapGet("/api/commands/{id:guid}", async (Guid id, HttpContext http, Scada.Server.Services.GatewayCenterService gateways, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";

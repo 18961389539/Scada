@@ -57,7 +57,7 @@ public static class SimulationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(new { tagId = tag.Id, value = request.Value, forced = true });
-        }).WithSummary("Force a raw value on a simulated tag");
+        }).WithSummary("Force a raw value on a simulated tag").RequireControlSession();
 
         group.MapPost("/{deviceId:int}/release", async (
             int deviceId,
@@ -86,7 +86,7 @@ public static class SimulationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(new { released = count });
-        }).WithSummary("Release one or all forced values of a simulated device");
+        }).WithSummary("Release one or all forced values of a simulated device").RequireControlSession();
 
         group.MapPost("/{deviceId:int}/fault", async (
             int deviceId,
@@ -111,7 +111,7 @@ public static class SimulationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(new { fault = kind.ToString(), untilTs = kind == SimulationFaultKind.None ? 0 : ScadaTime.NowMs() + request.DurationSec * 1000L });
-        }).WithSummary("Inject or clear a simulated communication fault");
+        }).WithSummary("Inject or clear a simulated communication fault").RequireControlSession();
 
         group.MapDelete("/{deviceId:int}/fault", async (
             int deviceId,
@@ -130,7 +130,7 @@ public static class SimulationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).WithSummary("Clear the simulated communication fault");
+        }).WithSummary("Clear the simulated communication fault").RequireControlSession();
 
         group.MapPost("/{deviceId:int}/reset", async (
             int deviceId,
@@ -150,7 +150,7 @@ public static class SimulationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(new { released });
-        }).WithSummary("Clear all forced values and faults of a simulated device");
+        }).WithSummary("Clear all forced values and faults of a simulated device").RequireControlSession();
     }
 
     private static async Task<SimulationView?> LoadAsync(ConfigDbContext db, Scada.Core.Entities.Device device, ISimulationRuntime runtime, CancellationToken ct)

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Scada.Server.Auth;
 
 namespace Scada.Server.Mcp;
 
@@ -272,8 +273,9 @@ public static class McpEndpoints
                 .WithMetadata(new Microsoft.AspNetCore.Cors.DisableCorsAttribute())
                 // MCP 的 Streamable HTTP 是长连接会话；默认 30 秒读超时会把工具调用流切断。
                 .DisableRequestTimeout()
-                .RequireRateLimiting(RatePolicy);
+                .RequireRateLimiting(RatePolicy)
+                .MarkConfigurationWrite();
         else
-            app.Map(Path, () => Results.NotFound()).AllowAnonymous();
+            app.Map(Path, () => Results.NotFound()).AllowAnonymous().MarkReadOnlyQuery();
     }
 }

@@ -118,7 +118,7 @@ public static class DeviceEndpoints
             {
                 return EndpointHelpers.ValidationProblem([EndpointHelpers.Issue("device.acquisition.switch", "path", ex.Message)]);
             }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPost("/{id:int}/acquisition-path/auto", async (
             int id,
@@ -137,7 +137,7 @@ public static class DeviceEndpoints
             {
                 return EndpointHelpers.ValidationProblem([EndpointHelpers.Issue("device.acquisition.resume", "path", ex.Message)]);
             }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapGet("", async (
             string? search,
@@ -287,7 +287,7 @@ public static class DeviceEndpoints
             return result.Success
                 ? Results.Created($"/api/devices/{device.Id}", device)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
-        }).Produces<Device>(StatusCodes.Status201Created).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<Device>(StatusCodes.Status201Created).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id,
@@ -343,7 +343,7 @@ public static class DeviceEndpoints
             return result.Success
                 ? Results.Ok(device)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
-        }).Produces<Device>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<Device>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (
             int id,
@@ -365,7 +365,7 @@ public static class DeviceEndpoints
             return result.Error == DeviceCommandError.Conflict
                 ? Results.Conflict(new { message = result.Message, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() })
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
-        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/test", (
             int id,
@@ -396,7 +396,7 @@ public static class DeviceEndpoints
                 return Results.Ok(await DeviceProbe.ReadAsync(live, request, driverFactory, planBuilder, cancellationToken, collector));
             }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        })).Produces<DeviceProbeResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Control);
+        })).Produces<DeviceProbeResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPost("/test-draft", async (
             DeviceDraftTestRequest request,
@@ -493,7 +493,7 @@ public static class DeviceEndpoints
             {
                 return EndpointHelpers.BadRequest(ex.Message);
             }
-        }).Produces<DeviceProbeResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Control);
+        }).Produces<DeviceProbeResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
     }
 
     private static bool IsAll(string? value) =>

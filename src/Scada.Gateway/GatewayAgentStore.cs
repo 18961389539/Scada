@@ -31,7 +31,7 @@ public sealed class GatewayAgentStore
     public GatewayAgentStore(string path, long maxPendingBytes = 256L * 1024 * 1024, int maxCommands = 100_000)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("网关存储路径不能为空", nameof(path));
-        if (maxPendingBytes < 1024) throw new ArgumentOutOfRangeException(nameof(maxPendingBytes));
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxPendingBytes, 1024);
         if (maxCommands is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(maxCommands));
         _path = Path.GetFullPath(path); _maxPendingBytes = maxPendingBytes; _maxCommands = maxCommands;
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -46,17 +46,17 @@ public sealed class GatewayAgentStore
         try
         {
             using var db = Open();
-            var existingApp = Convert.ToInt32(Scalar(db, null, "PRAGMA application_id")); var existingVersion = Convert.ToInt32(Scalar(db, null, "PRAGMA user_version"));
+            var existingApp = AsInt(Scalar(db, null, "PRAGMA application_id")); var existingVersion = AsInt(Scalar(db, null, "PRAGMA user_version"));
             if (existingApp != 0 && existingApp != ApplicationId || existingVersion is < 0 or > 1 || existingVersion != 0 && existingApp != ApplicationId
-                || existingVersion == 0 && Convert.ToInt64(Scalar(db, null, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) != 0)
+                || existingVersion == 0 && AsLong(Scalar(db, null, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) != 0)
                 throw new InvalidDataException("此文件不是受支持的网关存储，未进行修改");
             Execute(db, null, "PRAGMA journal_mode=WAL");
             using var tx = BeginWrite(db);
-            var app = Convert.ToInt32(Scalar(db, tx, "PRAGMA application_id")); var version = Convert.ToInt32(Scalar(db, tx, "PRAGMA user_version"));
+            var app = AsInt(Scalar(db, tx, "PRAGMA application_id")); var version = AsInt(Scalar(db, tx, "PRAGMA user_version"));
             if (app != 0 && app != ApplicationId || version is < 0 or > 1 || version != 0 && app != ApplicationId) throw new InvalidDataException("此文件不是受支持的网关存储，未进行修改");
             if (version == 0)
             {
-                if (Convert.ToInt64(Scalar(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) != 0)
+                if (AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) != 0)
                     throw new InvalidDataException("网关存储路径指向已有数据库，未进行修改");
                 Execute(db, tx, """
                     CREATE TABLE Meta (Key TEXT PRIMARY KEY, Value TEXT NOT NULL);
@@ -130,8 +130,8 @@ public sealed class GatewayAgentStore
     public Task<GatewaySpoolStatus> StatusAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested(); using var db = Open(); using var tx = db.BeginTransaction(deferred: true);
-        var count = Convert.ToInt64(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox")); var oldest = Scalar(db, tx, "SELECT MIN(CreatedTs) FROM Outbox");
-        return Task.FromResult(new GatewaySpoolStatus(StreamId, count, Number(db, tx, "PendingBytes"), oldest is DBNull ? null : Convert.ToInt64(oldest), Number(db, tx, "LastAcknowledged"), Number(db, tx, "NextSequence")));
+        var count = AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox")); var oldest = Scalar(db, tx, "SELECT MIN(CreatedTs) FROM Outbox");
+        return Task.FromResult(new GatewaySpoolStatus(StreamId, count, Number(db, tx, "PendingBytes"), oldest is DBNull ? null : AsLong(oldest), Number(db, tx, "LastAcknowledged"), Number(db, tx, "NextSequence")));
     }
 
     public Task SaveProtectedConfigurationAsync(string protectedConfiguration, CancellationToken ct = default)
@@ -159,7 +159,7 @@ public sealed class GatewayAgentStore
                 if (Hash(JsonSerializer.Serialize(existing.Command, GatewayProtocol.Json)) != Hash(body)) throw new InvalidOperationException("相同命令 ID 的内容已变化");
                 return existing;
             }
-            if (Convert.ToInt64(Scalar(db, tx, "SELECT COUNT(*) FROM CommandJournal")) >= _maxCommands)
+            if (AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM CommandJournal")) >= _maxCommands)
                 throw new GatewaySpoolFullException("网关命令日志已满，拒绝新命令；已有执行记录不会被自动覆盖");
             var expired = request.ExpiresTs <= serverNowTs;
             var result = expired ? new GatewayCommandResult(GatewayCommandOutcome.NotSent, "命令到达网关时已经过期，未下发") : null;
@@ -324,6 +324,21 @@ public sealed class GatewayAgentStore
     { using var command = Command(db, tx, sql, parameters); return command.ExecuteNonQuery(); }
     private static string Meta(SqliteConnection db, SqliteTransaction tx, string key) => (string?)Scalar(db, tx, "SELECT Value FROM Meta WHERE Key=$key", ("$key", key)) ?? throw new InvalidDataException("网关存储元数据缺失");
     private static long Number(SqliteConnection db, SqliteTransaction tx, string key) => long.Parse(Meta(db, tx, key), CultureInfo.InvariantCulture);
+
+    // SQLite 标量已经是整数。先按装箱类型取出，避免 Convert.ToInt64(object) 再按当前区域解释。
+    private static long AsLong(object? value) => value switch
+    {
+        long number => number,
+        int number => number,
+        _ => Convert.ToInt64(value, CultureInfo.InvariantCulture)
+    };
+
+    private static int AsInt(object? value) => value switch
+    {
+        int number => number,
+        long number => checked((int)number),
+        _ => Convert.ToInt32(value, CultureInfo.InvariantCulture)
+    };
     private static void SetMeta(SqliteConnection db, SqliteTransaction tx, string key, string value) => Execute(db, tx, "INSERT INTO Meta VALUES($key,$value) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value", ("$key", key), ("$value", value));
     private static GatewayStoredCommand? ReadCommand(SqliteConnection db, SqliteTransaction tx, Guid id)
     {

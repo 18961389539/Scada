@@ -102,7 +102,7 @@ public static class ReportSigningEndpoints
             // 内容与归档哈希都不一致时仍按 format 用对应签名验证，给出“签名无效/内容已被修改”的明确结论。
             var check = signer.Verify(bytes, (matched ?? format) == "pdf" ? run.PdfSignature : run.XlsxSignature, run.SignerThumbprint);
             return Results.Ok(new { sha256 = hash, matched, signature = CheckView(check), ok = matched is not null && check.Valid });
-        });
+        }).MarkReadOnlyQuery();
 
         runs.MapGet("/{id:long}/approvals", async (long id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -202,7 +202,7 @@ public static class ReportSigningEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { status = Status([.. existing, approval]), approval = ApprovalView(approval) });
-        });
+        }).MarkConfigurationWrite();
     }
 
     // 签名清单：绑定报表文件哈希与签名内容；字段顺序固定，验证时按记录重新构造比对。

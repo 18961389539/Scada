@@ -167,16 +167,23 @@ public sealed class DeviceAcquisitionPathService(
 
     internal async Task TickAsync(CancellationToken ct)
     {
+        var enabled = config.Devices.Where(x => x.Enabled).ToList();
+        // 没有备路径时这一轮不会改运行库。跳过上下文，也不要空转版本号：
+        // 历史归档用版本号判断路径是否变化，每秒加一会使它每秒重载测点归属。
+        if (!enabled.Any(DeviceAcquisitionRules.HasStandby))
+            return;
         var now = ScadaTime.NowMs();
         try
         {
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var raised = new List<(int DeviceId, int PathId, string Reason)>();
             var localCollectionEnabled = _settings?.Value.LocalCollectionEnabled ?? true;
-            var enabled = config.Devices.Where(x => x.Enabled).ToList();
             foreach (var group in DeviceAcquisitionRules.SharedBusGroups(enabled))
                 await TickGroupAsync(runtime, group, raised, now, localCollectionEnabled, ct);
-            await runtime.SaveChangesAsync(ct);
+            if (runtime.ChangeTracker.HasChanges())
+                await runtime.SaveChangesAsync(ct);
+            if (raised.Count == 0)
+                return;
             Interlocked.Increment(ref _version);
             NotifyPathChanges(raised);
         }

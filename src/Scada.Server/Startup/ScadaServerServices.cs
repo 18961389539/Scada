@@ -48,6 +48,7 @@ internal static class ScadaServerServices
         builder.Services.AddScadaEngine();
         builder.Services.AddSingleton<Scada.Server.Services.HealthSnapshotService>();
         builder.Services.AddSingleton<Scada.Server.Desktop.DesktopClientRegistry>();
+        builder.Services.AddSingleton<HmiWorkstationPresenceService>();
         builder.Services.AddSingleton<Scada.Server.Desktop.DesktopClientMonitor>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Desktop.DesktopClientMonitor>());
         builder.Services.AddOptions<GatewaySettings>().Bind(builder.Configuration.GetSection("Gateway"))

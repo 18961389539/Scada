@@ -20,7 +20,10 @@ public sealed record Iec61850SclAttribute(
 
 public sealed record Iec61850SclDocument(
     IReadOnlyList<string> IedNames,
-    IReadOnlyList<Iec61850SclAttribute> Attributes);
+    IReadOnlyList<Iec61850SclAttribute> Attributes,
+    int Truncated);
+
+public readonly record struct Iec61850SclText(string? Text, bool TooLarge);
 
 /// <summary>
 /// 离线解析 SCD/ICD/CID。只用 System.Xml，不依赖 MMS 库，也不访问现场设备。
@@ -28,11 +31,38 @@ public sealed record Iec61850SclDocument(
 public static class Iec61850Scl
 {
     public const int MaxAttributes = 5000;
+    /// <summary>单个模板展开的叶子上限。深度已经限制在 8 层，扇出仍会在 8 MB 内放大出远超属性上限的对象。</summary>
+    public const int MaxTemplateLeaves = 20_000;
     public const int MaxXmlBytes = 8 * 1024 * 1024;
+    /// <summary>HTTP 请求上限。比 XML 本体多出一段，用来容纳 multipart 边界和文件头。</summary>
+    public const int MaxRequestBytes = MaxXmlBytes + 64 * 1024;
+
+    public static async Task<Iec61850SclText> ReadUtf8LimitedAsync(Stream stream, int maxBytes, CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxBytes);
+        using var output = new MemoryStream(capacity: Math.Min(maxBytes, 64 * 1024));
+        var buffer = new byte[8192];
+        var total = 0;
+        while (true)
+        {
+            var want = Math.Min(buffer.Length, maxBytes - total + 1);
+            if (want <= 0) return new(null, true);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, want), cancellationToken);
+            if (read == 0) break;
+            if (total > maxBytes - read) return new(null, true);
+            output.Write(buffer, 0, read);
+            total += read;
+        }
+
+        var bytes = output.GetBuffer();
+        var length = (int)output.Length;
+        var offset = length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        return new(Encoding.UTF8.GetString(bytes, offset, length - offset), false);
+    }
 
     public static bool TryParse(string xml, out Iec61850SclDocument document, out string? error)
     {
-        document = new([], []);
+        document = new([], [], 0);
         error = null;
         if (string.IsNullOrWhiteSpace(xml)) { error = "SCL 内容为空"; return false; }
         if (Encoding.UTF8.GetByteCount(xml) > MaxXmlBytes) { error = "SCL 文件过大（最多 8 MB）"; return false; }
@@ -64,10 +94,11 @@ public static class Iec61850Scl
             return false;
         }
 
-        var templates = ReadTemplates(dom.DocumentElement);
+        var templates = ReadTemplates(dom.DocumentElement, out var templateCut);
         var ieds = new List<string>();
         var attributes = new List<Iec61850SclAttribute>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var truncated = 0;
 
         foreach (var ied in Descendants(dom.DocumentElement, "IED"))
         {
@@ -84,13 +115,17 @@ public static class Iec61850Scl
                     var lnType = Attr(ln, "lnType");
                     IReadOnlyList<Leaf> leaves = templates.TryGetValue(lnType, out var fromType)
                         ? fromType
-                        : ReadInstantiated(ln, templates);
+                        : ReadInstantiated(ln, ref truncated);
                     foreach (var leaf in leaves)
                     {
-                        if (attributes.Count >= MaxAttributes) break;
                         var nodeId = $"{logicalDevice}/{lnName}.{leaf.Fc}.{leaf.Path}";
                         if (!Iec61850Reference.TryParse(nodeId, out _, out _)) continue;
                         if (!TryMapType(leaf.BType, out var dataType)) continue;
+                        if (attributes.Count >= MaxAttributes)
+                        {
+                            truncated++;
+                            continue;
+                        }
                         var writable = leaf.Fc is "CO" or "SP" or "SE" or "CF" or "DC";
                         var suggested = UniqueName(names, lnName, leaf.Path);
                         attributes.Add(new(
@@ -100,6 +135,7 @@ public static class Iec61850Scl
                 }
             }
         }
+        if (templateCut) truncated = Math.Max(truncated, 1);
 
         if (ieds.Count == 0)
         {
@@ -107,14 +143,16 @@ public static class Iec61850Scl
             return false;
         }
 
-        document = new(ieds, attributes);
+        document = new(ieds, attributes, truncated);
         return true;
     }
 
     private readonly record struct Leaf(string Fc, string Path, string BType, string? Cdc);
 
-    private static Dictionary<string, List<Leaf>> ReadTemplates(XmlElement root)
+    private static Dictionary<string, List<Leaf>> ReadTemplates(XmlElement root, out bool truncated)
     {
+        truncated = false;
+        var budget = MaxTemplateLeaves;
         var templates = ChildrenNamed(root, "DataTypeTemplates").FirstOrDefault();
         var daTypes = new Dictionary<string, List<(string Name, string BType, string Type)>>(StringComparer.Ordinal);
         var doTypes = new Dictionary<string, DoType>(StringComparer.Ordinal);
@@ -144,14 +182,27 @@ public static class Iec61850Scl
             doTypes[id] = new(Attr(dt, "cdc"), das, sdos);
         }
 
-        foreach (var ln in ChildrenNamed(templates, "LNodeType"))
+        var logicalNodes = ChildrenNamed(templates, "LNodeType");
+        for (var i = 0; i < logicalNodes.Count; i++)
         {
+            var ln = logicalNodes[i];
             var id = Attr(ln, "id");
             if (id.Length == 0) continue;
             var leaves = new List<Leaf>();
+            var cut = false;
             foreach (var d in ChildrenNamed(ln, "DO"))
-                ExpandDo(Attr(d, "name"), Attr(d, "type"), doTypes, daTypes, leaves, 0);
+            {
+                if (ExpandDo(Attr(d, "name"), Attr(d, "type"), doTypes, daTypes, leaves, ref budget, 0))
+                    continue;
+                cut = true;
+                break;
+            }
             lnTypes[id] = leaves;
+            if (cut || (budget <= 0 && i < logicalNodes.Count - 1))
+            {
+                truncated = true;
+                break;
+            }
         }
 
         return lnTypes;
@@ -160,59 +211,75 @@ public static class Iec61850Scl
     private readonly record struct DaRef(string Name, string Fc, string BType, string Type);
     private sealed record DoType(string Cdc, List<DaRef> Das, List<(string Name, string Type)> Sdos);
 
-    private static void ExpandDo(
+    private static bool ExpandDo(
         string prefix, string typeId,
         Dictionary<string, DoType> doTypes,
         Dictionary<string, List<(string Name, string BType, string Type)>> daTypes,
-        List<Leaf> leaves, int depth)
+        List<Leaf> leaves, ref int budget, int depth)
     {
-        if (depth > 8 || !doTypes.TryGetValue(typeId, out var dt)) return;
+        if (depth > 8 || !doTypes.TryGetValue(typeId, out var dt)) return true;
         foreach (var da in dt.Das)
         {
             if (string.IsNullOrEmpty(da.Fc) || string.IsNullOrEmpty(da.Name)) continue;
             var path = prefix.Length == 0 ? da.Name : prefix + "." + da.Name;
             if (IsStruct(da.BType) && da.Type.Length > 0 && daTypes.TryGetValue(da.Type, out var members))
-                ExpandDa(path, da.Fc, dt.Cdc, members, daTypes, leaves, 0);
-            else
-                leaves.Add(new(da.Fc, path, da.BType, dt.Cdc));
+            {
+                if (!ExpandDa(path, da.Fc, dt.Cdc, members, daTypes, leaves, ref budget, 0))
+                    return false;
+            }
+            else if (!TakeLeaf(leaves, new(da.Fc, path, da.BType, dt.Cdc), ref budget))
+                return false;
         }
         foreach (var (name, type) in dt.Sdos)
         {
             if (name.Length == 0) continue;
             var path = prefix.Length == 0 ? name : prefix + "." + name;
-            ExpandDo(path, type, doTypes, daTypes, leaves, depth + 1);
+            if (!ExpandDo(path, type, doTypes, daTypes, leaves, ref budget, depth + 1))
+                return false;
         }
+        return true;
     }
 
-    private static void ExpandDa(
+    private static bool ExpandDa(
         string prefix, string fc, string? cdc,
         List<(string Name, string BType, string Type)> members,
         Dictionary<string, List<(string Name, string BType, string Type)>> daTypes,
-        List<Leaf> leaves, int depth)
+        List<Leaf> leaves, ref int budget, int depth)
     {
-        if (depth > 8) return;
+        if (depth > 8) return true;
         foreach (var (name, bType, type) in members)
         {
             if (name.Length == 0) continue;
             var path = prefix + "." + name;
             if (IsStruct(bType) && type.Length > 0 && daTypes.TryGetValue(type, out var nested))
-                ExpandDa(path, fc, cdc, nested, daTypes, leaves, depth + 1);
-            else
-                leaves.Add(new(fc, path, bType, cdc));
+            {
+                if (!ExpandDa(path, fc, cdc, nested, daTypes, leaves, ref budget, depth + 1))
+                    return false;
+            }
+            else if (!TakeLeaf(leaves, new(fc, path, bType, cdc), ref budget))
+                return false;
         }
+        return true;
     }
 
-    private static List<Leaf> ReadInstantiated(XmlElement ln, Dictionary<string, List<Leaf>> templates)
+    private static bool TakeLeaf(List<Leaf> leaves, Leaf leaf, ref int budget)
+    {
+        if (budget <= 0) return false;
+        leaves.Add(leaf);
+        budget--;
+        return true;
+    }
+
+    private static List<Leaf> ReadInstantiated(XmlElement ln, ref int truncated)
     {
         // 没有 lnType 模板时，尽量从已实例化的 DOI/DAI 收集；缺少功能约束则无法生成合法 NodeId。
-        _ = templates;
         var leaves = new List<Leaf>();
         foreach (var doi in ChildrenNamed(ln, "DOI"))
-            WalkInstantiated(doi, Attr(doi, "name"), leaves);
+            WalkInstantiated(doi, Attr(doi, "name"), leaves, ref truncated);
         return leaves;
     }
 
-    private static void WalkInstantiated(XmlElement node, string prefix, List<Leaf> leaves)
+    private static void WalkInstantiated(XmlElement node, string prefix, List<Leaf> leaves, ref int truncated)
     {
         var daiOrSdi = ChildrenNamed(node, "DAI", "SDI");
         if (daiOrSdi.Count == 0)
@@ -220,7 +287,7 @@ public static class Iec61850Scl
             var fc = Attr(node, "fc");
             var bType = Attr(node, "bType");
             if (fc.Length > 0 && prefix.Length > 0)
-                leaves.Add(new(fc, prefix, bType.Length == 0 ? "FLOAT32" : bType, null));
+                KeepInstantiated(leaves, new(fc, prefix, bType.Length == 0 ? "FLOAT32" : bType, null), ref truncated);
             return;
         }
         foreach (var child in daiOrSdi)
@@ -228,16 +295,22 @@ public static class Iec61850Scl
             var name = Attr(child, "name");
             if (name.Length == 0) continue;
             var path = prefix.Length == 0 ? name : prefix + "." + name;
-            if (Local(child, "SDI")) WalkInstantiated(child, path, leaves);
+            if (Local(child, "SDI")) WalkInstantiated(child, path, leaves, ref truncated);
             else
             {
                 var fc = Attr(child, "fc");
                 if (fc.Length == 0) fc = Attr(node, "fc");
                 var bType = Attr(child, "bType");
                 if (fc.Length > 0)
-                    leaves.Add(new(fc, path, bType.Length == 0 ? "FLOAT32" : bType, null));
+                    KeepInstantiated(leaves, new(fc, path, bType.Length == 0 ? "FLOAT32" : bType, null), ref truncated);
             }
         }
+    }
+
+    private static void KeepInstantiated(List<Leaf> leaves, Leaf leaf, ref int truncated)
+    {
+        if (leaves.Count >= MaxAttributes) truncated++;
+        else leaves.Add(leaf);
     }
 
     private static bool IsStruct(string bType) =>

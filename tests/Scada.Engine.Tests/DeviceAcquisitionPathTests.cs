@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Core.Acquisition;
@@ -8,6 +9,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Data;
 using Scada.Engine.Acquisition;
 
 namespace Scada.Engine.Tests;
@@ -302,6 +304,43 @@ public sealed class DeviceAcquisitionPathTests
     }
 
     [Fact]
+    public async Task IdleTickLeavesTheRuntimeDatabaseAndVersionAlone()
+    {
+        var plain = Device(standbyHost: null, standbyPort: null);
+        var idle = new DeviceAcquisitionPathService(new ThrowingRuntime(), new PathSnapshot(plain), new EmptyCache(), NullLogger<DeviceAcquisitionPathService>.Instance, new MutableRole());
+        var version = idle.Version;
+        await idle.TickAsync(CancellationToken.None);
+        await idle.TickAsync(CancellationToken.None);
+        Assert.Equal(version, idle.Version);
+
+        using var connection = TestRuntime.Open();
+        var options = new DbContextOptionsBuilder<RuntimeDbContext>().UseSqlite(connection).Options;
+        await using (var db = new RuntimeDbContext(options)) await db.Database.MigrateAsync();
+        var device = Device();
+        await using (var db = new RuntimeDbContext(options))
+        {
+            db.DeviceAcquisitionStates.Add(new DeviceAcquisitionState
+            {
+                DeviceId = device.Id,
+                ActivePath = AcquisitionPathKind.Primary,
+                ActivePathId = DeviceAcquisitionRules.PrimaryPathId,
+                ActiveUnhealthySince = ScadaTime.NowMs(),
+                ChangedTs = 1
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var errors = new ErrorLog();
+        var service = new DeviceAcquisitionPathService(new SaveForbiddenRuntime(options), new PathSnapshot(device), new EmptyCache(), errors, new MutableRole());
+        await service.LoadAsync(CancellationToken.None);
+        version = service.Version;
+        await service.TickAsync(CancellationToken.None);
+        await service.TickAsync(CancellationToken.None);
+        Assert.Equal(version, service.Version);
+        Assert.Empty(errors.Messages);
+    }
+
+    [Fact]
     public async Task SwitchingPathMarksCachedValuesUncertainAndRaisesVersion()
     {
         using var connection = TestRuntime.Open();
@@ -327,6 +366,35 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Equal(TagQuality.Uncertain, value!.Quality);
         Assert.Equal(12.5, value.Value);
         Assert.Contains("试验", value.Error);
+    }
+
+    private sealed class ThrowingRuntime : IDbContextFactory<RuntimeDbContext>
+    {
+        public RuntimeDbContext CreateDbContext() => throw new InvalidOperationException("空闲评估不应打开运行库");
+        public Task<RuntimeDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) => Task.FromResult(CreateDbContext());
+    }
+
+    private sealed class SaveForbiddenRuntime(DbContextOptions<RuntimeDbContext> options) : IDbContextFactory<RuntimeDbContext>
+    {
+        public RuntimeDbContext CreateDbContext() => new Guard(options);
+        public Task<RuntimeDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) => Task.FromResult(CreateDbContext());
+
+        private sealed class Guard(DbContextOptions<RuntimeDbContext> options) : RuntimeDbContext(options)
+        {
+            public override int SaveChanges() => throw new InvalidOperationException("空闲评估不应保存运行库");
+            public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromException<int>(new InvalidOperationException("空闲评估不应保存运行库"));
+        }
+    }
+
+    private sealed class ErrorLog : ILogger<DeviceAcquisitionPathService>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Error) Messages.Add(formatter(state, exception));
+        }
     }
 
     private sealed class MutableRole : INodeRole

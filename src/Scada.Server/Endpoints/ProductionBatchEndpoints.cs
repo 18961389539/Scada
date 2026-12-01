@@ -102,7 +102,7 @@ public static class ProductionBatchEndpoints
                 });
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
 
         group.MapPost("/", async (ProductionBatchStartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, ProductionBatchService batches, BatchConfirmationStore confirmations, CancellationToken ct) =>
         {
@@ -121,7 +121,7 @@ public static class ProductionBatchEndpoints
                 return Results.Ok(ListView(batch));
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPost("/{id:int}/abort", async (int id, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, ProductionBatchService batches, CancellationToken ct) =>
         {
@@ -131,7 +131,7 @@ public static class ProductionBatchEndpoints
             if (!(await http.GetAccessAsync()).Has(Permission.Control, batch.AreaId))
                 return await Audit.ForbidAsync(http, $"中止批次 {batch.BatchNumber}", "无该区域的控制权限", "ProductionBatch", id);
             return await batches.AbortAsync(id, ControlEndpoints.Actor(http), ct) ? Results.Accepted() : Results.Conflict(new { message = "批次已结束" });
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
     }
 
     private static async Task<(RecipeTemplate Template, Recipe Recipe, RecipeVersion Version, ControlSequence? Sequence, string? Denied)> LoadAndAuthorizeAsync(

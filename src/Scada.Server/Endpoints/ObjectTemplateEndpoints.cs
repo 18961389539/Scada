@@ -40,19 +40,19 @@ public static class ObjectTemplateEndpoints
             var row = await db.ObjectTemplateVersions.AsNoTracking().FirstOrDefaultAsync(x => x.TemplateId == id && x.Version == version, ct);
             return row is null ? Results.NotFound() : Results.Ok(new { row.Version, Document = ObjectTemplateJson.Read<ObjectTemplateDocument>(row.DocumentJson) });
         });
-        templates.MapPost("/validate", (ObjectTemplateDocument document) => Results.Ok(new { errors = ObjectTemplateValidator.Validate(document) }));
+        templates.MapPost("/validate", (ObjectTemplateDocument document) => Results.Ok(new { errors = ObjectTemplateValidator.Validate(document) })).MarkReadOnlyQuery();
         templates.MapPost("", async (ObjectTemplateSaveRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ObjectTemplateCommandService commands, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             return MapSave(await commands.SaveAsync(db, runtime, null, request.Name, request.Document, request.Revision, http.User.GetUserName(), http.User.GetUserId(), ct), created: true);
-        });
+        }).MarkConfigurationWrite();
         templates.MapPut("/{id:int}", async (int id, ObjectTemplateSaveRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ObjectTemplateCommandService commands, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             return MapSave(await commands.SaveAsync(db, runtime, id, request.Name, request.Document, request.Revision, http.User.GetUserName(), http.User.GetUserId(), ct));
-        });
+        }).MarkConfigurationWrite();
         templates.MapPost("/{id:int}/publish", async (int id, ObjectTemplatePublishRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ObjectTemplateCommandService commands, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -60,7 +60,7 @@ public static class ObjectTemplateEndpoints
             var result = await commands.PublishAsync(db, runtime, id, request.Revision, http.User.GetUserName(), http.User.GetUserId(), ct);
             if (result.Success) return Results.Ok(new { result.Template!.Id, result.Template.Revision, result.Template.LatestVersion });
             return MapObjectError(result);
-        });
+        }).MarkConfigurationWrite();
         templates.MapDelete("/{id:int}", async (int id, int revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -72,11 +72,11 @@ public static class ObjectTemplateEndpoints
             db.ObjectTemplates.Remove(row); AuditAction(runtime, http, $"删除对象模板 {row.Name}");
             try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); } catch (DbUpdateException) { return Collision(); }
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
         templates.MapPost("/{id:int}/instantiate/preview", (int id, ObjectBatchRequest request, ObjectTemplateService service, CancellationToken ct) =>
-            Run(async () => await service.PreviewCreateAsync(id, request, ct)));
+            Run(async () => await service.PreviewCreateAsync(id, request, ct))).MarkReadOnlyQuery();
         templates.MapPost("/{id:int}/instantiate", (int id, ObjectBatchRequest request, HttpContext http, ObjectTemplateService service, ConfigReloader reloader, CancellationToken ct) =>
-            Run(async () => { var result = await service.CreateAsync(id, request, http.User.GetUserId(), http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return result; }));
+            Run(async () => { var result = await service.CreateAsync(id, request, http.User.GetUserId(), http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return result; })).MarkConfigurationWrite();
 
         var instances = app.MapGroup("/api/object-instances").RequireAuthorization(AccessPolicies.GlobalConfigure);
         instances.MapGet("", async (int? templateId, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -97,9 +97,9 @@ public static class ObjectTemplateEndpoints
             var row = await db.ObjectInstances.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
             return row is null ? Results.NotFound() : Results.Ok(new { row.Id, row.Name, row.TemplateId, row.AppliedVersion, row.DeviceId, row.BaseAddress, row.StartAddress, row.ScreenId, row.Revision, Baseline = ObjectTemplateJson.Read<ObjectInstanceBaseline>(row.BaselineJson) });
         });
-        instances.MapPost("/{id:int}/upgrade/preview", (int id, ObjectUpgradeRequest request, ObjectTemplateService service, CancellationToken ct) => Run(async () => await service.PreviewUpgradeAsync(id, request, ct)));
+        instances.MapPost("/{id:int}/upgrade/preview", (int id, ObjectUpgradeRequest request, ObjectTemplateService service, CancellationToken ct) => Run(async () => await service.PreviewUpgradeAsync(id, request, ct))).MarkReadOnlyQuery();
         instances.MapPost("/upgrade", (ObjectUpgradeBatchRequest request, HttpContext http, ObjectTemplateService service, ConfigReloader reloader, CancellationToken ct) =>
-            Run(async () => { var result = await service.UpgradeAsync(request, http.User.GetUserId(), http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return result; }));
+            Run(async () => { var result = await service.UpgradeAsync(request, http.User.GetUserId(), http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return result; })).MarkConfigurationWrite();
         instances.MapDelete("/{id:int}", async (int id, int revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -110,7 +110,7 @@ public static class ObjectTemplateEndpoints
             db.ObjectInstances.Remove(row); AuditAction(runtime, http, $"解除对象模板关联 {row.Name}，保留测点、报警及面板");
             try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); } catch (DbUpdateException) { return Collision(); }
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
     }
     private static IResult MapSave(ObjectTemplateCommandResult result, bool created = false)
     {

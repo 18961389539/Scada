@@ -11,6 +11,9 @@ namespace Scada.Collector.Dnp3;
 /// <summary>内置 DNP3 TCP 主站（出站客户端）。写值只走当前连接；不做从站、安全认证或文件传输。</summary>
 public sealed class Dnp3Driver : IDeviceDriver
 {
+    internal const int MaxReceiveBytes = 64 * 1024;
+    internal const int MaxApplicationBytes = 64 * 1024;
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private TcpClient? _tcp;
     private NetworkStream? _stream;
@@ -22,51 +25,59 @@ public sealed class Dnp3Driver : IDeviceDriver
     private long _lastEventTs;
     private long _lastIntegrityTs;
     private bool _integrityComplete;
-    private byte[] _rx = [];
+    private byte[] _rx = new byte[256];
+    private int _rxCount;
+    private int _unsyncedBytes;
 
     public bool IsConnected => _tcp is { Connected: true } && _stream is not null;
     public string? LastError { get; private set; }
 
     public async Task ConnectAsync(Device device, CancellationToken cancellationToken = default)
     {
-        Disconnect();
-        _options = ProtocolCatalog.Options<Dnp3DeviceOptions>(device);
-        _device = device;
-        _points.Clear();
-        _rx = [];
-        _integrityComplete = false;
-        _transportSeq = 0;
-        _appSeq = 0;
-        var tcp = new TcpClient { NoDelay = true };
+        await _gate.WaitAsync(cancellationToken);
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(Math.Max(500, device.TimeoutMs));
-            try { await tcp.ConnectAsync(device.Host, device.Port, deadline.Token); }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            Disconnect();
+            _options = ProtocolCatalog.Options<Dnp3DeviceOptions>(device);
+            _device = device;
+            _points.Clear();
+            _rxCount = 0;
+            _unsyncedBytes = 0;
+            _integrityComplete = false;
+            _transportSeq = 0;
+            _appSeq = 0;
+            var tcp = new TcpClient { NoDelay = true };
+            try
             {
-                throw new TimeoutException($"连接 {device.Host}:{device.Port} 超时");
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(Math.Max(500, device.TimeoutMs));
+                try { await tcp.ConnectAsync(device.Host, device.Port, deadline.Token); }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"连接 {device.Host}:{device.Port} 超时");
+                }
+                _tcp = tcp;
+                _stream = tcp.GetStream();
+                await TryResetLinkAsync(cancellationToken);
+                await PollAsync(Dnp3Codec.IntegrityRequest(NextApp()), cancellationToken);
+                _integrityComplete = true;
+                _lastIntegrityTs = Environment.TickCount64;
+                _lastEventTs = _lastIntegrityTs;
+                if (_options.ClockSync)
+                    await TryClockSyncAsync(cancellationToken);
+                if (_options.EnableUnsolicited)
+                    await TryEnableUnsolicitedAsync(cancellationToken);
+                LastError = null;
             }
-            _tcp = tcp;
-            _stream = tcp.GetStream();
-            await TryResetLinkAsync(cancellationToken);
-            await PollAsync(Dnp3Codec.IntegrityRequest(NextApp()), cancellationToken);
-            _integrityComplete = true;
-            _lastIntegrityTs = Environment.TickCount64;
-            _lastEventTs = _lastIntegrityTs;
-            if (_options.ClockSync)
-                await TryClockSyncAsync(cancellationToken);
-            if (_options.EnableUnsolicited)
-                await TryEnableUnsolicitedAsync(cancellationToken);
-            LastError = null;
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                Close(ex.Message);
+                tcp.Dispose();
+                throw;
+            }
         }
-        catch (Exception ex)
-        {
-            LastError = ex.Message;
-            Close(ex.Message);
-            tcp.Dispose();
-            throw;
-        }
+        finally { _gate.Release(); }
     }
 
     public async Task<IReadOnlyList<RawTagValue>> ReadAsync(Device device, ReadPlan plan, CancellationToken cancellationToken = default)
@@ -116,13 +127,13 @@ public sealed class Dnp3Driver : IDeviceDriver
         if (!Dnp3Address.TryParse(tag.NodeId, out var address, out var error))
             throw new InvalidOperationException(error);
         if (address.Command is null) throw new InvalidOperationException("测点未配置命令");
-        if (!IsConnected) throw new IOException("DNP3 连接已断开，命令未下发");
-        var app = address.Command == Dnp3Command.Crob
-            ? Dnp3Codec.CrobOperate(NextApp(), address.Index, value != 0)
-            : Dnp3Codec.AnalogOperate(NextApp(), address.Index, value);
         await _gate.WaitAsync(cancellationToken);
         try
         {
+            if (!IsConnected) throw new IOException("DNP3 连接已断开，命令未下发");
+            var app = address.Command == Dnp3Command.Crob
+                ? Dnp3Codec.CrobOperate(NextApp(), address.Index, value != 0)
+                : Dnp3Codec.AnalogOperate(NextApp(), address.Index, value);
             await PollAsync(app, cancellationToken);
             LastError = null;
         }
@@ -164,19 +175,47 @@ public sealed class Dnp3Driver : IDeviceDriver
         catch { }
     }
 
+    // 应用层序号只在持有 _gate 时分配。应答必须序号一致且不是非请求上送；
+    // 插进来的非请求上送先入库，需要确认时回确认，然后继续等本次请求。
     private async Task PollAsync(byte[] application, CancellationToken ct)
     {
+        var seq = Dnp3Codec.ApplicationSequence(application[0]);
         var user = Dnp3Codec.WrapUser(NextTransport(), application);
         await SendLinkAsync(Dnp3Codec.MasterUnconfirmed, user, ct);
-        var apdu = await ReadApplicationAsync(ct);
-        if (!Dnp3Codec.TryParseApplication(apdu, out var points, out var iin, out _, out var acks, out var error))
-            throw new IOException(error ?? "无法解析 DNP3 响应");
-        if (Dnp3Codec.RequestError(iin) is string iinError)
-            throw new IOException(iinError);
-        if (acks.Select(ack => Dnp3Codec.ControlStatusError(ack.Status)).FirstOrDefault(item => item is not null) is string statusError)
-            throw new IOException(statusError);
+        var deadline = Environment.TickCount64 + Math.Max(500, _device?.TimeoutMs ?? 3000);
+        while (true)
+        {
+            var apdu = await ReadApplicationAsync(ct, deadline);
+            if (!Dnp3Codec.TryParseApplication(apdu, out var points, out var iin, out var unsolicited, out var acks, out var error))
+                throw new IOException(error ?? "无法解析 DNP3 响应");
+            if (unsolicited)
+            {
+                Apply(points);
+                if (Dnp3Codec.RequestsConfirm(apdu[0]))
+                    await SendConfirmAsync(Dnp3Codec.ApplicationSequence(apdu[0]), ct);
+                continue;
+            }
+            if (Dnp3Codec.ApplicationSequence(apdu[0]) != seq)
+                continue;
+            Apply(points);
+            if (Dnp3Codec.RequestError(iin) is string iinError)
+                throw new IOException(iinError);
+            if (acks.Select(ack => Dnp3Codec.ControlStatusError(ack.Status)).FirstOrDefault(item => item is not null) is string statusError)
+                throw new IOException(statusError);
+            return;
+        }
+    }
+
+    private void Apply(IEnumerable<Dnp3Point> points)
+    {
         foreach (var point in points)
             _points[(point.Kind, point.Index)] = point;
+    }
+
+    private async Task SendConfirmAsync(int seq, CancellationToken ct)
+    {
+        var user = Dnp3Codec.WrapUser(NextTransport(), Dnp3Codec.Confirm(seq));
+        await SendLinkAsync(Dnp3Codec.MasterUnconfirmed, user, ct);
     }
 
     private async Task DrainUnsolicitedAsync(CancellationToken ct)
@@ -186,11 +225,13 @@ public sealed class Dnp3Driver : IDeviceDriver
         {
             while (_stream.DataAvailable)
             {
-                var apdu = await ReadApplicationAsync(ct);
-                if (!Dnp3Codec.TryParseApplication(apdu, out var points, out _, out _, out _))
+                var deadline = Environment.TickCount64 + Math.Max(500, _device?.TimeoutMs ?? 3000);
+                var apdu = await ReadApplicationAsync(ct, deadline);
+                if (!Dnp3Codec.TryParseApplication(apdu, out var points, out _, out var unsolicited, out _, out _))
                     break;
-                foreach (var point in points)
-                    _points[(point.Kind, point.Index)] = point;
+                Apply(points);
+                if (unsolicited && Dnp3Codec.RequestsConfirm(apdu[0]))
+                    await SendConfirmAsync(Dnp3Codec.ApplicationSequence(apdu[0]), ct);
             }
         }
         catch { }
@@ -206,13 +247,14 @@ public sealed class Dnp3Driver : IDeviceDriver
         await _stream.FlushAsync(ct);
     }
 
-    private async Task<byte[]> ReadApplicationAsync(CancellationToken ct)
+    private async Task<byte[]> ReadApplicationAsync(CancellationToken ct, long deadline)
     {
         var assembled = new List<byte>();
-        var deadline = Environment.TickCount64 + Math.Max(500, _device?.TimeoutMs ?? 3000);
         while (true)
         {
-            var remain = (int)Math.Max(1, deadline - Environment.TickCount64);
+            if (Environment.TickCount64 >= deadline)
+                throw new TimeoutException("等待 DNP3 响应超时");
+            var remain = (int)Math.Min(int.MaxValue, deadline - Environment.TickCount64);
             using var slice = CancellationTokenSource.CreateLinkedTokenSource(ct);
             slice.CancelAfter(remain);
             Dnp3LinkFrame frame;
@@ -227,7 +269,14 @@ public sealed class Dnp3Driver : IDeviceDriver
             var fir = (transport & 0x80) != 0;
             var fin = (transport & 0x40) != 0;
             if (fir) assembled.Clear();
-            assembled.AddRange(frame.UserData.AsSpan(1).ToArray());
+            var payload = frame.UserData.AsSpan(1);
+            if ((long)assembled.Count + payload.Length > MaxApplicationBytes)
+            {
+                Close("DNP3 应用层报文超过上限");
+                throw new IOException("DNP3 应用层报文超过上限");
+            }
+            if (payload.Length > 0)
+                assembled.AddRange(payload.ToArray());
             if (fin) return assembled.ToArray();
         }
     }
@@ -238,28 +287,65 @@ public sealed class Dnp3Driver : IDeviceDriver
         var chunk = new byte[256];
         while (true)
         {
-            var scan = TryTakeFrame(ref _rx, out var frame, out var error);
-            if (scan == Dnp3FrameScan.Ready) return frame;
+            var scan = TryTakeFrame(out var frame, out var error);
+            if (scan == Dnp3FrameScan.Ready)
+            {
+                _unsyncedBytes = 0;
+                return frame;
+            }
             if (scan == Dnp3FrameScan.Invalid)
             {
-                if (_rx.Length > 0) { _rx = _rx[1..]; continue; }
+                if (_rxCount > 0)
+                {
+                    DiscardRx(1);
+                    if (++_unsyncedBytes > MaxReceiveBytes)
+                    {
+                        Close("DNP3 接收缓冲超过上限");
+                        throw new IOException("DNP3 接收缓冲超过上限");
+                    }
+                    continue;
+                }
                 throw new IOException(error ?? "DNP3 帧无效");
             }
-            var n = await _stream.ReadAsync(chunk, ct);
+            if (_rxCount >= MaxReceiveBytes)
+            {
+                Close("DNP3 接收缓冲超过上限");
+                throw new IOException("DNP3 接收缓冲超过上限");
+            }
+            var space = MaxReceiveBytes - _rxCount;
+            var n = await _stream.ReadAsync(chunk.AsMemory(0, Math.Min(chunk.Length, space)), ct);
             if (n == 0) throw new IOException("DNP3 连接已关闭");
-            var next = new byte[_rx.Length + n];
-            _rx.CopyTo(next, 0);
-            chunk.AsSpan(0, n).CopyTo(next.AsSpan(_rx.Length));
-            _rx = next;
+            EnsureRx(_rxCount + n);
+            chunk.AsSpan(0, n).CopyTo(_rx.AsSpan(_rxCount));
+            _rxCount += n;
         }
     }
 
-    private static Dnp3FrameScan TryTakeFrame(ref byte[] buffer, out Dnp3LinkFrame frame, out string? error)
+    private Dnp3FrameScan TryTakeFrame(out Dnp3LinkFrame frame, out string? error)
     {
-        ReadOnlySpan<byte> span = buffer;
+        ReadOnlySpan<byte> span = _rx.AsSpan(0, _rxCount);
         var scan = Dnp3Codec.TryReadLink(ref span, out frame, out error);
-        if (scan == Dnp3FrameScan.Ready) buffer = span.Length == 0 ? [] : span.ToArray();
+        if (scan == Dnp3FrameScan.Ready)
+            DiscardRx(_rxCount - span.Length);
         return scan;
+    }
+
+    private void EnsureRx(int needed)
+    {
+        if (_rx.Length >= needed) return;
+        var size = Math.Max(256, _rx.Length);
+        while (size < needed) size = Math.Min(MaxReceiveBytes, size * 2);
+        var grown = new byte[Math.Max(size, needed)];
+        _rx.AsSpan(0, _rxCount).CopyTo(grown);
+        _rx = grown;
+    }
+
+    private void DiscardRx(int count)
+    {
+        if (count <= 0) return;
+        if (count >= _rxCount) { _rxCount = 0; return; }
+        Buffer.BlockCopy(_rx, count, _rx, 0, _rxCount - count);
+        _rxCount -= count;
     }
 
     private int NextTransport() => _transportSeq++ & 0x3F;
@@ -272,5 +358,7 @@ public sealed class Dnp3Driver : IDeviceDriver
         try { _tcp?.Dispose(); } catch { }
         _stream = null;
         _tcp = null;
+        _rxCount = 0;
+        _unsyncedBytes = 0;
     }
 }

@@ -35,33 +35,33 @@ public static class GatewayEndpoints
         {
             await service.DiscardDeadLetterAsync(id, streamId, sequence, http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             return Results.NoContent();
-        }));
+        })).MarkConfigurationWrite();
         admin.MapPost("/{id:int}/dead-letters/{streamId:guid}/{sequence:long}/preview", (int id, Guid streamId, long sequence, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
-            Results.Ok(await service.PreviewDeadLetterAsync(id, streamId, sequence, ct))));
+            Results.Ok(await service.PreviewDeadLetterAsync(id, streamId, sequence, ct)))).MarkReadOnlyQuery();
         admin.MapPost("/{id:int}/dead-letters/{streamId:guid}/{sequence:long}/replay", (int id, Guid streamId, long sequence, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
-            Results.Ok(await service.ReplayDeadLetterAsync(id, streamId, sequence, http.User.GetUserId()!.Value, http.User.GetUserName(), ct))));
+            Results.Ok(await service.ReplayDeadLetterAsync(id, streamId, sequence, http.User.GetUserId()!.Value, http.User.GetUserName(), ct)))).MarkConfigurationWrite();
         admin.MapGet("/assignments/{deviceId:int}", (int deviceId, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.AssignmentInfoAsync(deviceId, ct))));
         admin.MapPost("", (GatewayCreateRequest request, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var created = await service.CreateAsync(request.Name, http.User.GetUserId()!.Value, http.User.GetUserName(), ct);
             return Results.Created($"/api/gateways/{created.Id}", new { created.Id, created.Token });
-        }));
+        })).MarkConfigurationWrite();
         admin.MapPut("/{id:int}", (int id, GatewayUpdateRequest request, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
-        { await service.ChangeAsync(id, request.Name, request.Enabled, false, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(); }));
+        { await service.ChangeAsync(id, request.Name, request.Enabled, false, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(); })).MarkConfigurationWrite();
         admin.MapPost("/{id:int}/rotate-key", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
-        { var token = await service.ChangeAsync(id, null, null, true, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(new { token }); }));
+        { var token = await service.ChangeAsync(id, null, null, true, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(new { token }); })).MarkConfigurationWrite();
         admin.MapPost("/{id:int}/release-session", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
-        { await service.ChangeAsync(id, null, null, false, true, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(); }));
+        { await service.ChangeAsync(id, null, null, false, true, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(); })).MarkConfigurationWrite();
         admin.MapPost("/assignments/{deviceId:int}", (int deviceId, GatewayAssignmentRequest request, GatewayCenterService service, ConfigReloader reloader, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (request.ExpectedDisabledSinceTs is < 0) throw new GatewayRequestException(400, "设备停用时间无效");
             var condition = request.ExpectedDisabledSinceTs is long ts ? new GatewayAssignmentCondition(request.ExpectedGatewayId, ts) : null;
             await service.AssignAsync(deviceId, request.GatewayId, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, condition); await reloader.ReloadAsync(ct); return Results.Ok();
-        }));
+        })).MarkConfigurationWrite();
 
         var agent = app.MapGroup("/api/gateway-agent").RequireAuthorization("GatewayAgent");
         agent.MapPost("/hello", (GatewayHello request, GatewayCenterService service, HttpContext http, CancellationToken ct) =>
-            Run(http, async () => Results.Ok(await service.HelloAsync(Caller(http), request, ct))));
+            Run(http, async () => Results.Ok(await service.HelloAsync(Caller(http), request, ct)))).MarkConfigurationWrite();
         agent.MapGet("/configuration", (GatewayCenterService service, HttpContext http, CancellationToken ct) =>
             Run(http, async () =>
             {
@@ -71,19 +71,19 @@ public static class GatewayEndpoints
                 http.Response.Headers.ETag = $"\"{configuration.Revision}\""; return Results.Ok(configuration);
             }));
         agent.MapPost("/heartbeat", (GatewayHeartbeat request, GatewayCenterService service, HttpContext http, CancellationToken ct) =>
-            Run(http, async () => Results.Ok(await service.HeartbeatAsync(Caller(http), Session(http), request, ct))));
+            Run(http, async () => Results.Ok(await service.HeartbeatAsync(Caller(http), Session(http), request, ct)))).MarkConfigurationWrite();
         agent.MapPost("/goodbye", (GatewayCenterService service, HttpContext http, CancellationToken ct) =>
-            Run(http, async () => Results.Ok(await service.GoodbyeAsync(Caller(http), Session(http), ct))));
+            Run(http, async () => Results.Ok(await service.GoodbyeAsync(Caller(http), Session(http), ct)))).MarkConfigurationWrite();
         agent.MapGet("/commands", (GatewayCenterService service, HttpContext http, CancellationToken ct) =>
             Run(http, async () => Results.Ok(await service.CommandOffersAsync(Caller(http), Session(http), ct))));
         agent.MapPost("/commands/{id:guid}/authorize", (Guid id, GatewayCenterService service, HttpContext http, CancellationToken ct) =>
-            Run(http, async () => Results.Ok(await service.AuthorizeCommandAsync(Caller(http), Session(http), id, ct))));
+            Run(http, async () => Results.Ok(await service.AuthorizeCommandAsync(Caller(http), Session(http), id, ct)))).MarkConfigurationWrite();
         agent.MapPost("/command-results", (GatewayCommandReceipt receipt, GatewayCenterService service, HttpContext http, CancellationToken ct) =>
-            Run(http, async () => Results.Ok(await service.ReceiveCommandResultAsync(Caller(http), Session(http), receipt, ct))));
+            Run(http, async () => Results.Ok(await service.ReceiveCommandResultAsync(Caller(http), Session(http), receipt, ct)))).MarkConfigurationWrite();
         agent.MapGet("/engineering", (Guid? active, GatewayCenterService service, HttpContext http, CancellationToken ct) =>
             Run(http, async () => Results.Ok(await service.EngineeringOfferAsync(Caller(http), Session(http), active, ct))));
         agent.MapPost("/engineering-results", (GatewayEngineeringReply reply, GatewayCenterService service, HttpContext http, CancellationToken ct) =>
-            Run(http, async () => Results.Ok(await service.EngineeringReplyAsync(Caller(http), Session(http), reply, ct))));
+            Run(http, async () => Results.Ok(await service.EngineeringReplyAsync(Caller(http), Session(http), reply, ct)))).MarkConfigurationWrite();
         agent.MapPost("/telemetry", (GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var session = Session(http);
@@ -93,7 +93,7 @@ public static class GatewayEndpoints
             { if (memory.Length + count > GatewaySettings.MaxPacketBytes) throw new GatewayRequestException(413, "网关数据包过大"); await memory.WriteAsync(buffer.AsMemory(0, count), ct); }
             var payload = new UTF8Encoding(false, true).GetString(memory.GetBuffer(), 0, (int)memory.Length);
             return Results.Ok(await service.AcceptAsync(Caller(http), session, payload, http.Request.Headers["X-Scada-Payload-Sha256"].ToString(), ct));
-        }));
+        })).MarkConfigurationWrite();
     }
     private static GatewayCaller Caller(HttpContext http) => new(int.Parse(http.User.FindFirstValue("gateway-id")!), http.User.FindFirstValue("gateway-key-stamp")!);
     private static string? ExpectedRevision(HttpContext http)

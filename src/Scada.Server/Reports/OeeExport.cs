@@ -15,7 +15,7 @@ public static class OeeExport
         string L(string s) => Localizer.T(s, locale);
         string Pct(double? v) => v is null ? "" : (v.Value * 100).ToString("0.00", CultureInfo.InvariantCulture);
         string Num(double? v, string f = "0.##") => v is null ? "" : v.Value.ToString(f, CultureInfo.InvariantCulture);
-        string Ts(long ms) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone).ToString("yyyy-MM-dd HH:mm:ss");
+        string Ts(long ms) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone).ToString("yyyy-MM-dd HH:mm:ss", Scada.Engine.Reports.ReportCultures.Display(locale));
         var k = report.Kpi;
         return
         [

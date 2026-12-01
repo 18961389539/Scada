@@ -206,7 +206,7 @@ public static class AlarmEndpoints
 
             var alarm = await alarmService.AckAsync(id, http.User.GetUserName(), request?.Note, cancellationToken);
             return alarm is not null ? Results.Ok(new { success = true, alarm = View(alarm, await http.GetAccessAsync()) }) : Results.NotFound();
-        }).RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>();
+        }).RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>().RequireControlSession();
 
         group.MapPost("/{id:int}/notes", async (
             int id,
@@ -221,7 +221,7 @@ public static class AlarmEndpoints
             if (await RequireAlarmAsync(http, runtime, id, $"报警备注 #{id}", cancellationToken) is { } denied) return denied;
             var activity = await alarmService.AddNoteAsync(id, http.User.GetUserName(), request.Note, cancellationToken);
             return activity is null ? Results.NotFound() : Results.Ok(activity);
-        }).RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>();
+        }).RequireAuthorization(AccessPolicies.AckAlarm).AddEndpointFilter<AuditFailuresFilter>().RequireControlSession();
 
         // 实时概况：各状态数量、暂挂/停用数、10 分钟洪水检测。
         group.MapGet("/summary", async (HttpContext http, AlarmService alarmService, AlarmKpiService kpi, AlarmShelfService shelf,

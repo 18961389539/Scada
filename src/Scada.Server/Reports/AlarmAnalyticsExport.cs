@@ -40,7 +40,7 @@ public static class AlarmAnalyticsExport
     public static List<Section> Sections(AlarmAnalyticsReport report, TimeZoneInfo zone, string locale)
     {
         string L(string s) => Localizer.T(s, locale);
-        string T(long ts) => ReportExcel.Local(ts, zone);
+        string T(long ts) => ReportExcel.Local(ts, zone, locale);
         string Lv(string level) => L(Levels.GetValueOrDefault(level, level));
         string Kv(IReadOnlyDictionary<string, double> d) => string.Join("; ", d.Select(x => $"{L(FieldLabels.GetValueOrDefault(x.Key, x.Key))}={x.Value.ToString("0.##", CultureInfo.InvariantCulture)}"));
         var k = report.Kpi; var th = report.Thresholds;

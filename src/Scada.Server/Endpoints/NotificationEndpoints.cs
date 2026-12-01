@@ -70,7 +70,7 @@ public static class NotificationEndpoints
             await runtimeDb.SaveChangesAsync(ct);
             await dispatcher.RefreshStatsAsync(ct);
             return Results.Ok(new { acknowledged = updated });
-        });
+        }).MarkConfigurationWrite();
         outbox.MapPost("/retry", async (OutboxRetryRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, AlarmNotificationDispatcher dispatcher, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
@@ -90,7 +90,7 @@ public static class NotificationEndpoints
             if (result.Retried > 0) await dispatcher.DrainAsync(ct);
             else await dispatcher.RefreshStatsAsync(ct);
             return Results.Ok(new { retried = result.Retried, skipped = result.Skipped, reasons = result.Reasons });
-        });
+        }).MarkConfigurationWrite();
 
         var channels = app.MapGroup("/api/notification-channels").AddEndpointFilter<AuditFailuresFilter>();
         // 路由编辑需要选通道，区域配置员可读通道列表（凭据已脱敏）。
@@ -113,7 +113,7 @@ public static class NotificationEndpoints
             runtimeDb.OperationLogs.Add(Audit.Change(http, $"创建通知通道：{channel.Name}", "NotificationChannel", channel.Id, null, AuditView(channel)));
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Created($"/api/notification-channels/{channel.Id}", View(channel));
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         channels.MapPut("/{id:int}", async (int id, NotificationChannelRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ISecretProtector secrets, CancellationToken ct) =>
         {
@@ -131,7 +131,7 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(View(channel));
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         channels.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -145,7 +145,7 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         channels.MapPost("/{id:int}/test", async (int id, ChannelTestRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, AlarmNotificationDispatcher dispatcher, CancellationToken ct) =>
         {
@@ -167,7 +167,7 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(new { success = result == "成功", message = result });
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         var shifts = app.MapGroup("/api/duty-shifts").AddEndpointFilter<AuditFailuresFilter>();
         shifts.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -188,7 +188,7 @@ public static class NotificationEndpoints
             runtimeDb.OperationLogs.Add(Audit.Change(http, $"创建班次：{shift.Name}", "DutyShift", shift.Id, null, shift));
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Created($"/api/duty-shifts/{shift.Id}", shift);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         shifts.MapPut("/{id:int}", async (int id, DutyShiftRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -203,7 +203,7 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(shift);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         shifts.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -217,7 +217,7 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         var routes = app.MapGroup("/api/notification-routes").AddEndpointFilter<AuditFailuresFilter>();
         routes.MapGet("", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -240,7 +240,7 @@ public static class NotificationEndpoints
             runtimeDb.OperationLogs.Add(Audit.Change(http, $"创建通知路由：{route.Name}", "NotificationRoute", route.Id, null, route));
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Created($"/api/notification-routes/{route.Id}", route);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         routes.MapPut("/{id:int}", async (int id, NotificationRouteRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -264,7 +264,7 @@ public static class NotificationEndpoints
             }
             await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(route);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         routes.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -278,7 +278,7 @@ public static class NotificationEndpoints
             await db.SaveChangesAsync(ct);
             await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }
 
     private static bool CanRoute(AccessContext access, int? areaId) =>

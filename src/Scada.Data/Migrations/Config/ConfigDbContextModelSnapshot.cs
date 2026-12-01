@@ -2208,6 +2208,12 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int?>("ParentId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1L);
+
                     b.Property<int>("SortOrder")
                         .HasColumnType("INTEGER");
 
@@ -2293,6 +2299,12 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(1L);
 
                     b.Property<string>("UpdatedBy")
                         .IsRequired()

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Calculations;
+using Scada.Core.Configuration;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
@@ -121,10 +122,16 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
             { Error(entry, parentError); continue; }
             if (await ProcessScreenFolderRules.EnsureUniqueNameAsync(Db, incoming.AreaId, incoming.ParentId, incoming.Name, existing?.Id, ct) is string uniqueError)
             { Error(entry, uniqueError); continue; }
-            if (existing is null) { incoming.Id = 0; Db.ProcessScreenFolders.Add(incoming); }
+            if (existing is null)
+            {
+                incoming.Id = 0;
+                if (incoming.Revision < 1) incoming.Revision = ConfigRevision.Initial;
+                Db.ProcessScreenFolders.Add(incoming);
+            }
             else
             {
                 incoming.Id = existing.Id;
+                incoming.Revision = ConfigRevision.Next(existing.Revision);
                 Db.Entry(existing).CurrentValues.SetValues(incoming);
             }
         }

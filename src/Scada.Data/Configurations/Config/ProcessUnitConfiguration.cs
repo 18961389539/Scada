@@ -14,6 +14,7 @@ public sealed class ProcessUnitConfiguration : IEntityTypeConfiguration<ProcessU
         entity.Property(x => x.Description).HasMaxLength(200);
         entity.Property(x => x.EquipmentModulesJson).IsRequired().HasMaxLength(4000);
         entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => new { x.AreaId, x.Name }).IsUnique();
         entity.HasOne<Area>().WithMany().HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.Restrict);
     }

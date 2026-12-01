@@ -2,6 +2,7 @@ using Scada.Core.Security;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Scada.Core.Configuration;
 using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Core.Options;
@@ -14,7 +15,8 @@ namespace Scada.Server.Endpoints;
 
 public sealed record ScreenCreateRequest(string Name, int? AreaId = null, int? FolderId = null);
 public sealed record ScreenSaveRequest(string Name, int Revision, ScreenDocument Document, int? AreaId = null, bool UpdateArea = false, int? FolderId = null, bool UpdateFolder = false);
-public sealed record ScreenFolderRequest(string Name, int? AreaId = null, int? ParentId = null, int SortOrder = 0);
+public sealed record ScreenFolderRequest(string Name, int? AreaId = null, int? ParentId = null, int SortOrder = 0, long? Revision = null);
+public sealed record ScreenFolderView(int Id, int? AreaId, int? ParentId, string Name, int SortOrder, long Revision);
 public sealed record ScreenFolderMoveRequest(int? FolderId);
 public sealed record ScreenRevisionRequest(int Revision, string? Note = null);
 public sealed record ScreenRollbackRequest(int Revision, int TargetRevision, string? Note);
@@ -101,12 +103,12 @@ public static class ScreenEndpoints
                 visible.UnionWith(access.AreasWith(Permission.Configure) ?? new HashSet<int>());
                 folders = folders.Where(x => x.AreaId is null || visible.Contains(x.AreaId.Value)).ToList();
             }
-            return Results.Ok(folders);
-        });
+            return Results.Ok(folders.Select(FolderView).ToList());
+        }).Produces<IReadOnlyList<ScreenFolderView>>();
         group.MapPost("/folders", async (ScreenFolderRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
-            await SaveFolderAsync(null, request, http, factory, ct)).RequireAuthorization(AccessPolicies.Configure);
+            await SaveFolderAsync(null, request, http, factory, ct)).RequireAuthorization(AccessPolicies.Configure).Produces<ScreenFolderView>().MarkConfigurationWrite();
         group.MapPut("/folders/{id:int}", async (int id, ScreenFolderRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
-            await SaveFolderAsync(id, request, http, factory, ct)).RequireAuthorization(AccessPolicies.Configure);
+            await SaveFolderAsync(id, request, http, factory, ct)).RequireAuthorization(AccessPolicies.Configure).Produces<ScreenFolderView>().Produces(StatusCodes.Status409Conflict).MarkConfigurationWrite();
         group.MapPut("/{id:int}/folder", async (int id, ScreenFolderMoveRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -118,7 +120,7 @@ public static class ScreenEndpoints
             screen.FolderId = request.FolderId;
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { screen.Id, screen.AreaId, screen.FolderId });
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapDelete("/folders/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -126,13 +128,18 @@ public static class ScreenEndpoints
             if (row is null) return Results.NotFound();
             if (!Screens.ScreenAreaRules.CanEdit(await http.GetAccessAsync(), row.AreaId)) return Denied();
             var children = await db.ProcessScreenFolders.Where(x => x.ParentId == id).ToListAsync(ct);
-            foreach (var child in children) child.ParentId = row.ParentId;
+            foreach (var child in children)
+            {
+                child.ParentId = row.ParentId;
+                child.Revision = ConfigRevision.Next(child.Revision);
+            }
             var screens = await db.ProcessScreens.Where(x => x.FolderId == id).ToListAsync(ct);
             foreach (var screen in screens) screen.FolderId = row.ParentId;
             db.ProcessScreenFolders.Remove(row);
-            await db.SaveChangesAsync(ct);
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateConcurrencyException) { return FolderConflict(null); }
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapGet("/{id:int}", async (int id, bool? draft, long? asOf, int? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -198,7 +205,7 @@ public static class ScreenEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             return MapWrite(await screens.CreateAsync(db, runtime, request.Name, request.AreaId, http.User.GetUserName(), http.User.GetUserId(), ct, request.FolderId), created: true);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (int id, ScreenSaveRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenCommandService screens, CancellationToken ct) =>
         {
@@ -210,14 +217,14 @@ public static class ScreenEndpoints
             var nextArea = request.UpdateArea ? request.AreaId : current.AreaId;
             if (!Screens.ScreenAreaRules.CanEdit(access, current.AreaId) || !Screens.ScreenAreaRules.CanEdit(access, nextArea)) return Denied();
             return MapWrite(await screens.SaveDraftAsync(db, runtime, id, request.Name, request.Revision, request.Document, request.AreaId, request.UpdateArea, http.User.GetUserName(), http.User.GetUserId(), ct, request.FolderId, request.UpdateFolder));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/validate", async (ScreenDocument document, int? screenId, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var (issues, warnings) = await ValidateReferencesAsync(db, document, screenId, ct);
             return Results.Ok(new { issues, warnings });
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery();
 
         group.MapGet("/{id:int}/versions", async (int id, int? limit, int? beforeRevision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -284,10 +291,10 @@ public static class ScreenEndpoints
             });
         }).RequireAuthorization(AccessPolicies.Configure);
         group.MapPost("/{id:int}/publish", (int id, ScreenRevisionRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenCommandService screens, CancellationToken ct) =>
-            PublishAsync(id, request.Revision, null, request.Note, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure);
+            PublishAsync(id, request.Revision, null, request.Note, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/rollback", (int id, ScreenRollbackRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenCommandService screens, CancellationToken ct) =>
-            PublishAsync(id, request.Revision, request.TargetRevision, request.Note, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure);
+            PublishAsync(id, request.Revision, request.TargetRevision, request.Note, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         // 运行端异常上报：只写健康摘要与审计，不改变画面配置；同一画面同类异常由服务端节流。
         group.MapPost("/{id:int}/runtime-report", async (int id, ScreenRuntimeReportRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenRuntimeHealth health, CancellationToken ct) =>
@@ -317,7 +324,7 @@ public static class ScreenEndpoints
             });
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization();
+        }).RequireAuthorization().MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, int revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -343,11 +350,11 @@ public static class ScreenEndpoints
             try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); await runtime.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Conflict(); }
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/actions/{nodeId}", (int id, string nodeId, ScreenCommandRequest request,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlCommandService commands, MomentaryControlService momentary, CancellationToken ct) =>
-            Screens.ScreenActions.ExecuteAsync(id, nodeId, request, http, factory, commands, momentary, ct)).RequireAuthorization(AccessPolicies.Control);
+            Screens.ScreenActions.ExecuteAsync(id, nodeId, request, http, factory, commands, momentary, ct)).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
     }
 
     private static async Task<IResult> PublishAsync(int id, int revision, int? targetRevision, string? note, HttpContext http,
@@ -380,6 +387,8 @@ public static class ScreenEndpoints
         await using var db = await factory.CreateDbContextAsync(ct);
         var row = id is int fid ? await db.ProcessScreenFolders.SingleOrDefaultAsync(x => x.Id == fid, ct) : null;
         if (id is not null && row is null) return Results.NotFound();
+        if (row is not null && !ConfigRevision.TryAccept(row.Revision, request.Revision, out var revisionIssue))
+            return FolderConflict(revisionIssue);
         var areaId = row?.AreaId ?? request.AreaId;
         if (row is not null && request.AreaId is int requested && requested != row.AreaId)
             return EndpointHelpers.BadRequest("文件夹所属区域不能修改");
@@ -392,13 +401,25 @@ public static class ScreenEndpoints
             return EndpointHelpers.BadRequest(parentError);
         if (await Screens.ProcessScreenFolderRules.EnsureUniqueNameAsync(db, areaId, parentId, name, id, ct) is string uniqueError)
             return EndpointHelpers.BadRequest(uniqueError);
-        row ??= db.ProcessScreenFolders.Add(new ProcessScreenFolder { AreaId = areaId }).Entity;
+        var creating = row is null;
+        row ??= db.ProcessScreenFolders.Add(new ProcessScreenFolder { AreaId = areaId, Revision = ConfigRevision.Initial }).Entity;
         row.Name = name;
         row.ParentId = parentId;
         row.SortOrder = request.SortOrder;
-        await db.SaveChangesAsync(ct);
-        return Results.Ok(row);
+        row.Revision = creating ? ConfigRevision.Initial : ConfigRevision.Next(row.Revision);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return FolderConflict(null); }
+        return Results.Ok(FolderView(row));
     }
+
+    private static ScreenFolderView FolderView(ProcessScreenFolder x) => new(x.Id, x.AreaId, x.ParentId, x.Name, x.SortOrder, x.Revision);
+
+    private static IResult FolderConflict(ValidationIssue? issue) =>
+        Results.Conflict(new
+        {
+            message = ConfigRevision.ConflictMessage,
+            issues = new[] { (issue ?? new ValidationIssue(ConfigRevision.ConflictCode, ConfigRevision.Field, ConfigRevision.ConflictMessage)).ToApiIssue() }
+        });
 
     private static IResult MapWrite(ScreenCommandResult result, bool created = false)
     {

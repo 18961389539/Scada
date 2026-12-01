@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Scada.Engine.Oee;
 
 // OEE 纯计算：输入时间切片（状态区间、产量、班次/计划），输出 A/P/Q/OEE、MTBF/MTTR、停机帕累托等。
@@ -226,7 +228,7 @@ public static class OeeMath
                 var a = Math.Max(iv.StartTs, Math.Max(p.Start, from));
                 var b = Math.Min(iv.EndTs, Math.Min(p.End, to));
                 if (b <= a) continue;
-                var key = iv.ReasonId?.ToString() ?? iv.ReasonCode ?? iv.Kind.ToString();
+                var key = iv.ReasonId?.ToString(CultureInfo.InvariantCulture) ?? iv.ReasonCode ?? iv.Kind.ToString();
                 var cat = iv.Kind == OeeStateKind.PlannedDown || iv.IsPlanned ? "availability"
                     : iv.Kind == OeeStateKind.Setup ? "performance" : "availability";
                 if (iv.Kind == OeeStateKind.PlannedDown) cat = "availability";

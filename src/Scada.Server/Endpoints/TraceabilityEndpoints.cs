@@ -36,9 +36,9 @@ public static class TraceabilityEndpoints
             return TypedResults.Ok(jobs.Where(job => access.CanTag(Permission.View, job.TriggerTagId)).Select(job => View(job, service, scanners, access)).ToList());
         });
         group.MapPost("/jobs", (TraceabilityJobRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, TraceabilityService service, TraceabilityScannerHost scanners, IConfiguredSerialProfiles serialProfiles, CancellationToken ct)
-            => SaveAsync(null, request, http, factory, runtimeFactory, service, scanners, serialProfiles, ct)).RequireAuthorization(AccessPolicies.Configure);
+            => SaveAsync(null, request, http, factory, runtimeFactory, service, scanners, serialProfiles, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPut("/jobs/{id:int}", (int id, TraceabilityJobRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, TraceabilityService service, TraceabilityScannerHost scanners, IConfiguredSerialProfiles serialProfiles, CancellationToken ct)
-            => SaveAsync(id, request, http, factory, runtimeFactory, service, scanners, serialProfiles, ct)).RequireAuthorization(AccessPolicies.Configure);
+            => SaveAsync(id, request, http, factory, runtimeFactory, service, scanners, serialProfiles, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPost("/jobs/{id:int}/scan", async Task<IResult> (int id, TraceabilityScanRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, TraceabilityService service, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -55,7 +55,7 @@ public static class TraceabilityEndpoints
                 return TypedResults.Ok(status);
             }
             catch (InvalidOperationException ex) { return TypedResults.Conflict(new { message = ex.Message }); }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapDelete("/jobs/{id:int}/scan", async Task<IResult> (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, TraceabilityService service, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -68,7 +68,7 @@ public static class TraceabilityEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return TypedResults.NoContent();
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/records", async Task<IResult> (string? sn, int? jobId, long? from, long? to, int? page, int? pageSize, TraceabilityOutcome? outcome, bool? includeSimulated,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {

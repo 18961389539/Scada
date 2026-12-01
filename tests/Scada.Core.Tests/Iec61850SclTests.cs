@@ -1,3 +1,4 @@
+using System.Text;
 using Scada.Core.Enums;
 using Scada.Core.Protocols;
 
@@ -51,6 +52,7 @@ public class Iec61850SclTests
     public void ParsesIedAndGeneratesExistingNodeIdRules()
     {
         Assert.True(Iec61850Scl.TryParse(Sample, out var document, out var error), error);
+        Assert.Equal(0, document.Truncated);
         Assert.Equal(["IED1"], document.IedNames);
         var byId = document.Attributes.ToDictionary(x => x.NodeId);
         Assert.True(byId.ContainsKey("IED1LD0/LLN0.ST.Mod.stVal"));
@@ -91,5 +93,90 @@ public class Iec61850SclTests
         Assert.Contains("IED", missing);
         Assert.False(Iec61850Scl.TryParse("<SCL>", out _, out var xml));
         Assert.Contains("无法解析", xml);
+    }
+
+    [Fact]
+    public void AttributeCapIsReportedInsteadOfSilentlyStopping()
+    {
+        var xml = new StringBuilder();
+        xml.Append("""<?xml version="1.0"?><SCL><IED name="IED1"><AccessPoint name="S1"><Server><LDevice inst="LD0"><LN lnClass="GGIO" inst="1" lnType="X">""");
+        for (var i = 0; i < Iec61850Scl.MaxAttributes + 1; i++)
+            xml.Append("<DOI name=\"Ind").Append(i.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append("\"><DAI name=\"stVal\" fc=\"ST\" bType=\"BOOLEAN\"/></DOI>");
+        xml.Append("</LN></LDevice></Server></AccessPoint></IED></SCL>");
+
+        Assert.True(Iec61850Scl.TryParse(xml.ToString(), out var document, out var error), error);
+        Assert.Equal(Iec61850Scl.MaxAttributes, document.Attributes.Count);
+        Assert.Equal(1, document.Truncated);
+        Assert.Equal("IED1LD0/GGIO1.ST.Ind0.stVal", document.Attributes[0].NodeId);
+    }
+
+    [Fact]
+    public void RecursiveTemplateExpansionStopsAtTheLeafBudget()
+    {
+        const string xml = """
+            <?xml version="1.0"?>
+            <SCL>
+              <IED name="IED1"><AccessPoint name="S1"><Server><LDevice inst="LD0">
+                <LN lnClass="GGIO" inst="1" lnType="LN1"/>
+              </LDevice></Server></AccessPoint></IED>
+              <DataTypeTemplates>
+                <LNodeType id="LN1" lnClass="GGIO"><DO name="A" type="Wide"/></LNodeType>
+                <DOType id="Wide" cdc="MV">
+                  <DA name="f" bType="FLOAT32" fc="MX"/>
+                  <SDO name="S0" type="Wide"/><SDO name="S1" type="Wide"/>
+                  <SDO name="S2" type="Wide"/><SDO name="S3" type="Wide"/>
+                  <SDO name="S4" type="Wide"/><SDO name="S5" type="Wide"/>
+                  <SDO name="S6" type="Wide"/><SDO name="S7" type="Wide"/>
+                </DOType>
+              </DataTypeTemplates>
+            </SCL>
+            """;
+
+        Assert.True(Iec61850Scl.TryParse(xml, out var document, out var error), error);
+        Assert.True(document.Attributes.Count > 0);
+        Assert.True(document.Attributes.Count <= Iec61850Scl.MaxAttributes);
+        Assert.True(document.Truncated > 0);
+    }
+
+    [Fact]
+    public async Task ReadStopsAfterOneBytePastTheCap()
+    {
+        var stream = new CountingStream();
+        var read = await Iec61850Scl.ReadUtf8LimitedAsync(stream, 100);
+        Assert.True(read.TooLarge);
+        Assert.Null(read.Text);
+        Assert.Equal(101, stream.ReadBytes);
+
+        using var exact = new MemoryStream("ok"u8.ToArray());
+        var text = await Iec61850Scl.ReadUtf8LimitedAsync(exact, 2);
+        Assert.False(text.TooLarge);
+        Assert.Equal("ok", text.Text);
+    }
+
+    private sealed class CountingStream : Stream
+    {
+        public int ReadBytes { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            Array.Fill(buffer, (byte)'A', offset, count);
+            ReadBytes += count;
+            return count;
+        }
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var temp = new byte[buffer.Length];
+            var read = Read(temp, 0, temp.Length);
+            temp.AsSpan(0, read).CopyTo(buffer.Span);
+            return new ValueTask<int>(read);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

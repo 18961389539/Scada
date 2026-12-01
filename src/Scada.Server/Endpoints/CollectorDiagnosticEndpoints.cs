@@ -57,7 +57,7 @@ public static class CollectorDiagnosticEndpoints
             return reconnect.Accepted
                 ? Results.Accepted(value: new { message = "已请求重连，将在当前采集及排队命令结束后执行" })
                 : Results.Conflict(new { message = reconnect.Message });
-        }));
+        })).RequireControlSession();
     }
     private static int? ActiveGatewayId(HttpContext http, Device device) =>
         (http.RequestServices.GetService<IDeviceAcquisitionPaths>() ?? PrimaryDeviceAcquisitionPaths.Instance).Resolve(device).GatewayId;

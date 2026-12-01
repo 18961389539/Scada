@@ -151,7 +151,7 @@ public static class ChannelEndpoints
             }
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(channel);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id,
@@ -215,7 +215,7 @@ public static class ChannelEndpoints
             await runtime.SaveChangesAsync(cancellationToken);
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(channel);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (
             int id,
@@ -242,6 +242,6 @@ public static class ChannelEndpoints
             await runtime.SaveChangesAsync(cancellationToken);
             await reloader.ReloadAsync(cancellationToken);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }
 }

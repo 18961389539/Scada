@@ -117,7 +117,7 @@ public static class AuthEndpoints
             var (token, expiresAt) = tokenService.Create(user);
             return Results.Ok(new SessionResponse(token, expiresAt, new SessionUserView(user.Id, user.UserName, user.DisplayName,
                 user.Role.ToString(), user.Locale, user.MustChangePassword, AccessEndpoints.Describe(await access.ForUserAsync(user.Id, cancellationToken)))));
-        }).Produces<SessionResponse>();
+        }).Produces<SessionResponse>().MarkConfigurationWrite();
 
         app.MapGet("/api/auth/me", async (
             HttpContext http,
@@ -164,7 +164,7 @@ public static class AuthEndpoints
             http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(principal.Claims, "Bearer"));
             kioskMonitors.Transfer(previousSession, http);
             return Results.Ok(refreshed);
-        }).Produces<SessionResponse>().RequireAuthorization();
+        }).Produces<SessionResponse>().RequireAuthorization().MarkConfigurationWrite();
 
         // 自助改密：首装管理员与管理员重置过口令的账号必须由本人换掉，换完立刻签发新令牌。
         // 口令变了 CredentialsVersion 就变，旧令牌会失效，所以这里必须连新令牌一起返回，
@@ -211,7 +211,7 @@ public static class AuthEndpoints
             var (token, expiresAt) = tokenService.Create(user);
             return Results.Ok(new SessionResponse(token, expiresAt, new SessionUserView(user.Id, user.UserName, user.DisplayName,
                 user.Role.ToString(), user.Locale, user.MustChangePassword, AccessEndpoints.Describe(await access.ForUserAsync(user.Id, cancellationToken)))));
-        }).Produces<SessionResponse>().RequireAuthorization();
+        }).Produces<SessionResponse>().RequireAuthorization().MarkConfigurationWrite();
 
         // 个人语言偏好（按用户保存在服务端，任何已登录用户可改自己的）。
         app.MapPut("/api/auth/me/locale", async (LocaleRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
@@ -225,6 +225,6 @@ public static class AuthEndpoints
             user.Locale = request.Locale;
             await db.SaveChangesAsync(cancellationToken);
             return Results.NoContent();
-        }).RequireAuthorization();
+        }).RequireAuthorization().MarkConfigurationWrite();
     }
 }

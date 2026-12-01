@@ -219,7 +219,7 @@ public static class TagEndpoints
                 await transaction.RollbackAsync(cancellationToken);
                 return Results.Conflict(new { message = "配置已被其他用户修改，请刷新后重试" });
             }
-        }).Produces<TagRebindResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<TagRebindResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("", async (
             TagRequest request,
@@ -244,7 +244,7 @@ public static class TagEndpoints
             return result.Success
                 ? Results.Created($"/api/tags/{result.Tag!.Id}", result.Tag)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
-        }).Produces<Tag>(StatusCodes.Status201Created).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<Tag>(StatusCodes.Status201Created).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/batch", async (
             TagBatchRequest request,
@@ -360,7 +360,7 @@ public static class TagEndpoints
 
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(new TagBatchCreated(tags.Count));
-        }).Produces<TagBatchCreated>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<TagBatchCreated>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id,
@@ -396,7 +396,7 @@ public static class TagEndpoints
             return result.Success
                 ? Results.Ok(result.Tag)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
-        }).Produces<Tag>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<Tag>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (
             int id,
@@ -420,7 +420,7 @@ public static class TagEndpoints
             return result.Error == TagCommandError.Conflict
                 ? Results.Conflict(new { message = result.Message, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() })
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
-        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapGet("/export", async (
             int? deviceId,
@@ -491,7 +491,7 @@ public static class TagEndpoints
         })
             .DisableAntiforgery()
             .RequireAuthorization(AccessPolicies.Configure)
-            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy));
+            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy)).MarkReadOnlyQuery();
 
         group.MapPost("/import/{previewId}", async (
             string previewId,
@@ -521,7 +521,7 @@ catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         })
             .RequireAuthorization(AccessPolicies.Configure)
             .Produces<ImportResult>(StatusCodes.Status200OK)
-            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy));
+            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy)).MarkConfigurationWrite();
 
         group.MapPost("/import", async (
             IFormFile file,
@@ -546,7 +546,7 @@ catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             .RequireAuthorization(AccessPolicies.Configure)
             .Produces<ImportResult>(StatusCodes.Status200OK)
             // 万点级导入同样超过默认读超时，放宽到写超时。
-            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy));
+            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy)).MarkConfigurationWrite();
     }
 
 

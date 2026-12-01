@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Calculations;
+using Scada.Core.Configuration;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
@@ -327,8 +328,18 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
             if (await Db.ProcessUnits.AnyAsync(x => x.AreaId == incoming.AreaId && x.Name == incoming.Name && x.Id != (existing == null ? 0 : existing.Id), ct))
             { Error(entry, "同一区域已有同名过程单元"); continue; }
             incoming.UpdatedTs = Now; incoming.UpdatedBy = UserName;
-            if (existing is null) { incoming.Id = 0; Db.ProcessUnits.Add(incoming); }
-            else { incoming.Id = existing.Id; Db.Entry(existing).CurrentValues.SetValues(incoming); }
+            if (existing is null)
+            {
+                incoming.Id = 0;
+                if (incoming.Revision < 1) incoming.Revision = ConfigRevision.Initial;
+                Db.ProcessUnits.Add(incoming);
+            }
+            else
+            {
+                incoming.Id = existing.Id;
+                incoming.Revision = ConfigRevision.Next(existing.Revision);
+                Db.Entry(existing).CurrentValues.SetValues(incoming);
+            }
         }
         await SaveAsync(ct);
     }

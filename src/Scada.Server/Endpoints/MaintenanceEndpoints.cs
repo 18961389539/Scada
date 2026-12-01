@@ -23,7 +23,7 @@ public static class MaintenanceEndpoints
         {
             var bundle = await diagnostics.CreateAsync(cancellationToken);
             return Results.File(bundle.Path, "application/zip", bundle.FileName);
-        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy));
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
 
         maintenance.MapPost("/aggregates/rebuild", async (AggregateRebuildRequest request, AggregationService aggregation, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
         {
@@ -41,7 +41,7 @@ public static class MaintenanceEndpoints
             {
                 return EndpointHelpers.BadRequest(ex.Message);
             }
-        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy));
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
 
         group.MapGet("", (BackupService backups) => Results.Ok(backups.List()));
 
@@ -50,7 +50,7 @@ public static class MaintenanceEndpoints
             var summary = await backups.CreateAsync(cancellationToken);
             await LogAsync(factory, runtimeFactory, http, "创建完整备份", summary.FileName, $"{summary.Bytes} 字节");
             return Results.Ok(summary);
-        });
+        }).MarkConfigurationWrite();
 
         // 完整流水线：备份 → 恢复演练 → 异地拷贝 → 保留策略（与定时任务相同）。
         group.MapPost("/run", async (BackupScheduler scheduler, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
@@ -58,7 +58,7 @@ public static class MaintenanceEndpoints
             var run = await scheduler.RunAsync("手动", cancellationToken);
             await LogAsync(factory, runtimeFactory, http, "备份并演练", run.FileName ?? "-", run.Ok ? "成功" : "失败：" + (run.Error ?? ""));
             return Results.Ok(run);
-        });
+        }).MarkConfigurationWrite();
         group.MapGet("/runs", (BackupScheduler scheduler) => Results.Ok(scheduler.Runs()));
         group.MapGet("/targets", (BackupScheduler scheduler) => Results.Ok(scheduler.Targets().Select(x => new { name = x.Name, kind = x.Kind, keepLatest = x.KeepLatest })));
         group.MapGet("/security", (IHostEnvironment environment, IOptions<ScadaSettings> settings) =>
@@ -82,7 +82,7 @@ public static class MaintenanceEndpoints
             var drill = await backups.DrillAsync(fileName, cancellationToken);
             await LogAsync(factory, runtimeFactory, http, "备份恢复演练", fileName, drill.Ok ? "通过" : "失败：" + string.Join("；", drill.Problems));
             return Results.Ok(drill);
-        });
+        }).MarkConfigurationWrite();
 
         group.MapPost("/{fileName}/verify", async (string fileName, BackupService backups, CancellationToken cancellationToken) =>
         {
@@ -98,7 +98,7 @@ public static class MaintenanceEndpoints
             {
                 return Results.NotFound(new { message = ex.Message });
             }
-        });
+        }).MarkReadOnlyQuery();
 
         group.MapGet("/{fileName}", (string fileName, BackupService backups) =>
         {

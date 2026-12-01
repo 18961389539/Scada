@@ -119,6 +119,21 @@ public class Dnp3CodecTests
     }
 
     [Fact]
+    public void ConfirmUsesTheUnsolicitedSequenceWithoutTheConfirmBit()
+    {
+        var confirm = Dnp3Codec.Confirm(9);
+        Assert.Equal(2, confirm.Length);
+        Assert.Equal(Dnp3Codec.FcConfirm, confirm[1]);
+        Assert.Equal(9, Dnp3Codec.ApplicationSequence(confirm[0]));
+        Assert.False(Dnp3Codec.RequestsConfirm(confirm[0]));
+        Assert.True((confirm[0] & 0x10) != 0);
+
+        var requested = Dnp3Codec.AppControl(9, confirm: true, unsolicited: true);
+        Assert.True(Dnp3Codec.RequestsConfirm(requested));
+        Assert.Equal(9, Dnp3Codec.ApplicationSequence(requested));
+    }
+
+    [Fact]
     public void RequestErrorReadsIin2Bits()
     {
         Assert.Null(Dnp3Codec.RequestError(0x0040)); // IIN1 device trouble is not a request error

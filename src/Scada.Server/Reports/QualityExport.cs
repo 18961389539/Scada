@@ -18,7 +18,7 @@ public static class QualityExport
     {
         string L(string s) => Localizer.T(s, locale);
         string Pct(double? v) => v is null ? "" : (v.Value * 100).ToString("0.00", CultureInfo.InvariantCulture);
-        string Ts(long ms) => ms <= 0 ? "" : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone).ToString("yyyy-MM-dd HH:mm:ss");
+        string Ts(long ms) => ms <= 0 ? "" : TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone).ToString("yyyy-MM-dd HH:mm:ss", Scada.Engine.Reports.ReportCultures.Display(locale));
         string Result(QualityResult result) => result switch
         {
             QualityResult.Passed => L("合格"),

@@ -17,10 +17,10 @@
          都直接受 CurrentCulture 影响，非公历区域会静默产出 2569 年或 "12,5"。 -->
     <WarningsAsErrors>nullable;CA1305</WarningsAsErrors>
 
-    <!-- 但 CA1305 只在存量已清零的两个项目里算错误：Engine/Gateway/Desktop 还有约 50 处
-         （报表 locale、网关凭据、报警文案），直接全局红会让构建立刻失败。
-         其余项目清理完各自目录后，把项目名从这一行删掉即可收紧。 -->
-    <WarningsNotAsErrors Condition="'$(MSBuildProjectName)' != 'Scada.Core' and '$(MSBuildProjectName)' != 'Scada.Data'">CA1305</WarningsNotAsErrors>
+    <!-- CA1305 已在 Core、Data、Protocols、Gateway、Gateway.Host 清零，这些项目里算错误。
+         Engine 报表和 OEE 展示已改走 ReportLocale，但整个 Engine 仍有约 60 处标识格式化，
+         Server/Collector/Desktop 更多。清零一个项目后，把项目名加进下面的排除条件。 -->
+    <WarningsNotAsErrors Condition="'$(MSBuildProjectName)' != 'Scada.Core' and '$(MSBuildProjectName)' != 'Scada.Data' and '$(MSBuildProjectName)' != 'Scada.Protocols' and '$(MSBuildProjectName)' != 'Scada.Gateway' and '$(MSBuildProjectName)' != 'Scada.Gateway.Host'">CA1305</WarningsNotAsErrors>
 
     <!-- 可复现构建：CI 上固定源路径与确定性输出，本地保持默认以免打断调试。 -->
     <Deterministic>true</Deterministic>
@@ -30,12 +30,11 @@
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
 
-    <!-- 分析器灰度：Core 与 Data 的存量已清零，按 Recommended 规则集并且"新增即红"。
+    <!-- 分析器灰度：Core、Data、Protocols、Gateway、Gateway.Host 按 Recommended。
          Server/Collector 试过一次全量 Recommended：单次构建新增约 340 条 CA1305、120 条 CA1861、
-         106 条 CA1051 等，量级不适合一轮清理；等这两处按目录逐个清零后再把条件放宽。
-         注意这里仍是"告警"而不是"错误"：直接升成错误会让构建立刻失败。
-         若某次改动让告警吵到无法工作，删掉这一行即可回到 SDK 默认集合。 -->
-    <AnalysisMode Condition="'$(MSBuildProjectName)' == 'Scada.Core' or '$(MSBuildProjectName)' == 'Scada.Data'">Recommended</AnalysisMode>
+         106 条 CA1051 等，量级不适合一轮清理；Engine 打开后还有 CA1001/CA2016 等存量告警。
+         注意这里除了 WarningsAsErrors 列出的规则，其余仍是告警。 -->
+    <AnalysisMode Condition="'$(MSBuildProjectName)' == 'Scada.Core' or '$(MSBuildProjectName)' == 'Scada.Data' or '$(MSBuildProjectName)' == 'Scada.Protocols' or '$(MSBuildProjectName)' == 'Scada.Gateway' or '$(MSBuildProjectName)' == 'Scada.Gateway.Host'">Recommended</AnalysisMode>
   </PropertyGroup>
 
 </Project>

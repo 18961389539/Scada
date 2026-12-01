@@ -78,6 +78,6 @@ public static class EndpointRegistration
         app.MapMaintenanceEndpoints();
         Ha.HaEndpoints.MapHaEndpoints(app);
         // WebSocket 长连接：不能被默认读超时切断，否则实时推送每 30 秒断一次再重连。
-        app.MapHub<Hubs.RealtimeHub>("/hubs/realtime").DisableRequestTimeout();
+        app.MapHub<Hubs.RealtimeHub>("/hubs/realtime").DisableRequestTimeout().MarkConfigurationWrite();
     }
 }

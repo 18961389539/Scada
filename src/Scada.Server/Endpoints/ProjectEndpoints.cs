@@ -38,9 +38,9 @@ public static class ProjectEndpoints
         });
 
         group.MapPost("/import/preview", (ProjectImportRequest request, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            ImportAsync(request, true, http, service, factory, runtimeFactory, ct));
+            ImportAsync(request, true, http, service, factory, runtimeFactory, ct)).MarkReadOnlyQuery();
         group.MapPost("/import", (ProjectImportRequest request, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            ImportAsync(request, false, http, service, factory, runtimeFactory, ct));
+            ImportAsync(request, false, http, service, factory, runtimeFactory, ct)).MarkConfigurationWrite();
 
         group.MapGet("/versions", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -55,7 +55,7 @@ public static class ProjectEndpoints
             if (string.IsNullOrEmpty(note)) return EndpointHelpers.BadRequest("请填写快照说明");
             var version = await service.SnapshotAsync("manual", note, http.User.GetUserId(), http.User.GetUserName(), ct);
             return Results.Created($"/api/project/versions/{version.Id}", new { version.Id, version.Kind, version.Note, version.CreatedTs, version.CreatedBy, version.ContentSha256 });
-        });
+        }).MarkConfigurationWrite();
         group.MapGet("/versions/{id:int}/download", async (int id, ProjectService service, CancellationToken ct) =>
         {
             var version = await service.GetVersionAsync(id, ct);
@@ -74,9 +74,9 @@ public static class ProjectEndpoints
         });
 
         group.MapPost("/versions/{id:int}/rollback/preview", (int id, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RollbackAsync(id, null, true, http, service, factory, runtimeFactory, ct));
+            RollbackAsync(id, null, true, http, service, factory, runtimeFactory, ct)).MarkReadOnlyQuery();
         group.MapPost("/versions/{id:int}/rollback", (int id, ProjectRollbackRequest request, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RollbackAsync(id, request.BaseSha, false, http, service, factory, runtimeFactory, ct));
+            RollbackAsync(id, request.BaseSha, false, http, service, factory, runtimeFactory, ct)).MarkConfigurationWrite();
     }
 
     private static bool Can(AccessContext access, Permission permission, string section, int[] areas) =>

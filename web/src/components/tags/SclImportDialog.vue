@@ -19,22 +19,29 @@
       <input ref="fileInput" type="file" accept=".scd,.icd,.cid,.xml,application/xml,text/xml" class="hidden-file" @change="onFile">
     </div>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" style="margin: 8px 0" data-test="scl-error" />
+    <el-alert v-if="truncated > 0" :title="$t('tagsView.sclTruncated', [attributes.length])" type="warning" show-icon :closable="false" style="margin: 8px 0" data-test="scl-truncated" />
     <p v-if="iedNames.length" class="tiny" data-test="scl-ieds">{{ $t('tagsView.sclIeds', [iedNames.join('、')]) }}</p>
     <div v-if="attributes.length" class="toolbar">
       <el-input v-model="filter" clearable :placeholder="$t('tagsView.sclFilter')" style="width: 220px" data-test="scl-filter" />
       <el-button data-test="scl-select-all" @click="selectFiltered">{{ $t('tagsView.sclSelectAll') }}</el-button>
-      <el-button data-test="scl-clear" @click="selected = []">{{ $t('tagsView.sclClear') }}</el-button>
+      <el-button data-test="scl-clear" @click="clearSelection">{{ $t('tagsView.sclClear') }}</el-button>
       <span class="tiny" data-test="scl-selected">{{ $t('tagsView.sclSelected', [selected.length, filtered.length]) }}</span>
     </div>
     <el-table
       v-if="attributes.length"
-      :data="filtered"
+      :data="pageRows"
       height="360"
       row-key="nodeId"
       data-test="scl-table"
-      @selection-change="onSelect"
     >
-      <el-table-column type="selection" width="42" />
+      <el-table-column width="42">
+        <template #header>
+          <el-checkbox :model-value="pageAllSelected" :indeterminate="pageSomeSelected" :aria-label="$t('tagsView.sclSelectPage')" data-test="scl-page-check" @change="togglePage" />
+        </template>
+        <template #default="{ row }">
+          <el-checkbox :model-value="selectedIds.has(row.nodeId)" :aria-label="$t('tagsView.sclSelectRow')" @change="(value) => toggleRow(row, value === true)" />
+        </template>
+      </el-table-column>
       <el-table-column prop="iedName" :label="$t('tagsView.sclIed')" width="100" />
       <el-table-column prop="logicalDevice" :label="$t('tagsView.sclLd')" width="120" />
       <el-table-column prop="logicalNode" :label="$t('tagsView.sclLn')" width="110" />
@@ -45,6 +52,16 @@
         <template #default="{ row }">{{ row.writable ? $t('tagsView.k30160a') : $t('tagsView.k8bf5c1') }}</template>
       </el-table-column>
     </el-table>
+    <el-pagination
+      v-if="filtered.length > pageSize"
+      v-model:current-page="page"
+      :page-size="pageSize"
+      :total="filtered.length"
+      layout="total, prev, pager, next"
+      hide-on-single-page
+      style="margin-top: 8px; justify-content: flex-end"
+      data-test="scl-page"
+    />
     <template #footer>
       <el-button @click="$emit('update:modelValue', false)">{{ $t('tagsView.k4d0b46') }}</el-button>
       <el-button type="primary" :disabled="!selected.length || !deviceId" :loading="creating" data-test="scl-generate" @click="generate">{{ $t('tagsView.sclGenerate') }}</el-button>
@@ -80,8 +97,11 @@ const creating = ref(false)
 const error = ref('')
 const iedNames = ref<string[]>([])
 const attributes = ref<SclAttribute[]>([])
-const selected = ref<SclAttribute[]>([])
+const selectedIds = ref(new Set<string>())
+const truncated = ref(0)
 const filter = ref('')
+const page = ref(1)
+const pageSize = 100
 
 const filtered = computed(() => {
   const q = filter.value.trim().toLowerCase()
@@ -89,6 +109,18 @@ const filtered = computed(() => {
   return attributes.value.filter(item =>
     `${item.iedName} ${item.logicalDevice} ${item.logicalNode} ${item.fc} ${item.path} ${item.nodeId}`.toLowerCase().includes(q)
   )
+})
+const pageRows = computed(() => {
+  const start = (page.value - 1) * pageSize
+  return filtered.value.slice(start, start + pageSize)
+})
+const selected = computed(() => attributes.value.filter(item => selectedIds.value.has(item.nodeId)))
+const pageAllSelected = computed(() => pageRows.value.length > 0 && pageRows.value.every(row => selectedIds.value.has(row.nodeId)))
+const pageSomeSelected = computed(() => !pageAllSelected.value && pageRows.value.some(row => selectedIds.value.has(row.nodeId)))
+
+watch(filtered, rows => {
+  const last = Math.max(1, Math.ceil(rows.length / pageSize))
+  if (page.value > last) page.value = last
 })
 
 watch(() => props.modelValue, open => {
@@ -101,8 +133,10 @@ function reset(): void {
   error.value = ''
   iedNames.value = []
   attributes.value = []
-  selected.value = []
+  selectedIds.value = new Set()
+  truncated.value = 0
   filter.value = ''
+  page.value = 1
   parsing.value = false
   creating.value = false
   if (fileInput.value) fileInput.value.value = ''
@@ -114,12 +148,34 @@ function onFile(event: Event): void {
   fileName.value = file.value?.name ?? ''
 }
 
-function onSelect(rows: SclAttribute[]): void {
-  selected.value = rows
+function replaceSelection(next: Set<string>): void {
+  selectedIds.value = next
+}
+
+function toggleRow(row: SclAttribute, on: boolean): void {
+  const next = new Set(selectedIds.value)
+  if (on) next.add(row.nodeId)
+  else next.delete(row.nodeId)
+  replaceSelection(next)
+}
+
+function togglePage(value: string | number | boolean): void {
+  const next = new Set(selectedIds.value)
+  for (const row of pageRows.value) {
+    if (value === true) next.add(row.nodeId)
+    else next.delete(row.nodeId)
+  }
+  replaceSelection(next)
 }
 
 function selectFiltered(): void {
-  selected.value = filtered.value.slice()
+  const next = new Set(selectedIds.value)
+  for (const row of filtered.value) next.add(row.nodeId)
+  replaceSelection(next)
+}
+
+function clearSelection(): void {
+  replaceSelection(new Set())
 }
 
 async function parse(): Promise<void> {
@@ -127,11 +183,14 @@ async function parse(): Promise<void> {
   parsing.value = true
   error.value = ''
   attributes.value = []
-  selected.value = []
+  selectedIds.value = new Set()
+  truncated.value = 0
+  page.value = 1
   try {
     const result = await tagApi.parseScl(file.value)
     iedNames.value = result.iedNames
     attributes.value = result.attributes
+    truncated.value = result.truncated
     if (result.attributes.length === 0) error.value = tr('tagsView.sclEmpty')
   } catch (e) {
     error.value = errorMessage(e, tr('tagsView.sclEmpty'))

@@ -45,8 +45,8 @@ public static class OeeEndpoints
             return Results.Ok((await db.ProductionLines.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct))
                 .Where(x => access.Has(Permission.View, x.AreaId)).Select(x => LineView(x, collector.GetFreezeReason(x.Id))));
         });
-        group.MapPost("/lines", (ProductionLineRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveLine(null, r, http, f, runtimeFactory, ct));
-        group.MapPut("/lines/{id:int}", (int id, ProductionLineRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveLine(id, r, http, f, runtimeFactory, ct));
+        group.MapPost("/lines", (ProductionLineRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveLine(null, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/lines/{id:int}", (int id, ProductionLineRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveLine(id, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/lines/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -63,7 +63,7 @@ public static class OeeEndpoints
                 await RuntimeCleanupExecutor.AfterDeletedAsync(operational, "ProductionLine", [id], ct);
             }
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         group.MapGet("/products", async (HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -72,8 +72,8 @@ public static class OeeEndpoints
             return Results.Ok((await db.ProductionProducts.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct))
                 .Where(x => x.AreaId is null || access.Has(Permission.View, x.AreaId.Value)).Select(ProductView));
         });
-        group.MapPost("/products", (ProductionProductRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveProduct(null, r, http, f, runtimeFactory, ct));
-        group.MapPut("/products/{id:int}", (int id, ProductionProductRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveProduct(id, r, http, f, runtimeFactory, ct));
+        group.MapPost("/products", (ProductionProductRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveProduct(null, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/products/{id:int}", (int id, ProductionProductRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveProduct(id, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/products/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -85,7 +85,7 @@ public static class OeeEndpoints
             db.ProductionProducts.Remove(row);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         group.MapGet("/shifts", async (HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -94,8 +94,8 @@ public static class OeeEndpoints
             return Results.Ok((await db.ProductionShifts.AsNoTracking().OrderBy(x => x.AreaId).ThenBy(x => x.StartMinute).ToListAsync(ct))
                 .Where(x => access.Has(Permission.View, x.AreaId)).Select(ShiftView));
         });
-        group.MapPost("/shifts", (ProductionShiftRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveShift(null, r, http, f, runtimeFactory, ct));
-        group.MapPut("/shifts/{id:int}", (int id, ProductionShiftRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveShift(id, r, http, f, runtimeFactory, ct));
+        group.MapPost("/shifts", (ProductionShiftRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveShift(null, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/shifts/{id:int}", (int id, ProductionShiftRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveShift(id, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/shifts/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -105,7 +105,7 @@ public static class OeeEndpoints
             db.ProductionShifts.Remove(row);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         group.MapGet("/reasons", async (HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -114,8 +114,8 @@ public static class OeeEndpoints
             return Results.Ok((await db.DowntimeReasons.AsNoTracking().OrderBy(x => x.Code).ToListAsync(ct))
                 .Where(x => x.AreaId is null || access.Has(Permission.View, x.AreaId.Value)).Select(ReasonView));
         });
-        group.MapPost("/reasons", (DowntimeReasonRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveReason(null, r, http, f, runtimeFactory, ct));
-        group.MapPut("/reasons/{id:int}", (int id, DowntimeReasonRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveReason(id, r, http, f, runtimeFactory, ct));
+        group.MapPost("/reasons", (DowntimeReasonRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveReason(null, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/reasons/{id:int}", (int id, DowntimeReasonRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveReason(id, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/reasons/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -126,7 +126,7 @@ public static class OeeEndpoints
             db.DowntimeReasons.Remove(row);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         // ---- 停机事件 / 产量修正 ----
         group.MapGet("/downtimes", async (long? from, long? to, int? lineId, bool? confirmed, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -165,7 +165,7 @@ public static class OeeEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(DowntimeView(row, line.Name));
-        });
+        }).RequireControlSession();
         group.MapPut("/downtimes/{id:long}", async (long id, DowntimeEventRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeRollupService rollups, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -185,7 +185,7 @@ public static class OeeEndpoints
             await runtime.SaveChangesAsync(ct);
             await rollups.RequestRebuildAsync(row.StartTs, ct);
             return Results.Ok(DowntimeView(row, line.Name));
-        });
+        }).RequireControlSession();
         group.MapPost("/downtimes/{id:long}/confirm", async (long id, DowntimeConfirmRequest? request, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeRollupService rollups, DowntimeCommandService downtimes, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -206,7 +206,7 @@ public static class OeeEndpoints
             if (result.Error is DowntimeCommandError.ReasonRequired) return EndpointHelpers.BadRequest(result.Message ?? ConfirmedReasonRequired);
             if (result.Error is DowntimeCommandError.ReasonMissing) return EndpointHelpers.BadRequest("停机原因不存在");
             return Results.Ok(DowntimeView(result.Event!, result.Line!.Name));
-        });
+        }).RequireControlSession();
         group.MapDelete("/downtimes/{id:long}", async (long id, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeRollupService rollups, CancellationToken ct) =>
         {
             await using var db = await f.CreateDbContextAsync(ct);
@@ -221,14 +221,14 @@ public static class OeeEndpoints
             await runtime.SaveChangesAsync(ct);
             await rollups.RequestRebuildAsync(row.StartTs, ct);
             return Results.NoContent();
-        });
+        }).RequireControlSession();
         group.MapPost("/downtimes/import-alarms", async (long? from, long? to, HttpContext http, OeeCollectorService collector, CancellationToken ct) =>
         {
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.Configure)) return await Audit.ForbidAsync(http, "导入报警停机候选", "需全局配置权限");
             var now = ScadaTime.NowMs();
             var n = await collector.ImportAlarmCandidatesAsync(from ?? now - OeeService.DayMs, to ?? now, ct);
             return Results.Ok(new { imported = n });
-        });
+        }).MarkConfigurationWrite();
 
         group.MapPost("/corrections", async (CountCorrectionRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeRollupService rollups, CancellationToken ct) =>
         {
@@ -251,7 +251,7 @@ public static class OeeEndpoints
             await runtime.SaveChangesAsync(ct);
             await rollups.RequestRebuildAsync(r.PeriodFrom, ct);
             return Results.Ok(row);
-        });
+        }).RequireControlSession();
 
         // ---- 分析 / 导出 / 阈值 / 预聚合 ----
         group.MapGet("/analytics", async (string? from, string? to, int? areaId, int? lineId, int? productId, int? shiftId,
@@ -308,7 +308,7 @@ public static class OeeEndpoints
             {
                 return EndpointHelpers.BadRequest(ex.Message);
             }
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         group.MapGet("/thresholds", async (OeeService oee, CancellationToken ct) =>
         {
@@ -331,7 +331,7 @@ public static class OeeEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { thresholds = req.Thresholds, revision = row.Revision });
-        });
+        }).MarkConfigurationWrite();
         group.MapGet("/rollups", async (IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct) =>
         {
             await using var db = await runtime.CreateDbContextAsync(ct);
@@ -348,7 +348,7 @@ public static class OeeEndpoints
             var from = ScadaTime.NowMs() - days * OeeService.DayMs;
             await rollups.RequestRebuildAsync(from, ct);
             return Results.Ok(new { scheduledFrom = from, days });
-        });
+        }).MarkConfigurationWrite();
     }
 
     private static async Task<(long From, long To, List<int> LineIds, IResult? Error)> FilterAsync(

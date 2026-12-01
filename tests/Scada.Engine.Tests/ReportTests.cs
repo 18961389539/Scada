@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
@@ -30,6 +31,25 @@ public class ReportTests
 
         var previous = ReportPeriods.Previous(ReportPeriod.Day, "", Local(2026, 10, 5, 0, 5), Shanghai);
         Assert.Equal(Local(2026, 10, 4, 0), previous.From);
+    }
+
+    [Fact]
+    public void PeriodKeysStayGregorianWhenTheOperatingSystemUsesAnotherCalendar()
+    {
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("th-TH");
+            var day = ReportPeriods.Range(ReportPeriod.Day, "", Local(2026, 10, 5, 12), Shanghai);
+            Assert.Equal("2026-10-05", day.Key);
+            Assert.Equal("00:00", ReportPeriods.Rows(ReportPeriod.Day, day.From, day.To, Shanghai)[0].Label);
+            Assert.Equal("2026-02", ReportPeriods.Range(ReportPeriod.Month, "", Local(2026, 2, 10, 12), Shanghai).Key);
+            Assert.Equal("2026-10-04 20:00", ReportPeriods.Range(ReportPeriod.Shift, "08:00,20:00", Local(2026, 10, 5, 3), Shanghai).Key);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     [Fact]

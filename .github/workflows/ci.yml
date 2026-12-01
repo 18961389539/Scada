@@ -67,7 +67,7 @@ jobs:
         # 配置项清单由 ScadaSettings.cs 生成；改了配置却忘记重新生成，文档就会与代码脱节。
         run: python tools/config-doc/generate.py --check
       - name: 迁移链体检
-        # 迁移条数与 Designer/Snapshot 行数只增不减。超过 80 条时提醒安排基线折叠；
+        # 每个库单独超过 80 条时提醒安排基线折叠。运行库不参与这个判断。
         # 这里只读，不改现场库（squash 操作与风险见 docs/quality/migration-baseline.md）。
         run: python tools/migration-baseline/analyze.py --warn 80
       - name: 依赖漏洞门禁（NuGet）
@@ -248,8 +248,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: 发布自包含包
         run: dotnet publish src/Scada.Server/Scada.Server.csproj -c Release -r win-x64 --self-contained true -o out --nologo
-    - name: Publish BackupTool into package
-      run: pwsh -File tools/deployment/Publish-BackupTool.ps1 -PackageRoot out
+      - name: Publish BackupTool into package
+        run: pwsh -File tools/deployment/Publish-BackupTool.ps1 -PackageRoot out
       - name: 校验发布结构
         shell: pwsh
         run: |

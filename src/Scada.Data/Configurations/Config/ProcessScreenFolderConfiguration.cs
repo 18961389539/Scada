@@ -11,6 +11,7 @@ public sealed class ProcessScreenFolderConfiguration : IEntityTypeConfiguration<
         entity.ToTable("ProcessScreenFolder");
         entity.HasKey(x => x.Id);
         entity.Property(x => x.Name).IsRequired().HasMaxLength(80);
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => new { x.AreaId, x.ParentId, x.Name }).IsUnique();
         entity.HasOne<Area>().WithMany().HasForeignKey(x => x.AreaId).OnDelete(DeleteBehavior.Restrict);
         entity.HasOne<ProcessScreenFolder>().WithMany().HasForeignKey(x => x.ParentId).OnDelete(DeleteBehavior.Restrict);

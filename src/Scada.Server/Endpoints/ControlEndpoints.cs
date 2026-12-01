@@ -36,13 +36,13 @@ public static class ControlEndpoints
             if (!(await http.GetAccessAsync()).CanTag(Permission.Control, request.TagId)) return Results.Forbid();
             var check = await commands.CheckAndGrantAsync(request.TagId, request.Value, Actor(http), ct);
             return check is null ? Results.NotFound() : Results.Ok(check);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
         group.MapPost("/check-text", async (ControlTextCheckRequest request, HttpContext http, ControlCommandService commands, CancellationToken ct) =>
         {
             if (!(await http.GetAccessAsync()).CanTag(Permission.Control, request.TagId)) return Results.Forbid();
             var check = await commands.CheckTextAndGrantAsync(request.TagId, request.Text ?? "", Actor(http), ct);
             return check is null ? Results.NotFound() : Results.Ok(check);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
 
         // ---- 控制点策略 ----
         group.MapGet("/points", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -81,7 +81,7 @@ public static class ControlEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(point);
-        });
+        }).MarkConfigurationWrite();
         group.MapDelete("/points/{tagId:int}", async (int tagId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             if (!(await http.GetAccessAsync()).CanTag(Permission.Configure, tagId))
@@ -95,7 +95,7 @@ public static class ControlEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         // ---- 就地/远程 ----
         group.MapGet("/modes", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -128,7 +128,7 @@ public static class ControlEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(state);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         // ---- 挂牌 ----
         group.MapGet("/lockouts", async (bool? all, int? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -190,7 +190,7 @@ public static class ControlEndpoints
                 ControlLockoutCommandError.TargetNotFound => Results.NotFound(),
                 _ => throw new InvalidOperationException(result.Message ?? result.Error.ToString())
             };
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapPost("/lockouts/{id:int}/remove", async (int id, ReasonRequest request, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlLockoutCommandService lockouts, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
@@ -210,7 +210,7 @@ public static class ControlEndpoints
                     await Audit.ForbidAsync(http, $"摘牌 #{id}", result.Message ?? ControlLockoutCommandService.OwnerOrAdminMessage, "ControlLockout", id),
                 _ => throw new InvalidOperationException(result.Message ?? result.Error.ToString())
             };
-        });
+        }).RequireControlSession();
 
         // ---- 双人复核 ----
         group.MapGet("/requests", async (string? status, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlWorkflowService workflow, CancellationToken ct) =>
@@ -260,9 +260,9 @@ public static class ControlEndpoints
             }));
         });
         group.MapPost("/requests/{id:guid}/approve", (Guid id, DecisionRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlWorkflowService workflow, CancellationToken ct) =>
-            DecideAsync(id, true, request, http, factory, runtimeFactory, workflow, ct)).RequireAuthorization(AccessPolicies.Control);
+            DecideAsync(id, true, request, http, factory, runtimeFactory, workflow, ct)).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapPost("/requests/{id:guid}/reject", (Guid id, DecisionRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlWorkflowService workflow, CancellationToken ct) =>
-            DecideAsync(id, false, request, http, factory, runtimeFactory, workflow, ct)).RequireAuthorization(AccessPolicies.Control);
+            DecideAsync(id, false, request, http, factory, runtimeFactory, workflow, ct)).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         // ---- 顺控 ----
         group.MapGet("/sequences", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -280,9 +280,9 @@ public static class ControlEndpoints
             var steps = SequenceGraph.Normalize(request.Steps);
             var error = ValidateSteps(steps, tags);
             return Results.Ok(new { ok = error is null, message = error, stepIds = error is null ? [] : SequenceGraph.StepsInMessage(steps, error) });
-        });
-        group.MapPost("/sequences", (SequenceRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveSequenceAsync(null, request, http, factory, runtimeFactory, ct));
-        group.MapPut("/sequences/{id:int}", (int id, SequenceRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveSequenceAsync(id, request, http, factory, runtimeFactory, ct));
+        }).MarkReadOnlyQuery();
+        group.MapPost("/sequences", (SequenceRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveSequenceAsync(null, request, http, factory, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/sequences/{id:int}", (int id, SequenceRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveSequenceAsync(id, request, http, factory, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/sequences/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -296,7 +296,7 @@ public static class ControlEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
         group.MapPost("/sequences/{id:int}/check-start", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, BatchConfirmationStore confirmations, ControlWorkflowService workflow, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -308,7 +308,7 @@ public static class ControlEndpoints
                 return Results.Ok(new { ok = false, refusals = preflight.Refusals, revision = sequence.Revision, challenge = (string?)null, expiresTs = (long?)null });
             var grant = confirmations.Grant(Actor(http).UserId, "sequence", id, SequenceFingerprint(sequence));
             return Results.Ok(new { ok = true, refusals = Array.Empty<string>(), challenge = grant.Challenge, expiresTs = grant.ExpiresTs, revision = sequence.Revision });
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
         group.MapPost("/sequences/{id:int}/start", async (int id, SequenceStartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlWorkflowService workflow, BatchConfirmationStore confirmations, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -329,7 +329,7 @@ public static class ControlEndpoints
                 return Results.Ok(new { pending = false, approvalId = (Guid?)null, runId = (int?)run.Id });
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/runs", async (int? sequenceId, int? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
@@ -360,7 +360,7 @@ public static class ControlEndpoints
             if (run is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Control, run.AreaId)) return await Audit.ForbidAsync(http, $"中止顺控运行 #{id}", "无该区域的控制权限", "ControlSequenceRun", id);
             return await workflow.AbortAsync(id, Actor(http), ct) ? Results.Accepted() : Results.Conflict(new { message = "运行已结束" });
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapGet("/external-writes", async (
             int? take, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory,

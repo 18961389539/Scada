@@ -20,22 +20,22 @@ public static class OpcEndpoints
         var devices = app.MapGroup("/api/devices/{id:int}/opc").RequireAuthorization(AccessPolicies.Configure).AddEndpointFilter(new DeviceAreaFilter(Scada.Core.Security.Permission.Configure));
         devices.AddEndpointFilter(async (context, next) => { context.HttpContext.Response.Headers.CacheControl = "no-store"; return await next(context); });
         devices.MapPost("/browse", (int id, OpcBrowseRequest request, HttpContext http, OpcCatalogService service, CancellationToken ct) =>
-            Run(async () => Results.Ok(await service.BrowseAsync(http.User.GetUserId()!.Value, id, request, ct))));
+            Run(async () => Results.Ok(await service.BrowseAsync(http.User.GetUserId()!.Value, id, request, ct)))).MarkConfigurationWrite();
         devices.MapDelete("/browse/{cursor}", (int id, string cursor, HttpContext http, OpcCatalogService service, CancellationToken ct) =>
-            Run(async () => { await service.CloseAsync(http.User.GetUserId()!.Value, id, cursor, ct); return Results.Ok(); }));
+            Run(async () => { await service.CloseAsync(http.User.GetUserId()!.Value, id, cursor, ct); return Results.Ok(); })).MarkConfigurationWrite();
         devices.MapPost("/import/preview", (int id, OpcImportRequest request, HttpContext http, OpcCatalogService service, CancellationToken ct) =>
-            Run(async () => Results.Ok(await service.PreviewAsync(http.User.GetUserId()!.Value, id, request, ct))));
+            Run(async () => Results.Ok(await service.PreviewAsync(http.User.GetUserId()!.Value, id, request, ct)))).MarkReadOnlyQuery();
         devices.MapPost("/import/{previewId}", (int id, string previewId, HttpContext http, OpcCatalogService service, ConfigReloader reloader, CancellationToken ct) =>
-            Run(async () => { var tags = await service.ApplyAsync(http.User.GetUserId()!.Value, id, previewId, http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return Results.Ok(tags); }));
+            Run(async () => { var tags = await service.ApplyAsync(http.User.GetUserId()!.Value, id, previewId, http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return Results.Ok(tags); })).MarkConfigurationWrite();
         var group = app.MapGroup("/api/opc").RequireAuthorization(AccessPolicies.GlobalConfigure);
         group.AddEndpointFilter(async (context, next) => { context.HttpContext.Response.Headers.CacheControl = "no-store"; return await next(context); });
         group.MapGet("/certificates", (IOpcCertificateService service, CancellationToken ct) => Run(async () => Results.Ok(await service.ListAsync(ct))));
         group.MapGet("/certificates/{sha256}/public", (string sha256, IOpcCertificateService service, CancellationToken ct) =>
             Run(async () => Results.File(await service.PublicCertificateAsync(sha256, ct), "application/pkix-cert", "scada-client.der")));
         group.MapPost("/certificates/{sha256}/trust", (string sha256, HttpContext http, IOpcCertificateService service, ICollectorControl collector,
-            OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ChangeTrust(sha256, true, http, service, collector, catalog, factory, runtimeFactory, ct));
+            OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ChangeTrust(sha256, true, http, service, collector, catalog, factory, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/certificates/{sha256}/trust", (string sha256, HttpContext http, IOpcCertificateService service, ICollectorControl collector,
-            OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ChangeTrust(sha256, false, http, service, collector, catalog, factory, runtimeFactory, ct));
+            OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ChangeTrust(sha256, false, http, service, collector, catalog, factory, runtimeFactory, ct)).MarkConfigurationWrite();
         devices.MapGet("/certificates", (int id, int? gatewayId, HttpContext http, IOpcCertificateService local, GatewayCenterService gateways, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => Run(async () =>
         {
             var device = await CertificateDeviceAsync(http, factory, runtimeFactory, id, gatewayId, ct); Scope(http, device);
@@ -50,9 +50,9 @@ public static class OpcEndpoints
             return Results.File(bytes, "application/pkix-cert", "scada-client.der");
         }));
         devices.MapPost("/certificates/{sha256}/trust", (int id, int? gatewayId, string sha256, HttpContext http, IOpcCertificateService local, GatewayCenterService gateways,
-            ICollectorControl collector, OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ScopedTrust(id, gatewayId, sha256, true, http, local, gateways, collector, catalog, factory, runtimeFactory, ct));
+            ICollectorControl collector, OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ScopedTrust(id, gatewayId, sha256, true, http, local, gateways, collector, catalog, factory, runtimeFactory, ct)).MarkConfigurationWrite();
         devices.MapDelete("/certificates/{sha256}/trust", (int id, int? gatewayId, string sha256, HttpContext http, IOpcCertificateService local, GatewayCenterService gateways,
-            ICollectorControl collector, OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ScopedTrust(id, gatewayId, sha256, false, http, local, gateways, collector, catalog, factory, runtimeFactory, ct));
+            ICollectorControl collector, OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => ScopedTrust(id, gatewayId, sha256, false, http, local, gateways, collector, catalog, factory, runtimeFactory, ct)).MarkConfigurationWrite();
     }
     private static Task<IResult> ScopedTrust(int id, int? expectedGateway, string sha256, bool trust, HttpContext http, IOpcCertificateService local, GatewayCenterService gateways,
         ICollectorControl collector, OpcCatalogService catalog, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => Run(async () =>

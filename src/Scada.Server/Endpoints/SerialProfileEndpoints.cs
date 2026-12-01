@@ -121,7 +121,7 @@ public static class SerialProfileEndpoints
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("串口配置名称已存在"); }
             catalog.Invalidate();
             return Results.Ok(Map(entity));
-        }).Produces<SerialProfileResponse>();
+        }).Produces<SerialProfileResponse>().MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (int id, SerialProfileRequest request, IDbContextFactory<ConfigDbContext> factory,
             IOptions<CSharpScriptOptions> options, IConfiguredSerialProfiles serialProfiles, ISerialProfileCatalog catalog, CancellationToken ct) =>
@@ -139,7 +139,7 @@ public static class SerialProfileEndpoints
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("串口配置名称已存在"); }
             catalog.Invalidate();
             return Results.Ok(Map(entity));
-        }).Produces<SerialProfileResponse>();
+        }).Produces<SerialProfileResponse>().MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, IDbContextFactory<ConfigDbContext> factory,
             ISerialProfileCatalog catalog, CancellationToken ct) =>
@@ -151,7 +151,7 @@ public static class SerialProfileEndpoints
             await db.SaveChangesAsync(ct);
             catalog.Invalidate();
             return Results.NoContent();
-        }).Produces(StatusCodes.Status204NoContent);
+        }).Produces(StatusCodes.Status204NoContent).MarkConfigurationWrite();
     }
 
     private static async Task<string?> ValidateAsync(SerialProfileRequest request, int? id, IDbContextFactory<ConfigDbContext> factory,

@@ -178,7 +178,7 @@ const configurableAreas = ref<{ id: number; name: string }[]>([])
 const createVisible = ref(false), createName = ref(''), createAreaId = ref<number | null>(null), createFolderId = ref<number | null>(null)
 const folders = ref<ScreenFolder[]>([]), foldersError = ref(''), folderFilter = ref<number | ''>('')
 const folderVisible = ref(false)
-const folderForm = ref<{ id?: number; name: string; areaId: number | null; parentId: number | null }>({ name: '', areaId: null, parentId: null })
+const folderForm = ref<{ id?: number; name: string; areaId: number | null; parentId: number | null; revision?: number }>({ name: '', areaId: null, parentId: null })
 function canEditArea(areaId: number | null | undefined): boolean { return areaId == null ? isGlobal.value : can(auth.user, 'Configure', areaId) }
 const folderTree = computed(() => {
   const visible = areaFilter.value === '' ? folders.value : folders.value.filter(folder => areaFilter.value === -1 ? folder.areaId == null : folder.areaId === areaFilter.value)
@@ -313,14 +313,14 @@ function folderAction(command: string, node: { id: number; name: string; areaId:
   else if (command === 'delete') void removeFolder(node)
 }
 function editFolder(row?: ScreenFolder): void {
-  folderForm.value = { id: row?.id, name: row?.name ?? '', areaId: row?.areaId ?? (typeof areaFilter.value === 'number' && areaFilter.value > 0 ? areaFilter.value : null), parentId: row?.parentId ?? null }
+  folderForm.value = { id: row?.id, name: row?.name ?? '', areaId: row?.areaId ?? (typeof areaFilter.value === 'number' && areaFilter.value > 0 ? areaFilter.value : null), parentId: row?.parentId ?? null, revision: row?.revision }
   folderVisible.value = true
 }
 async function confirmFolder(): Promise<void> {
   const name = folderForm.value.name.trim()
   if (name.length < 1 || name.length > 80) { actionError.value = tr('screensView.folderNameRule'); return }
   try {
-    if (folderForm.value.id) await screenApi.saveFolder(folderForm.value.id, { name, areaId: folderForm.value.areaId, parentId: folderForm.value.parentId })
+    if (folderForm.value.id) await screenApi.saveFolder(folderForm.value.id, { name, areaId: folderForm.value.areaId, parentId: folderForm.value.parentId, revision: folderForm.value.revision })
     else await screenApi.createFolder({ name, areaId: folderForm.value.areaId, parentId: folderForm.value.parentId })
     folderVisible.value = false
     actionError.value = ''

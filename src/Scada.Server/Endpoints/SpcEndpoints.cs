@@ -164,7 +164,7 @@ public static class SpcEndpoints
             db.SpcCharts.Add(chart);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/spc/charts/{chart.Id}", await BuildViewAsync(db, runtimeFactory, chart, ct));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/charts/{id:int}", async (int id, SpcChartRequest request, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -204,7 +204,7 @@ public static class SpcEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "控制图已被修改，请刷新后重试" }); }
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/charts/{id:int}/reset-limits", async (int id, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -231,7 +231,7 @@ public static class SpcEndpoints
             }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "控制图已被修改，请刷新后重试" }); }
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/charts/{id:int}", async (int id, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -251,7 +251,7 @@ public static class SpcEndpoints
                 await RuntimeCleanupExecutor.AfterDeletedAsync(runtime, "SpcChart", [id], ct);
             }
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }
 
     private static void Apply(SpcChart chart, SpcChartRequest request, long now, string user)

@@ -1,7 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Scada.Core.Calculations;
+using Scada.Core.Options;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
@@ -21,6 +24,15 @@ public sealed record ReportCoverage(double Ratio, bool Incomplete, int ExpectedH
 public sealed record ReportTable(string Title, string PeriodKey, ReportPeriod Period, long From, long To, IReadOnlyList<ReportColumnHeader> Columns, IReadOnlyList<ReportRow> Rows, ReportRow Summary, long GeneratedTs, ReportCoverage? Coverage = null, IReadOnlyList<HistoryGap>? Gaps = null);
 public sealed class ReportTemplateException(string message) : Exception(message);
 
+public static class ReportCultures
+{
+    // 周期键要落库并参与查找，必须是公历。行标签和导出时间跟随报表语言，不跟随操作系统日历。
+    public static CultureInfo Display(string? reportLocale) =>
+        reportLocale is not null && reportLocale.StartsWith("en", StringComparison.OrdinalIgnoreCase)
+            ? CultureInfo.GetCultureInfo("en-US")
+            : CultureInfo.GetCultureInfo("zh-CN");
+}
+
 public static class ReportPeriods
 {
     // 返回包含 at 的报表周期：标识、起止（UTC 毫秒）。时区取 ShiftTimeZone。
@@ -31,7 +43,7 @@ public static class ReportPeriods
         switch (period)
         {
             case ReportPeriod.Month:
-                start = new DateTime(local.Year, local.Month, 1); end = start.AddMonths(1); key = start.ToString("yyyy-MM"); break;
+                start = new DateTime(local.Year, local.Month, 1); end = start.AddMonths(1); key = start.ToString("yyyy-MM", CultureInfo.InvariantCulture); break;
             case ReportPeriod.Shift:
                 var shifts = CalcJobMath.ParseShifts(shiftStarts);
                 var tod = local.TimeOfDay;
@@ -39,9 +51,9 @@ public static class ReportPeriods
                 start = index < 0 ? local.Date.AddDays(-1) + shifts[^1] : local.Date + shifts[index];
                 var nextIndex = (index < 0 ? shifts.Count - 1 : index) + 1;
                 end = nextIndex < shifts.Count ? start.Date + shifts[nextIndex] : start.Date.AddDays(1) + shifts[0];
-                key = start.ToString("yyyy-MM-dd HH:mm"); break;
+                key = start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture); break;
             default:
-                start = local.Date; end = start.AddDays(1); key = start.ToString("yyyy-MM-dd"); break;
+                start = local.Date; end = start.AddDays(1); key = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); break;
         }
         return (key, ToUtc(start, zone), ToUtc(end, zone));
     }
@@ -52,8 +64,9 @@ public static class ReportPeriods
     public static long ToUtc(DateTime local, TimeZoneInfo zone) => new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), zone.GetUtcOffset(local)).ToUnixTimeMilliseconds();
 
     // 行：班报/日报按小时，月报按天（均按本地时间边界）。
-    public static IReadOnlyList<(string Label, long From, long To)> Rows(ReportPeriod period, long from, long to, TimeZoneInfo zone)
+    public static IReadOnlyList<(string Label, long From, long To)> Rows(ReportPeriod period, long from, long to, TimeZoneInfo zone, CultureInfo? labels = null)
     {
+        labels ??= ReportCultures.Display(null);
         var rows = new List<(string, long, long)>();
         var cursor = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(from), zone).DateTime;
         while (true)
@@ -61,7 +74,7 @@ public static class ReportPeriods
             var start = ToUtc(cursor, zone); if (start >= to) break;
             var next = period == ReportPeriod.Month ? cursor.Date.AddDays(1) : cursor.AddHours(1);
             var end = Math.Min(ToUtc(next, zone), to);
-            rows.Add((period == ReportPeriod.Month ? cursor.ToString("MM-dd") : cursor.ToString("HH:00"), start, end));
+            rows.Add((period == ReportPeriod.Month ? cursor.ToString("MM-dd", labels) : cursor.ToString("HH:00", labels), start, end));
             cursor = next;
             if (rows.Count > 800) break;
         }
@@ -219,13 +232,13 @@ public static class ReportMath
 }
 
 // 报表计算：只读历史库、计算任务快照与报警表，结果为纯数据表；渲染（Excel/PDF）在服务端完成。
-public sealed class ReportBuilder(ReportService history, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider access, IDbContextFactory<RuntimeDbContext> runtimeFactory, Scada.Engine.Alarms.AlarmAnalyticsService? alarmAnalytics = null, Scada.Engine.Oee.OeeService? oeeService = null)
+public sealed class ReportBuilder(ReportService history, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider access, IDbContextFactory<RuntimeDbContext> runtimeFactory, Scada.Engine.Alarms.AlarmAnalyticsService? alarmAnalytics = null, Scada.Engine.Oee.OeeService? oeeService = null, IOptions<ScadaSettings>? settings = null)
 {
     public async Task<ReportTable> BuildAsync(ReportTemplate template, string periodKey, long from, long to, TimeZoneInfo zone, CancellationToken ct)
     {
         var columns = ReportTemplates.Columns(template.ColumnsJson);
         var formulas = ReportTemplates.Validate(template, columns);
-        var rows = ReportPeriods.Rows(template.Period, from, to, zone);
+        var rows = ReportPeriods.Rows(template.Period, from, to, zone, ReportCultures.Display(settings?.Value.ReportLocale));
         var tagIds = columns.Where(c => c.TagId is int && c.Kind <= ReportColumnKind.TagSum).Select(c => c.TagId!.Value).Distinct().ToArray();
         var hourly = tagIds.Length == 0 ? [] : await history.HourlyAsync(tagIds, from, to, ct);
 

@@ -40,7 +40,7 @@ public static class AccessEndpoints
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             return MapArea(await areasCommand.CreateAsync(db, request.Name, request.Description, ct), created: true);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         areas.MapPut("/{id:int}", async (int id, AreaRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AreaCommandService areasCommand, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -48,14 +48,14 @@ public static class AccessEndpoints
             if (updated.Error == AreaCommandError.Conflict)
                 return Results.Conflict(new { message = AreaCommandService.ConflictMessage, issues = new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, AreaCommandService.ConflictMessage).ToApiIssue() } });
             return MapArea(updated);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         areas.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AreaCommandService areasCommand, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var result = await areasCommand.DeleteAsync(db, id, ct);
             if (result.Success) return Results.NoContent();
             return MapArea(result);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         var roles = app.MapGroup("/api/roles").RequireAuthorization(AccessPolicies.GlobalManageUsers).AddEndpointFilter<AuditFailuresFilter>();
         roles.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
@@ -82,7 +82,7 @@ public static class AccessEndpoints
             db.AccessRoles.Add(role);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/roles/{role.Id}", RoleSnapshot(role));
-        });
+        }).MarkConfigurationWrite();
         roles.MapPut("/{id:int}", async (int id, AccessRoleRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, CancellationToken ct) =>
         {
             var error = ValidateRole(request, out var name, out var permissions);
@@ -98,7 +98,7 @@ public static class AccessEndpoints
             await db.SaveChangesAsync(ct);
             provider.Invalidate();
             return Results.Ok(RoleSnapshot(role));
-        });
+        }).MarkConfigurationWrite();
         roles.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -108,7 +108,7 @@ public static class AccessEndpoints
             db.AccessRoles.Remove(role);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         var assignments = app.MapGroup("/api/users/{id:int}/assignments").RequireAuthorization(AccessPolicies.GlobalManageUsers).AddEndpointFilter<AuditFailuresFilter>();
         assignments.MapGet("", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
@@ -152,7 +152,7 @@ public static class AccessEndpoints
             await runtime.SaveChangesAsync(ct);
             provider.Invalidate();
             return Results.Ok(after);
-        });
+        }).MarkConfigurationWrite();
     }
 
     public sealed record AssignmentView(int Id, int RoleId, string RoleName, int? AreaId, string? AreaName, string[] Permissions);

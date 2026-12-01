@@ -52,10 +52,10 @@ public static class HmiLayoutEndpoints
             if (row is null || draft != true && row.PublishedJson is null) return Results.NotFound();
             return Results.Ok(View(row, draft == true));
         });
-        layouts.MapPost("", (HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => SaveAsync(null, r, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        layouts.MapPut("/{id:int}", (int id, HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => SaveAsync(id, r, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        layouts.MapPost("/{id:int}/publish", (int id, HmiLayoutPublishRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, null, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        layouts.MapPost("/{id:int}/rollback", (int id, HmiLayoutRollbackRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, r.TargetRevision, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        layouts.MapPost("", (HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => SaveAsync(null, r, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        layouts.MapPut("/{id:int}", (int id, HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => SaveAsync(id, r, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        layouts.MapPost("/{id:int}/publish", (int id, HmiLayoutPublishRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, null, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        layouts.MapPost("/{id:int}/rollback", (int id, HmiLayoutRollbackRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, r.TargetRevision, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         layouts.MapGet("/{id:int}/versions", async (int id, int? limit, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -89,31 +89,31 @@ public static class HmiLayoutEndpoints
             try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); await runtime.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Conflict(); }
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
         var ws = app.MapGroup("/api/hmi/workstations").RequireAuthorization();
-        ws.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        ws.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var rows = await db.HmiWorkstations.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct);
-            await HmiWorkstationPresenceService.StampAsync(db, rows, ct);
+            await presence.StampAsync(db, rows, ct);
             return Results.Ok(rows);
         });
         // 本机工作站解析：返回工作站与其布局（任何登录用户可读，用于自动打开布局）。
-        ws.MapGet("/resolve", async (string? name, int? id, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        ws.MapGet("/resolve", async (string? name, int? id, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var station = id is int stableId
                 ? await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == stableId, ct)
                 : await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Name == name, ct);
             if (station is null) return Results.NotFound(new { message = "工作站未登记" });
-            await HmiWorkstationPresenceService.StampAsync(db, [station], ct);
+            await presence.StampAsync(db, [station], ct);
             var layout = station.LayoutId is int lid ? await db.HmiLayouts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == lid && x.PublishedJson != null, ct) : null;
             return Results.Ok(new { workstation = station, layout = layout is null ? null : View(layout, false) });
         });
-        ws.MapPost("", (HmiWorkstationRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveStationAsync(null, r, http, f, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        ws.MapPut("/{id:int}", (int id, HmiWorkstationRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveStationAsync(id, r, http, f, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        ws.MapDelete("/{id:int}", async (int id, long? updatedTs, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        ws.MapPost("", (HmiWorkstationRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiWorkstationPresenceService presence, CancellationToken ct) => SaveStationAsync(null, r, http, f, runtimeFactory, presence, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        ws.MapPut("/{id:int}", (int id, HmiWorkstationRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiWorkstationPresenceService presence, CancellationToken ct) => SaveStationAsync(id, r, http, f, runtimeFactory, presence, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        ws.MapDelete("/{id:int}", async (int id, long? updatedTs, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
@@ -122,9 +122,10 @@ public static class HmiLayoutEndpoints
             db.HmiWorkstations.Remove(row);
             try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); }
             catch (DbUpdateConcurrencyException) { return StationConflict(); }
+            presence.Forget(id);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        ws.MapPut("/{id:int}/monitor-map", async (int id, List<HmiMonitorMapping> mappings, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        ws.MapPut("/{id:int}/monitor-map", async (int id, List<HmiMonitorMapping> mappings, HttpContext http, IDbContextFactory<ConfigDbContext> factory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiWorkstations.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -134,19 +135,18 @@ public static class HmiLayoutEndpoints
             row.UpdatedTs = Math.Max(ScadaTime.NowMs(), row.UpdatedTs + 1);
             row.UpdatedBy = http.User.GetUserName();
             await db.SaveChangesAsync(ct);
-            await HmiWorkstationPresenceService.StampAsync(db, [row], ct);
+            await presence.StampAsync(db, [row], ct);
             return Results.Ok(row);
-        });
-        ws.MapPost("/{id:int}/heartbeat", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        }).MarkConfigurationWrite();
+        ws.MapPost("/{id:int}/heartbeat", async (int id, IDbContextFactory<ConfigDbContext> factory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound(new { message = "工作站未登记" });
-            await HmiWorkstationPresenceService.TouchAsync(factory, id, ct);
-            row.LastSeenTs = ScadaTime.NowMs();
-            await HmiWorkstationPresenceService.StampAsync(db, [row], ct);
+            await presence.TouchAsync(id, ct);
+            await presence.StampAsync(db, [row], ct);
             return Results.Ok(row);
-        });
+        }).MarkConfigurationWrite();
     }
 
     private static async Task<IResult> SaveAsync(int? id, HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct)
@@ -175,7 +175,7 @@ public static class HmiLayoutEndpoints
         };
     }
 
-    private static async Task<IResult> SaveStationAsync(int? id, HmiWorkstationRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+    private static async Task<IResult> SaveStationAsync(int? id, HmiWorkstationRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiWorkstationPresenceService presence, CancellationToken ct)
     {
         var name = r.Name?.Trim() ?? "";
         if (!Regex.IsMatch(name, "^[A-Za-z0-9_.-]{1,60}$")) return EndpointHelpers.BadRequest("工作站名称须为 1～60 个字母、数字、点、下划线或连字符");
@@ -201,7 +201,7 @@ public static class HmiLayoutEndpoints
             await transaction.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException) { return StationConflict(); }
-        await HmiWorkstationPresenceService.StampAsync(db, [row], ct);
+        await presence.StampAsync(db, [row], ct);
         return Results.Ok(row);
     }
 

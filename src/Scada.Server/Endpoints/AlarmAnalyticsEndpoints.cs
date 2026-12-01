@@ -162,7 +162,7 @@ public static class AlarmAnalyticsEndpoints
             if (before.FleetingSec != request.Thresholds.FleetingSec)
                 await rollup.RequestRebuildAsync(ScadaTime.NowMs() - options.Value.AlarmRollupHourlyRetentionDays * AlarmAnalyticsService.DayMs, ct);
             return Results.Ok(new { thresholds = request.Thresholds, revision = row.Revision });
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure).AddEndpointFilter<AuditFailuresFilter>();
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).AddEndpointFilter<AuditFailuresFilter>().MarkConfigurationWrite();
 
         group.MapGet("/rollups", async (IDbContextFactory<RuntimeDbContext> factory, CancellationToken ct) =>
         {
@@ -191,6 +191,6 @@ public static class AlarmAnalyticsEndpoints
             // 立即执行一轮（同一时刻只有一轮在跑）。
             var written = await rollup.RunOnceAsync(ScadaTime.NowMs(), ct);
             return Results.Ok(new { written });
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure).AddEndpointFilter<AuditFailuresFilter>();
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).AddEndpointFilter<AuditFailuresFilter>().MarkConfigurationWrite();
     }
 }

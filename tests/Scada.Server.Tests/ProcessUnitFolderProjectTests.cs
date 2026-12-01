@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Scada.Core.Entities;
 using Scada.Data;
 using Scada.Engine.Control;
 
@@ -83,5 +84,37 @@ public sealed class ProcessUnitFolderProjectTests : IClassFixture<AuthorizationT
             Assert.Equal(importedUnit.Id, importedTemplate.UnitId);
         }
         finally { await target.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task RevisionRejectsAStaleWriteAndTheChangeIsAudited()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var name = "修订" + U();
+        var created = await Ok(await admin.PostAsJsonAsync("/api/process-units", new { name, areaId = _site.AreaA, equipmentModules = Array.Empty<string>() }));
+        var id = created.GetProperty("id").GetInt32();
+        Assert.Equal(1, created.GetProperty("revision").GetInt64());
+
+        var updated = await Ok(await admin.PutAsJsonAsync($"/api/process-units/{id}", new { name, areaId = _site.AreaA, equipmentModules = new[] { "泵" }, revision = 1 }));
+        Assert.Equal(2, updated.GetProperty("revision").GetInt64());
+        var stale = await admin.PutAsJsonAsync($"/api/process-units/{id}", new { name, areaId = _site.AreaA, revision = 1 });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Contains("config.revision.conflict", await stale.Content.ReadAsStringAsync());
+        var legacy = await Ok(await admin.PutAsJsonAsync($"/api/process-units/{id}", new { name, areaId = _site.AreaA, equipmentModules = new[] { "泵" } }));
+        Assert.Equal(3, legacy.GetProperty("revision").GetInt64());
+
+        var folderName = "目录" + U();
+        var folder = await Ok(await admin.PostAsJsonAsync("/api/screens/folders", new { name = folderName, areaId = _site.AreaA }));
+        var folderId = folder.GetProperty("id").GetInt32();
+        Assert.Equal(1, folder.GetProperty("revision").GetInt64());
+        var renamed = await Ok(await admin.PutAsJsonAsync($"/api/screens/folders/{folderId}", new { name = folderName + "b", areaId = _site.AreaA, revision = 1 }));
+        Assert.Equal(2, renamed.GetProperty("revision").GetInt64());
+        var folderStale = await admin.PutAsJsonAsync($"/api/screens/folders/{folderId}", new { name = folderName + "c", areaId = _site.AreaA, revision = 1 });
+        Assert.Equal(HttpStatusCode.Conflict, folderStale.StatusCode);
+
+        var runtime = _site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>();
+        await using var db = await runtime.CreateDbContextAsync();
+        Assert.Equal("ProcessUnit", (await db.OperationLogs.AsNoTracking().SingleAsync(x => x.Action == "创建过程单元：" + name)).TargetType);
+        Assert.Equal("ProcessScreenFolder", (await db.OperationLogs.AsNoTracking().SingleAsync(x => x.Action == "创建画面文件夹：" + folderName)).TargetType);
     }
 }

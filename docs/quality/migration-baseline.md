@@ -1,7 +1,31 @@
 # 迁移链基线（squash）决策与操作说明
 
-> 状态：**仅决策与操作手册，不默认改动现有迁移链**。
+> 状态：**2026-11-30 仍不折叠**。配置库 77 条，未到 80；运行库 19 条，不参与折叠。
 > 适用：`src/Scada.Data/Migrations/Config`（配置库）与 `Migrations/Runtime`（运行库）。
+
+## 当前判断（2026-11-30）
+
+`python tools/migration-baseline/analyze.py`：
+
+| 库 | 条数 | Designer+快照 | 首条 | 末条 |
+|---|---:|---:|---|---|
+| Config | 77 | 232,433 行 | `20261023161840_InitialCreate` | `20261130104955_AddProcessUnitAndScreenFolderRevision` |
+| Runtime | 19 | 38,021 行 | `20261105114936_InitialRuntime` | `20261129151934_AddInFlightUnitOccupancy` |
+
+CI 的 `--warn 80` 按**每个库**比较。此前把两个库相加（77+19=96），配置库还没到 80 就会先把 `backend-fast` 打红，等于逼着提前做这次文档明确不做的折叠。
+
+三个信号里目前只有条数在涨。没有现场 `/metrics` 显示 `scada_migrations_duration_seconds` 持续超过 30 秒，所以**这次不改迁移链**。配置库再增加 4 条（到 81）时门禁才会失败，到那时按下面的升级路径开窗口，而不是把阈值再调高。
+
+### 能直接折叠的最低现场版本
+
+只有历史表里**已经有** `20261130104955_AddProcessUnitAndScreenFolderRevision` 的库，才能在停机窗口把旧 ID 收成一条基线。没到这一条的库必须先用现有迁移链升到位，再改历史表。半截升级的库如果直接写成基线 ID，后面的迁移不会再跑，模式会停在旧结构上。
+
+折叠后的基线是「当前模型」的建表脚本，不再重放这两条带标记的搬迁：
+
+- `20261105114927_MoveOperationalData`：`SELECT 'scada_move_operational'`
+- `20261110111449_MoveOperationalData2`：`SELECT 'scada_move_operational_v2'`
+
+`OperationalDataMover` 靠这两句 SQL 在删配置库里的运行表之前把数据拷进 `runtime.db`。新装库的基线里本来就没有这些表，不需要再发标记。还停在这两条迁移之前的库，必须先走旧链，不能靠基线补搬迁。
 
 ## 1. 为什么先不改
 
@@ -18,7 +42,7 @@ squash 的代价集中在现场库：代码里的迁移 ID 与每个现场库 `_
 | 信号 | 来源 | 触发阈值（建议） |
 |---|---|---|
 | 新装/升级实测迁移耗时 | `/metrics` → `scada_migrations_duration_seconds` | 持续 > 30 s |
-| 迁移链总条数 | `/metrics` → `scada_migrations_total`；`analyze.py` | 持续 > 80 且仍在增长 |
+| 迁移链总条数 | `/metrics` → `scada_migrations_total`；`analyze.py --warn 80` | 单个库持续 > 80 且仍在增长。配置库与运行库分开算 |
 | 编译与部署包体积 | `analyze.py` 的 `designer_snapshot_lines` | 明显拖慢 CI |
 
 `/metrics` 里另有 `scada_migrations_applied`（本次启动应用条数）与

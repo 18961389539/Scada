@@ -381,34 +381,24 @@ internal sealed class ClientForm : Form
         {
             attempts++;
             var result = await _api.LoginAsync(_settings.UserName ?? string.Empty, password, _lifetime.Token);
-            switch (result.Status)
+            var step = ClientSessionRecovery.ClassifyAcquire(result, attempts, maxNetworkAttempts);
+            switch (step.Action)
             {
-                case LoginStatus.Success:
+                case AcquireAction.Success:
                     DesktopLogger.Info($"自动登录成功：{_settings.UserName}");
                     return (result.Session, false);
-                case LoginStatus.MustChangePassword:
-                    ShowFatal(result.Message);
-                    return (null, true);
-                case LoginStatus.InvalidCredentials:
-                    ShowFatal(DesktopLaunchError.InvalidCredentialsMessage(result.Message));
-                    return (null, true);
-                case LoginStatus.RateLimited:
-                    var wait = result.RetryAfter is { } retry && retry > TimeSpan.Zero ? retry : TimeSpan.FromMinutes(1);
-                    SetOverlay("登录暂时受限", $"{result.Message}\n{Math.Max(1, (int)wait.TotalSeconds)} 秒内不会重复尝试，请稍后在托盘中重新启动。");
-                    await Task.Delay(wait, _lifetime.Token);
-                    return (null, true);
-                case LoginStatus.Network:
-                case LoginStatus.Server:
-                    if (maxNetworkAttempts > 0 && attempts >= maxNetworkAttempts)
-                    {
-                        DesktopLogger.Warn($"登录重试达到上限：{result.Message}");
-                        return (null, true);
-                    }
-                    SetOverlay("正在连接服务器…", $"{result.Message}\n第 {attempts} 次重试，15 秒后继续。");
-                    await Task.Delay(TimeSpan.FromSeconds(15), _lifetime.Token);
+                case AcquireAction.Retry:
+                    SetOverlay(step.OverlayTitle ?? string.Empty, step.OverlayDetail);
+                    await Task.Delay(step.Delay ?? TimeSpan.FromSeconds(15), _lifetime.Token);
                     break;
                 default:
-                    ShowFatal(result.Message);
+                    if (step.LogRetryLimit) DesktopLogger.Warn($"登录重试达到上限：{result.Message}");
+                    if (step.FatalMessage is not null) ShowFatal(step.FatalMessage);
+                    if (step.OverlayTitle is not null)
+                    {
+                        SetOverlay(step.OverlayTitle, step.OverlayDetail);
+                        if (step.Delay is { } wait) await Task.Delay(wait, _lifetime.Token);
+                    }
                     return (null, true);
             }
         }
@@ -557,33 +547,30 @@ internal sealed class ClientForm : Form
             var attempts = 0;
             while (!_shuttingDown && !_lifetime.IsCancellationRequested)
             {
-                var sinceLast = DateTime.UtcNow - _lastLoginAttemptUtc;
-                if (sinceLast < TimeSpan.FromSeconds(10))
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(10) - sinceLast, _lifetime.Token);
-                }
+                var spacing = ClientSessionRecovery.ReloginSpacing(DateTime.UtcNow, _lastLoginAttemptUtc);
+                if (spacing > TimeSpan.Zero) await Task.Delay(spacing, _lifetime.Token);
                 _lastLoginAttemptUtc = DateTime.UtcNow;
                 attempts++;
 
                 SetOverlay("会话已过期", "正在自动重新登录…");
                 if (_api is null) return;
                 var result = await _api.LoginAsync(_settings.UserName ?? string.Empty, password, _lifetime.Token);
-                switch (result.Status)
+                var step = ClientSessionRecovery.ClassifyRelogin(result, attempts);
+                switch (step.Action)
                 {
-                    case LoginStatus.Success:
+                    case ReloginAction.Success:
                         _session = result.Session;
                         await RegisterDocumentScriptAsync();
                         await InjectSessionAsync();
                         _core?.Navigate(TargetUrl.Build(_settings, _effectiveServerUrl));
                         _ = _heartbeat?.SendNowAsync();
                         return;
-                    case LoginStatus.Network:
-                    case LoginStatus.Server:
-                        SetOverlay("重新登录失败", $"{result.Message}\n10 秒后重试（第 {attempts} 次）。");
+                    case ReloginAction.Retry:
+                        SetOverlay(step.OverlayTitle, step.OverlayDetail);
                         await Task.Delay(TimeSpan.FromSeconds(10), _lifetime.Token);
                         break;
                     default:
-                        ShowFatal(DesktopLaunchError.InvalidCredentialsMessage(result.Message));
+                        ShowFatal(step.FatalMessage ?? result.Message);
                         RequestExit(ExitCodes.Configuration);
                         return;
                 }
@@ -641,8 +628,8 @@ internal sealed class ClientForm : Form
 
     private async Task SwitchServerAsync(string target)
     {
-        if (_switching || _reloginInProgress || _shuttingDown) return;
-        if (string.IsNullOrWhiteSpace(_settings.PasswordCipher)) return;
+        if (!ClientSessionRecovery.CanBeginFailover(_switching, _reloginInProgress, _shuttingDown, !string.IsNullOrWhiteSpace(_settings.PasswordCipher)))
+            return;
         if (!SettingsValidator.TryNormalizeServerUrl(target, out var normalized, out _)) return;
         if (string.Equals(normalized, _effectiveServerUrl, StringComparison.OrdinalIgnoreCase)) return;
 

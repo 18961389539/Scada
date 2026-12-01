@@ -23,11 +23,11 @@ public static class HaEndpoints
         var group = app.MapGroup("/api/ha").RequireAuthorization(AccessPolicies.GlobalSystem);
         group.MapGet("/status", (HaCoordinator ha) => Results.Ok(ha.Status()));
         group.MapPost("/switchover", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RunAsync(http, factory, runtimeFactory, "主备手动切换", request, ct, (user, name, reason) => ha.SwitchoverAsync(user, name, reason, ct)));
+            RunAsync(http, factory, runtimeFactory, "主备手动切换", request, ct, (user, name, reason) => ha.SwitchoverAsync(user, name, reason, ct))).MarkConfigurationWrite();
         group.MapPost("/promote", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RunAsync(http, factory, runtimeFactory, request.Force ? "主备强制接管" : "主备人工接管", request, ct, (user, name, reason) => ha.PromoteManuallyAsync(user, name, reason, request.Force, ct)));
+            RunAsync(http, factory, runtimeFactory, request.Force ? "主备强制接管" : "主备人工接管", request, ct, (user, name, reason) => ha.PromoteManuallyAsync(user, name, reason, request.Force, ct))).MarkConfigurationWrite();
         group.MapPost("/trust-sessions", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RunAsync(http, factory, runtimeFactory, "确认监视会话对齐并恢复下发", request, ct, (user, name, reason) => ha.TrustSessionsAsync(user, name, reason, ct)));
+            RunAsync(http, factory, runtimeFactory, "确认监视会话对齐并恢复下发", request, ct, (user, name, reason) => ha.TrustSessionsAsync(user, name, reason, ct))).MarkConfigurationWrite();
 
         var peer = app.MapGroup("/api/ha/peer").AllowAnonymous().AddEndpointFilter(async (context, next) =>
         {
@@ -108,12 +108,12 @@ public static class HaEndpoints
         {
             try { await ha.AcceptHandoverAsync(request, ct); return Results.Ok(ha.Self()); }
             catch (Exception ex) when (ex is HaException or HttpRequestException) { return Results.Json(new { message = ex.Message }, statusCode: 409); }
-        });
+        }).MarkConfigurationWrite();
         peer.MapPost("/switchover", async (HaForwardRequest request, HaCoordinator ha, CancellationToken ct) =>
         {
             try { await ha.SwitchoverAsync(null, request.Actor + "（经备机）", request.Reason, ct); return Results.Ok(ha.Self()); }
             catch (HaException ex) { return Results.Json(new { message = ex.Message }, statusCode: 409); }
-        });
+        }).MarkConfigurationWrite();
     }
 
     private static async Task<IResult> RunAsync(HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, string action, HaActionRequest request, CancellationToken ct,

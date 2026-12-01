@@ -106,29 +106,18 @@ internal sealed class SettingsForm : Form
     private bool _missingTargetsConfirmed;
     private readonly System.Windows.Forms.Timer _cooldownTimer = new() { Interval = 1000 };
 
+    private readonly SettingsSessionPresenter _session = new();
     private ServerApiClient? _api;
-    private string? _plainPassword;
-    private bool _authenticated;
     private bool _targetListsLoaded;
     private bool _busy;
     private bool _closing;
-    private DateTime _loginCooldownUntil = DateTime.MinValue;
-    private string? _lastToken;
     private IReadOnlyList<ScreenSummary> _screens = [];
     private IReadOnlyList<LayoutSummary> _layouts = [];
     private IReadOnlyList<PlaylistSummary> _playlists = [];
     private IReadOnlyList<WorkstationSummary> _workstations = [];
     private string[]? _layoutMonitorDevices;
     private readonly string? _initialError;
-    private bool _mustChangePending;
-    private bool _savedCipherStale;
-    private bool _passwordChanged;
-    private bool _rejectSavedCipher;
-    private bool _awaitingNewPassword;
-    private bool _openedBrowser;
     private bool _demoMode;
-    private bool _serverPasswordUpdated;
-    private SessionData? _pendingSession;
 
     public SettingsForm(DesktopPaths paths, SettingsStore store, DesktopSettings? existing, string? initialError, MachineSettings? machine = null)
     {
@@ -149,9 +138,7 @@ internal sealed class SettingsForm : Form
         _layoutMonitorDevices = existing?.Target.LayoutMonitorDeviceNames;
 
         _initialError = initialError;
-        _mustChangePending = false;
-        _savedCipherStale = false;
-        _rejectSavedCipher = DesktopLaunchError.IsInvalidCredentials(initialError);
+        _session.NoteLaunchError(initialError);
 
         Text = existing is null ? "SCADA 桌面客户端 - 首次配置" : "SCADA 桌面客户端 - 设置";
         Font = new Font("Microsoft YaHei UI", 9F);
@@ -171,7 +158,7 @@ internal sealed class SettingsForm : Form
         ApplyExistingTarget(existing);
         UpdatePasswordHint();
         _status.Text = string.Empty;
-        if (_rejectSavedCipher)
+        if (_session.RejectSavedCipher)
             SetLoginStatus(DesktopSettingsCopy.CredentialsRejectedHint, true);
 
         _connectButton.Click += ConnectButton_Click;
@@ -212,7 +199,7 @@ internal sealed class SettingsForm : Form
 
     public DesktopSettings? SavedSettings { get; private set; }
 
-    public bool UnsavedServerPasswordChange => _serverPasswordUpdated && SavedSettings is null;
+    public bool UnsavedServerPasswordChange => _session.ServerPasswordUpdated && SavedSettings is null;
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
@@ -595,7 +582,7 @@ internal sealed class SettingsForm : Form
         var station = kind == "workstation";
         var workspace = kind == "workspace";
         var bindWorkstation = screen && _monitorOnly.Checked;
-        _workspaceHint.Text = DesktopSettingsCopy.WorkspaceHintText(_mustChangePending);
+        _workspaceHint.Text = DesktopSettingsCopy.WorkspaceHintText(_session.MustChangePending);
         _workspaceHint.Visible = workspace;
         _screenLabel.Visible = screen;
         _screenCombo.Visible = screen;
@@ -656,7 +643,7 @@ internal sealed class SettingsForm : Form
     private string? TryCurrentToken()
     {
         // 登录成功后的 token 存在 ServerApiClient 会话中；设置窗通过最近一次登录列表即可。
-        return _lastToken;
+        return _session.LastToken;
     }
 
     private int LayoutMonitorCount() => Math.Max(1, _layoutMonitorPanel.Controls.OfType<ComboBox>().Count());
@@ -751,13 +738,10 @@ internal sealed class SettingsForm : Form
 
     private void MarkConnectionDirty()
     {
-        if (!_authenticated) return;
         var urlChanged = !string.Equals(_serverUrl.Text.Trim(), _originalServerUrl, StringComparison.OrdinalIgnoreCase);
         var userChanged = !string.Equals(_userName.Text.Trim(), _originalUserName ?? string.Empty, StringComparison.Ordinal);
-        var passwordChanged = _password.Text.Length > 0;
-        if (!urlChanged && !userChanged && !passwordChanged) return;
-        _authenticated = false;
-        SetStatus("连接信息已修改，请重新登录并加载列表。", true);
+        if (_session.MarkConnectionEdited(urlChanged, userChanged, _password.Text.Length > 0))
+            SetStatus("连接信息已修改，请重新登录并加载列表。", true);
     }
 
     private async void ConnectButton_Click(object? sender, EventArgs e)
@@ -807,30 +791,13 @@ internal sealed class SettingsForm : Form
             SetStatus("请填写用户名", true);
             return;
         }
-        var password = _password.Text;
-        if (password.Length == 0)
+        var resolved = _session.ResolveLoginPassword(_password.Text, userName, _originalUserName, _existingCipher);
+        if (resolved.Error is not null)
         {
-            if (!DesktopSettingsCopy.CanReuseSavedCipher(_savedCipherStale, _rejectSavedCipher || _awaitingNewPassword))
-            {
-                SetStatus(
-                    _awaitingNewPassword ? DesktopSettingsCopy.AwaitingNewPasswordHint
-                    : _savedCipherStale || _passwordChanged ? DesktopSettingsCopy.SavedCipherStaleHint
-                    : DesktopSettingsCopy.CredentialsRejectedHint,
-                    true);
-                return;
-            }
-            if (!string.Equals(userName, _originalUserName ?? string.Empty, StringComparison.Ordinal))
-            {
-                SetStatus("用户名已修改，请重新输入密码", true);
-                return;
-            }
-            password = PasswordProtector.Unprotect(_existingCipher) ?? string.Empty;
-            if (password.Length == 0)
-            {
-                SetStatus("请输入密码", true);
-                return;
-            }
+            SetStatus(resolved.Error, true);
+            return;
         }
+        var password = resolved.Password ?? string.Empty;
 
         SetBusy(true);
         try
@@ -839,59 +806,31 @@ internal sealed class SettingsForm : Form
             _api = new ServerApiClient(url);
             var result = await _api.LoginAsync(userName, password);
             if (_closing || IsDisposed) return;
-            switch (result.Status)
+            var transition = _session.ApplyLogin(result, _password.Text, password);
+            if (transition.Cooldown is { } cooldown) StartLoginCooldown(cooldown);
+            switch (transition.Effect)
             {
-                case LoginStatus.Success:
-                    _plainPassword = password;
-                    _authenticated = true;
-                    _mustChangePending = false;
-                    _pendingSession = result.Session;
-                    if (_awaitingNewPassword || _openedBrowser && _rejectSavedCipher)
-                    {
-                        _passwordChanged = true;
-                        _savedCipherStale = true;
-                        _serverPasswordUpdated = true;
-                    }
-                    else if (_rejectSavedCipher && _password.Text.Length > 0)
-                    {
-                        _passwordChanged = true;
-                        _savedCipherStale = true;
-                    }
-                    _awaitingNewPassword = false;
+                case LoginUiEffect.SignedIn:
                     ClearLaunchErrorNotice();
                     SetLoginStatus($"登录成功：{userName}", false);
                     await LoadTargetListsAsync(result.Session!.Token);
                     UpdatePasswordChangeUi();
                     break;
-                case LoginStatus.MustChangePassword:
+                case LoginUiEffect.MustChange:
                     EnterMustChangePassword(result.Session, password);
                     break;
-                case LoginStatus.InvalidCredentials:
-                    _authenticated = false;
-                    _rejectSavedCipher = true;
-                    if (_openedBrowser || _mustChangePending || _awaitingNewPassword)
-                        EnterAwaitingNewPassword();
-                    else
-                    {
-                        SetStatus(result.Message, true);
-                        UpdatePasswordHint();
-                    }
-                    StartLoginCooldown(TimeSpan.FromSeconds(5));
-                    break;
-                case LoginStatus.RateLimited:
-                    _authenticated = false;
-                    SetStatus(result.Message, true);
-                    StartLoginCooldown(result.RetryAfter ?? TimeSpan.FromMinutes(1));
+                case LoginUiEffect.InvalidAwaitingNewPassword:
+                    EnterAwaitingNewPassword();
                     break;
                 default:
-                    _authenticated = false;
                     SetStatus(result.Message, true);
+                    if (transition.Effect == LoginUiEffect.InvalidCredentials) UpdatePasswordHint();
                     break;
             }
         }
         catch (Exception exception)
         {
-            _authenticated = false;
+            _session.FailAuthentication();
             SetStatus("登录失败：" + exception.Message, true);
         }
         finally
@@ -903,7 +842,7 @@ internal sealed class SettingsForm : Form
     private async Task LoadTargetListsAsync(string token)
     {
         if (_api is null) return;
-        _lastToken = token;
+        _session.RememberToken(token);
         try
         {
             var screensTask = _api.GetScreensAsync(token);
@@ -933,13 +872,13 @@ internal sealed class SettingsForm : Form
         catch (ApiException exception)
         {
             if (_closing || IsDisposed) return;
-            _authenticated = false;
+            _session.FailAuthentication();
             SetStatus(exception.Message, true);
         }
         catch (Exception exception)
         {
             if (_closing || IsDisposed) return;
-            _authenticated = false;
+            _session.FailAuthentication();
             SetStatus("加载列表失败：" + exception.Message, true);
         }
     }
@@ -1048,7 +987,7 @@ internal sealed class SettingsForm : Form
         if (_busy) return false;
         try
         {
-            if (_mustChangePending)
+            if (_session.MustChangePending)
             {
                 SetStatus(DesktopSettingsCopy.MustChangeLoginStatus, true);
                 SetLoginStatus(DesktopSettingsCopy.MustChangeLoginStatus, true);
@@ -1060,18 +999,15 @@ internal sealed class SettingsForm : Form
                 return false;
             }
             var userName = _userName.Text.Trim();
-            if (userName.Length == 0)
-            {
-                SetStatus("请填写用户名", true);
-                return false;
-            }
             var kind = CurrentKind();
             var screenId = (_screenCombo.SelectedItem as ScreenOption)?.Id;
             var layoutId = (_layoutCombo.SelectedItem as LayoutOption)?.Id;
             var playlistId = (_playlistCombo.SelectedItem as PlaylistOption)?.Id;
             var station = _workstationCombo.SelectedItem as WorkstationOption;
             if (station is { Unbound: true } || station is { Id: <= 0 }) station = null;
-            if (_missingSavedTargets.Count > 0 && !_missingTargetsConfirmed)
+            var bound = station is null ? null : _workstations.FirstOrDefault(row => row.Id == station.Id);
+            var decision = _session.EvaluateSave(SaveDraft(url, userName, kind, screenId, layoutId, playlistId, station, bound, _missingTargetsConfirmed));
+            if (decision.Block == SettingsSaveBlock.ConfirmMissingTargets)
             {
                 var answer = MessageBox.Show(
                     this,
@@ -1082,68 +1018,23 @@ internal sealed class SettingsForm : Form
                     MessageBoxDefaultButton.Button2);
                 if (answer != DialogResult.Yes) return false;
                 _missingTargetsConfirmed = true;
+                decision = _session.EvaluateSave(SaveDraft(url, userName, kind, screenId, layoutId, playlistId, station, bound, true));
             }
-
-            var connectionChanged = !string.Equals(url, _originalServerUrl, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(userName, _originalUserName ?? string.Empty, StringComparison.Ordinal)
-                || _password.Text.Length > 0;
-            if (kind == "screen" && _monitorOnly.Checked && station is not null)
+            if (decision.Block != SettingsSaveBlock.None)
             {
-                var bound = _workstations.FirstOrDefault(row => row.Id == station.Id);
-                if (bound is { AllowControl: true })
+                if (decision.Error is not null)
                 {
-                    SetStatus("监视模式只能绑定只允许监视的工作站，请改选或先在服务器上将此工作站设为只监视。", true);
-                    return false;
+                    SetStatus(decision.Error, true);
+                    if (decision.MirrorOnLoginStatus) SetLoginStatus(decision.Error, true);
                 }
-            }
-
-            var targetChanged = kind != _originalKind
-                || kind == "screen" && screenId != _originalScreenId
-                || kind == "layout" && layoutId != _originalLayoutId
-                || kind == "playlist" && playlistId != _originalPlaylistId
-                || (kind == "workstation" || kind == "screen" && _monitorOnly.Checked) && station?.Id != _originalWorkstationId;
-            if ((connectionChanged || targetChanged) && !_authenticated)
-            {
-                SetStatus("连接信息或显示目标已修改，请先登录并加载列表。", true);
                 return false;
             }
-
-            switch (kind)
+            var passwordCipher = decision.Cipher switch
             {
-                case "screen" when screenId is not > 0:
-                    SetStatus("请选择已发布的组态画面", true);
-                    return false;
-                case "layout" when layoutId is not > 0:
-                    SetStatus("请选择已发布的运行布局", true);
-                    return false;
-                case "playlist" when playlistId is not > 0:
-                    SetStatus("请选择已保存的 Kiosk 播放列表", true);
-                    return false;
-                case "workstation" when station is null:
-                    SetStatus("请选择工作站", true);
-                    return false;
-                case "workstation":
-                    var stationLayoutId = _workstations.FirstOrDefault(row => row.Id == station!.Id)?.LayoutId;
-                    if (stationLayoutId is null || _layouts.All(item => item.Id != stationLayoutId))
-                    {
-                        SetStatus("该工作站未绑定已发布的运行布局，请先在运行布局页面分配并发布布局。", true);
-                        return false;
-                    }
-                    break;
-            }
-
-            if (_password.Text.Length > 0) _plainPassword = _password.Text;
-            if ((_savedCipherStale || _passwordChanged) && string.IsNullOrEmpty(_plainPassword))
-            {
-                SetStatus(DesktopSettingsCopy.SavedCipherStaleHint, true);
-                SetLoginStatus(DesktopSettingsCopy.SavedCipherStaleHint, true);
-                return false;
-            }
-            var passwordCipher = !_savePassword.Checked
-                ? null
-                : (_savedCipherStale || _passwordChanged)
-                    ? PasswordProtector.Protect(_plainPassword!)
-                    : string.IsNullOrEmpty(_plainPassword) ? _existingCipher : PasswordProtector.Protect(_plainPassword);
+                PasswordCipherChoice.Omit => null,
+                PasswordCipherChoice.KeepExisting => _existingCipher,
+                _ => PasswordProtector.Protect(decision.PlainPassword!)
+            };
             var settings = new DesktopSettings
             {
                 ServerUrl = url,
@@ -1214,9 +1105,15 @@ internal sealed class SettingsForm : Form
         }
     }
 
+    private SettingsSaveDraft SaveDraft(string url, string userName, string kind, int? screenId, int? layoutId, int? playlistId, WorkstationOption? station, WorkstationSummary? bound, bool missingConfirmed) =>
+        new(false, url, userName, kind, screenId, layoutId, playlistId, station?.Id, bound is { AllowControl: true },
+            bound?.LayoutId, bound?.LayoutId is int layoutIdBound && _layouts.Any(item => item.Id == layoutIdBound),
+            _monitorOnly.Checked, _originalServerUrl, _originalUserName, _originalKind, _originalScreenId, _originalLayoutId, _originalPlaylistId, _originalWorkstationId,
+            _password.Text, _savePassword.Checked, _missingSavedTargets.Count > 0, missingConfirmed);
+
     private void StartLoginCooldown(TimeSpan duration)
     {
-        _loginCooldownUntil = DateTime.UtcNow + duration;
+        _session.StartCooldown(DateTime.UtcNow, duration);
         _cooldownTimer.Start();
         UpdateButtons();
     }
@@ -1224,15 +1121,15 @@ internal sealed class SettingsForm : Form
     private void CooldownTimer_Tick(object? sender, EventArgs e)
     {
         if (_closing || IsDisposed) return;
-        var remaining = _loginCooldownUntil - DateTime.UtcNow;
-        if (remaining <= TimeSpan.Zero)
+        var text = _session.LoginButtonText(DateTime.UtcNow);
+        if (_session.CooldownElapsed(DateTime.UtcNow))
         {
             _cooldownTimer.Stop();
-            _loginButton.Text = "登录并加载列表";
+            _loginButton.Text = text;
             UpdateButtons();
             return;
         }
-        _loginButton.Text = $"登录并加载列表（{Math.Max(1, (int)Math.Ceiling(remaining.TotalSeconds))}s）";
+        _loginButton.Text = text;
     }
 
     private void SetBusy(bool busy)
@@ -1253,12 +1150,13 @@ internal sealed class SettingsForm : Form
     private void UpdateButtons()
     {
         if (_closing || IsDisposed) return;
-        _connectButton.Enabled = !_busy;
-        _loginButton.Enabled = !_busy && DateTime.UtcNow >= _loginCooldownUntil;
-        _saveButton.Enabled = !_busy && !_mustChangePending;
-        _changePasswordButton.Enabled = !_busy && _mustChangePending && !_awaitingNewPassword;
-        _openBrowserButton.Enabled = !_busy;
-        _browserDoneButton.Enabled = !_busy && (_mustChangePending || _openedBrowser) && !_passwordChanged;
+        var actions = _session.Actions(_busy, DateTime.UtcNow);
+        _connectButton.Enabled = actions.Connect;
+        _loginButton.Enabled = actions.Login;
+        _saveButton.Enabled = actions.Save;
+        _changePasswordButton.Enabled = actions.ChangePassword;
+        _openBrowserButton.Enabled = actions.OpenBrowser;
+        _browserDoneButton.Enabled = actions.BrowserDone;
     }
 
     private void ApplyTargetListLoadStatus()
@@ -1309,7 +1207,7 @@ internal sealed class SettingsForm : Form
         _siteInfo.Text = $"已连接：{info.SiteName}{(info.DemoMode ? "（演示模式）" : string.Empty)}";
         _notice.Text = DesktopSettingsCopy.Notice(info.SiteName, info.DemoMode);
         _demoNotice.Text = DesktopSettingsCopy.DemoPasswordHint;
-        _demoNotice.Visible = DesktopSettingsCopy.ShowDemoPasswordHint(_demoMode, _mustChangePending);
+        _demoNotice.Visible = DesktopSettingsCopy.ShowDemoPasswordHint(_demoMode, _session.MustChangePending);
         UpdateAccountCopy();
     }
 
@@ -1324,39 +1222,38 @@ internal sealed class SettingsForm : Form
     {
         _passwordHint.Text = DesktopSettingsCopy.PasswordHint(
             !string.IsNullOrWhiteSpace(_existingCipher),
-            _savedCipherStale,
-            _mustChangePending,
-            _passwordChanged,
-            _rejectSavedCipher || _awaitingNewPassword);
-        if (_awaitingNewPassword)
+            _session.SavedCipherStale,
+            _session.MustChangePending,
+            _session.PasswordChanged,
+            _session.RejectSavedCipher || _session.AwaitingNewPassword);
+        if (_session.AwaitingNewPassword)
             _passwordHint.Text = DesktopSettingsCopy.AwaitingNewPasswordHint;
-        _demoNotice.Visible = DesktopSettingsCopy.ShowDemoPasswordHint(_demoMode, _mustChangePending);
+        _demoNotice.Visible = DesktopSettingsCopy.ShowDemoPasswordHint(_demoMode, _session.MustChangePending);
         if (_kindWorkspace.Checked)
-            _workspaceHint.Text = DesktopSettingsCopy.WorkspaceHintText(_mustChangePending);
+            _workspaceHint.Text = DesktopSettingsCopy.WorkspaceHintText(_session.MustChangePending);
     }
 
     private void UpdatePasswordChangeUi()
     {
-        var showFields = _mustChangePending && !_awaitingNewPassword;
-        var showBrowserActions = showFields || _awaitingNewPassword || _openedBrowser;
-        _currentPassword.Visible = showFields;
-        _newPassword.Visible = showFields;
-        _confirmPassword.Visible = showFields;
-        _changePasswordButton.Visible = showFields;
-        _openBrowserButton.Visible = showBrowserActions;
-        _browserDoneButton.Visible = showFields || (_openedBrowser && !_passwordChanged && !_awaitingNewPassword);
-        _browserHint.Visible = _openedBrowser || _awaitingNewPassword;
+        var panel = _session.PasswordPanel();
+        _currentPassword.Visible = panel.Fields;
+        _newPassword.Visible = panel.Fields;
+        _confirmPassword.Visible = panel.Fields;
+        _changePasswordButton.Visible = panel.Fields;
+        _openBrowserButton.Visible = panel.BrowserActions;
+        _browserDoneButton.Visible = panel.BrowserDone;
+        _browserHint.Visible = panel.BrowserHint;
         if (_currentPassword.Parent is { } changeParent)
         {
             foreach (Control child in changeParent.Controls)
             {
                 if (child is Label label && (label.Text == "当前密码" || label.Text == "新密码" || label.Text == "确认新密码"))
-                    label.Visible = showFields;
+                    label.Visible = panel.Fields;
             }
         }
-        if (showFields && _currentPassword.Text.Length == 0)
+        if (panel.Fields && _currentPassword.Text.Length == 0)
         {
-            var current = ResolveCurrentPassword(allowSaved: DesktopSettingsCopy.CanReuseSavedCipher(_savedCipherStale, _rejectSavedCipher));
+            var current = ResolveCurrentPassword(allowSaved: DesktopSettingsCopy.CanReuseSavedCipher(_session.SavedCipherStale, _session.RejectSavedCipher));
             if (!string.IsNullOrEmpty(current)) _currentPassword.Text = current;
             else if (_password.Text.Length > 0) _currentPassword.Text = _password.Text;
         }
@@ -1366,15 +1263,7 @@ internal sealed class SettingsForm : Form
 
     private void EnterMustChangePassword(SessionData? session, string password)
     {
-        _authenticated = false;
-        _mustChangePending = true;
-        _awaitingNewPassword = false;
-        _rejectSavedCipher = false;
-        _savedCipherStale = false;
-        _passwordChanged = false;
-        _pendingSession = session;
-        if (session is not null) _lastToken = session.Token;
-        _plainPassword = password;
+        _session.EnterMustChange(session, password);
         if (_password.Text.Length == 0) _password.Text = password;
         _currentPassword.Text = password;
         TopMost = false;
@@ -1385,12 +1274,7 @@ internal sealed class SettingsForm : Form
 
     private void EnterAwaitingNewPassword()
     {
-        _authenticated = false;
-        _mustChangePending = false;
-        _awaitingNewPassword = true;
-        _savedCipherStale = true;
-        _rejectSavedCipher = true;
-        _plainPassword = null;
+        _session.EnterAwaitingNewPassword();
         _password.Clear();
         _currentPassword.Clear();
         _newPassword.Clear();
@@ -1401,15 +1285,8 @@ internal sealed class SettingsForm : Form
         UpdatePasswordChangeUi();
     }
 
-    private string ResolveCurrentPassword(bool allowSaved)
-    {
-        if (_currentPassword.Text.Length > 0) return _currentPassword.Text;
-        if (_password.Text.Length > 0) return _password.Text;
-        if (!string.IsNullOrEmpty(_plainPassword)) return _plainPassword;
-        if (allowSaved && string.Equals(_userName.Text.Trim(), _originalUserName ?? string.Empty, StringComparison.Ordinal))
-            return PasswordProtector.Unprotect(_existingCipher) ?? string.Empty;
-        return string.Empty;
-    }
+    private string ResolveCurrentPassword(bool allowSaved) =>
+        _session.ResolveCurrentPassword(_currentPassword.Text, _password.Text, _userName.Text, _originalUserName, allowSaved ? _existingCipher : null);
 
     private void OpenBrowserButton_Click(object? sender, EventArgs e)
     {
@@ -1419,7 +1296,7 @@ internal sealed class SettingsForm : Form
             return;
         }
         var loginUrl = DesktopSettingsCopy.LoginPageUrl(url);
-        _openedBrowser = true;
+        _session.MarkBrowserOpened();
         TopMost = false;
         try
         {
@@ -1437,7 +1314,7 @@ internal sealed class SettingsForm : Form
 
     private void BrowserDoneButton_Click(object? sender, EventArgs e)
     {
-        _openedBrowser = true;
+        _session.MarkBrowserOpened();
         TopMost = false;
         EnterAwaitingNewPassword();
     }
@@ -1455,7 +1332,7 @@ internal sealed class SettingsForm : Form
             SetStatus("请填写用户名", true);
             return;
         }
-        var current = ResolveCurrentPassword(allowSaved: DesktopSettingsCopy.CanReuseSavedCipher(_savedCipherStale, _rejectSavedCipher));
+        var current = ResolveCurrentPassword(allowSaved: DesktopSettingsCopy.CanReuseSavedCipher(_session.SavedCipherStale, _session.RejectSavedCipher));
         var validation = DesktopSettingsCopy.ValidateNewPassword(current, _newPassword.Text, _confirmPassword.Text);
         if (validation is not null)
         {
@@ -1468,7 +1345,7 @@ internal sealed class SettingsForm : Form
         {
             _api?.Dispose();
             _api = new ServerApiClient(url);
-            var token = _pendingSession?.Token ?? _lastToken;
+            var token = _session.PendingSession?.Token ?? _session.LastToken;
             if (string.IsNullOrEmpty(token))
             {
                 var login = await _api.LoginAsync(userName, current);
@@ -1480,7 +1357,7 @@ internal sealed class SettingsForm : Form
                     if (login.Status == LoginStatus.RateLimited) StartLoginCooldown(login.RetryAfter ?? TimeSpan.FromMinutes(1));
                     return;
                 }
-                _pendingSession = login.Session;
+                _session.RememberPending(login.Session);
                 token = login.Session.Token;
             }
 
@@ -1492,16 +1369,8 @@ internal sealed class SettingsForm : Form
                 return;
             }
 
-            _pendingSession = result.Session;
-            _lastToken = result.Session.Token;
-            _plainPassword = _newPassword.Text;
+            _session.ApplyPasswordChangeSuccess(result.Session, _newPassword.Text);
             _password.Text = _newPassword.Text;
-            _mustChangePending = false;
-            _awaitingNewPassword = false;
-            _savedCipherStale = true;
-            _passwordChanged = true;
-            _serverPasswordUpdated = true;
-            _authenticated = true;
             ClearLaunchErrorNotice();
             SetLoginStatus(DesktopSettingsCopy.PasswordChangedHint, false);
             SetStatus("密码已修改，请先点“保存并启动”，把新密码写入本机。正在加载列表。", false);

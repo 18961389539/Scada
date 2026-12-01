@@ -97,7 +97,7 @@ public static class AssetEndpoints
                 await runtime.SaveChangesAsync(ct);
             }
             return Results.Created($"/api/assets/{asset.Id}", asset);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id, AssetRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -137,7 +137,7 @@ public static class AssetEndpoints
             }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("资产编号已存在"); }
             return Results.Ok(asset);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -151,7 +151,7 @@ public static class AssetEndpoints
             db.Assets.Remove(asset);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }
 
     private static void MapWorkOrders(IEndpointRouteBuilder app)
@@ -200,7 +200,7 @@ public static class AssetEndpoints
             db.MaintenanceWorkOrders.Add(order);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/work-orders/{order.Id}", order);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPut("/{id:int}", async (
             int id, WorkOrderRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -224,7 +224,7 @@ public static class AssetEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             await db.SaveChangesAsync(ct);
             return Results.Ok(order);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
 
         group.MapPost("/{id:int}/status", async (
             int id, WorkOrderStatusRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -275,7 +275,7 @@ public static class AssetEndpoints
             }
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(order);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPost("/{id:int}/parts", async (
             int id, WorkOrderPartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -306,7 +306,7 @@ public static class AssetEndpoints
             await tx.CommitAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { partId = part.Id, stock = part.Stock, balanceAfter = part.Stock });
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapGet("/{id:int}/parts", async (
             int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -329,7 +329,7 @@ public static class AssetEndpoints
             db.MaintenanceWorkOrders.Remove(order);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
     }
 
     private static void MapSpareParts(IEndpointRouteBuilder app)
@@ -370,7 +370,7 @@ public static class AssetEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("备件编号已存在"); }
             return Results.Created($"/api/spare-parts/{part.Id}", part);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id, SparePartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -430,7 +430,7 @@ public static class AssetEndpoints
             {
                 if (tx is not null) await tx.DisposeAsync();
             }
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -442,7 +442,7 @@ public static class AssetEndpoints
             db.SpareParts.Remove(part);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapGet("/{id:int}/movements", async (
             int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -488,7 +488,7 @@ public static class AssetEndpoints
             await tx.CommitAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(part);
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).MarkConfigurationWrite();
     }
 
     private static async Task<Microsoft.Data.Sqlite.SqliteTransaction> BeginWriteAsync(ConfigDbContext db, CancellationToken ct)

@@ -123,7 +123,7 @@ public static class AlarmRuleEndpoints
             // 审计行由 AuditInterceptor 在保存后写入（AlarmRule 实现了 IAuditedEntity）；落库与热加载由服务成对执行。
             await commands.SaveAsync(db, cancellationToken);
             return Results.Created($"/api/alarm-rules/{rule!.Id}", rule);
-        }).Produces<AlarmRule>(StatusCodes.Status201Created).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<AlarmRule>(StatusCodes.Status201Created).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (
             int id,
@@ -163,7 +163,7 @@ public static class AlarmRuleEndpoints
                 return Results.Conflict(new { message = ConfigRevision.ConflictMessage });
             }
             return Results.Ok(rule);
-        }).Produces<AlarmRule>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<AlarmRule>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (
             int id,
@@ -186,7 +186,7 @@ public static class AlarmRuleEndpoints
             var cleanup = http.RequestServices.GetService<RuntimeCleanupRunner>();
             if (cleanup is not null) await cleanup.AfterDeletedAsync("AlarmRule", [id], cancellationToken);
             return Results.NoContent();
-        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         // 停用（out of service）：维修/仪表故障期间不评估；必须写原因，走差分审计。
         group.MapPost("/{id:int}/out-of-service", async (
@@ -220,7 +220,7 @@ public static class AlarmRuleEndpoints
             await runtime.SaveChangesAsync(cancellationToken);
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(rule);
-        }).Produces<AlarmRule>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
+        }).Produces<AlarmRule>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
 
         // 暂挂（shelve）：操作员动作，需报警所在区域的确认报警权限；限时、必须写原因。
         group.MapPost("/{id:int}/shelve", async (
@@ -251,7 +251,7 @@ public static class AlarmRuleEndpoints
                 await runtime.SaveChangesAsync(cancellationToken);
             }
             return Results.Ok(result.Shelve);
-        }).Produces<AlarmShelve>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).Produces<AlarmShelve>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         group.MapPost("/{id:int}/unshelve", async (
             int id,
@@ -283,7 +283,7 @@ public static class AlarmRuleEndpoints
                 await runtime.SaveChangesAsync(cancellationToken);
             }
             return Results.Ok(new { success = true });
-        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         // 导出：只导出当前用户有配置权限的测点规则；xlsx（默认）或 csv，导出动作记审计。
         group.MapGet("/export", async (string? format, int? tagId, HttpContext http, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
@@ -334,7 +334,7 @@ public static class AlarmRuleEndpoints
                 return EndpointHelpers.BadRequest(ex.Message);
             }
         }).DisableAntiforgery().RequireAuthorization(AccessPolicies.Configure)
-            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy));
+            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy)).MarkReadOnlyQuery();
 
         group.MapPost("/import/{previewId}", async (string previewId, HttpContext http, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
             AlarmRuleExcelService excel, ConfigReloader reloader, CancellationToken cancellationToken) =>
@@ -370,7 +370,7 @@ catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             }
         }).RequireAuthorization(AccessPolicies.Configure)
             .Produces<AlarmRuleImportResult>(StatusCodes.Status200OK)
-            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy));
+            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy)).MarkConfigurationWrite();
 
         // 导入：与测点导入一致，要求全部区域配置权限；Web 界面先预览再应用，本接口保留给旧客户端。
         group.MapPost("/import", async (IFormFile file, HttpContext http, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
@@ -400,7 +400,7 @@ catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         }).DisableAntiforgery().RequireAuthorization(AccessPolicies.Configure)
             .Produces<AlarmRuleImportResult>(StatusCodes.Status200OK)
             // 万行级规则导入要逐行校验并整库热加载，超过默认读超时。
-            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy));
+            .WithMetadata(new Microsoft.AspNetCore.Http.Timeouts.RequestTimeoutAttribute(Startup.ScadaResilience.WriteTimeoutPolicy)).MarkConfigurationWrite();
 
         // 规则模拟：按给定测点值/质量预览条件是否成立与中英文文案，不改变任何规则状态。
         group.MapPost("/{id:int}/simulate", async (int id, AlarmRuleSimulateRequest request, HttpContext http,
@@ -493,7 +493,7 @@ catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
                 messageEn,
                 references
             });
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery();
     }
 
     public static void MapAlarmShelveEndpoints(this IEndpointRouteBuilder app)

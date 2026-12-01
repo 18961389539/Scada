@@ -45,7 +45,7 @@ public static class AnnunciatorEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             // 审计行由 AuditInterceptor 自动写（AnnunciatorPanel 实现了 IAuditedEntity）。
             return Results.Ok(dto);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (int id, AnnunciatorPanelInput input, HttpContext http, AnnunciatorService svc, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -60,7 +60,7 @@ public static class AnnunciatorEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             // 审计行由 AuditInterceptor 自动写（AnnunciatorPanel 实现了 IAuditedEntity）。
             return Results.Ok(dto);
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http, AnnunciatorService svc, CancellationToken ct) =>
         {
@@ -71,7 +71,7 @@ public static class AnnunciatorEndpoints
             if (error == "not found") return Results.NotFound();
             // 审计行由 AuditInterceptor 自动写（AnnunciatorPanel 实现了 IAuditedEntity）。
             return Results.Ok(new { success = true });
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/silence", async (int id, SilenceRequest? body, HttpContext http, AnnunciatorService svc, CancellationToken ct) =>
         {
@@ -81,7 +81,7 @@ public static class AnnunciatorEndpoints
             var (status, error) = await svc.SilenceAsync(id, body?.Minutes, body?.Reason, http.User.GetUserName(), ct);
             if (error == "not found") return Results.NotFound();
             return Results.Ok(status);
-        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         group.MapPost("/{id:int}/clear-silence", async (int id, HttpContext http, AnnunciatorService svc, CancellationToken ct) =>
         {
@@ -91,7 +91,7 @@ public static class AnnunciatorEndpoints
             var (status, error) = await svc.ClearSilenceAsync(id, http.User.GetUserName(), ct);
             if (error == "not found") return Results.NotFound();
             return Results.Ok(status);
-        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         group.MapPost("/{id:int}/test", async (int id, HttpContext http, AnnunciatorService svc, CancellationToken ct) =>
         {
@@ -101,7 +101,7 @@ public static class AnnunciatorEndpoints
             var (status, error) = await svc.TestAsync(id, http.User.GetUserName(), ct);
             if (error == "not found") return Results.NotFound();
             return Results.Ok(status);
-        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         group.MapPost("/ack-visible", async (AckVisibleRequest? body, HttpContext http, AlarmService alarms, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -119,7 +119,7 @@ public static class AnnunciatorEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { acked, total = targets.Count });
-        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
         // 画面消音按钮：对当前用户可见且启用的声光面板批量消音；单面板失败不阻断其余面板。
         group.MapPost("/silence-visible", async (SilenceRequest? body, HttpContext http, AnnunciatorService svc, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -139,7 +139,7 @@ public static class AnnunciatorEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { silenced, total = panels.Count });
-        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
     }
 
     private static async Task<IResult?> RequireConfigureAsync(HttpContext http, int? areaId, string action)

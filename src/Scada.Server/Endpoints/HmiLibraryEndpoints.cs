@@ -29,9 +29,9 @@ public static partial class HmiLibraryEndpoints
             return Results.Ok(items.Select(x => View(x, usage.GetValueOrDefault(x.Id))));
         });
         group.MapPost("", (HmiLibraryRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveAsync(null, request, http, factory, runtimeFactory, ct))
-            .RequireAuthorization(AccessPolicies.GlobalConfigure);
+            .RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         group.MapPut("/{id:int}", (int id, HmiLibraryRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveAsync(id, request, http, factory, runtimeFactory, ct))
-            .RequireAuthorization(AccessPolicies.GlobalConfigure);
+            .RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         // 导入：按键新增或覆盖（整批先校验，任一项无效则不写入）。
         group.MapPost("/import", async (List<HmiLibraryRequest> items, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -54,7 +54,7 @@ public static partial class HmiLibraryEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { added, updated });
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -68,7 +68,7 @@ public static partial class HmiLibraryEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
     }
 
     private static async Task<IResult> SaveAsync(int? id, HmiLibraryRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)

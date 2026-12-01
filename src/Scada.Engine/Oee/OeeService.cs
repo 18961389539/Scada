@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -76,7 +77,9 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
     {
         error = null;
         if (value is null || !double.IsFinite(value.Value)) return LineState.Unknown;
-        var key = Math.Abs(value.Value - Math.Round(value.Value)) < 1e-9 ? ((long)Math.Round(value.Value)).ToString() : value.Value.ToString("G");
+        var key = Math.Abs(value.Value - Math.Round(value.Value)) < 1e-9
+            ? ((long)Math.Round(value.Value)).ToString(CultureInfo.InvariantCulture)
+            : value.Value.ToString("G", CultureInfo.InvariantCulture);
         try
         {
             if (!string.IsNullOrWhiteSpace(stateMapJson) && stateMapJson != "{}")
@@ -164,7 +167,8 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
 
         var hourlyTrend = to - from <= 2 * DayMs;
         var hourRows = new List<OeeBreakdownRow>();
-        string HourLabel(long ts) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), Zone).ToString("MM-dd HH:mm");
+        var labels = Scada.Engine.Reports.ReportCultures.Display(_settings.ReportLocale);
+        string HourLabel(long ts) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), Zone).ToString("MM-dd HH:mm", labels);
         var parts = new List<OeeKpiResult>();
         // 预聚合只覆盖 detailFrom 之前的部分。一次查全部产线再分组：原来在 lines 循环里逐产线往返（N+1），
         // 多产线长区间报表会按产线数线性放大查询次数。
@@ -219,7 +223,7 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
             string DayLabel(long ts)
             {
                 var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), Zone);
-                return local.ToString("yyyy-MM-dd");
+                return local.ToString("yyyy-MM-dd", Scada.Engine.Reports.ReportCultures.Display(_settings.ReportLocale));
             }
             // 按本地日切分 byDay
             var dayRows = new List<OeeBreakdownRow>();
@@ -308,7 +312,7 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
             if (p.IdealCycleSec is > 0 && p.RunMs > 0) { idealW += p.IdealCycleSec.Value * p.RunMs; idealT += p.RunMs; }
             foreach (var d in p.DowntimePareto)
             {
-                var key = d.ReasonId?.ToString() ?? d.Code;
+                var key = d.ReasonId?.ToString(CultureInfo.InvariantCulture) ?? d.Code;
                 if (!pareto.TryGetValue(key, out var cur)) pareto[key] = d;
                 else pareto[key] = d with { Ms = cur.Ms + d.Ms, Hours = cur.Hours + d.Hours, Count = cur.Count + d.Count };
             }

@@ -33,23 +33,34 @@ public sealed class ProductionBatchService(
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         do
         {
-            if (_role.IsActive && _reconciledGeneration != _role.Generation)
-            {
-                await ReconcileOrphanBatchesAsync(_role.Generation > 0, stoppingToken);
-                _reconciledGeneration = _role.Generation;
-            }
+            await CatchUpAsync(stoppingToken).ConfigureAwait(false);
         }
         while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
 
+    // 只在收口成功后推进代际。启动或接管瞬间遇到数据库锁时下一拍重试，避免在途批次永远占住过程单元。
+    public async Task<bool> CatchUpAsync(CancellationToken stoppingToken)
+    {
+        if (!_role.IsActive || _reconciledGeneration == _role.Generation) return false;
+        if (!await ReconcileOrphanBatchesAsync(_role.Generation > 0, stoppingToken).ConfigureAwait(false)) return false;
+        _reconciledGeneration = _role.Generation;
+        return true;
+    }
+
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        foreach (var cts in _running.Values) cts.Cancel();
-        try { await Task.WhenAll(_tasks.Values).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken); } catch (Exception ex) { logger.LogWarning(ex, "等待批次编排结束超时"); }
+        foreach (var cts in _running.Values) Cancel(cts);
+        try
+        {
+            var pending = _tasks.Values.ToArray();
+            if (pending.Length > 0)
+                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+        catch (Exception ex) { logger.LogWarning(ex, "等待批次编排结束超时"); }
         await base.StopAsync(cancellationToken);
     }
 
-    public async Task ReconcileOrphanBatchesAsync(bool takeover, CancellationToken stoppingToken)
+    public async Task<bool> ReconcileOrphanBatchesAsync(bool takeover, CancellationToken stoppingToken)
     {
         try
         {
@@ -67,8 +78,13 @@ public sealed class ProductionBatchService(
                 runtime.OperationLogs.Add(Audit(batch.StartedByUserId, "system", $"批次中断 {batch.BatchNumber}", message, batch.Id));
             }
             await runtime.SaveChangesAsync(stoppingToken);
+            return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "恢复生产批次状态失败"); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "恢复生产批次状态失败");
+            return false;
+        }
     }
 
     public async Task<ProductionBatch> StartAsync(string batchNumber, int recipeId, int versionNo, int? sequenceId, int unitId, ControlActor actor, CancellationToken ct)
@@ -120,6 +136,10 @@ public sealed class ProductionBatchService(
                     sequence is null ? $"下发配方 {recipe.Name} v{version.Version}" : $"下发配方 {recipe.Name} v{version.Version} 后执行顺控 {sequence.Name}", batch.Id));
                 await runtime.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
+            }
+            catch (DbUpdateException ex) when (IsBatchNumberConflict(ex))
+            {
+                throw new ControlWorkflowException("批号已存在", 400);
             }
             catch (DbUpdateException ex) when (IsUnitOccupancyConflict(ex))
             {
@@ -186,7 +206,7 @@ public sealed class ProductionBatchService(
         if (batch.ControlSequenceRunId is int runId)
             await workflow.AbortAsync(runId, actor, ct);
 
-        if (_running.TryGetValue(batchId, out var cts)) cts.Cancel();
+        if (_running.TryGetValue(batchId, out var cts)) Cancel(cts);
 
         batch.Status = ProductionBatchStatus.Aborted;
         batch.EndedTs = ScadaTime.NowMs();
@@ -314,8 +334,25 @@ public sealed class ProductionBatchService(
         }
         finally
         {
-            _running.TryRemove(batchId, out _);
+            Release(batchId);
         }
+    }
+
+    // 编排任务自己收尾。WaitAsync 拿到的是任务引用，字典摘除之后仍会等到这一拍结束。
+    private void Release(int batchId)
+    {
+        if (_running.TryRemove(batchId, out var cts))
+        {
+            try { cts.Dispose(); }
+            catch (ObjectDisposedException) { }
+        }
+        _tasks.TryRemove(batchId, out _);
+    }
+
+    private static void Cancel(CancellationTokenSource cts)
+    {
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     private async Task WaitDownloadAsync(int downloadId, CancellationToken ct)
@@ -395,6 +432,13 @@ public sealed class ProductionBatchService(
     };
 
     private static string Trim(string text) => text.Length > 1000 ? text[..1000] : text;
+
+    private static bool IsBatchNumberConflict(DbUpdateException exception)
+    {
+        var text = exception.InnerException?.Message ?? exception.Message;
+        return text.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase)
+            && text.Contains("BatchNumber", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsUnitOccupancyConflict(DbUpdateException exception)
     {

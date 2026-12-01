@@ -39,17 +39,17 @@ public static class KioskPlaylistEndpoints
             if (row.MonitorOnly) sessions.Enter(http, row.Id);
             else sessions.Leave(http);
             return Results.Ok(new { monitorOnly = row.MonitorOnly, entered = row.MonitorOnly });
-        });
+        }).MarkConfigurationWrite();
         group.MapPost("/leave-monitor", (HttpContext http, KioskMonitorSessionStore sessions) =>
         {
             if (http.User.GetUserId() is not int userId) return Results.Unauthorized();
             sessions.Leave(http);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
         group.MapPost("", (KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            SaveAsync(null, request, http, factory, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
+            SaveAsync(null, request, http, factory, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         group.MapPut("/{id:int}", (int id, KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            SaveAsync(id, request, http, factory, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure);
+            SaveAsync(id, request, http, factory, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         group.MapDelete("/{id:int}", async (int id, long? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -63,7 +63,7 @@ public static class KioskPlaylistEndpoints
             try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "播放列表已被他人修改，请刷新后重试" }); }
             return Results.NoContent();
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
     }
 
     private static async Task<IResult> SaveAsync(

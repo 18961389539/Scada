@@ -36,8 +36,8 @@ public static class RecipeEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             return Results.Ok((await db.RecipeTemplates.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct)).Where(x => access.Has(Permission.View, x.AreaId)).Select(View));
         });
-        group.MapPost("/templates", (RecipeTemplateRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveTemplateAsync(null, r, http, f, runtimeFactory, ct));
-        group.MapPut("/templates/{id:int}", (int id, RecipeTemplateRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveTemplateAsync(id, r, http, f, runtimeFactory, ct));
+        group.MapPost("/templates", (RecipeTemplateRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveTemplateAsync(null, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/templates/{id:int}", (int id, RecipeTemplateRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveTemplateAsync(id, r, http, f, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/templates/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -52,7 +52,7 @@ public static class RecipeEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
 
         // ---- 配方 ----
         group.MapGet("/", async (int? templateId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -75,8 +75,8 @@ public static class RecipeEndpoints
             var version = await db.RecipeVersions.AsNoTracking().SingleOrDefaultAsync(x => x.RecipeId == id && x.Version == recipe.CurrentVersion, ct);
             return Results.Ok(RecipeView(recipe, template, version));
         });
-        group.MapPost("/", (RecipeRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveRecipeAsync(null, r, "manual", http, f, runtimeFactory, ct));
-        group.MapPut("/{id:int}", (int id, RecipeRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveRecipeAsync(id, r, "manual", http, f, runtimeFactory, ct));
+        group.MapPost("/", (RecipeRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveRecipeAsync(null, r, "manual", http, f, runtimeFactory, ct)).MarkConfigurationWrite();
+        group.MapPut("/{id:int}", (int id, RecipeRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) => SaveRecipeAsync(id, r, "manual", http, f, runtimeFactory, ct)).MarkConfigurationWrite();
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -91,7 +91,7 @@ public static class RecipeEndpoints
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
-        });
+        }).MarkConfigurationWrite();
         group.MapGet("/{id:int}/versions", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -164,7 +164,7 @@ public static class RecipeEndpoints
                 return await SaveRecipeAsync(rid, new RecipeRequest(template.Id, existing.Name, existing.Description, values, note, existing.CurrentVersion), "upload", http, factory, runtimeFactory, ct, skipRange: true);
             }
             return await SaveRecipeAsync(null, new RecipeRequest(template.Id, name ?? "", null, values, note), "upload", http, factory, runtimeFactory, ct, skipRange: true);
-        });
+        }).RequireControlSession();
 
         // ---- 下发 ----
         group.MapPost("/{id:int}/check", async (int id, RecipeDownloadRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, RecipeService recipes, BatchConfirmationStore confirmations, CancellationToken ct) =>
@@ -179,7 +179,7 @@ public static class RecipeEndpoints
                 return Results.Ok(new { check.RecipeId, check.Version, check.DualApproval, ok = check.Ok, refusals = check.Refusals.ToList(), check.Parameters, confirmationChallenge = grant.Challenge, confirmationExpiresTs = grant.ExpiresTs });
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
         group.MapPost("/{id:int}/download", async (int id, RecipeDownloadRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, RecipeService recipes, BatchConfirmationStore confirmations, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -194,7 +194,7 @@ public static class RecipeEndpoints
                 return Results.Ok(DownloadView(download));
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/downloads", async (int? recipeId, int? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
@@ -225,7 +225,7 @@ public static class RecipeEndpoints
             if (d is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Control, d.AreaId)) return await Audit.ForbidAsync(http, $"中止配方下发 #{id}", "无该区域的控制权限", "RecipeDownload", id);
             return await recipes.AbortAsync(id, ControlEndpoints.Actor(http), ct) ? Results.Accepted() : Results.Conflict(new { message = "下发已结束" });
-        }).RequireAuthorization(AccessPolicies.Control);
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
     }
 
     public static async Task<string?> CanDownloadAsync(HttpContext http, RecipeTemplate template)

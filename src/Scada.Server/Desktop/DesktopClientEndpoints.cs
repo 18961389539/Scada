@@ -1,8 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Scada.Core.Options;
-using Scada.Data;
-using Microsoft.EntityFrameworkCore;
 using Scada.Server.Auth;
 using Scada.Server.Endpoints;
 using Scada.Server.Ha;
@@ -25,7 +23,7 @@ public static class DesktopClientEndpoints
             DesktopClientRegistry registry,
             IOptionsMonitor<ScadaSettings> settings,
             HaCoordinator ha,
-            IDbContextFactory<ConfigDbContext> configFactory,
+            HmiWorkstationPresenceService presence,
             CancellationToken ct) =>
         {
             var userId = http.User.GetUserId();
@@ -63,7 +61,7 @@ public static class DesktopClientEndpoints
             if (string.Equals(request.TargetKind, "workstation", StringComparison.OrdinalIgnoreCase)
                 && request.TargetId is int workstationId && workstationId > 0)
             {
-                await HmiWorkstationPresenceService.TouchAsync(configFactory, workstationId, ct, request.Displays);
+                await presence.TouchAsync(workstationId, ct, request.Displays);
             }
 
             return Results.Ok(new DesktopClientHeartbeatResponse(
@@ -82,7 +80,7 @@ public static class DesktopClientEndpoints
         .ProducesProblem(StatusCodes.Status400BadRequest)
         .Produces(StatusCodes.Status401Unauthorized)
         .RequireAuthorization()
-        .WithName("DesktopClientHeartbeat");
+        .WithName("DesktopClientHeartbeat").MarkConfigurationWrite();
 
         app.MapGet("/api/desktop/clients", (
             DesktopClientRegistry registry,
