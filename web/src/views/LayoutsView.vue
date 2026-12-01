@@ -217,6 +217,7 @@
       </WorkbenchTooltip>
       <span class="editor-mode-help">{{ $t(isMobile ? 'workbench.basicEditMobileHelp' : 'workbench.basicEditHelp') }}</span>
     </div>
+    <p class="drag-hint editor-shortcuts" data-test="layout-editor-shortcuts">{{ $t('layoutEditing.shortcuts') }}</p>
     <details class="editor-layout-settings" :open="!isMobile || layoutSettingsOpen" data-test="layout-settings" @toggle="layoutSettingsOpen = ($event.target as HTMLDetailsElement).open">
       <summary class="mobile-section-summary">{{ $t('layoutGeometry.layoutSettings') }} <el-tag v-if="copiedFrom || legacyConverted" size="small" type="warning">{{ $t('layoutGeometry.hasNotice') }}</el-tag></summary>
       <el-alert :title="$t('layoutLifecycle.draftHelp')" type="info" :closable="false" show-icon />
@@ -237,7 +238,6 @@
           </WorkbenchTooltip>
         </el-form-item>
       </el-form>
-      <p v-show="editorAdvanced" class="drag-hint editor-shortcuts" data-test="layout-editor-shortcuts">{{ $t('layoutEditing.shortcuts') }}</p>
       <details class="template-preview" data-test="layout-template-preview">
         <summary>{{ $t('layoutCatalog.templatePreview') }} · {{ $t(`layoutCatalog.template_${templateKey}`) }}</summary>
         <p class="tiny">{{ $t('layoutCatalog.templateHelp') }}</p>

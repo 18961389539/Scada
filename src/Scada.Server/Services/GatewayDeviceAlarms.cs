@@ -61,7 +61,7 @@ public sealed partial class GatewayCenterService
             // 稳态快路径：没有网关设备、没有设备级报警、也没有历史健康行时，这条 1 秒一次的巡检
             // 不该开写事务。之前无条件先开两个库的写事务，空站点上等于每秒锁一次两个库，
             // 与请求写入（例如登录）抢 SQLite 的写锁，表现为偶发几十秒等待。
-            var devices = await db.Devices.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
+            var devices = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).ToDictionaryAsync(x => x.Id, ct);
             int? ActiveGatewayId(Device device) => _paths.Resolve(device).GatewayId;
             var remoteIds = devices.Values.Where(x => ActiveGatewayId(x) != null).Select(x => x.Id).ToArray();
             var hasLocalOff = !_localCollectionEnabled && devices.Values.Any(x => x.Enabled && ActiveGatewayId(x) is null);
@@ -149,6 +149,14 @@ public sealed partial class GatewayCenterService
             runtime.GatewayDeviceHealth.RemoveRange(removed);
             await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            if (_occupancy is not null)
+            {
+                foreach (var (alarm, action) in notifications)
+                {
+                    if (action == "raise") _occupancy.Add(alarm.DeviceId, alarm.Simulated);
+                    else _occupancy.Remove(alarm.DeviceId, alarm.Simulated);
+                }
+            }
             RememberHealth(states.Except(removed)); foreach (var state in removed) _deviceHealth.TryRemove(state.DeviceId, out _);
         }
         finally { _mutations.Release(); }

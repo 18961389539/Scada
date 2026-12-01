@@ -133,7 +133,7 @@ export default {
     runReasonUnknown: 'No reason was recorded. Check the step states below.',
     runAdviceFailed: 'Devices touched by the completed steps may have changed, and they are not reverted automatically. Verify the field state before running again; if you cannot confirm it, place a lockout first.',
     runAdviceAborted: 'Aborting does not revert the steps that already ran. Verify the field state before running again.',
-    kbdRequests: '↑↓ select · Enter approve or withdraw · R reject',
+    kbdRequests: '↑↓ select · Enter approve or withdraw · R reject · focus moves to the next request',
     kbdLockouts: '↑↓ select · Enter remove lockout',
     kbdRuns: '↑↓ select · Enter open the flow',
     writeHint: 'Setpoint writes are issued from Realtime or a running process screen. This page is for lockouts, approvals, control authority and sequences.',

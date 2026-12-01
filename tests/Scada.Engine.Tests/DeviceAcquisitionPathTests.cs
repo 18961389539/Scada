@@ -16,12 +16,21 @@ namespace Scada.Engine.Tests;
 
 public sealed class DeviceAcquisitionPathTests
 {
-    private static Device Device(int id = 1, int? gateway = null, string host = "10.0.0.1", int port = 502, int? standbyGateway = null, string? standbyHost = "10.0.0.2", int? standbyPort = 502) => new()
+    private static Device Device(int id = 1, int? gateway = null, string host = "10.0.0.1", int port = 502, int? standbyGateway = null, string? standbyHost = "10.0.0.2", int? standbyPort = 502)
     {
-        Id = id, Name = "泵", GatewayId = gateway, Host = host, Port = port,
-        StandbyGatewayId = standbyGateway, StandbyHost = standbyHost, StandbyPort = standbyPort,
-        FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000, Enabled = true
-    };
+        var device = new Device
+        {
+            Id = id, Name = "泵", GatewayId = gateway, Host = host, Port = port,
+            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000, Enabled = true
+        };
+        if (standbyGateway is not null || !string.IsNullOrWhiteSpace(standbyHost) || standbyPort is not null)
+            device.AcquisitionPaths.Add(new DeviceAcquisitionPath
+            {
+                DeviceId = id, SortOrder = 1, Enabled = true,
+                GatewayId = standbyGateway, Host = standbyHost, Port = standbyPort
+            });
+        return device;
+    }
 
     [Fact]
     public void StandbyHostIsADistinctPathAndSimulationCannotUseIt()
@@ -34,7 +43,7 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Equal(AcquisitionPathKind.Standby, standby.Kind);
         Assert.NotEqual(DeviceAcquisitionRules.PrimaryOf(device).Host, standby.Host);
 
-        device.StandbyHost = device.Host; device.StandbyPort = device.Port;
+        device.AcquisitionPaths[0].Host = device.Host; device.AcquisitionPaths[0].Port = device.Port;
         Assert.Equal("备路径不能与主路径相同", DeviceAcquisitionRules.Validate(device));
 
         var sim = Device(); sim.SimulationEnabled = true;
@@ -42,7 +51,7 @@ public sealed class DeviceAcquisitionPathTests
 
         var incomplete = Device(standbyHost: null, standbyPort: null, standbyGateway: 2);
         Assert.Equal("备路径需要备用通道，或备用主机和端口", DeviceAcquisitionRules.Validate(incomplete));
-        incomplete.StandbyHost = "10.0.0.8"; incomplete.StandbyPort = 502;
+        incomplete.AcquisitionPaths[0].Host = "10.0.0.8"; incomplete.AcquisitionPaths[0].Port = 502;
         Assert.Null(DeviceAcquisitionRules.Validate(incomplete));
         var applied = DeviceAcquisitionRules.Apply(incomplete, DeviceAcquisitionRules.StandbyOf(incomplete));
         Assert.Equal(2, applied.GatewayId);
@@ -103,7 +112,8 @@ public sealed class DeviceAcquisitionPathTests
         {
             Id = 1, Name = "总线", Protocol = ProtocolType.ModbusRtu,
             ChannelId = 1, SerialPort = "COM1", BaudRate = 9600, DataBits = 8, TimeoutMs = 3000,
-            StandbyChannelId = 2, FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000, Enabled = true
+            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000, Enabled = true,
+            AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, ChannelId = 2 }]
         };
         var before = DeviceAcquisitionRules.Apply(device, DeviceAcquisitionRules.StandbyOf(device));
         Assert.Equal("COM1", before.SerialPort);
@@ -116,9 +126,9 @@ public sealed class DeviceAcquisitionPathTests
         };
         DeviceAcquisitionRules.StampStandbyFromChannel(device, standby);
         Assert.Null(DeviceAcquisitionRules.Validate(device));
-        Assert.Equal("COM8", device.StandbySerialPort);
-        Assert.Equal(19200, device.StandbyBaudRate);
-        Assert.Equal(800, device.StandbyTimeoutMs);
+        Assert.Equal("COM8", device.AcquisitionPaths[0].SerialPort);
+        Assert.Equal(19200, device.AcquisitionPaths[0].BaudRate);
+        Assert.Equal(800, device.AcquisitionPaths[0].TimeoutMs);
 
         var applied = DeviceAcquisitionRules.Apply(device, DeviceAcquisitionRules.StandbyOf(device));
         Assert.Equal(2, applied.ChannelId);
@@ -191,7 +201,8 @@ public sealed class DeviceAcquisitionPathTests
         {
             Id = 1, Name = "总线", Protocol = ProtocolType.ModbusRtu,
             ChannelId = 1, SerialPort = "COM1", BaudRate = 9600, TimeoutMs = 3000,
-            StandbyChannelId = 2, FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000, Enabled = true
+            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000, Enabled = true,
+            AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, ChannelId = 2 }]
         };
         var standby = new AcquisitionChannel
         {
@@ -201,13 +212,13 @@ public sealed class DeviceAcquisitionPathTests
         var channels = new Dictionary<int, AcquisitionChannel> { [2] = standby };
         Assert.True(DeviceAcquisitionRules.NeedsStandbyChannelStamp(device, standby));
         Assert.True(DeviceAcquisitionRules.TryStampUnstampedStandby(device, channels));
-        Assert.Equal("COM8", device.StandbySerialPort);
-        Assert.Equal(19200, device.StandbyBaudRate);
-        Assert.Equal(800, device.StandbyTimeoutMs);
+        Assert.Equal("COM8", device.AcquisitionPaths[0].SerialPort);
+        Assert.Equal(19200, device.AcquisitionPaths[0].BaudRate);
+        Assert.Equal(800, device.AcquisitionPaths[0].TimeoutMs);
         Assert.False(DeviceAcquisitionRules.TryStampUnstampedStandby(device, channels));
-        device.StandbySerialPort = "COM9";
+        device.AcquisitionPaths[0].SerialPort = "COM9";
         Assert.False(DeviceAcquisitionRules.TryStampUnstampedStandby(device, channels));
-        Assert.Equal("COM9", device.StandbySerialPort);
+        Assert.Equal("COM9", device.AcquisitionPaths[0].SerialPort);
     }
 
     [Fact]
@@ -255,15 +266,15 @@ public sealed class DeviceAcquisitionPathTests
         {
             Id = id, Name = $"bus-{id}", Protocol = ProtocolType.ModbusRtu, Enabled = true,
             ChannelId = 7, SerialPort = "COM1",
-            StandbyChannelId = standbyChannel, StandbySerialPort = standbyChannel is null ? null : "COM8",
-            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000
+            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000,
+            AcquisitionPaths = standbyChannel is null ? [] : [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, ChannelId = standbyChannel, SerialPort = "COM8" }]
         };
         var left = Bus(1, 8);
         var right = Bus(2, 8);
         Assert.True(DeviceAcquisitionRules.SharesBusWith(left, right));
         Assert.Null(DeviceAcquisitionRules.ValidateSharedBusStandby(left, [right]));
-        right.StandbyChannelId = 9;
-        right.StandbySerialPort = "COM9";
+        right.AcquisitionPaths[0].ChannelId = 9;
+        right.AcquisitionPaths[0].SerialPort = "COM9";
         Assert.Equal(DeviceAcquisitionRules.SharedBusStandbyMismatch, DeviceAcquisitionRules.ValidateSharedBusStandby(left, [right]));
     }
 
@@ -276,8 +287,8 @@ public sealed class DeviceAcquisitionPathTests
         {
             Id = id, Name = $"bus-{id}", Protocol = ProtocolType.ModbusRtu, Enabled = true,
             ChannelId = 7, SerialPort = "COM1",
-            StandbyChannelId = 8, StandbySerialPort = "COM8",
-            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000
+            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000,
+            AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, ChannelId = 8, SerialPort = "COM8" }]
         };
         var first = Bus(1);
         var second = Bus(2);

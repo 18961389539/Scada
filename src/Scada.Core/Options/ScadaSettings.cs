@@ -74,8 +74,9 @@ public sealed class ScadaSettings
     // 暂存拒收门槛（MB）：可用空间低于此值才拒绝落盘；DiskFreeWarnGb 只负责告警。0 表示不检查。
     public long HistorySpoolMinFreeMb { get; set; } = 512;
     public int BusBacklogWarn { get; set; } = 10_000;
-    // 历史队列满时发布方（采集/计算线程）的等待上限（毫秒）。0 = 非阻塞，满即拒收并计入 HistoryRejected。
-    // 配成正数可换取"宁可延迟也不丢点"，但磁盘抖动会直接传导成采集延迟。
+    // 历史队列满之后，历史侧再等多久（毫秒）才拒收。0 = 发布方立即拒收并计入 HistoryRejected。
+    // 配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回；
+    // 时限内能补进历史队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。
     public int RealtimeBusHistoryWaitMs { get; set; }
     // 定时全量备份间隔（小时）；0 表示关闭，默认每周一次。
     public int FullBackupIntervalHours { get; set; } = 168;

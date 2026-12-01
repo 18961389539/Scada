@@ -62,7 +62,7 @@ public sealed partial class GatewayCenterService
         {
             await using var db = await OpenAsync(ct); await using var tx = await db.Database.BeginTransactionAsync(ct);
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
-            var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new GatewayRequestException(404, "设备不存在");
+            var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new GatewayRequestException(404, "设备不存在");
             if (_paths.Resolve(device).GatewayId is not int gatewayId) throw new GatewayRequestException(409, "设备采集位置已变化，请刷新后重试");
             if (expectedGatewayId is not null && gatewayId != expectedGatewayId) throw new GatewayRequestException(409, "设备采集位置已变化，请重新核对证书作用范围");
             if (!service && !await EngineeringPermissionAsync(db, userId, deviceId, operation, ct)) throw new GatewayRequestException(403, "没有此工程操作的权限");
@@ -143,7 +143,7 @@ public sealed partial class GatewayCenterService
             foreach (var pending in _engineering.Values.Where(x => x.GatewayId == caller.Id && (active == null || x.Request.Id == active)).OrderBy(x => x.Request.CreatedTs))
             {
                 if (pending.Completion.Task.IsCompleted) continue;
-                var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == pending.Request.DeviceId, ct);
+                var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == pending.Request.DeviceId, ct);
                 var revision = (await BuildConfigurationAsync(db, caller.Id, ct, recordRevision: false)).Revision;
                 var allowed = ServiceImmediate(pending.Request)
                     ? ServiceStillAllowed(gateway)
@@ -170,7 +170,7 @@ public sealed partial class GatewayCenterService
             if (pending.GatewayId != caller.Id || pending.SessionId != session) throw new GatewayRequestException(403, "工程回执不属于当前网关会话");
             if (Environment.TickCount64 >= pending.Deadline || pending.Request.ExpiresTs <= Now)
             { pending.Completion.TrySetResult(new(reply.Id, 504, null, "工程回执超过期限；修改结果须核查")); return new(reply.Id); }
-            var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == pending.Request.DeviceId, ct);
+            var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == pending.Request.DeviceId, ct);
             var revision = (await BuildConfigurationAsync(db, caller.Id, ct, recordRevision: false)).Revision;
             if (device is null || _paths.Resolve(device).GatewayId != caller.Id || revision != pending.Request.ConfigurationRevision)
             { pending.Completion.TrySetResult(new(reply.Id, 409, null, "工程操作期间配置或采集位置变化；修改结果须核查")); return new(reply.Id); }

@@ -28,7 +28,7 @@
                 <button
                   v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-all-alarm is-button"
                   :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
-                  :aria-label="tabAlarmTitle(tab)" data-test="workspace-all-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
+                  :aria-label="tabAlarmTitle(tab)" data-test="workspace-all-alarm" @click.stop="openScreenAlarms(tab)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -84,7 +84,7 @@
         <button
           v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button"
           :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
-          :aria-label="tabAlarmTitle(tab)" data-test="workspace-tab-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
+          :aria-label="tabAlarmTitle(tab)" data-test="workspace-tab-alarm" @click.stop="openScreenAlarms(tab)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
         <span v-if="tab.key !== activeKey && cachePages" class="ws-tab-paused" :title="$t('workspace.backgroundPaused')" aria-hidden="true">Ⅱ</span>
         <span
           v-if="!tab.pinned"
@@ -149,7 +149,7 @@
             <button
               v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button"
               :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
-              :aria-label="tabAlarmTitle(tab)" data-test="workspace-cell-alarm" @click.stop="openTabAlarms(tab, $event)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
+              :aria-label="tabAlarmTitle(tab)" data-test="workspace-cell-alarm" @click.stop="openScreenAlarms(tab)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
             <button v-if="!tab.pinned" type="button" class="ws-cell-close" :aria-label="$t('workspace.close', [tab.name])" data-test="workspace-cell-close" @click.stop="closeTab(tab.key)"><el-icon><Close /></el-icon></button>
           </header>
           <ScreenRuntime
@@ -225,6 +225,15 @@
       <button type="button" role="menuitem" data-test="workspace-menu-reload" @click="onMenuCommand('reload')">{{ $t('workspace.reloadTab') }}</button>
       <button type="button" role="menuitem" data-test="workspace-menu-duplicate" @click="onMenuCommand('duplicate')">{{ $t('workspace.duplicateTab') }}</button>
       <button type="button" role="menuitem" data-test="workspace-menu-pin" @click="onMenuCommand('pin')">{{ menuTab.pinned ? $t('workspace.unpinTab') : $t('workspace.pinTab') }}</button>
+      <template v-if="tabAlarmSummary(menuTab).alarms.length">
+        <div class="ws-menu-sep"></div>
+        <p class="ws-menu-label">{{ $t('workspaceAlarms.openList') }}</p>
+        <ul class="ws-alarm-list" data-test="workspace-tab-alarms">
+          <li v-for="alarm in tabAlarmSummary(menuTab).alarms" :key="alarm.id">
+            <button type="button" role="menuitem" class="ws-alarm-item" :data-test="`workspace-tab-alarm-item-${alarm.id}`" @click="focusMenuAlarm(alarm)">{{ alarm.message }}</button>
+          </li>
+        </ul>
+      </template>
       <div class="ws-menu-sep"></div>
       <button type="button" role="menuitem" data-test="workspace-menu-close" :disabled="menuTab.pinned" @click="onMenuCommand('close')">{{ $t('workspace.closeTab') }}</button>
       <button type="button" role="menuitem" data-test="workspace-menu-close-right" @click="onMenuCommand('closeRight')">{{ $t('workspace.closeRight') }}</button>
@@ -233,20 +242,6 @@
     </div>
   </div>
 
-    <el-dialog v-model="alarmPopoverVisible" :title="alarmPopoverTab ? tabAlarmTitle(alarmPopoverTab) : $t('workspaceAlarms.openList')" width="420px" data-test="workspace-tab-alarms-dialog">
-      <template v-if="alarmPopoverTab">
-        <p class="tiny muted">{{ tabAlarmTitle(alarmPopoverTab) }}</p>
-        <ul v-if="tabAlarmSummary(alarmPopoverTab).alarms.length" class="ws-alarm-list" data-test="workspace-tab-alarms">
-          <li v-for="alarm in tabAlarmSummary(alarmPopoverTab).alarms" :key="alarm.id">
-            <button type="button" class="ws-alarm-item" :data-test="`workspace-tab-alarm-item-${alarm.id}`" @click="focusTabAlarm(alarmPopoverTab, alarm)">{{ alarm.message }}</button>
-          </li>
-        </ul>
-        <p v-else class="muted">{{ $t('workspaceAlarms.empty') }}</p>
-      </template>
-      <template #footer>
-        <el-button data-test="workspace-tab-alarms-open" @click="openFilteredAlarms(alarmPopoverTab!)">{{ $t('workspaceAlarms.viewAlarms') }}</el-button>
-      </template>
-    </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -261,6 +256,7 @@ import { useWorkspaceAlarms } from '../composables/useWorkspaceAlarms'
 import type { ScreenSummary } from '../screens/model'
 import { useAuthStore } from '../stores/auth'
 import { tr } from '../i18n'
+import type { AlarmEvent } from '../types'
 
 interface TabHistoryEntry { screenId: number; name: string }
 interface WorkspaceTab {
@@ -309,11 +305,8 @@ const menu = ref<{ x: number; y: number; tabKey: number } | null>(null)
 const closedStack = ref<StoredTab[]>([])
 let nextKey = 1
 // 报警摘要（标签红点）与绑定测点预取拆到 composable：视图只负责展示与交互。
-const { tabAlarmSummary, tabAlarmBadgeText, setTabTags } = useWorkspaceAlarms(tabs)
+const { tabAlarmSummary, tabAlarmBadgeText, tabBoundTagIds, setTabTags } = useWorkspaceAlarms(tabs)
 
-const alarmPopoverVisible = ref(false)
-const alarmPopoverRef = ref<HTMLElement | null>(null)
-const alarmPopoverTab = ref<typeof tabs.value[number] | null>(null)
 const highlightTagMap = ref<Record<number, number[]>>({})
 function highlightTagsFor(key: number): number[] { return highlightTagMap.value[key] ?? [] }
 function tabAlarmTitle(tab: Parameters<typeof tabAlarmSummary>[0]): string {
@@ -323,22 +316,23 @@ function tabAlarmTitle(tab: Parameters<typeof tabAlarmSummary>[0]): string {
   if (summary.reason === 'prefetch-failed') return tr('workspaceAlarms.incompletePrefetch')
   return tr('workspace.tabAlarms', [summary.count])
 }
-function openTabAlarms(tab: typeof tabs.value[number], event: Event): void {
-  activate(tab.key)
-  alarmPopoverTab.value = tab
-  alarmPopoverRef.value = event.currentTarget as HTMLElement
-  alarmPopoverVisible.value = true
-  const tags = [...new Set(tabAlarmSummary(tab).alarms.map(item => item.tagId).filter((id): id is number => !!id))]
-  highlightTagMap.value = { ...highlightTagMap.value, [tab.key]: tags }
+function screenAlarmTagIds(tab: typeof tabs.value[number]): number[] {
+  const bound = tabBoundTagIds(tab)
+  if (bound.length) return bound
+  return [...new Set(tabAlarmSummary(tab).alarms.map(item => item.tagId).filter((id): id is number => !!id))]
 }
-function focusTabAlarm(tab: typeof tabs.value[number], alarm: import('../types').AlarmEvent): void {
+function openScreenAlarms(tab: typeof tabs.value[number]): void {
+  const tagIds = screenAlarmTagIds(tab)
+  void router.push({ path: '/alarms', query: tagIds.length ? { state: 'unack', tagIds: tagIds.join(',') } : { state: 'unack' } })
+}
+function focusTabAlarm(tab: typeof tabs.value[number], alarm: AlarmEvent): void {
   if (alarm.tagId) highlightTagMap.value = { ...highlightTagMap.value, [tab.key]: [alarm.tagId] }
   activate(tab.key)
 }
-function openFilteredAlarms(tab: typeof tabs.value[number]): void {
-  const tagId = tabAlarmSummary(tab).alarms.find(item => item.tagId)?.tagId
-  alarmPopoverVisible.value = false
-  void router.push({ path: '/alarms', query: tagId ? { state: 'unack', tagId: String(tagId) } : { state: 'unack' } })
+function focusMenuAlarm(alarm: AlarmEvent): void {
+  if (!menuTab.value) return
+  focusTabAlarm(menuTab.value, alarm)
+  menu.value = null
 }
 
 const storageKey = computed(() => `scada-screen-workspace:${auth.user?.id ?? auth.user?.userName ?? 'anonymous'}`)
@@ -1170,6 +1164,9 @@ watch(activeKey, async () => {
 .ws-menu button:hover { background: var(--scada-panel-hover); }
 .ws-menu button:disabled { opacity: 0.45; cursor: default; }
 .ws-menu-sep { height: 1px; margin: 4px 2px; background: var(--scada-border); }
+.ws-menu-label { margin: 2px 10px 4px; font-size: 12px; color: var(--scada-text-muted); }
+.ws-menu .ws-alarm-list { max-height: 160px; }
+.ws-menu .ws-alarm-item { border: 0; padding: 7px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 768px) {
   .ws-actions { margin-left: 0; }
   .ws-shortcuts { display: none; }

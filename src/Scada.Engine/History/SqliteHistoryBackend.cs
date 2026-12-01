@@ -21,6 +21,10 @@ public partial class SqliteHistoryBackend : IHistoryBackend
     private const int RowsPerInsert = 200;
     // 聚合行每行 7 个参数，100 行 700 个参数，同样留在绑定上限以内。
     private const int AggregateRowsPerInsert = 100;
+    // 语句只随行数变化，按行数留下。并发下偶发各拼一次，两条字符串等价。
+    private static readonly string?[] HistoryInsertByCount = new string?[RowsPerInsert + 1];
+    private static readonly string?[] Aggregate5InsertByCount = new string?[AggregateRowsPerInsert + 1];
+    private static readonly string?[] AggregateHourInsertByCount = new string?[AggregateRowsPerInsert + 1];
 
     private readonly IHistoryDbFactory _factory;
     // 三个字面量语句而不是拼接：PRAGMA 不支持参数化，传常量可以避免"用插值拼 SQL"的注入告警。
@@ -149,48 +153,114 @@ public partial class SqliteHistoryBackend : IHistoryBackend
             return;
         }
 
-        var distinct = values
-            .GroupBy(x => (x.TagId, x.Ts))
-            .Select(g => g.Last())
-            .ToList();
-
-        // A spool replay may include a month already committed before a crash.
-        // Keep the original sample and continue inserting the rest of the batch.
-        await WriteGatewayHistoryAsync(distinct, cancellationToken);
+        // 同一批次的同一 (TagId, Ts) 保留最后一条。质量取舍不在这里做：
+        // 跨批次谁覆盖谁，由 INSERT 的 ON CONFLICT 决定。spool 重放也走这里，去重必须留在这个入口。
+        await WriteGatewayHistoryAsync(KeepLastPerTimestamp(values), cancellationToken);
     }
 
     public async Task WriteGatewayHistoryAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
     {
-        foreach (var month in values.GroupBy(x => MonthOf(x.Ts)))
+        if (values.Count == 0) return;
+        // 稳态刷盘整批落在同一个月，先确认再整批写入，避免为分组再分配一轮。
+        (int Year, int Month)? month = null;
+        var singleMonth = true;
+        foreach (var value in values)
         {
-            var rows = month as IReadOnlyList<HistoryValue> ?? month.ToArray();
-            if (rows.Count == 0) continue;
-            await using var db = _factory.CreateRaw(month.Key.Year, month.Key.Month);
-            await db.Database.OpenConnectionAsync(cancellationToken);
-            await db.Database.ExecuteSqlRawAsync(_synchronousPragma, cancellationToken);
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            var connection = db.Database.GetDbConnection();
-            // 整月一次事务、分块多值 INSERT：原先每点一次 ExecuteNonQuery，万点周期是一万次语句往返。
-            for (var offset = 0; offset < rows.Count; offset += RowsPerInsert)
-            {
-                var count = Math.Min(RowsPerInsert, rows.Count - offset);
-                await using var command = connection.CreateCommand();
-                command.Transaction = transaction.GetDbTransaction();
-                command.CommandText = BuildHistoryInsert(count);
-                for (var index = 0; index < count; index++)
-                {
-                    var value = rows[offset + index];
-                    AddParameter(command, "$tag" + index, value.TagId);
-                    AddParameter(command, "$ts" + index, value.Ts);
-                    AddParameter(command, "$value" + index, value.Value);
-                    AddParameter(command, "$quality" + index, (int)value.Quality);
-                    AddParameter(command, "$text" + index, value.Text);
-                    AddParameter(command, "$simulated" + index, value.Simulated ? 1 : 0);
-                }
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
-            await transaction.CommitAsync(cancellationToken);
+            var key = MonthOf(value.Ts);
+            if (month is null) month = key;
+            else if (month.Value != key) { singleMonth = false; break; }
         }
+        if (month is null) return;
+        if (singleMonth)
+        {
+            await WriteMonthAsync(month.Value.Year, month.Value.Month, values, cancellationToken);
+            return;
+        }
+
+        var groups = new Dictionary<(int Year, int Month), List<HistoryValue>>();
+        foreach (var value in values)
+        {
+            var key = MonthOf(value.Ts);
+            if (!groups.TryGetValue(key, out var list)) groups[key] = list = new List<HistoryValue>();
+            list.Add(value);
+        }
+        foreach (var (key, rows) in groups)
+            await WriteMonthAsync(key.Year, key.Month, rows, cancellationToken);
+    }
+
+    private async Task WriteMonthAsync(int year, int month, IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+    {
+        var rows = values as IReadOnlyList<HistoryValue> ?? values.ToArray();
+        if (rows.Count == 0) return;
+        await using var db = _factory.CreateRaw(year, month);
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        await db.Database.ExecuteSqlRawAsync(_synchronousPragma, cancellationToken);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var connection = db.Database.GetDbConnection();
+        // 整月一次事务、分块多值 INSERT：原先每点一次 ExecuteNonQuery，万点周期是一万次语句往返。
+        // A spool replay may include a month already committed before a crash.
+        // Keep the original sample and continue inserting the rest of the batch.
+        for (var offset = 0; offset < rows.Count; offset += RowsPerInsert)
+        {
+            var count = Math.Min(RowsPerInsert, rows.Count - offset);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction.GetDbTransaction();
+            command.CommandText = CachedHistoryInsert(count);
+            for (var index = 0; index < count; index++)
+            {
+                var value = rows[offset + index];
+                AddParameter(command, "$tag" + index, value.TagId);
+                AddParameter(command, "$ts" + index, value.Ts);
+                AddParameter(command, "$value" + index, value.Value);
+                AddParameter(command, "$quality" + index, (int)value.Quality);
+                AddParameter(command, "$text" + index, value.Text);
+                AddParameter(command, "$simulated" + index, value.Simulated ? 1 : 0);
+            }
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    // 无重复时直接沿用原列表。出现重复才复制，后到的样本盖住同一位置。
+    private static IReadOnlyList<HistoryValue> KeepLastPerTimestamp(IReadOnlyCollection<HistoryValue> values)
+    {
+        if (values.Count <= 1)
+            return values as IReadOnlyList<HistoryValue> ?? values.ToArray();
+
+        var index = new Dictionary<(int TagId, long Ts), int>(values.Count);
+        List<HistoryValue>? collapsed = null;
+        var seen = 0;
+        foreach (var value in values)
+        {
+            var key = (value.TagId, value.Ts);
+            if (index.TryGetValue(key, out var at))
+            {
+                collapsed ??= CopyPrefix(values, seen);
+                collapsed[at] = value;
+            }
+            else if (collapsed is not null)
+            {
+                index[key] = collapsed.Count;
+                collapsed.Add(value);
+            }
+            else
+            {
+                index[key] = seen;
+            }
+            seen++;
+        }
+        return collapsed ?? values as IReadOnlyList<HistoryValue> ?? values.ToArray();
+    }
+
+    private static List<HistoryValue> CopyPrefix(IReadOnlyCollection<HistoryValue> values, int count)
+    {
+        var rows = new List<HistoryValue>(values.Count);
+        foreach (var value in values)
+        {
+            if (rows.Count == count) break;
+            rows.Add(value);
+        }
+        return rows;
     }
 
     // 更差的质量覆盖先到的点。质量相同保持先写入的值，重放不会改历史。更好的质量不能把坏点洗成好点。
@@ -207,6 +277,15 @@ public partial class SqliteHistoryBackend : IHistoryBackend
         // 正式点不得被仿真覆盖；同一时间戳上正式覆盖仿真并清除标记。同类样本仍按质量优先级：更差才覆盖先到的点。
         sql.Append(SqliteHistoryReplica.HistoryValueOnConflict(hasSimulated: true).Replace("ON CONFLICT(TagId, Ts)", "ON CONFLICT(TagId,Ts)", StringComparison.Ordinal));
         return sql.ToString();
+    }
+
+    private static string CachedHistoryInsert(int rows)
+    {
+        var cached = HistoryInsertByCount[rows];
+        if (cached is not null) return cached;
+        cached = BuildHistoryInsert(rows);
+        HistoryInsertByCount[rows] = cached;
+        return cached;
     }
 
     private static void AddParameter(System.Data.Common.DbCommand command, string name, object? value)
@@ -409,7 +488,6 @@ public partial class SqliteHistoryBackend : IHistoryBackend
             return;
         }
 
-        var table = aggregate5Min ? "Agg5Min" : "AggHour";
         foreach (var yearGroup in values.GroupBy(x => DateTimeOffset.FromUnixTimeMilliseconds(x.Ts).UtcDateTime.Year))
         {
             var rows = yearGroup as IReadOnlyList<AggregateValue> ?? yearGroup.ToArray();
@@ -422,7 +500,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend
                 var count = Math.Min(AggregateRowsPerInsert, rows.Count - offset);
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
-                command.CommandText = BuildAggregateInsert(table, count);
+                command.CommandText = CachedAggregateInsert(aggregate5Min, count);
                 for (var index = 0; index < count; index++)
                 {
                     var value = rows[offset + index];
@@ -452,6 +530,16 @@ public partial class SqliteHistoryBackend : IHistoryBackend
                .Append(",$bad").Append(index).Append(",$sim").Append(index).Append(')');
         }
         return sql.ToString();
+    }
+
+    private static string CachedAggregateInsert(bool aggregate5Min, int rows)
+    {
+        var cache = aggregate5Min ? Aggregate5InsertByCount : AggregateHourInsertByCount;
+        var cached = cache[rows];
+        if (cached is not null) return cached;
+        cached = BuildAggregateInsert(aggregate5Min ? "Agg5Min" : "AggHour", rows);
+        cache[rows] = cached;
+        return cached;
     }
 
     private static HistoryValue? ToHistoryValue(int tagId, long ts, double avg, int count, int badCount, int _)

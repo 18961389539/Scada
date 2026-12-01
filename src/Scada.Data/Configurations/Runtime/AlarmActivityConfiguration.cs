@@ -18,6 +18,6 @@ public sealed class AlarmActivityConfiguration : IEntityTypeConfiguration<AlarmA
         entity.Property(x => x.User).HasMaxLength(100);
         entity.Property(x => x.Note).HasMaxLength(1000);
         entity.HasIndex(x => new { x.AlarmEventId, x.Ts });
-        entity.HasOne<AlarmEvent>().WithMany().HasForeignKey(x => x.AlarmEventId).OnDelete(DeleteBehavior.Cascade);
+        entity.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.AlarmEventId).OnDelete(DeleteBehavior.Cascade);
     }
 }

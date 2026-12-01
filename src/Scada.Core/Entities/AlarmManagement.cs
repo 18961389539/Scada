@@ -1,4 +1,5 @@
-﻿using Scada.Core.Enums;
+﻿using System.Text.Json.Serialization;
+using Scada.Core.Enums;
 using Scada.Core.Security;
 
 namespace Scada.Core.Entities;
@@ -21,6 +22,8 @@ public class AlarmActivity
 {
     public long Id { get; set; }
     public int AlarmEventId { get; set; }
+    // 新事件和活动记录同一次提交时，用导航让数据库先写出事件编号再写活动。接口不返回这层对象。
+    [JsonIgnore] public AlarmEvent? Event { get; set; }
     public long Ts { get; set; }
     public string? User { get; set; }
     public string Action { get; set; } = string.Empty;

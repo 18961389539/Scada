@@ -133,7 +133,7 @@ export default {
     runReasonUnknown: '没有记录具体原因，请展开下方各步骤状态查看。',
     runAdviceFailed: '已执行步骤对应的设备可能已被改变，且不会自动回退。请先核对现场状态，确认安全后再重新执行；无法确认时先挂牌停用。',
     runAdviceAborted: '已中止的运行不会自动回退已执行的步骤。请核对现场状态后再决定是否重新执行。',
-    kbdRequests: '↑↓ 选择 · Enter 批准或撤回 · R 拒绝',
+    kbdRequests: '↑↓ 选择 · Enter 批准或撤回 · R 拒绝 · 处理后选中下一条',
     kbdLockouts: '↑↓ 选择 · Enter 解除挂牌',
     kbdRuns: '↑↓ 选择 · Enter 打开流程',
     writeHint: '实际写值请到「实时监视」或运行中的工艺画面下发，本页用于挂牌、复核、控制权和顺控许可。',

@@ -32,6 +32,7 @@ public sealed class AlarmEngine : BackgroundService
     private readonly ScadaSettings _settings;
     private readonly AlarmFloodGuard _flood;
     private readonly INodeRole _role;
+    private readonly DeviceAlarmOccupancy _occupancy;
     private long _alignedGeneration = long.MinValue;
     private readonly Dictionary<int, bool> _suppressed = new();
     private readonly Dictionary<int, Queue<long>> _raiseHistory = new();
@@ -45,6 +46,11 @@ public sealed class AlarmEngine : BackgroundService
     private Dictionary<int, List<AlarmRule>> _rulesByTag = new();
     private Dictionary<int, AlarmRule> _rules = new();
     private int _configVersion = -1;
+    // 测点下一次必须重评的时刻。0 表示配置刚加载，下一拍用当前缓存评一次。
+    // 其余时刻只来自触发/恢复延时或陈旧截止，值没变且都未到期的测点不在这里。
+    private readonly Dictionary<int, long> _reevaluateAt = new();
+    private readonly List<int> _dueTagIds = new();
+    private bool _evaluationFailed;
 
     public AlarmEngine(
         IRealtimeBus bus,
@@ -57,12 +63,14 @@ public sealed class AlarmEngine : BackgroundService
         AlarmShelfService? shelf = null,
         Microsoft.Extensions.Options.IOptions<ScadaSettings>? options = null,
         AlarmFloodGuard? floodGuard = null,
-        INodeRole? role = null)
+        INodeRole? role = null,
+        DeviceAlarmOccupancy? occupancy = null)
     {
         _shelf = shelf ?? new AlarmShelfService(contextFactory, runtimeFactory, notifier);
         _settings = options?.Value ?? new ScadaSettings();
         _flood = floodGuard ?? new AlarmFloodGuard(_settings);
         _role = role ?? new StandaloneNodeRole();
+        _occupancy = occupancy ?? new DeviceAlarmOccupancy();
         _bus = bus;
         _config = config;
         _cache = cache;
@@ -107,11 +115,7 @@ public sealed class AlarmEngine : BackgroundService
                     if (_role.IsActive)
                     {
                         var now = ScadaTime.NowMs();
-                        foreach (var tagId in _rulesByTag.Keys)
-                        {
-                            var value = _cache.Get(tagId);
-                            if (value is not null) await EvaluateAsync(value, now, stoppingToken);
-                        }
+                        await EvaluateDueAsync(now, stoppingToken);
                         await TickManagementAsync(now, stoppingToken);
                     }
                     tick = ticker.WaitForNextTickAsync(stoppingToken).AsTask();
@@ -124,34 +128,113 @@ public sealed class AlarmEngine : BackgroundService
         }
     }
 
+    // 采集在数值、文本、质量都没变时只刷新缓存、不推总线。延时和陈旧不能靠下一次变化事件，
+    // 所以按到期时刻唤醒：到点的规则继续评，缓存时间戳被静默推进的测点只把陈旧截止往后挪。
+    private async Task EvaluateDueAsync(long now, CancellationToken cancellationToken)
+    {
+        _dueTagIds.Clear();
+        foreach (var (tagId, at) in _reevaluateAt)
+            if (at <= now) _dueTagIds.Add(tagId);
+
+        foreach (var tagId in _dueTagIds)
+        {
+            if (!_reevaluateAt.TryGetValue(tagId, out var due) || due > now) continue;
+            if (!_tags.TryGetValue(tagId, out var tag) || !_rulesByTag.TryGetValue(tagId, out var rules))
+            {
+                _reevaluateAt.Remove(tagId);
+                continue;
+            }
+
+            var value = _cache.Get(tagId);
+            if (value is null)
+            {
+                _reevaluateAt.Remove(tagId);
+                continue;
+            }
+
+            var staleMs = StaleWindow(tag);
+            if (due != 0 && now <= value.Ts + staleMs && !TimerDue(rules, now))
+            {
+                RememberNextDue(tagId, value.Ts, now, staleMs, rules);
+                continue;
+            }
+
+            await EvaluateAsync(value, now, cancellationToken);
+        }
+    }
+
     private async Task EvaluateAsync(TagValue value, long now, CancellationToken cancellationToken)
     {
         ReloadConfigIfNeeded();
-        if (!_tags.TryGetValue(value.TagId, out var tag) || !_rulesByTag.TryGetValue(value.TagId, out var rules)) return;
-        if (tag.Kind == Core.Enums.TagKind.Calculated && (value.DefinitionRevision != tag.CalculationRevision || value.Ts <= _config.LoadedAt)) return;
+        if (!_tags.TryGetValue(value.TagId, out var tag) || !_rulesByTag.TryGetValue(value.TagId, out var rules))
+        {
+            _reevaluateAt.Remove(value.TagId);
+            return;
+        }
+        if (tag.Kind == Core.Enums.TagKind.Calculated && (value.DefinitionRevision != tag.CalculationRevision || value.Ts <= _config.LoadedAt))
+        {
+            _reevaluateAt.Remove(value.TagId);
+            return;
+        }
         // 陈旧判定按测点自身的有效采集周期：多档位设备上慢档测点的更新间隔本来就长于设备默认周期。
-        var staleMs = tag.DeviceId is int deviceId && _config.TryGetDevice(deviceId, out var device)
-            ? Math.Max(15000L, Scada.Core.Entities.ScanCadence.Effective(device, tag) * 3L)
-            : Math.Max(15000L, tag.CalculationIntervalMs * 3L);
-        if (now - value.Ts > staleMs) value = value with { Quality = Core.Enums.TagQuality.Bad };
+        var sampleTs = value.Ts;
+        var staleMs = StaleWindow(tag);
+        if (now - sampleTs > staleMs) value = value with { Quality = Core.Enums.TagQuality.Bad };
         // 复合条件需要读取其他测点的当前值：与主测点使用同一套陈旧判定，坏质量由评估器保持现有状态。
         TagValue? Lookup(int id)
         {
             var other = _cache.Get(id);
             if (other is null) return null;
             if (!_tags.TryGetValue(id, out var otherTag)) return other;
-            var otherStale = otherTag.DeviceId is int otherDeviceId && _config.TryGetDevice(otherDeviceId, out var otherDevice)
-                ? Math.Max(15000L, Scada.Core.Entities.ScanCadence.Effective(otherDevice, otherTag) * 3L)
-                : Math.Max(15000L, otherTag.CalculationIntervalMs * 3L);
+            var otherStale = StaleWindow(otherTag);
             return now - other.Ts > otherStale ? other with { Quality = Core.Enums.TagQuality.Bad } : other;
         }
 
-        // 设备退出仿真或主测点收到正式样本时，先结束仍活动的演练报警，再按现条件决定是否升正式报警。
-        await CloseSimulatedOnOfficialAsync(tag, value, now, cancellationToken);
+        _evaluationFailed = false;
+        try
+        {
+            // 设备退出仿真或主测点收到正式样本时，先结束仍活动的演练报警，再按现条件决定是否升正式报警。
+            await CloseSimulatedOnOfficialAsync(tag, value, now, cancellationToken);
 
-        foreach (var transition in _evaluator.Evaluate(tag, value, rules, now, Lookup,
-                     DeviceOf(tag) is { SimulationEnabled: true }, IsOfficialActive, IsInputSimulated))
-            await ApplyTransitionAsync(tag, transition with { Value = transition.Value with { Ts = now } }, cancellationToken);
+            foreach (var transition in _evaluator.Evaluate(tag, value, rules, now, Lookup,
+                         DeviceOf(tag) is { SimulationEnabled: true }, IsOfficialActive, IsInputSimulated))
+                await ApplyTransitionAsync(tag, transition with { Value = transition.Value with { Ts = now } }, cancellationToken);
+        }
+        finally
+        {
+            RememberNextDue(value.TagId, sampleTs, now, staleMs, rules);
+            // 落库失败会撤回闩锁。若这里跟着休眠到陈旧截止，这条报警要等十几秒才重试。
+            if (_evaluationFailed) _reevaluateAt[value.TagId] = 0;
+        }
+    }
+
+    private long StaleWindow(Tag tag) =>
+        tag.DeviceId is int deviceId && _config.TryGetDevice(deviceId, out var device)
+            ? Math.Max(15000L, ScanCadence.Effective(device, tag) * 3L)
+            : Math.Max(15000L, tag.CalculationIntervalMs * 3L);
+
+    private bool TimerDue(IReadOnlyList<AlarmRule> rules, long now)
+    {
+        foreach (var rule in rules)
+            if (_evaluator.NextTimerDue(rule) is long at && at <= now) return true;
+        return false;
+    }
+
+    private void RememberNextDue(int tagId, long sampleTs, long evaluatedAt, long staleMs, IReadOnlyList<AlarmRule> rules)
+    {
+        long? next = null;
+        if (evaluatedAt <= sampleTs + staleMs)
+            next = sampleTs + staleMs + 1;
+        foreach (var rule in rules)
+        {
+            // 这次评估没把到点的计时消化掉（坏质量或表达式无法判定会跳过状态机），
+            // 不能把已经过去的时刻再登记上，否则这个测点会每拍空转。
+            if (_evaluator.NextTimerDue(rule) is not long at || at <= evaluatedAt) continue;
+            if (next is null || at < next) next = at;
+        }
+
+        if (next is long due) _reevaluateAt[tagId] = due;
+        else _reevaluateAt.Remove(tagId);
     }
 
     private const string SimulationEndedReason = "仿真结束";
@@ -186,6 +269,7 @@ public sealed class AlarmEngine : BackgroundService
                 _suppressed.Remove(rule.Id);
                 db.AlarmActivities.Add(Activity(alarm, "recover", SimulationEndedReason));
                 await db.SaveChangesAsync(cancellationToken);
+                _occupancy.Remove(alarm.DeviceId, alarm.Simulated);
                 _activeEventIds.Remove(rule.Id);
                 _activeSimulated.Remove(rule.Id);
                 _evaluator.ClearActive(rule.Id);
@@ -193,6 +277,7 @@ public sealed class AlarmEngine : BackgroundService
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                _evaluationFailed = true;
                 _logger.LogError(ex, "结束演练报警规则 {RuleId} 失败", rule.Id);
             }
         }
@@ -238,19 +323,17 @@ public sealed class AlarmEngine : BackgroundService
                 }
 
                 // 设备级首出：同一设备当前没有其他同类（正式或演练）活动报警时，本条就是本次报警片段的根因候选。
-                // 演练默认不参与正式首出判定，避免把演练当成现场根因。
-                if (tag.DeviceId is int deviceId && !await db.AlarmEvents.AnyAsync(x => x.DeviceId == deviceId && x.EndTs == null && x.Simulated == alarm.Simulated, cancellationToken))
-                {
+                // 演练默认不参与正式首出判定，避免把演练当成现场根因。计数在内存里，接管时按库里的未结束事件重建。
+                if (tag.DeviceId is int deviceId && !_occupancy.Any(deviceId, alarm.Simulated))
                     alarm.FirstUp = true;
-                }
 
                 db.AlarmEvents.Add(alarm);
+                db.AlarmActivities.Add(Activity(alarm, "raise", RaiseNote(alarm)));
                 await db.SaveChangesAsync(cancellationToken);
+                _occupancy.Add(alarm.DeviceId, alarm.Simulated);
                 _activeEventIds[rule.Id] = alarm.Id;
                 _activeSimulated[rule.Id] = alarm.Simulated;
                 latched = true;
-                db.AlarmActivities.Add(Activity(alarm, "raise", RaiseNote(alarm)));
-                await db.SaveChangesAsync(cancellationToken);
                 _suppressed[rule.Id] = alarm.Suppressed;
                 if (floodSuppressed) TrackFloodSuppressed(areaId, alarm.Id);
                 await NotifyAsync(alarm, "raise", cancellationToken);
@@ -299,6 +382,7 @@ public sealed class AlarmEngine : BackgroundService
                 _suppressed.Remove(rule.Id);
                 db.AlarmActivities.Add(Activity(alarm, "recover", alarm.EndReason));
                 await db.SaveChangesAsync(cancellationToken);
+                _occupancy.Remove(alarm.DeviceId, alarm.Simulated);
                 _activeEventIds.Remove(rule.Id);
                 _activeSimulated.Remove(rule.Id);
                 latched = true;
@@ -310,16 +394,16 @@ public sealed class AlarmEngine : BackgroundService
                 var alarm = NewAlarm(tag, rule, transition, end: true);
                 ApplyFlags(alarm, rule, transition.Value.Ts);
                 db.AlarmEvents.Add(alarm);
-                await db.SaveChangesAsync(cancellationToken);
-                latched = true;
                 db.AlarmActivities.Add(Activity(alarm, "change", RaiseNote(alarm)));
                 await db.SaveChangesAsync(cancellationToken);
+                latched = true;
                 await NotifyAsync(alarm, "change", cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             if (!latched) _evaluator.Revert(transition);
+            _evaluationFailed = true;
             _logger.LogError(ex, "处理报警规则 {RuleId} 失败", rule.Id);
         }
     }
@@ -355,18 +439,27 @@ public sealed class AlarmEngine : BackgroundService
         _flood.TrackSuppressed(areaId, eventId);
     }
 
-    // 进入洪水时补齐首出，并把区域内已活动的低等级报警一并抑制；只处理当前仍在报警的规则报警。
+    // 进入洪水时补齐首出，并把区域内已活动的低等级报警一并抑制。
+    // 候选来自内存里的活动规则报警，区域用测点当前配置判断，只按这些 Id 回表。
     private async Task OnFloodEnteredAsync(int? areaId, AlarmFloodDecision decision, CancellationToken cancellationToken)
     {
         if (!_flood.AutoSuppress && !_flood.FirstOutEnabled) return;
+        var ids = ActiveOfficialEventIdsInArea(areaId);
+        if (ids.Count == 0) return;
         try
         {
             await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
             var since = ScadaTime.NowMs() - AlarmFloodGuard.WindowMs;
-            var candidates = (await db.AlarmEvents
-                    .Where(x => x.EndTs == null && x.RuleId != null && x.StartTs >= since && !x.Shelved && !x.Suppressed && !x.Chattering && !x.Simulated)
-                    .OrderBy(x => x.StartTs).ThenBy(x => x.Id).Take(2000).ToListAsync(cancellationToken))
-                .Where(x => AreaOfTagId(x.TagId) == areaId).ToList();
+            var loaded = new List<AlarmEvent>(ids.Count);
+            foreach (var chunk in ids.Chunk(500))
+            {
+                var idChunk = chunk;
+                loaded.AddRange(await db.AlarmEvents
+                    .Where(x => idChunk.Contains(x.Id) && x.EndTs == null && x.RuleId != null && x.StartTs >= since && !x.Shelved && !x.Suppressed && !x.Chattering && !x.Simulated)
+                    .ToListAsync(cancellationToken));
+            }
+
+            var candidates = loaded.OrderBy(x => x.StartTs).ThenBy(x => x.Id).Take(2000).ToList();
 
             var first = _flood.FirstOutEnabled ? candidates.FirstOrDefault() : null;
             if (first is not null)
@@ -461,6 +554,20 @@ public sealed class AlarmEngine : BackgroundService
     private int? AreaOfTagId(int? tagId) =>
         tagId is int id && _tags.TryGetValue(id, out var tag) ? AreaOf(tag) : null;
 
+    // 洪水入口只关心本区域仍未结束的正式规则报警。演练和别的区域不进候选。
+    private List<int> ActiveOfficialEventIdsInArea(int? areaId)
+    {
+        var ids = new List<int>();
+        foreach (var (ruleId, eventId) in _activeEventIds)
+        {
+            if (_activeSimulated.GetValueOrDefault(ruleId)) continue;
+            if (!_rules.TryGetValue(ruleId, out var rule) || AreaOfTagId(rule.TagId) != areaId) continue;
+            ids.Add(eventId);
+        }
+
+        return ids;
+    }
+
 
     private async Task AlignWithRoleAsync(CancellationToken cancellationToken)
     {
@@ -474,6 +581,8 @@ public sealed class AlarmEngine : BackgroundService
         try { await _shelf.EnsureLoadedAsync(cancellationToken); }
         catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "加载报警暂挂失败"); }
         _alignedGeneration = _role.Generation;
+        // 接管时缓存里可能已经是恢复后的值，但总线上没有新事件。下一拍重评一遍，再按到期时刻休眠。
+        foreach (var tagId in _rulesByTag.Keys) _reevaluateAt[tagId] = 0;
     }
 
     private async Task RestoreActiveAlarmsAsync(CancellationToken cancellationToken)
@@ -534,6 +643,12 @@ public sealed class AlarmEngine : BackgroundService
             {
                 await db.SaveChangesAsync(cancellationToken);
             }
+
+            var open = await db.AlarmEvents.AsNoTracking()
+                .Where(x => x.EndTs == null && x.DeviceId != null)
+                .Select(x => new { DeviceId = x.DeviceId!.Value, x.Simulated })
+                .ToListAsync(cancellationToken);
+            _occupancy.Reset(open.Select(x => (x.DeviceId, x.Simulated)));
         }
         catch (Exception ex)
         {
@@ -550,7 +665,7 @@ public sealed class AlarmEngine : BackgroundService
 
         _tags = _config.Tags.ToDictionary(x => x.Id);
         _rules = _config.AlarmRules.ToDictionary(x => x.Id);
-        // 复合条件规则同时挂到所有引用测点下：任一输入变化或定时轮询都会重新判定，
+        // 复合条件规则同时挂到所有引用测点下：任一输入变化都会重新判定。
         // 事件仍归属规则的主测点，避免按引用测点产生错误设备/区域。
         var byTag = new Dictionary<int, List<AlarmRule>>();
         void Add(int tagId, AlarmRule rule)
@@ -578,6 +693,9 @@ public sealed class AlarmEngine : BackgroundService
 
         _rulesByTag = byTag;
         _configVersion = _config.Version;
+        // 阈值、延时或表达式改了之后，值可能不会再变。下一拍用当前缓存重评一遍，再按各自的到期时刻休眠。
+        _reevaluateAt.Clear();
+        foreach (var tagId in _rulesByTag.Keys) _reevaluateAt[tagId] = 0;
 
         // 规则删除后清理按 ruleId 索引的内存状态。未结束事件由删除路径关闭，不必再按已不存在的规则登记。
         foreach (var stale in _raiseHistory.Keys.Where(id => !_rules.ContainsKey(id)).ToList()) _raiseHistory.Remove(stale);
@@ -684,8 +802,14 @@ public sealed class AlarmEngine : BackgroundService
         await NotifyAsync(alarm, reason is null ? "unsuppress" : "suppress", cancellationToken);
     }
 
-    private static AlarmActivity Activity(AlarmEvent alarm, string action, string? note) =>
-        new() { AlarmEventId = alarm.Id, Ts = ScadaTime.NowMs(), Action = action, Note = note };
+    private static AlarmActivity Activity(AlarmEvent alarm, string action, string? note)
+    {
+        var activity = new AlarmActivity { Ts = ScadaTime.NowMs(), Action = action, Note = note };
+        // 已落库的事件直接写外键。还没有编号的事件靠导航，同一次 SaveChanges 会先插入事件再写活动。
+        if (alarm.Id > 0) activity.AlarmEventId = alarm.Id;
+        else activity.Event = alarm;
+        return activity;
+    }
 
     private static string? RaiseNote(AlarmEvent alarm)
     {

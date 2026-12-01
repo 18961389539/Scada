@@ -83,6 +83,7 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
         foreach (var entry in Upserts(work, "devices"))
         {
             var data = Resolve(entry, entry.Data!); if (data is null) continue;
+            PromoteLegacyStandby(data);
             var incoming = data.Deserialize<Device>(ProjectFormat.Json)!;
             SoftElementByteOrder.Normalize(incoming);
             var existing = entry.Action == "update" ? await Db.Devices.IncludeAcquisitionPaths().SingleAsync(x => x.Name == entry.FinalKey, ct) : null;
@@ -110,7 +111,6 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
                 Scada.Core.Acquisition.DeviceAcquisitionRules.ReplaceStoredPaths(target, incoming.AcquisitionPaths.ToList());
                 if (!ReferenceEquals(target, incoming)) incoming.AcquisitionPaths = target.AcquisitionPaths;
             }
-            else Scada.Core.Acquisition.DeviceAcquisitionRules.EnsureStoredPathFromScalars(existing ?? incoming);
             var standbyChannelIssues = await DeviceCommandService.ApplyStandbyChannelEndpointIssuesAsync(Db, existing ?? incoming, ct);
             if (standbyChannelIssues.Count > 0)
             {
@@ -342,5 +342,39 @@ internal sealed class ProjectMasterDataApplier(ProjectApplyContext context) : Pr
             }
         }
         await SaveAsync(ct);
+    }
+
+    // 旧工程包把备路径摊在设备上。读入时折成 AcquisitionPaths，写出不再带那些字段。
+    private static void PromoteLegacyStandby(JsonObject data)
+    {
+        if (data["acquisitionPaths"] is JsonArray { Count: > 0 }) return;
+        static bool Present(JsonNode? node)
+        {
+            if (node is not JsonValue value || value.GetValueKind() is JsonValueKind.Null or JsonValueKind.Undefined) return false;
+            return !value.TryGetValue<string>(out var text) || !string.IsNullOrWhiteSpace(text);
+        }
+        if (!Present(data["standbyGatewayId"]) && !Present(data["standbyChannelId"]) && !Present(data["standbyHost"])
+            && !Present(data["standbyPort"]) && !Present(data["standbySerialPort"]))
+            return;
+        JsonNode? Copy(string name) => data[name]?.DeepClone();
+        data["acquisitionPaths"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["id"] = 0,
+                ["sortOrder"] = 1,
+                ["enabled"] = true,
+                ["gatewayId"] = Copy("standbyGatewayId"),
+                ["channelId"] = Copy("standbyChannelId"),
+                ["host"] = Copy("standbyHost"),
+                ["port"] = Copy("standbyPort"),
+                ["serialPort"] = Copy("standbySerialPort"),
+                ["baudRate"] = Copy("standbyBaudRate"),
+                ["dataBits"] = Copy("standbyDataBits"),
+                ["parity"] = Copy("standbyParity"),
+                ["stopBits"] = Copy("standbyStopBits"),
+                ["timeoutMs"] = Copy("standbyTimeoutMs")
+            }
+        };
     }
 }

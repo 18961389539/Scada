@@ -374,7 +374,7 @@ public sealed class McpControlTools(
         if (deviceId <= 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "deviceId must be positive.");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-        var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, cancellationToken)
+        var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, cancellationToken)
             ?? throw new McpToolException(McpErrorCodes.NotFound, "Device does not exist.");
         if (!(await ControlAccessAsync(cancellationToken)).CanDevice(Permission.Control, deviceId))
             return new(deviceId, false, AreaDenied, ScadaTime.NowMs());

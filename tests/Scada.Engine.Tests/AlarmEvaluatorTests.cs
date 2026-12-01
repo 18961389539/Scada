@@ -285,4 +285,38 @@ public class AlarmEvaluatorTests
         Assert.Empty(evaluator.Evaluate(SampleTag, Value(0, 3_000), [rule], 3_000, RecoverLookup, officialActive: _ => true, targetDeviceSimulated: true));
         Assert.True(evaluator.IsActive(rule.Id));
     }
+
+    [Fact]
+    public void NextTimerDue_FollowsRaiseAndRecoverDelays()
+    {
+        var evaluator = new AlarmEvaluator();
+        var rule = Rule(AlarmRuleType.High, 100, delaySec: 3);
+        rule.OffDelaySec = 4;
+
+        Assert.Null(evaluator.NextTimerDue(rule));
+        Assert.Empty(evaluator.Evaluate(SampleTag, Value(105, 1_000), [rule], 1_000));
+        Assert.Equal(4_000, evaluator.NextTimerDue(rule));
+
+        Assert.Equal(AlarmTransitionKind.Raise, Assert.Single(evaluator.Evaluate(SampleTag, Value(105, 4_000), [rule], 4_000)).Kind);
+        Assert.Null(evaluator.NextTimerDue(rule));
+
+        Assert.Empty(evaluator.Evaluate(SampleTag, Value(90, 5_000), [rule], 5_000));
+        Assert.Equal(9_000, evaluator.NextTimerDue(rule));
+        Assert.True(evaluator.IsActive(rule.Id));
+
+        Assert.Equal(AlarmTransitionKind.Recover, Assert.Single(evaluator.Evaluate(SampleTag, Value(90, 9_000), [rule], 9_000)).Kind);
+        Assert.Null(evaluator.NextTimerDue(rule));
+    }
+
+    [Fact]
+    public void NextTimerDue_ClearsWhenConditionBreaksBeforeDelay()
+    {
+        var evaluator = new AlarmEvaluator();
+        var rule = Rule(AlarmRuleType.High, 100, delaySec: 5);
+
+        Assert.Empty(evaluator.Evaluate(SampleTag, Value(105, 1_000), [rule], 1_000));
+        Assert.Equal(6_000, evaluator.NextTimerDue(rule));
+        Assert.Empty(evaluator.Evaluate(SampleTag, Value(90, 4_000), [rule], 4_000));
+        Assert.Null(evaluator.NextTimerDue(rule));
+    }
 }

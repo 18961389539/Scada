@@ -11,6 +11,7 @@ public static partial class EngineServiceCollectionExtensions
 {
     private static IServiceCollection AddScadaAlarms(this IServiceCollection services)
     {
+        services.AddSingleton<DeviceAlarmOccupancy>();
         services.AddSingleton<AlarmWebhookNotifier>();
         services.AddSingleton<IAlarmWebhookStatus>(sp => sp.GetRequiredService<AlarmWebhookNotifier>());
         services.AddSingleton<AlarmService>();

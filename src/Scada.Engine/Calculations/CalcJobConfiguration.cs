@@ -230,40 +230,14 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
 
         var revision = id is null ? 1 : checked(job.Revision + 1);
         var keepId = job.Id;
-        var publishedScript = job.PublishedScript;
-        var publishedReads = job.PublishedReadTags;
-        var publishedWrites = job.PublishedWriteTags;
-        var publishedWindow = job.PublishedHistoryWindowSec;
-        var publishedAlarms = job.PublishedAlarmSnapshot;
-        var publishedRevision = job.PublishedRevision;
-        var publishedLibraries = job.PublishedLibraries;
-        var publishedLibrarySource = job.PublishedLibrarySource;
-        var publishedTrigger = job.PublishedTrigger;
-        var publishedInterval = job.PublishedIntervalMs;
-        var publishedDeadband = job.PublishedChangeDeadband;
-        var publishedCooldown = job.PublishedChangeCooldownMs;
-        var publishedLevel = job.PublishedAlarmMinLevel;
-        var publishedRaise = job.PublishedAlarmOnRaise;
-        var publishedAck = job.PublishedAlarmOnAck;
-        var publishedRecover = job.PublishedAlarmOnRecover;
+        var published = CalcScriptRelease.FromPublished(job);
         db.Entry(job).CurrentValues.SetValues(candidate);
         if (id is null) db.CalcJobs.Add(job); else job.Id = keepId;
         job.Revision = revision; job.UpdatedTs = ScadaTime.NowMs();
         if (id is null && job.IsScript)
-        {
-            CopyPublished(job, revision);
-            job.PublishedLibrarySource = await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct);
-        }
+            CalcScriptRelease.FromDraft(job, revision, await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct)).WritePublished(job);
         else if (id is not null)
-        {
-            job.PublishedScript = publishedScript; job.PublishedReadTags = publishedReads; job.PublishedWriteTags = publishedWrites;
-            job.PublishedHistoryWindowSec = publishedWindow; job.PublishedAlarmSnapshot = publishedAlarms; job.PublishedRevision = publishedRevision;
-            job.PublishedLibraries = publishedLibraries; job.PublishedLibrarySource = publishedLibrarySource;
-            job.PublishedTrigger = publishedTrigger; job.PublishedIntervalMs = publishedInterval;
-            job.PublishedChangeDeadband = publishedDeadband; job.PublishedChangeCooldownMs = publishedCooldown;
-            job.PublishedAlarmMinLevel = publishedLevel; job.PublishedAlarmOnRaise = publishedRaise;
-            job.PublishedAlarmOnAck = publishedAck; job.PublishedAlarmOnRecover = publishedRecover;
-        }
+            published.WritePublished(job);
         // 写现场测点的脚本以保存人的身份执行（端点已核对其 Control 权限）。
         if (job.Kind == CalcJobKind.CSharp || job.IsScript && job.WriteTags.Length > 0) { job.RunAsUserId = userId; job.RunAsUserName = userName; }
         else { job.RunAsUserId = null; job.RunAsUserName = ""; }
@@ -300,16 +274,10 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
             var compiled = await engine.CompileCSharpAsync(job.Script, bundle, ct);
             if (!compiled.Success) throw new CalculationRequestException(400, string.Join("\n", compiled.Diagnostics));
         }
-        if (job.PublishedRevision == job.Revision && job.PublishedScript == job.Script && job.PublishedReadTags == job.ReadTags && job.PublishedWriteTags == job.WriteTags
-            && job.PublishedHistoryWindowSec == job.HistoryWindowSec && job.PublishedAlarmSnapshot == job.AlarmSnapshot
-            && job.PublishedLibraries == job.Libraries && job.PublishedLibrarySource == bundle
-            && job.PublishedTrigger == job.Trigger && job.PublishedIntervalMs == job.IntervalMs
-            && job.PublishedChangeDeadband == job.ChangeDeadband && job.PublishedChangeCooldownMs == job.ChangeCooldownMs
-            && job.PublishedAlarmMinLevel == job.AlarmMinLevel && job.PublishedAlarmOnRaise == job.AlarmOnRaise
-            && job.PublishedAlarmOnAck == job.AlarmOnAck && job.PublishedAlarmOnRecover == job.AlarmOnRecover) return job;
+        var published = CalcScriptRelease.FromPublished(job);
+        if (published.Revision == job.Revision && published.MatchesDraft(job, bundle)) return job;
         var before = JsonSerializer.Serialize(job, AuditJson);
-        CopyPublished(job, checked(job.Revision + 1));
-        job.PublishedLibrarySource = bundle;
+        CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), bundle).WritePublished(job);
         job.Revision = job.PublishedRevision; job.UpdatedTs = ScadaTime.NowMs();
         await RememberPublicationAsync(db, job, userName, ct);
         runtime.OperationLogs.Add(AuditLog(job, "发布计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
@@ -328,15 +296,9 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         if (job.Revision != revision) throw new CalculationRequestException(409, "计算任务已被修改，请重新读取后核对");
         var publication = await db.CalcJobPublications.AsNoTracking().SingleOrDefaultAsync(x => x.Id == publicationId && x.JobId == id, ct) ?? throw new CalculationRequestException(404, "找不到要回退的发布版本");
         var before = JsonSerializer.Serialize(job, AuditJson);
-        job.Script = publication.Script; job.ReadTags = publication.ReadTags; job.WriteTags = publication.WriteTags;
-        job.HistoryWindowSec = publication.HistoryWindowSec; job.AlarmSnapshot = publication.AlarmSnapshot;
-        job.Trigger = publication.Trigger; job.IntervalMs = publication.IntervalMs;
-        job.ChangeDeadband = publication.ChangeDeadband; job.ChangeCooldownMs = publication.ChangeCooldownMs;
-        job.AlarmMinLevel = publication.AlarmMinLevel; job.AlarmOnRaise = publication.AlarmOnRaise;
-        job.AlarmOnAck = publication.AlarmOnAck; job.AlarmOnRecover = publication.AlarmOnRecover;
-        job.Libraries = publication.Libraries;
-        CopyPublished(job, checked(job.Revision + 1));
-        job.PublishedLibrarySource = publication.LibrarySource;
+        var release = CalcScriptRelease.FromHistory(publication);
+        release.WriteDraft(job);
+        CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), release.LibrarySource).WritePublished(job);
         job.Revision = job.PublishedRevision; job.UpdatedTs = ScadaTime.NowMs();
         await RememberPublicationAsync(db, job, userName, ct);
         runtime.OperationLogs.Add(AuditLog(job, "回退计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
@@ -346,30 +308,11 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         return job;
     }
 
-    private static void CopyPublished(CalcJob job, long revision)
-    {
-        job.PublishedScript = job.Script; job.PublishedReadTags = job.ReadTags; job.PublishedWriteTags = job.WriteTags;
-        job.PublishedHistoryWindowSec = job.HistoryWindowSec; job.PublishedAlarmSnapshot = job.AlarmSnapshot; job.PublishedRevision = revision;
-        job.PublishedLibraries = job.Libraries;
-        job.PublishedTrigger = job.Trigger; job.PublishedIntervalMs = job.IntervalMs;
-        job.PublishedChangeDeadband = job.ChangeDeadband; job.PublishedChangeCooldownMs = job.ChangeCooldownMs;
-        job.PublishedAlarmMinLevel = job.AlarmMinLevel; job.PublishedAlarmOnRaise = job.AlarmOnRaise;
-        job.PublishedAlarmOnAck = job.AlarmOnAck; job.PublishedAlarmOnRecover = job.AlarmOnRecover;
-    }
-
     private static async Task RememberPublicationAsync(ConfigDbContext db, CalcJob job, string userName, CancellationToken ct)
     {
         var stale = await db.CalcJobPublications.Where(x => x.JobId == job.Id).OrderByDescending(x => x.Id).Skip(19).ToListAsync(ct);
         if (stale.Count > 0) db.CalcJobPublications.RemoveRange(stale);
-        db.CalcJobPublications.Add(new CalcJobPublication
-        {
-            JobId = job.Id, Revision = job.PublishedRevision, Script = job.PublishedScript, ReadTags = job.PublishedReadTags, WriteTags = job.PublishedWriteTags,
-            HistoryWindowSec = job.PublishedHistoryWindowSec, AlarmSnapshot = job.PublishedAlarmSnapshot,
-            Trigger = job.PublishedTrigger, IntervalMs = job.PublishedIntervalMs, ChangeDeadband = job.PublishedChangeDeadband,
-            ChangeCooldownMs = job.PublishedChangeCooldownMs, AlarmMinLevel = job.PublishedAlarmMinLevel,
-            AlarmOnRaise = job.PublishedAlarmOnRaise, AlarmOnAck = job.PublishedAlarmOnAck, AlarmOnRecover = job.PublishedAlarmOnRecover,
-            Libraries = job.PublishedLibraries, LibrarySource = job.PublishedLibrarySource, Ts = ScadaTime.NowMs(), UserName = userName
-        });
+        db.CalcJobPublications.Add(CalcScriptRelease.FromPublished(job).ToPublication(job.Id, userName, ScadaTime.NowMs()));
     }
 
     private static string? UnitOf(string output, string? unit) => output switch

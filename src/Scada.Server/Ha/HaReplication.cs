@@ -22,6 +22,8 @@ public sealed class HaNodeState
     public long Term { get; set; }
     public string? ConfigSha { get; set; }
     public string? RuntimeSha { get; set; }
+    /// <summary>已复制的历史暂存与缺口日志摘要。变化后日常复制会再拉一次，不必等到强制切换。</summary>
+    public string? HistoryArtifactStamp { get; set; }
     public System.Collections.Concurrent.ConcurrentDictionary<string, long> Cursors { get; set; } = new(StringComparer.Ordinal);
     /// <summary>监视会话是否可下发。缺省（旧状态文件）视为已信任。</summary>
     public bool? RuntimeSessionsTrusted { get; set; }
@@ -236,7 +238,13 @@ public sealed class HaReplication(IOptions<ScadaSettings> settings, IDbContextFa
             }
             if (runtimeCaughtUp) LastRuntimeSyncTs = Scada.Core.Models.ScadaTime.NowMs();
             if (config || force) await SyncSecretsAsync(peer, manifest, ct);
-            if (force) await SyncHistoryArtifactsAsync(peer, manifest, ct);
+            var artifactStamp = HistoryArtifactStamp(manifest);
+            if (force || artifactStamp != state.HistoryArtifactStamp)
+            {
+                await SyncHistoryArtifactsAsync(peer, manifest, ct);
+                state.HistoryArtifactStamp = artifactStamp;
+                await save();
+            }
             if ((config || force) && manifest.ConfigSha != state.ConfigSha)
             {
                 await ApplyConfigAsync(peer, manifest, ct);
@@ -449,6 +457,12 @@ public sealed class HaReplication(IOptions<ScadaSettings> settings, IDbContextFa
         }
         finally { try { File.Delete(incomingLoss); } catch { } }
         HistoryArtifactsImported = true;
+    }
+
+    private static string HistoryArtifactStamp(HaManifest manifest)
+    {
+        var spool = manifest.Spool;
+        return $"{spool?.Bytes ?? 0}:{spool?.Segments ?? 0}:{spool?.From ?? 0}:{spool?.To ?? 0}:{manifest.HistoryLossSha ?? ""}";
     }
     private static string Stamp(string path) => File.Exists(path) ? $"{new FileInfo(path).Length}:{File.GetLastWriteTimeUtc(path).Ticks}" : "-";
 

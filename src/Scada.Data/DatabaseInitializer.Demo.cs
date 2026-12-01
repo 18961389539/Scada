@@ -226,6 +226,7 @@ public static partial class DatabaseInitializer
                 new ReportColumn { Key = "oee", Title = "综合设备效率", Kind = ReportColumnKind.OeeKpi, Output = "oee", Factor = 100, Unit = "%" }
             }, DemoJson), UpdatedTs = now });
         await db.SaveChangesAsync(cancellationToken);
+        await SeedDemoLayoutsAsync(db, now, cancellationToken);
 
         if (history is not null)
         {
@@ -245,6 +246,83 @@ public static partial class DatabaseInitializer
                 .Select(group => new AggregateValue(group.Key.TagId, group.Key.Ts, group.Average(x => x.Value), group.Min(x => x.Value), group.Max(x => x.Value), group.Count())).ToArray();
             await history.WriteAggregateHourAsync(hourly, cancellationToken);
         }
+    }
+
+    private static async Task SeedDemoLayoutsAsync(ConfigDbContext db, long now, CancellationToken cancellationToken)
+    {
+        var screens = await db.ProcessScreens.ToDictionaryAsync(x => x.Name, cancellationToken);
+        var utilities = await db.Areas.SingleAsync(x => x.Name == "公用工程区", cancellationToken);
+        var line = await db.Devices.SingleAsync(x => x.Name == "A01 电机智能装配线", cancellationToken);
+        var published = screens.Values.Select(x => x.Id).ToHashSet();
+        HmiLayout Publish(string name, HmiLayoutDocument document)
+        {
+            if (HmiLayoutValidator.Validate(document, published) is string error)
+                throw new InvalidOperationException($"{name}：{error}");
+            var json = JsonSerializer.Serialize(document, DemoJson);
+            var layout = new HmiLayout
+            {
+                Name = name, DocumentJson = json, Revision = 1, UpdatedTs = now, UpdatedBy = "DEMO",
+                PublishedName = name, PublishedJson = json, PublishedRevision = 1, PublishedTs = now, PublishedBy = "DEMO"
+            };
+            db.HmiLayouts.Add(layout);
+            return layout;
+        }
+
+        var plant = Publish("[DEMO] 全厂控制室", new HmiLayoutDocument
+        {
+            Monitors =
+            [
+                new HmiMonitor
+                {
+                    Name = "主屏", Columns = 12, Rows = 12, PreviewWidth = 1920, PreviewHeight = 1080,
+                    Regions =
+                    [
+                        new HmiRegion { Id = "banner", Kind = "alarmBanner", Title = "报警", Row = 1, Col = 1, RowSpan = 1, ColSpan = 12 },
+                        new HmiRegion { Id = "plant", Kind = "screen", ScreenId = screens["全厂运行驾驶舱"].Id, Title = "全厂", Row = 2, Col = 1, RowSpan = 8, ColSpan = 8 },
+                        new HmiRegion { Id = "alarms", Kind = "alarmList", Title = "公用工程报警", AlarmAreaId = utilities.Id, Row = 2, Col = 9, RowSpan = 8, ColSpan = 4 },
+                        new HmiRegion { Id = "nav", Kind = "navigation", Title = "画面目录", Row = 10, Col = 1, RowSpan = 3, ColSpan = 12 }
+                    ]
+                },
+                new HmiMonitor
+                {
+                    Name = "副屏", Columns = 12, Rows = 12, PreviewWidth = 1920, PreviewHeight = 1080,
+                    Regions =
+                    [
+                        new HmiRegion { Id = "line", Kind = "screen", ScreenId = screens["A01 电机智能装配线运行总览"].Id, Title = "装配线", Row = 1, Col = 1, RowSpan = 12, ColSpan = 6 },
+                        new HmiRegion { Id = "eol", Kind = "screen", ScreenId = screens["EOL 电性能检测台运行总览"].Id, Title = "检测台", Row = 1, Col = 7, RowSpan = 12, ColSpan = 6 }
+                    ]
+                }
+            ]
+        });
+        Publish("[DEMO] 装配线控制室", new HmiLayoutDocument
+        {
+            Monitors =
+            [
+                new HmiMonitor
+                {
+                    Name = "装配屏", Columns = 12, Rows = 12, PreviewWidth = 1600, PreviewHeight = 900,
+                    Regions =
+                    [
+                        new HmiRegion { Id = "line", Kind = "screen", ScreenId = screens["A01 电机智能装配线运行总览"].Id, Title = "装配线", Row = 1, Col = 1, RowSpan = 9, ColSpan = 12 },
+                        new HmiRegion { Id = "alarms", Kind = "alarmList", Title = "装配线报警", AlarmDeviceId = line.Id, Row = 10, Col = 1, RowSpan = 3, ColSpan = 8 },
+                        new HmiRegion { Id = "nav", Kind = "navigation", Title = "画面目录", Row = 10, Col = 9, RowSpan = 3, ColSpan = 4 }
+                    ]
+                }
+            ]
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        foreach (var layout in db.HmiLayouts.Local)
+            db.HmiLayoutVersions.Add(new HmiLayoutVersion
+            {
+                LayoutId = layout.Id, Revision = 1, Name = layout.Name, DocumentJson = layout.DocumentJson,
+                PublishedTs = now, PublishedBy = "DEMO", Note = "初始化示例控制室", Kind = "publish"
+            });
+        db.HmiWorkstations.Add(new HmiWorkstation
+        {
+            Name = "demo-console", Description = "演示操作站，默认打开全厂控制室", LayoutId = plant.Id,
+            AllowControl = true, UpdatedTs = now, UpdatedBy = "DEMO"
+        });
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static long HourOffsetMs(string? shiftTimeZone)

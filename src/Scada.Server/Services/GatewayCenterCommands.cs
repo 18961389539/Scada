@@ -39,7 +39,7 @@ public sealed partial class GatewayCenterService
             else
             {
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
-                var device = await db.Devices.SingleOrDefaultAsync(x => x.Id == deviceId, ct);
+                var device = await db.Devices.Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, ct);
                 var tag = await db.Tags.SingleOrDefaultAsync(x => x.Id == tagId && x.DeviceId == deviceId, ct);
                 if (device is null || _paths.Resolve(device).GatewayId is not int gatewayId || tag is null || !actor.Service && !await AccessModelProvider.UserHasAsync(db, owner.Value, Scada.Core.Security.Permission.Control, device.AreaId, ct))
                     return new(false, "设备、测点或操作账户无效，命令未下发", Outcome: GatewayCommandOutcome.NotSent);
@@ -143,7 +143,7 @@ public sealed partial class GatewayCenterService
             {
                 Expire(command, gateway);
                 if (command.ResultJson is not null) continue;
-                var device = await db.Devices.SingleOrDefaultAsync(x => x.Id == command.DeviceId, ct);
+                var device = await db.Devices.Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == command.DeviceId, ct);
                 var revision = (await BuildConfigurationAsync(db, caller.Id, ct, recordRevision: false)).Revision;
                 if (device is null || !Ready(gateway, device, revision) || command.Revision != revision)
                 {
@@ -178,7 +178,7 @@ public sealed partial class GatewayCenterService
             var command = await runtime.GatewayCommands.SingleOrDefaultAsync(x => x.Id == id && x.GatewayId == caller.Id, ct)
                 ?? throw new GatewayRequestException(404, "命令不存在");
             Expire(command, gateway);
-            var device = await db.Devices.SingleOrDefaultAsync(x => x.Id == command.DeviceId, ct);
+            var device = await db.Devices.Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == command.DeviceId, ct);
             var tag = await db.Tags.SingleOrDefaultAsync(x => x.Id == command.TagId && x.DeviceId == command.DeviceId, ct);
             var revision = (await BuildConfigurationAsync(db, caller.Id, ct, recordRevision: false)).Revision;
             var caps = JsonSerializer.Deserialize<string[]>(gateway.CapabilitiesJson, GatewayProtocol.Json) ?? [];

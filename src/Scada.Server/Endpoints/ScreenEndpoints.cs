@@ -24,6 +24,7 @@ public sealed record ScreenRuntimeReportRequest(string Kind, string? Message = n
 public sealed record ScreenCommandRequest(int PublishedRevision, Guid? RequestId = null, bool Confirmed = false, double? Value = null, string? Operation = null, string? Phase = null);
 public sealed record ScreenThumbnailNode(string Id, string Type, double X, double Y, double Width, double Height, double Rotation, string Color, string? Text, IReadOnlyList<ScreenPoint>? Points);
 public sealed record ScreenThumbnail(double Width, double Height, string Background, bool Truncated, IReadOnlyList<ScreenThumbnailNode> Nodes);
+public sealed record ScreenTagScreen(int Id, string Name);
 
 public static class ScreenEndpoints
 {
@@ -88,6 +89,42 @@ public static class ScreenEndpoints
                 LayoutCount = layoutCounts.GetValueOrDefault(x.Id),
                 LayoutNames = layoutLabels.TryGetValue(x.Id, out var names) ? names.ToArray() : Array.Empty<string>()
             }));
+        });
+
+        // 测点 → 已发布画面。运行端第一次从报警跳画面时用这一次请求建索引，不再按画面逐张取文档。
+        group.MapGet("/tag-index", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IOptions<ScadaSettings> settings, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var query = db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null);
+            if (settings.Value.FilterPublishedScreensByArea && access.AreasWith(Permission.View) is { } visible)
+            {
+                var areaIds = visible.ToArray();
+                query = query.Where(x => x.AreaId == null || areaIds.Contains(x.AreaId.Value));
+            }
+            var screens = await query.OrderBy(x => x.Id)
+                .Select(x => new { x.Id, x.PublishedName, x.PublishedJson })
+                .ToListAsync(ct);
+            var index = new Dictionary<int, List<ScreenTagScreen>>();
+            var parsed = 0;
+            foreach (var screen in screens)
+            {
+                ScreenDocument? document;
+                try { document = JsonSerializer.Deserialize<ScreenDocument>(screen.PublishedJson!, Json); }
+                catch (JsonException) { continue; }
+                if (document is null) continue;
+                parsed++;
+                var seen = new HashSet<int>();
+                foreach (var tagId in Screens.ScreenTagCollector.TagIds(document))
+                {
+                    if (tagId <= 0 || !seen.Add(tagId)) continue;
+                    if (!index.TryGetValue(tagId, out var rows)) index[tagId] = rows = new List<ScreenTagScreen>();
+                    rows.Add(new ScreenTagScreen(screen.Id, screen.PublishedName ?? ""));
+                }
+            }
+            if (screens.Count > 0 && parsed == 0)
+                return Results.Json(new { message = "已发布画面都无法解析" }, statusCode: StatusCodes.Status500InternalServerError);
+            return Results.Ok(index.OrderBy(x => x.Key).Select(x => new { tagId = x.Key, screens = x.Value }));
         });
 
         group.MapGet("/folders", async (int? areaId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>

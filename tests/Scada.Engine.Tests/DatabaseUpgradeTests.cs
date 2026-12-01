@@ -193,6 +193,18 @@ public class DatabaseUpgradeTests
             Assert.Equal(168, await runtimeDb.ProductionCountCorrections.CountAsync());
             Assert.Equal(6, await db.RecipeVersions.CountAsync());
             Assert.Equal(3, await db.ReportTemplates.CountAsync());
+            var layouts = await db.HmiLayouts.ToListAsync();
+            Assert.Equal(2, layouts.Count);
+            var publishedIds = screens.Select(x => x.Id).ToHashSet();
+            foreach (var row in layouts)
+            {
+                Assert.Equal(row.DocumentJson, row.PublishedJson);
+                var layoutDocument = JsonSerializer.Deserialize<HmiLayoutDocument>(row.PublishedJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+                Assert.Null(HmiLayoutValidator.Validate(layoutDocument, publishedIds));
+            }
+            var station = await db.HmiWorkstations.SingleAsync();
+            Assert.Equal("demo-console", station.Name);
+            Assert.Equal(layouts.Single(x => x.Name == "[DEMO] 全厂控制室").Id, station.LayoutId);
             foreach (var template in await db.ReportTemplates.ToListAsync())
                 Scada.Engine.Reports.ReportTemplates.Validate(template, Scada.Engine.Reports.ReportTemplates.Columns(template.ColumnsJson));
             var oee = new Scada.Engine.Oee.OeeService(factory, runtime, services.GetRequiredService<IOptions<ScadaSettings>>());

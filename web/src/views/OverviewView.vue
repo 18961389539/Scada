@@ -295,9 +295,8 @@ import { ArrowRight, InfoFilled, Refresh, Search, Star, StarFilled } from '@elem
 import { alarmApi, deviceApi, healthApi, ruleApi, tagApi } from '../api'
 import { hmiLayoutApi } from '../api/hmiLayouts'
 import { errorMessage } from '../api/http'
-import { screenApi } from '../api/screens'
 import type { AlarmEvent, AlarmListState, AlarmRule, AlarmSummary, Health, Tag } from '../types'
-import { collectScreenTags } from '../screens/screenTags'
+import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import { alarmMessage, alarmTrendQuery, canAckAlarmEvent, formatBytes, formatTime, formatValue, healthWarningSummary, levelLabel, levelType } from '../utils'
 import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -305,6 +304,9 @@ import { findNavByPath, visibleNavItems, type NavItemDef } from '../nav/catalog'
 import { loadFavorites, toggleFavorite } from '../nav/favorites'
 import { usePolling } from '../composables/usePolling'
 import { useNowTicker } from '../composables/useNowTicker'
+import { onHubEvent, onHubReconnected } from '../realtime/hub'
+import { CONSOLE_ALARM_RECONCILE_MS, CONSOLE_ALARM_STALE_MS } from '../components/console/alarmPush'
+import { applyOverviewAlarmPush, OVERVIEW_STATUS_POLL_MS } from './overviewAlarmPush'
 import { can } from '../access/policies'
 import { isMobile } from '../mobile'
 import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
@@ -316,7 +318,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const health = ref<Health | null>(null)
-// 火花线用现有 5s 轮询在内存里累积，不额外增加接口；最多保留 40 个采样点。
+// 火花线用健康/汇总轮询在内存里累积，不额外增加接口；最多保留 40 个采样点。
 const series = reactive({
   online: [] as number[],
   unack: [] as number[],
@@ -502,7 +504,7 @@ const lastSuccess = computed(() => {
   const times = [healthUpdatedAt.value, alarmsUpdatedAt.value, summaryUpdatedAt.value].filter(at => at > 0)
   return times.length ? Math.min(...times) : 0
 })
-const dataStale = computed(() => !!(loadError.value || tagError.value || alarmListError.value || returnedError.value || summaryError.value) || !!lastSuccess.value && now.value - lastSuccess.value > 15_000)
+const dataStale = computed(() => !!(loadError.value || tagError.value || alarmListError.value || returnedError.value || summaryError.value) || !!lastSuccess.value && now.value - lastSuccess.value > CONSOLE_ALARM_STALE_MS)
 const alarmEmptyText = computed(() => alarmListError.value || loadError.value || (!alarmsUpdatedAt.value ? tr('overviewStatus.unknown') : tr('overviewUx.listEmpty')))
 const deviceEmptyText = computed(() => loadError.value || (!health.value ? tr('overviewStatus.unknown') : tr(abnormalOnly.value ? 'overviewStatus.noDeviceIssues' : 'overviewView.k2b9379')))
 const visibleDevices = computed(() => [...(health.value?.devices ?? [])]
@@ -620,26 +622,7 @@ async function openScreen(alarm: AlarmEvent): Promise<void> {
   screenError.value = ''
   if (!alarm.tagId || !canGo('/screens')) return
   try {
-    if (!screenIndex) {
-      const published = (await screenApi.list()).filter(screen => screen.publishedRevision != null)
-      const loaded = await Promise.all(published.map(async screen => {
-        try { return { screen, detail: await screenApi.get(screen.id) } }
-        catch { return null }
-      }))
-      if (published.length && loaded.every(item => item == null)) throw new Error('screen-index')
-      const index = new Map<number, { id: number; name: string }[]>()
-      for (const item of loaded) {
-        if (!item) continue
-        const tagsOnScreen = new Set<number>()
-        for (const node of item.detail.document.nodes ?? []) collectScreenTags(node, tagsOnScreen)
-        for (const tagId of tagsOnScreen) {
-          const rows = index.get(tagId) ?? []
-          rows.push({ id: item.screen.id, name: item.screen.name })
-          index.set(tagId, rows)
-        }
-      }
-      screenIndex = index
-    }
+    if (!screenIndex) screenIndex = await loadPublishedScreenIndex()
   } catch (error) {
     screenIndex = null
     screenError.value = errorMessage(error, tr('alarmUx.screenLookupFailed'))
@@ -698,71 +681,110 @@ async function loadTags(): Promise<void> {
   }
 }
 
-async function load(): Promise<void> {
-  loading.value = true
-  try {
-    await Promise.all([
-      loadTags(),
-      loadDeviceAreas(),
-      healthApi.get().then(value => {
-        health.value = value
-        healthUpdatedAt.value = Date.now()
-        loadError.value = ''
-        pushSample('online', value.onlineDevices)
-      }, error => { loadError.value = errorMessage(error, tr('overviewView.k6ac251')) }),
-      Promise.allSettled([
-        alarmApi.query({ live: true, priorityFirst: true, includeShelved: false, limit: 200 }),
-        alarmApi.queryPage({ live: true, state: 'rtnUnack', priorityFirst: true, limit: 50 })
-      ]).then(([liveResult, returnedResult]) => {
-        if (liveResult.status === 'fulfilled') {
-          const merged = new Map<number, AlarmEvent>()
-          if (returnedResult.status === 'fulfilled') {
-            for (const alarm of returnedResult.value.items) merged.set(alarm.id, alarm)
-            returnedError.value = ''
-          } else {
-            returnedError.value = errorMessage(returnedResult.reason, tr('overviewUx.returnedFailed'))
-          }
-          for (const alarm of liveResult.value) merged.set(alarm.id, alarm)
-          alarms.value = [...merged.values()]
-          alarmsUpdatedAt.value = Date.now()
-          alarmListError.value = ''
-        } else {
-          alarmListError.value = errorMessage(liveResult.reason, tr('overviewView.alarmListFailed'))
-          returnedError.value = ''
-        }
-      }),
-      alarmApi.summary().then(
-        value => {
-          alarmSummary.value = value
-          summaryUpdatedAt.value = Date.now()
-          summaryError.value = ''
-          pushSample('unack', value.unack)
-          pushSample('returned', value.rtnUnack)
-          pushSample('protection', (value.suppressed ?? 0) + (value.shelved ?? 0) + (value.outOfServiceRules ?? 0))
-          void loadOutOfServiceRules()
-        },
-        error => {
-          alarmSummary.value = null
-          outOfServiceRules.value = []
-          summaryError.value = errorMessage(error, tr('overviewView.summaryFailed'))
-        }
-      )
-    ])
-  } finally {
-    loading.value = false
+async function loadStatus(): Promise<void> {
+  await Promise.all([
+    loadTags(),
+    loadDeviceAreas(),
+    healthApi.get().then(value => {
+      health.value = value
+      healthUpdatedAt.value = Date.now()
+      loadError.value = ''
+      pushSample('online', value.onlineDevices)
+    }, error => { loadError.value = errorMessage(error, tr('overviewView.k6ac251')) }),
+    alarmApi.summary().then(
+      value => {
+        alarmSummary.value = value
+        summaryUpdatedAt.value = Date.now()
+        summaryError.value = ''
+        pushSample('unack', value.unack)
+        pushSample('returned', value.rtnUnack)
+        pushSample('protection', (value.suppressed ?? 0) + (value.shelved ?? 0) + (value.outOfServiceRules ?? 0))
+        void loadOutOfServiceRules()
+      },
+      error => {
+        alarmSummary.value = null
+        outOfServiceRules.value = []
+        summaryError.value = errorMessage(error, tr('overviewView.summaryFailed'))
+      }
+    )
+  ])
+}
 
+let alarmListReady = false
+let alarmsRefreshing = false
+const queuedAlarmPushes: AlarmEvent[] = []
+function commitAlarmPushes(items: AlarmEvent[]): void {
+  if (!items.length) return
+  let rows = alarms.value
+  for (const alarm of items) rows = applyOverviewAlarmPush(rows, alarm)
+  alarms.value = rows
+  alarmsUpdatedAt.value = Date.now()
+}
+function acceptAlarmPush(alarm: AlarmEvent): void {
+  if (!alarmListReady || alarmsRefreshing) queuedAlarmPushes.push(alarm)
+  else commitAlarmPushes([alarm])
+}
+function flushQueuedAlarmPushes(): void {
+  if (!queuedAlarmPushes.length) return
+  commitAlarmPushes(queuedAlarmPushes.splice(0))
+}
+async function loadAlarms(): Promise<void> {
+  if (alarmsRefreshing) return
+  alarmsRefreshing = true
+  try {
+    const [liveResult, returnedResult] = await Promise.allSettled([
+      alarmApi.query({ live: true, priorityFirst: true, includeShelved: false, limit: 200 }),
+      alarmApi.queryPage({ live: true, state: 'rtnUnack', priorityFirst: true, limit: 50 })
+    ])
+    if (liveResult.status === 'fulfilled') {
+      const merged = new Map<number, AlarmEvent>()
+      if (returnedResult.status === 'fulfilled') {
+        for (const alarm of returnedResult.value.items) merged.set(alarm.id, alarm)
+        returnedError.value = ''
+      } else {
+        returnedError.value = errorMessage(returnedResult.reason, tr('overviewUx.returnedFailed'))
+      }
+      for (const alarm of liveResult.value) merged.set(alarm.id, alarm)
+      alarms.value = [...merged.values()]
+      alarmsUpdatedAt.value = Date.now()
+      alarmListError.value = ''
+      alarmListReady = true
+    } else {
+      alarmListError.value = errorMessage(liveResult.reason, tr('overviewView.alarmListFailed'))
+      returnedError.value = ''
+    }
+  } finally {
+    alarmsRefreshing = false
+    if (alarmListReady) flushQueuedAlarmPushes()
   }
 }
 
-// 概览是常驻大屏页：5s 兜底轮询，切到后台标签时暂停，回到前台立刻补一次。
-const { run: refresh } = usePolling(load, 5000, { immediate: true })
+async function refresh(): Promise<void> {
+  loading.value = true
+  try {
+    await Promise.all([loadStatus(), loadAlarms()])
+  } finally {
+    loading.value = false
+  }
+}
+
+// 健康和汇总按较慢的节拍采样。报警列表由推送改单条，这里只做全量对账。页面切到后台时暂停。
+usePolling(loadStatus, OVERVIEW_STATUS_POLL_MS)
+usePolling(loadAlarms, CONSOLE_ALARM_RECONCILE_MS)
+const disposeAlarmPush = onHubEvent<{ action?: string; alarm?: AlarmEvent }>('alarm', (payload) => {
+  if (payload?.alarm) acceptAlarmPush(payload.alarm)
+})
+const disposeAlarmReconnect = onHubReconnected(() => { void loadStatus(); void loadAlarms() })
 
 onMounted(() => {
   refreshNavLists()
   window.addEventListener('scada-nav-lists-changed', refreshNavLists)
+  void refresh()
 })
 
 onBeforeUnmount(() => {
+  disposeAlarmPush()
+  disposeAlarmReconnect()
   window.clearTimeout(confirmTimer)
   window.removeEventListener('scada-nav-lists-changed', refreshNavLists)
 })

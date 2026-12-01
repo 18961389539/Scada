@@ -10,7 +10,7 @@
         <el-button v-if="filterDevice !== undefined || search || appliedDeviceId || catalog.applied.value.search" link type="primary" data-test="tag-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
         <el-button :icon="Refresh" :loading="loading" data-test="tag-refresh" @click="load(true)">{{ $t('listFilters.refresh') }}</el-button>
         <el-button v-if="controllableDevices.length" :icon="View" data-test="tag-preview" @click="openPreview">{{ $t('tagsView.k7f76da') }}</el-button>
-        <!-- 低频操作收进「更多」：核心的查询、预览、新建始终留在工具栏首层 -->
+        <!-- 低频操作收进「更多」：查询、预览、批量建点和新建留在工具栏首层 -->
         <el-dropdown trigger="click" @command="onMoreCommand">
           <el-button data-test="tag-more-actions">{{ $t('uxImprove.more') }}<el-icon class="more-caret"><ArrowDown /></el-icon></el-button>
           <template #dropdown>
@@ -19,7 +19,6 @@
               <el-dropdown-item command="export" data-test="tag-export">{{ $t('tagsView.kc7f85b') }}</el-dropdown-item>
               <el-dropdown-item v-if="canImport" command="import" :disabled="importing" data-test="tag-import">{{ $t('tagsView.k7d6dc8') }}</el-dropdown-item>
               <el-dropdown-item v-if="sclDevices.length" command="scl-import" data-test="tag-scl-import">{{ $t('tagsView.sclImport') }}</el-dropdown-item>
-              <el-dropdown-item v-if="batchableDevices.length" command="batch-create" data-test="tag-batch-create">{{ $t('tagsView.k5342be') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -39,6 +38,7 @@
           <el-button type="danger" plain data-test="tag-batch-delete" :loading="batching" @click="batchDelete">{{ $t('tagsView.k362aed') }}</el-button>
           <el-button v-if="batching" type="warning" plain :disabled="batchCancel" data-test="tag-batch-stop" @click="batchCancel = true">{{ $t('batchUx.stopBatch') }}</el-button>
         </template>
+        <el-button v-if="batchableDevices.length" data-test="tag-batch-create" @click="openBatch">{{ $t('tagsView.k5342be') }}</el-button>
         <el-button type="primary" :icon="Plus" data-test="tag-create" @click="openCreate">{{ $t('tagsView.k573b8c') }}</el-button>
       </div>
       <div class="engineering-summary">
@@ -763,7 +763,6 @@ function onMoreCommand(command: string): void {
   else if (command === 'export') void exportTags()
   else if (command === 'import') chooseImport()
   else if (command === 'scl-import') sclOpen.value = true
-  else if (command === 'batch-create') openBatch()
 }
 async function importTags(file: File): Promise<void> {
   if (importing.value) return

@@ -54,6 +54,43 @@ public sealed class HistoryBatchWriteTests
         Assert.Equal(20d, second[0].Value);
     }
 
+    [Fact]
+    public async Task SameBatchKeepsTheLastSampleForOneTimestamp()
+    {
+        using var dir = new TempDir();
+        var store = NewStore(dir);
+        var start = new DateTimeOffset(2026, 3, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+        // 批内后到的样本留下。更差质量覆盖先落盘的点，是下一次写入的 ON CONFLICT，不是这次去重。
+        await store.WriteRawAsync([
+            new HistoryValue(1, start, 11, TagQuality.Bad),
+            new HistoryValue(1, start, 10, TagQuality.Good),
+            new HistoryValue(1, start + 1000, 12, TagQuality.Good)
+        ], default);
+
+        var series = Assert.Single(await store.QueryRawAsync([1], start, start + 1000, default));
+        Assert.Equal(2, series.Points.Count);
+        Assert.Equal(10d, series.Points[0].Value);
+        Assert.Equal(TagQuality.Good, series.Points[0].Quality);
+        Assert.Equal(12d, series.Points[1].Value);
+    }
+
+    [Fact]
+    public async Task OneBatchSpanningTwoMonthsWritesBoth()
+    {
+        using var dir = new TempDir();
+        var store = NewStore(dir);
+        var january = new DateTimeOffset(2026, 1, 31, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var february = new DateTimeOffset(2026, 2, 1, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        await store.WriteRawAsync([
+            new HistoryValue(3, january, 1, TagQuality.Good),
+            new HistoryValue(3, february, 2, TagQuality.Good)
+        ], default);
+
+        var series = Assert.Single(await store.QueryRawAsync([3], january, february, default));
+        Assert.Equal([1d, 2d], series.Points.Select(point => point.Value).ToArray());
+    }
+
     private static HistoryStore NewStore(TempDir dir) =>
         new(new HistoryDbFactory(Options.Create(new ScadaSettings { HistoryRoot = dir.Path })));
 }

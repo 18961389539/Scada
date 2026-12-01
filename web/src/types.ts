@@ -102,10 +102,6 @@ export interface Device {
   protocolOptions?: string
   simulationEnabled: boolean
   simulationOptions: string
-  standbyGatewayId?: number | null
-  standbyChannelId?: number | null
-  standbyHost?: string | null
-  standbyPort?: number | null
   failoverHoldMs?: number
   switchbackHoldMs?: number
   activeGatewayId?: number | null

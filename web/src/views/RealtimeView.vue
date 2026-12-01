@@ -162,8 +162,7 @@ import { createCommandId } from '../api/commandTypes'
 import { Close, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { hubState as realtimeHubState, onHubReconnected, subscribeTags, type TagSubscription } from '../realtime/hub'
 import { alarmApi, commandApi, deviceApi, healthApi, realtimeApi, tagApi } from '../api'
-import { screenApi } from '../api/screens'
-import { collectScreenTags } from '../screens/screenTags'
+import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import ControlConfirmDialog from '../components/ControlConfirmDialog.vue'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import { controlApi, type ControlCheck } from '../api/control'
@@ -377,26 +376,7 @@ async function openScreen(tag: Tag): Promise<void> {
   screenError.value = ''
   if (!canViewScreens.value) return
   try {
-    if (!screenIndex) {
-      const published = (await screenApi.list()).filter(screen => screen.publishedRevision != null)
-      const loaded = await Promise.all(published.map(async screen => {
-        try { return { screen, detail: await screenApi.get(screen.id) } }
-        catch { return null }
-      }))
-      if (published.length && loaded.every(item => item == null)) throw new Error('screen-index')
-      const index = new Map<number, { id: number; name: string }[]>()
-      for (const item of loaded) {
-        if (!item) continue
-        const tagsOnScreen = new Set<number>()
-        for (const node of item.detail.document.nodes ?? []) collectScreenTags(node, tagsOnScreen)
-        for (const tagId of tagsOnScreen) {
-          const rows = index.get(tagId) ?? []
-          rows.push({ id: item.screen.id, name: item.screen.name })
-          index.set(tagId, rows)
-        }
-      }
-      screenIndex = index
-    }
+    if (!screenIndex) screenIndex = await loadPublishedScreenIndex()
   } catch (error) {
     screenIndex = null
     screenError.value = errorMessage(error, tr('alarmUx.screenLookupFailed'))

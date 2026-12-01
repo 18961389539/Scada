@@ -301,7 +301,6 @@ const emptyForm = (): DeviceInput => ({
   enabled: true,
   areaId: 1,
   channelId: null,
-  standbyGatewayId: null, standbyChannelId: null, standbyHost: '', standbyPort: null,
   acquisitionPaths: [],
   failoverHoldMs: 10000, switchbackHoldMs: 30000,
   serialPort: 'COM1', baudRate: 9600, dataBits: 8, parity: 'None', stopBits: 'One', cpu: 'S71200', rack: 0, slot: 1,
@@ -330,8 +329,6 @@ function pathsFromDevice(device: Device): DeviceAcquisitionPathDraft[] {
       stopBits: path.stopBits ?? null,
       timeoutMs: path.timeoutMs ?? null
     }))
-  if (device.standbyGatewayId || device.standbyChannelId || device.standbyHost || device.standbyPort)
-    return [{ id: 0, sortOrder: 1, enabled: true, gatewayId: device.standbyGatewayId ?? null, channelId: device.standbyChannelId ?? null, host: device.standbyHost ?? '', port: device.standbyPort ?? null }]
   return []
 }
 function addStandbyPath(): void {
@@ -459,8 +456,6 @@ function openEdit(device: Device): void {
     enabled: device.enabled,
     areaId: device.areaId ?? 1,
     channelId: device.channelId ?? null,
-    standbyGatewayId: device.standbyGatewayId ?? null, standbyChannelId: device.standbyChannelId ?? null,
-    standbyHost: device.standbyHost ?? '', standbyPort: device.standbyPort ?? null,
     acquisitionPaths: pathsFromDevice(device),
     failoverHoldMs: device.failoverHoldMs ?? 10000, switchbackHoldMs: device.switchbackHoldMs ?? 30000,
     serialPort: device.serialPort, baudRate: device.baudRate, dataBits: device.dataBits, parity: device.parity,
@@ -488,8 +483,6 @@ function fillFromDevice(device: Device, nameOverride?: string): void {
     enabled: device.enabled,
     areaId: device.areaId ?? 1,
     channelId: device.channelId ?? null,
-    standbyGatewayId: device.standbyGatewayId ?? null, standbyChannelId: device.standbyChannelId ?? null,
-    standbyHost: device.standbyHost ?? '', standbyPort: device.standbyPort ?? null,
     acquisitionPaths: pathsFromDevice(device),
     failoverHoldMs: device.failoverHoldMs ?? 10000, switchbackHoldMs: device.switchbackHoldMs ?? 30000,
     serialPort: device.serialPort, baudRate: device.baudRate, dataBits: device.dataBits, parity: device.parity,
@@ -547,10 +540,6 @@ function devicePayload(): DeviceInput {
     opcPassword: form.opcPassword?.length ? form.opcPassword : null,
     protocolOptions: currentDef.value ? JSON.stringify(iec61850 ? { ...options, useReports: false } : options) : '',
     simulationOptions: form.simulationEnabled ? JSON.stringify(simOptions) : '',
-    standbyGatewayId: form.acquisitionPaths?.[0]?.gatewayId || null,
-    standbyChannelId: form.acquisitionPaths?.[0]?.channelId || null,
-    standbyHost: form.acquisitionPaths?.[0]?.host?.trim() ? form.acquisitionPaths[0].host!.trim() : null,
-    standbyPort: form.acquisitionPaths?.[0]?.port || null,
     acquisitionPaths: (form.acquisitionPaths ?? []).map((path, index) => ({
       id: path.id ?? 0,
       sortOrder: index + 1,

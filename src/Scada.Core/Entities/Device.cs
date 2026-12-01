@@ -41,17 +41,7 @@ public class Device : IAuditedEntity
     // 仿真设备不连接现场，读写都落在仿真运行时；参数为 SimulationDeviceOptions JSON。
     public bool SimulationEnabled { get; set; }
     public string SimulationOptions { get; set; } = "";
-    // 设备级一主一备：不改写 GatewayId/ChannelId，运行时按活动路径叠加。
-    public int? StandbyGatewayId { get; set; }
-    public int? StandbyChannelId { get; set; }
-    public string? StandbyHost { get; set; }
-    public int? StandbyPort { get; set; }
-    public string? StandbySerialPort { get; set; }
-    public int? StandbyBaudRate { get; set; }
-    public int? StandbyDataBits { get; set; }
-    public SerialParity? StandbyParity { get; set; }
-    public SerialStopBits? StandbyStopBits { get; set; }
-    public int? StandbyTimeoutMs { get; set; }
+    // 备路径只在 AcquisitionPaths。主路径仍是本实体的 GatewayId/ChannelId/Host/Port。
     public int FailoverHoldMs { get; set; } = 10_000;
     public int SwitchbackHoldMs { get; set; } = 30_000;
     public IList<DeviceAcquisitionPath> AcquisitionPaths { get; set; } = new List<DeviceAcquisitionPath>();
@@ -102,16 +92,6 @@ public class Device : IAuditedEntity
         ProtocolOptions = source.ProtocolOptions;
         SimulationEnabled = source.SimulationEnabled;
         SimulationOptions = source.SimulationOptions;
-        StandbyGatewayId = source.StandbyGatewayId;
-        StandbyChannelId = source.StandbyChannelId;
-        StandbyHost = source.StandbyHost;
-        StandbyPort = source.StandbyPort;
-        StandbySerialPort = source.StandbySerialPort;
-        StandbyBaudRate = source.StandbyBaudRate;
-        StandbyDataBits = source.StandbyDataBits;
-        StandbyParity = source.StandbyParity;
-        StandbyStopBits = source.StandbyStopBits;
-        StandbyTimeoutMs = source.StandbyTimeoutMs;
         FailoverHoldMs = source.FailoverHoldMs;
         SwitchbackHoldMs = source.SwitchbackHoldMs;
         if (source.AcquisitionPaths is not null)

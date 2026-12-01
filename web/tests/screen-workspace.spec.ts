@@ -200,6 +200,23 @@ test('workspace marks inactive tabs with unacknowledged alarms and lists all tab
   await expect(tab(first.id).locator('[data-test="workspace-tab-alarm"]')).toHaveText('1')
   await expect(tab(second.id).locator('[data-test="workspace-tab-alarm"]')).toHaveText('1')
 
+  // 角标直接进入按该画面测点过滤的未确认报警，不再先弹短列表。
+  await tab(first.id).locator('[data-test="workspace-tab-alarm"]').click()
+  await expect(page).toHaveURL(/\/alarms/)
+  const alarmUrl = new URL(page.url())
+  expect(alarmUrl.searchParams.get('state')).toBe('unack')
+  expect(alarmUrl.searchParams.get('tagIds')).toBe('5001')
+  await page.goBack()
+  await expect(tab(first.id).locator('[data-test="workspace-tab-alarm"]')).toHaveText('1')
+
+  // 短列表留在标签菜单里，点一条留在监视页并定位测点。
+  await tab(first.id).click({ button: 'right' })
+  await expect(page.locator('[data-test="workspace-tab-alarm-item-1"]')).toHaveText('报警1')
+  await expect(page.locator('[data-test="workspace-tab-alarms-dialog"]')).toHaveCount(0)
+  await page.locator('[data-test="workspace-tab-alarm-item-1"]').click()
+  await expect(page).toHaveURL(/\/workspace/)
+  await expect(page.locator('[data-test="workspace-context-menu"]')).toHaveCount(0)
+
   await page.locator('[data-test="workspace-all-tabs"]').click()
   const allTabs = page.locator('.ws-all-tabs-popper .el-dropdown-menu__item')
   await expect(allTabs).toHaveCount(2)

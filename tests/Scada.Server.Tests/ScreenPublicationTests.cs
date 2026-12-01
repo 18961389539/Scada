@@ -203,4 +203,49 @@ public sealed class ScreenPublicationTests(ControlTests.ControlSite site) : ICla
             await db.SaveChangesAsync();
         }
     }
+
+    [Fact]
+    public async Task TagIndexListsEachPublishedScreenOnceAndSkipsUnreadableDocuments()
+    {
+        var client = await site.ClientAsync("admin");
+        var tag = site.TagA;
+        var bound = site.TagB;
+        var factory = site.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>();
+        async Task<int> Insert(string? published, string draft)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            var row = db.ProcessScreens.Add(new ProcessScreen
+            {
+                Name = Key(), PublishedName = published is null ? null : Key(), DraftJson = draft, PublishedJson = published,
+                Revision = 1, PublishedRevision = published is null ? null : 1, UpdatedBy = "test"
+            }).Entity;
+            await db.SaveChangesAsync();
+            return row.Id;
+        }
+        var firstJson = JsonSerializer.Serialize(new ScreenDocument
+        {
+            Nodes = [new() { Id = "value", Type = "value", TagId = tag, Tags = [tag, 0], Bindings = [new() { Key = "level", TagId = bound }] }]
+        }, Json);
+        var secondJson = JsonSerializer.Serialize(new ScreenDocument
+        {
+            Nodes = [new() { Id = "value", Type = "value", TagId = tag }]
+        }, Json);
+        var firstId = await Insert(firstJson, firstJson);
+        var secondId = await Insert(secondJson, secondJson);
+        var draftId = await Insert(null, secondJson);
+        var corruptId = await Insert("{", "{}");
+
+        var index = await Ok(await client.GetAsync("/api/screens/tag-index"));
+        var tagRow = index.EnumerateArray().Single(row => row.GetProperty("tagId").GetInt32() == tag);
+        var ids = tagRow.GetProperty("screens").EnumerateArray().Select(screen => screen.GetProperty("id").GetInt32()).ToArray();
+        Assert.Contains(firstId, ids);
+        Assert.Contains(secondId, ids);
+        Assert.DoesNotContain(draftId, ids);
+        Assert.DoesNotContain(corruptId, ids);
+        Assert.True(Array.IndexOf(ids, firstId) < Array.IndexOf(ids, secondId));
+        Assert.Equal(1, ids.Count(id => id == firstId));
+        var boundIds = index.EnumerateArray().Single(row => row.GetProperty("tagId").GetInt32() == bound)
+            .GetProperty("screens").EnumerateArray().Select(screen => screen.GetProperty("id").GetInt32());
+        Assert.Contains(firstId, boundIds);
+    }
 }

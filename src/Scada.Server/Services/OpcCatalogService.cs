@@ -112,7 +112,7 @@ public sealed class OpcCatalogService(IDbContextFactory<ConfigDbContext> factory
         var metadata = await MetadataAsync(owner, before, saved.Preview.Rows.Select(x => x.NodeId).ToArray(), ct);
         await using var db = await factory.CreateDbContextAsync(ct); await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
-        var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new KeyNotFoundException("设备不存在");
+        var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).FirstOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new KeyNotFoundException("设备不存在");
         if (!await AccessModelProvider.UserHasAsync(db, owner, Scada.Core.Security.Permission.Configure, device.AreaId, ct)) throw new GatewayRequestException(403, "导入权限已撤销");
         if (saved.Fingerprint != Fingerprint(device)) throw new InvalidOperationException("设备配置自预览后已变化，请重新预览");
         if (ObjectTemplateJson.Write(saved.Metadata) != ObjectTemplateJson.Write(metadata)) throw new InvalidOperationException("服务器变量类型或访问权限自预览后已变化，请重新预览");
@@ -159,7 +159,7 @@ public sealed class OpcCatalogService(IDbContextFactory<ConfigDbContext> factory
 
     private async Task<Device> DeviceAsync(int id, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct); var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new KeyNotFoundException("设备不存在");
+        await using var db = await factory.CreateDbContextAsync(ct); var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new KeyNotFoundException("设备不存在");
         if (device.Protocol != ProtocolType.OpcUa) throw new ArgumentException("此设备不是 OPC UA 协议");
         return device;
     }

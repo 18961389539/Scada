@@ -68,6 +68,11 @@ export function useWorkspaceAlarms(tabs: Ref<WorkspaceTabRef[]>) {
     return tabAlarmSummary(tab).count
   }
 
+  /** 该标签画面已绑定的测点。角标跳转报警页时用它过滤，而不是只带上当前第一条报警。 */
+  function tabBoundTagIds(tab: WorkspaceTabRef): number[] {
+    return tabTagIds.get(tab.key) ?? []
+  }
+
   async function refreshTabAlarms(): Promise<void> {
     if (!tabs.value.length) {
       unackedAlarms.value = []
@@ -135,5 +140,5 @@ export function useWorkspaceAlarms(tabs: Ref<WorkspaceTabRef[]>) {
     for (const tab of tabs.value) void ensureTabTags(tab)
   }, { immediate: true })
 
-  return { tabAlarmCount, tabAlarmSummary, tabAlarmBadgeText, pollTabAlarms, setTabTags, documentTagIds }
+  return { tabAlarmCount, tabAlarmSummary, tabAlarmBadgeText, tabBoundTagIds, pollTabAlarms, setTabTags, documentTagIds }
 }

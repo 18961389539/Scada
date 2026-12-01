@@ -22,7 +22,7 @@ public interface IRealtimeBus
     long HistoryGapRejected => 0;
     void Publish(TagValue value);
     ChannelReader<TagValue> Subscribe();
-    // 历史写入使用更大的队列，满了先等一拍再拒收，不和界面订阅互相挤掉。
+    // 历史写入使用更大的队列，不和界面订阅互相挤掉。满了由历史侧短暂等待后再拒收，发布方不等待。
     ChannelReader<TagValue> SubscribeHistory() => Subscribe();
     // 历史队列满时产生的缺口标记走独立小队列，避免采集线程被落盘阻塞。
     ChannelReader<TagValue> SubscribeHistoryGaps() => Channel.CreateUnbounded<TagValue>().Reader;

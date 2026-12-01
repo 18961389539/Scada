@@ -8,6 +8,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Data;
 using Scada.Server.Endpoints;
 using Scada.Server.Services;
 
@@ -26,9 +27,7 @@ public partial class GatewayCenterTests
             standbyCaller = new GatewayCaller(identity.Id, GatewayCenterService.TokenHash(identity.Token));
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
         Assert.NotNull(standbyCaller);
@@ -60,9 +59,7 @@ public partial class GatewayCenterTests
             var identity = await r.Service.CreateAsync("standby-edge", 1, "test", default);
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
 
@@ -89,9 +86,7 @@ public partial class GatewayCenterTests
             standbyCaller = new GatewayCaller(identity.Id, GatewayCenterService.TokenHash(identity.Token));
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
         Assert.NotNull(standbyCaller);
@@ -132,9 +127,7 @@ public partial class GatewayCenterTests
             var identity = await r.Service.CreateAsync("standby-edge", 1, "test", default);
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
         await rig.EnableCommandsAsync();
@@ -170,10 +163,8 @@ public partial class GatewayCenterTests
             var identity = await r.Service.CreateAsync("standby-edge", 1, "test", default);
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
             device.GatewayId = null;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
 
@@ -192,9 +183,7 @@ public partial class GatewayCenterTests
             standbyId = identity.Id;
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
 
@@ -222,9 +211,7 @@ public partial class GatewayCenterTests
             standbyCaller = new GatewayCaller(identity.Id, GatewayCenterService.TokenHash(identity.Token));
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
         Assert.NotNull(standbyCaller);
@@ -270,9 +257,7 @@ public partial class GatewayCenterTests
             var identity = await r.Service.CreateAsync("standby-edge", 1, "test", default);
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyGatewayId = identity.Id;
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
         await rig.Service.HelloAsync(rig.Caller, new(1, rig.Instance, rig.Stream, "engineering-test", [GatewayProtocol.EngineeringCapability]), default);
@@ -313,14 +298,13 @@ public partial class GatewayCenterTests
         {
             await using var db = r.Factory.CreateDbContext();
             var device = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
-            device.StandbyHost = "10.0.0.8";
-            device.StandbyPort = 502;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = device.Id, SortOrder = 1, Enabled = true, Host = "10.0.0.8", Port = 502 });
             await db.SaveChangesAsync();
         });
         paths.NotifyDeviceId = rig.DeviceId;
         paths.Path = AcquisitionPathKind.Standby;
         await using (var config = rig.Factory.CreateDbContext())
-            Assert.True(paths.Resolve(await config.Devices.SingleAsync(x => x.Id == rig.DeviceId)).IsLocal);
+            Assert.True(paths.Resolve(await config.Devices.IncludeAcquisitionPaths().SingleAsync(x => x.Id == rig.DeviceId)).IsLocal);
         Assert.Equal(1, await rig.Service.ReconcileDeviceAlarmsAsync(default));
         // DeviceAlarmsAsync 只看网关设备离线；本机活动路径的官方离线 GatewayId 为空。
         await using var runtime = rig.Runtime.CreateDbContext();
@@ -333,8 +317,8 @@ public partial class GatewayCenterTests
     public void DeviceListFilterUsesTheActivePathAndMarksConfiguredStandby()
     {
         var paths = new MutablePaths();
-        var primary = new Device { Id = 1, Name = "主", GatewayId = 10, StandbyGatewayId = 20, StandbyHost = "10.0.0.8", StandbyPort = 502 };
-        var onlyStandby = new Device { Id = 2, Name = "备", GatewayId = 11, StandbyGatewayId = 10, StandbyHost = "10.0.0.9", StandbyPort = 502 };
+        var primary = new Device { Id = 1, Name = "主", GatewayId = 10, AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, GatewayId = 20, Host = "10.0.0.8", Port = 502 }] };
+        var onlyStandby = new Device { Id = 2, Name = "备", GatewayId = 11, AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, GatewayId = 10, Host = "10.0.0.9", Port = 502 }] };
         var onPrimary = DeviceEndpoints.FilterByActiveGateway([primary, onlyStandby], paths, 10);
         Assert.Equal(primary.Id, Assert.Single(onPrimary).Id);
         Assert.False(onPrimary[0].ConfiguredStandby);

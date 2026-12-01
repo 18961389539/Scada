@@ -107,12 +107,12 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
     {
         var model = await _access.GetAsync(cancellationToken);
 
-        var byTag = new Dictionary<int, List<TagValue>>();
+        // 画面只显示最新值，趋势走历史接口。一个推送窗口里同一测点只留最后一条可显示采样。
+        var byTag = new Dictionary<int, TagValue>();
         foreach (var value in buffer)
         {
             if (CurrentValue(value) is not { } current) continue;
-            if (!byTag.TryGetValue(value.TagId, out var values)) byTag[value.TagId] = values = [];
-            values.Add(current);
+            byTag[value.TagId] = current;
         }
         if (byTag.Count == 0) return new();
 
@@ -129,7 +129,7 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         if (watchers.Count == 0) return new();
 
         var payloads = new Dictionary<string, List<TagValue>>();
-        foreach (var (tagId, values) in byTag)
+        foreach (var (tagId, value) in byTag)
         {
             if (!watchers.TryGetValue(tagId, out var connections)) continue;
             foreach (var connectionId in connections)
@@ -138,7 +138,7 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                 if (userId is null) continue;
                 if (!model.For(userId).CanTag(Permission.View, tagId)) continue;
                 if (!payloads.TryGetValue(connectionId, out var selected)) payloads[connectionId] = selected = [];
-                selected.AddRange(values);
+                selected.Add(value);
             }
         }
 

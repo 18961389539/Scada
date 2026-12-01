@@ -28,12 +28,7 @@ internal sealed class ProjectCalcApplier(ProjectApplyContext context) : ProjectS
             var unit = data["unit"]?.GetValue<string>(); data.Remove("unit");
             var candidate = data.Deserialize<CalcJob>(ProjectFormat.Json)!;
             if (candidate.IsScript && !data.ContainsKey("publishedIntervalMs"))
-            {
-                candidate.PublishedTrigger = candidate.Trigger; candidate.PublishedIntervalMs = candidate.IntervalMs;
-                candidate.PublishedChangeDeadband = candidate.ChangeDeadband; candidate.PublishedChangeCooldownMs = candidate.ChangeCooldownMs;
-                candidate.PublishedAlarmMinLevel = candidate.AlarmMinLevel; candidate.PublishedAlarmOnRaise = candidate.AlarmOnRaise;
-                candidate.PublishedAlarmOnAck = candidate.AlarmOnAck; candidate.PublishedAlarmOnRecover = candidate.AlarmOnRecover;
-            }
+                CalcScriptRelease.FromDraft(candidate, candidate.PublishedRevision, candidate.PublishedLibrarySource).WriteSchedule(candidate);
             if (candidate.Kind == CalcJobKind.CSharp)
             {
                 NeedGlobal(Permission.Configure, entry);
@@ -60,13 +55,7 @@ internal sealed class ProjectCalcApplier(ProjectApplyContext context) : ProjectS
             if (candidate.IsScript && candidate.PublishedRevision != 0)
             {
                 var published = JsonSerializer.Deserialize<CalcJob>(JsonSerializer.Serialize(candidate, ProjectFormat.Json), ProjectFormat.Json)!;
-                published.Script = candidate.PublishedScript; published.ReadTags = candidate.PublishedReadTags; published.WriteTags = candidate.PublishedWriteTags;
-                published.Libraries = candidate.PublishedLibraries;
-                published.Trigger = candidate.PublishedTrigger; published.IntervalMs = candidate.PublishedIntervalMs;
-                published.ChangeDeadband = candidate.PublishedChangeDeadband; published.ChangeCooldownMs = candidate.PublishedChangeCooldownMs;
-                published.HistoryWindowSec = candidate.PublishedHistoryWindowSec;
-                published.AlarmMinLevel = candidate.PublishedAlarmMinLevel; published.AlarmOnRaise = candidate.PublishedAlarmOnRaise;
-                published.AlarmOnAck = candidate.PublishedAlarmOnAck; published.AlarmOnRecover = candidate.PublishedAlarmOnRecover;
+                CalcScriptRelease.FromPublished(candidate).WriteDraft(published);
                 try { await Jobs.ValidateAsync(Db, published, ct); }
                 catch (CalculationRequestException ex) { Error(entry, "已发布脚本未通过校验：" + ex.Message); continue; }
                 catch (Scada.Engine.Calculations.CSharpScriptException ex) { Error(entry, "已发布脚本未通过校验：" + ex.Message); continue; }
@@ -76,14 +65,7 @@ internal sealed class ProjectCalcApplier(ProjectApplyContext context) : ProjectS
             {
                 outputs = await Jobs.ValidateAsync(Db, candidate, ct);
                 if (candidate.IsScript && candidate.PublishedRevision == 0)
-                {
-                    candidate.PublishedScript = candidate.Script; candidate.PublishedReadTags = candidate.ReadTags; candidate.PublishedWriteTags = candidate.WriteTags;
-                    candidate.PublishedHistoryWindowSec = candidate.HistoryWindowSec; candidate.PublishedAlarmSnapshot = candidate.AlarmSnapshot; candidate.PublishedRevision = 1;
-                    candidate.PublishedTrigger = candidate.Trigger; candidate.PublishedIntervalMs = candidate.IntervalMs;
-                    candidate.PublishedChangeDeadband = candidate.ChangeDeadband; candidate.PublishedChangeCooldownMs = candidate.ChangeCooldownMs;
-                    candidate.PublishedAlarmMinLevel = candidate.AlarmMinLevel; candidate.PublishedAlarmOnRaise = candidate.AlarmOnRaise;
-                    candidate.PublishedAlarmOnAck = candidate.AlarmOnAck; candidate.PublishedAlarmOnRecover = candidate.AlarmOnRecover;
-                }
+                    CalcScriptRelease.FromDraft(candidate, 1, candidate.PublishedLibrarySource).WritePublished(candidate);
             }
             catch (CalculationRequestException ex) { Error(entry, ex.Message); continue; }
             catch (Scada.Engine.Calculations.CSharpScriptException ex) { Error(entry, ex.Message); continue; }

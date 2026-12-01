@@ -1220,38 +1220,6 @@ namespace Scada.Data.Migrations.Config
                         .HasColumnType("INTEGER")
                         .HasDefaultValue((short)1);
 
-                    b.Property<int?>("StandbyBaudRate")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("StandbyChannelId")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("StandbyDataBits")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("StandbyGatewayId")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("StandbyHost")
-                        .HasMaxLength(256)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int?>("StandbyParity")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("StandbyPort")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("StandbySerialPort")
-                        .HasMaxLength(128)
-                        .HasColumnType("TEXT");
-
-                    b.Property<int?>("StandbyStopBits")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("StandbyTimeoutMs")
-                        .HasColumnType("INTEGER");
-
                     b.Property<byte>("StationNumber")
                         .HasColumnType("INTEGER");
 
@@ -1278,10 +1246,6 @@ namespace Scada.Data.Migrations.Config
 
                     b.HasIndex("Name")
                         .IsUnique();
-
-                    b.HasIndex("StandbyChannelId");
-
-                    b.HasIndex("StandbyGatewayId");
 
                     b.ToTable("Device", (string)null);
                 });
@@ -3492,11 +3456,6 @@ namespace Scada.Data.Migrations.Config
                     b.HasOne("Scada.Core.Entities.AcquisitionGateway", null)
                         .WithMany()
                         .HasForeignKey("GatewayId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("Scada.Core.Entities.AcquisitionGateway", null)
-                        .WithMany()
-                        .HasForeignKey("StandbyGatewayId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 

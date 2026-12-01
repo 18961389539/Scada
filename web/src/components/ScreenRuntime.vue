@@ -10,13 +10,13 @@
       <el-tag v-else-if="resuming" type="info" size="small" data-test="runtime-resuming">{{ $t('screenRuntime.resuming') }}</el-tag>
       <span v-else-if="connected" class="runtime-live">{{ $t('screenRuntime.live') }}</span>
       <el-tag v-else type="warning" size="small">{{ $t('screenRuntime.reconnectingSnapshotRefresh') }}</el-tag>
+      <el-tag v-if="!isPreview && detail?.publishedRevision != null" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-version">{{ $t('screenRuntime.runtimeVersion', [detail.publishedRevision]) }}</el-tag>
       <span class="spacer" />
       <el-button v-if="previewTargetId && previewDocument" @click="previewHome">{{ $t('screenRuntime.backToPreviewHome') }}</el-button>
       <slot name="toolbar" />
       <el-popover placement="bottom-end" :width="280" trigger="click" :title="$t('runtimeImprovements.screenOptions')">
         <template #reference><el-button :size="toolbarMode === 'embedded' ? 'small' : 'default'" data-test="runtime-more" :aria-label="$t('runtimeImprovements.screenOptions')">{{ $t('runtimeImprovements.more') }}</el-button></template>
         <div class="runtime-options">
-          <el-tag v-if="!isPreview && detail?.publishedRevision != null" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-version">{{ $t('screenRuntime.runtimeVersion', [detail.publishedRevision]) }}</el-tag>
           <el-tag v-if="usesAlarms" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-alarm-scope">{{ $t('screenMonitor.systemAlarms') }}</el-tag>
           <label class="runtime-zoom-option">
             <span>{{ $t('screenRuntime.screenZoom') }}</span>
@@ -132,6 +132,7 @@ import { useAuthStore } from '../stores/auth'
 import { can, canGlobal } from '../access/policies'
 import { hubState as realtimeHubState, onHubEvent, onHubReconnected, subscribeTags, type TagSubscription } from '../realtime/hub'
 import { usePolling } from '../composables/usePolling'
+import { shouldRefreshScreenSnapshot } from './screenSnapshot'
 import { useNowTicker } from '../composables/useNowTicker'
 import { useScreenCatalogs } from '../screens/useScreenCatalogs'
 import { useScreenAuxData } from '../screens/useScreenAuxData'
@@ -331,7 +332,11 @@ watch(tagError, message => { if (message) reportRuntime('tagCatalogFailed', mess
 watch(deviceError, message => { if (message && needsDeviceCatalog.value) reportRuntime('deviceCatalogFailed', message) })
 watch(alarmError, message => { if (message) reportRuntime('alarmLoadFailed', message) })
 watch(historyError, message => { if (message) reportRuntime('historyLoadFailed', message) })
-watch(connected, (value, previous) => { if (!value && previous) reportRuntime('connectionLost', tr('screenRuntime.reconnectingSnapshotRefresh')) })
+watch(connected, (value, previous) => {
+  if (value || !previous) return
+  reportRuntime('connectionLost', tr('screenRuntime.reconnectingSnapshotRefresh'))
+  if (!props.suspended && !replayMode.value) void poll()
+})
 const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value))
 watch(boundIds, () => { if (props.suspended) return; void resubscribe(); void poll() })
 watch(lineTagIds, () => { void loadHistory() })
@@ -892,8 +897,8 @@ function startPopupMove(event: PointerEvent): void {
 }
 async function previewHome(): Promise<void> { previewTargetId.value = undefined; await load() }
 watch(() => props.screenId, () => { popupVisible.value = false; void load() })
-// 兜底轮询：未连接、或距上次 HTTP 快照超过 5s 时拉取；lastSnapshot 只由 poll() 更新，因此连接正常时仍约每 5s 补拉一次，画面切到后台自动暂停。
-usePolling(() => { if (replayMode.value) return; if (!connected.value || Date.now() - lastSnapshot >= 5000) return poll() }, 1000, { enabled: () => !props.suspended })
+// 兜底轮询：断开时每秒拉一次，连上后 30 秒补一次漏。重连由 onHubReconnected 立刻拉。画面切到后台自动暂停。
+usePolling(() => { if (replayMode.value) return; if (shouldRefreshScreenSnapshot(connected.value, lastSnapshot, Date.now())) return poll() }, 1000, { enabled: () => !props.suspended })
 
 onMounted(async () => {
   if (isMobileClient.value) void loadClientPolicy()

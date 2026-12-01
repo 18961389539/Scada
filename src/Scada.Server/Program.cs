@@ -187,7 +187,7 @@ catch (Exception ex)
     // 弹窗文案不经过 HTTP 响应，单独组装，避免被本地化覆盖率测试误认为接口提示。
     var startupText = $"{ex.Message}\n\n日志目录：{Path.Combine(dataRoot, "logs")}\n\n" +
         "常见原因：端口 5080 被占用、站点配置无效、数据目录无写权限。\n" +
-        "修改端口可在启动时加 --urls http://0.0.0.0:5081，或调整 data\appsettings.Site.json。";
+        "修改端口可在启动时加 --urls http://127.0.0.1:5081，或调整 data\\appsettings.Site.json。局域网访问要显式写成 http://0.0.0.0:5080。";
     StartupErrorDialog.Show(startupText);
     Environment.ExitCode = 1;
 }

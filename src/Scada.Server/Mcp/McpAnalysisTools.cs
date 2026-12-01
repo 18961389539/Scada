@@ -138,7 +138,7 @@ public sealed class McpAnalysisTools(
             throw new McpToolException(McpErrorCodes.InvalidArgument, "page must be between 1 and 100.");
         ValidatePage(0, limit);
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        var device = await db.Devices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == deviceId, cancellationToken);
+        var device = await db.Devices.AsNoTracking().Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, cancellationToken);
         if (device is null) throw new McpToolException(McpErrorCodes.NotFound, "Device does not exist.");
         if (_paths.Resolve(device).GatewayId is not null)
             throw new McpToolException(McpErrorCodes.Unsupported,

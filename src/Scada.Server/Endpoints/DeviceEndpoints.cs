@@ -31,7 +31,6 @@ public sealed record DeviceRequest(
     string OpcEndpointUrl = "opc.tcp://localhost:4840", OpcSecurityMode OpcSecurityMode = OpcSecurityMode.SignAndEncrypt,
     OpcSecurityPolicy OpcSecurityPolicy = OpcSecurityPolicy.Basic256Sha256, string OpcUserName = "", string? OpcPassword = null, bool ClearOpcPassword = false, int? AreaId = null, string? ProtocolOptions = null,
     bool SimulationEnabled = false, string? SimulationOptions = null, int? ChannelId = null,
-    int? StandbyGatewayId = null, int? StandbyChannelId = null, string? StandbyHost = null, int? StandbyPort = null,
     int FailoverHoldMs = 10_000, int SwitchbackHoldMs = 30_000,
     IReadOnlyList<DevicePathDraft>? AcquisitionPaths = null, long? Revision = null);
 
@@ -549,17 +548,7 @@ public static class DeviceEndpoints
         device.FailoverHoldMs = request.FailoverHoldMs;
         device.SwitchbackHoldMs = request.SwitchbackHoldMs;
         if (request.AcquisitionPaths is { } drafts)
-        {
             DeviceAcquisitionRules.ReplaceStoredPaths(device, drafts.Select(ToPathEntity));
-            return;
-        }
-        device.StandbyGatewayId = request.StandbyGatewayId;
-        device.StandbyChannelId = request.StandbyChannelId;
-        device.StandbyHost = string.IsNullOrWhiteSpace(request.StandbyHost) ? null : request.StandbyHost.Trim();
-        device.StandbyPort = request.StandbyPort;
-        DeviceAcquisitionRules.EnsureStoredPathFromScalars(device);
-        if (device.AcquisitionPaths is { Count: > 0 })
-            DeviceAcquisitionRules.SyncScalarsFromPaths(device);
     }
 
     private static DeviceAcquisitionPath ToPathEntity(DevicePathDraft draft) => new()

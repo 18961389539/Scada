@@ -54,9 +54,9 @@ public sealed class AcquisitionRoutingTests
     {
         var device = new Device
         {
-            Id = 4, Name = "泵", GatewayId = 1, Host = "10.0.0.1", Port = 502,
-            StandbyHost = "10.0.0.8", StandbyPort = 502, Enabled = true,
-            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000
+            Id = 4, Name = "泵", GatewayId = 1, Host = "10.0.0.1", Port = 502, Enabled = true,
+            FailoverHoldMs = 10_000, SwitchbackHoldMs = 30_000,
+            AcquisitionPaths = [new DeviceAcquisitionPath { SortOrder = 1, Enabled = true, Host = "10.0.0.8", Port = 502 }]
         };
         var tag = new Tag { Id = 9, DeviceId = 4, Name = "text", DataType = Scada.Core.Enums.TagDataType.String, TextLength = 16 };
         var snapshot = new Snapshot(device, tag);

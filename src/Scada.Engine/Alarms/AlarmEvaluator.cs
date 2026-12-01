@@ -235,6 +235,18 @@ public sealed class AlarmEvaluator
 
     public bool IsActive(int ruleId) => GetState(ruleId).Active;
 
+    // 下一次必须重评的时刻：未活动时是触发延时到点，活动时是恢复延时到点。没有在计时的规则返回 null。
+    // 与 TrackLevel 使用同一条延时公式，调用方在该时刻再次 Evaluate 就会完成触发或恢复。
+    public long? NextTimerDue(AlarmRule rule)
+    {
+        if (!_states.TryGetValue(rule.Id, out var state)) return null;
+        if (!state.Active && state.PendingSince is long pending)
+            return pending + Math.Max(rule.DelaySec, 0) * 1000L;
+        if (state.Active && state.RecoverPendingSince is long recover)
+            return recover + Math.Max(rule.OffDelaySec, 0) * 1000L;
+        return null;
+    }
+
     private RuleState GetState(int ruleId)
     {
         if (!_states.TryGetValue(ruleId, out var state))

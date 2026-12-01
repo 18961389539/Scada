@@ -327,6 +327,66 @@ public class AlarmEngineFloodTests
     }
 
     [Fact]
+    public async Task SecondOfficialAlarmOnTheSameDeviceIsNotFirstUpAndSharesTheRaiseCommit()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await using (var db = factory.CreateDbContext()) await db.Database.EnsureCreatedAsync();
+
+        using var bus = new RealtimeBus();
+        var cache = new RealtimeCache();
+        var notifier = new Recorder();
+        using var engine = new AlarmEngine(bus, new Snapshot(), cache, factory, runtime, notifier, NullLogger<AlarmEngine>.Instance);
+        await engine.StartAsync(CancellationToken.None);
+
+        var ts = ScadaTime.NowMs();
+        Publish(bus, cache, 1, 15, ts);
+        await notifier.WaitForAsync(x => x.Count(y => y.Action == "raise") == 1);
+        Publish(bus, cache, 2, 15, ts + 1);
+        await notifier.WaitForAsync(x => x.Count(y => y.Action == "raise") == 2);
+        await engine.StopAsync(CancellationToken.None);
+
+        await using var check = runtime.CreateDbContext();
+        var alarms = await check.AlarmEvents.OrderBy(x => x.Id).ToListAsync();
+        Assert.Equal(2, alarms.Count);
+        Assert.True(alarms[0].FirstUp);
+        Assert.False(alarms[1].FirstUp);
+        var activities = await check.AlarmActivities.Where(x => x.Action == "raise").OrderBy(x => x.AlarmEventId).ToListAsync();
+        Assert.Equal(alarms.Select(alarm => alarm.Id), activities.Select(activity => activity.AlarmEventId));
+    }
+
+    [Fact]
+    public async Task OpenDeviceAlarmBlocksFirstUp()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await using (var db = factory.CreateDbContext()) await db.Database.EnsureCreatedAsync();
+        await using (var db = runtime.CreateDbContext())
+        {
+            db.AlarmEvents.Add(new AlarmEvent { DeviceId = 1, GatewayId = 7, StartTs = 1, Message = "设备离线" });
+            await db.SaveChangesAsync();
+        }
+
+        using var bus = new RealtimeBus();
+        var cache = new RealtimeCache();
+        var notifier = new Recorder();
+        using var engine = new AlarmEngine(bus, new Snapshot(), cache, factory, runtime, notifier, NullLogger<AlarmEngine>.Instance);
+        await engine.StartAsync(CancellationToken.None);
+
+        Publish(bus, cache, 1, 15, ScadaTime.NowMs());
+        await notifier.WaitForAsync(x => x.Count(y => y.Action == "raise") == 1);
+        await engine.StopAsync(CancellationToken.None);
+
+        await using var check = runtime.CreateDbContext();
+        var raised = await check.AlarmEvents.SingleAsync(x => x.RuleId != null);
+        Assert.False(raised.FirstUp);
+    }
+
+    [Fact]
     public async Task FloodInOneArea_DoesNotSuppressAlarmsOfAnotherArea()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

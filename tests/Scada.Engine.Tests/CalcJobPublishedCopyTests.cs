@@ -4,9 +4,8 @@ using Scada.Engine.Calculations;
 
 namespace Scada.Engine.Tests;
 
-// 发布副本的守门：UsePublished 是唯一把 Published* 搬进运行时字段的入口。
-// 新增一个 Published 字段却忘记在 UsePublished 里复制，保存草稿的值就会在运行中生效——
-// 这类缺陷不会报错，只表现为"发布没生效"或"改了草稿却影响了正在跑的任务"。
+// 运行时套用发布副本的守门。字段清单在 CalcScriptRelease；这里确认 UsePublished 会把每一列写进草稿。
+// 漏掉一列时，保存的草稿会在运行中生效，表现为发布没生效。
 public sealed class CalcJobPublishedCopyTests
 {
     // PublishedRevision 是版本号本身；PublishedLibrarySource 没有草稿对应字段，运行时直接读已发布副本。

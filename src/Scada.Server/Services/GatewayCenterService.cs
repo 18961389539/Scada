@@ -57,12 +57,13 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     private readonly ConcurrentDictionary<int, (int Version, string Hash)> _revisions = new();
     private readonly ConcurrentDictionary<int, CollectorDeviceStatus> _deviceStatuses = new();
     private readonly GatewayDeadLetterService _deadLetters;
+    private readonly Scada.Engine.Alarms.DeviceAlarmOccupancy? _occupancy;
 
     public GatewayCenterService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IDeviceCredentials credentials, IConfigSnapshot config,
         IRealtimeCache cache, IRealtimeBus bus, IGatewayHistoryWriter history, ILocalCollector local, IOptions<GatewaySettings> settings,
         ILogger<GatewayCenterService> logger, TimeProvider? clock = null, IAlarmNotifier? alarmNotifier = null, INodeRole? role = null, IDeviceAcquisitionPaths? paths = null,
-        IOptions<ScadaSettings>? scadaSettings = null)
-    { _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory);
+        IOptions<ScadaSettings>? scadaSettings = null, Scada.Engine.Alarms.DeviceAlarmOccupancy? occupancy = null)
+    { _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
         _runtime = runtimeFactory; _credentials = credentials; _config = config; _cache = cache; _bus = bus; _history = history; _local = local; _settings = settings.Value; _logger = logger; _clock = clock ?? TimeProvider.System; _alarmNotifier = alarmNotifier;
         _localCollectionEnabled = scadaSettings?.Value.LocalCollectionEnabled ?? true;
         _paths.PathChanged += OnAcquisitionPathChanged; }
@@ -80,7 +81,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
             if (!_config.TryGetDevice(deviceId, out var device)) return;
             var ids = new HashSet<int>();
             if (device.GatewayId is int g) ids.Add(g);
-            if (device.StandbyGatewayId is int s) ids.Add(s);
+            foreach (var path in DeviceAcquisitionRules.ExtraPaths(device))
+                if (path.GatewayId is int s) ids.Add(s);
             if (ids.Count == 0) return;
             await _mutations.WaitAsync(ct);
             try
@@ -110,7 +112,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
         await using var transaction = SqliteTx.BeginDeferred(db);
         await db.Database.UseTransactionAsync(transaction, ct);
         var gateways = await db.Gateways.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().Where(x => x.GatewayId != null || x.StandbyGatewayId != null || x.AcquisitionPaths.Any(path => path.GatewayId != null)).OrderBy(x => x.Id).ToListAsync(ct);
+        var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().Where(x => x.GatewayId != null || x.AcquisitionPaths.Any(path => path.GatewayId != null)).OrderBy(x => x.Id).ToListAsync(ct);
         var ids = devices.Select(x => x.Id).ToArray();
         var tags = await db.Tags.AsNoTracking().Where(x => x.DeviceId.HasValue && ids.Contains(x.DeviceId.Value)).OrderBy(x => x.Id).ToListAsync(ct);
         var tagGroups = tags.ToLookup(x => x.DeviceId);
@@ -178,7 +180,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
         {
             await using var db = await OpenAsync(ct); await using var tx = await db.Database.BeginTransactionAsync(ct);
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
-            var device = await db.Devices.SingleOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new GatewayRequestException(404, "设备不存在");
+            var device = await db.Devices.Include(x => x.AcquisitionPaths).SingleOrDefaultAsync(x => x.Id == deviceId, ct) ?? throw new GatewayRequestException(404, "设备不存在");
             if (condition is not null && (condition.GatewayId != device.GatewayId || condition.DisabledSinceTs != device.DisabledSinceTs))
                 throw new GatewayRequestException(409, "设备采集位置或停用状态已变化，请刷新后重新核对", "assignment_changed");
             if (device.GatewayId == gatewayId) return;
@@ -640,7 +642,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
         return devices.Select(x =>
         {
             var raw = configured.GetValueOrDefault(x.Id);
-            var standby = raw is not null && raw.StandbyGatewayId == gatewayId && raw.GatewayId != gatewayId;
+            var standby = raw is not null && raw.GatewayId != gatewayId
+                && DeviceAcquisitionRules.ExtraPaths(raw).Any(path => path.GatewayId == gatewayId);
             var status = statuses.GetValueOrDefault(x.Id);
             return new GatewayManagedDevice(x.Id, x.Name, x.Protocol, x.Enabled, counts.GetValueOrDefault(x.Id),
                 x.Enabled && status?.Online == true, x.Enabled ? status?.Error : null, status?.LastPollTs ?? 0, standby);

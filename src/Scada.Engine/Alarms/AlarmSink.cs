@@ -12,15 +12,18 @@ public sealed class AlarmSink : IAlarmSink
     private readonly IDbContextFactory<RuntimeDbContext> _contextFactory;
     private readonly IAlarmNotifier _notifier;
     private readonly ILogger<AlarmSink> _logger;
+    private readonly DeviceAlarmOccupancy? _occupancy;
 
     public AlarmSink(
         IDbContextFactory<RuntimeDbContext> contextFactory,
         IAlarmNotifier notifier,
-        ILogger<AlarmSink> logger)
+        ILogger<AlarmSink> logger,
+        DeviceAlarmOccupancy? occupancy = null)
     {
         _contextFactory = contextFactory;
         _notifier = notifier;
         _logger = logger;
+        _occupancy = occupancy;
     }
 
     public async Task<int> RaiseDeviceOfflineAsync(
@@ -47,6 +50,7 @@ public sealed class AlarmSink : IAlarmSink
         };
         db.AlarmEvents.Add(alarm);
         await db.SaveChangesAsync(cancellationToken);
+        _occupancy?.Add(alarm.DeviceId, alarm.Simulated);
         await NotifySafeAsync(alarm, "raise", cancellationToken);
         return alarm.Id;
     }
@@ -62,6 +66,7 @@ public sealed class AlarmSink : IAlarmSink
 
         alarm.EndTs = ts;
         await db.SaveChangesAsync(cancellationToken);
+        _occupancy?.Remove(alarm.DeviceId, alarm.Simulated);
         await NotifySafeAsync(alarm, "recover", cancellationToken);
     }
 
@@ -74,6 +79,7 @@ public sealed class AlarmSink : IAlarmSink
         if (alarms.Count == 0) return;
         foreach (var alarm in alarms) alarm.EndTs = ts;
         await db.SaveChangesAsync(cancellationToken);
+        foreach (var alarm in alarms) _occupancy?.Remove(alarm.DeviceId, alarm.Simulated);
         foreach (var alarm in alarms) await NotifySafeAsync(alarm, "recover", cancellationToken);
     }
 

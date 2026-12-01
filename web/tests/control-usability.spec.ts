@@ -253,3 +253,37 @@ test('control usability: request expiry, approval summary and auto refresh', asy
   for (const s of sockets) s.destroy()
   plc.close()
 })
+
+test('approving a request focuses the next pending one and cancel leaves focus alone', async ({ page, request }) => {
+  const session = await auth(request)
+  await page.addInitScript(token => { localStorage.setItem('scada_token', token); localStorage.removeItem('scada_user'); localStorage.setItem('scada_sound', 'off') }, session.token)
+  const requestRow = (id: string, tagId: number, expiresIn: number) => ({
+    request: { id, kind: 'command', tagId, value: 1, requestedBy: 'operator-a', requestedTs: Date.now(), expiresTs: Date.now() + expiresIn, status: 'Pending', source: 'UI' },
+    mine: false
+  })
+  const first = requestRow('first-request', 1, 600_000)
+  const second = requestRow('second-request', 2, 900_000)
+  const state = { requests: [first, second] }
+  await page.route(url => url.pathname === '/api/devices', route => route.fulfill({ json: [{ id: 1, name: '设备', areaId: 1 }] }))
+  await page.route(url => url.pathname === '/api/tags', route => route.fulfill({ json: [{ id: 1, name: '先批测点', deviceId: 1 }, { id: 2, name: '后批测点', deviceId: 1 }] }))
+  await page.route(url => url.pathname === '/api/areas', route => route.fulfill({ json: [{ id: 1, name: '区' }] }))
+  await page.route(url => url.pathname.startsWith('/api/control/'), route => {
+    if (route.request().method() !== 'GET') return route.abort()
+    const path = new URL(route.request().url()).pathname
+    return route.fulfill({ json: path === '/api/control/requests' ? state.requests : [] })
+  })
+  await page.route(url => url.pathname === '/api/control/requests/first-request/approve', route => {
+    first.request.status = 'Executed'
+    return route.fulfill({ json: { request: first.request, result: { success: true, readBack: 1 }, runId: null } })
+  })
+  await page.goto('/control')
+  const focused = page.locator('[data-test="control-requests"] tr.control-row-focused')
+  await page.locator('[data-test="approve-first-request"]').click()
+  const prompt = page.locator('.el-message-box')
+  await prompt.getByRole('button', { name: /^(取消|Cancel)$/ }).click()
+  await expect(focused).toHaveCount(0)
+  await page.locator('[data-test="approve-first-request"]').click()
+  await prompt.getByRole('button', { name: '批准', exact: true }).click()
+  await expect(focused).toContainText('后批测点')
+  await expect(page.locator('[data-test="approve-first-request"]')).toHaveCount(0)
+})

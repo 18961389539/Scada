@@ -203,7 +203,7 @@ import { refreshActiveAlarms } from '../composables/useActiveAlarms'
 import { useAuthStore } from '../stores/auth'
 import { onCriticalAlarmRaise, useAlarmSession } from '../composables/useAlarmSession'
 import { useServiceStatus } from '../composables/useServiceStatus'
-import { onHubReconnected } from '../realtime/hub'
+import { onHubEvent, onHubReconnected } from '../realtime/hub'
 import { pendingApprovalsPath, usePendingApprovals } from '../composables/pendingApprovals'
 import { alarmMessage, alarmStateLabel, canAckAlarmEvent, formatTime, levelLabel } from '../utils'
 import type { AlarmEvent, AlarmSummary, AlarmTimeline, Area, Device } from '../types'
@@ -212,7 +212,9 @@ import { tr } from '../i18n'
 import { controlBlockedOnMobile, loadClientPolicy } from '../mobile'
 import { contentMonitor } from '../components/console/layoutGeometry'
 import { alarmMatchesScope, alarmScopeBound } from '../components/console/alarmScope'
+import { applyConsoleAlarmPush, CONSOLE_ALARM_RECONCILE_MS, CONSOLE_ALARM_STALE_MS, rankConsoleAlarms } from '../components/console/alarmPush'
 import { collectScreenTags } from '../screens/screenTags'
+import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import { readLastNumber, rememberNumber } from '../composables/lastChoice'
 import { registerShortcuts } from '../shortcuts/registry'
 import { modalOpen } from '../ui/overlay'
@@ -504,8 +506,8 @@ const alarmError = ref('')
 const summaryError = ref(''), alarmListAt = ref(0), summaryAt = ref(0)
 const { now } = useNowTicker()
 let alarmsRefreshing = false
-const alarmsUnavailable = computed(() => !!alarmError.value || !alarmListAt.value || now.value - alarmListAt.value > 10000)
-const summaryStale = computed(() => !summaryAt.value || now.value - summaryAt.value > 10000)
+const alarmsUnavailable = computed(() => !!alarmError.value || !alarmListAt.value || now.value - alarmListAt.value > CONSOLE_ALARM_STALE_MS)
+const summaryStale = computed(() => !summaryAt.value || now.value - summaryAt.value > CONSOLE_ALARM_STALE_MS)
 const ackError = ref('')
 const silenceError = ref('')
 const silenceUntil = ref(0)
@@ -567,12 +569,33 @@ watch(monitor, current => {
   for (const region of current?.regions ?? []) if (region.kind === 'alarmList' && region.alarmScreenId) void ensureScreenTags(region.alarmScreenId)
 }, { immediate: true })
 const unacked = computed(() => alarms.value.filter(a => !a.ackTs))
-const levelRank: Record<string, number> = { Critical: 0, Warning: 1, Info: 2 }
-const ranked = (rows: AlarmEvent[]) => [...rows].sort((a, b) => (levelRank[a.level] ?? 9) - (levelRank[b.level] ?? 9) || b.startTs - a.startTs)
-const topAlarm = computed(() => ranked(unacked.value.length ? unacked.value : alarms.value)[0] ?? null)
+const topAlarm = computed(() => rankConsoleAlarms(unacked.value.length ? unacked.value : alarms.value)[0] ?? null)
 const unackShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack + summary.value.rtnUnack : '--')
 const activeShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack + summary.value.acked : '--')
 const returnedShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.rtnUnack : '--')
+let alarmListReady = false
+const queuedAlarmPushes: AlarmEvent[] = []
+function commitAlarmPushes(items: AlarmEvent[]): void {
+  if (!items.length) return
+  let rows = alarms.value
+  let nextTruncated = truncated.value
+  for (const alarm of items) {
+    const applied = applyConsoleAlarmPush(rows, alarm, ALARM_LIMIT)
+    rows = applied.alarms
+    nextTruncated = nextTruncated || applied.truncated
+  }
+  alarms.value = rows
+  truncated.value = nextTruncated
+  alarmListAt.value = Date.now()
+}
+function acceptAlarmPush(alarm: AlarmEvent): void {
+  if (!alarmListReady || alarmsRefreshing) queuedAlarmPushes.push(alarm)
+  else commitAlarmPushes([alarm])
+}
+function flushQueuedAlarmPushes(): void {
+  if (!queuedAlarmPushes.length) return
+  commitAlarmPushes(queuedAlarmPushes.splice(0))
+}
 async function refreshAlarms(): Promise<void> {
   if (alarmsRefreshing || disposed) return
   alarmsRefreshing = true
@@ -586,12 +609,16 @@ async function refreshAlarms(): Promise<void> {
     const at = Date.now()
     if (list.status === 'fulfilled') {
       truncated.value = list.value.length > ALARM_LIMIT
-      alarms.value = ranked(truncated.value ? list.value.slice(0, ALARM_LIMIT) : list.value)
+      alarms.value = rankConsoleAlarms(truncated.value ? list.value.slice(0, ALARM_LIMIT) : list.value)
       alarmListAt.value = at; alarmError.value = ''
+      alarmListReady = true
     } else alarmError.value = errorMessage(list.reason, tr('consoleView.alarmError'))
     if (sum.status === 'fulfilled') { summary.value = sum.value; summaryAt.value = at; summaryError.value = '' }
     else summaryError.value = errorMessage(sum.reason, tr('layoutMonitor.summaryFailed'))
-  } finally { alarmsRefreshing = false }
+  } finally {
+    alarmsRefreshing = false
+    if (!disposed && alarmListReady) flushQueuedAlarmPushes()
+  }
 }
 async function ack(alarm: AlarmEvent): Promise<void> {
   ackError.value = ''
@@ -710,26 +737,9 @@ function alarmKeysBlocked(): boolean {
 }
 async function ensureScreenIndex(): Promise<void> {
   if (screenIndex) return
-  if (!screenIndexPromise) screenIndexPromise = (async () => {
-    const published = screens.value.length ? screens.value : (await screenApi.list()).filter(screen => screen.publishedRevision != null)
-    const loaded = await Promise.all(published.map(async screen => {
-      try { return { screen, detail: await screenApi.get(screen.id) } }
-      catch { return null }
-    }))
-    if (published.length && loaded.every(item => item == null)) throw new Error('screen-index')
-    const index = new Map<number, { id: number; name: string }[]>()
-    for (const item of loaded) {
-      if (!item) continue
-      const tags = new Set<number>()
-      for (const node of item.detail.document.nodes ?? []) collectScreenTags(node, tags)
-      for (const tagId of tags) {
-        const rows = index.get(tagId) ?? []
-        rows.push({ id: item.screen.id, name: item.screen.name })
-        index.set(tagId, rows)
-      }
-    }
-    screenIndex = index
-  })().catch(error => { screenIndexPromise = null; throw error })
+  if (!screenIndexPromise) screenIndexPromise = loadPublishedScreenIndex()
+    .then(index => { screenIndex = index })
+    .catch(error => { screenIndexPromise = null; throw error })
   await screenIndexPromise
 }
 function showAlarmScreen(screenId: number): void {
@@ -826,11 +836,14 @@ function syncPreferences(event: StorageEvent): void {
   if (event.key === WORKSTATION_ID_KEY || event.key === WORKSTATION_KEY) void load()
 }
 
-// 操作台报警条 3s 刷新；窗口被最小化/切走时暂停，回到前台补一次。
-usePolling(refreshAlarms, 3000)
+// 推送更新单条；20s 对账补漏并纠正汇总。隐藏时暂停，回到前台补一次。
+usePolling(refreshAlarms, CONSOLE_ALARM_RECONCILE_MS)
 usePolling(checkVersion, 10000)
 usePolling(refreshHealth, 30000, { immediate: true })
-const disposeHealthReconnect = onHubReconnected(() => { void refreshHealth() })
+const disposeHealthReconnect = onHubReconnected(() => { void refreshHealth(); void refreshAlarms() })
+const disposeAlarmPush = onHubEvent<{ action?: string; alarm?: AlarmEvent }>('alarm', (payload) => {
+  if (payload?.alarm) acceptAlarmPush(payload.alarm)
+})
 
 function onFullscreenChange(): void { fullscreen.value = document.fullscreenElement === document.documentElement }
 let unregisterShortcuts = () => {}
@@ -854,7 +867,7 @@ onMounted(async () => {
   await load(); await refreshAlarms()
 })
 onBeforeUnmount(() => {
-  disposeHealthReconnect(); disposed = true; detachSequence++; timelineSeq++; unregisterShortcuts(); disposeCriticalRaise?.(); window.removeEventListener('storage', syncPreferences); document.removeEventListener('click', onMoreClick, true); document.removeEventListener('fullscreenchange', onFullscreenChange) })
+  disposeAlarmPush(); disposeHealthReconnect(); disposed = true; detachSequence++; timelineSeq++; unregisterShortcuts(); disposeCriticalRaise?.(); window.removeEventListener('storage', syncPreferences); document.removeEventListener('click', onMoreClick, true); document.removeEventListener('fullscreenchange', onFullscreenChange) })
 </script>
 
 <style scoped>

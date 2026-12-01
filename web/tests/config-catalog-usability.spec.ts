@@ -127,6 +127,23 @@ test('device search, protocol and state filters clear hidden selections and reta
   await page.screenshot({ path: test.info().outputPath('device-filters.png'), animations: 'disabled' })
 })
 
+test('batch create sits beside add tag while import and export stay in more', async ({ page, request }) => {
+  await prepare(page, request)
+  await page.goto('/config/tags')
+  const batch = page.locator('[data-test="tag-batch-create"]')
+  const create = page.locator('[data-test="tag-create"]')
+  await expect(batch).toBeVisible()
+  const batchBox = await batch.boundingBox()
+  const createBox = await create.boundingBox()
+  expect(batchBox && createBox && Math.abs(batchBox.y - createBox.y) < 8 && batchBox.x < createBox.x).toBeTruthy()
+  await page.locator('[data-test="tag-more-actions"]').click()
+  await expect(page.locator('[data-test="tag-export"]')).toBeVisible()
+  await expect(page.locator('[data-test="tag-import"]')).toBeVisible()
+  await expect(page.locator('.el-dropdown-menu:visible [data-test="tag-batch-create"]')).toHaveCount(0)
+  await batch.click()
+  await expect(page.locator('[data-test="tag-batch-dialog"]')).toBeVisible()
+})
+
 test('device to tags to alarm rules carries context through creation, refresh and browser back', async ({ page, request }) => {
   await prepare(page, request)
   await page.goto('/config/devices')

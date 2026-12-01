@@ -443,7 +443,8 @@ async function decide(row: ControlRequestRow, approve: boolean): Promise<void> {
     if (disposed) return
     if (!requestIsCurrent(r.id)) { actionError.value = tr('operationsReview.requestChanged'); return }
     // 批准即下发命令，超时同样要知道「可能已经执行了」
-    await guardCommand(async () => {
+    const queue = orderedRequests.value.filter(item => requestStatus(item.request) === 'Pending').map(item => item.request.id)
+    const decided = await guardCommand(async () => {
       if (approve) {
         const result = await controlApi.approve(r.id, comment)
         if (result.runId) ElMessage.success(tr('controlView.kdca8dd', [result.runId]))
@@ -453,7 +454,17 @@ async function decide(row: ControlRequestRow, approve: boolean): Promise<void> {
       } else await controlApi.reject(r.id, comment)
     }, tr('controlView.k09e424'), actionError)
     await refresh()
+    if (decided && !disposed) focusAfterDecision(r.id, queue)
   } finally { deciding.delete(r.id) }
+}
+
+function focusAfterDecision(currentId: string, queue: string[]): void {
+  const still = new Set(orderedRequests.value.filter(item => requestStatus(item.request) === 'Pending').map(item => item.request.id))
+  const index = queue.indexOf(currentId)
+  const order = index < 0 ? queue : [...queue.slice(index + 1), ...queue.slice(0, index)]
+  const next = order.find(id => id !== currentId && still.has(id))
+  focusedKey.value = next ?? currentId
+  void nextTick(() => document.querySelector('.control-row-focused')?.scrollIntoView({ block: 'nearest' }))
 }
 
 const lockForm = reactive({ target: '', kind: 'NoOperate', reason: '' })

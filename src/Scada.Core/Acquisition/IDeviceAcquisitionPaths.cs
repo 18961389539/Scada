@@ -63,13 +63,7 @@ public static class DeviceAcquisitionRules
     public static IReadOnlyList<DeviceAcquisitionPath> StoredPaths(Device device) =>
         (device.AcquisitionPaths ?? []).OrderBy(x => x.SortOrder).ThenBy(x => x.Id).ToList();
 
-    public static IReadOnlyList<DeviceAcquisitionPath> ExtraPaths(Device device)
-    {
-        var stored = StoredPaths(device);
-        if (stored.Count > 0) return stored;
-        if (!HasScalarStandby(device)) return [];
-        return [ScalarAsPath(device)];
-    }
+    public static IReadOnlyList<DeviceAcquisitionPath> ExtraPaths(Device device) => StoredPaths(device);
 
     public static IReadOnlyList<DeviceAcquisitionRoute> AllRoutes(Device device, bool enabledOnly = false)
     {
@@ -201,9 +195,10 @@ public static class DeviceAcquisitionRules
 
     public static DeviceAcquisitionRoute StandbyOf(Device device)
     {
-        var first = ExtraPaths(device).FirstOrDefault();
-        if (first is not null) return RouteOf(first, 1);
-        return RouteOf(ScalarAsPath(device), 1);
+        var extras = ExtraPaths(device);
+        return extras.Count == 0
+            ? new DeviceAcquisitionRoute(LegacyStandbyPathId, 1, false, null, null, null, null)
+            : RouteOf(extras[0], 1);
     }
 
     public static int ResolveStatePathId(Device device, DeviceAcquisitionState? state)
@@ -235,41 +230,6 @@ public static class DeviceAcquisitionRules
         return null;
     }
 
-    private static bool HasScalarStandby(Device device) =>
-        device.StandbyGatewayId is not null || device.StandbyChannelId is not null
-            || !string.IsNullOrWhiteSpace(device.StandbyHost) || device.StandbyPort is not null;
-
-    private static DeviceAcquisitionPath ScalarAsPath(Device device)
-    {
-        var gateway = device.StandbyGatewayId is int standbyGateway
-            ? standbyGateway
-            : device.GatewayId is not null && HasStandbyEndpoint(device) ? null : device.GatewayId;
-        var movingGateway = gateway != device.GatewayId;
-        var channel = device.StandbyChannelId ?? (movingGateway ? null : device.ChannelId);
-        var host = !string.IsNullOrWhiteSpace(device.StandbyHost) ? device.StandbyHost.Trim() : (movingGateway ? null : device.Host);
-        var port = device.StandbyPort ?? (movingGateway ? null : device.Port);
-        return new DeviceAcquisitionPath
-        {
-            Id = 0,
-            DeviceId = device.Id,
-            SortOrder = 1,
-            Enabled = true,
-            GatewayId = gateway,
-            ChannelId = channel,
-            Host = host,
-            Port = port,
-            SerialPort = device.StandbySerialPort,
-            BaudRate = device.StandbyBaudRate,
-            DataBits = device.StandbyDataBits,
-            Parity = device.StandbyParity,
-            StopBits = device.StandbyStopBits,
-            TimeoutMs = device.StandbyTimeoutMs
-        };
-    }
-
-    private static bool HasStandbyEndpoint(Device device) =>
-        device.StandbyChannelId is not null || !string.IsNullOrWhiteSpace(device.StandbyHost) || device.StandbyPort is not null;
-
     public static Device Apply(Device device, DeviceAcquisitionRoute route)
     {
         var clone = device.Clone();
@@ -290,26 +250,6 @@ public static class DeviceAcquisitionRules
             if (route.TimeoutMs is int timeout) clone.TimeoutMs = timeout;
         }
         return clone;
-    }
-
-    public static void SyncScalarsFromPaths(Device device)
-    {
-        var first = StoredPaths(device).FirstOrDefault();
-        if (first is null)
-        {
-            if (!HasScalarStandby(device)) return;
-            return;
-        }
-        device.StandbyGatewayId = first.GatewayId;
-        device.StandbyChannelId = first.ChannelId;
-        device.StandbyHost = string.IsNullOrWhiteSpace(first.Host) ? null : first.Host.Trim();
-        device.StandbyPort = first.Port;
-        device.StandbySerialPort = first.SerialPort;
-        device.StandbyBaudRate = first.BaudRate;
-        device.StandbyDataBits = first.DataBits;
-        device.StandbyParity = first.Parity;
-        device.StandbyStopBits = first.StopBits;
-        device.StandbyTimeoutMs = first.TimeoutMs;
     }
 
     public static void ReplaceStoredPaths(Device device, IEnumerable<DeviceAcquisitionPath> incoming)
@@ -346,33 +286,10 @@ public static class DeviceAcquisitionRules
         }
         foreach (var stale in existing.Where(x => !keep.Contains(x)).ToList())
             device.AcquisitionPaths.Remove(stale);
-        SyncScalarsFromPaths(device);
-    }
-
-    public static void EnsureStoredPathFromScalars(Device device)
-    {
-        if (StoredPaths(device).Count > 0)
-        {
-            SyncScalarsFromPaths(device);
-            return;
-        }
-        if (!HasScalarStandby(device)) return;
-        device.AcquisitionPaths ??= [];
-        device.AcquisitionPaths.Add(ScalarAsPath(device));
-        var added = device.AcquisitionPaths[^1];
-        added.Id = 0;
-        added.SortOrder = 1;
-        added.Enabled = true;
     }
 
     public static void ClearStandbyChannelEndpoint(Device device)
     {
-        device.StandbySerialPort = null;
-        device.StandbyBaudRate = null;
-        device.StandbyDataBits = null;
-        device.StandbyParity = null;
-        device.StandbyStopBits = null;
-        device.StandbyTimeoutMs = null;
         foreach (var path in StoredPaths(device))
         {
             path.SerialPort = null;
@@ -404,7 +321,6 @@ public static class DeviceAcquisitionRules
         foreach (var channel in channels.Values)
             if (NeedsStandbyChannelStamp(device, channel)) needed = true;
         if (!needed) return false;
-        EnsureStoredPathFromScalars(device);
         var changed = false;
         foreach (var path in StoredPaths(device))
         {
@@ -417,7 +333,6 @@ public static class DeviceAcquisitionRules
             StampPathFromChannel(path, channel);
             changed = true;
         }
-        if (changed) SyncScalarsFromPaths(device);
         return changed;
     }
 
@@ -431,33 +346,13 @@ public static class DeviceAcquisitionRules
 
     public static void StampStandbyFromChannel(Device device, AcquisitionChannel channel)
     {
-        var path = StoredPaths(device).FirstOrDefault(x => x.ChannelId == channel.Id)
-            ?? StoredPaths(device).FirstOrDefault();
-        if (path is not null)
-        {
-            StampPathFromChannel(path, channel);
-            SyncScalarsFromPaths(device);
-            return;
-        }
-        if (ChannelProtocols.UsesSerial(channel.Protocol))
-        {
-            device.StandbySerialPort = channel.SerialPort;
-            device.StandbyBaudRate = channel.BaudRate;
-            device.StandbyDataBits = channel.DataBits;
-            device.StandbyParity = channel.Parity;
-            device.StandbyStopBits = channel.StopBits;
-        }
-        else
-        {
-            device.StandbyHost = channel.Host;
-            device.StandbyPort = channel.Port;
-            device.StandbySerialPort = null;
-            device.StandbyBaudRate = null;
-            device.StandbyDataBits = null;
-            device.StandbyParity = null;
-            device.StandbyStopBits = null;
-        }
-        device.StandbyTimeoutMs = channel.TimeoutMs;
+        var stored = StoredPaths(device);
+        DeviceAcquisitionPath? path = null;
+        foreach (var item in stored)
+            if (item.ChannelId == channel.Id) { path = item; break; }
+        if (path is null && stored.Count > 0) path = stored[0];
+        if (path is null) return;
+        StampPathFromChannel(path, channel);
     }
 
     private static void StampPathFromChannel(DeviceAcquisitionPath path, AcquisitionChannel channel)
@@ -485,14 +380,6 @@ public static class DeviceAcquisitionRules
 
     private static IEnumerable<DeviceAcquisitionPath> PathsNeedingChannel(Device device, int channelId) =>
         ExtraPaths(device).Where(x => x.ChannelId == channelId);
-
-    private static bool NeedsLegacyStamp(Device device, AcquisitionChannel channel)
-    {
-        if (device.StandbyChannelId != channel.Id) return false;
-        if (ChannelProtocols.UsesSerial(channel.Protocol))
-            return string.IsNullOrWhiteSpace(device.StandbySerialPort);
-        return string.IsNullOrWhiteSpace(device.StandbyHost) && device.StandbyPort is null;
-    }
 
     public static string RouteKey(DeviceAcquisitionRoute route)
     {
