@@ -94,6 +94,36 @@ public sealed class ServerApiClientTests
     }
 
     [Fact]
+    public async Task CreateDemoSessionPostsToDedicatedEndpoint()
+    {
+        HttpRequestMessage? captured = null;
+        using var client = Client(request =>
+        {
+            captured = request;
+            return Json(HttpStatusCode.OK,
+                """{"token":"demo-token","expiresAt":"2026-11-15T20:00:00+08:00","user":{"id":1,"userName":"admin","role":"Admin","mustChangePassword":false}}""");
+        });
+
+        var result = await client.CreateDemoSessionAsync();
+        Assert.Equal(LoginStatus.Success, result.Status);
+        Assert.Equal("demo-token", result.Session!.Token);
+        Assert.False(result.Session.MustChangePassword);
+        Assert.Equal(HttpMethod.Post, captured!.Method);
+        Assert.Equal("/api/auth/demo-session", captured.RequestUri!.AbsolutePath);
+        Assert.Null(captured.Content);
+    }
+
+    [Fact]
+    public async Task CreateDemoSessionMapsMissingDemoModeAsProtocolError()
+    {
+        using var client = Client(_ => Json(HttpStatusCode.NotFound, "{}"));
+        var result = await client.CreateDemoSessionAsync();
+        Assert.Equal(LoginStatus.Protocol, result.Status);
+        Assert.Null(result.Session);
+        Assert.Contains("未开启演示模式", result.Message);
+    }
+
+    [Fact]
     public async Task MapsUnauthorizedLogin()
     {
         using var client = Client(_ => Json(HttpStatusCode.Unauthorized, """{"message":"用户名或密码错误"}"""));

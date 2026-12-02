@@ -97,6 +97,38 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
         }
     }
 
+    public async Task<LoginResult> CreateDemoSessionAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await _http.PostAsync("api/auth/demo-session", content: null, cancellationToken).ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return new LoginResult(LoginStatus.Protocol, null, ErrorMessage(body, "当前服务端未开启演示模式"));
+            if ((int)response.StatusCode >= 500)
+            {
+                return new LoginResult(LoginStatus.Server, null, ErrorMessage(body, "服务端暂时不可用"),
+                    PrimaryUrl: PrimaryFrom(response, body));
+            }
+            if (!response.IsSuccessStatusCode)
+            {
+                return new LoginResult(LoginStatus.Protocol, null, ErrorMessage(body, $"演示会话签发失败（HTTP {(int)response.StatusCode}）"),
+                    PrimaryUrl: PrimaryFrom(response, body));
+            }
+            var session = SessionData.Parse(body);
+            if (session is null) return new LoginResult(LoginStatus.Protocol, null, "登录响应格式无法识别");
+            return LoginResult.Success(session);
+        }
+        catch (Exception exception) when (IsNetworkFailure(exception, cancellationToken))
+        {
+            return new LoginResult(LoginStatus.Network, null, DescribeNetworkFailure(exception));
+        }
+        catch (JsonException)
+        {
+            return new LoginResult(LoginStatus.Protocol, null, "登录响应格式无法识别");
+        }
+    }
+
     public async Task<LoginResult> ChangePasswordAsync(string token, string currentPassword, string newPassword, CancellationToken cancellationToken = default)
     {
         try

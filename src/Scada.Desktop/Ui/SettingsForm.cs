@@ -759,6 +759,7 @@ internal sealed class SettingsForm : Form
             var info = await probe.GetSiteInfoAsync();
             if (_closing || IsDisposed) return;
             ApplySiteInfo(info);
+            if (await TryEnterDemoSessionAsync(probe)) return;
             SetStatus("服务器连接正常，请继续登录。", false);
         }
         catch (ApiException exception)
@@ -791,19 +792,20 @@ internal sealed class SettingsForm : Form
             SetStatus("请填写用户名", true);
             return;
         }
-        var resolved = _session.ResolveLoginPassword(_password.Text, userName, _originalUserName, _existingCipher);
-        if (resolved.Error is not null)
-        {
-            SetStatus(resolved.Error, true);
-            return;
-        }
-        var password = resolved.Password ?? string.Empty;
-
         SetBusy(true);
         try
         {
             _api?.Dispose();
             _api = new ServerApiClient(url);
+            if (_demoMode && await TryEnterDemoSessionAsync(_api)) return;
+
+            var resolved = _session.ResolveLoginPassword(_password.Text, userName, _originalUserName, _existingCipher);
+            if (resolved.Error is not null)
+            {
+                SetStatus(resolved.Error, true);
+                return;
+            }
+            var password = resolved.Password ?? string.Empty;
             var result = await _api.LoginAsync(userName, password);
             if (_closing || IsDisposed) return;
             var transition = _session.ApplyLogin(result, _password.Text, password);
@@ -1194,11 +1196,34 @@ internal sealed class SettingsForm : Form
             var info = await probe.GetSiteInfoAsync();
             if (_closing || IsDisposed) return;
             ApplySiteInfo(info);
+            await TryEnterDemoSessionAsync(probe);
         }
         catch
         {
             // 打开时探测失败不打断设置；操作员仍可点“测试连接”。
         }
+    }
+
+    private async Task<bool> TryEnterDemoSessionAsync(ServerApiClient api)
+    {
+        if (!_demoMode || _closing || IsDisposed) return false;
+        var result = await api.CreateDemoSessionAsync();
+        if (_closing || IsDisposed) return false;
+        if (result.Status != LoginStatus.Success || result.Session is null) return false;
+
+        if (!ReferenceEquals(_api, api))
+        {
+            var retained = new ServerApiClient(api.BaseAddress.ToString());
+            _api?.Dispose();
+            _api = retained;
+        }
+        var transition = _session.ApplyLogin(result, "", "");
+        if (transition.Effect != LoginUiEffect.SignedIn) return false;
+        ClearLaunchErrorNotice();
+        SetLoginStatus("演示模式已自动进入默认管理员", false);
+        await LoadTargetListsAsync(result.Session.Token);
+        UpdatePasswordChangeUi();
+        return true;
     }
 
     private void ApplySiteInfo(SiteInfo info)

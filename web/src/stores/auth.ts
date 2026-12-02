@@ -90,5 +90,31 @@ export const useAuthStore = defineStore('auth', () => {
     persist()
   }
 
-  return { token, user, mustChangePassword, login, ensureUser, confirmSession, logout, setLocale, syncLocale, changePassword }
+  let demoSessionInFlight: Promise<{ entered: boolean; localeChanged: boolean }> | undefined
+
+  // 演示模式由服务端签发默认管理员会话，不在前端保存或提交口令。
+  async function enterDemoSession(): Promise<{ entered: boolean; localeChanged: boolean }> {
+    if (token.value) return { entered: false, localeChanged: false }
+    if (demoSessionInFlight) return demoSessionInFlight
+    demoSessionInFlight = (async () => {
+      try {
+        const info = await authApi.siteInfo()
+        if (!info.demoMode) return { entered: false, localeChanged: false }
+        const result = await authApi.demoSession()
+        resetProtocolCatalog()
+        invalidateCatalogs()
+        token.value = result.token
+        user.value = result.user
+        localStorage.setItem(EXPIRES_KEY, result.expiresAt)
+        persist()
+        return { entered: true, localeChanged: syncLocale(result.user.locale) }
+      } catch {
+        return { entered: false, localeChanged: false }
+      }
+    })()
+    try { return await demoSessionInFlight }
+    finally { demoSessionInFlight = undefined }
+  }
+
+  return { token, user, mustChangePassword, login, ensureUser, confirmSession, logout, setLocale, syncLocale, changePassword, enterDemoSession }
 })

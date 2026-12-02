@@ -60,6 +60,7 @@ internal sealed class ClientForm : Form
     private bool _reloginInProgress;
     private bool _switching;
     private bool _webViewRecovered;
+    private bool _demoMode;
     private string? _fatalMessage;
 
     public ClientForm(DesktopSettings settings, DesktopPaths paths, SettingsStore userStore, int parentProcessId)
@@ -365,8 +366,33 @@ internal sealed class ClientForm : Form
         return _settings.ServerUrl;
     }
 
+    private async Task<LoginResult?> TryAcquireDemoSessionAsync()
+    {
+        if (_api is null) return null;
+        try
+        {
+            var info = await _api.GetSiteInfoAsync(_lifetime.Token).ConfigureAwait(false);
+            _demoMode = info.DemoMode;
+            if (!info.DemoMode) return null;
+            return await _api.CreateDemoSessionAsync(_lifetime.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            DesktopLogger.Warn("演示会话获取失败：" + exception.Message);
+            return null;
+        }
+    }
+
     private async Task<(SessionData? Session, bool Fatal)> AcquireSessionAsync(int maxNetworkAttempts = 0)
     {
+        if (_api is null) return (null, true);
+        var demo = await TryAcquireDemoSessionAsync().ConfigureAwait(false);
+        if (demo is { Status: LoginStatus.Success, Session: not null })
+        {
+            DesktopLogger.Info("演示模式已自动进入默认管理员会话");
+            return (demo.Session, false);
+        }
+
         if (string.IsNullOrWhiteSpace(_settings.PasswordCipher)) return (null, false);
         var password = PasswordProtector.Unprotect(_settings.PasswordCipher);
         if (password is null)
@@ -523,7 +549,7 @@ internal sealed class ClientForm : Form
         if (_shuttingDown) return;
         if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
         if (!TargetUrl.IsLoginPage(uri)) return;
-        if (string.IsNullOrWhiteSpace(_settings.PasswordCipher)) return;
+        if (string.IsNullOrWhiteSpace(_settings.PasswordCipher) && !_demoMode) return;
         if (_reloginInProgress || _switching) return;
 
         e.Cancel = true;
@@ -536,12 +562,16 @@ internal sealed class ClientForm : Form
         _reloginInProgress = true;
         try
         {
-            var password = PasswordProtector.Unprotect(_settings.PasswordCipher);
-            if (password is null)
+            string? password = null;
+            if (!_demoMode)
             {
-                ShowFatal("无法解密已保存的密码，请在托盘中打开设置重新输入。");
-                RequestExit(ExitCodes.Configuration);
-                return;
+                password = PasswordProtector.Unprotect(_settings.PasswordCipher);
+                if (password is null)
+                {
+                    ShowFatal("无法解密已保存的密码，请在托盘中打开设置重新输入。");
+                    RequestExit(ExitCodes.Configuration);
+                    return;
+                }
             }
 
             var attempts = 0;
@@ -554,7 +584,9 @@ internal sealed class ClientForm : Form
 
                 SetOverlay("会话已过期", "正在自动重新登录…");
                 if (_api is null) return;
-                var result = await _api.LoginAsync(_settings.UserName ?? string.Empty, password, _lifetime.Token);
+                var result = _demoMode
+                    ? await _api.CreateDemoSessionAsync(_lifetime.Token)
+                    : await _api.LoginAsync(_settings.UserName ?? string.Empty, password!, _lifetime.Token);
                 var step = ClientSessionRecovery.ClassifyRelogin(result, attempts);
                 switch (step.Action)
                 {
@@ -594,7 +626,7 @@ internal sealed class ClientForm : Form
 
     private void StartHaTimer()
     {
-        if (string.IsNullOrWhiteSpace(_settings.PasswordCipher)) return;
+        if (string.IsNullOrWhiteSpace(_settings.PasswordCipher) && !_demoMode) return;
         _haTimer = new System.Windows.Forms.Timer { Interval = 30_000 };
         _haTimer.Tick += (_, _) => _ = PollHaAsync();
         _haTimer.Start();
@@ -628,7 +660,7 @@ internal sealed class ClientForm : Form
 
     private async Task SwitchServerAsync(string target)
     {
-        if (!ClientSessionRecovery.CanBeginFailover(_switching, _reloginInProgress, _shuttingDown, !string.IsNullOrWhiteSpace(_settings.PasswordCipher)))
+        if (!ClientSessionRecovery.CanBeginFailover(_switching, _reloginInProgress, _shuttingDown, _demoMode || !string.IsNullOrWhiteSpace(_settings.PasswordCipher)))
             return;
         if (!SettingsValidator.TryNormalizeServerUrl(target, out var normalized, out _)) return;
         if (string.Equals(normalized, _effectiveServerUrl, StringComparison.OrdinalIgnoreCase)) return;

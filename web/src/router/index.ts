@@ -7,6 +7,7 @@ import { tr } from '../i18n'
 import { ensureProtocolCatalog } from '../protocols'
 import { readLastText, rememberText } from '../composables/lastChoice'
 import { shouldRememberRoute } from './lastVisit'
+import { safeRedirect } from '../nav/query'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -141,18 +142,37 @@ router.afterEach((to) => {
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-  if (to.meta.public) {
-    return true
+
+  const afterDemoSession = async (entered: boolean, localeChanged: boolean) => {
+    if (!entered) return null
+    const landing = await startPath(auth.user)
+    const target = to.name === 'login'
+      ? safeRedirect(to.query.redirect, landing)
+      : (to.path === '/' ? landing : to.fullPath)
+    if (localeChanged) {
+      location.replace(target)
+      return false
+    }
+    return target !== to.fullPath ? target : true
   }
 
   if (!auth.token) {
+    const demo = await auth.enterDemoSession()
+    const next = await afterDemoSession(demo.entered, demo.localeChanged)
+    if (next !== null) return next
+    if (to.meta.public) return true
     return { name: 'login', query: { redirect: to.fullPath } }
   }
+
+  if (to.meta.public) return true
 
   try {
     await auth.ensureUser()
   } catch {
-    // 令牌失效/网络失败同样要记住用户原本要去哪：登录后回到同一个地址，而不是默认首页。
+    // 令牌失效后，演示模式再签发一次默认管理员会话；否则仍回登录页并记住原地址。
+    const demo = await auth.enterDemoSession()
+    const next = await afterDemoSession(demo.entered, demo.localeChanged)
+    if (next !== null) return next
     return { name: 'login', query: { redirect: to.fullPath } }
   }
 

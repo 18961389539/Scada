@@ -72,6 +72,8 @@ export const authApi = {
   siteInfo: async () => (await http.get<SiteInfo>('/auth/site-info')).data,
   login: async (userName: string, password: string) =>
     (await http.post<LoginResult>('/auth/login', { userName, password })).data,
+  // 仅服务端 DemoMode 可用；非演示环境会 404。口令留在服务端，前端不携带默认密码。
+  demoSession: async () => (await http.post<LoginResult>('/auth/demo-session')).data,
   me: async () => (await http.get<AuthUser>('/auth/me')).data,
   setLocale: async (locale: string) => { await http.put('/auth/me/locale', { locale }) },
   // 改密成功会连带换发令牌：服务端按口令哈希派生 CredentialsVersion，旧令牌随即失效。

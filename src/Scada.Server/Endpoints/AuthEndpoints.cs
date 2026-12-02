@@ -119,6 +119,50 @@ public static class AuthEndpoints
                 user.Role.ToString(), user.Locale, user.MustChangePassword, AccessEndpoints.Describe(await access.ForUserAsync(user.Id, cancellationToken)))));
         }).Produces<SessionResponse>().MarkConfigurationWrite();
 
+        // 仅 DemoMode：为网页和桌面签发默认管理员会话，客户端不必保存或填写口令。
+        // 非演示部署返回 404，避免把这条入口暴露成“免密登录”。
+        group.MapPost("/demo-session", async (
+            IOptions<ScadaSettings> options,
+            IDbContextFactory<ConfigDbContext> contextFactory,
+            IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            JwtTokenService tokenService,
+            TokenUserCache tokenCache,
+            Scada.Data.AccessModelProvider access,
+            CancellationToken cancellationToken) =>
+        {
+            if (!options.Value.DemoMode) return Results.NotFound();
+
+            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
+            var user = await db.Users.FirstOrDefaultAsync(x => x.UserName == "admin" && x.Enabled, cancellationToken);
+            if (user is null || user.Role != Scada.Core.Enums.UserRole.Admin)
+            {
+                return Results.Json(new { message = "演示环境未找到可用的默认管理员账号" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            if (user.MustChangePassword)
+            {
+                user.MustChangePassword = false;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            runtime.OperationLogs.Add(new OperationLog
+            {
+                UserId = user.Id,
+                UserName = user.UserName,
+                Ts = ScadaTime.NowMs(),
+                Action = "演示登录",
+                Result = "成功"
+            });
+            await runtime.SaveChangesAsync(cancellationToken);
+
+            tokenCache.Invalidate(user.Id);
+            var (token, expiresAt) = tokenService.Create(user);
+            return Results.Ok(new SessionResponse(token, expiresAt, new SessionUserView(user.Id, user.UserName, user.DisplayName,
+                user.Role.ToString(), user.Locale, user.MustChangePassword, AccessEndpoints.Describe(await access.ForUserAsync(user.Id, cancellationToken)))));
+        }).WithName("CreateDemoSession").WithSummary("Issue a default administrator session when DemoMode is enabled")
+            .Produces<SessionResponse>().Produces(StatusCodes.Status404NotFound).MarkConfigurationWrite();
+
         app.MapGet("/api/auth/me", async (
             HttpContext http,
             IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,

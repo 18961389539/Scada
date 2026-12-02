@@ -130,7 +130,11 @@ public static partial class DatabaseInitializer
 
     private static async Task SeedAdminAsync(InitContext ctx, ConfigDbContext db)
     {
-        if (await db.Users.AnyAsync(ctx.Ct)) return;
+        if (await db.Users.AnyAsync(ctx.Ct))
+        {
+            await RelaxDemoAdminPasswordPolicyAsync(ctx, db);
+            return;
+        }
         db.Users.Add(new User
         {
             UserName = "admin",
@@ -139,9 +143,17 @@ public static partial class DatabaseInitializer
             Role = UserRole.Admin,
             Enabled = true,
             // 出厂口令是公开的，首登必须改；自动化/演示环境可在配置里显式关掉。
-            MustChangePassword = ctx.Settings.RequirePasswordChangeOnFirstLogin
+            // DemoMode 单独放行：演示入口要直接进入，不能再卡在强制改密。
+            MustChangePassword = ctx.Settings.RequirePasswordChangeOnFirstLogin && !ctx.Settings.DemoMode
         });
         await db.SaveChangesAsync(ctx.Ct);
+    }
+
+    private static async Task RelaxDemoAdminPasswordPolicyAsync(InitContext ctx, ConfigDbContext db)
+    {
+        if (!ctx.Settings.DemoMode) return;
+        await db.Users.Where(x => x.UserName == "admin" && x.MustChangePassword)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.MustChangePassword, false), ctx.Ct);
     }
 
     private static async Task SeedDemoAsync(InitContext ctx, ConfigDbContext db)
