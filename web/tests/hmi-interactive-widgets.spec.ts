@@ -137,6 +137,8 @@ test('gauge bands, equipment animations, table columns and chart exports work', 
       chartOptions: { legend: false, grid: true, yUnit: 'MPa', targetLines: [{ value: 50, color: '#e03131', label: '上限' }] } }
   ])
   const gauge = page.locator('[data-node-id="gauge"]')
+  await expect(gauge.locator('[data-test="gauge-track"]')).toHaveCount(1)
+  await expect(gauge.locator('[data-test="gauge-track"]')).toHaveAttribute('stroke', '#334155')
   await expect(gauge.locator('[data-test="gauge-band"]')).toHaveCount(2)
   await expect(gauge.locator('[data-test="gauge-setpoint"]')).toHaveCount(1)
   await expect(page.locator('[data-test="pump-rotor"]')).toHaveAttribute('style', /rotate/)

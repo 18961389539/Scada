@@ -68,7 +68,7 @@
             <circle cx="70" cy="55" r="7" :fill="color(node)" />
           </g>
           <g v-else-if="node.type === 'gauge'">
-            <path d="M25 78 A50 50 0 1 1 115 78" stroke-width="9" />
+            <path :d="gaugeTrackPath(node)" :stroke="GAUGE_TRACK_STROKE" stroke-width="9" fill="none" data-test="gauge-track" />
             <path v-for="(band, bandIndex) in node.gaugeBands ?? []" :key="bandIndex" :d="gaugeBandPath(node, band)" :stroke="band.color" stroke-width="9" fill="none" data-test="gauge-band" />
             <path v-if="node.setpoint != null" :d="gaugeSetpointPath(node)" stroke="#f8fafc" stroke-width="3" data-test="gauge-setpoint" />
             <path d="M70 62 L70 20" :transform="`rotate(${-125 + ratio(node) * 250} 70 62)`" stroke="#f8fafc" />
@@ -76,7 +76,7 @@
             <text x="70" y="94" text-anchor="middle" :font-size="nodeFontSize(node, 15)" fill="#f8fafc" stroke="none">{{ formatted(node) }}</text>
           </g>
           <g v-else-if="node.type === 'dial'">
-            <path d="M25 78 A50 50 0 1 1 115 78" stroke-width="9" />
+            <path :d="gaugeTrackPath(node)" :stroke="GAUGE_TRACK_STROKE" stroke-width="9" fill="none" data-test="gauge-track" />
             <path v-for="(band, bandIndex) in node.gaugeBands ?? []" :key="bandIndex" :d="gaugeBandPath(node, band)" :stroke="band.color" stroke-width="9" fill="none" data-test="gauge-band" />
             <line v-for="t in dialTicks" :key="t.i" :x1="t.x1" :y1="t.y1" :x2="t.x2" :y2="t.y2" stroke="#9fb3c8" stroke-width="2" />
             <path v-if="node.setpoint != null" :d="gaugeSetpointPath(node)" stroke="#f8fafc" stroke-width="3" data-test="gauge-setpoint" />
@@ -329,6 +329,7 @@ import type { OeeKpi } from '../api/oee'
 import type { Recipe, RecipeTemplate } from '../api/recipes'
 import { chartTypes, cullNodes, expandNodes, nodeFontSize, pipeGeometry, type LibraryItem, type NodeType, type ScreenDocument, type ScreenNode, type ScreenRect, type ScreenState } from '../screens/model'
 import { seriesColor } from '../screens/chartColors'
+import { GAUGE_TRACK_STROKE, gaugeBandPath, gaugePoint, gaugeTrackPath } from '../screens/gaugeGeometry'
 import { createChartRenderer } from '../screens/chartRenderer'
 import { builtinSymbols, isaColors, sanitizeSvgForRender } from '../screens/symbols'
 import { tr } from '../i18n'
@@ -686,20 +687,6 @@ function tankFillRatio(node: ScreenNode): number {
   if (!anim || props.editing || anim.type !== 'level') return ratio(node)
   const progress = animProgress(node)
   return Math.max(0, Math.min(1, anim.outFrom + (anim.outTo - anim.outFrom) * progress))
-}
-// 仪表弧线：-125° 至 +125°，与指针和刻度使用同一套角度。
-function gaugeAngle(node: ScreenNode, value: number): number {
-  const span = node.max - node.min || 1
-  return (-125 + Math.max(0, Math.min(1, (value - node.min) / span)) * 250) * Math.PI / 180
-}
-function gaugePoint(node: ScreenNode, value: number, radius: number): { x: number; y: number } {
-  const angle = gaugeAngle(node, value)
-  return { x: 70 + radius * Math.sin(angle), y: 62 - radius * Math.cos(angle) }
-}
-function gaugeBandPath(node: ScreenNode, band: { from: number; to: number }): string {
-  const start = gaugePoint(node, band.from, 50), end = gaugePoint(node, band.to, 50)
-  const large = Math.abs(gaugeAngle(node, band.to) - gaugeAngle(node, band.from)) > Math.PI ? 1 : 0
-  return `M${start.x.toFixed(2)} ${start.y.toFixed(2)} A50 50 0 ${large} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`
 }
 function gaugeSetpointPath(node: ScreenNode): string {
   if (node.setpoint == null) return ''
