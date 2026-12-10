@@ -541,7 +541,7 @@ function viewSequenceRun(runId: number): void {
 }
 async function abortSequenceRun(item: SequenceWatch): Promise<void> {
   if (controlBlockedOnMobile()) { commandError.value = tr('screenRuntime.mobileControlBlocked'); return }
-  try { await ElMessageBox.confirm(tr('controlView.k689787'), tr('controlView.kf11c45', [item.runId]), { type: 'warning' }) } catch { return }
+  try { await ElMessageBox.confirm(tr('controlView.stopsAfterCurrentWriteCompletes'), tr('controlView.abortRun', [item.runId]), { type: 'warning' }) } catch { return }
   try {
     await controlApi.abort(item.runId)
     await refreshSequenceRun(item.runId)
@@ -800,7 +800,7 @@ async function activateCommand(node: ScreenNode, value: number, operation?: stri
     check = await controlApi.check(tagId, value)
   } catch (e) {
     setNodeBusy(node.id, false)
-    commandError.value = tr('commandUx.checkFailed', [errorMessage(e, tr('controlConfirmDialog.k831e7c'))])
+    commandError.value = tr('commandUx.checkFailed', [errorMessage(e, tr('controlConfirmDialog.controlCheckFailed'))])
     setFeedback(node.id, 'rejected', tr('screenUx.rejected'))
     ElMessage.error({ message: commandError.value, duration: 5000, showClose: true })
     return { ok: false }

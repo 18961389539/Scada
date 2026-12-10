@@ -103,7 +103,7 @@
       <p class="muted tiny">{{ $t('productionBatches.modulesHint') }}</p>
       <el-form label-width="100px">
         <el-form-item :label="$t('productionBatches.unitName')"><el-input v-model="unitForm.name" maxlength="100" data-test="process-unit-name" /></el-form-item>
-        <el-form-item :label="$t('recipesView.k17fc93')">
+        <el-form-item :label="$t('recipesView.area')">
           <el-select v-model="unitForm.areaId" data-test="process-unit-area">
             <el-option v-for="area in unitAreas" :key="area.id" :label="area.name" :value="area.id" />
           </el-select>

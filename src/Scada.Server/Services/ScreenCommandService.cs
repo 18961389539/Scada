@@ -4,6 +4,7 @@ using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Server.Projects;
 using Scada.Server.Screens;
 
@@ -76,9 +77,8 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
             UpdatedBy = actorName
         };
         db.ProcessScreens.Add(screen);
+        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, $"创建画面 {screen.Name}", screen.Id, now), () => screen.Id);
         await db.SaveChangesAsync(cancellationToken);
-        Audit(runtime, actorName, actorUserId, $"创建画面 {screen.Name}", screen.Id, now);
-        await runtime.SaveChangesAsync(cancellationToken);
         return ScreenCommandResult.Ok(screen);
     }
 
@@ -119,11 +119,10 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         screen.Revision++;
         screen.UpdatedTs = now;
         screen.UpdatedBy = actorName;
-        Audit(runtime, actorName, actorUserId, $"保存画面 {screen.Name} r{screen.Revision}", screen.Id, now);
+        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, $"保存画面 {screen.Name} r{screen.Revision}", screen.Id, now));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -208,13 +207,12 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
             ? $"回退画面 {name} r{from} → r{screen.Revision}：{text}"
             : $"发布画面 {name} r{screen.Revision}";
         ProcessScreenHistory.Record(db, screen, now, actorName, text, kind, rollbackToRevision);
-        Audit(runtime, actorName, actorUserId, action, screen.Id, now);
+        AuditOutbox.Enqueue(db, Audit(actorName, actorUserId, action, screen.Id, now));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
             await ProcessScreenHistory.TrimAsync(db, screen.Id, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -240,10 +238,10 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
 
     private static bool ValidName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 100;
 
-    private static void Audit(RuntimeDbContext runtime, string actorName, int? actorUserId, string action, int screenId, long ts) =>
-        runtime.OperationLogs.Add(new OperationLog
+    private static OperationLog Audit(string actorName, int? actorUserId, string action, int screenId, long ts) =>
+        new()
         {
             UserId = actorUserId, UserName = actorName, Ts = ts, Action = action,
             Result = "成功", TargetType = "ProcessScreen", TargetId = screenId.ToString()
-        });
+        };
 }

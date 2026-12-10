@@ -1,3 +1,4 @@
+import type { components } from './contract'
 import { http } from './http'
 
 export type SnSource = 'Plc' | 'WebScan' | 'Tcp' | 'Serial'
@@ -7,7 +8,7 @@ export interface TraceabilityScannerOptions {
   dataBits: number; parity: 'None' | 'Odd' | 'Even'; stopBits: 'One' | 'Two'
   terminator: 'CrLf' | 'Lf' | 'Cr'; encoding: 'Utf8' | 'Ascii'; allowedSources?: string[]
 }
-export type TraceabilityOutcome = 'NotEvaluated' | 'Passed' | 'Failed' | 'Unknown'
+export type TraceabilityOutcome = NonNullable<components['schemas']['TraceabilityOutcome']>
 export interface TraceabilityField { name: string; tagId: number; outcomeMapping?: { passValue: number; failValue: number } | null }
 export interface TraceabilityStatus {
   jobId: number; state: string; pendingSn: string | null; scanExpiresTs: number | null; reply: number | null; error: string | null

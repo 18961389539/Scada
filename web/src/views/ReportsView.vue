@@ -9,14 +9,14 @@
       <ShiftTimeZoneBar readonly />
       <div class="toolbar">
         <el-radio-group v-model="reportType" :disabled="exporting" :aria-label="$t('reportsView.reportType')" @change="onTypeChange">
-          <el-radio-button value="daily">{{ $t('reportsView.k4f91c6') }}</el-radio-button>
-          <el-radio-button value="monthly">{{ $t('reportsView.kea9058') }}</el-radio-button>
+          <el-radio-button value="daily">{{ $t('reportsView.dailyReport') }}</el-radio-button>
+          <el-radio-button value="monthly">{{ $t('reportsView.monthlyReport') }}</el-radio-button>
         </el-radio-group>
         <el-date-picker
           v-model="range"
           :type="reportType === 'daily' ? 'daterange' : 'monthrange'"
-          :start-placeholder="reportType === 'daily' ? $t('reportsView.k1f2919') : $t('reportsView.k78f495')"
-          :end-placeholder="reportType === 'daily' ? $t('reportsView.kf4b9b2') : $t('reportsView.k465751')"
+          :start-placeholder="reportType === 'daily' ? $t('reportsView.startDate') : $t('reportsView.startMonth')"
+          :end-placeholder="reportType === 'daily' ? $t('reportsView.endDate') : $t('reportsView.endMonth')"
           :disabled="exporting"
           :shortcuts="rangeShortcuts"
           :aria-label="$t('reportsView.dateRange')"
@@ -30,8 +30,8 @@
           filterable
           collapse-tags
           collapse-tags-tooltip
-          :placeholder="$t('reportsView.kba1068')"
-          :aria-label="$t('reportsView.kba1068')"
+          :placeholder="$t('reportsView.selectTag')"
+          :aria-label="$t('reportsView.selectTag')"
           :disabled="catalogLoading || !!catalogError || exporting"
           :loading="catalogLoading"
           data-test="reports-tags"
@@ -44,7 +44,7 @@
             :value="tag.id"
           />
         </el-select>
-        <el-button type="primary" :icon="Search" :loading="loading" :disabled="!canQuery || exporting" data-test="reports-query" @click="query">{{ $t('reportsView.k3a52ae') }}</el-button>
+        <el-button type="primary" :icon="Search" :loading="loading" :disabled="!canQuery || exporting" data-test="reports-query" @click="query">{{ $t('reportsView.generateReport') }}</el-button>
       </div>
       <el-alert v-if="catalogError" :title="catalogError" type="error" :closable="false" show-icon data-test="reports-catalog-error">
         <el-button link type="primary" :loading="catalogLoading" data-test="reports-catalog-retry" @click="loadCatalogs">{{ $t('reportsView.retryCatalog') }}</el-button>
@@ -53,12 +53,12 @@
 
       <div class="report-summary">
         <div v-if="displayedQuery" class="muted result-context" role="status" data-test="reports-result-context">
-          <span>{{ displayedQuery.type === 'daily' ? $t('reportsView.k4f91c6') : $t('reportsView.kea9058') }} · {{ rangeLabel }} · {{ $t('reportsView.k732953', [rows.length]) }}</span>
+          <span>{{ displayedQuery.type === 'daily' ? $t('reportsView.dailyReport') : $t('reportsView.monthlyReport') }} · {{ rangeLabel }} · {{ $t('reportsView.aggregateRows', [rows.length]) }}</span>
           <small>{{ $t('reportsView.resultContext', [displayedQuery.tagIds.length, formatTime(displayedQuery.generatedAt)]) }}</small>
           <small v-if="displayedQuery.type === 'daily'" data-test="reports-daily-grain">{{ $t('designReview2.dailyIsHourly') }}</small>
         </div>
         <span class="spacer" />
-        <el-button :icon="Download" :disabled="!canExport" :loading="exporting" data-test="reports-export" @click="exportExcel">{{ $t('reportsView.kc7f85b') }}</el-button>
+        <el-button :icon="Download" :disabled="!canExport" :loading="exporting" data-test="reports-export" @click="exportExcel">{{ $t('reportsView.exportExcel') }}</el-button>
       </div>
       <el-alert v-if="pendingConditions" :title="$t('reportsView.conditionsChanged')" type="warning" :closable="false" show-icon data-test="reports-pending-conditions" />
       <el-alert v-if="queryError && rows.length" type="error" :closable="false" show-icon :title="queryError" data-test="reports-query-error" />
@@ -67,23 +67,23 @@
       <el-empty
         v-if="!loading && rows.length === 0"
         data-test="reports-empty"
-        :description="queryError || catalogError || (!catalogLoading && !tags.length ? $t('reportsView.noTags') : displayedQuery ? $t('reportsView.k882a20') : $t('reportsView.notQueried'))"
+        :description="queryError || catalogError || (!catalogLoading && !tags.length ? $t('reportsView.noTags') : displayedQuery ? $t('reportsView.noArchivedDataSelectedRange') : $t('reportsView.notQueried'))"
       />
       <el-table v-else :data="rows" v-loading="loading" border stripe class="report-table" height="100%" data-test="reports-table">
-        <el-table-column prop="ts" :label="$t('reportsView.k89b4aa')" width="180" sortable show-overflow-tooltip>
+        <el-table-column prop="ts" :label="$t('reportsView.time')" width="180" sortable show-overflow-tooltip>
           <template #default="{ row }">{{ formatTime(row.ts) }}</template>
         </el-table-column>
-        <el-table-column prop="tagName" :label="$t('reportsView.k8cff1c')" min-width="220" show-overflow-tooltip />
-        <el-table-column :label="$t('reportsView.k0d47be')" width="140" align="right" show-overflow-tooltip>
+        <el-table-column prop="tagName" :label="$t('reportsView.tags')" min-width="220" show-overflow-tooltip />
+        <el-table-column :label="$t('reportsView.average')" width="140" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ formatValue(row.avg, 3) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('reportsView.kc3d641')" width="140" align="right" show-overflow-tooltip>
+        <el-table-column :label="$t('reportsView.minimum')" width="140" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ formatValue(row.min, 3) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('reportsView.k018219')" width="140" align="right" show-overflow-tooltip>
+        <el-table-column :label="$t('reportsView.maximum')" width="140" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ formatValue(row.max, 3) }}</template>
         </el-table-column>
-        <el-table-column prop="count" :label="$t('reportsView.k52168f')" width="110" align="right" show-overflow-tooltip />
+        <el-table-column prop="count" :label="$t('reportsView.samples')" width="110" align="right" show-overflow-tooltip />
       </el-table>
     </div>
   </div>
@@ -130,8 +130,8 @@ const pendingConditions = computed(() => !!displayedQuery.value && displayedQuer
 const validationMessage = computed(() => {
   if (!catalogReady.value) return ''
   if (!tags.value.length) return tr('reportsView.noTags')
-  if (!selectedTags.value.length) return tr('reportsView.k24f3cf')
-  if (!range.value) return tr('reportsView.k1dbd50')
+  if (!selectedTags.value.length) return tr('reportsView.selectTagFirst')
+  if (!range.value) return tr('reportsView.selectTimeRange')
   return resolvedRange.value ? '' : tr('reportsView.invalidRange')
 })
 const canQuery = computed(() => catalogReady.value && !catalogLoading.value && !catalogError.value && selectedTags.value.length > 0 && !!resolvedRange.value)
@@ -154,7 +154,7 @@ const rangeShortcuts = computed(() => reportType.value === 'daily' ? [
 ])
 
 function deviceName(id: number | null): string {
-  if (id === null) return tr('reportsView.k4e0387')
+  if (id === null) return tr('reportsView.calculatedTags')
   return devices.value.find((x) => x.id === id)?.name ?? `#${id}`
 }
 
@@ -215,7 +215,7 @@ async function query(): Promise<void> {
     queryError.value = ''
     displayedQuery.value = { ...params, key, generatedAt: Date.now() }
   } catch (error) {
-    if (!disposed && seq === querySeq) queryError.value = errorMessage(error, tr('reportsView.kf5973f'))
+    if (!disposed && seq === querySeq) queryError.value = errorMessage(error, tr('reportsView.reportQueryFailed'))
   } finally {
     if (!disposed && seq === querySeq) loading.value = false
   }
@@ -231,7 +231,7 @@ async function exportExcel(): Promise<void> {
     const date = (ts: number) => formatTime(ts).slice(0, type === 'daily' ? 10 : 7).replace(/-/g, '')
     downloadBlob(blob, `report_${type}_${date(from)}_${date(to)}.xlsx`)
   } catch (error) {
-    const message = await errorText(error, tr('reportsView.k675338'))
+    const message = await errorText(error, tr('reportsView.exportFailed'))
     if (!disposed) exportError.value = message
   } finally {
     if (!disposed) exporting.value = false
@@ -249,7 +249,7 @@ async function loadCatalogs(): Promise<void> {
     if (!catalogReady.value) selectedTags.value = tags.value.slice(0, 3).map(t => t.id)
     catalogReady.value = true; catalogError.value = ''
   } catch (error) {
-    if (!disposed && seq === catalogSeq) catalogError.value = errorMessage(error, tr('reportsView.kdf92e4'))
+    if (!disposed && seq === catalogSeq) catalogError.value = errorMessage(error, tr('reportsView.failedLoadTags'))
   } finally {
     if (!disposed && seq === catalogSeq) catalogLoading.value = false
   }

@@ -10,7 +10,7 @@
       <el-tag type="danger" effect="dark" size="small" data-test="hub-state">{{ hubIssue }}</el-tag>
     </el-tooltip>
     <el-tag v-if="isStandby" type="danger" effect="dark" size="small" data-test="standby-banner">
-      {{ $t('appLayout.k41b031') }}<template v-if="primaryUrl">{{ $t('appLayout.k3d889a') }} <a v-if="allowPrimaryLink" :href="primaryUrl">{{ primaryUrl }}</a><template v-else>{{ primaryUrl }}</template></template>
+      {{ $t('appLayout.standbyReadOnlyNoCollection') }}<template v-if="primaryUrl">{{ $t('appLayout.primary') }} <a v-if="allowPrimaryLink" :href="primaryUrl">{{ primaryUrl }}</a><template v-else>{{ primaryUrl }}</template></template>
     </el-tag>
   </div>
 </template>

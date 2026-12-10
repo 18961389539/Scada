@@ -193,12 +193,11 @@ public static class AlarmRuleEndpoints
             int id,
             AlarmOutOfServiceRequest request,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> contextFactory,
             ConfigReloader reloader,
             CancellationToken cancellationToken) =>
         {
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var rule = await db.AlarmRules.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (rule is null) return Results.NotFound();
             var action = request.OutOfService ? $"停用报警规则 #{id}" : $"恢复报警规则 #{id}";
@@ -215,9 +214,8 @@ public static class AlarmRuleEndpoints
             var before = Copy(rule);
             rule.OutOfService = request.OutOfService;
             rule.OutOfServiceReason = request.OutOfService ? request.Reason!.Trim() : null;
-            runtime.OperationLogs.Add(Audit.Change(http, action, "AlarmRule", rule.Id, before, rule));
+            Audit.Enqueue(db, http, action, "AlarmRule", rule.Id, before, rule);
             await db.SaveChangesAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(rule);
         }).Produces<AlarmRule>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
@@ -227,7 +225,7 @@ public static class AlarmRuleEndpoints
             int id,
             AlarmShelveRequest request,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> contextFactory,
             AlarmShelfService shelf,
             Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> options,
             CancellationToken cancellationToken) =>
@@ -235,21 +233,14 @@ public static class AlarmRuleEndpoints
             int tagId;
             await using (var db = await contextFactory.CreateDbContextAsync(cancellationToken))
             {
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
                 var rule = await db.AlarmRules.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
                 if (rule is null) return Results.NotFound();
                 tagId = rule.TagId;
             }
             if (await EndpointHelpers.RequireTagsAsync(http, [tagId], Permission.AckAlarm, $"暂挂报警规则 #{id}") is { } denied) return denied;
-            var result = await shelf.ShelveAsync(id, request.Minutes, request.Reason, http.User.GetUserName(), options.Value.AlarmShelveMaxMinutes, cancellationToken);
+            var result = await shelf.ShelveAsync(id, request.Minutes, request.Reason, http.User.GetUserName(), options.Value.AlarmShelveMaxMinutes, cancellationToken,
+                (db, row) => Audit.Enqueue(db, http, $"暂挂报警规则 #{id}", "AlarmShelve", null, null, row, lateTargetId: () => row.Id));
             if (!result.Success) return EndpointHelpers.BadRequest(result.Error!);
-            await using (var db = await contextFactory.CreateDbContextAsync(cancellationToken))
-            {
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-                runtime.OperationLogs.Add(Audit.Change(http, $"暂挂报警规则 #{id}", "AlarmShelve", result.Shelve!.Id, null, result.Shelve));
-                await db.SaveChangesAsync(cancellationToken);
-                await runtime.SaveChangesAsync(cancellationToken);
-            }
             return Results.Ok(result.Shelve);
         }).Produces<AlarmShelve>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 
@@ -257,7 +248,7 @@ public static class AlarmRuleEndpoints
             int id,
             AlarmUnshelveRequest? request,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> contextFactory,
             AlarmShelfService shelf,
             CancellationToken cancellationToken) =>
         {
@@ -265,7 +256,6 @@ public static class AlarmRuleEndpoints
             int tagId;
             await using (var db = await contextFactory.CreateDbContextAsync(cancellationToken))
             {
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
                 var rule = await db.AlarmRules.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
                 if (rule is null) return Results.NotFound();
                 tagId = rule.TagId;
@@ -273,15 +263,12 @@ public static class AlarmRuleEndpoints
             }
             if (await EndpointHelpers.RequireTagsAsync(http, [tagId], Permission.AckAlarm, $"解除暂挂 #{id}") is { } denied) return denied;
             var note = string.IsNullOrWhiteSpace(request?.Reason) ? "手动解除暂挂" : $"手动解除暂挂：{request!.Reason!.Trim()}";
-            if (!await shelf.UnshelveAsync(id, http.User.GetUserName(), note, cancellationToken)) return EndpointHelpers.BadRequest("该规则未处于暂挂状态");
-            await using (var db = await contextFactory.CreateDbContextAsync(cancellationToken))
+            var ok = await shelf.UnshelveAsync(id, http.User.GetUserName(), note, cancellationToken, (db, shelves) =>
             {
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-                var after = await db.AlarmShelves.AsNoTracking().FirstOrDefaultAsync(x => x.Id == current!.Id, cancellationToken);
-                runtime.OperationLogs.Add(Audit.Change(http, $"解除暂挂 #{id}", "AlarmShelve", current?.Id, current, after));
-                await db.SaveChangesAsync(cancellationToken);
-                await runtime.SaveChangesAsync(cancellationToken);
-            }
+                var after = shelves.FirstOrDefault(x => x.Id == current?.Id);
+                Audit.Enqueue(db, http, $"解除暂挂 #{id}", "AlarmShelve", current?.Id, current, after);
+            });
+            if (!ok) return EndpointHelpers.BadRequest("该规则未处于暂挂状态");
             return Results.Ok(new { success = true });
         }).RequireAuthorization(AccessPolicies.AckAlarm).RequireControlSession();
 

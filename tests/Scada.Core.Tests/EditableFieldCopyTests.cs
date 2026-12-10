@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Reflection;
 using Scada.Core.Entities;
 
@@ -22,7 +23,9 @@ public class EditableFieldCopyTests
     {
         // 归属由网关侧维护；DisabledSinceTs 由调用方按"本次是否由启用改为停用"决定。
         nameof(Device.Id), nameof(Device.GatewayId), nameof(Device.DisabledSinceTs),
-        nameof(Device.Revision) // 并发令牌由写入入口递增，不走 ApplyEditableFrom
+        nameof(Device.Revision), // 并发令牌由写入入口递增，不走 ApplyEditableFrom
+        // 列表接口叠加的运行时字段，不入库也不参与编辑合并。
+        nameof(Device.ActiveGatewayId), nameof(Device.ConfiguredStandby)
     };
 
     private static readonly HashSet<string> AlarmRuleNotEditable = new(StringComparer.Ordinal)
@@ -81,6 +84,14 @@ public class EditableFieldCopyTests
         {
             var values = Enum.GetValues(type);
             return values.GetValue(values.Length - 1)!;
+        }
+        // 列表字段（如 Device.AcquisitionPaths）同样要参与复制检查：放一个元素即可暴露漏抄。
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IList<>))
+        {
+            var elementType = type.GetGenericArguments()[0];
+            var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(elementType))!;
+            list.Add(Activator.CreateInstance(elementType));
+            return list;
         }
         throw new InvalidOperationException(
             $"未覆盖的属性类型 {property.DeclaringType?.Name}.{property.Name}（{type.Name}）：请在 Sample 里补充取值，" +

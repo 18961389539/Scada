@@ -73,7 +73,8 @@ public sealed class TagLaneBudgetTests : IClassFixture<AuthorizationTests.Site>
     {
         for (var i = 0; i < rates.Length; i++)
         {
-            var created = await admin.PostAsJsonAsync("/api/tags", TagBody(deviceId, "p" + i, i, rates[i]));
+            // Float 占两个寄存器，地址必须间隔开，否则会被地址重叠校验拒绝。
+            var created = await admin.PostAsJsonAsync("/api/tags", TagBody(deviceId, "p" + i, i * 2, rates[i]));
             Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
         }
     }

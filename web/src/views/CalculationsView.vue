@@ -1,103 +1,103 @@
 <template>
   <div class="page"><div class="panel">
-    <div class="toolbar"><el-input v-model="search" :placeholder="$t('calculationsView.ke4d900')" :aria-label="$t('calculationsView.ke4d900')" clearable style="width: 240px" />
+    <div class="toolbar"><el-input v-model="search" :placeholder="$t('calculationsView.nameExpressionId')" :aria-label="$t('calculationsView.nameExpressionId')" clearable style="width: 240px" />
       <span v-if="stale && lastRead" class="tiny muted" data-test="calc-snapshot">{{ $t('designReview.calcSnapshot', [formatTime(lastRead)]) }}</span><span class="spacer" />
-      <el-switch v-model="automatic" :active-text="$t('calculationsView.k1646aa')" /><el-button :loading="loading" :disabled="saving" @click="refresh()">{{ $t('calculationsView.kef5297') }}</el-button>
-      <el-button v-if="canCreate" type="primary" :disabled="saving" data-test="calc-new" @click="open(null)">{{ $t('calculationsView.ke33a29') }}</el-button>
+      <el-switch v-model="automatic" :active-text="$t('calculationsView.refreshEvery2S')" /><el-button :loading="loading" :disabled="saving" @click="refresh()">{{ $t('calculationsView.refreshCalculationStatus') }}</el-button>
+      <el-button v-if="canCreate" type="primary" :disabled="saving" data-test="calc-new" @click="open(null)">{{ $t('calculationsView.newCalculatedTag') }}</el-button>
     </div>
     <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="calc-read-error" />
     <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="calc-areas-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="calc-action-error" />
-    <p class="page-desc">{{ $t('calculationsView.k698e88') }}</p>
-    <el-table :data="filtered" v-loading="loading" row-key="tag.id" :empty-text="readError && !filtered.length ? readError : $t('calculationsView.k4180bf')">
-      <el-table-column :label="$t('calculationsView.k8cff1c')" min-width="165" show-overflow-tooltip>
+    <p class="page-desc">{{ $t('calculationsView.calculationsRunCenterResultsCan') }}</p>
+    <el-table :data="filtered" v-loading="loading" row-key="tag.id" :empty-text="readError && !filtered.length ? readError : $t('calculationsView.noCalculatedTagsYet')">
+      <el-table-column :label="$t('calculationsView.tags')" min-width="165" show-overflow-tooltip>
         <template #default="{ row }">
           <strong>#{{ row.tag.id }} · {{ row.tag.name }}</strong>
-          <div class="tiny muted">{{ $t('calculationsView.kf41ad7', [row.tag.unit || $t('calculationsView.k8f4056'), row.tag.calculationRevision]) }}</div>
+          <div class="tiny muted">{{ $t('calculationsView.revision', [row.tag.unit || $t('calculationsView.noUnit'), row.tag.calculationRevision]) }}</div>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('calculationsView.kc89b06')" min-width="240" show-overflow-tooltip>
+      <el-table-column :label="$t('calculationsView.expressionInputs')" min-width="240" show-overflow-tooltip>
         <template #default="{ row }">
           <code class="formula">{{ row.tag.expression }}</code>
-          <div class="tiny muted">{{ row.dependencies.map((id: number) => `#${id}`).join('、') || $t('calculationsView.k353fcf') }}</div>
+          <div class="tiny muted">{{ row.dependencies.map((id: number) => `#${id}`).join('、') || $t('calculationsView.constantExpression') }}</div>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('calculationsView.k1ffb1e')" width="160" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.tag.calculationEnabled ? $t('calculationsView.kd4e9ca') : $t('calculationsView.kd989e5') }} · {{ row.tag.calculationIntervalMs }} ms<div class="tiny muted">{{ $t('calculationsView.k6ed298', [row.tag.inputMaxAgeMs]) }}</div>
+      <el-table-column :label="$t('calculationsView.runtimeSettings')" width="160" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.tag.calculationEnabled ? $t('calculationsView.enable') : $t('calculationsView.disable') }} · {{ row.tag.calculationIntervalMs }} ms<div class="tiny muted">{{ $t('calculationsView.inputValidMs', [row.tag.inputMaxAgeMs]) }}</div>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('calculationsView.k05b199')" width="170" show-overflow-tooltip><template #default="{ row }"><strong>{{ row.current ? formatValue(row.current.value) : '--' }}</strong>
+      <el-table-column :label="$t('calculationsView.currentValueQuality')" width="170" show-overflow-tooltip><template #default="{ row }"><strong>{{ row.current ? formatValue(row.current.value) : '--' }}</strong>
         <div>
           <el-tag
             :class="{ 'tag-quiet': !stale && row.current?.quality === 'Good' }"
             :type="stale ? 'info' : row.current?.quality === 'Good' ? undefined : 'warning'" data-test="calc-quality">{{ qualityLabel(row.current) }}</el-tag>
-          <span v-if="stale" class="tiny muted" data-test="calc-stale"> {{ $t('calculationsView.k98f3fb') }}</span>
+          <span v-if="stale" class="tiny muted" data-test="calc-stale"> {{ $t('calculationsView.refresh') }}</span>
         </div>
       </template></el-table-column>
-      <el-table-column :label="$t('calculationsView.kc23cba')" min-width="220" show-overflow-tooltip>
+      <el-table-column :label="$t('calculationsView.timeHint')" min-width="220" show-overflow-tooltip>
         <template #default="{ row }">
-          <div class="tiny">{{ row.current ? formatTime(row.current.ts) : $t('calculationsView.k046113') }}</div>
+          <div class="tiny">{{ row.current ? formatTime(row.current.ts) : $t('calculationsView.awaitingCalculation') }}</div>
           <span>{{ row.definitionError || row.current?.error }}</span>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('calculationsView.kf3ea6d')" width="125">
+      <el-table-column :label="$t('calculationsView.actions')" width="125">
         <template #default="{ row }">
-          <el-button v-if="canEditCalc(row)" link type="primary" :disabled="saving" @click="open(row.tag)">{{ $t('calculationsView.ka7f814') }}</el-button>
-          <el-button v-if="canEditCalc(row)" link type="danger" :disabled="saving" @click="remove(row.tag)">{{ $t('calculationsView.k3755f5') }}</el-button>
+          <el-button v-if="canEditCalc(row)" link type="primary" :disabled="saving" @click="open(row.tag)">{{ $t('calculationsView.edit') }}</el-button>
+          <el-button v-if="canEditCalc(row)" link type="danger" :disabled="saving" @click="remove(row.tag)">{{ $t('calculationsView.delete') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
   </div>
-    <el-dialog v-model="editor" :title="editing === null ? $t('calculationsView.ke33a29') : $t('calculationsView.kc07dfd')" width="820px" :close-on-click-modal="false" :before-close="beforeClose">
+    <el-dialog v-model="editor" :title="editing === null ? $t('calculationsView.newCalculatedTag') : $t('calculationsView.editCalculatedTag')" width="820px" :close-on-click-modal="false" :before-close="beforeClose">
       <el-alert v-if="mutationError" :title="mutationError" type="error" :closable="false" data-test="calc-form-error" />
-      <el-alert v-if="editing === null" type="info" :closable="false" show-icon data-test="calc-defaults-tip" :title="$t('calculationsView.kfb511f')" style="margin-bottom: 12px" />
+      <el-alert v-if="editing === null" type="info" :closable="false" show-icon data-test="calc-defaults-tip" :title="$t('calculationsView.defaultsEnabled1000msInterval15s')" style="margin-bottom: 12px" />
       <el-form label-width="125px" :disabled="saving" @submit.prevent>
-        <el-row :gutter="12"><el-col :span="16"><el-form-item :label="$t('calculationsView.k1be7ae')" required><el-input v-model="form.name" data-test="calc-name" maxlength="100" :aria-label="$t('calculationsView.k099dcc')" /></el-form-item></el-col>
-          <el-col :span="8"><el-form-item :label="$t('calculationsView.kd4e9ca')"><el-switch v-model="form.enabled" /></el-form-item></el-col></el-row>
-        <el-form-item :label="$t('calculationsView.k412f54')"><el-input v-model="form.description" maxlength="500" /></el-form-item>
+        <el-row :gutter="12"><el-col :span="16"><el-form-item :label="$t('calculationsView.name')" required><el-input v-model="form.name" data-test="calc-name" maxlength="100" :aria-label="$t('calculationsView.calculatedTagName')" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item :label="$t('calculationsView.enable')"><el-switch v-model="form.enabled" /></el-form-item></el-col></el-row>
+        <el-form-item :label="$t('calculationsView.description')"><el-input v-model="form.description" maxlength="500" /></el-form-item>
         <el-form-item :label="$t('calculationsView.area')">
           <el-select v-model="form.areaId" data-test="calc-area" :clearable="globalConfigure" :placeholder="$t('calculationsView.areaAuto')" style="width: 100%">
             <el-option v-for="a in configurableAreas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('calculationsView.k6587de')"><el-select v-model="selectedInput" filterable :placeholder="$t('calculationsView.kefa7ad')" style="flex: 1; min-width: 0" :aria-label="$t('calculationsView.kbec1bf')">
-          <el-option v-for="tag in configurableInputs.filter(t => t.id !== editing)" :key="tag.id" :value="tag.id" :label="$t('calculationsView.k19043a', [tag.id, tag.name, tag.deviceId === null ? $t('calculationsView.k27849e') : $t('calculationsView.k9d4c63', [tag.deviceId])])" />
-        </el-select><el-button style="margin-left: 8px" :disabled="!selectedInput" @click="form.expression += `#${selectedInput}`">{{ $t('calculationsView.k7fa8aa') }}</el-button></el-form-item>
-        <el-form-item :label="$t('calculationsView.k513c1c')" required><el-input v-model="form.expression" data-test="calc-expression" type="textarea" :rows="4" maxlength="4096" show-word-limit :aria-label="$t('calculationsView.k80a343')" /></el-form-item>
-        <p class="tiny muted expression-help">{{ $t('calculationsView.k5de168') }}</p>
-        <el-row :gutter="12"><el-col :span="12"><el-form-item :label="$t('calculationsView.kb1fbaf')"><el-input-number v-model="form.intervalMs" :min="100" :max="600000" :step="100" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item :label="$t('calculationsView.ka59f03')"><el-input-number v-model="form.inputMaxAgeMs" :min="100" :max="3600000" :step="1000" /></el-form-item></el-col>
+        <el-form-item :label="$t('calculationsView.insertTagReference')"><el-select v-model="selectedInput" filterable :placeholder="$t('calculationsView.findInputsByNameId')" style="flex: 1; min-width: 0" :aria-label="$t('calculationsView.expressionInputTags')">
+          <el-option v-for="tag in configurableInputs.filter(t => t.id !== editing)" :key="tag.id" :value="tag.id" :label="$t('calculationsView.text', [tag.id, tag.name, tag.deviceId === null ? $t('calculationsView.calculation') : $t('calculationsView.device', [tag.deviceId])])" />
+        </el-select><el-button style="margin-left: 8px" :disabled="!selectedInput" @click="form.expression += `#${selectedInput}`">{{ $t('calculationsView.insertReference') }}</el-button></el-form-item>
+        <el-form-item :label="$t('calculationsView.expression')" required><el-input v-model="form.expression" data-test="calc-expression" type="textarea" :rows="4" maxlength="4096" show-word-limit :aria-label="$t('calculationsView.calculationExpression')" /></el-form-item>
+        <p class="tiny muted expression-help">{{ $t('calculationsView.referenceEngineeringValuesWithId') }}</p>
+        <el-row :gutter="12"><el-col :span="12"><el-form-item :label="$t('calculationsView.calculationPeriodMs')"><el-input-number v-model="form.intervalMs" :min="100" :max="600000" :step="100" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="$t('calculationsView.inputValidityMs')"><el-input-number v-model="form.inputMaxAgeMs" :min="100" :max="3600000" :step="1000" /></el-form-item></el-col>
           <el-col :span="12">
-            <el-form-item :label="$t('calculationsView.k8ec8c8')">
+            <el-form-item :label="$t('calculationsView.unit')">
               <el-input v-model="form.unit" maxlength="32" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item :label="$t('calculationsView.k30a088')">
+            <el-form-item :label="$t('calculationsView.storageMode')">
               <el-select v-model="form.archiveMode">
                 <el-option v-for="(label, value) in archiveModeLabels" :key="value" :value="value" :label="label" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col v-if="form.archiveMode !== 'None'" :span="12">
-            <el-form-item :label="$t('calculationsView.kd020e2')">
+            <el-form-item :label="$t('calculationsView.historyDeadband')">
               <el-input-number v-model="form.deadband" :min="0" />
             </el-form-item>
           </el-col>
           <el-col v-if="form.archiveMode === 'Periodic'" :span="12">
-            <el-form-item :label="$t('calculationsView.k9ed289')">
+            <el-form-item :label="$t('calculationsView.storagePeriodS')">
               <el-input-number v-model="form.archivePeriodSec" :min="1" />
             </el-form-item>
           </el-col>
         </el-row>
       </el-form>
-      <el-alert v-if="preview" :type="preview.value.quality === 'Good' ? 'info' : 'warning'" :closable="false" :title="$t('calculationsView.kfe0166', [formatValue(preview.value.value), qualityLabels[preview.value.quality], preview.value.error ? `：${preview.value.error}` : ''])" />
-      <p v-if="preview" class="tiny muted">{{ $t('calculationsView.kdc2401', [preview.dependencies.map(id => `#${id}`).join('、') || $t('calculationsView.k720777')]) }}</p>
+      <el-alert v-if="preview" :type="preview.value.quality === 'Good' ? 'info' : 'warning'" :closable="false" :title="$t('calculationsView.previewValue', [formatValue(preview.value.value), qualityLabels[preview.value.quality], preview.value.error ? `：${preview.value.error}` : ''])" />
+      <p v-if="preview" class="tiny muted">{{ $t('calculationsView.previewOnlyReadsCurrentInputs', [preview.dependencies.map(id => `#${id}`).join('、') || $t('calculationsView.none')]) }}</p>
       <template #footer>
-        <el-button v-if="editing !== null" :disabled="saving" @click="reread">{{ $t('calculationsView.k1bedea') }}</el-button>
-        <el-button :disabled="saving" @click="close">{{ $t('calculationsView.k4d0b46') }}</el-button>
-        <el-button :loading="previewing" :disabled="saving" @click="evaluate">{{ $t('calculationsView.k0de057') }}</el-button>
-        <el-button type="primary" data-test="calc-save" :loading="saving" :disabled="!form.name.trim() || !form.expression.trim()" @click="save">{{ $t('calculationsView.k33d0d9') }}</el-button>
+        <el-button v-if="editing !== null" :disabled="saving" @click="reread">{{ $t('calculationsView.reloadDefinition') }}</el-button>
+        <el-button :disabled="saving" @click="close">{{ $t('calculationsView.cancel') }}</el-button>
+        <el-button :loading="previewing" :disabled="saving" @click="evaluate">{{ $t('calculationsView.validatePreview') }}</el-button>
+        <el-button type="primary" data-test="calc-save" :loading="saving" :disabled="!form.name.trim() || !form.expression.trim()" @click="save">{{ $t('calculationsView.saveCalculation') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -167,7 +167,7 @@ async function refresh(force = false, background = false): Promise<boolean> {
     }
     readError.value = ''; lastRead.value = Date.now()
     return true
-  } catch (e) { if (alive && current === generation && !controller.signal.aborted) readError.value = errorMessage(e, tr('calculationsView.k92ac3f')); return false }
+  } catch (e) { if (alive && current === generation && !controller.signal.aborted) readError.value = errorMessage(e, tr('calculationsView.failedReadCalculationStatus')); return false }
   finally { if (alive && current === generation && !background) loading.value = false }
 }
 function open(tag: Tag | null): void {
@@ -178,7 +178,7 @@ function open(tag: Tag | null): void {
 async function permitClose(): Promise<boolean> {
   if (saving.value) return false
   if (!dirty.value) return true
-  try { await ElMessageBox.confirm(tr('calculationsView.k39daf2'), tr('calculationsView.kbe1bff'), { confirmButtonText: tr('calculationsView.k1cead0'), type: 'warning' }); return true } catch { return false }
+  try { await ElMessageBox.confirm(tr('calculationsView.discardUnsavedCalculation'), tr('calculationsView.leaveEditing'), { confirmButtonText: tr('calculationsView.discardChanges'), type: 'warning' }); return true } catch { return false }
 }
 function clearEditor(): void {
   editor.value = false; previewGeneration++; previewController?.abort(); preview.value = null
@@ -189,7 +189,7 @@ async function beforeClose(done: () => void): Promise<void> { if (await permitCl
 async function reread(): Promise<void> {
   if (!(await permitClose()) || !(await refresh())) return
   const tag = rows.value.find(x => x.tag.id === editing.value)?.tag
-  if (tag) open(tag); else mutationError.value = tr('calculationsView.k8587f2')
+  if (tag) open(tag); else mutationError.value = tr('calculationsView.calculationWasDeletedVerifyConfiguration')
 }
 async function evaluate(): Promise<void> {
   const serialized = JSON.stringify(form), current = ++previewGeneration; previewController?.abort(); const controller = previewController = new AbortController(); previewing.value = true; mutationError.value = ''
@@ -199,11 +199,11 @@ async function evaluate(): Promise<void> {
 }
 async function save(): Promise<void> {
   if (saving.value) return
-  if (!form.name.trim() || !form.expression.trim()) { mutationError.value = tr('calculationsView.k72929d'); return }
+  if (!form.name.trim() || !form.expression.trim()) { mutationError.value = tr('calculationsView.enterNameExpression'); return }
   saving.value = true; mutationError.value = ''; generation++; readController?.abort(); loading.value = false
   previewGeneration++; previewController?.abort(); preview.value = null; previewing.value = false
-  try { await calculationApi.save(editing.value, { ...form }); if (alive) { baseline.value = JSON.stringify(form); clearEditor(); ElMessage.success(tr('calculationsView.k042552')); await refresh(true) } }
-  catch (e) { if (alive) { mutationError.value = tr('calculationsView.kc70c7d', [errorMessage(e)]); await refresh(true) } }
+  try { await calculationApi.save(editing.value, { ...form }); if (alive) { baseline.value = JSON.stringify(form); clearEditor(); ElMessage.success(tr('calculationsView.calculationSaved')); await refresh(true) } }
+  catch (e) { if (alive) { mutationError.value = tr('calculationsView.refreshVerifyActualStateWill', [errorMessage(e)]); await refresh(true) } }
   finally { if (alive) saving.value = false }
 }
 async function remove(tag: Tag): Promise<void> {
@@ -212,11 +212,11 @@ async function remove(tag: Tag): Promise<void> {
   let ruleCount: number | null
   try { ruleCount = (await ruleApi.list(tag.id)).length } catch { ruleCount = null }
   const rules = ruleCount === null ? tr('designReview.calcDeleteRulesUnknown') : ruleCount ? tr('designReview.calcDeleteRules', [ruleCount]) : ''
-  try { await ElMessageBox.confirm(tr('calculationsView.ka442e1', [tag.id, tag.name]) + rules, tr('calculationsView.k10b8b0'), { type: 'warning', confirmButtonText: tr('calculationsView.k3c06ab') }) } catch { return }
+  try { await ElMessageBox.confirm(tr('calculationsView.deleteCalculatedTagHistoryKept', [tag.id, tag.name]) + rules, tr('calculationsView.deleteCalculatedTag'), { type: 'warning', confirmButtonText: tr('calculationsView.confirmDelete') }) } catch { return }
   if (!alive) return
   saving.value = true
   actionError.value = ''
-  try { await calculationApi.remove(tag); if (alive) { actionError.value = ''; ElMessage.success(tr('calculationsView.kc8f7a1')); await refresh(true) } }
+  try { await calculationApi.remove(tag); if (alive) { actionError.value = ''; ElMessage.success(tr('calculationsView.calculatedTagDeleted')); await refresh(true) } }
   catch (e) { if (alive) { actionError.value = errorMessage(e, tr('calculationsView.actionFailed')); await refresh(true) } }
   finally { if (alive) saving.value = false }
 }

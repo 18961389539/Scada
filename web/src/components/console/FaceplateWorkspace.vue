@@ -17,7 +17,7 @@
             <el-dropdown-item command="float">{{ $t('consoleImprovements.float') }}</el-dropdown-item>
           </el-dropdown-menu></template>
         </el-dropdown>
-        <el-button size="small" link @click.stop="$emit('detach', panel.screenId, panel.key)">{{ $t('consoleView.kad9ce6') }}</el-button>
+        <el-button size="small" link @click.stop="$emit('detach', panel.screenId, panel.key)">{{ $t('consoleView.newWindow') }}</el-button>
         <el-tooltip :content="$t('layoutMonitor.closePanel')" placement="top">
           <el-button size="small" link :icon="Close" :aria-label="$t('layoutMonitor.closePanel')" data-test="faceplate-close" @click.stop="close(panel.key)" />
         </el-tooltip>

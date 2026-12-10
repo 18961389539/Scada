@@ -11,6 +11,8 @@ public sealed class AuditActorMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext http)
     {
+        // 每个请求一个独立键：过滤器在 next 之后按同一个键读取是否产生过审计行。
+        using var request = AuditContext.BeginRequest();
         using var _ = AuditContext.Begin(Resolve(http));
         await next(http);
     }

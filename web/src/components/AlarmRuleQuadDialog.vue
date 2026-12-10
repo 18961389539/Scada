@@ -1,53 +1,53 @@
 <template>
-  <el-dialog v-model="quadVisible" :title="$t('alarmRulesView.k55a182')" width="640px" data-test="rule-quad-dialog" :close-on-click-modal="!quadSaving" :close-on-press-escape="!quadSaving" :show-close="!quadSaving" :before-close="quadGuard.beforeClose" @keydown="quadGuard.onKey">
+  <el-dialog v-model="quadVisible" :title="$t('alarmRulesView.batchCreateFourLimitAlarms')" width="640px" data-test="rule-quad-dialog" :close-on-click-modal="!quadSaving" :close-on-press-escape="!quadSaving" :show-close="!quadSaving" :before-close="quadGuard.beforeClose" @keydown="quadGuard.onKey">
     <el-alert v-if="quadError" :title="quadError" type="error" :closable="false" show-icon style="margin-bottom: 12px" data-test="rule-quad-error" />
-    <el-alert v-if="quadLoading" :title="$t('alarmRulesView.kbb9cb2')" type="info" :closable="false" show-icon style="margin-bottom: 12px" data-test="rule-quad-loading" />
-    <el-alert v-else-if="quadForm.tagId && quadRows.length === 0" :title="$t('alarmRulesView.ka49545')" type="warning" :closable="false" show-icon style="margin-bottom: 12px" data-test="rule-quad-none" />
+    <el-alert v-if="quadLoading" :title="$t('alarmRulesView.loadingExistingRulesTag')" type="info" :closable="false" show-icon style="margin-bottom: 12px" data-test="rule-quad-loading" />
+    <el-alert v-else-if="quadForm.tagId && quadRows.length === 0" :title="$t('alarmRulesView.tagAlreadyHasAllFour')" type="warning" :closable="false" show-icon style="margin-bottom: 12px" data-test="rule-quad-none" />
     <el-alert v-else-if="quadSkipNotice" :title="quadSkipNotice" type="info" :closable="false" show-icon style="margin-bottom: 12px" data-test="rule-quad-skip" />
     <el-form :disabled="quadSaving" label-width="110px" @submit.prevent="saveQuad">
-      <el-form-item :label="$t('alarmRulesView.k8cff1c')" required>
+      <el-form-item :label="$t('alarmRulesView.tags')" required>
         <el-select :model-value="quadForm.tagId > 0 ? quadForm.tagId : undefined" filterable remote :remote-method="searchQuadTags" :loading="quadTagLoading" style="width: 100%" data-test="rule-quad-tag" @update:model-value="onQuadTagPicked" @visible-change="onQuadTagsOpen">
           <el-option v-for="tag in quadTagOptions" :key="tag.id" :label="alarmRuleTagLabel(tag)" :value="tag.id" />
         </el-select>
       </el-form-item>
       <el-row :gutter="12">
-        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.kfe8edb')"><el-input-number v-model="quadForm.highHigh" :controls="false" style="width: 100%" data-test="rule-quad-hh" /></el-form-item></el-col>
-        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.k88deca')"><el-input-number v-model="quadForm.high" :controls="false" style="width: 100%" data-test="rule-quad-h" /></el-form-item></el-col>
-        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.kb44804')"><el-input-number v-model="quadForm.low" :controls="false" style="width: 100%" data-test="rule-quad-l" /></el-form-item></el-col>
-        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.k09df8e')"><el-input-number v-model="quadForm.lowLow" :controls="false" style="width: 100%" data-test="rule-quad-ll" /></el-form-item></el-col>
+        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.highHighLimit')"><el-input-number v-model="quadForm.highHigh" :controls="false" style="width: 100%" data-test="rule-quad-hh" /></el-form-item></el-col>
+        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.highLimit')"><el-input-number v-model="quadForm.high" :controls="false" style="width: 100%" data-test="rule-quad-h" /></el-form-item></el-col>
+        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.lowLimit')"><el-input-number v-model="quadForm.low" :controls="false" style="width: 100%" data-test="rule-quad-l" /></el-form-item></el-col>
+        <el-col :xs="12" :sm="6"><el-form-item :label="$t('alarmRulesView.lowLowLimit')"><el-input-number v-model="quadForm.lowLow" :controls="false" style="width: 100%" data-test="rule-quad-ll" /></el-form-item></el-col>
       </el-row>
-      <el-form-item :label="$t('alarmRulesView.ke682b0')">
+      <el-form-item :label="$t('alarmRulesView.highHighLowLowLevel')">
         <el-radio-group v-model="quadForm.criticalLevel" data-test="rule-quad-critical-level">
-          <el-radio-button value="Info">{{ $t('alarmRulesView.kab3656') }}</el-radio-button>
-          <el-radio-button value="Warning">{{ $t('alarmRulesView.k5521e3') }}</el-radio-button>
-          <el-radio-button value="Critical">{{ $t('alarmRulesView.k81ffc6') }}</el-radio-button>
+          <el-radio-button value="Info">{{ $t('alarmRulesView.hint') }}</el-radio-button>
+          <el-radio-button value="Warning">{{ $t('alarmRulesView.warning') }}</el-radio-button>
+          <el-radio-button value="Critical">{{ $t('alarmRulesView.critical') }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item :label="$t('alarmRulesView.k318342')">
+      <el-form-item :label="$t('alarmRulesView.highLowLevel')">
         <el-radio-group v-model="quadForm.highLevel" data-test="rule-quad-high-level">
-          <el-radio-button value="Info">{{ $t('alarmRulesView.kab3656') }}</el-radio-button>
-          <el-radio-button value="Warning">{{ $t('alarmRulesView.k5521e3') }}</el-radio-button>
-          <el-radio-button value="Critical">{{ $t('alarmRulesView.k81ffc6') }}</el-radio-button>
+          <el-radio-button value="Info">{{ $t('alarmRulesView.hint') }}</el-radio-button>
+          <el-radio-button value="Warning">{{ $t('alarmRulesView.warning') }}</el-radio-button>
+          <el-radio-button value="Critical">{{ $t('alarmRulesView.critical') }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
       <el-row :gutter="12">
-        <el-col :xs="24" :sm="12"><el-form-item :label="$t('alarmRulesView.k85d836')"><el-input-number v-model="quadForm.delaySec" :min="0" :max="3600" style="width: 100%" data-test="rule-quad-delay" /></el-form-item></el-col>
-        <el-col :xs="24" :sm="12"><el-form-item :label="$t('alarmRulesView.k3b86db')"><el-input-number v-model="quadForm.recoverDeadband" :min="0" :step="0.1" style="width: 100%" data-test="rule-quad-deadband" /></el-form-item></el-col>
+        <el-col :xs="24" :sm="12"><el-form-item :label="$t('alarmRulesView.alarmDelay')"><el-input-number v-model="quadForm.delaySec" :min="0" :max="3600" style="width: 100%" data-test="rule-quad-delay" /></el-form-item></el-col>
+        <el-col :xs="24" :sm="12"><el-form-item :label="$t('alarmRulesView.returnDeadband')"><el-input-number v-model="quadForm.recoverDeadband" :min="0" :step="0.1" style="width: 100%" data-test="rule-quad-deadband" /></el-form-item></el-col>
       </el-row>
-      <el-form-item :label="$t('alarmRulesView.kd4e9ca')">
+      <el-form-item :label="$t('alarmRulesView.enable')">
         <el-switch v-model="quadForm.enabled" data-test="rule-quad-enabled" />
       </el-form-item>
     </el-form>
     <el-alert v-if="quadOrderError" :title="quadOrderError" type="warning" :closable="false" show-icon style="margin-bottom: 8px" data-test="rule-quad-order" />
-    <p class="tiny muted">{{ $t('alarmRulesView.k2377c1') }}</p>
+    <p class="tiny muted">{{ $t('alarmRulesView.initialValuesComeFromTag') }}</p>
     <el-table :data="quadRows" size="small" data-test="rule-quad-preview">
-      <el-table-column :label="$t('alarmRulesView.k9f23cf')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.label }}</template></el-table-column>
-      <el-table-column :label="$t('alarmRulesView.ka05320')" width="120" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.threshold ?? '-' }}</span></template></el-table-column>
-      <el-table-column :label="$t('alarmRulesView.k5c42c0')" width="100" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.level) }}</template></el-table-column>
+      <el-table-column :label="$t('alarmRulesView.alarmType')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.label }}</template></el-table-column>
+      <el-table-column :label="$t('alarmRulesView.threshold')" width="120" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.threshold ?? '-' }}</span></template></el-table-column>
+      <el-table-column :label="$t('alarmRulesView.level2')" width="100" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.level) }}</template></el-table-column>
     </el-table>
     <template #footer>
-      <el-button :disabled="quadSaving" @click="quadGuard.close">{{ $t('alarmRulesView.k4d0b46') }}</el-button>
-      <el-button type="primary" :loading="quadSaving" :disabled="!canSaveQuad" data-test="rule-quad-save" @click="saveQuad">{{ $t('alarmRulesView.k4dcb41', [quadRows.length]) }}</el-button>
+      <el-button :disabled="quadSaving" @click="quadGuard.close">{{ $t('alarmRulesView.cancel') }}</el-button>
+      <el-button type="primary" :loading="quadSaving" :disabled="!canSaveQuad" data-test="rule-quad-save" @click="saveQuad">{{ $t('alarmRulesView.createRules', [quadRows.length]) }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -120,14 +120,14 @@ const quadRows = computed<QuadRow[]>(() => {
 })
 const quadSkipNotice = computed(() => {
   const labels = quadSkippedDefs.value.map(def => alarmTypeLabels[def.type])
-  return labels.length ? tr('alarmRulesView.kffb30c', [labels.length, labels.join('、')]) : ''
+  return labels.length ? tr('alarmRulesView.skippedExistingRulesSameType', [labels.length, labels.join('、')]) : ''
 })
 const quadOrderError = computed(() => {
   const { highHigh, high, low, lowLow } = quadForm
-  if ([highHigh, high, low, lowLow].some(value => value == null || !Number.isFinite(value))) return tr('alarmRulesView.kd28e9b')
-  if (highHigh <= high) return tr('alarmRulesView.k8cc9ce')
-  if (high <= low) return tr('alarmRulesView.k4f69f6')
-  if (low <= lowLow) return tr('alarmRulesView.kcb2b7f')
+  if ([highHigh, high, low, lowLow].some(value => value == null || !Number.isFinite(value))) return tr('alarmRulesView.allFourLimitsRequired')
+  if (highHigh <= high) return tr('alarmRulesView.highHighLimitMustGreater')
+  if (high <= low) return tr('alarmRulesView.highLimitMustGreaterThan')
+  if (low <= lowLow) return tr('alarmRulesView.lowLimitMustGreaterThan')
   return ''
 })
 const canSaveQuad = computed(() => quadForm.tagId > 0 && quadLoaded.value && !quadLoading.value && quadRows.value.length > 0 && !quadOrderError.value)
@@ -162,7 +162,7 @@ async function loadQuadExisting(): Promise<void> {
     quadLoaded.value = true
     quadError.value = ''
   } catch (error) {
-    quadError.value = errorMessage(error, tr('alarmRulesView.kc2def9'))
+    quadError.value = errorMessage(error, tr('alarmRulesView.failedLoadExistingRulesTag'))
   } finally {
     quadLoading.value = false
   }
@@ -214,10 +214,10 @@ async function saveQuad(): Promise<void> {
     if (report.failed.length === 0) {
       rememberNumber('rule-tag', quadForm.tagId)
       quadVisible.value = false
-      ElMessage.success(tr('alarmRulesView.kf8f201', [report.ok]))
+      ElMessage.success(tr('alarmRulesView.createdFourLimitAlarmRules', [report.ok]))
       emit('saved')
     } else {
-      quadError.value = summarizeBatch(report, tr('alarmRulesView.k84b6d1'))
+      quadError.value = summarizeBatch(report, tr('alarmRulesView.rules'))
       emit('saved')
       await loadQuadExisting()
     }

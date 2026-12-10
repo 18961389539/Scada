@@ -117,10 +117,9 @@ public static class AccessEndpoints
             if (!await db.Users.AnyAsync(x => x.Id == id, ct)) return Results.NotFound();
             return Results.Ok(await LoadAssignmentsAsync(db, id, ct));
         });
-        assignments.MapPut("", async (int id, AssignmentsRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, AccessModelProvider provider, CancellationToken ct) =>
+        assignments.MapPut("", async (int id, AssignmentsRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var user = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (user is null) return Results.NotFound();
             if (user.Role == UserRole.Admin && !UserAdministration.IsBuiltInAdmin(http.User))
@@ -144,12 +143,11 @@ public static class AccessEndpoints
             db.UserRoleAssignments.AddRange(items.Select(x => new UserRoleAssignment { UserId = id, RoleId = x.RoleId, AreaId = x.AreaId }));
             await db.SaveChangesAsync(ct);
             var after = await LoadAssignmentsAsync(db, id, ct);
-            runtime.OperationLogs.Add(Audit.Change(http, $"修改用户授权：{user.UserName}", "UserAssignments", id,
+            Audit.Enqueue(db, http, $"修改用户授权：{user.UserName}", "UserAssignments", id,
                 new { assignments = before.Select(x => $"{x.RoleName}@{x.AreaName ?? "全部区域"}").OrderBy(x => x).ToArray() },
-                new { assignments = after.Select(x => $"{x.RoleName}@{x.AreaName ?? "全部区域"}").OrderBy(x => x).ToArray() }));
+                new { assignments = after.Select(x => $"{x.RoleName}@{x.AreaName ?? "全部区域"}").OrderBy(x => x).ToArray() });
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             provider.Invalidate();
             return Results.Ok(after);
         }).MarkConfigurationWrite();

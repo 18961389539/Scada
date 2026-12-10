@@ -56,7 +56,8 @@ public sealed class ExternalApiKeyService(
         return (await db.ExternalApiKeys.AsNoTracking().OrderByDescending(x => x.Id).ToListAsync(ct)).Select(View).ToList();
     }
 
-    public async Task<ExternalApiKeyCreated> CreateAsync(string name, ExternalApiScope scopes, int[]? areaIds, int? rateLimit, string? notes, string createdBy, CancellationToken ct)
+    public async Task<ExternalApiKeyCreated> CreateAsync(string name, ExternalApiScope scopes, int[]? areaIds, int? rateLimit, string? notes, string createdBy, CancellationToken ct,
+        Action<ConfigDbContext, ExternalApiKey>? audit = null)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 100) throw new ArgumentException("名称须为 1～100 字");
         if (scopes == ExternalApiScope.None) throw new ArgumentException("至少选择一个权限范围");
@@ -79,12 +80,14 @@ public sealed class ExternalApiKeyService(
         if (await db.ExternalApiKeys.AnyAsync(x => x.Name == key.Name && x.RevokedTs == null, ct))
             throw new ArgumentException("同名密钥已存在");
         db.ExternalApiKeys.Add(key);
+        // 审计与密钥同事务入配置库发件箱；调用方通过 lateTargetId 回填创建后的主键。
+        audit?.Invoke(db, key);
         await db.SaveChangesAsync(ct);
         _byHash[key.KeyHash] = (key, ScadaTime.NowMs());
         return new(View(key), secret);
     }
 
-    public async Task<ExternalApiKeyView?> RevokeAsync(int id, string by, CancellationToken ct)
+    public async Task<ExternalApiKeyView?> RevokeAsync(int id, string by, CancellationToken ct, Action<ConfigDbContext, ExternalApiKey>? audit = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var key = await db.ExternalApiKeys.SingleOrDefaultAsync(x => x.Id == id, ct);
@@ -94,18 +97,20 @@ public sealed class ExternalApiKeyService(
             key.RevokedTs = ScadaTime.NowMs();
             key.Enabled = false;
             key.Notes = string.IsNullOrEmpty(key.Notes) ? $"revoked by {by}" : key.Notes + $" · revoked by {by}";
+            audit?.Invoke(db, key);
             await db.SaveChangesAsync(ct);
             _byHash.TryRemove(key.KeyHash, out _);
         }
         return View(key);
     }
 
-    public async Task<ExternalApiKeyView?> SetEnabledAsync(int id, bool enabled, CancellationToken ct)
+    public async Task<ExternalApiKeyView?> SetEnabledAsync(int id, bool enabled, CancellationToken ct, Action<ConfigDbContext, ExternalApiKey>? audit = null)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var key = await db.ExternalApiKeys.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (key is null || key.RevokedTs is not null) return null;
         key.Enabled = enabled;
+        audit?.Invoke(db, key);
         await db.SaveChangesAsync(ct);
         _byHash[key.KeyHash] = (Clone(key), ScadaTime.NowMs());
         return View(key);

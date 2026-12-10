@@ -5,6 +5,7 @@ using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
+using Scada.Data.Auditing;
 
 namespace Scada.Server.Auth;
 
@@ -135,6 +136,14 @@ public static class Audit
         Details = Diff(before, after),
         Result = result
     };
+
+    /// <summary>
+    /// 配置变更的手工审计：随调用方同一个 <see cref="ConfigDbContext"/> 的 SaveChanges 进入发件箱，
+    /// 不再另开运行库上下文写 OperationLogs。新增实体请通过 <paramref name="lateTargetId"/> 回填主键。
+    /// </summary>
+    public static void Enqueue(ConfigDbContext db, HttpContext http, string action, string targetType, object? targetId, object? before, object? after,
+        string result = "成功", Func<object?>? lateTargetId = null) =>
+        AuditOutbox.Enqueue(db, Change(http, action, targetType, targetId, before, after, result), lateTargetId);
 
     public static async Task DeniedAsync(IDbContextFactory<RuntimeDbContext> runtimeFactory, HttpContext http, string action, string reason, CancellationToken ct, string? targetType = null, object? targetId = null)
     {

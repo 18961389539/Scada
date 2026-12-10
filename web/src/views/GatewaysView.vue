@@ -2,131 +2,138 @@
   <div class="page">
     <div class="panel">
       <div class="toolbar">
-        <el-input v-model="keyword" :placeholder="$t('gatewaysView.kef44db')" :aria-label="$t('gatewaysView.kef44db')" clearable style="width: 200px" />
+        <el-input v-model="keyword" :placeholder="$t('gatewaysView.nameId')" :aria-label="$t('gatewaysView.nameId')" clearable style="width: 200px" />
         <span class="spacer" />
-        <span class="tiny muted" data-test="last-read">{{ lastRead ? `${$t('gatewaysView.k7661d9', [formatTime(lastRead)])} · ${lastReadAgo}` : $t('gatewaysView.kb6b13c') }}</span>
-        <el-switch v-model="autoRefresh" :active-text="$t('gatewaysView.kc2d817')" />
-        <el-button :loading="loading" :disabled="busy" @click="refresh()">{{ $t('gatewaysView.kacce65') }}</el-button>
-        <el-button type="primary" :disabled="busy || loading" @click="openCreate">{{ $t('gatewaysView.k7a077a') }}</el-button>
+        <span class="tiny muted" data-test="last-read">{{ lastRead ? `${$t('gatewaysView.lastRefresh', [formatTime(lastRead)])} · ${lastReadAgo}` : $t('gatewaysView.notRefreshedYet') }}</span>
+        <el-switch v-model="autoRefresh" :active-text="$t('gatewaysView.refreshEvery5S')" />
+        <el-button :loading="loading" :disabled="busy" @click="refresh()">{{ $t('gatewaysView.refreshGateways') }}</el-button>
+        <el-button type="primary" :disabled="busy || loading" @click="openCreate">{{ $t('gatewaysView.newGateway') }}</el-button>
       </div>
       <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="gateway-read-error" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="gateway-action-error" />
-      <el-alert v-else-if="stale" :title="$t('gatewaysView.k3ffa86')" type="warning" :closable="false" />
-      <el-table :data="filtered" v-loading="loading" :empty-text="readError && !filtered.length ? readError : $t('gatewaysView.kb32145')" row-key="id">
-        <el-table-column :label="$t('gatewaysView.k86ab11')" min-width="200" show-overflow-tooltip>
+      <el-alert v-else-if="stale" :title="$t('gatewaysView.statusNotUpdatedYetRefresh')" type="warning" :closable="false" />
+      <el-table :data="filtered" v-loading="loading" :empty-text="readError && !filtered.length ? readError : $t('gatewaysView.noMatchingGateways')" row-key="id">
+        <el-table-column :label="$t('gatewaysView.gateway2')" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
             <strong>#{{ row.id }} · {{ row.name }}</strong>
-            <div class="tiny muted">{{ row.agentVersion ? $t('gatewaysView.k719151', [row.agentVersion]) : $t('gatewaysView.k6d9feb') }}</div>
+            <div class="tiny muted">{{ row.agentVersion ? $t('gatewaysView.processVersion', [row.agentVersion]) : $t('gatewaysView.processHasNotReportedYet') }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('gatewaysView.k7b19fd')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': connectionType(row) == null }" :type="connectionType(row)">{{ connectionLabel(row) }}</el-tag></template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.kfe6728')" min-width="150" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': confirmed(row) }" :type="confirmed(row) ? undefined : 'info'">{{ configurationLabel(row) }}</el-tag></template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.k01f2c1')" width="105" show-overflow-tooltip><template #default="{ row }">{{ $t('gatewaysView.k1be22b', [row.deviceCount]) }}<div class="tiny muted">{{ $t('gatewaysView.k573a02', [row.enabledDeviceCount]) }}</div></template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.k534682')" width="175" show-overflow-tooltip><template #default="{ row }">{{ time(row.lastSeenTs) }}</template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.k52edc8')" min-width="155" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.pendingBatches < 0 ? $t('gatewaysView.kaf807e') : $t('gatewaysView.k6f5d5d', [row.pendingBatches, bytes(row.pendingBytes)]) }}<div class="tiny muted">{{ $t('gatewaysView.k13f190', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
+        <el-table-column :label="$t('gatewaysView.centerConnection')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag :class="{ 'tag-quiet': connectionType(row) == null }" :type="connectionType(row)">{{ connectionLabel(row) }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.currentConfiguration')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag :class="{ 'tag-quiet': confirmed(row) }" :type="confirmed(row) ? undefined : 'info'">{{ configurationLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('gatewaysView.device')" width="105" show-overflow-tooltip><template #default="{ row }">{{ $t('gatewaysView.units', [row.deviceCount]) }}<div class="tiny muted">{{ $t('gatewaysView.enableDevices', [row.enabledDeviceCount]) }}</div></template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.lastHeartbeat')" width="175" show-overflow-tooltip><template #default="{ row }">{{ time(row.lastSeenTs) }}</template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.pendingCenter')" min-width="155" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.pendingBatches < 0 ? $t('gatewaysView.notReported') : $t('gatewaysView.batches', [row.pendingBatches, bytes(row.pendingBytes)]) }}<div class="tiny muted">{{ $t('gatewaysView.centerBatches', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
           <div v-if="row.deadLetterBatches > 0" class="tiny dead-letter" data-test="gateway-dead-letter-count">{{ $t('designReview2.deadLetterCount', [row.deadLetterBatches, bytes(row.deadLetterBytes)]) }}</div></template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.kf3ea6d')" width="205" fixed="right"><template #default="{ row }">
-          <el-button link type="primary" :disabled="busy" @click="openDetails(row.id)">{{ $t('gatewaysView.k4f55ee') }}</el-button>
-          <el-button link :disabled="busy" @click="openEdit(row)">{{ $t('gatewaysView.ka7f814') }}</el-button>
+        <el-table-column :label="$t('gatewaysView.actions2')" width="205" fixed="right"><template #default="{ row }">
+          <el-button link type="primary" :disabled="busy" @click="openDetails(row.id)">{{ $t('gatewaysView.details') }}</el-button>
+          <el-button link :disabled="busy" @click="openEdit(row)">{{ $t('gatewaysView.edit') }}</el-button>
           <el-dropdown :disabled="busy" @command="(command: unknown) => action(row, command)">
-            <el-button link :disabled="busy" :aria-label="$t('gatewaysView.k72790b')">{{ $t('gatewaysView.k1fbf96') }}</el-button>
+            <el-button link :disabled="busy" :aria-label="$t('gatewaysView.moreGatewayActions')">{{ $t('gatewaysView.actions') }}</el-button>
             <template #dropdown><el-dropdown-menu>
-              <el-dropdown-item command="toggle">{{ row.enabled ? $t('gatewaysView.kd5060b') : $t('gatewaysView.ke5b2f6') }}</el-dropdown-item>
-              <el-dropdown-item command="rotate">{{ $t('gatewaysView.kcb02fd') }}</el-dropdown-item>
+              <el-dropdown-item command="toggle">{{ row.enabled ? $t('gatewaysView.disableGateway') : $t('gatewaysView.enableGateway') }}</el-dropdown-item>
+              <el-dropdown-item command="rotate">{{ $t('gatewaysView.rotateKey') }}</el-dropdown-item>
               <!-- 释放会话是危险操作，与启停/轮换分隔并标红，避免顺手点到 -->
-              <el-dropdown-item divided command="release"><span class="danger-item">{{ $t('gatewaysView.kc14c3b') }}</span></el-dropdown-item>
+              <el-dropdown-item divided command="release"><span class="danger-item">{{ $t('gatewaysView.releaseSession') }}</span></el-dropdown-item>
             </el-dropdown-menu></template>
           </el-dropdown>
         </template></el-table-column>
       </el-table>
-      <p class="tiny muted">{{ $t('gatewaysView.k609c2c') }}</p>
+      <p class="tiny muted">{{ $t('gatewaysView.centerConnectionMeansSessionLease') }}</p>
     </div>
 
-    <el-dialog v-model="editVisible" :title="editing ? $t('gatewaysView.k234945') : $t('gatewaysView.k7a077a')" width="520px" :before-close="editDialog.beforeClose" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @keydown="editDialog.onKey">
+    <el-dialog v-model="editVisible" :title="editing ? $t('gatewaysView.editGateway') : $t('gatewaysView.newGateway')" width="520px" :before-close="editDialog.beforeClose" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @keydown="editDialog.onKey">
       <el-alert v-if="mutationError" :title="mutationError" type="error" :closable="false" show-icon data-test="gateway-save-error" />
-      <el-form label-width="80px" @submit.prevent="saveName"><el-form-item :label="$t('gatewaysView.k2d6d7a')" required><el-input v-model="name" maxlength="100" show-word-limit :aria-label="$t('gatewaysView.k2d6d7a')" data-test="gateway-name" /></el-form-item></el-form>
-      <template #footer><el-button :disabled="busy" @click="editDialog.close()">{{ $t('gatewaysView.k4d0b46') }}</el-button><el-button type="primary" :loading="busy" @click="saveName">{{ editing ? $t('gatewaysView.k056421') : $t('gatewaysView.kddf217') }}</el-button></template>
+      <el-form label-width="80px" @submit.prevent="saveName"><el-form-item :label="$t('gatewaysView.gatewayName')" required><el-input v-model="name" maxlength="100" show-word-limit :aria-label="$t('gatewaysView.gatewayName')" data-test="gateway-name" /></el-form-item></el-form>
+      <template #footer><el-button :disabled="busy" @click="editDialog.close()">{{ $t('gatewaysView.cancel') }}</el-button><el-button type="primary" :loading="busy" @click="saveName">{{ editing ? $t('gatewaysView.saveName') : $t('gatewaysView.createGenerateKey') }}</el-button></template>
     </el-dialog>
 
-    <el-dialog v-if="secret" :model-value="true" :title="$t('gatewaysView.k0c8c67')" width="650px" :close-on-click-modal="false" :close-on-press-escape="false" @close="secret = null">
-      <el-alert :title="$t('gatewaysView.k04227b')" type="warning" :closable="false" />
-      <el-descriptions :column="1" border><el-descriptions-item :label="$t('gatewaysView.k86ab11')">#{{ secret.id }} · {{ secret.name }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.kca2705')">{{ centreUrl }}</el-descriptions-item></el-descriptions>
-      <el-input :model-value="secret.token" type="password" show-password readonly :aria-label="$t('gatewaysView.k0c2956')" style="margin-top: 15px" />
+    <el-dialog v-if="secret" :model-value="true" :title="$t('gatewaysView.saveGatewayKey')" width="650px" :close-on-click-modal="false" :close-on-press-escape="false" @close="secret = null">
+      <el-alert :title="$t('gatewaysView.keyShownOnlyOnceStore')" type="warning" :closable="false" />
+      <el-descriptions :column="1" border><el-descriptions-item :label="$t('gatewaysView.gateway2')">#{{ secret.id }} · {{ secret.name }}</el-descriptions-item><el-descriptions-item :label="$t('gatewaysView.centerAddress')">{{ centreUrl }}</el-descriptions-item></el-descriptions>
+      <el-input :model-value="secret.token" type="password" show-password readonly :aria-label="$t('gatewaysView.gatewayKeySession')" style="margin-top: 15px" />
       <el-alert v-if="copyError" :title="copyError" type="error" :closable="false" show-icon data-test="gateway-copy-error" style="margin-top: 8px" />
-      <p class="tiny muted">{{ $t('gatewaysView.ka778ff') }}</p>
-      <template #footer><el-button @click="copyKey">{{ $t('gatewaysView.kc00294') }}</el-button><el-button @click="downloadKey">{{ $t('gatewaysView.k25fdeb') }}</el-button><el-button type="primary" @click="secret = null">{{ $t('gatewaysView.ka233cb') }}</el-button></template>
+      <p class="tiny muted">{{ $t('gatewaysView.fieldGatewaysShouldConnectCenter') }}</p>
+      <template #footer><el-button @click="copyKey">{{ $t('gatewaysView.copyKey') }}</el-button><el-button @click="downloadKey">{{ $t('gatewaysView.downloadKeyRecord') }}</el-button><el-button type="primary" @click="secret = null">{{ $t('gatewaysView.closeClear') }}</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="releaseVisible" :title="$t('gatewaysView.k4178b8')" width="620px" :close-on-click-modal="false">
-      <el-alert type="warning" :closable="false" :title="$t('gatewaysView.k024744')" />
-      <p>{{ $t('gatewaysView.kbbc5dc', [releaseTarget?.id, releaseTarget?.name]) }}</p>
-      <el-checkbox v-model="stopped">{{ $t('gatewaysView.k3d5521') }}</el-checkbox>
+    <el-dialog v-model="releaseVisible" :title="$t('gatewaysView.releaseGatewaySession')" width="620px" :close-on-click-modal="false">
+      <el-alert type="warning" :closable="false" :title="$t('gatewaysView.releasingInvalidatesOldSessionLets')" />
+      <p>{{ $t('gatewaysView.target', [releaseTarget?.id, releaseTarget?.name]) }}</p>
+      <el-checkbox v-model="stopped">{{ $t('gatewaysView.confirmedOldGatewayProcessField') }}</el-checkbox>
       <el-alert v-if="mutationError" :title="mutationError" type="error" :closable="false" />
-      <template #footer><el-button :disabled="busy" @click="releaseVisible = false">{{ $t('gatewaysView.k4d0b46') }}</el-button><el-button type="danger" :disabled="!stopped" :loading="busy" @click="release">{{ $t('gatewaysView.k801a22') }}</el-button></template>
+      <template #footer><el-button :disabled="busy" @click="releaseVisible = false">{{ $t('gatewaysView.cancel') }}</el-button><el-button type="danger" :disabled="!stopped" :loading="busy" @click="release">{{ $t('gatewaysView.releaseSessionStoppedProcess') }}</el-button></template>
     </el-dialog>
 
-    <el-dialog v-if="detail" v-model="detailsVisible" :title="$t('gatewaysView.kc3a1fc', [detail.id, detail.name])" width="1080px" top="4vh" @closed="closeDetails">
-      <el-alert v-if="stale" :title="$t('gatewaysView.kaaa1d1')" type="warning" :closable="false" />
+    <el-dialog v-if="detail" v-model="detailsVisible" :title="$t('gatewaysView.gateway3', [detail.id, detail.name])" width="1080px" top="4vh" @closed="closeDetails">
+      <el-alert v-if="stale" :title="$t('gatewaysView.connectionConfigStatusNotUpdated')" type="warning" :closable="false" />
       <el-descriptions :column="3" border>
-        <el-descriptions-item :label="$t('gatewaysView.k7b19fd')">{{ connectionLabel(detail) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k534682')">{{ time(detail.lastSeenTs) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k74be69')">{{ time(detail.leaseUntilTs) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.kaea9d8')">{{ detail.agentVersion ?? $t('gatewaysView.kaf807e') }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k8b977d')">{{ configurationLabel(detail) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k8841e7')">{{ detail.capabilities.includes('engineering-v1') ? $t('gatewaysView.ka9aab1') : detail.agentVersion ? $t('gatewaysView.k5b82c5') : $t('gatewaysView.kaf807e') }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k0ba548')">{{ detail.pendingBatches < 0 ? $t('gatewaysView.kaf807e') : $t('gatewaysView.k7b4e1f', [detail.pendingBatches, bytes(detail.pendingBytes)]) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k9bab88')">{{ time(detail.oldestPendingTs) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.kf1aa52')">{{ $t('gatewaysView.k7b4e1f', [detail.inboxBatches, bytes(detail.inboxBytes)]) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k5bfdb5')" :span="3"><code class="digest">{{ detail.currentRevision }}</code></el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.kdb2092')" :span="3"><code class="digest">{{ detail.appliedRevision ?? $t('gatewaysView.k98832f') }}</code></el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.centerConnection')">{{ connectionLabel(detail) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.lastHeartbeat')">{{ time(detail.lastSeenTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.leaseExpires')">{{ time(detail.leaseUntilTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.processVersion2')">{{ detail.agentVersion ?? $t('gatewaysView.notReported') }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.configConfirmation')">{{ configurationLabel(detail) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.remoteProject')">{{ detail.capabilities.includes('engineering-v1') ? $t('gatewaysView.supported') : detail.agentVersion ? $t('gatewaysView.gatewayUpgradeRequired') : $t('gatewaysView.notReported') }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.uploadBacklog')">{{ detail.pendingBatches < 0 ? $t('gatewaysView.notReported') : $t('gatewaysView.batches2', [detail.pendingBatches, bytes(detail.pendingBytes)]) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.oldestPending')">{{ time(detail.oldestPendingTs) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.pendingCenter2')">{{ $t('gatewaysView.batches2', [detail.inboxBatches, bytes(detail.inboxBytes)]) }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.centerConfigDigest')" :span="3"><code class="digest">{{ detail.currentRevision }}</code></el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.latestConfirmationDigest')" :span="3"><code class="digest">{{ detail.appliedRevision ?? $t('gatewaysView.notConfirmedYet') }}</code></el-descriptions-item>
       </el-descriptions>
-      <el-alert v-if="detail.reportedError" :title="$t('gatewaysView.kf9a96b', [detail.reportedError])" type="warning" :closable="false" />
-      <el-alert v-if="detail.inboxError" :title="$t('gatewaysView.k303566', [detail.inboxError])" type="error" :closable="false" />
+      <el-alert v-if="detail.reportedError" :title="$t('gatewaysView.gatewayReports', [detail.reportedError])" type="warning" :closable="false" />
+      <el-alert v-if="detail.inboxError" :title="$t('gatewaysView.centerHandling', [detail.inboxError])" type="error" :closable="false" />
       <div class="toolbar" style="margin-top: 18px">
-        <strong>{{ $t('gatewaysView.k571870') }}</strong>
+        <strong>{{ $t('gatewaysView.devicesCurrentlyAcquiredByGateway') }}</strong>
         <el-input
           v-model="deviceKeyword" size="small" clearable :placeholder="$t('gatewaysView.deviceFilter')"
           style="width: 180px; margin-left: 8px" data-test="gateway-device-filter" />
         <span class="spacer" />
-        <el-button :disabled="busy" @click="router.push({ path: '/config/devices', query: { gatewayId: String(detail.id) } })">{{ $t('gatewaysView.k5ee80f') }}</el-button>
+        <el-button :disabled="busy" @click="router.push({ path: '/config/devices', query: { gatewayId: String(detail.id) } })">{{ $t('gatewaysView.openDeviceConfig') }}</el-button>
       </div>
-      <el-table :data="filteredAssigned" :empty-text="$t('gatewaysView.k77f270')" max-height="320" data-test="gateway-devices">
-        <el-table-column prop="name" :label="$t('gatewaysView.k01f2c1')" min-width="180" show-overflow-tooltip />
+      <el-table :data="filteredAssigned" :empty-text="$t('gatewaysView.noDevicesCurrentlyAcquiredBy')" max-height="320" data-test="gateway-devices">
+        <el-table-column prop="name" :label="$t('gatewaysView.device')" min-width="180" show-overflow-tooltip />
         <el-table-column :label="$t('gatewaysView.configuredPath')" width="110" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag v-if="row.configuredStandby" type="warning">{{ $t('gatewaysView.configuredStandby') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('gatewaysView.kb0c431')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('gatewaysView.protocol')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ protocolLabel(row.protocol) }}</template>
         </el-table-column>
-        <el-table-column prop="tagCount" :label="$t('gatewaysView.k8cff1c')" width="75" show-overflow-tooltip />
-        <el-table-column :label="$t('gatewaysView.k62e951')" width="120" show-overflow-tooltip>
+        <el-table-column prop="tagCount" :label="$t('gatewaysView.tags')" width="75" show-overflow-tooltip />
+        <el-table-column :label="$t('gatewaysView.status')" width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag :class="{ 'tag-quiet': row.enabled && row.online && !stale }" :type="!row.enabled ? 'info' : stale ? 'warning' : row.online ? undefined : 'danger'">{{ !row.enabled ? $t('gatewaysView.kd989e5') : stale ? $t('gatewaysView.k98f3fb') : row.online ? $t('gatewaysView.k0373ff') : $t('gatewaysView.k6fbfd1') }}</el-tag>
+            <el-tag
+              :class="{ 'tag-quiet': row.enabled && row.online && !stale }"
+              :type="!row.enabled ? 'info' : stale ? 'warning' : row.online ? undefined : 'danger'"
+            >{{ !row.enabled ? $t('gatewaysView.disable') : stale ? $t('gatewaysView.refresh') : row.online ? $t('gatewaysView.online') : $t('gatewaysView.offlineWaiting') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="error" :label="$t('gatewaysView.k85a349')" min-width="150" show-overflow-tooltip />
-        <el-table-column :label="$t('gatewaysView.kf3ea6d')" width="140" show-overflow-tooltip>
+        <el-table-column prop="error" :label="$t('gatewaysView.collectionHint')" min-width="150" show-overflow-tooltip />
+        <el-table-column :label="$t('gatewaysView.actions2')" width="140" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-button link type="primary" :disabled="busy" @click="assignmentId = row.id; assignmentVisible = true">{{ $t('gatewaysView.k5ad09b') }}</el-button>
+            <el-button link type="primary" :disabled="busy" @click="assignmentId = row.id; assignmentVisible = true">{{ $t('gatewaysView.changeCollectionSite') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
       <template v-if="detail.deadLetterBatches > 0 || deadLetters.length">
         <div class="toolbar" style="margin-top: 18px"><strong>{{ $t('designReview2.deadLetters') }}</strong>
           <span class="tiny muted" style="margin-left: 8px">{{ $t('designReview2.deadLetterHint') }}</span><span class="spacer" />
-          <el-button size="small" :loading="deadLetterLoading" @click="loadDeadLetters()">{{ $t('gatewaysView.kacce65') }}</el-button></div>
+          <el-button size="small" :loading="deadLetterLoading" @click="loadDeadLetters()">{{ $t('gatewaysView.refreshGateways') }}</el-button></div>
         <el-alert v-if="deadLetterError" :title="deadLetterError" type="error" :closable="false" show-icon data-test="gateway-dead-letter-error" />
         <el-table :data="deadLetters" v-loading="deadLetterLoading" max-height="280" data-test="gateway-dead-letters">
           <el-table-column prop="sequence" :label="$t('designReview2.deadLetterSeq')" width="90" />
-          <el-table-column :label="$t('gatewaysView.k01f2c1')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ assigned.find(d => d.id === row.deviceId)?.name ?? `#${row.deviceId}` }}</template></el-table-column>
+          <el-table-column :label="$t('gatewaysView.device')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ assigned.find(d => d.id === row.deviceId)?.name ?? `#${row.deviceId}` }}</template></el-table-column>
           <el-table-column :label="$t('designReview2.deadLetterFailedAt')" width="170"><template #default="{ row }">{{ time(row.failedTs) }}</template></el-table-column>
           <el-table-column prop="attempts" :label="$t('designReview2.deadLetterAttempts')" width="90" />
-          <el-table-column prop="error" :label="$t('gatewaysView.k85a349')" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="error" :label="$t('gatewaysView.collectionHint')" min-width="220" show-overflow-tooltip />
           <el-table-column :label="$t('designReview2.deadLetterSize')" width="90"><template #default="{ row }">{{ bytes(row.payloadBytes) }}</template></el-table-column>
-          <el-table-column :label="$t('gatewaysView.kf3ea6d')" width="150"><template #default="{ row }">
+          <el-table-column :label="$t('gatewaysView.actions2')" width="150"><template #default="{ row }">
             <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-view" @click="viewDeadLetter(row)">{{ $t('designReview2.deadLetterView') }}</el-button>
             <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-preview" @click="previewLetter(row)">{{ $t('designReview2.deadLetterPreview') }}</el-button>
             <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-replay" @click="replayLetter(row)">{{ $t('designReview2.deadLetterReplay') }}</el-button>
@@ -138,13 +145,13 @@
           <el-button :loading="deadLettersLoadingOlder" data-test="gateway-dead-letter-older" @click="loadDeadLetters(true)">{{ $t('designReview2.loadOlder') }}</el-button>
         </div>
       </template>
-      <template #footer><el-button :disabled="busy" @click="refresh()">{{ $t('gatewaysView.k00d6e6') }}</el-button><el-button @click="detailsVisible = false">{{ $t('gatewaysView.k6c14bd') }}</el-button></template>
+      <template #footer><el-button :disabled="busy" @click="refresh()">{{ $t('gatewaysView.refreshDetails') }}</el-button><el-button @click="detailsVisible = false">{{ $t('gatewaysView.close') }}</el-button></template>
     </el-dialog>
     <el-dialog v-model="payloadVisible" :title="$t('designReview2.deadLetterPayload', [payloadLetter?.sequence])" width="760px" append-to-body data-test="gateway-dead-letter-payload">
       <el-descriptions v-if="payloadLetter" :column="2" border size="small">
         <el-descriptions-item :label="$t('designReview2.deadLetterReceivedAt')">{{ time(payloadLetter.receivedTs) }}</el-descriptions-item>
         <el-descriptions-item :label="$t('designReview2.deadLetterFailedAt')">{{ time(payloadLetter.failedTs) }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('gatewaysView.k85a349')" :span="2">{{ payloadLetter.error ?? '--' }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('gatewaysView.collectionHint')" :span="2">{{ payloadLetter.error ?? '--' }}</el-descriptions-item>
       </el-descriptions>
       <pre class="payload">{{ prettyPayload }}</pre>
     </el-dialog>
@@ -196,10 +203,10 @@ const filteredAssigned = computed(() => {
 const estimatedNow = () => serverAtRead + Math.max(0, tick.value - refreshedAt)
 const connected = (gateway: GatewayInfo) => !stale.value && gateway.enabled && gateway.connected && gateway.leaseUntilTs > estimatedNow()
 const confirmed = (gateway: GatewayInfo) => connected(gateway) && gateway.appliedRevision === gateway.currentRevision
-function connectionLabel(gateway: GatewayInfo): string { return !gateway.enabled ? tr('gatewaysView.kd989e5') : stale.value ? tr('gatewaysView.k98f3fb') : connected(gateway) ? tr('gatewaysView.k65fe35') : tr('gatewaysView.kf2f3e9') }
+function connectionLabel(gateway: GatewayInfo): string { return !gateway.enabled ? tr('gatewaysView.disable') : stale.value ? tr('gatewaysView.refresh') : connected(gateway) ? tr('gatewaysView.connected') : tr('gatewaysView.notConnected') }
 function connectionType(gateway: GatewayInfo): 'info' | 'warning' | undefined { return !gateway.enabled ? 'info' : stale.value ? 'warning' : connected(gateway) ? undefined : 'warning' }
-function configurationLabel(gateway: GatewayInfo): string { return stale.value ? tr('gatewaysView.k98f3fb') : confirmed(gateway) ? tr('gatewaysView.k5d9a97') : !gateway.appliedRevision ? tr('gatewaysView.k98832f') : gateway.appliedRevision !== gateway.currentRevision ? tr('gatewaysView.k8f3128') : tr('gatewaysView.k4724f4') }
-function time(ts?: number | null): string { return ts && ts > 0 ? formatTime(ts) : tr('gatewaysView.kaf807e') }
+function configurationLabel(gateway: GatewayInfo): string { return stale.value ? tr('gatewaysView.refresh') : confirmed(gateway) ? tr('gatewaysView.currentConfigConfirmed') : !gateway.appliedRevision ? tr('gatewaysView.notConfirmedYet') : gateway.appliedRevision !== gateway.currentRevision ? tr('gatewaysView.configPendingApply') : tr('gatewaysView.versionMatchesConnectionLost') }
+function time(ts?: number | null): string { return ts && ts > 0 ? formatTime(ts) : tr('gatewaysView.notReported') }
 function bytes(value: number): string { return value < 1024 ? `${value} B` : value < 1048576 ? `${(value / 1024).toFixed(1)} KiB` : `${(value / 1048576).toFixed(1)} MiB` }
 async function refresh(force = false, background = false): Promise<void> {
   if (!alive || busy.value && !force) return
@@ -209,13 +216,13 @@ async function refresh(force = false, background = false): Promise<void> {
     if (!alive || current !== generation) return
     rows.value = list; assigned.value = devices; readError.value = ''; lastRead.value = Date.now(); refreshedAt = Date.now()
     serverAtRead = (list[0]?.serverTs ?? Date.now()) + Math.max(0, refreshedAt - started)
-  } catch (e) { if (alive && current === generation && !request.signal.aborted) readError.value = errorMessage(e, tr('gatewaysView.k88ab6a')) }
+  } catch (e) { if (alive && current === generation && !request.signal.aborted) readError.value = errorMessage(e, tr('gatewaysView.failedReadGatewayStatus')) }
   finally { if (alive && current === generation && !background) loading.value = false }
 }
 function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; mutationError.value = '' }
 function openCreate(): void { editing.value = null; name.value = ''; mutationError.value = ''; editVisible.value = true }
 function openEdit(gateway: GatewayInfo): void { editing.value = { ...gateway }; name.value = gateway.name; mutationError.value = ''; editVisible.value = true }
-function uncertain(e: unknown): string { return tr('gatewaysView.kc70c7d', [errorMessage(e)]) }
+function uncertain(e: unknown): string { return tr('gatewaysView.refreshVerifyActualStateWill', [errorMessage(e)]) }
 // 关闭网关编辑弹窗时保留未保存的输入：新建中断或误点遮罩不再直接丢数据。
 const editDialog = useEditDialog({
   visible: editVisible,
@@ -223,14 +230,14 @@ const editDialog = useEditDialog({
   snapshot: () => JSON.stringify({ id: editing.value?.id ?? null, name: name.value }),
   save: saveName
 })
-function validKey(id: number, token: string): void { if (!Number.isInteger(id) || id < 1 || typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,256}$/.test(token)) throw new Error(tr('gatewaysView.k536f6c')) }
+function validKey(id: number, token: string): void { if (!Number.isInteger(id) || id < 1 || typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,256}$/.test(token)) throw new Error(tr('gatewaysView.gatewayKeyInfoReturnedBy')) }
 async function saveName(): Promise<void> {
-  const value = name.value.trim(); if (!value || value.length > 100 || busy.value) { if (!busy.value) mutationError.value = tr('gatewaysView.k00c4a5'); return }
+  const value = name.value.trim(); if (!value || value.length > 100 || busy.value) { if (!busy.value) mutationError.value = tr('gatewaysView.gatewayNameMust1100'); return }
   const original = editing.value; begin()
   try {
     if (original) await gatewayApi.update(original, value, original.enabled)
     else { const created = await gatewayApi.create(value); validKey(created.id, created.token); if (alive) { copyError.value = ''; secret.value = { ...created, name: value } } }
-    if (alive) { editVisible.value = false; ElMessage.success(original ? tr('gatewaysView.kd7a82a') : tr('gatewaysView.k65f12b')); await refresh(true) }
+    if (alive) { editVisible.value = false; ElMessage.success(original ? tr('gatewaysView.nameSaved') : tr('gatewaysView.gatewayCreated')); await refresh(true) }
   } catch (e) { if (alive) { mutationError.value = uncertain(e); await refresh(true) } }
   finally { if (alive) busy.value = false }
 }
@@ -241,22 +248,22 @@ async function action(gateway: GatewayInfo, command: unknown): Promise<void> {
   begin(); let submitted = false
   try {
     const rotate = command === 'rotate'
-    await ElMessageBox.confirm(rotate ? tr('gatewaysView.k73beb2', [gateway.id, gateway.name])
-      : tr('gatewaysView.k62286a', [gateway.enabled ? tr('gatewaysView.kd989e5') : tr('gatewaysView.kd4e9ca'), gateway.id, gateway.name, gateway.enabled ? tr('gatewaysView.k6ed696') : tr('gatewaysView.kdd6c0d')]),
-      rotate ? tr('gatewaysView.k069cd7') : gateway.enabled ? tr('gatewaysView.kd5060b') : tr('gatewaysView.ke5b2f6'), { type: 'warning', confirmButtonText: rotate ? tr('gatewaysView.ka792d6') : tr('gatewaysView.k3161d3') })
+    await ElMessageBox.confirm(rotate ? tr('gatewaysView.rotateKeyGatewayCenterRejects', [gateway.id, gateway.name])
+      : tr('gatewaysView.gateway', [gateway.enabled ? tr('gatewaysView.disable') : tr('gatewaysView.enable'), gateway.id, gateway.name, gateway.enabled ? tr('gatewaysView.centerWillRejectOldIdentity') : tr('gatewaysView.newControlAcceptedOnlyAfter')]),
+      rotate ? tr('gatewaysView.rotateGatewayKey') : gateway.enabled ? tr('gatewaysView.disableGateway') : tr('gatewaysView.enableGateway'), { type: 'warning', confirmButtonText: rotate ? tr('gatewaysView.confirmRotation') : tr('gatewaysView.confirmOperation') })
     if (!alive) return
     submitted = true
     actionError.value = ''
     if (rotate) { const result = await gatewayApi.rotate(original); validKey(original.id, result.token); if (alive) { copyError.value = ''; secret.value = { id: original.id, name: original.name, token: result.token } } }
     else await gatewayApi.update(original, original.name, !original.enabled)
-    if (alive) { actionError.value = ''; ElMessage.success(rotate ? tr('gatewaysView.k96d56b') : tr('gatewaysView.k1f10ac')); await refresh(true) }
+    if (alive) { actionError.value = ''; ElMessage.success(rotate ? tr('gatewaysView.keyRotatedSaveNewKey') : tr('gatewaysView.gatewaySettingsUpdated')); await refresh(true) }
   } catch (e) { if (e !== 'cancel' && e !== 'close' && alive) { actionError.value = submitted ? uncertain(e) : errorMessage(e, tr('gatewaysView.actionFailed')); await refresh(true) } }
   finally { if (alive) busy.value = false }
 }
 async function release(): Promise<void> {
   if (!stopped.value || !releaseTarget.value || busy.value) return
   const original = releaseTarget.value; begin()
-  try { await gatewayApi.release(original); if (alive) { releaseVisible.value = false; ElMessage.success(tr('gatewaysView.k6dea6d')); await refresh(true) } }
+  try { await gatewayApi.release(original); if (alive) { releaseVisible.value = false; ElMessage.success(tr('gatewaysView.previousSessionReleased')); await refresh(true) } }
   catch (e) { if (alive) { mutationError.value = uncertain(e); await refresh(true) } }
   finally { if (alive) busy.value = false }
 }
@@ -344,8 +351,8 @@ function closeDetails(): void { if (detailsVisible.value) return; const query = 
 async function copyKey(): Promise<void> {
   if (!secret.value) return
   copyError.value = ''
-  try { await navigator.clipboard.writeText(secret.value.token); ElMessage.success(tr('gatewaysView.k1f5ce4')) }
-  catch { copyError.value = tr('gatewaysView.k209284') }
+  try { await navigator.clipboard.writeText(secret.value.token); ElMessage.success(tr('gatewaysView.keyCopied')) }
+  catch { copyError.value = tr('gatewaysView.copyFailedDownloadKeyRecord') }
 }
 function downloadKey(): void { if (!secret.value) return; downloadBlob(new Blob([JSON.stringify({ gatewayId: secret.value.id, serverUrl: centreUrl, token: secret.value.token }, null, 2)], { type: 'application/json' }), `scada-gateway-${secret.value.id}-key.json`) }
 watch(() => route.query.gatewayId, value => { const id = typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : null; detailId.value = id; detailsVisible.value = id !== null; void refresh() }, { immediate: true })

@@ -81,5 +81,8 @@ internal static class ScadaWiring
         services.AddSingleton<Scada.Server.Health.CertificateExpiryHealth>();
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Health.CertificateExpiryHealth>());
         services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Health.CertificateExpiryHealth>());
+        // 审计发件箱投递健康：连续投不出去时在看板上告警，避免审计静默积压。
+        services.AddSingleton<Scada.Server.Health.AuditOutboxHealth>();
+        services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Health.AuditOutboxHealth>());
     }
 }

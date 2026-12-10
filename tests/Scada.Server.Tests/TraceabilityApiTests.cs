@@ -25,7 +25,7 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         {
             var response = await admin.PostAsJsonAsync("/api/tags", new
             {
-                deviceId, name = "outcome-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister", address = 102,
+                deviceId, name = "outcome-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister", address = site.NextTagAddress(),
                 dataType = "UInt16", scale = 1, offset = 0, writable = true, archiveMode = "None", deadband = 0, archivePeriodSec = 600
             });
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
@@ -95,7 +95,7 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         {
             var response = await admin.PostAsJsonAsync("/api/tags", new
             {
-                deviceId = site.DeviceA, name = "scanner-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister", address = 101,
+                deviceId = site.DeviceA, name = "scanner-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister", address = site.NextTagAddress(),
                 dataType = "UInt16", scale = 1, offset = 0, writable = true, archiveMode = "None", deadband = 0, archivePeriodSec = 600
             });
             Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
@@ -145,7 +145,7 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         }
         async Task<int> Trigger(int deviceId) => (await Ok(await admin.PostAsJsonAsync("/api/tags", new
         {
-            deviceId, name = "trace-trigger-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister", address = 100,
+            deviceId, name = "trace-trigger-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister", address = site.NextTagAddress(),
             dataType = "UInt16", scale = 1, offset = 0, writable = true, archiveMode = "None", deadband = 0, archivePeriodSec = 600
         }))).GetProperty("id").GetInt32();
         var triggerA = await Trigger(site.DeviceA);

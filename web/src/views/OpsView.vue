@@ -5,48 +5,57 @@
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="ops-action-error" />
     <div class="panel" data-test="ha-panel">
       <div class="toolbar">
-        <h3>{{ $t('opsView.k64ad17') }}</h3>
+        <h3>{{ $t('opsView.redundancyStatus') }}</h3>
         <el-tag v-if="ha" :class="{ 'tag-quiet': ha.role !== 'Standby' }" :type="roleType" size="small" data-test="ha-role">{{ roleLabel }}</el-tag>
-        <span v-if="ha?.enabled" class="tiny muted">{{ $t('opsView.kad493f', [ha.nodeId, ha.term]) }}</span>
+        <span v-if="ha?.enabled" class="tiny muted">{{ $t('opsView.nodeTerm', [ha.nodeId, ha.term]) }}</span>
         <span class="spacer" />
-        <el-button @click="refresh()">{{ $t('opsView.k38108e') }}</el-button>
-        <el-button v-if="ha?.enabled && ha.role === 'Primary'" type="warning" :loading="haBusy" data-test="ha-switchover" @click="act('switchover')">{{ $t('opsView.k353b2a') }}</el-button>
-        <el-button v-if="ha?.enabled && ha.role === 'Standby'" type="danger" :loading="haBusy" data-test="ha-promote" @click="act('promote')">{{ $t('opsView.k10d585') }}</el-button>
+        <el-button @click="refresh()">{{ $t('opsView.refresh') }}</el-button>
+        <el-button v-if="ha?.enabled && ha.role === 'Primary'" type="warning" :loading="haBusy" data-test="ha-switchover" @click="act('switchover')">{{ $t('opsView.switchStandby') }}</el-button>
+        <el-button v-if="ha?.enabled && ha.role === 'Standby'" type="danger" :loading="haBusy" data-test="ha-promote" @click="act('promote')">{{ $t('opsView.takeOverHere') }}</el-button>
       </div>
       <el-alert v-if="ha && !ha.enabled" type="info" :closable="false" show-icon data-test="ha-standalone"
-        :title="$t('opsView.kb62818')" />
+        :title="$t('opsView.standaloneDeploymentRedundancyNotEnabled')" />
       <template v-if="ha?.enabled">
         <el-descriptions :column="3" size="small" border>
-          <el-descriptions-item :label="$t('opsView.k58e5db')">{{ ha.peer ? $t('opsView.k5130ef', [ha.peer.nodeId, roleText(ha.peer.role), ha.peer.term]) : $t('opsView.k358801') }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.k66211a')">{{ ha.peerUrl }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.k534682')">{{ ha.peerSeenTs ? formatTime(ha.peerSeenTs) : '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.k797c58')">{{ ha.witness ?? $t('opsView.k397eb7') }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.k308cac')">{{ ha.lease ? $t('opsView.kc3c163', [ha.lease.holder, ha.lease.term, formatTime(ha.lease.expiresTs), ha.lease.handoverTo ? $t('opsView.k3c2e40', [ha.lease.handoverTo]) : '']) : '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.kc79d88')">{{ ha.autoFailover ? $t('opsView.k256783') : $t('opsView.k6c14bd') }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.kaafdc7')">{{ $t('opsView.kd7b6ad', [ha.configSyncTs ? formatTime(ha.configSyncTs) : '-', ha.configApplied]) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.kb51418')">{{ $t('opsView.k81d109', [ha.historySyncTs ? formatTime(ha.historySyncTs) : '-', ha.historyRowsBehind]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.peer')">{{ ha.peer ? $t('opsView.term2', [ha.peer.nodeId, roleText(ha.peer.role), ha.peer.term]) : $t('opsView.unreachable') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.peerAddress')">{{ ha.peerUrl }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.lastHeartbeat')">{{ ha.peerSeenTs ? formatTime(ha.peerSeenTs) : '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.arbitration')">{{ ha.witness ?? $t('opsView.noneManualSwitchoverOnly') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.lease')">{{ ha.lease ? $t('opsView.termUntil', [ha.lease.holder, ha.lease.term, formatTime(ha.lease.expiresTs), ha.lease.handoverTo ? $t('opsView.handedOver', [ha.lease.handoverTo]) : '']) : '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.automaticFailover')">{{ ha.autoFailover ? $t('opsView.on') : $t('opsView.close') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.configReplication')">{{ $t('opsView.appliedTimes', [ha.configSyncTs ? formatTime(ha.configSyncTs) : '-', ha.configApplied]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.historyReplication')">{{ $t('opsView.rowsBehind', [ha.historySyncTs ? formatTime(ha.historySyncTs) : '-', ha.historyRowsBehind]) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('haOps.runtimeBehind')">{{ $t('haOps.runtimeBehindValue', [ha.runtimeRowsBehind ?? 0]) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('haOps.spoolBehind')">{{ $t('haOps.spoolBehindValue', [ha.peerSpoolApproxCount ?? 0, ha.peerSpoolBytes ?? 0]) }}</el-descriptions-item>
           <el-descriptions-item :label="$t('haOps.sessionTrust')">{{ ha.runtimeSessionsTrusted === false ? $t('haOps.sessionPaused') : $t('haOps.sessionTrusted') }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('opsView.k5387b4')">{{ ha.switchovers }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('opsView.switchCount')">{{ ha.switchovers }}</el-descriptions-item>
         </el-descriptions>
         <el-alert type="info" :closable="false" show-icon data-test="ha-peer-transport"
           :title="$t('opsView.peerTransportHint')" style="margin-top: 8px" />
-        <el-alert v-if="ha.witnessError" type="error" :closable="false" :title="$t('opsView.k98e6fc', [ha.witnessError])" style="margin-top: 8px" />
-        <el-alert v-if="ha.replicationError" type="warning" :closable="false" :title="$t('opsView.k9f2469', [ha.replicationError])" style="margin-top: 8px" />
+        <el-alert v-if="ha.witnessError" type="error" :closable="false" :title="$t('opsView.arbitrationUnavailable', [ha.witnessError])" style="margin-top: 8px" />
+        <el-alert v-if="ha.replicationError" type="warning" :closable="false" :title="$t('opsView.copyFailed', [ha.replicationError])" style="margin-top: 8px" />
         <el-alert v-if="ha.runtimeSessionsTrusted === false" type="error" :closable="false" show-icon data-test="ha-sessions-untrusted" :title="$t('haOps.sessionPausedHint')" style="margin-top: 8px">
           <el-button type="danger" size="small" :loading="haBusy" data-test="ha-trust-sessions" @click="trustSessions">{{ $t('haOps.sessionTrustAction') }}</el-button>
         </el-alert>
-        <el-alert v-if="healthError" type="error" :closable="false" show-icon :title="healthError" data-test="ops-health-error" style="margin-top: 8px" />
-        <el-alert v-for="warning in certWarnings" :key="warning.code" type="warning" :closable="false" show-icon :title="warning.message" data-test="ops-cert-warning" style="margin-top: 8px" />
-        <el-table :data="ha.events" size="small" style="margin-top: 8px" max-height="240" :empty-text="readError || $t('opsView.kfad64b')" data-test="ha-events">
-          <el-table-column :label="$t('opsView.k89b4aa')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
-          <el-table-column :label="$t('opsView.ke4e46c')" width="100" show-overflow-tooltip><template #default="{ row }">{{ eventKind(row.kind) }}</template></el-table-column>
-          <el-table-column prop="message" :label="$t('opsView.k163aec')" min-width="300" show-overflow-tooltip />
-          <el-table-column prop="term" :label="$t('opsView.k287da7')" width="70" show-overflow-tooltip />
-          <el-table-column :label="$t('opsView.k06858d')" width="120" show-overflow-tooltip><template #default="{ row }">{{ row.actor ?? $t('opsView.actorSystem') }}</template></el-table-column>
+        <el-table :data="ha.events" size="small" style="margin-top: 8px" max-height="240" :empty-text="readError || $t('opsView.noEvents')" data-test="ha-events">
+          <el-table-column :label="$t('opsView.time')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+          <el-table-column :label="$t('opsView.type')" width="100" show-overflow-tooltip><template #default="{ row }">{{ eventKind(row.kind) }}</template></el-table-column>
+          <el-table-column prop="message" :label="$t('opsView.content')" min-width="300" show-overflow-tooltip />
+          <el-table-column prop="term" :label="$t('opsView.term')" width="70" show-overflow-tooltip />
+          <el-table-column :label="$t('opsView.operator')" width="120" show-overflow-tooltip><template #default="{ row }">{{ row.actor ?? $t('opsView.actorSystem') }}</template></el-table-column>
         </el-table>
       </template>
+    </div>
+
+    <div class="panel" data-test="ops-health-panel">
+      <div class="toolbar"><h3>{{ $t('opsView.healthWarnings') }}</h3></div>
+      <el-alert v-if="healthError" type="error" :closable="false" show-icon :title="healthError" data-test="ops-health-error" />
+      <p v-else-if="!healthWarnings.length" class="tiny muted" data-test="ops-health-empty">{{ $t('opsView.noHealthWarnings') }}</p>
+      <el-alert v-for="warning in shownHealthWarnings" :key="warning.code" type="warning" :closable="false" show-icon
+        :title="warning.message" data-test="ops-health-warning" style="margin-top: 8px">
+        <span class="tiny muted">{{ warning.code }}</span>
+      </el-alert>
+      <p v-if="hiddenHealthWarningCount" class="tiny muted" data-test="ops-health-more">{{ $t('opsView.moreHealthWarnings', [hiddenHealthWarningCount]) }}</p>
     </div>
 
     <div class="panel" data-test="desktop-clients-panel">
@@ -101,32 +110,32 @@
       <el-alert v-if="backupSecurityError" type="error" show-icon :closable="false" :title="backupSecurityError" data-test="backup-security-error" style="margin-bottom: 8px" />
       <el-alert v-else-if="backupSecurity?.plaintextRisk" type="warning" show-icon :closable="false" :title="$t('opsView.plaintextRisk')" data-test="backup-plaintext-risk" style="margin-bottom: 8px" />
       <div class="toolbar">
-        <h3>{{ $t('opsView.k3199f6') }}</h3>
-        <span class="hint">{{ $t('opsView.ka93a8d', [targets.length ? targets.map(t => $t('opsView.k86a85f', [t.name, targetKind(t.kind), t.keepLatest])).join('、') : $t('opsView.k63595e')]) }}</span>
+        <h3>{{ $t('opsView.backupRestoreDrill') }}</h3>
+        <span class="hint">{{ $t('opsView.offSiteTarget', [targets.length ? targets.map(t => $t('opsView.retain', [t.name, targetKind(t.kind), t.keepLatest])).join('、') : $t('opsView.notConfigured')]) }}</span>
         <span class="spacer" />
         <el-button :loading="diagnosticsBusy" data-test="diagnostics-download" @click="downloadDiagnostics()">{{ $t('opsView.downloadDiagnostics') }}</el-button>
-        <el-button type="primary" :loading="running" data-test="backup-run" @click="runBackup()">{{ $t('opsView.k982e93') }}</el-button>
+        <el-button type="primary" :loading="running" data-test="backup-run" @click="runBackup()">{{ $t('opsView.backUpDrillNow') }}</el-button>
       </div>
-      <el-table :data="runs" size="small" :empty-text="readError && !runs.length ? readError : $t('opsView.ke8e754')" data-test="backup-runs">
-        <el-table-column :label="$t('opsView.k89b4aa')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(Date.parse(row.finishedAt)) }}</template></el-table-column>
-        <el-table-column prop="trigger" :label="$t('opsView.k27eccf')" width="70" show-overflow-tooltip />
-        <el-table-column :label="$t('opsView.k9ce1ae')" min-width="240" show-overflow-tooltip><template #default="{ row }">{{ row.fileName ?? '—' }} <span class="tiny muted">{{ row.bytes ? formatBytes(row.bytes) : '' }}</span></template></el-table-column>
-        <el-table-column :label="$t('opsView.k971ee3')" width="130" show-overflow-tooltip><template #default="{ row }">
-          <el-tag v-if="row.drill" size="small" :type="row.drill.ok ? 'success' : 'danger'">{{ row.drill.ok ? $t('opsView.kcb29e9', [row.drill.durationMs]) : $t('opsView.k3e3c80') }}</el-tag><span v-else>{{ $t('opsView.kfb37bd') }}</span>
+      <el-table :data="runs" size="small" :empty-text="readError && !runs.length ? readError : $t('opsView.noBackupRecords')" data-test="backup-runs">
+        <el-table-column :label="$t('opsView.time')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(Date.parse(row.finishedAt)) }}</template></el-table-column>
+        <el-table-column prop="trigger" :label="$t('opsView.trigger')" width="70" show-overflow-tooltip />
+        <el-table-column :label="$t('opsView.backupPackage')" min-width="240" show-overflow-tooltip><template #default="{ row }">{{ row.fileName ?? '—' }} <span class="tiny muted">{{ row.bytes ? formatBytes(row.bytes) : '' }}</span></template></el-table-column>
+        <el-table-column :label="$t('opsView.restoreDrill')" width="130" show-overflow-tooltip><template #default="{ row }">
+          <el-tag v-if="row.drill" size="small" :type="row.drill.ok ? 'success' : 'danger'">{{ row.drill.ok ? $t('opsView.passedMs', [row.drill.durationMs]) : $t('opsView.failed') }}</el-tag><span v-else>{{ $t('opsView.notDrilled') }}</span>
         </template></el-table-column>
-        <el-table-column :label="$t('opsView.ka4168e')" min-width="200" show-overflow-tooltip><template #default="{ row }">
+        <el-table-column :label="$t('opsView.offSite')" min-width="200" show-overflow-tooltip><template #default="{ row }">
           <span v-if="!row.targets.length" class="muted">—</span>
           <el-tag v-for="t in row.targets" :key="t.target" size="small" :type="t.ok ? 'success' : 'danger'" style="margin-right: 4px" :title="t.error ?? ''">{{ t.target }}</el-tag>
         </template></el-table-column>
-        <el-table-column :label="$t('opsView.k26670d')" min-width="220" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ problems(row) }}</span></template></el-table-column>
+        <el-table-column :label="$t('opsView.description')" min-width="220" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ problems(row) }}</span></template></el-table-column>
       </el-table>
-      <div class="toolbar" style="margin-top: 8px"><strong class="tiny">{{ $t('opsView.k82e94d') }}</strong></div>
-      <el-table :data="backups" size="small" max-height="320" :empty-text="readError && !backups.length ? readError : $t('opsView.k488e58')" data-test="backup-list">
-        <el-table-column prop="fileName" :label="$t('opsView.k49deaf')" min-width="240" show-overflow-tooltip />
+      <div class="toolbar" style="margin-top: 8px"><strong class="tiny">{{ $t('opsView.localBackupPackages') }}</strong></div>
+      <el-table :data="backups" size="small" max-height="320" :empty-text="readError && !backups.length ? readError : $t('opsView.noBackupPackages')" data-test="backup-list">
+        <el-table-column prop="fileName" :label="$t('opsView.file')" min-width="240" show-overflow-tooltip />
         <el-table-column :label="$t('opsView.createdAt')" width="170" show-overflow-tooltip>
           <template #default="{ row }">{{ row.createdAt ? formatTime(Date.parse(row.createdAt)) : '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('opsView.kfd2070')" width="110" show-overflow-tooltip><template #default="{ row }">{{ formatBytes(row.bytes) }}</template></el-table-column>
+        <el-table-column :label="$t('opsView.size')" width="110" show-overflow-tooltip><template #default="{ row }">{{ formatBytes(row.bytes) }}</template></el-table-column>
         <el-table-column :label="$t('opsView.encryption')" width="90">
           <template #default="{ row }">
             <el-tag size="small" :type="row.encrypted ? 'success' : 'warning'" :data-test="row.encrypted ? 'backup-encrypted' : 'backup-plaintext'">
@@ -134,15 +143,15 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('opsView.kf3ea6d')" width="260" show-overflow-tooltip>
+        <el-table-column :label="$t('opsView.actions')" width="260" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-button size="small" :loading="drilling === row.fileName" :disabled="!!drilling && drilling !== row.fileName" data-test="backup-drill" @click="drill(row.fileName)">{{ $t('opsView.k971ee3') }}</el-button>
+            <el-button size="small" :loading="drilling === row.fileName" :disabled="!!drilling && drilling !== row.fileName" data-test="backup-drill" @click="drill(row.fileName)">{{ $t('opsView.restoreDrill') }}</el-button>
             <el-button size="small" :loading="verifying === row.fileName" :disabled="!!verifying && verifying !== row.fileName" data-test="backup-verify" @click="verify(row.fileName)">{{ $t('opsView.verify') }}</el-button>
             <el-button size="small" :loading="downloading === row.fileName" :disabled="!!downloading && downloading !== row.fileName" data-test="backup-download" @click="downloadBackup(row.fileName)">{{ $t('opsView.download') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <p class="tiny muted">{{ $t('opsView.k13006b') }} <code>/metrics</code>{{ $t('opsView.k84669a') }} <code>Scada:MetricsToken</code> {{ $t('opsView.k0d630f') }}</p>
+      <p class="tiny muted">{{ $t('opsView.monitoringPrometheusScrape') }} <code>/metrics</code>{{ $t('opsView.config') }} <code>Scada:MetricsToken</code> {{ $t('opsView.withBearerTokenMetricsDescribed') }}</p>
     </div>
   </div>
 </template>
@@ -187,7 +196,10 @@ const targets = ref<{ name: string; kind: string; keepLatest: number }[]>([])
 const backupSecurity = ref<BackupSecurity | null>(null)
 const backupSecurityError = ref('')
 const healthError = ref('')
-const certWarnings = ref<NonNullable<Health['warnings']>>([])
+const healthWarnings = ref<NonNullable<Health['warnings']>>([])
+// 画面运行错误可能一次报十几二十条：运维页只铺前 8 条，其余给数量，避免整页被告警淹没。
+const shownHealthWarnings = computed(() => healthWarnings.value.slice(0, 8))
+const hiddenHealthWarningCount = computed(() => Math.max(0, healthWarnings.value.length - shownHealthWarnings.value.length))
 const running = ref(false)
 const verifying = ref('')
 const downloading = ref('')
@@ -197,7 +209,7 @@ const haBusy = ref(false)
 const drilling = ref('')
 const readError = ref(''), statusError = ref(''), actionError = ref('')
 
-const roleText = (role: string) => ({ Primary: tr('opsView.k2e8a0c'), Standby: tr('opsView.k77c29d'), Standalone: tr('opsView.k59ff88') } as Record<string, string>)[role] ?? role
+const roleText = (role: string) => ({ Primary: tr('opsView.primary'), Standby: tr('opsView.standby'), Standalone: tr('opsView.standalone') } as Record<string, string>)[role] ?? role
 const eventKinds: Record<string, string> = { start: tr('opsView.eventStart'), stop: tr('opsView.eventStop'), promote: tr('opsView.eventPromote'), 'sessions-trusted': tr('haOps.eventSessionsTrusted'), 'sessions-untrusted': tr('haOps.eventSessionsUntrusted'), demote: tr('opsView.eventDemote'), handover: tr('opsView.eventHandover') }
 function eventKind(kind: string): string { return eventKinds[kind] ?? kind }
 function targetKind(kind: string): string {
@@ -262,8 +274,9 @@ async function refresh(): Promise<void> {
     ])
     ha.value = s; runs.value = r; backups.value = b; targets.value = t
     backupSecurity.value = security
-    certWarnings.value = (health?.warnings ?? []).filter(w =>
-      w.code.startsWith('report_signing_cert') || w.code.startsWith('external_tcp_tls_cert'))
+    // 全部系统告警都展示：证书、审计投递积压、HA、配置快照失败等。原先只看证书，且只在主备面板里渲染，
+    // 单机部署等于完全看不到 /health 的告警。
+    healthWarnings.value = health?.warnings ?? []
     readError.value = ''; statusError.value = ''
   } catch (e) {
     readError.value = errorMessage(e, tr('opsView.actionFailed'))
@@ -300,18 +313,18 @@ async function trustSessions(): Promise<void> {
 
 async function act(kind: 'switchover' | 'promote'): Promise<void> {
   if (haBusy.value) return
-  const title = kind === 'switchover' ? tr('opsView.k353b2a') : tr('opsView.k10d585')
+  const title = kind === 'switchover' ? tr('opsView.switchStandby') : tr('opsView.takeOverHere')
   const lag = haLagCounts()
   const lagText = tr('haOps.lagSummary', [lag.history, lag.runtime, lag.spool])
   let reason: string
   try {
     const result = await ElMessageBox.prompt((kind === 'switchover'
-      ? tr('opsView.k76648b')
-      : tr('opsView.k9771fd')) + '\n' + lagText, title,
-      { inputValidator: (v: string) => (!!v && v.trim().length > 0 && v.length <= 200) || tr('opsView.k18169c'), confirmButtonText: tr('opsView.kf526c8'), cancelButtonText: tr('opsView.k4d0b46') })
+      ? tr('opsView.nodeWillStopCollectionControl')
+      : tr('opsView.ifPrimaryOnlinePerformsNormal')) + '\n' + lagText, title,
+      { inputValidator: (v: string) => (!!v && v.trim().length > 0 && v.length <= 200) || tr('opsView.enterReason'), confirmButtonText: tr('opsView.ok'), cancelButtonText: tr('opsView.cancel') })
     reason = result.value.trim()
     if (haIsBehind()) {
-      await ElMessageBox.confirm(tr('haOps.lagConfirm', [lag.history, lag.runtime, lag.spool]), tr('haOps.lagConfirmTitle'), { type: 'warning', confirmButtonText: tr('haOps.lagConfirmOk'), cancelButtonText: tr('opsView.k4d0b46') })
+      await ElMessageBox.confirm(tr('haOps.lagConfirm', [lag.history, lag.runtime, lag.spool]), tr('haOps.lagConfirmTitle'), { type: 'warning', confirmButtonText: tr('haOps.lagConfirmOk'), cancelButtonText: tr('opsView.cancel') })
     }
   } catch { return }
   if (haBusy.value) return
@@ -324,12 +337,12 @@ async function act(kind: 'switchover' | 'promote'): Promise<void> {
       catch (e) {
         if (ha.value?.witness) throw e
         const forceLag = haLagCounts()
-        await ElMessageBox.confirm(tr('opsView.k3cbaa9', [errorMessage(e, tr('opsView.actionFailed'))]) + '\n' + tr('haOps.lagSummary', [forceLag.history, forceLag.runtime, forceLag.spool]), tr('opsView.kc24622'), { type: 'warning', confirmButtonText: tr('opsView.kc24622'), cancelButtonText: tr('opsView.k4d0b46') })
+        await ElMessageBox.confirm(tr('opsView.forceTakeoverOnlyAfterConfirming', [errorMessage(e, tr('opsView.actionFailed'))]) + '\n' + tr('haOps.lagSummary', [forceLag.history, forceLag.runtime, forceLag.spool]), tr('opsView.forceTakeover'), { type: 'warning', confirmButtonText: tr('opsView.forceTakeover'), cancelButtonText: tr('opsView.cancel') })
         await opsApi.promote(reason, true)
       }
     }
     actionError.value = ''
-    ElMessage.success(tr('opsView.ke99b48'))
+    ElMessage.success(tr('opsView.completed'))
   } catch (e) { if (e !== 'cancel' && e !== 'close') actionError.value = errorMessage(e, tr('opsView.actionFailed')) }
   finally { haBusy.value = false }
   await refresh()
@@ -340,8 +353,8 @@ async function runBackup(): Promise<void> {
   actionError.value = ''
   try {
     const run = await opsApi.run()
-    if (run.ok) { actionError.value = ''; ElMessage.success(tr('opsView.k726cf0', [run.fileName])) }
-    else actionError.value = tr('opsView.k9364ce', [problems(run)])
+    if (run.ok) { actionError.value = ''; ElMessage.success(tr('opsView.backupCompletedPassedRestoreDrill', [run.fileName])) }
+    else actionError.value = tr('opsView.backupCompletedWithProblems', [problems(run)])
   } catch (e) { actionError.value = errorMessage(e, tr('opsView.actionFailed')) }
   finally { running.value = false; await refresh() }
 }
@@ -352,8 +365,8 @@ async function drill(fileName: string): Promise<void> {
   actionError.value = ''
   try {
     const result = await opsApi.drill(fileName)
-    if (result.ok) { actionError.value = ''; ElMessage.success(tr('opsView.kcc6c81', [result.durationMs, result.tags])) }
-    else actionError.value = tr('opsView.k4b10df', [result.problems.join('；')])
+    if (result.ok) { actionError.value = ''; ElMessage.success(tr('opsView.restoreDrillPassedMsTags', [result.durationMs, result.tags])) }
+    else actionError.value = tr('opsView.restoreDrillFailed', [result.problems.join('；')])
   } catch (e) { actionError.value = errorMessage(e, tr('opsView.actionFailed')) }
   finally { drilling.value = '' }
 }

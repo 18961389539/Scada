@@ -5,7 +5,9 @@ using Scada.Core.Configuration;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Engine.Reports;
 
 namespace Scada.Server.Services;
@@ -137,32 +139,34 @@ public sealed class ReportTemplateCommandService
         row.EmailRecipients = candidate.EmailRecipients;
         row.UpdatedTs = now;
 
+        var action = creating ? $"创建报表模板：{row.Name}" : $"修改报表模板：{row.Name}";
+        var changes = new Dictionary<string, object>();
+        if (creating) changes["created"] = true;
+        else
+        {
+            if (beforeName != candidate.Name) changes["name"] = new { old = beforeName, @new = candidate.Name };
+            if (beforePeriod != candidate.Period) changes["period"] = new { old = beforePeriod?.ToString(), @new = candidate.Period.ToString() };
+            if (beforeAreaId != candidate.AreaId) changes["areaId"] = new { old = beforeAreaId, @new = candidate.AreaId };
+            if (beforeShiftStarts != candidate.ShiftStarts) changes["shiftStarts"] = new { old = beforeShiftStarts, @new = candidate.ShiftStarts };
+            if (beforeColumns != candidate.ColumnsJson) changes["columns"] = new { changed = true };
+            if (beforeSchedule != candidate.ScheduleEnabled) changes["scheduleEnabled"] = new { old = beforeSchedule, @new = candidate.ScheduleEnabled };
+            if (beforeDelay != candidate.ScheduleDelayMin) changes["scheduleDelayMin"] = new { old = beforeDelay, @new = candidate.ScheduleDelayMin };
+            if (beforeEmailChannel != candidate.EmailChannelId) changes["emailChannelId"] = new { old = beforeEmailChannel, @new = candidate.EmailChannelId };
+            if (beforeRecipients != candidate.EmailRecipients) changes["emailRecipients"] = new { old = beforeRecipients, @new = candidate.EmailRecipients };
+        }
+        // 审计与模板写入同事务进入配置库发件箱；先保存再写运行库的窗口被消除。
+        AuditOutbox.Enqueue(db, new OperationLog
+        {
+            UserId = actorUserId, UserName = actorName, Ts = now, Action = action,
+            Result = "成功", TargetType = "ReportTemplate", TargetId = row.Id.ToString(),
+            Details = changes.Count == 0 ? null : JsonSerializer.Serialize(new { changes })
+        }, creating ? () => row.Id : null);
         try
         {
-            await db.SaveChangesAsync(cancellationToken);
-            var action = creating ? $"创建报表模板：{row.Name}" : $"修改报表模板：{row.Name}";
-            var changes = new Dictionary<string, object>();
-            if (creating) changes["created"] = true;
-            else
-            {
-                if (beforeName != candidate.Name) changes["name"] = new { old = beforeName, @new = candidate.Name };
-                if (beforePeriod != candidate.Period) changes["period"] = new { old = beforePeriod?.ToString(), @new = candidate.Period.ToString() };
-                if (beforeAreaId != candidate.AreaId) changes["areaId"] = new { old = beforeAreaId, @new = candidate.AreaId };
-                if (beforeShiftStarts != candidate.ShiftStarts) changes["shiftStarts"] = new { old = beforeShiftStarts, @new = candidate.ShiftStarts };
-                if (beforeColumns != candidate.ColumnsJson) changes["columns"] = new { changed = true };
-                if (beforeSchedule != candidate.ScheduleEnabled) changes["scheduleEnabled"] = new { old = beforeSchedule, @new = candidate.ScheduleEnabled };
-                if (beforeDelay != candidate.ScheduleDelayMin) changes["scheduleDelayMin"] = new { old = beforeDelay, @new = candidate.ScheduleDelayMin };
-                if (beforeEmailChannel != candidate.EmailChannelId) changes["emailChannelId"] = new { old = beforeEmailChannel, @new = candidate.EmailChannelId };
-                if (beforeRecipients != candidate.EmailRecipients) changes["emailRecipients"] = new { old = beforeRecipients, @new = candidate.EmailRecipients };
-            }
-            runtime.OperationLogs.Add(new OperationLog
-            {
-                UserId = actorUserId, UserName = actorName, Ts = now, Action = action,
-                Result = "成功", TargetType = "ReportTemplate", TargetId = row.Id.ToString(),
-                Details = changes.Count == 0 ? null : JsonSerializer.Serialize(new { changes })
-            });
+            // ReportTemplate 实现 IAuditedEntity：上面这条业务化审计已带改动明细，
+            // 不抑制会再落一条同文案的自动审计，同一次保存出现两行。
+            using (AuditContext.Suppress()) await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException)
         {

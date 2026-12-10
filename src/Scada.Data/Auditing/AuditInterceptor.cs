@@ -25,11 +25,10 @@ namespace Scada.Data.Auditing;
 public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInterceptor
 {
     private static readonly ConditionalWeakTable<DbContext, PendingState> Pending = new();
-    // 中文直接落库（不转 \uXXXX）：发件箱里的 JSON 要能被人直接读，也省一半体积。
-    private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web)
-    {
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
+    // 手工入队的发件箱行：同样需要在保存后回填主键、触发一次内联投递。
+    // 与 Pending 分开存放，避免 Collect 的 Reset 把手工行清掉。
+    private static readonly ConditionalWeakTable<DbContext, PendingState> Manual = new();
+    private static readonly JsonSerializerOptions PayloadJson = AuditOutbox.PayloadJson;
 
     private sealed class PendingState
     {
@@ -57,10 +56,11 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
     // 投递交给后台任务补做。
     public override int SavedChanges(SaveChangesCompletedEventData eventData, int result)
     {
-        if (eventData.Context is { } context && Pending.TryGetValue(context, out var state))
+        if (eventData.Context is { } context)
         {
-            Pending.Remove(context);
-            if (state.Items.Count > 0 && PatchLateIds(context, state)) context.SaveChanges();
+            var patched = PatchAndRemove(context, Pending);
+            patched |= PatchAndRemove(context, Manual);
+            if (patched) context.SaveChanges();
         }
         return base.SavedChanges(eventData, result);
     }
@@ -68,12 +68,12 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
     public override ValueTask<int> SavedChangesAsync(
         SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
     {
-        if (eventData.Context is not { } context || !Pending.TryGetValue(context, out var state))
-            return new ValueTask<int>(result);
-        Pending.Remove(context);
-        if (state.Items.Count == 0) return new ValueTask<int>(result);
+        if (eventData.Context is not { } context) return new ValueTask<int>(result);
+        var automatic = TakePending(context, Pending);
+        var manual = TakePending(context, Manual);
+        if (automatic is null && manual is null) return new ValueTask<int>(result);
 
-        var flush = CompleteAsync(context, state, cancellationToken);
+        var flush = CompleteAsync(context, automatic, manual, cancellationToken);
         return flush.IsCompletedSuccessfully
             ? new ValueTask<int>(result)
             : new ValueTask<int>(Await(result, flush));
@@ -84,6 +84,32 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
             return result;
         }
     }
+
+    private static PendingState? TakePending(DbContext context, ConditionalWeakTable<DbContext, PendingState> table)
+    {
+        if (!table.TryGetValue(context, out var state)) return null;
+        table.Remove(context);
+        return state.Items.Count == 0 ? null : state;
+    }
+
+    private static bool PatchAndRemove(DbContext context, ConditionalWeakTable<DbContext, PendingState> table)
+    {
+        var state = TakePending(context, table);
+        return state is not null && PatchLateIds(context, state);
+    }
+
+    /// <summary>
+    /// 由 <see cref="AuditOutbox.Enqueue"/> 调用：登记一条手工审计，主键在保存后回填。
+    /// </summary>
+    internal static void TrackLateTargetId(ConfigDbContext db, AuditOutboxEntry row, OperationLog log, Func<object?> lateTargetId) =>
+        Manual.GetOrCreateValue(db).Items.Add(new PendingItem(row, log, () => lateTargetId()?.ToString()));
+
+    /// <summary>
+    /// 由 <see cref="AuditOutbox.Enqueue"/> 调用：登记一条无需回填主键的手工审计。
+    /// 登记的目的不只是回填，还包括在保存后触发一次内联投递。
+    /// </summary>
+    internal static void TrackManual(ConfigDbContext db, AuditOutboxEntry row, OperationLog log) =>
+        Manual.GetOrCreateValue(db).Items.Add(new PendingItem(row, log, null));
 
     private static void Collect(DbContext? context)
     {
@@ -134,16 +160,21 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
                 NextAttemptTs = now
             };
             outbox.Add(row);
+            // 事务提交前不能安全地读配置库；让请求结束前的过滤器补一次投递，
+            // 保持"保存成功即可在审计页看到"的时效。
+            AuditContext.MarkPendingFlush();
             state.Items.Add(new PendingItem(row, log, lateId));
         }
     }
 
-    private async Task CompleteAsync(DbContext context, PendingState state, CancellationToken cancellationToken)
+    private async Task CompleteAsync(DbContext context, PendingState? automatic, PendingState? manual, CancellationToken cancellationToken)
     {
         try
         {
             // 回填必须走同一个 DbContext：端点自己开事务时，另开连接会等配置库的写锁（最长 5 秒）。
-            if (PatchLateIds(context, state)) await context.SaveChangesAsync(cancellationToken);
+            var patched = automatic is not null && PatchLateIds(context, automatic);
+            patched |= manual is not null && PatchLateIds(context, manual);
+            if (patched) await context.SaveChangesAsync(cancellationToken);
             var drainer = services.GetService<AuditOutboxDrainer>();
             // 调用方自己开了事务时不能在 SavedChanges 阶段另开配置库连接：连接初始化会执行
             // PRAGMA journal_mode / auto_vacuum，写事务未提交时这些语句要抢库级锁，
@@ -159,7 +190,8 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
         {
             // 审计是旁路：发件箱行已经随业务提交，投递失败只影响时效，不能让业务调用失败。
             services.GetService<ILoggerFactory>()?.CreateLogger<AuditInterceptor>()
-                .LogWarning(ex, "审计投递失败（{Count} 条，操作者 {Actor}），已留在发件箱等待重试。", state.Items.Count, AuditContext.Current.UserName);
+                .LogWarning(ex, "审计投递失败（{Count} 条，操作者 {Actor}），已留在发件箱等待重试。",
+                    (automatic?.Items.Count ?? 0) + (manual?.Items.Count ?? 0), AuditContext.Current.UserName);
         }
     }
 

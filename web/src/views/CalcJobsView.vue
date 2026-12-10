@@ -1,11 +1,11 @@
 <template>
   <div class="page"><div class="panel">
     <div class="toolbar">
-      <el-input v-model="search" :placeholder="$t('calcJobsView.k5e33fd')" :aria-label="$t('calcJobsView.k5e33fd')" clearable style="width: 220px" data-test="calc-job-search" /><span class="spacer" />
-      <el-switch v-model="automatic" :active-text="$t('calcJobsView.kd8fee6')" />
-      <el-button :loading="loading" @click="refresh()">{{ $t('calcJobsView.k38108e') }}</el-button>
+      <el-input v-model="search" :placeholder="$t('calcJobsView.nameType')" :aria-label="$t('calcJobsView.nameType')" clearable style="width: 220px" data-test="calc-job-search" /><span class="spacer" />
+      <el-switch v-model="automatic" :active-text="$t('calcJobsView.refreshEvery3S')" />
+      <el-button :loading="loading" @click="refresh()">{{ $t('calcJobsView.refresh') }}</el-button>
       <el-button data-test="calc-job-libraries" @click="openLibraries">{{ $t('designReview2.scriptLibraries') }}</el-button>
-      <el-button v-if="configurableAreas.length" type="primary" data-test="calc-job-new" @click="open(null)">{{ $t('calcJobsView.k26083b') }}</el-button>
+      <el-button v-if="configurableAreas.length" type="primary" data-test="calc-job-new" @click="open(null)">{{ $t('calcJobsView.newCalculationJob') }}</el-button>
     </div>
     <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="calc-job-read-error" />
     <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="calc-job-areas-error" />
@@ -14,82 +14,94 @@
     </el-alert>
     <el-alert v-if="librariesError" :title="librariesError" type="warning" :closable="false" show-icon data-test="calc-job-libraries-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="calc-job-action-error" />
-    <p class="page-desc">{{ $t('calcJobsView.k42436e') }}</p>
-    <el-table :data="filtered" v-loading="loading" row-key="job.id" :empty-text="readError && !filtered.length ? readError : $t('calcJobsView.kad5cdc')" data-test="calc-job-table">
-      <el-table-column :label="$t('calcJobsView.k3172b3')" min-width="170" show-overflow-tooltip><template #default="{ row }"><strong>#{{ row.job.id }} · {{ row.job.name }}</strong>
-        <div class="tiny muted">{{ $t('calcJobsView.k22d559', [kindLabels[row.job.kind as CalcJobKind], areaName(row.job.areaId), row.job.revision]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.k9ac85a')" min-width="160" show-overflow-tooltip><template #default="{ row }">
-        <span v-if="!isScript(row.job.kind)">#{{ row.job.inputTagId }} {{ tagName(row.job.inputTagId) }}</span><span v-else>{{ $t('calcJobsView.k8280de', [describeTags(row.job.readTags) || $t('calcJobsView.k720777'), describeTags(row.job.writeTags) || $t('calcJobsView.k720777')]) }}</span>
-        <div class="tiny muted">{{ $t('calcJobsView.k1ccc51', [row.job.enabled ? $t('calcJobsView.kd4e9ca') : $t('calcJobsView.kd989e5'), row.job.intervalMs, resetLabels[row.job.resetPeriod as CalcResetPeriod]]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.kb5259e')" min-width="260" show-overflow-tooltip><template #default="{ row }">
+    <p class="page-desc">{{ $t('calcJobsView.accumulatorsEquipmentRunningHoursEnergy') }}</p>
+    <el-table :data="filtered" v-loading="loading" row-key="job.id" :empty-text="readError && !filtered.length ? readError : $t('calcJobsView.noCalculationJobsYet')" data-test="calc-job-table">
+      <el-table-column :label="$t('calcJobsView.job')" min-width="170" show-overflow-tooltip><template #default="{ row }"><strong>#{{ row.job.id }} · {{ row.job.name }}</strong>
+        <div class="tiny muted">{{ $t('calcJobsView.revision', [kindLabels[row.job.kind as CalcJobKind], areaName(row.job.areaId), row.job.revision]) }}</div></template></el-table-column>
+      <el-table-column :label="$t('calcJobsView.inputPeriod')" min-width="160" show-overflow-tooltip><template #default="{ row }">
+        <span v-if="!isScript(row.job.kind)">#{{ row.job.inputTagId }} {{ tagName(row.job.inputTagId) }}</span><span v-else>{{ $t('calcJobsView.readWrite', [describeTags(row.job.readTags) || $t('calcJobsView.none'), describeTags(row.job.writeTags) || $t('calcJobsView.none')]) }}</span>
+        <div class="tiny muted">{{ $t('calcJobsView.msReset', [row.job.enabled ? $t('calcJobsView.enable') : $t('calcJobsView.disable'), row.job.intervalMs, resetLabels[row.job.resetPeriod as CalcResetPeriod]]) }}</div></template></el-table-column>
+      <el-table-column :label="$t('calcJobsView.currentResult')" min-width="260" show-overflow-tooltip><template #default="{ row }">
         <div v-for="output in row.outputs" :key="output.tagId" class="tiny"><code>{{ output.name }}</code> = <strong>{{ value(row, output.name) }}</strong> <span class="muted">#{{ output.tagId }}</span></div>
-        <el-tag v-if="row.status?.values?.maintenanceDue === 1" type="danger" size="small">{{ $t('calcJobsView.k1f37f2') }}</el-tag></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.kea815f')" min-width="200" show-overflow-tooltip><template #default="{ row }"><div class="tiny">{{ row.status?.periodKey || '--' }}</div>
+        <el-tag v-if="row.status?.values?.maintenanceDue === 1" type="danger" size="small">{{ $t('calcJobsView.maintenanceDue') }}</el-tag></template></el-table-column>
+      <el-table-column :label="$t('calcJobsView.periodHint')" min-width="200" show-overflow-tooltip><template #default="{ row }"><div class="tiny">{{ row.status?.periodKey || '--' }}</div>
         <el-tag v-if="row.status?.isRunning" type="warning" size="small">{{ $t('calcJobsView.scriptRunning') }}</el-tag>
         <div class="tiny" :class="row.status?.lastError ? 'danger' : 'muted'">{{ row.status?.lastError || row.status?.lastEvent || '' }}</div>
-        <div v-if="row.status?.lastScriptMs != null" class="tiny muted">{{ row.job.kind === 'CSharp' ? `${row.status.lastScriptMs.toFixed(2)} ms` : $t('calcJobsView.k31d47d', [row.status.lastScriptSteps, row.status.lastScriptMs.toFixed(2)]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.kf3ea6d')" width="230"><template #default="{ row }">
-        <el-button v-if="canEditArea(row.job.areaId)" link type="primary" @click="open(row.job)">{{ $t('calcJobsView.ka7f814') }}</el-button>
-        <el-button link @click="showSnapshots(row.job)">{{ $t('calcJobsView.k83caf1') }}</el-button>
-        <el-button v-if="canControlArea(row.job.areaId) && !isScript(row.job.kind)" link @click="reset(row.job)">{{ $t('calcJobsView.k52a5c3') }}</el-button>
+        <div v-if="row.status?.lastScriptMs != null" class="tiny muted">{{ row.job.kind === 'CSharp' ? `${row.status.lastScriptMs.toFixed(2)} ms` : $t('calcJobsView.scriptStepsMs', [row.status.lastScriptSteps, row.status.lastScriptMs.toFixed(2)]) }}</div></template></el-table-column>
+      <el-table-column :label="$t('calcJobsView.actions')" width="230"><template #default="{ row }">
+        <el-button v-if="canEditArea(row.job.areaId)" link type="primary" @click="open(row.job)">{{ $t('calcJobsView.edit') }}</el-button>
+        <el-button link @click="showSnapshots(row.job)">{{ $t('calcJobsView.snapshot') }}</el-button>
+        <el-button v-if="canControlArea(row.job.areaId) && !isScript(row.job.kind)" link @click="reset(row.job)">{{ $t('calcJobsView.reset') }}</el-button>
         <el-button v-if="canControlArea(row.job.areaId) && Object.keys(row.status?.pendingWrites ?? {}).length" link type="warning" :disabled="row.status?.isRunning" data-test="calc-job-acknowledge" @click="acknowledge(row.job)">{{ $t('calcJobsView.acknowledgeWrites') }}</el-button>
-        <el-button v-if="canControlArea(row.job.areaId) && row.job.kind === 'RunHours'" link @click="maintenance(row.job)">{{ $t('calcJobsView.k33a9d1') }}</el-button>
-        <el-button v-if="canEditArea(row.job.areaId)" link type="danger" @click="remove(row.job)">{{ $t('calcJobsView.k3755f5') }}</el-button></template></el-table-column>
+        <el-button v-if="canControlArea(row.job.areaId) && row.job.kind === 'RunHours'" link @click="maintenance(row.job)">{{ $t('calcJobsView.maintenanceDone') }}</el-button>
+        <el-button v-if="canEditArea(row.job.areaId)" link type="danger" @click="remove(row.job)">{{ $t('calcJobsView.delete') }}</el-button></template></el-table-column>
     </el-table>
   </div>
 
   <el-dialog
-    v-model="editor" class="calc-editor" :title="editing === null ? $t('calcJobsView.k26083b') : $t('calcJobsView.keba89c')"
+    v-model="editor" class="calc-editor" :title="editing === null ? $t('calcJobsView.newCalculationJob') : $t('calcJobsView.editCalculationJob')"
     width="min(1100px, calc(100vw - 24px))" :close-on-click-modal="false" :before-close="closeEditor" destroy-on-close
     @keydown.ctrl.s.prevent="onEditorSaveKey" @keydown.meta.s.prevent="onEditorSaveKey"
     @keydown.ctrl.enter.prevent="onPreviewKey">
     <el-alert v-if="mutationError" :title="mutationError" type="error" :closable="false" data-test="calc-job-error" />
     <el-form label-width="130px" :disabled="saving" @submit.prevent>
       <el-row :gutter="12">
-        <el-col :span="12"><el-form-item :label="$t('calcJobsView.k1be7ae')" required><el-input v-model="form.name" maxlength="80" data-test="calc-job-name" /></el-form-item></el-col>
-        <el-col :span="12"><el-form-item :label="$t('calcJobsView.ke4e46c')"><el-select v-model="form.kind" :disabled="editing !== null" data-test="calc-job-kind">
+        <el-col :span="12"><el-form-item :label="$t('calcJobsView.name')" required><el-input v-model="form.name" maxlength="80" data-test="calc-job-name" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="$t('calcJobsView.type')"><el-select v-model="form.kind" :disabled="editing !== null" data-test="calc-job-kind">
           <el-option v-for="[key, label] in availableKinds" :key="key" :value="key" :label="label" /></el-select></el-form-item></el-col>
-        <el-col :span="12"><el-form-item :label="$t('calcJobsView.k17fc93')" required><el-select v-model="form.areaId" data-test="calc-job-area"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item></el-col>
-        <el-col :span="6"><el-form-item :label="$t('calcJobsView.kd4e9ca')"><el-switch v-model="form.enabled" /></el-form-item></el-col>
-        <el-col :span="6"><el-form-item :label="$t('calcJobsView.kb7b729')" label-width="80px"><el-input-number v-model="form.intervalMs" :min="200" :max="3600000" :step="500" controls-position="right" /></el-form-item></el-col>
+        <el-col :span="12"><el-form-item :label="$t('calcJobsView.area')" required><el-select v-model="form.areaId" data-test="calc-job-area"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item></el-col>
+        <el-col :span="6"><el-form-item :label="$t('calcJobsView.enable')"><el-switch v-model="form.enabled" /></el-form-item></el-col>
+        <el-col :span="6"><el-form-item :label="$t('calcJobsView.periodMs')" label-width="80px"><el-input-number v-model="form.intervalMs" :min="200" :max="3600000" :step="500" controls-position="right" /></el-form-item></el-col>
       </el-row>
       <template v-if="!isScript(form.kind)">
         <el-form-item :label="inputLabel" required><el-select v-model="form.inputTagId" filterable style="width: 100%" data-test="calc-job-input">
           <el-option v-for="t in tags" :key="t.id" :value="t.id" :label="`#${t.id} · ${t.name}${t.unit ? ` (${t.unit})` : ''}`" /></el-select></el-form-item>
         <el-row :gutter="12">
           <el-col v-if="form.kind === 'Accumulator'" :span="12">
-            <el-form-item :label="$t('calcJobsView.k4c8020')">
+            <el-form-item :label="$t('calcJobsView.inputType')">
               <el-radio-group v-model="form.mode">
-                <el-radio-button value="Pulse">{{ $t('calcJobsView.k43dbfd') }}</el-radio-button>
-                <el-radio-button value="Flow">{{ $t('calcJobsView.k43fc5e') }}</el-radio-button>
+                <el-radio-button value="Pulse">{{ $t('calcJobsView.pulseCount') }}</el-radio-button>
+                <el-radio-button value="Flow">{{ $t('calcJobsView.flowIntegration') }}</el-radio-button>
               </el-radio-group>
             </el-form-item>
           </el-col>
           <el-col v-if="form.kind !== 'RunHours'" :span="12">
-            <el-form-item :label="form.kind === 'Accumulator' && form.mode === 'Pulse' ? $t('calcJobsView.k1b30a5') : $t('calcJobsView.k70993e')">
+            <el-form-item :label="form.kind === 'Accumulator' && form.mode === 'Pulse' ? $t('calcJobsView.pulseWeight') : $t('calcJobsView.conversionFactor')">
               <el-input-number v-model="form.factor" :min="0" :step="0.1" :precision="8" controls-position="right" />
             </el-form-item>
           </el-col>
-          <el-col v-if="form.kind === 'Accumulator' && form.mode === 'Pulse'" :span="12"><el-form-item :label="$t('calcJobsView.k855788')"><el-input-number v-model="form.counterMax" :min="1" :placeholder="$t('calcJobsView.k25c5d5')" controls-position="right" /></el-form-item></el-col>
-          <el-col v-if="form.kind === 'Accumulator' && form.mode === 'Pulse'" :span="12"><el-form-item :label="$t('calcJobsView.kb486bb')"><el-input-number v-model="form.maxDelta" :min="0" :placeholder="$t('calcJobsView.kca6ffc')" controls-position="right" /></el-form-item></el-col>
-          <el-col v-if="form.kind === 'RunHours'" :span="12"><el-form-item :label="$t('calcJobsView.kff9e08')"><el-input-number v-model="form.runThreshold" :step="0.5" controls-position="right" /></el-form-item></el-col>
-          <el-col v-if="form.kind === 'RunHours'" :span="12"><el-form-item :label="$t('calcJobsView.k58aab1')"><el-input-number v-model="form.maintenanceHours" :min="0" :placeholder="$t('calcJobsView.k2712e9')" controls-position="right" data-test="calc-job-maintenance" /></el-form-item></el-col>
-          <el-col v-if="!(form.kind === 'Accumulator' && form.mode === 'Pulse')" :span="12"><el-form-item :label="$t('calcJobsView.kaf3bcd')"><el-select v-model="form.badQuality">
-            <el-option value="Hold" :label="$t('calcJobsView.k2057e7')" /><el-option value="Skip" :label="$t('calcJobsView.k8ad6f0')" /><el-option value="Zero" :label="$t('calcJobsView.k9c7de4')" /></el-select></el-form-item></el-col>
-          <el-col :span="12"><el-form-item :label="$t('calcJobsView.kf0d705')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item :label="$t('calcJobsView.k1bb3f8')"><el-select v-model="form.resetPeriod" data-test="calc-job-reset"><el-option v-for="(label, key) in resetLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item></el-col>
-          <el-col v-if="form.resetPeriod === 'Shift'" :span="12"><el-form-item :label="$t('calcJobsView.kb41bd4')"><el-input v-model="form.shiftStarts" placeholder="08:00,20:00" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item :label="$t('calcJobsView.k8ec8c8')"><el-input v-model="form.unit" maxlength="32" :placeholder="$t('calcJobsView.kbc0598')" /></el-form-item></el-col>
+          <el-col v-if="form.kind === 'Accumulator' && form.mode === 'Pulse'" :span="12">
+            <el-form-item :label="$t('calcJobsView.counterFullScale')">
+              <el-input-number v-model="form.counterMax" :min="1" :placeholder="$t('calcJobsView.emptyDropCountsAsReset')" controls-position="right" />
+            </el-form-item>
+          </el-col>
+          <el-col v-if="form.kind === 'Accumulator' && form.mode === 'Pulse'" :span="12">
+            <el-form-item :label="$t('calcJobsView.maxIncrementPerStep')">
+              <el-input-number v-model="form.maxDelta" :min="0" :placeholder="$t('calcJobsView.emptyUnlimited')" controls-position="right" />
+            </el-form-item>
+          </el-col>
+          <el-col v-if="form.kind === 'RunHours'" :span="12"><el-form-item :label="$t('calcJobsView.runningThreshold')"><el-input-number v-model="form.runThreshold" :step="0.5" controls-position="right" /></el-form-item></el-col>
+          <el-col v-if="form.kind === 'RunHours'" :span="12">
+            <el-form-item :label="$t('calcJobsView.maintenanceThresholdH')">
+              <el-input-number v-model="form.maintenanceHours" :min="0" :placeholder="$t('calcJobsView.emptyNoReminder')" controls-position="right" data-test="calc-job-maintenance" />
+            </el-form-item>
+          </el-col>
+          <el-col v-if="!(form.kind === 'Accumulator' && form.mode === 'Pulse')" :span="12"><el-form-item :label="$t('calcJobsView.badQualityHandling')"><el-select v-model="form.badQuality">
+            <el-option value="Hold" :label="$t('calcJobsView.holdLastGoodValueUp')" /><el-option value="Skip" :label="$t('calcJobsView.skipInterval')" /><el-option value="Zero" :label="$t('calcJobsView.treatAs0')" /></el-select></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="$t('calcJobsView.maxGapS')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="$t('calcJobsView.periodicReset')"><el-select v-model="form.resetPeriod" data-test="calc-job-reset"><el-option v-for="(label, key) in resetLabels" :key="key" :value="key" :label="label" /></el-select></el-form-item></el-col>
+          <el-col v-if="form.resetPeriod === 'Shift'" :span="12"><el-form-item :label="$t('calcJobsView.shiftStart')"><el-input v-model="form.shiftStarts" placeholder="08:00,20:00" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item :label="$t('calcJobsView.unit')"><el-input v-model="form.unit" maxlength="32" :placeholder="$t('calcJobsView.eGMKwh')" /></el-form-item></el-col>
         </el-row>
-        <el-form-item v-if="form.kind === 'Energy'" :label="$t('calcJobsView.kdef2e5')">
+        <el-form-item v-if="form.kind === 'Energy'" :label="$t('calcJobsView.timeUsePeriods')">
           <div style="width: 100%">
             <div v-for="(p, i) in tou" :key="i" class="tou-row">
               <el-select v-model="p.band" style="width: 110px"><el-option v-for="(label, key) in bandLabels" :key="key" :value="key" :label="label" /></el-select>
-              <el-input v-model="p.start" style="width: 90px" placeholder="08:00" /> {{ $t('calcJobsView.k43401e') }} <el-input v-model="p.end" style="width: 90px" placeholder="11:00" />
-              <el-button link type="danger" @click="tou.splice(i, 1)">{{ $t('calcJobsView.k2f752c') }}</el-button>
+              <el-input v-model="p.start" style="width: 90px" placeholder="08:00" /> {{ $t('calcJobsView.to') }} <el-input v-model="p.end" style="width: 90px" placeholder="11:00" />
+              <el-button link type="danger" @click="tou.splice(i, 1)">{{ $t('calcJobsView.remove') }}</el-button>
             </div>
-            <el-button size="small" data-test="calc-job-add-tou" @click="tou.push({ band: 'peak', start: '08:00', end: '11:00' })">{{ $t('calcJobsView.k0c4fd5') }}</el-button>
-            <div class="tiny muted">{{ $t('calcJobsView.k91cf8b') }}</div>
+            <el-button size="small" data-test="calc-job-add-tou" @click="tou.push({ band: 'peak', start: '08:00', end: '11:00' })">{{ $t('calcJobsView.addPeriod') }}</el-button>
+            <div class="tiny muted">{{ $t('calcJobsView.uncoveredPeriodsCountAsFlat') }}</div>
           </div>
         </el-form-item>
         <p class="tiny muted">{{ help[form.kind] }}</p>
@@ -181,7 +193,7 @@
               </el-row>
               <el-row :gutter="12">
                 <el-col :span="12">
-                  <el-form-item :label="$t('calcJobsView.kb9c22b')">
+                  <el-form-item :label="$t('calcJobsView.readableTags')">
                     <TagSelect
                       :model-value="tagIds(form.readTags)" multiple :tags="tags" :devices="devices" :remote="tags.length > 400"
                       data-test="calc-job-read-pick" @update:model-value="(ids: number[]) => setTagIds('readTags', ids)" />
@@ -189,15 +201,15 @@
                   </el-form-item>
                 </el-col>
                 <el-col :span="12">
-                  <el-form-item :label="$t('calcJobsView.k2f2422')">
+                  <el-form-item :label="$t('calcJobsView.writableTags')">
                     <TagSelect
                       :model-value="tagIds(form.writeTags)" multiple writable :tags="tags" :devices="devices" :remote="tags.length > 400"
                       data-test="calc-job-write-pick" @update:model-value="(ids: number[]) => setTagIds('writeTags', ids)" />
                     <el-input v-model="form.writeTags" :placeholder="$t('designReview2.scriptWriteHint')" data-test="calc-job-write" />
                   </el-form-item>
                 </el-col>
-                <el-col :span="12"><el-form-item :label="$t('calcJobsView.k053a91')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
-                <el-col :span="12"><el-form-item :label="$t('calcJobsView.k0f1b6b')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
+                <el-col :span="12"><el-form-item :label="$t('calcJobsView.inputValidityS')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
+                <el-col :span="12"><el-form-item :label="$t('calcJobsView.outputUnit')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
                 <el-col :span="12">
                   <el-form-item :label="$t('designReview2.scriptHistory')">
                     <el-input-number v-model="form.historyWindowSec" :min="0" :max="3600" :step="60" controls-position="right" data-test="calc-job-history" />
@@ -256,7 +268,7 @@
           </el-row>
           <el-row :gutter="12">
             <el-col :span="12">
-              <el-form-item :label="$t('calcJobsView.kb9c22b')">
+              <el-form-item :label="$t('calcJobsView.readableTags')">
                 <TagSelect
                   :model-value="tagIds(form.readTags)" multiple :tags="tags" :devices="devices" :remote="tags.length > 400"
                   data-test="calc-job-read-pick" @update:model-value="(ids: number[]) => setTagIds('readTags', ids)" />
@@ -264,15 +276,15 @@
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item :label="$t('calcJobsView.k2f2422')">
+              <el-form-item :label="$t('calcJobsView.writableTags')">
                 <TagSelect
                   :model-value="tagIds(form.writeTags)" multiple writable :tags="tags" :devices="devices" :remote="tags.length > 400"
                   data-test="calc-job-write-pick" @update:model-value="(ids: number[]) => setTagIds('writeTags', ids)" />
                 <el-input v-model="form.writeTags" :placeholder="$t('designReview2.scriptWriteHint')" data-test="calc-job-write" />
               </el-form-item>
             </el-col>
-            <el-col :span="12"><el-form-item :label="$t('calcJobsView.k053a91')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item :label="$t('calcJobsView.k0f1b6b')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="$t('calcJobsView.inputValidityS')"><el-input-number v-model="form.maxGapSec" :min="1" :max="86400" controls-position="right" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="$t('calcJobsView.outputUnit')"><el-input v-model="form.unit" maxlength="32" /></el-form-item></el-col>
           </el-row>
           <div v-if="editing && (references || referencesError)" data-test="calc-job-references">
             <el-alert v-if="referencesError" :title="referencesError" type="warning" :closable="false" show-icon data-test="calc-job-references-error" />
@@ -283,17 +295,17 @@
             </template>
           </div>
           <p v-if="staleCalls.length" class="tiny danger" data-test="calc-job-stale-tags">{{ $t('designReview2.scriptReferenceStale') }}：{{ staleCalls.join('、') }}</p>
-          <el-form-item :label="$t('calcJobsView.k7fbccb')" required><el-input v-model="form.script" type="textarea" :rows="8" maxlength="16384" show-word-limit class="mono" data-test="calc-job-script"
+          <el-form-item :label="$t('calcJobsView.script')" required><el-input v-model="form.script" type="textarea" :rows="8" maxlength="16384" show-word-limit class="mono" data-test="calc-job-script"
             placeholder="$avg = (#1 + #2) / 2;&#10;@avg = $avg;&#10;#9 = if($avg > 80, 1, 0)" /></el-form-item>
-          <p class="tiny muted">{{ $t('calcJobsView.k29d1b6') }}<code>{{ $t('calcJobsView.k578abf') }}</code>、<code>{{ $t('calcJobsView.k72ff89') }}</code>{{ $t('calcJobsView.k800829') }}<code>{{ $t('calcJobsView.kbb6bda') }}</code>{{ $t('calcJobsView.k480763', [limits]) }}</p>
+          <p class="tiny muted">{{ $t('calcJobsView.lineHint') }}<code>{{ $t('calcJobsView.variableExpr') }}</code>、<code>{{ $t('calcJobsView.outputExpr') }}</code>{{ $t('calcJobsView.derivedHint') }}<code>{{ $t('calcJobsView.idExpr') }}</code>{{ $t('calcJobsView.fieldWriteHint', [limits]) }}</p>
         </template>
       </template>
     </el-form>
     <template #footer>
-      <el-button :disabled="saving" @click="closeEditor(() => editor = false)">{{ $t('calcJobsView.k4d0b46') }}</el-button>
+      <el-button :disabled="saving" @click="closeEditor(() => editor = false)">{{ $t('calcJobsView.cancel') }}</el-button>
       <el-button v-if="isScript(form.kind) && editing" :loading="saving" data-test="calc-job-rollback" @click="openRollback">{{ $t('designReview2.scriptRollback') }}</el-button>
       <el-button v-if="isScript(form.kind)" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-publish" @click="publish">{{ $t('designReview2.scriptPublish') }}</el-button>
-      <el-button type="primary" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-save" @click="save">{{ $t('calcJobsView.kfadf24') }}</el-button>
+      <el-button type="primary" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-save" @click="save">{{ $t('calcJobsView.save') }}</el-button>
     </template>
   </el-dialog>
 
@@ -304,7 +316,7 @@
       <el-table-column prop="name" :label="$t('designReview2.scriptLibraryName')" width="160" />
       <el-table-column :label="$t('designReview2.scriptPublish')" width="110"><template #default="{ row }">{{ libraryStatus(row) }}</template></el-table-column>
       <el-table-column :label="$t('designReview2.scriptReferences')"><template #default="{ row }">{{ libraryUsers(row.id) }}</template></el-table-column>
-      <el-table-column width="180"><template #default="{ row }"><el-button link @click="editLibrary(row)">{{ $t('calcJobsView.ka7f814') }}</el-button><el-button link type="danger" @click="removeLibrary(row)">{{ $t('calcJobsView.k3755f5') }}</el-button></template></el-table-column>
+      <el-table-column width="180"><template #default="{ row }"><el-button link @click="editLibrary(row)">{{ $t('calcJobsView.edit') }}</el-button><el-button link type="danger" @click="removeLibrary(row)">{{ $t('calcJobsView.delete') }}</el-button></template></el-table-column>
     </el-table>
     <el-form label-width="90px" class="library-form">
       <el-form-item :label="$t('designReview2.scriptLibraryName')"><el-input v-model="libraryForm.name" maxlength="64" :disabled="libraryForm.id !== null" data-test="script-library-name" /></el-form-item>
@@ -321,15 +333,15 @@
       <p v-if="libraryDraftDiffers" class="tiny">{{ $t('designReview2.scriptDrift') }}</p>
     </el-form>
     <template #footer>
-      <el-button @click="libraryForm = { id: null, name: '', source: '', revision: 0 }">{{ $t('calcJobsView.k26083b') }}</el-button>
-      <el-button :loading="librarySaving" data-test="script-library-save" @click="saveLibrary(false)">{{ $t('calcJobsView.kfadf24') }}</el-button>
+      <el-button @click="libraryForm = { id: null, name: '', source: '', revision: 0 }">{{ $t('calcJobsView.newCalculationJob') }}</el-button>
+      <el-button :loading="librarySaving" data-test="script-library-save" @click="saveLibrary(false)">{{ $t('calcJobsView.save') }}</el-button>
       <el-button type="primary" :loading="librarySaving" data-test="script-library-publish" @click="saveLibrary(true)">{{ $t('designReview2.scriptPublish') }}</el-button>
     </template>
   </el-dialog>
 
   <el-dialog v-model="rollbackDialog" :title="$t('designReview2.scriptRollbackPick')" width="720px">
     <el-table :data="rollbackHistory" max-height="360" data-test="calc-job-rollback-list">
-      <el-table-column :label="$t('calcJobsView.k89b4aa')" width="170"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+      <el-table-column :label="$t('calcJobsView.time')" width="170"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
       <el-table-column prop="userName" :label="$t('designReview2.scriptPublicationUser')" width="120" show-overflow-tooltip />
       <el-table-column prop="revision" width="80" />
       <el-table-column :label="$t('designReview2.scriptTrigger')" width="110"><template #default="{ row }">{{ triggerLabel(row.trigger) }}</template></el-table-column>
@@ -354,13 +366,13 @@
     <template #footer><el-button v-if="sourcePreview && sourcePreview.id !== rollbackHistory[0]?.id" type="primary" @click="rollbackTo(sourcePreview)">{{ $t('designReview2.scriptRollback') }}</el-button></template>
   </el-dialog>
 
-  <el-dialog v-model="snapshotDialog" :title="$t('calcJobsView.k96e23b', [snapshotJob?.name ?? ''])" width="760px">
+  <el-dialog v-model="snapshotDialog" :title="$t('calcJobsView.resetSnapshot', [snapshotJob?.name ?? ''])" width="760px">
     <el-alert v-if="snapshotError" :title="snapshotError" type="error" :closable="false" show-icon data-test="calc-job-snapshots-error" />
-    <el-table :data="snapshots" :empty-text="snapshotError || $t('calcJobsView.kc33c8e')" max-height="420">
-      <el-table-column :label="$t('calcJobsView.k89b4aa')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
-      <el-table-column prop="reason" :label="$t('calcJobsView.k1ff9c3')" width="100" show-overflow-tooltip />
-      <el-table-column prop="periodKey" :label="$t('calcJobsView.k8a12b1')" width="150" show-overflow-tooltip />
-      <el-table-column :label="$t('calcJobsView.kf7a3d0')" show-overflow-tooltip><template #default="{ row }"><code class="tiny">{{ snapshotText(row.valuesJson) }}</code></template></el-table-column>
+    <el-table :data="snapshots" :empty-text="snapshotError || $t('calcJobsView.noSnapshots')" max-height="420">
+      <el-table-column :label="$t('calcJobsView.time')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+      <el-table-column prop="reason" :label="$t('calcJobsView.reason')" width="100" show-overflow-tooltip />
+      <el-table-column prop="periodKey" :label="$t('calcJobsView.period')" width="150" show-overflow-tooltip />
+      <el-table-column :label="$t('calcJobsView.valueBeforeReset')" show-overflow-tooltip><template #default="{ row }"><code class="tiny">{{ snapshotText(row.valuesJson) }}</code></template></el-table-column>
     </el-table>
   </el-dialog>
   </div>
@@ -388,17 +400,17 @@ const isScript = (kind: CalcJobKind) => kind === 'Script' || kind === 'CSharp'
 const canEditArea = (areaId: number) => can(auth.user, 'Configure', areaId)
 const canControlArea = (areaId: number) => can(auth.user, 'Control', areaId)
 const configurableAreas = computed(() => areas.value.filter((a) => canEditArea(a.id)))
-const kindLabels: Record<CalcJobKind, string> = { Accumulator: tr('calcJobsView.kd0029b'), RunHours: tr('calcJobsView.kb722d8'), Energy: tr('calcJobsView.kd3aac1'), Script: tr('calcJobsView.k708f3a'), CSharp: tr('calcJobsView.csharpKind') }
+const kindLabels: Record<CalcJobKind, string> = { Accumulator: tr('calcJobsView.accumulator'), RunHours: tr('calcJobsView.runningHours'), Energy: tr('calcJobsView.energyIntegration'), Script: tr('calcJobsView.restrictedScript'), CSharp: tr('calcJobsView.csharpKind') }
 const availableKinds = computed(() => Object.entries(kindLabels).filter(([kind]) => kind !== 'Script' || editing.value !== null))
-const resetLabels: Record<CalcResetPeriod, string> = { None: tr('calcJobsView.k8146b1'), Shift: tr('calcJobsView.k204b6f'), Day: tr('calcJobsView.k5bbcdd'), Month: tr('calcJobsView.k7bae1e') }
-const bandLabels: Record<string, string> = { sharp: tr('calcJobsView.ka8477c'), peak: tr('calcJobsView.k9a4761'), flat: tr('calcJobsView.k3c9aba'), valley: tr('calcJobsView.kce0b6d') }
+const resetLabels: Record<CalcResetPeriod, string> = { None: tr('calcJobsView.noReset'), Shift: tr('calcJobsView.perShift'), Day: tr('calcJobsView.daily'), Month: tr('calcJobsView.monthly') }
+const bandLabels: Record<string, string> = { sharp: tr('calcJobsView.peak'), peak: tr('calcJobsView.high'), flat: tr('calcJobsView.flat'), valley: tr('calcJobsView.valley') }
 const help: Record<CalcJobKind, string> = {
-  Accumulator: tr('calcJobsView.k2c1e99'),
-  RunHours: tr('calcJobsView.k39124b'),
-  Energy: tr('calcJobsView.k5d90b7'),
+  Accumulator: tr('calcJobsView.pulseAccumulatesCountDifferencesWraps'),
+  RunHours: tr('calcJobsView.inputAboveThresholdCountsAs'),
+  Energy: tr('calcJobsView.powerIntegratedTrapezoidallyIntoEnergy'),
   Script: '', CSharp: ''
 }
-const limits = tr('calcJobsView.k370020')
+const limits = tr('calcJobsView.text100kSteps50Ms')
 const rows = ref<CalcJobInfo[]>([]), tags = ref<Tag[]>([]), devices = ref<Device[]>([]), areas = ref<Area[]>([]), search = ref(''), automatic = ref(true)
 const libraries = ref<ScriptLibrary[]>([]), libraryUsersById = ref<Record<number, ScriptJobReference[]>>({}), libraryDialog = ref(false), librarySaving = ref(false), libraryError = ref('')
 const libraryForm = ref<{ id: number | null; name: string; source: string; revision: number }>({ id: null, name: '', source: '', revision: 0 })
@@ -470,10 +482,10 @@ const publishedDrift = computed(() => form.publishedRevision > 0 && (
 const scriptDiffLines = computed(() => diffDialog.value ? lineDiff(form.publishedScript || '', form.script || '') : [])
 const driftNotes = computed(() => {
   const notes: string[] = []
-  if (tokenSet(form.readTags) !== tokenSet(form.publishedReadTags)) notes.push(tr('calcJobsView.kb9c22b'))
-  if (tokenSet(form.writeTags) !== tokenSet(form.publishedWriteTags)) notes.push(tr('calcJobsView.k2f2422'))
+  if (tokenSet(form.readTags) !== tokenSet(form.publishedReadTags)) notes.push(tr('calcJobsView.readableTags'))
+  if (tokenSet(form.writeTags) !== tokenSet(form.publishedWriteTags)) notes.push(tr('calcJobsView.writableTags'))
   if (form.trigger !== form.publishedTrigger) notes.push(tr('designReview2.scriptTrigger'))
-  if (form.intervalMs !== form.publishedIntervalMs) notes.push(tr('calcJobsView.kb7b729'))
+  if (form.intervalMs !== form.publishedIntervalMs) notes.push(tr('calcJobsView.periodMs'))
   if (form.historyWindowSec !== form.publishedHistoryWindowSec) notes.push(tr('designReview2.scriptHistory'))
   if (form.alarmSnapshot !== form.publishedAlarmSnapshot) notes.push(tr('designReview2.scriptAlarmSnapshot'))
   if (nameSet(form.libraries) !== nameSet(form.publishedLibraries)) notes.push(tr('designReview2.scriptLibraryPick'))
@@ -595,14 +607,14 @@ async function saveLibrary(publish: boolean): Promise<void> {
     libraryForm.value = { id: published.id, name: published.name, source: published.source, revision: published.revision }
     ElMessage.success(tr(publish || creating ? 'designReview2.scriptLibraryPublished' : 'designReview2.scriptLibrarySaved'))
     await openLibraries()
-  } catch (error) { libraryError.value = errorMessage(error, tr('calcJobsView.k40525a')) }
+  } catch (error) { libraryError.value = errorMessage(error, tr('calcJobsView.saveFailed')) }
   finally { librarySaving.value = false }
 }
 async function removeLibrary(item: ScriptLibrary): Promise<void> {
   try { await ElMessageBox.confirm(item.name, tr('designReview2.scriptLibraries'), { type: 'warning' }) } catch { return }
   libraryError.value = ''
   try { await calcJobApi.removeLibrary(item.id, item.revision); if (libraryForm.value.id === item.id) libraryForm.value = { id: null, name: '', source: '', revision: 0 }; ElMessage.success(tr('designReview2.scriptLibraryRemoved')); await openLibraries() }
-  catch (error) { libraryError.value = errorMessage(error, tr('calcJobsView.k40525a')) }
+  catch (error) { libraryError.value = errorMessage(error, tr('calcJobsView.saveFailed')) }
 }
 const triggerOptions: CalcTrigger[] = ['Periodic', 'OnChange', 'OnAlarm', 'OnStartup']
 const triggerLabel = (item: CalcTrigger) => tr(`designReview2.scriptTrigger${item}`)
@@ -619,9 +631,9 @@ watch(() => form.kind, kind => {
 })
 watch(fingerprint, () => { checkController?.abort(); checking.value = null; checkResult.value = null })
 watch(editor, visible => { if (!visible) checkController?.abort() })
-const inputLabel = computed(() => form.kind === 'RunHours' ? tr('calcJobsView.k0def07') : form.kind === 'Energy' ? tr('calcJobsView.kd92f80') : form.mode === 'Pulse' ? tr('calcJobsView.kb3e788') : tr('calcJobsView.kb93fca'))
+const inputLabel = computed(() => form.kind === 'RunHours' ? tr('calcJobsView.runningStateTag') : form.kind === 'Energy' ? tr('calcJobsView.powerTag') : form.mode === 'Pulse' ? tr('calcJobsView.pulseCountTag') : tr('calcJobsView.instantaneousFlowTag'))
 const filtered = computed(() => rows.value.filter(x => `${x.job.id} ${x.job.name} ${kindLabels[x.job.kind]}`.toLowerCase().includes(search.value.trim().toLowerCase())))
-const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? tr('calcJobsView.k90f301', [id])
+const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? tr('calcJobsView.area2', [id])
 const tagName = (id: number | null) => tags.value.find(t => t.id === id)?.name ?? ''
 const tagToken = (id: number) => {
   const tag = tags.value.find(t => t.id === id)
@@ -657,7 +669,7 @@ async function refresh(background = false): Promise<void> {
     const [list] = await Promise.all([calcJobApi.list(), catalog])
     if (!alive) return
     rows.value = list; readError.value = ''
-  } catch (e) { readError.value = errorMessage(e, tr('calcJobsView.k38b211')) }
+  } catch (e) { readError.value = errorMessage(e, tr('calcJobsView.failedReadCalculationJobs')) }
   finally { refreshing = false; if (!background) loading.value = false }
 }
 function open(job: CalcJob | null): void {
@@ -733,8 +745,8 @@ async function save(): Promise<void> {
   try {
     form.touJson = JSON.stringify(tou.value)
     await calcJobApi.save(editing.value, { ...form })
-    editor.value = false; ElMessage.success(tr('calcJobsView.kcdfab9')); await refresh()
-  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.k40525a')) }
+    editor.value = false; ElMessage.success(tr('calcJobsView.saved')); await refresh()
+  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.saveFailed')) }
   finally { saving.value = false }
 }
 function applySaved(job: CalcJob, unit: string): void {
@@ -750,7 +762,7 @@ async function openRollback(): Promise<void> {
     rollbackHistory.value = await calcJobApi.publications(editing.value)
     if (rollbackHistory.value.length < 2) { mutationError.value = tr('designReview2.scriptRollbackEmpty'); return }
     rollbackDialog.value = true
-  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.k40525a')) }
+  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.saveFailed')) }
 }
 async function rollbackTo(item: CalcJobPublication): Promise<void> {
   if (editing.value == null) return
@@ -762,7 +774,7 @@ async function rollbackTo(item: CalcJobPublication): Promise<void> {
     applySaved(await calcJobApi.rollback(editing.value, item.id, form.revision), unit)
     rollbackDialog.value = false; sourcePreview.value = null
     ElMessage.success(tr('designReview2.scriptRolledBack')); await refresh()
-  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.k40525a')) }
+  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.saveFailed')) }
   finally { saving.value = false }
 }
 async function publish(): Promise<void> {
@@ -775,32 +787,32 @@ async function publish(): Promise<void> {
     applySaved(saved, unit)
     applySaved(await calcJobApi.publish(saved.id, saved.revision), unit)
     ElMessage.success(tr('designReview2.scriptPublished')); await refresh()
-  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.k40525a')) }
+  } catch (e) { mutationError.value = errorMessage(e, tr('calcJobsView.saveFailed')) }
   finally { saving.value = false }
 }
 async function remove(job: CalcJob): Promise<void> {
-  try { await ElMessageBox.confirm(tr('calcJobsView.kdbecb4', [job.name]), tr('calcJobsView.k3c06ab'), { type: 'warning' }) } catch { return }
+  try { await ElMessageBox.confirm(tr('calcJobsView.deleteJobItsDerivedTags', [job.name]), tr('calcJobsView.confirmDelete'), { type: 'warning' }) } catch { return }
   actionError.value = ''
-  try { await calcJobApi.remove(job); actionError.value = ''; ElMessage.success(tr('calcJobsView.kfb5fe1')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.k72250c')) }
+  try { await calcJobApi.remove(job); actionError.value = ''; ElMessage.success(tr('calcJobsView.deleted')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.deleteFailed')) }
 }
 async function reset(job: CalcJob): Promise<void> {
-  try { await ElMessageBox.confirm(tr('calcJobsView.k932c29', [job.name]), tr('calcJobsView.k193804'), { type: 'warning' }) } catch { return }
+  try { await ElMessageBox.confirm(tr('calcJobsView.manuallyResetCurrentPeriodValue', [job.name]), tr('calcJobsView.confirmReset'), { type: 'warning' }) } catch { return }
   actionError.value = ''
-  try { await calcJobApi.reset(job.id); actionError.value = ''; ElMessage.success(tr('calcJobsView.k960e8b')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.kff5f6b')) }
+  try { await calcJobApi.reset(job.id); actionError.value = ''; ElMessage.success(tr('calcJobsView.reset2')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.resetFailed')) }
 }
 async function maintenance(job: CalcJob): Promise<void> {
-  try { await ElMessageBox.confirm(tr('calcJobsView.k1b5f0e', [job.name]), tr('calcJobsView.k33a9d1'), { type: 'info' }) } catch { return }
+  try { await ElMessageBox.confirm(tr('calcJobsView.confirmMaintenanceDoneMaintenanceTimer', [job.name]), tr('calcJobsView.maintenanceDone'), { type: 'info' }) } catch { return }
   actionError.value = ''
-  try { await calcJobApi.maintenanceDone(job.id); actionError.value = ''; ElMessage.success(tr('calcJobsView.k53002a')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.k09e424')) }
+  try { await calcJobApi.maintenanceDone(job.id); actionError.value = ''; ElMessage.success(tr('calcJobsView.maintenanceRecorded')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.operationFailed')) }
 }
 async function acknowledge(job: CalcJob): Promise<void> {
   try { await ElMessageBox.confirm(tr('calcJobsView.acknowledgeConfirm'), tr('calcJobsView.acknowledgeWrites'), { type: 'warning' }) } catch { return }
   actionError.value = ''
-  try { await calcJobApi.acknowledgeWrites(job.id); await refresh() } catch (error) { actionError.value = errorMessage(error, tr('calcJobsView.k09e424')) }
+  try { await calcJobApi.acknowledgeWrites(job.id); await refresh() } catch (error) { actionError.value = errorMessage(error, tr('calcJobsView.operationFailed')) }
 }
 async function showSnapshots(job: CalcJob): Promise<void> {
   snapshotJob.value = job; snapshots.value = []; snapshotError.value = ''; snapshotDialog.value = true
-  try { snapshots.value = await calcJobApi.snapshots(job.id); snapshotError.value = '' } catch (e) { snapshotError.value = errorMessage(e, tr('calcJobsView.k2dd7e3')) }
+  try { snapshots.value = await calcJobApi.snapshots(job.id); snapshotError.value = '' } catch (e) { snapshotError.value = errorMessage(e, tr('calcJobsView.failedReadSnapshot')) }
 }
 // 编辑器打开或正在加载时跳过本轮，避免盖掉未保存的改动
 const jobsPolling = usePolling(() => refresh(true), 3000, { enabled: () => automatic.value && !editor.value && !loading.value })

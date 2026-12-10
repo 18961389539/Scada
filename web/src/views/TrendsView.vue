@@ -11,8 +11,8 @@
           collapse-tags
           collapse-tags-tooltip
           :multiple-limit="50"
-          :aria-label="$t('trendsView.kb202dd')"
-          :placeholder="$t('trendsView.kb202dd')"
+          :aria-label="$t('trendsView.selectTagsUp50')"
+          :placeholder="$t('trendsView.selectTagsUp50')"
           class="trend-tag-picker"
           data-test="tag-picker"
         />
@@ -32,21 +32,21 @@
         <el-date-picker
           v-model="customRange"
           type="datetimerange"
-          :start-placeholder="$t('trendsView.ke8868a')"
-          :end-placeholder="$t('trendsView.ka0bb9f')"
+          :start-placeholder="$t('trendsView.startTime')"
+          :end-placeholder="$t('trendsView.endTime')"
           :aria-label="$t('common.timeRange')"
           class="trend-date-range"
           popper-class="trend-date-popper"
           @change="onRangeChange"
         />
-        <el-button type="primary" :icon="Search" :loading="loading" @click="query()">{{ $t('trendsView.k711363') }}</el-button>
+        <el-button type="primary" :icon="Search" :loading="loading" @click="query()">{{ $t('trendsView.query') }}</el-button>
         <span class="spacer" />
         <el-switch v-model="autoRefresh" :active-text="$t('trendsView.autoRefresh')" data-test="auto-refresh" />
-        <el-button :icon="Download" :disabled="!hasData || pendingConditions || loading" data-test="trend-export" @click="exportData">{{ $t('trendsView.k7e9cc8') }}</el-button>
+        <el-button :icon="Download" :disabled="!hasData || pendingConditions || loading" data-test="trend-export" @click="exportData">{{ $t('trendsView.exportCsv') }}</el-button>
       </div>
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
       <p v-if="resolution || totalPoints" class="trend-meta tiny muted" role="status">
-        <span v-if="resolution" data-test="trend-source">{{ $t('trendsView.kebf028', [resolutionLabel]) }}</span>
+        <span v-if="resolution" data-test="trend-source">{{ $t('trendsView.source', [resolutionLabel]) }}</span>
         <span v-if="totalPoints" data-test="point-count">{{ $t('trendsView.pointCount', [totalPoints, series.length]) }}</span>
       </p>
       <p v-if="displayedQuery" id="trend-result-context" class="trend-result-context muted tiny" role="status" data-test="trend-result-context">{{ $t('trendsView.resultContext', [formatTime(displayedQuery.from), formatTime(displayedQuery.to), displayedQuery.tagIds.length]) }}</p>
@@ -271,7 +271,7 @@ const tagOptions = computed(() => {
   if (!tags.value.length) return []
   const toOption = (tag: Tag) => ({
     value: tag.id,
-    label: `${deviceNames.value.get(tag.deviceId ?? -1) ?? (tag.deviceId ? `#${tag.deviceId}` : tr('trendsView.k4e0387'))} / ${tag.name}${tag.archiveMode === 'None' ? tr('trendsView.unarchivedSuffix') : ''}`
+    label: `${deviceNames.value.get(tag.deviceId ?? -1) ?? (tag.deviceId ? `#${tag.deviceId}` : tr('trendsView.calculatedTags'))} / ${tag.name}${tag.archiveMode === 'None' ? tr('trendsView.unarchivedSuffix') : ''}`
   })
   const groups: { label: string; options: { value: number; label: string }[] }[] = []
   if (recentTags.value.length) groups.push({ label: tr('trendsUx.recentTags'), options: recentTags.value.map(toOption) })
@@ -286,17 +286,17 @@ function rememberRecentTags(ids: number[]): void {
 }
 
 const presets = [
-  { label: tr('trendsView.kc8fb1c'), hours: 1 },
-  { label: tr('trendsView.k43499b'), hours: 6 },
-  { label: tr('trendsView.k284b07'), hours: 24 },
-  { label: tr('trendsView.ke45a81'), hours: 24 * 7 },
-  { label: tr('trendsView.k9401ee'), hours: 24 * 30 }
+  { label: tr('trendsView.text1Hour'), hours: 1 },
+  { label: tr('trendsView.text6Hours'), hours: 6 },
+  { label: tr('trendsView.text24Hours'), hours: 24 },
+  { label: tr('trendsView.text7Days'), hours: 24 * 7 },
+  { label: tr('trendsView.text30Days'), hours: 24 * 30 }
 ]
 
 const resolutionLabel = computed(() => {
-  const base = resolution.value === 'Raw' ? tr('trendsView.k77a6fb')
-    : resolution.value === 'FiveMinute' ? tr('trendsView.kfbf1e3')
-      : resolution.value === 'Hour' ? tr('trendsView.kc9d329')
+  const base = resolution.value === 'Raw' ? tr('trendsView.rawData')
+    : resolution.value === 'FiveMinute' ? tr('trendsView.text5MinuteAggregates')
+      : resolution.value === 'Hour' ? tr('trendsView.hourlyAggregates')
         : resolution.value
   if (resolution.value === 'Raw' && downsampled.value) return tr('trendsView.rawDownsampled')
   return downsampled.value ? tr('trendsView.downsampledSource', [base]) : base
@@ -313,7 +313,7 @@ const emptyHint = computed(() => {
   if (catalogError.value && !catalogLoaded) return catalogError.value
   if (queryError.value && totalPoints.value === 0) return queryError.value
   if (contextError.value && selectedTags.value.length === 0) return contextError.value
-  if (selectedTags.value.length === 0) return tr('trendsView.k24f3cf')
+  if (selectedTags.value.length === 0) return tr('trendsView.selectTagFirst')
   if (queried.value && totalPoints.value === 0) {
     if (unarchivedSelected.value.length === selectedTagRows.value.length && selectedTagRows.value.length)
       return tr('trendsView.emptyUnarchived')
@@ -408,7 +408,7 @@ function pointAtOrBefore(points: HistoryPoint[], ts: number): HistoryPoint | nul
 }
 
 function deviceName(id: number | null): string {
-  if (id === null) return tr('trendsView.k4e0387')
+  if (id === null) return tr('trendsView.calculatedTags')
   return devices.value.find((x) => x.id === id)?.name ?? `#${id}`
 }
 
@@ -535,7 +535,7 @@ async function query(resetPlayback = true, background = false): Promise<void> {
     if (requestTags.length <= 20 && requestTo - requestFrom <= 24 * 3600_000) void loadAnalysis(seq, requestTags, requestFrom, requestTo)
   } catch (error) {
     if (seq === querySeq) {
-      queryError.value = errorMessage(error, tr('trendsView.k381ea3'))
+      queryError.value = errorMessage(error, tr('trendsView.queryFailed'))
     }
   } finally {
     if (seq === querySeq) loading.value = false
@@ -758,7 +758,7 @@ function exportData(): void {
   ]
   exportCsv(
     `trend_${new Date().toISOString().slice(0, 10)}.csv`,
-    [tr('trendsView.k89b4aa'), tr('trendsView.k8cff1c'), tr('trendsView.k521523'), tr('trendsView.k82f516'), tr('trendsView.sourceColumn')],
+    [tr('trendsView.time'), tr('trendsView.tags'), tr('trendsView.value'), tr('trendsView.quality'), tr('trendsView.sourceColumn')],
     rows,
     preamble
   )
@@ -859,7 +859,7 @@ async function loadCatalog(): Promise<void> {
     if (selectedTags.value.length > 0) await query()
   } catch (error) {
     if (disposed) return
-    catalogError.value = errorMessage(error, tr('trendsView.kdf92e4'))
+    catalogError.value = errorMessage(error, tr('trendsView.failedLoadTags'))
   } finally {
     if (!disposed) catalogLoading.value = false
   }

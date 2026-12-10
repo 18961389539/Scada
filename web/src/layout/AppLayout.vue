@@ -19,7 +19,7 @@
     <el-container>
       <el-header ref="headerRef" class="header" :class="{ mobile: isMobile }">
         <div class="header-left">
-          <el-button v-if="isMobile" text class="nav-toggle" :aria-label="$t('appLayout.k708245')" :aria-expanded="drawer" aria-controls="primary-navigation" data-test="mobile-menu" @click="drawer = true"><el-icon :size="20"><Menu /></el-icon></el-button>
+          <el-button v-if="isMobile" text class="nav-toggle" :aria-label="$t('appLayout.menu')" :aria-expanded="drawer" aria-controls="primary-navigation" data-test="mobile-menu" @click="drawer = true"><el-icon :size="20"><Menu /></el-icon></el-button>
           <el-button
             v-else text class="nav-toggle" :title="$t(isMini ? 'nav.expand' : 'nav.collapse')"
             :aria-label="$t(isMini ? 'nav.expand' : 'nav.collapse')" :aria-expanded="!isMini" aria-controls="primary-navigation"
@@ -80,8 +80,8 @@
               v-model="soundEnabled"
               class="sound-switch"
               :inline-prompt="!isMobile"
-              :active-text="isMobile ? '' : $t('appLayout.kbf5ec8')"
-              :inactive-text="isMobile ? '' : $t('appLayout.kb085ec')"
+              :active-text="isMobile ? '' : $t('appLayout.sound')"
+              :inactive-text="isMobile ? '' : $t('appLayout.soundOff')"
               size="small"
               data-test="sound-switch"
               :aria-label="$t('appLayout.soundHint')"
@@ -133,7 +133,7 @@
               <el-dropdown-menu>
                 <el-dropdown-item v-if="auth.user" disabled>{{ auth.user.displayName ?? auth.user.userName }}</el-dropdown-item>
                 <el-dropdown-item v-if="auth.user" command="change-password" data-test="account-change-password">{{ $t('passwordChange.title') }}</el-dropdown-item>
-                <el-dropdown-item :divided="!!auth.user" command="logout">{{ $t('appLayout.k094774') }}</el-dropdown-item>
+                <el-dropdown-item :divided="!!auth.user" command="logout">{{ $t('appLayout.signOut') }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>

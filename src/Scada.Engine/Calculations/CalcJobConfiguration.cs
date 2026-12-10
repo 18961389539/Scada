@@ -6,6 +6,7 @@ using Scada.Core.Enums;
 using Scada.Core.Models;
 using Scada.Core.Scripting;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Data.RuntimeCleanup;
 using Scada.Core.Configuration;
 
@@ -208,7 +209,6 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
     {
         var candidate = Map(request, id ?? 0);
         await using var db = await factory.CreateDbContextAsync(ct);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var outputs = await ValidateAsync(db, candidate, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         CalcJob job; string? before = null;
@@ -242,13 +242,12 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         if (job.Kind == CalcJobKind.CSharp || job.IsScript && job.WriteTags.Length > 0) { job.RunAsUserId = userId; job.RunAsUserName = userName; }
         else { job.RunAsUserId = null; job.RunAsUserName = ""; }
         await db.SaveChangesAsync(ct);
-        await runtime.SaveChangesAsync(ct);
 
         var removed = await SyncOutputsAsync(db, job, outputs, request.Unit, ct);
         if (id is null && job.IsScript) await RememberPublicationAsync(db, job, userName, ct);
-        runtime.OperationLogs.Add(AuditLog(job, id is null ? "创建计算任务" : "修改计算任务", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
+        var auditRow = AuditOutbox.Enqueue(db, AuditLog(job, id is null ? "创建计算任务" : "修改计算任务", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
-        await runtime.SaveChangesAsync(ct);
+        await DeliverAuditAsync(auditRow, ct);
         try { await CloseRemovedAlarmsAsync(removed, "计算任务输出移除", ct); }
         finally { engine.RequestReload(); }
         return job;
@@ -264,7 +263,6 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
     public async Task<CalcJob> PublishAsync(int id, long revision, int userId, string userName, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var job = await db.CalcJobs.SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new CalculationRequestException(404, "计算任务不存在");
         if (!job.IsScript) throw new CalculationRequestException(400, "只有脚本任务可以发布");
         if (job.Revision != revision) throw new CalculationRequestException(409, "计算任务已被修改，请重新读取后核对");
@@ -280,9 +278,8 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), bundle).WritePublished(job);
         job.Revision = job.PublishedRevision; job.UpdatedTs = ScadaTime.NowMs();
         await RememberPublicationAsync(db, job, userName, ct);
-        runtime.OperationLogs.Add(AuditLog(job, "发布计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
+        AuditOutbox.Enqueue(db, AuditLog(job, "发布计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
         await db.SaveChangesAsync(ct);
-        await runtime.SaveChangesAsync(ct);
         engine.RequestReload();
         return job;
     }
@@ -290,7 +287,6 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
     public async Task<CalcJob> RollbackAsync(int id, long publicationId, long revision, int userId, string userName, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var job = await db.CalcJobs.SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new CalculationRequestException(404, "计算任务不存在");
         if (!job.IsScript) throw new CalculationRequestException(400, "只有脚本任务可以回退");
         if (job.Revision != revision) throw new CalculationRequestException(409, "计算任务已被修改，请重新读取后核对");
@@ -301,9 +297,8 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), release.LibrarySource).WritePublished(job);
         job.Revision = job.PublishedRevision; job.UpdatedTs = ScadaTime.NowMs();
         await RememberPublicationAsync(db, job, userName, ct);
-        runtime.OperationLogs.Add(AuditLog(job, "回退计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
+        AuditOutbox.Enqueue(db, AuditLog(job, "回退计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
         await db.SaveChangesAsync(ct);
-        await runtime.SaveChangesAsync(ct);
         engine.RequestReload();
         return job;
     }
@@ -371,13 +366,24 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         var job = await db.CalcJobs.SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new CalculationRequestException(404, "计算任务不存在");
         if (revision != job.Revision) throw new CalculationRequestException(409, "计算任务已被修改，请重新读取后核对");
         var removed = await SyncOutputsAsync(db, job, [], null, ct);
-        runtime.OperationLogs.Add(AuditLog(job, "删除计算任务", JsonSerializer.Serialize(job, AuditJson), null, userId, userName));
+        var auditRow = AuditOutbox.Enqueue(db, AuditLog(job, "删除计算任务", JsonSerializer.Serialize(job, AuditJson), null, userId, userName));
         db.CalcJobs.Remove(job);
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
-        await runtime.SaveChangesAsync(ct);
+        await DeliverAuditAsync(auditRow, ct);
         await RuntimeCleanupExecutor.AfterDeletedAsync(runtime, "CalcJob", [id], ct);
         try { await CloseRemovedAlarmsAsync(removed, "计算任务输出移除", ct); }
         finally { engine.RequestReload(); }
+    }
+
+    // 直接调用方（引擎测试、后台任务）不经过 HTTP 过滤器：事务提交后补投一次，保持审计立即可见。
+    private async Task DeliverAuditAsync(AuditOutboxEntry row, CancellationToken ct)
+    {
+        try
+        {
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            await AuditOutbox.TryDeliverAsync(runtime, [row], ct);
+        }
+        catch (Exception) { /* 发件箱行已提交，后台服务会重试。 */ }
     }
 
     public async Task AuditAsync(CalcJob job, string action, int userId, string userName, CancellationToken ct)

@@ -210,7 +210,6 @@ public static class SpcEndpoints
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var chart = await db.SpcCharts.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (chart is null) return Results.NotFound();
             if (await EndpointHelpers.RequireAreaAsync(http, chart.AreaId, Permission.Configure, $"重置 SPC 控制限 #{id}") is { } denied)
@@ -222,12 +221,14 @@ public static class SpcEndpoints
             chart.RangeCenter = null; chart.RangeUpperControlLimit = null; chart.RangeLowerControlLimit = null;
             chart.LimitsEstablishedTs = null;
             chart.UpdatedTs = ScadaTime.NowMs(); chart.UpdatedBy = http.User.GetUserName();
-            runtime.OperationLogs.Add(Audit.Change(http, $"重置 SPC 控制限：{chart.Name}", "SpcChart", chart.Id, before, chart));
             try
             {
                 // 这是一次业务事件（重置控制限），已有专门文案；抑制拦截器，避免同一改动落两行。
-                using (Scada.Core.Security.AuditContext.Suppress()) await db.SaveChangesAsync(ct);
-                await runtime.SaveChangesAsync(ct);
+                using (Scada.Core.Security.AuditContext.Suppress())
+                {
+                    Audit.Enqueue(db, http, $"重置 SPC 控制限：{chart.Name}", "SpcChart", chart.Id, before, chart);
+                    await db.SaveChangesAsync(ct);
+                }
             }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "控制图已被修改，请刷新后重试" }); }
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));

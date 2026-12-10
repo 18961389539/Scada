@@ -552,6 +552,8 @@
   "画面格式版本不支持": "Unsupported screen format version",
   "登录": "Sign in",
   "登录失败次数过多，请在 {0} 秒后重试": "Too many failed sign-ins; retry in {0} s",
+  "演示登录": "Demo sign-in",
+  "演示环境未找到可用的默认管理员账号": "No default administrator account is available in the demo environment",
   "登录状态已变更，请重新登录": "Sign-in state changed; sign in again",
   "登记": "Register",
   "目标%": "Target %",
@@ -1887,5 +1889,16 @@
   "DNP3 用户数据过长": "The DNP3 user data is too long",
   "DNP3 帧无效": "The DNP3 frame is invalid",
   "Modbus {0} 地址 {1}–{2} 与 {3}(#{4}) 重叠，已跳过 {5}(#{6})": "Modbus {0} address {1}–{2} overlaps {3} (#{4}). {5} (#{6}) was skipped.",
-  "SN {0} 在本任务近 {1} 天内已采集过（重码），本次采集被拒绝并应答 3。": "SN {0} was already collected for this job within the last {1} days (duplicate). This collection was refused and answered with 3."
+  "SN {0} 在本任务近 {1} 天内已采集过（重码），本次采集被拒绝并应答 3。": "SN {0} was already collected for this job within the last {1} days (duplicate). This collection was refused and answered with 3.",
+  "不支持的上位链路格式": "Unsupported upper-link format",
+  "初始化示例控制室": "Initialize the sample control room",
+  "基恩士上位链路尚未连接": "The Keyence upper link is not connected",
+  "基恩士写入超时，结果未知": "Keyence write timed out; the result is unknown",
+  "软元件编号无效（E0）": "Invalid device number (E0)",
+  "上位链路写入未确认：{0}": "Upper-link write was not acknowledged: {0}",
+  "上位链路应答“{0}”无法按 {1} 解析": "Upper-link reply \"{0}\" cannot be parsed as {1}",
+  "上位链路应答个数不符：期望 {0}，实际 {1}": "Upper-link reply count mismatch: expected {0}, got {1}",
+  "写入值必须是有限数值": "The value to write must be a finite number",
+  "演示操作站，默认打开全厂控制室": "Demo workstation; opens the plant control room by default",
+  "已发布画面都无法解析": "None of the published screens could be parsed"
 }

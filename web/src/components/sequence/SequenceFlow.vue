@@ -12,7 +12,7 @@
     <VueFlow :id="flowId" :nodes="nodes" :edges="edges" class="flow-canvas" :style="{ height: `${height}px` }"
       :nodes-draggable="editable" :nodes-connectable="editable" :edges-updatable="false" :auto-connect="false"
       :delete-key-code="null" :selection-key-code="null" :multi-selection-key-code="null" :connect-on-click="true"
-      :zoom-on-double-click="false" :min-zoom="0.25" :max-zoom="3" :is-valid-connection="validConnection"
+      :zoom-on-double-click="false" :min-zoom="0.25" :max-zoom="3" :is-valid-connection="editable ? validConnection : undefined"
       @node-click="selectNode" @node-drag-start="selectNode" @node-drag="moveNode" @node-drag-stop="finishNodeMove"
       @edge-click="selectEdge" @pane-click="selectedEdge = null" @connect="addConnection" @connect-start="startConnection" @connect-end="finishConnection"
       @nodes-initialized="fit()">
@@ -22,7 +22,7 @@
           <div class="node-body" />
           <strong class="node-title" :title="`${id} · ${data.step.name}`">{{ id }} · {{ data.step.name }}</strong>
           <span class="node-description" :title="describe(data.step)">{{ describe(data.step) }}</span>
-          <span v-if="executions(id) > 1" class="node-executions">×{{ executions(id) }}</span>
+          <button v-if="executions(id) > 1" type="button" class="node-executions" :data-test="`flow-executions-${id}`" :aria-label="t('flow.recentPasses')" @click.stop="openHistory(id)">×{{ executions(id) }}</button>
           <Handle v-for="(port, index) in portsOf(data.step)" :id="port" :key="port" type="source" :position="Position.Bottom"
             :connectable="editable" class="output-port" :style="{ left: `${portX(data.step, index)}px`, background: edgeColor(port) }"
             :title="t(`flow.port.${port}`)" :aria-label="t(`flow.port.${port}`)" :data-test="`flow-port-${id}-${port}`" />
@@ -44,7 +44,7 @@ import { autoLayout, connect, disconnect, edgesOf, NODE_H, NODE_W, portsOf, type
 
 const props = withDefaults(defineProps<{ steps: ControlStep[]; modelValue?: string | null; editable?: boolean; errorIds?: string[]; results?: ControlStepResult[] | null; describe?: (s: ControlStep) => string; height?: number }>(),
   { modelValue: null, editable: false, errorIds: () => [], results: null, describe: () => '', height: 460 })
-const emit = defineEmits<{ 'update:modelValue': [id: string | null]; changed: [] }>()
+const emit = defineEmits<{ 'update:modelValue': [id: string | null]; changed: []; showHistory: [id: string] }>()
 const { t } = useI18n()
 const root = ref<HTMLDivElement>()
 const flowId = `sequence-${crypto.randomUUID()}`
@@ -68,21 +68,36 @@ const edgeColor = (k: EdgeKind) => colors[k]
 function edgeLabel(e: FlowEdge): string { return e.label?.startsWith('flow') ? t(`flow.${e.label.slice(4).toLowerCase()}`) : e.label ?? '' }
 function portX(s: ControlStep, n: number): number { const c = portsOf(s).length; return (NODE_W * (n + 1)) / (c + 1) }
 
-const edges = computed<Edge[]>(() => graphEdges.value.map(edge => ({
-  id: edge.key, source: edge.from, target: edge.to, sourceHandle: edge.kind, targetHandle: 'input', label: edgeLabel(edge),
-  type: 'default', selectable: true, deletable: false, updatable: false,
-  markerEnd: { type: MarkerType.ArrowClosed, color: edgeColor(edge.kind) },
-  style: { stroke: edgeColor(edge.kind), strokeWidth: selectedEdge.value === edge.key ? 3 : 1.6,
-    strokeDasharray: edge.implicit || edge.kind === 'fail' || edge.kind === 'join' ? '5 4' : undefined },
-  labelStyle: { fill: edgeColor(edge.kind), fontSize: 10 },
-  domAttributes: { tabindex: 0, 'data-test': `flow-edge-${edge.from}-${edge.kind}-${edge.to}` }
-})))
-
-const resultMap = computed(() => new Map((props.results ?? []).map(r => [r.stepId ?? String(r.index), r])))
+// 旧运行没有 stepId，按 index 回退到定义步骤；否则节点状态和连线高亮会全部落空。
+const resultMap = computed(() => {
+  const map = new Map<string, ControlStepResult>()
+  for (const result of props.results ?? []) {
+    const key = result.stepId ?? props.steps[result.index]?.id ?? String(result.index)
+    map.set(key, result)
+  }
+  return map
+})
+function edgeTaken(edge: FlowEdge): boolean {
+  const result = resultMap.value.get(edge.from)
+  return !!result?.exitKind && result.exitKind === edge.kind && result.exitTo === edge.to
+}
+const edges = computed<Edge[]>(() => graphEdges.value.map(edge => {
+  const taken = edgeTaken(edge)
+  return {
+    id: edge.key, source: edge.from, target: edge.to, sourceHandle: edge.kind, targetHandle: 'input', label: edgeLabel(edge),
+    type: 'default', selectable: true, deletable: false, updatable: false,
+    markerEnd: { type: MarkerType.ArrowClosed, color: edgeColor(edge.kind) },
+    style: { stroke: edgeColor(edge.kind), strokeWidth: taken || selectedEdge.value === edge.key ? 3.4 : 1.6,
+      strokeDasharray: edge.implicit || edge.kind === 'fail' || edge.kind === 'join' ? '5 4' : undefined },
+    labelStyle: { fill: edgeColor(edge.kind), fontSize: 10 },
+    domAttributes: { tabindex: 0, 'data-test': `flow-edge-${edge.from}-${edge.kind}-${edge.to}`, 'data-taken': taken ? 'true' : 'false' }
+  }
+}))
 function statusOf(id: string): string { const r = resultMap.value.get(id); return r ? `st-${r.status}` : '' }
 const executions = (id: string) => resultMap.value.get(id)?.executions ?? 0
 
 function selectNode({ node }: NodeMouseEvent): void { selectedEdge.value = null; emit('update:modelValue', node.id) }
+function openHistory(id: string): void { selectedEdge.value = null; emit('update:modelValue', id); emit('showHistory', id) }
 function moveNode({ node }: NodeDragEvent): void {
   if (!props.editable) return
   const step = props.steps.find(item => item.id === node.id)
@@ -96,7 +111,8 @@ function finishNodeMove(event: NodeDragEvent): void {
 }
 function validConnection(connection: Connection): boolean {
   const source = props.steps.find(step => step.id === connection.source)
-  return props.editable && !!source && connection.source !== connection.target
+  // 这条函数也会在每次刷新边时被调用。只读运行图里 editable 为假，但不能因此把已经存在的边判成非法，否则结果一更新线就没了。
+  return !!source && connection.source !== connection.target
     && props.steps.some(step => step.id === connection.target) && portsOf(source).includes(connection.sourceHandle as EdgeKind)
 }
 function addConnection(connection: Connection): void {
@@ -171,7 +187,7 @@ defineExpose({ fit, relayout, focusNode })
 .node-description { top: 31px; font-size: 10px; color: #6c757d; }
 .t-condition .node-title { top: 14px; left: 34px; right: 34px; font-size: 10px; }
 .t-condition .node-description { top: 31px; left: 40px; right: 40px; font-size: 8px; line-height: 10px; }
-.node-executions { position: absolute; right: 5px; top: 1px; font-size: 9px; pointer-events: none; }
+.node-executions { position: absolute; right: 4px; top: 2px; z-index: 1; padding: 0 4px; border: 0; border-radius: 8px; font: 600 10px/16px inherit; color: #364fc7; background: #edf2ff; cursor: pointer; }
 .output-port { width: 12px; height: 12px; border: 1.5px solid #fff; cursor: crosshair; }
 .input-port { width: 9px; height: 9px; background: #909399; border: 1px solid #fff; }
 .readonly .input-port, .readonly .output-port { opacity: 0; pointer-events: none; }

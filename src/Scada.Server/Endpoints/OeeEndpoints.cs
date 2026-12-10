@@ -315,21 +315,19 @@ public static class OeeEndpoints
             var (th, rev) = await oee.GetThresholdsAsync(ct);
             return Results.Ok(new { thresholds = th, revision = rev, defaults = oee.Defaults() });
         });
-        group.MapPut("/thresholds", async (OeeThresholdsRequest req, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeService oee, CancellationToken ct) =>
+        group.MapPut("/thresholds", async (OeeThresholdsRequest req, HttpContext http, IDbContextFactory<ConfigDbContext> f, OeeService oee, CancellationToken ct) =>
         {
             if (!(await http.GetAccessAsync()).HasGlobal(Permission.Configure)) return await Audit.ForbidAsync(http, "修改 OEE 阈值", "需全局配置权限");
             if (req.Thresholds.Validate() is string err) return EndpointHelpers.BadRequest(err);
             await using var db = await f.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var row = await db.OeeConfigs.FirstOrDefaultAsync(x => x.Id == 1, ct);
             if (row is null) { row = new OeeConfig { Id = 1 }; db.OeeConfigs.Add(row); }
             if (req.Revision != 0 && row.Revision != req.Revision) return Results.Conflict(new { message = ConfigRevision.ConflictMessage, issues = new[] { new Scada.Core.Models.ValidationIssue(ConfigRevision.ConflictCode, ConfigRevision.Field, ConfigRevision.ConflictMessage).ToApiIssue() }, revision = row.Revision });
             var before = oee.Parse(row.ThresholdsJson);
             row.ThresholdsJson = OeeService.Serialize(req.Thresholds);
             row.Revision++; row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
-            runtime.OperationLogs.Add(Audit.Change(http, "修改 OEE 阈值", "OeeConfig", 1, before, req.Thresholds));
+            Audit.Enqueue(db, http, "修改 OEE 阈值", "OeeConfig", 1, before, req.Thresholds);
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { thresholds = req.Thresholds, revision = row.Revision });
         }).MarkConfigurationWrite();
         group.MapGet("/rollups", async (IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct) =>

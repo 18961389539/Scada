@@ -57,6 +57,11 @@ test('graphical sequence editor: add nodes, connect, validation on nodes, lossle
   const runDialog = page.locator('.el-overlay:visible')
   await expect(runDialog.locator('[data-test="flow-node-s2"]')).toHaveAttribute('data-status', 'st-done', { timeout: 15000 })
   await expect(runDialog.locator('[data-test="flow-node-s1"]')).toHaveAttribute('data-status', 'st-done')
+  await expect(runDialog.locator('[data-test="flow-edge-s1-next-s2"]')).toHaveAttribute('data-taken', 'true')
+  await runDialog.locator('[data-test="flow-node-s1"]').click()
+  await expect(runDialog.locator('[data-test="run-step-message"]')).toContainText('条件成立')
+  await expect(runDialog.locator('[data-test="run-step-executions"]')).toHaveText('1')
+  await expect(runDialog.locator('[data-test="run-step-duration"]')).toBeVisible()
   const runtimeNode = runDialog.locator('[data-test="flow-node-s2"]')
   const runtimePosition = await runtimeNode.getAttribute('style')
   const runtimeBox = (await runtimeNode.boundingBox())!

@@ -43,13 +43,15 @@ internal static class TempCleanup
     /// 登记即落盘。不能等到 ProcessExit 再写：VSTest 宿主退出时不保证触发
     /// <see cref="AppDomain.ProcessExit"/>（实测多条路径都不触发），依赖它会让清单永远为空。
     /// 每轮全量最多几十次追加，开销可以忽略。
+    /// 条目带进程号：解决方案级测试会并行启动多个 testhost，共用一份清单；
+    /// 启动清理必须跳过仍存活的 testhost，否则会把对方正在使用的临时库删掉。
     /// </summary>
     private static void AppendToPendingList(string path)
     {
         try
         {
             lock (ListGate)
-                File.AppendAllText(PendingListPath, path + Environment.NewLine);
+                File.AppendAllText(PendingListPath, Environment.ProcessId + "|" + path + Environment.NewLine);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -98,21 +100,51 @@ internal static class TempCleanup
             {
                 foreach (var line in File.ReadAllLines(PendingListPath))
                 {
-                    var path = line.Trim();
+                    var raw = line.Trim();
+                    if (raw.Length == 0) continue;
+                    var separator = raw.IndexOf('|');
+                    var owner = 0;
+                    var hasOwner = separator > 0 && int.TryParse(raw[..separator], out owner);
+                    var path = hasOwner ? raw[(separator + 1)..] : raw;
                     if (path.Length == 0) continue;
+                    // 旧格式（无进程号）来自升级前的清单，按“上次运行”处理；带进程号且仍存活的条目交给对方自己清理。
+                    if (hasOwner && IsProcessAlive(owner)) { stillThere.Add(raw); continue; }
                     try { if (Directory.Exists(path)) Directory.Delete(path, true); }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                     try { if (File.Exists(path)) File.Delete(path); }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
-                    if (Directory.Exists(path) || File.Exists(path)) stillThere.Add(path);
+                    if (Directory.Exists(path) || File.Exists(path)) stillThere.Add(raw);
                 }
 
                 // 删干净的项从清单里去掉；仍然失败的留到下一次。清单不能只增不减。
                 if (stillThere.Count == 0) File.Delete(PendingListPath);
                 else File.WriteAllLines(PendingListPath, stillThere);
             }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try { using var process = System.Diagnostics.Process.GetProcessById(pid); return !process.HasExited; }
+        catch (ArgumentException) { return false; }
+    }
+
+    /// <summary>只清理指定登记项。测试用它验证兜底逻辑，不能顺带删掉同进程其他仍在使用的临时目录。</summary>
+    public static void Flush(string path)
+    {
+        PendingDirectories.TryRemove(path, out _);
+        PendingFiles.TryRemove(path, out _);
+        try { if (Directory.Exists(path)) Directory.Delete(path, true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        try
+        {
+            foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+                if (File.Exists(file)) File.Delete(file);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

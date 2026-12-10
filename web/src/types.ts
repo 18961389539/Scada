@@ -125,7 +125,7 @@ export interface DeviceAcquisitionPathDraft {
   timeoutMs?: number | null
 }
 
-export type AcquisitionPathKind = 'Primary' | 'Standby'
+export type AcquisitionPathKind = NonNullable<ApiSchema['AcquisitionPathKind']>
 export interface DeviceAcquisitionPathInfo {
   pathId: number
   sortOrder: number
@@ -393,7 +393,7 @@ export interface AlarmKpi {
   operators: { user: string; acks: number; acksPerHour: number; avgAckSeconds: number; notes: number }[]
 }
 
-export type NotificationChannelType = 'Email' | 'Webhook' | 'SmsHttp'
+export type NotificationChannelType = NonNullable<ApiSchema['NotificationChannelType']>
 
 export interface NotificationChannelSettings {
   host?: string | null
@@ -741,11 +741,11 @@ export interface Paged<T> {
   items: T[]
 }
 
-export type AssetStatus = 'InService' | 'Standby' | 'Maintenance' | 'Retired'
-export type WorkOrderType = 'Corrective' | 'Preventive' | 'Inspection' | 'Improvement'
-export type WorkOrderPriority = 'Low' | 'Normal' | 'High' | 'Urgent'
-export type WorkOrderStatus = 'Open' | 'InProgress' | 'OnHold' | 'Completed' | 'Cancelled'
-export type SparePartMovementType = 'In' | 'Out' | 'Adjust'
+export type AssetStatus = NonNullable<ApiSchema['AssetStatus']>
+export type WorkOrderType = NonNullable<ApiSchema['WorkOrderType']>
+export type WorkOrderPriority = NonNullable<ApiSchema['WorkOrderPriority']>
+export type WorkOrderStatus = NonNullable<ApiSchema['WorkOrderStatus']>
+export type SparePartMovementType = NonNullable<ApiSchema['SparePartMovementType']>
 
 export interface Asset {
   id: number
@@ -828,7 +828,7 @@ export interface SparePartMovement {
   ts: number
 }
 
-export type SpcChartType = 'Individuals' | 'XbarR'
+export type SpcChartType = NonNullable<ApiSchema['SpcChartType']>
 export type SpcViolationRule = 'Beyond3Sigma' | 'TwoOfThreeBeyond2Sigma' | 'FourOfFiveBeyond1Sigma' | 'EightOnOneSide' | 'RangeBeyondLimit'
 
 export interface SpcSample {
@@ -919,7 +919,7 @@ export interface SpcViolation {
   message: string
 }
 
-export type QualityResult = 'Passed' | 'Failed' | 'Rework' | 'Scrap'
+export type QualityResult = NonNullable<ApiSchema['QualityResult']>
 
 export interface QualityDefectCode {
   id: number

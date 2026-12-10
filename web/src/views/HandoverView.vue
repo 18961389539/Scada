@@ -253,11 +253,11 @@ function kindLabel(kind: string): string {
 
 function runStatusLabel(status: string): string {
   const labels: Record<string, string> = {
-    Running: tr('controlView.k594249'),
-    Completed: tr('controlView.k33246f'),
-    Failed: tr('controlView.k3e3c80'),
-    Aborted: tr('controlView.k5c1747'),
-    Pending: tr('controlView.k4607ba'),
+    Running: tr('controlView.running2'),
+    Completed: tr('controlView.done'),
+    Failed: tr('controlView.failed'),
+    Aborted: tr('controlView.aborted'),
+    Pending: tr('controlView.pendingApproval'),
     PartiallyApplied: tr('dutyHandover.partiallyApplied'),
     Unknown: tr('dutyHandover.unknownResult')
   }

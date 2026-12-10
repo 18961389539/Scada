@@ -172,4 +172,21 @@ public sealed class ControlStepResult
     public long? EndedTs { get; set; }
     // 执行次数（循环中同一步骤可执行多次；结果为最后一次）。
     public int Executions { get; set; }
+    // 这一次执行离开本步时走的边。循环只保留最后一次；没离开（失败停止、结束、仍在执行）则为空。
+    // next 下一步 / then 成立 / else 否则 / target 跳转 / fail 失败转向 / join 并行汇合。
+    public string? ExitKind { get; set; }
+    public string? ExitTo { get; set; }
+    // 最近若干次执行。总次数仍看 Executions；这里不追加每一次，避免运行记录随循环无限变大。
+    public List<ControlStepPass> Recent { get; set; } = [];
+}
+
+public sealed class ControlStepPass
+{
+    public int Execution { get; set; }
+    public string Status { get; set; } = "done";
+    public string? Message { get; set; }
+    public long? StartedTs { get; set; }
+    public long? EndedTs { get; set; }
+    public string? ExitKind { get; set; }
+    public string? ExitTo { get; set; }
 }

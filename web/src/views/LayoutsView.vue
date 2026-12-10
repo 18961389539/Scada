@@ -30,10 +30,10 @@
     </section>
     <div class="panel local-workstation-summary" data-test="local-workstation-summary">
       <div class="local-summary-info">
-        <strong>{{ $t('layoutCatalog.thisWorkstation') }} · {{ localStation?.name || localName || $t('layoutsView.ke6c8c4') }}</strong>
+        <strong>{{ $t('layoutCatalog.thisWorkstation') }} · {{ localStation?.name || localName || $t('layoutsView.notRegistered') }}</strong>
         <template v-if="localStation && !stationsError && !loadError">
           <span>{{ $t('layoutCatalog.assignedLayout') }}：{{ stationLayoutLabel(localStation.layoutId) }}<template v-if="localLayout?.publishedRevision != null"> · V{{ localLayout.publishedRevision }}</template></span>
-          <el-tag size="small" :class="{ 'tag-quiet': localStation.allowControl }" :type="localStation.allowControl ? undefined : 'warning'">{{ $t(localStation.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.ka18e06') }}</el-tag>
+          <el-tag size="small" :class="{ 'tag-quiet': localStation.allowControl }" :type="localStation.allowControl ? undefined : 'warning'">{{ $t(localStation.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.monitorOnly') }}</el-tag>
         </template>
         <span class="local-summary-message" :class="{ warning: !localReady }">{{ localSummaryMessage }}</span>
       </div>
@@ -47,9 +47,9 @@
     <div class="toolbar"><h3>{{ $t('workbench.configurationTitle') }}</h3><span class="spacer" />
       <WorkbenchTooltip :content="$t('workbenchTips.quickCreate')" :disabled-trigger="(!!loadError || loading)"><el-button type="primary" data-test="layout-quick-create" :disabled="!!loadError || loading" @click="quickCreate?.open()">{{ $t('workbench.create') }}</el-button></WorkbenchTooltip>
       <WorkbenchTooltip :content="$t('workbenchTips.advancedCreate')" :disabled-trigger="(!!loadError)">
-        <el-button data-test="layout-new" :disabled="!!loadError" @click="edit()">{{ $t('layoutsView.kd6308f') }}</el-button>
+        <el-button data-test="layout-new" :disabled="!!loadError" @click="edit()">{{ $t('layoutsView.newLayout') }}</el-button>
       </WorkbenchTooltip>
-      <el-button :loading="loading" @click="load()">{{ $t('layoutsView.k38108e') }}</el-button>
+      <el-button :loading="loading" @click="load()">{{ $t('layoutsView.refresh') }}</el-button>
       </div>
     <div class="layout-filters">
       <WorkbenchTooltip :content="$t('workbenchTips.search')"><el-input v-model="layoutSearch" clearable :placeholder="$t('layoutCatalog.search')" :aria-label="$t('layoutCatalog.search')" data-test="layouts-search" /></WorkbenchTooltip>
@@ -67,7 +67,7 @@
       <el-button v-if="layoutSearch || statusFilter !== 'all' || usageFilter !== 'all'" size="small" link data-test="layouts-reset-filters" @click="resetFilters">{{ $t('layoutCatalog.resetFilters') }}</el-button>
     </div>
     <div v-if="isMobile" class="catalog-cards" data-test="layout-cards">
-      <p v-if="!filteredLayouts.length" class="card-empty" role="status" data-test="layout-cards-empty">{{ loadError && !layouts.length ? loadError : layouts.length ? $t('layoutCatalog.noMatches') : $t('layoutsView.kd0ba6b') }}</p>
+      <p v-if="!filteredLayouts.length" class="card-empty" role="status" data-test="layout-cards-empty">{{ loadError && !layouts.length ? loadError : layouts.length ? $t('layoutCatalog.noMatches') : $t('layoutsView.noConsoleLayoutsYet') }}</p>
       <article v-for="row in filteredLayouts" :key="row.id" class="catalog-card" data-test="layout-card" :data-layout-id="row.id" :aria-label="row.name">
         <h4>{{ row.name }}</h4>
         <div class="layout-state" data-test="layout-lifecycle-status">
@@ -85,7 +85,7 @@
               <strong>{{ station.name }}</strong> <el-tag v-if="localStation?.id === station.id" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag>
               <p v-if="station.description" class="tiny">{{ station.description }}</p>
             </div>
-            <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.ka18e06') }}</el-tag>
+            <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.monitorOnly') }}</el-tag>
           </div>
         </details>
         <p class="tiny card-updated">r{{ row.revision }} · {{ row.updatedBy }} · {{ formatTime(row.updatedTs) }}</p>
@@ -95,8 +95,8 @@
           @publish="lifecycle?.openPublish(row.id)" @history="lifecycle?.openHistory(row.id)" @remove="remove(row)" />
       </article>
     </div>
-    <el-table v-else :data="filteredLayouts" size="small" data-test="layouts" :empty-text="loadError && !layouts.length ? loadError : layouts.length ? $t('layoutCatalog.noMatches') : $t('layoutsView.kd0ba6b')">
-      <el-table-column :label="$t('layoutsView.k1be7ae')" min-width="280" show-overflow-tooltip><template #default="{ row }">
+    <el-table v-else :data="filteredLayouts" size="small" data-test="layouts" :empty-text="loadError && !layouts.length ? loadError : layouts.length ? $t('layoutCatalog.noMatches') : $t('layoutsView.noConsoleLayoutsYet')">
+      <el-table-column :label="$t('layoutsView.name')" min-width="280" show-overflow-tooltip><template #default="{ row }">
         <strong class="layout-name">{{ row.name }}</strong><span class="tiny">{{ $t('layoutCatalog.draftStructure') }}</span>
         <LayoutThumbnail :document="row.document" :screen-names="screenNames" compact />
         <span class="tiny monitor-summary">{{ monitorSummary(row) }}</span>
@@ -120,13 +120,13 @@
                 <strong>{{ station.name }}</strong> <el-tag v-if="localStation?.id === station.id" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag>
                 <p v-if="station.description" class="tiny">{{ station.description }}</p>
               </div>
-              <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.ka18e06') }}</el-tag>
+              <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.monitorOnly') }}</el-tag>
             </div>
           </div>
         </el-popover>
       </template></el-table-column>
-      <el-table-column :label="$t('layoutsView.kc9c775')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">r{{ row.revision }} · {{ row.updatedBy }}<br />{{ formatTime(row.updatedTs) }}</span></template></el-table-column>
-      <el-table-column :label="$t('layoutsView.kf3ea6d')" min-width="245" show-overflow-tooltip>
+      <el-table-column :label="$t('layoutsView.edit2')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">r{{ row.revision }} · {{ row.updatedBy }}<br />{{ formatTime(row.updatedTs) }}</span></template></el-table-column>
+      <el-table-column :label="$t('layoutsView.actions')" min-width="245" show-overflow-tooltip>
         <template #default="{ row }">
           <LayoutCatalogActions
             :ref="(instance: unknown) => rememberPopup(`menu-${row.id}`, instance)" :layout="row"
@@ -138,16 +138,16 @@
   </div>
   <div ref="stationsPanel" class="panel station-panel" tabindex="-1">
     <div class="toolbar">
-      <h3>{{ $t('layoutsView.k90ec9a') }}</h3>
+      <h3>{{ $t('layoutsView.workstation') }}</h3>
       <el-tag
         size="small" :class="{ 'tag-quiet': !localInvalid && !!localName }"
-        :type="localInvalid ? 'danger' : localName ? undefined : 'info'" data-test="local-station">{{ $t('layoutsView.kfedb9d', [localName || $t('layoutsView.ke6c8c4')]) }}</el-tag>
-      <WorkbenchTooltip v-if="localName" :content="$t('workbenchTips.clearLocal')"><el-button size="small" link @click="setLocal(null)">{{ $t('layoutsView.kb398ea') }}</el-button></WorkbenchTooltip><span class="spacer" />
-      <WorkbenchTooltip :content="$t('workbenchTips.stationName')"><el-button data-test="station-new" @click="editStation()">{{ $t('layoutsView.kb321d8') }}</el-button></WorkbenchTooltip></div>
-    <p class="page-desc">{{ $t('layoutsView.kc0704a') }}</p>
+        :type="localInvalid ? 'danger' : localName ? undefined : 'info'" data-test="local-station">{{ $t('layoutsView.pc', [localName || $t('layoutsView.notRegistered')]) }}</el-tag>
+      <WorkbenchTooltip v-if="localName" :content="$t('workbenchTips.clearLocal')"><el-button size="small" link @click="setLocal(null)">{{ $t('layoutsView.clearLocalRegistration') }}</el-button></WorkbenchTooltip><span class="spacer" />
+      <WorkbenchTooltip :content="$t('workbenchTips.stationName')"><el-button data-test="station-new" @click="editStation()">{{ $t('layoutsView.registerWorkstation') }}</el-button></WorkbenchTooltip></div>
+    <p class="page-desc">{{ $t('layoutsView.operatorPcSBrowserClick') }}</p>
     <el-alert v-if="localInvalid" :title="$t('layoutImprovements.localInvalid')" type="warning" :closable="false" show-icon data-test="local-station-invalid" />
     <div v-if="isMobile" class="catalog-cards" data-test="station-cards">
-      <p v-if="!stations.length" class="card-empty" role="status" data-test="station-cards-empty">{{ stationsError || loadError || $t('layoutsView.kfe2078') }}</p>
+      <p v-if="!stations.length" class="card-empty" role="status" data-test="station-cards-empty">{{ stationsError || loadError || $t('layoutsView.noWorkstationsRegisteredYet') }}</p>
       <article v-for="row in stations" :key="row.id" class="catalog-card" data-test="station-card" :data-station-id="row.id" :aria-label="row.name">
         <div class="card-heading">
           <h4>{{ row.name }}</h4>
@@ -156,49 +156,49 @@
         </div>
         <p v-if="row.description" class="card-description">{{ row.description }}</p>
         <dl class="card-fields">
-          <dt>{{ $t('layoutsView.kb0961e') }}</dt>
+          <dt>{{ $t('layoutsView.layout') }}</dt>
           <dd>{{ row.layoutName || stationLayoutLabel(row.layoutId) }}</dd>
-          <dt>{{ $t('layoutsView.k223826') }}</dt>
+          <dt>{{ $t('layoutsView.control') }}</dt>
           <dd>
-            <el-tag size="small" :type="row.allowControl ? undefined : 'warning'" :class="{ 'tag-quiet': row.allowControl }">{{ row.allowControl ? $t('layoutsView.k4c0c0a') : $t('layoutsView.ka18e06') }}</el-tag>
+            <el-tag size="small" :type="row.allowControl ? undefined : 'warning'" :class="{ 'tag-quiet': row.allowControl }">{{ row.allowControl ? $t('layoutsView.allow') : $t('layoutsView.monitorOnly') }}</el-tag>
           </dd>
         </dl>
         <div class="station-card-actions">
-          <el-button size="small" type="primary" @click="editStation(row)">{{ $t('layoutsView.ka7f814') }}</el-button>
+          <el-button size="small" type="primary" @click="editStation(row)">{{ $t('layoutsView.edit') }}</el-button>
           <WorkbenchTooltip :content="$t('workbenchTips.localStation')" :disabled-trigger="(isLocalWorkstation(row))">
-            <el-button size="small" :disabled="isLocalWorkstation(row)" :data-test="`station-local-${row.name}`" @click="setLocal(row)">{{ $t('layoutsView.kbffbf3') }}</el-button>
+            <el-button size="small" :disabled="isLocalWorkstation(row)" :data-test="`station-local-${row.name}`" @click="setLocal(row)">{{ $t('layoutsView.setAsPc') }}</el-button>
           </WorkbenchTooltip>
-          <el-button size="small" type="danger" plain @click="removeStation(row)">{{ $t('layoutsView.k3755f5') }}</el-button>
+          <el-button size="small" type="danger" plain @click="removeStation(row)">{{ $t('layoutsView.delete') }}</el-button>
         </div>
       </article>
     </div>
-    <el-table v-else :data="stations" size="small" data-test="stations" :empty-text="(stationsError || loadError) && !stations.length ? (stationsError || loadError) : $t('layoutsView.kfe2078')">
-      <el-table-column :label="$t('layoutsView.k1be7ae')" min-width="140" show-overflow-tooltip>
+    <el-table v-else :data="stations" size="small" data-test="stations" :empty-text="(stationsError || loadError) && !stations.length ? (stationsError || loadError) : $t('layoutsView.noWorkstationsRegisteredYet')">
+      <el-table-column :label="$t('layoutsView.name')" min-width="140" show-overflow-tooltip>
         <template #default="{ row }">{{ row.name }} <el-tag v-if="isLocalWorkstation(row)" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag> <el-tag size="small" :type="row.online ? 'success' : 'info'" data-test="station-online">{{ $t(row.online ? 'layoutCatalog.online' : 'layoutCatalog.offline') }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="description" :label="$t('layoutsView.k26670d')" min-width="160" show-overflow-tooltip />
-      <el-table-column :label="$t('layoutsView.kb0961e')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.layoutName || stationLayoutLabel(row.layoutId) }}</template></el-table-column>
-      <el-table-column :label="$t('layoutsView.k223826')" width="90" show-overflow-tooltip>
+      <el-table-column prop="description" :label="$t('layoutsView.description')" min-width="160" show-overflow-tooltip />
+      <el-table-column :label="$t('layoutsView.layout')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.layoutName || stationLayoutLabel(row.layoutId) }}</template></el-table-column>
+      <el-table-column :label="$t('layoutsView.control')" width="90" show-overflow-tooltip>
         <template #default="{ row }">
-          <el-tag size="small" :type="row.allowControl ? undefined : 'warning'" :class="{ 'tag-quiet': row.allowControl }">{{ row.allowControl ? $t('layoutsView.k4c0c0a') : $t('layoutsView.ka18e06') }}</el-tag>
+          <el-tag size="small" :type="row.allowControl ? undefined : 'warning'" :class="{ 'tag-quiet': row.allowControl }">{{ row.allowControl ? $t('layoutsView.allow') : $t('layoutsView.monitorOnly') }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('layoutsView.kf3ea6d')" width="230"><template #default="{ row }">
-        <WorkbenchTooltip :content="$t('workbenchTips.localStation')"><el-button size="small" :data-test="`station-local-${row.name}`" @click="setLocal(row)">{{ $t('layoutsView.kbffbf3') }}</el-button></WorkbenchTooltip>
-        <el-button size="small" @click="editStation(row)">{{ $t('layoutsView.ka7f814') }}</el-button><el-button size="small" type="danger" @click="removeStation(row)">{{ $t('layoutsView.k3755f5') }}</el-button>
+      <el-table-column :label="$t('layoutsView.actions')" width="230"><template #default="{ row }">
+        <WorkbenchTooltip :content="$t('workbenchTips.localStation')"><el-button size="small" :data-test="`station-local-${row.name}`" @click="setLocal(row)">{{ $t('layoutsView.setAsPc') }}</el-button></WorkbenchTooltip>
+        <el-button size="small" @click="editStation(row)">{{ $t('layoutsView.edit') }}</el-button><el-button size="small" type="danger" @click="removeStation(row)">{{ $t('layoutsView.delete') }}</el-button>
       </template></el-table-column>
     </el-table>
   </div>
 
-  <el-dialog v-model="visible" :title="form.id ? $t('layoutsView.kf7d900') : $t('layoutsView.kd6308f')" class="layout-editor" :class="{ 'mobile-layout-editor': isMobile }" :before-close="closeLayout" data-test="layout-dialog" @keydown="editorShortcut">
+  <el-dialog v-model="visible" :title="form.id ? $t('layoutsView.editLayout') : $t('layoutsView.newLayout')" class="layout-editor" :class="{ 'mobile-layout-editor': isMobile }" :before-close="closeLayout" data-test="layout-dialog" @keydown="editorShortcut">
     <p v-if="!isMobile" class="page-desc">{{ $t('workbench.advancedHelp') }}</p>
     <el-alert v-if="layoutError" :title="layoutError" type="error" :closable="false" show-icon data-test="layout-save-error" />
     <el-alert v-if="recoveryError" :title="recoveryError" type="warning" :closable="false" show-icon />
     <el-button v-if="layoutConflict" :disabled="saving" data-test="layout-draft-reload" @click="reloadSavedDraft">{{ $t('layoutLifecycle.reloadDraft') }}</el-button>
     <p v-if="recoverySavedAt && layoutDirty" class="tiny" data-test="layout-local-saved">{{ $t('layoutRecovery.savedAt', [formatTime(recoverySavedAt)]) }}</p>
     <el-form label-width="80px" size="small" inline class="editor-primary-form" @submit.prevent>
-      <el-form-item :label="$t('layoutsView.k1be7ae')"><WorkbenchTooltip :content="$t('workbenchTips.layoutName')"><el-input v-model="form.name" maxlength="100" style="width: 220px" data-test="layout-name" @change="recordHistory" /></WorkbenchTooltip></el-form-item>
+      <el-form-item :label="$t('layoutsView.name')"><WorkbenchTooltip :content="$t('workbenchTips.layoutName')"><el-input v-model="form.name" maxlength="100" style="width: 220px" data-test="layout-name" @change="recordHistory" /></WorkbenchTooltip></el-form-item>
       <el-form-item class="editor-primary-actions">
         <WorkbenchTooltip :content="$t('workbenchTips.undo')" :disabled-trigger="(historyIndex <= 0)">
           <el-button data-test="layout-undo" :disabled="historyIndex <= 0" @click="undo">{{ $t('layoutImprovements.undo') }}</el-button>
@@ -234,7 +234,7 @@
             <el-button data-test="layout-preset" @click="replacePreset">{{ $t('layoutCatalog.applyTemplate') }}</el-button>
           </WorkbenchTooltip>
           <WorkbenchTooltip v-if="(editorAdvanced)" :content="$t('workbenchTips.addMonitor')" :disabled-trigger="(form.document.monitors.length >= 8)">
-            <el-button data-test="layout-add-monitor" :disabled="form.document.monitors.length >= 8" @click="addMonitor()">{{ $t('layoutsView.k968c70') }} ({{ form.document.monitors.length }}/8)</el-button>
+            <el-button data-test="layout-add-monitor" :disabled="form.document.monitors.length >= 8" @click="addMonitor()">{{ $t('layoutsView.addMonitor') }} ({{ form.document.monitors.length }}/8)</el-button>
           </WorkbenchTooltip>
         </el-form-item>
       </el-form>
@@ -252,18 +252,18 @@
     </details>
     <el-tabs v-model="monitorTab" type="card">
       <el-tab-pane v-for="(m, mi) in form.document.monitors" :key="mi" :name="String(mi)">
-        <template #label><span>{{ m.name || $t('layoutsView.k47eff4', [mi + 1]) }} <el-tag v-if="monitorIssues(m, mi).length" type="danger" size="small">{{ monitorIssues(m, mi).length }}</el-tag></span></template>
+        <template #label><span>{{ m.name || $t('layoutsView.monitor', [mi + 1]) }} <el-tag v-if="monitorIssues(m, mi).length" type="danger" size="small">{{ monitorIssues(m, mi).length }}</el-tag></span></template>
         <details class="monitor-settings" :open="!isMobile || monitorSettingsOpen" data-test="layout-monitor-settings" @toggle="monitorTab === String(mi) && (monitorSettingsOpen = ($event.target as HTMLDetailsElement).open)">
         <summary class="mobile-section-summary">{{ $t('layoutGeometry.monitorSettings') }} · {{ $t('layoutGeometry.gridSummary', [m.columns, m.rows, m.regions.length]) }}</summary>
         <div class="toolbar monitor-toolbar">
-          <label>{{ $t('layoutsView.k1be7ae') }} <WorkbenchTooltip :content="$t('workbenchTips.monitorName')"><el-input v-model="m.name" size="small" maxlength="40" style="width: 140px" data-test="monitor-name" @change="recordHistory" /></WorkbenchTooltip></label>
-          <label v-show="editorAdvanced">{{ $t('layoutsView.kad3ee6') }} <WorkbenchTooltip :content="$t('workbenchTips.gridColumns')">
+          <label>{{ $t('layoutsView.name') }} <WorkbenchTooltip :content="$t('workbenchTips.monitorName')"><el-input v-model="m.name" size="small" maxlength="40" style="width: 140px" data-test="monitor-name" @change="recordHistory" /></WorkbenchTooltip></label>
+          <label v-show="editorAdvanced">{{ $t('layoutsView.column') }} <WorkbenchTooltip :content="$t('workbenchTips.gridColumns')">
               <el-input-number
                 :key="`columns-${gridControlVersion}`" :model-value="m.columns" :min="1" :max="24" :disabled="!!pendingGrid"
                 size="small" data-test="monitor-columns" @change="changeGridSize(m, $event, m.rows)" />
             </WorkbenchTooltip>
           </label>
-          <label v-show="editorAdvanced">{{ $t('layoutsView.k2a2b77') }} <WorkbenchTooltip :content="$t('workbenchTips.gridRows')">
+          <label v-show="editorAdvanced">{{ $t('layoutsView.rows') }} <WorkbenchTooltip :content="$t('workbenchTips.gridRows')">
               <el-input-number
                 :key="`rows-${gridControlVersion}`" :model-value="m.rows" :min="1" :max="24" :disabled="!!pendingGrid" size="small"
                 data-test="monitor-rows" @change="changeGridSize(m, m.columns, $event)" />
@@ -282,7 +282,7 @@
             </WorkbenchTooltip>
           </label>
           <WorkbenchTooltip :content="$t('workbenchTips.addRegion')" :disabled-trigger="(m.regions.length >= 16 || !freeCell(m))">
-            <el-button size="small" :data-test="`layout-add-region-${mi}`" :disabled="m.regions.length >= 16 || !freeCell(m)" @click="addRegion(m)">{{ $t('layoutsView.k39b1a6') }} ({{ m.regions.length }}/16)</el-button>
+            <el-button size="small" :data-test="`layout-add-region-${mi}`" :disabled="m.regions.length >= 16 || !freeCell(m)" @click="addRegion(m)">{{ $t('layoutsView.addRegion') }} ({{ m.regions.length }}/16)</el-button>
           </WorkbenchTooltip>
           <WorkbenchTooltip :content="pasteIssue(m, regionClipboard) || $t('workbenchTips.pasteRegion')" :disabled-trigger="(!!pasteIssue(m, regionClipboard))">
             <el-button size="small" data-test="layout-paste-region" :disabled="!!pasteIssue(m, regionClipboard)" @click="pasteRegion(m)">{{ $t('layoutEditing.paste') }}</el-button>
@@ -297,7 +297,7 @@
             <el-button size="small" data-test="layout-monitor-next" :disabled="mi === form.document.monitors.length - 1" @click="moveMonitor(mi, 1)">{{ $t('layoutEditing.monitorNext') }}</el-button>
           </WorkbenchTooltip>
           <WorkbenchTooltip v-if="(form.document.monitors.length > 1) && (editorAdvanced)" :content="$t('workbenchTips.deleteMonitor')">
-            <el-button size="small" type="danger" link data-test="layout-remove-monitor" @click="removeMonitor(mi)">{{ $t('layoutsView.k33160a') }}</el-button>
+            <el-button size="small" type="danger" link data-test="layout-remove-monitor" @click="removeMonitor(mi)">{{ $t('layoutsView.deleteMonitor') }}</el-button>
           </WorkbenchTooltip>
         </div>
         <p v-if="regionClipboard" class="drag-hint" data-test="layout-region-clipboard" role="status">{{ $t('layoutEditing.copied', [regionClipboard.id]) }}<span v-if="pasteIssue(m, regionClipboard)"> · {{ pasteIssue(m, regionClipboard) }}</span></p>
@@ -348,15 +348,15 @@
               <h4 v-if="!isMobile">{{ $t('layoutImprovements.properties') }} · {{ selectedRegion.id || '?' }}</h4>
               <p class="tiny" data-test="region-share">{{ $t('layoutCatalog.regionShare', [Math.round(selectedRegion.colSpan / m.columns * 100), Math.round(selectedRegion.rowSpan / m.rows * 100)]) }}</p>
               <el-form label-position="top" size="small">
-                <el-form-item v-show="editorAdvanced" :label="$t('layoutsView.k9f42da')"><WorkbenchTooltip :content="$t('workbenchTips.regionId')"><el-input v-model="selectedRegion.id" maxlength="40" data-test="region-id" @change="recordHistory" /></WorkbenchTooltip></el-form-item>
-                <el-form-item :label="$t('layoutsView.ke4e46c')">
+                <el-form-item v-show="editorAdvanced" :label="$t('layoutsView.id')"><WorkbenchTooltip :content="$t('workbenchTips.regionId')"><el-input v-model="selectedRegion.id" maxlength="40" data-test="region-id" @change="recordHistory" /></WorkbenchTooltip></el-form-item>
+                <el-form-item :label="$t('layoutsView.type')">
                   <WorkbenchTooltip :content="$t('workbenchTips.regionKind')">
                     <el-select v-model="selectedRegion.kind" data-test="region-kind" @change="onRegionKind(selectedRegion)">
                       <el-option v-for="(label, k) in editableKinds" :key="k" :value="k" :label="label" />
                     </el-select>
                   </WorkbenchTooltip>
                 </el-form-item>
-                <el-form-item v-if="selectedRegion.kind === 'screen'" :label="$t('layoutsView.kbfffd0')" :error="!screensError && !validScreen(selectedRegion) ? $t('layoutImprovements.invalidScreen') : ''">
+                <el-form-item v-if="selectedRegion.kind === 'screen'" :label="$t('layoutsView.screen')" :error="!screensError && !validScreen(selectedRegion) ? $t('layoutImprovements.invalidScreen') : ''">
                   <WorkbenchTooltip :content="$t('workbenchTips.screenBinding')">
                     <el-select v-model="selectedRegion.screenId" filterable data-test="region-screen" :disabled="!!screensError" @change="recordHistory">
                       <el-option v-if="selectedRegion.screenId && !validScreen(selectedRegion)" :value="selectedRegion.screenId" :label="screenLabel(selectedRegion)" disabled />
@@ -384,16 +384,16 @@
                   </el-form-item>
                   <p v-if="scopeCatalogError" class="draft-shape-error" data-test="region-scope-error">{{ scopeCatalogError }}</p>
                 </template>
-                <el-form-item :label="$t('layoutsView.k748d7d')"><WorkbenchTooltip :content="$t('workbenchTips.regionTitle')"><el-input v-model="selectedRegion.title" maxlength="60" data-test="region-title" @change="recordHistory" /></WorkbenchTooltip></el-form-item>
+                <el-form-item :label="$t('layoutsView.title')"><WorkbenchTooltip :content="$t('workbenchTips.regionTitle')"><el-input v-model="selectedRegion.title" maxlength="60" data-test="region-title" @change="recordHistory" /></WorkbenchTooltip></el-form-item>
                 <div v-show="editorAdvanced" class="position-fields">
-                  <el-form-item :label="$t('layoutsView.k2a2b77')">
+                  <el-form-item :label="$t('layoutsView.rows')">
                     <WorkbenchTooltip :content="$t('workbenchTips.regionRow')">
                       <el-input-number
                         v-model="selectedRegion.row" :min="1" :max="Math.max(m.rows, selectedRegion.row || 1)" controls-position="right"
                         data-test="region-row" @change="recordHistory" />
                     </WorkbenchTooltip>
                   </el-form-item>
-                  <el-form-item :label="$t('layoutsView.kad3ee6')">
+                  <el-form-item :label="$t('layoutsView.column')">
                     <WorkbenchTooltip :content="$t('workbenchTips.regionColumn')">
                       <el-input-number
                         v-model="selectedRegion.col" :min="1" :max="Math.max(m.columns, selectedRegion.col || 1)" controls-position="right"
@@ -437,7 +437,7 @@
       </el-tab-pane>
     </el-tabs>
     <template #footer>
-      <el-button :disabled="saving" @click="closeLayout()">{{ $t('layoutsView.k4d0b46') }}</el-button>
+      <el-button :disabled="saving" @click="closeLayout()">{{ $t('layoutsView.cancel') }}</el-button>
       <WorkbenchTooltip :content="$t('workbenchTips.saveDraft')" :disabled-trigger="(!!draftShapeError || !form.name.trim() || layoutConflict) || (saving)">
         <el-button data-test="layout-save" :loading="saving" :disabled="!!draftShapeError || !form.name.trim() || layoutConflict" @click="save()">{{ $t('layoutLifecycle.saveDraft') }}</el-button>
       </WorkbenchTooltip>
@@ -462,7 +462,7 @@
       <el-alert v-else :title="$t('layoutGeometry.fitBlocked')" type="warning" :closable="false" show-icon />
     </template>
     <template #footer>
-      <el-button data-test="grid-resize-cancel" @click="cancelGridResize">{{ $t('layoutsView.k4d0b46') }}</el-button>
+      <el-button data-test="grid-resize-cancel" @click="cancelGridResize">{{ $t('layoutsView.cancel') }}</el-button>
       <WorkbenchTooltip :content="$t('layoutGeometry.resizeHelp')">
         <el-button type="warning" plain data-test="grid-resize-keep" @click="applyGridResize(false)">{{ $t('layoutGeometry.keepPositions') }}</el-button>
       </WorkbenchTooltip>
@@ -472,13 +472,13 @@
     </template>
   </el-dialog>
 
-  <el-dialog v-model="stationVisible" :title="stationForm.id ? $t('layoutsView.k460078') : $t('layoutsView.kb321d8')" class="station-editor" :before-close="closeStation">
+  <el-dialog v-model="stationVisible" :title="stationForm.id ? $t('layoutsView.editWorkstation') : $t('layoutsView.registerWorkstation')" class="station-editor" :before-close="closeStation">
     <el-alert v-if="stationError" :title="stationError" type="error" :closable="false" show-icon data-test="station-save-error" />
     <el-button v-if="stationConflict" :disabled="stationSaving" data-test="station-conflict-reload" @click="reloadStation">{{ $t('layoutSafety.reloadStation') }}</el-button>
     <el-form label-width="90px" size="small">
-      <el-form-item :label="$t('layoutsView.k1be7ae')"><WorkbenchTooltip :content="$t('workbenchTips.stationName')"><el-input v-model="stationForm.name" maxlength="60" :placeholder="$t('layoutsView.k803edb')" data-test="station-name" /></WorkbenchTooltip></el-form-item>
-      <el-form-item :label="$t('layoutsView.k26670d')"><WorkbenchTooltip :content="$t('workbenchTips.stationDescription')"><el-input v-model="stationForm.description" maxlength="200" show-word-limit /></WorkbenchTooltip></el-form-item>
-      <el-form-item :label="$t('layoutsView.kb0961e')">
+      <el-form-item :label="$t('layoutsView.name')"><WorkbenchTooltip :content="$t('workbenchTips.stationName')"><el-input v-model="stationForm.name" maxlength="60" :placeholder="$t('layoutsView.eGCcrOp1')" data-test="station-name" /></WorkbenchTooltip></el-form-item>
+      <el-form-item :label="$t('layoutsView.description')"><WorkbenchTooltip :content="$t('workbenchTips.stationDescription')"><el-input v-model="stationForm.description" maxlength="200" show-word-limit /></WorkbenchTooltip></el-form-item>
+      <el-form-item :label="$t('layoutsView.layout')">
         <WorkbenchTooltip :content="$t('workbenchTips.stationLayout')">
           <el-select v-model="stationForm.layoutId" clearable data-test="station-layout">
             <el-option
@@ -493,11 +493,11 @@
           :title="$t('layoutPreview.legacyBinding')" type="warning" :closable="false" show-icon
           data-test="station-unpublished-binding" />
       </el-form-item>
-      <el-form-item :label="$t('layoutsView.k54d7df')"><WorkbenchTooltip :content="$t('workbenchTips.stationControl')"><el-switch v-model="stationForm.allowControl" data-test="station-control" /></WorkbenchTooltip></el-form-item>
+      <el-form-item :label="$t('layoutsView.allowControl')"><WorkbenchTooltip :content="$t('workbenchTips.stationControl')"><el-switch v-model="stationForm.allowControl" data-test="station-control" /></WorkbenchTooltip></el-form-item>
     </el-form>
     <template #footer>
-      <el-button :disabled="stationSaving" @click="closeStation()">{{ $t('layoutsView.k4d0b46') }}</el-button>
-      <el-button type="primary" :loading="stationSaving" :disabled="stationConflict" data-test="station-save" @click="saveStation()">{{ $t('layoutsView.kfadf24') }}</el-button>
+      <el-button :disabled="stationSaving" @click="closeStation()">{{ $t('layoutsView.cancel') }}</el-button>
+      <el-button type="primary" :loading="stationSaving" :disabled="stationConflict" data-test="station-save" @click="saveStation()">{{ $t('layoutsView.save') }}</el-button>
     </template>
   </el-dialog>
   <QuickLayoutCreate ref="quickCreate" @saved="rememberSavedDraft" @published="id => router.push(`/console/${id}`)" />

@@ -1,6 +1,7 @@
+import type { components } from './contract'
 import { http } from './http'
 
-export type ConflictResolution = 'Overwrite' | 'Skip' | 'Rename'
+export type ConflictResolution = NonNullable<components['schemas']['ConflictResolution']>
 export interface FieldChange { field: string; old: string | null; new: string | null }
 export interface PlanEntry { section: string; sectionLabel: string; key: string; finalKey: string; action: 'add' | 'update' | 'rename' | 'skip' | 'delete'; areas: string[]; changes: FieldChange[] }
 export interface PlanView {

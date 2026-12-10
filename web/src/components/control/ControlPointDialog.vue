@@ -1,22 +1,22 @@
 <template>
-  <el-dialog v-model="visible" :title="$t('controlView.k754e7b', [form ? tagName(form.tagId) : ''])" width="560px" :before-close="guard.beforeClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" data-test="point-dialog" @keydown="guard.onKey">
+  <el-dialog v-model="visible" :title="$t('controlView.controlPolicy', [form ? tagName(form.tagId) : ''])" width="560px" :before-close="guard.beforeClose" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" data-test="point-dialog" @keydown="guard.onKey">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="point-save-error" />
     <el-form v-if="form" label-width="120px" size="small" :disabled="saving">
-      <el-form-item :label="$t('controlView.k2f3719')"><el-switch v-model="form.requireConfirm" /><span class="tiny muted">　{{ $t('controlView.k613065') }}</span></el-form-item>
-      <el-form-item :label="$t('controlView.kfabc6b')">
-        <el-switch v-model="form.dualApproval" data-test="point-dual" />　{{ $t('controlView.k222460') }} <template v-if="form.dualApproval">
-          <el-input-number v-model="form.approvalTimeoutSec" :min="30" :max="3600" /> {{ $t('controlView.keb6aab') }}</template>
+      <el-form-item :label="$t('controlView.operationConfirmation')"><el-switch v-model="form.requireConfirm" /><span class="tiny muted">　{{ $t('controlView.apiRequestsMustCarryConfirmation') }}</span></el-form-item>
+      <el-form-item :label="$t('controlView.dualApproval')">
+        <el-switch v-model="form.dualApproval" data-test="point-dual" />　{{ $t('controlView.validity') }} <template v-if="form.dualApproval">
+          <el-input-number v-model="form.approvalTimeoutSec" :min="30" :max="3600" /> {{ $t('controlView.s') }}</template>
       </el-form-item>
-      <el-form-item :label="$t('controlView.kb3bb3c')">
-        <el-input-number v-model="form.limitMin" :controls="false" :placeholder="$t('controlView.kaf3af1')" style="width: 110px" /> ～ <el-input-number v-model="form.limitMax" :controls="false" :placeholder="$t('controlView.k0517c1')" style="width: 110px" data-test="point-max" />
+      <el-form-item :label="$t('controlView.operatingLimits')">
+        <el-input-number v-model="form.limitMin" :controls="false" :placeholder="$t('controlView.lowLimit')" style="width: 110px" /> ～ <el-input-number v-model="form.limitMax" :controls="false" :placeholder="$t('controlView.highLimit')" style="width: 110px" data-test="point-max" />
       </el-form-item>
-      <el-form-item :label="$t('controlView.k2a415d')"><el-input-number v-model="form.maxStep" :controls="false" :min="0" :placeholder="$t('controlView.k09c4fc')" style="width: 110px" /></el-form-item>
-      <el-form-item :label="$t('controlView.k0f7d64')"><el-input v-model="form.permitExpression" :placeholder="$t('controlView.k89c17f')" data-test="point-permit" /></el-form-item>
-      <el-form-item v-if="form.permitExpression?.trim()" :label="$t('controlView.k296eb0')"><el-input v-model="form.permitMessage" maxlength="200" :placeholder="$t('controlView.k0aa008')" /></el-form-item>
-      <el-form-item :label="$t('controlView.k463dc4')"><el-input v-model="form.feedbackExpression" :placeholder="$t('controlView.k79b797')" /></el-form-item>
-      <el-form-item v-if="form.feedbackExpression?.trim()" :label="$t('controlView.k7ca8c6')"><el-input-number v-model="form.feedbackTimeoutMs" :min="100" :max="600000" :step="1000" /> {{ $t('controlView.kf3c3d5') }}</el-form-item>
+      <el-form-item :label="$t('controlView.maxChangePerStep')"><el-input-number v-model="form.maxStep" :controls="false" :min="0" :placeholder="$t('controlView.unlimited')" style="width: 110px" /></el-form-item>
+      <el-form-item :label="$t('controlView.permissiveInterlockConditions')"><el-input v-model="form.permitExpression" :placeholder="$t('controlView.eG12115')" data-test="point-permit" /></el-form-item>
+      <el-form-item v-if="form.permitExpression?.trim()" :label="$t('controlView.messageWhenNotMet')"><el-input v-model="form.permitMessage" maxlength="200" :placeholder="$t('controlView.eGOutletValveNot')" /></el-form-item>
+      <el-form-item :label="$t('controlView.feedbackCondition')"><el-input v-model="form.feedbackExpression" :placeholder="$t('controlView.eG2095Must')" /></el-form-item>
+      <el-form-item v-if="form.feedbackExpression?.trim()" :label="$t('controlView.feedbackTimeout')"><el-input-number v-model="form.feedbackTimeoutMs" :min="100" :max="600000" :step="1000" /> {{ $t('controlView.ms') }}</el-form-item>
     </el-form>
-    <template #footer><el-button :disabled="saving" @click="guard.close()">{{ $t('controlView.k4d0b46') }}</el-button><el-button type="primary" :loading="saving" data-test="point-save" @click="savePoint()">{{ $t('controlView.kfadf24') }}</el-button></template>
+    <template #footer><el-button :disabled="saving" @click="guard.close()">{{ $t('controlView.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="point-save" @click="savePoint()">{{ $t('controlView.save') }}</el-button></template>
   </el-dialog>
 </template>
 
@@ -67,10 +67,10 @@ async function savePoint(): Promise<void> {
   try {
     await controlApi.savePoint(payload)
     if (disposed) return
-    ElMessage.success(tr('controlView.kcdfab9')); visible.value = false
+    ElMessage.success(tr('controlView.saved')); visible.value = false
     emit('saved')
   } catch (e) {
-    error.value = errorMessage(e, tr('controlView.k40525a'))
+    error.value = errorMessage(e, tr('controlView.saveFailed'))
   } finally { saving.value = false }
 }
 

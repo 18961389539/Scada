@@ -24,6 +24,7 @@ export default defineConfig({
         'src/screens/model.ts',
         'src/screens/screenTags.ts',
         'src/screens/templateBindings.ts',
+        'src/screens/workspaceTabs.ts',
         'src/utils.ts'
       ],
       // 以本轮实测值为基线（行 65.67 / 分支 68.37 / 函数 58.70），向下留约 1 个点，

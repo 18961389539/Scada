@@ -165,7 +165,7 @@ public class CalculationTests
         }
         await service.DeleteAsync(first.Id, 1, 42, "admin", default);
         await using var final = factory.CreateDbContext(); await using var runtimeFinal = runtime.CreateDbContext(); Assert.Empty(await final.TagDependencies.ToListAsync()); Assert.Equal(4, await runtimeFinal.OperationLogs.CountAsync());
-        var closed = await runtimeFinal.AlarmEvents.SingleAsync(); Assert.NotNull(closed.EndTs); Assert.Equal("删除计算测点", closed.EndReason); Assert.Equal("operator", closed.AckUser);
+        var closed = await runtimeFinal.AlarmEvents.SingleAsync(); Assert.NotNull(closed.EndTs); Assert.Equal("测点已删除", closed.EndReason); Assert.Equal("operator", closed.AckUser);
     }
 
     [Fact]

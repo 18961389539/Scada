@@ -15,6 +15,7 @@ using Scada.Engine.History;
 using Scada.Server.Auth;
 using Scada.Server.Endpoints;
 using Scada.Server.Mcp;
+using Scada.Server.Services;
 
 namespace Scada.Server.External.Rest;
 
@@ -34,13 +35,12 @@ public static class ExternalRestEndpoints
             .Produces<ExternalHealthView>(StatusCodes.Status200OK)
             .WithSummary("健康检查");
 
-        v1.MapGet("/tags", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        v1.MapGet("/tags", async (HttpContext http, TagQueryService tags, CancellationToken ct) =>
         {
             if (await RequireScopeAsync(http, ExternalApiScope.ReadTags) is { } denied) return denied;
             var access = await http.GetAccessAsync();
-            await using var db = await factory.CreateDbContextAsync(ct);
-            var tags = await db.Tags.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-            return Results.Ok(tags.Where(t => access.CanTag(Permission.View, t.Id)).Select(TagDto).ToList());
+            var visible = await tags.ListVisibleAsync(access, ct);
+            return Results.Ok(visible.Select(TagDto).ToList());
         }).Produces<IReadOnlyList<ExternalTagView>>(StatusCodes.Status200OK).WithSummary("列出可见测点");
 
         v1.MapGet("/tags/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -162,43 +162,32 @@ public static class ExternalRestEndpoints
 
         group.MapGet("/keys", async (ExternalApiKeyService keys, CancellationToken ct) => Results.Ok(await keys.ListAsync(ct)));
 
-        group.MapPost("/keys", async (CreateKeyRequest request, HttpContext http, ExternalApiKeyService keys, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapPost("/keys", async (CreateKeyRequest request, HttpContext http, ExternalApiKeyService keys, CancellationToken ct) =>
         {
             try
             {
                 var scopes = ParseScopes(request.Scopes);
-                var created = await keys.CreateAsync(request.Name, scopes, request.AreaIds, request.RateLimitPerMinute, request.Notes, http.User.GetUserName(), ct);
-                await using var db = await factory.CreateDbContextAsync(ct);
-                await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-                runtime.OperationLogs.Add(Audit.Change(http, $"创建 API 密钥：{created.Key.Name}", "ExternalApiKey", created.Key.Id, null, new { created.Key.Name, created.Key.Scopes, created.Key.AreaIds }));
-                await db.SaveChangesAsync(ct);
-                await runtime.SaveChangesAsync(ct);
+                var created = await keys.CreateAsync(request.Name, scopes, request.AreaIds, request.RateLimitPerMinute, request.Notes, http.User.GetUserName(), ct,
+                    (db, key) => Audit.Enqueue(db, http, $"创建 API 密钥：{key.Name}", "ExternalApiKey", null, null,
+                        new { key.Name, key.Scopes, AreaIds = ExternalApiKeyService.ParseAreas(key.AreaIdsJson) }, lateTargetId: () => key.Id));
                 return Results.Ok(new { key = created.Key, secret = created.Secret });
             }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).MarkConfigurationWrite();
 
-        group.MapPost("/keys/{id:int}/revoke", async (int id, HttpContext http, ExternalApiKeyService keys, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapPost("/keys/{id:int}/revoke", async (int id, HttpContext http, ExternalApiKeyService keys, CancellationToken ct) =>
         {
-            var key = await keys.RevokeAsync(id, http.User.GetUserName(), ct);
+            var key = await keys.RevokeAsync(id, http.User.GetUserName(), ct,
+                (db, row) => Audit.Enqueue(db, http, $"吊销 API 密钥：{row.Name}", "ExternalApiKey", row.Id, new { enabled = true }, new { enabled = false, revoked = true }));
             if (key is null) return Results.NotFound();
-            await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-            runtime.OperationLogs.Add(Audit.Change(http, $"吊销 API 密钥：{key.Name}", "ExternalApiKey", id, new { enabled = true }, new { enabled = false, revoked = true }));
-            await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(key);
         }).MarkConfigurationWrite();
 
-        group.MapPut("/keys/{id:int}/enabled", async (int id, EnableKeyRequest request, HttpContext http, ExternalApiKeyService keys, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapPut("/keys/{id:int}/enabled", async (int id, EnableKeyRequest request, HttpContext http, ExternalApiKeyService keys, CancellationToken ct) =>
         {
-            var key = await keys.SetEnabledAsync(id, request.Enabled, ct);
+            var key = await keys.SetEnabledAsync(id, request.Enabled, ct,
+                (db, row) => Audit.Enqueue(db, http, $"{(request.Enabled ? "启用" : "停用")} API 密钥：{row.Name}", "ExternalApiKey", row.Id, null, new { request.Enabled }));
             if (key is null) return Results.NotFound();
-            await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-            runtime.OperationLogs.Add(Audit.Change(http, $"{(request.Enabled ? "启用" : "停用")} API 密钥：{key.Name}", "ExternalApiKey", id, null, new { request.Enabled }));
-            await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(key);
         }).MarkConfigurationWrite();
     }

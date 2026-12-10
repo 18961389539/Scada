@@ -56,6 +56,8 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
         Assert.Equal(0, Collector.Count(a)); Assert.Equal(1, Collector.Count(b));
         Assert.Equal("skipped", Step(run, "wa").GetProperty("status").GetString());
         Assert.Contains("不成立", Step(run, "c").GetProperty("message").GetString());
+        Assert.Equal("else", Step(run, "c").GetProperty("exitKind").GetString());
+        Assert.Equal("wb", Step(run, "c").GetProperty("exitTo").GetString());
 
         // 条件引用的测点无有效值：按失败处理，不猜测分支
         _site.Services.GetRequiredService<IRealtimeCache>().Set(new TagValue(sel, 0, TagQuality.Bad, ScadaTime.NowMs()));
@@ -78,6 +80,12 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
         Assert.Equal("Completed", run.GetProperty("status").GetString());
         Assert.Equal(1, Collector.Count(a)); Assert.Equal(1, Collector.Count(b)); Assert.Equal(1, Collector.Count(after));
         Assert.Equal("done", Step(run, "j").GetProperty("status").GetString());
+        Assert.Equal("join", Step(run, "p").GetProperty("exitKind").GetString());
+        Assert.Equal("j", Step(run, "p").GetProperty("exitTo").GetString());
+        Assert.Equal("next", Step(run, "ba").GetProperty("exitKind").GetString());
+        Assert.Equal("j", Step(run, "ba").GetProperty("exitTo").GetString());
+        Assert.Equal("next", Step(run, "j").GetProperty("exitKind").GetString());
+        Assert.Equal("after", Step(run, "j").GetProperty("exitTo").GetString());
 
         // all：一个分支失败（完成条件永不成立）→ 整体失败，汇合后的步骤不执行
         var allFail = await Ok(await SaveAsync(admin, "并行全败" + U(), [
@@ -107,28 +115,39 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
     public async Task LoopGuardAndFailureHandling()
     {
         var admin = await _site.ClientAsync("admin");
-        var a = await TagAsync(admin, "循环"); var safe = await TagAsync(admin, "安全"); var locked = await TagAsync(admin, "锁定");
+        var a = await TagAsync(admin, "循环"); var safe = await TagAsync(admin, "安全");
         var loop = await Ok(await SaveAsync(admin, "循环" + U(), [Write("w", a, 1), new { id = "again", type = "jump", name = "再来", target = "w", maxIterations = 2 }]));
         var run = await RunAsync(admin, loop.GetProperty("id").GetInt32());
         Assert.Equal("Failed", run.GetProperty("status").GetString());
         Assert.Contains("循环超过上限 2 次", run.GetProperty("message").GetString());
         Assert.Equal(3, Step(run, "w").GetProperty("executions").GetInt32());
         Assert.Equal(3, Collector.Count(a));
+        Assert.Equal("next", Step(run, "w").GetProperty("exitKind").GetString());
+        Assert.Equal("again", Step(run, "w").GetProperty("exitTo").GetString());
+        Assert.Equal(JsonValueKind.Null, Step(run, "again").GetProperty("exitKind").ValueKind);
 
-        await Ok(await admin.PostAsJsonAsync("/api/control/lockouts", new { tagId = locked, kind = "NoOperate", reason = "试验" }));
+        // 用等待超时制造运行时失败：锁定测点会在 check-start 预检阶段被拒，到不了 OnFailure 处理。
         var divert = await Ok(await SaveAsync(admin, "失败转向" + U(), [
-            Write("x", locked, 1, onFailure: "goto", onFailureGoto: "safe"), Write("normal", a, 5, next: "end"),
-            Write("safe", safe, 0, next: "end"), new { id = "end", type = "end", name = "结束" }]));
+            new { id = "x", type = "wait", name = "等", expression = "1 == 0", timeoutMs = 300, onFailure = "goto", onFailureGoto = "safe" },
+            Write("normal", a, 5, next: "end"), Write("safe", safe, 0, next: "end"), new { id = "end", type = "end", name = "结束" }]));
         var d = await RunAsync(admin, divert.GetProperty("id").GetInt32());
         Assert.Equal("Failed", d.GetProperty("status").GetString());
         Assert.Contains("失败处理", d.GetProperty("message").GetString());
         Assert.Equal(1, Collector.Count(safe)); Assert.Equal("skipped", Step(d, "normal").GetProperty("status").GetString());
+        Assert.Equal("fail", Step(d, "x").GetProperty("exitKind").GetString());
+        Assert.Equal("safe", Step(d, "x").GetProperty("exitTo").GetString());
+        Assert.Equal("next", Step(d, "safe").GetProperty("exitKind").GetString());
+        Assert.Equal("end", Step(d, "safe").GetProperty("exitTo").GetString());
 
-        var cont = await Ok(await SaveAsync(admin, "失败继续" + U(), [Write("x", locked, 1, onFailure: "continue"), Write("y", safe, 2)]));
+        var cont = await Ok(await SaveAsync(admin, "失败继续" + U(), [
+            new { id = "x", type = "wait", name = "等", expression = "1 == 0", timeoutMs = 300, onFailure = "continue" },
+            Write("y", safe, 2)]));
         var c = await RunAsync(admin, cont.GetProperty("id").GetInt32());
         Assert.Equal("Completed", c.GetProperty("status").GetString());
         Assert.Contains("按配置继续", c.GetProperty("message").GetString());
         Assert.Equal(2, Collector.Count(safe));
+        Assert.Equal("next", Step(c, "x").GetProperty("exitKind").GetString());
+        Assert.Equal("y", Step(c, "x").GetProperty("exitTo").GetString());
     }
 
     [Fact]
@@ -282,6 +301,106 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
     }
 
     [Fact]
+    public async Task RunRecordsTheEdgeEachStepLeftBy()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var branch = await Ok(await SaveAsync(admin, "出口条件" + U(), [
+            new { id = "c", type = "condition", name = "选择", expression = "1 == 0", then = "yes", @else = "no" },
+            new { id = "yes", type = "end", name = "成立" },
+            new { id = "no", type = "end", name = "不成立" }]));
+        var chosen = await RunAsync(admin, branch.GetProperty("id").GetInt32());
+        Assert.Equal("else", Step(chosen, "c").GetProperty("exitKind").GetString());
+        Assert.Equal("no", Step(chosen, "c").GetProperty("exitTo").GetString());
+        Assert.Equal(JsonValueKind.Null, Step(chosen, "no").GetProperty("exitKind").ValueKind);
+
+        var truth = await Ok(await SaveAsync(admin, "出口成立" + U(), [
+            new { id = "c", type = "condition", name = "选择", expression = "1 == 1", then = "yes", @else = "no" },
+            new { id = "yes", type = "end", name = "成立" },
+            new { id = "no", type = "end", name = "不成立" }]));
+        var taken = await RunAsync(admin, truth.GetProperty("id").GetInt32());
+        Assert.Equal("then", Step(taken, "c").GetProperty("exitKind").GetString());
+        Assert.Equal("yes", Step(taken, "c").GetProperty("exitTo").GetString());
+
+        var loop = await Ok(await SaveAsync(admin, "出口循环" + U(), [
+            new { id = "w", type = "wait", name = "等", expression = "1 == 1", timeoutMs = 1000 },
+            new { id = "again", type = "jump", name = "再来", target = "w", maxIterations = 1 }]));
+        var spun = await RunAsync(admin, loop.GetProperty("id").GetInt32());
+        Assert.Equal("Failed", spun.GetProperty("status").GetString());
+        Assert.Equal("next", Step(spun, "w").GetProperty("exitKind").GetString());
+        Assert.Equal("again", Step(spun, "w").GetProperty("exitTo").GetString());
+        Assert.Equal(JsonValueKind.Null, Step(spun, "again").GetProperty("exitKind").ValueKind);
+        var waits = Step(spun, "w").GetProperty("recent").EnumerateArray().ToArray();
+        Assert.Equal(1, waits[0].GetProperty("execution").GetInt32());
+        Assert.Equal(2, waits[1].GetProperty("execution").GetInt32());
+        Assert.Equal("again", waits[1].GetProperty("exitTo").GetString());
+        var jumps = Step(spun, "again").GetProperty("recent").EnumerateArray().ToArray();
+        Assert.Equal("target", jumps[0].GetProperty("exitKind").GetString());
+        Assert.Equal("w", jumps[0].GetProperty("exitTo").GetString());
+        Assert.Equal("failed", jumps[1].GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, jumps[1].GetProperty("exitKind").ValueKind);
+
+        var parallel = await Ok(await SaveAsync(admin, "出口并行" + U(), [
+            new { id = "p", type = "parallel", name = "同时", branches = new[] { "a", "b" }, join = "j" },
+            new { id = "a", type = "wait", name = "甲", expression = "1 == 1", timeoutMs = 1000, next = "j" },
+            new { id = "b", type = "wait", name = "乙", expression = "1 == 1", timeoutMs = 1000, next = "j" },
+            new { id = "j", type = "join", name = "汇合", joinMode = "all" },
+            new { id = "end", type = "end", name = "结束" }]));
+        var joined = await RunAsync(admin, parallel.GetProperty("id").GetInt32());
+        Assert.Equal("Completed", joined.GetProperty("status").GetString());
+        Assert.Equal("join", Step(joined, "p").GetProperty("exitKind").GetString());
+        Assert.Equal("j", Step(joined, "p").GetProperty("exitTo").GetString());
+        Assert.Equal("next", Step(joined, "a").GetProperty("exitKind").GetString());
+        Assert.Equal("j", Step(joined, "a").GetProperty("exitTo").GetString());
+        Assert.Equal("next", Step(joined, "j").GetProperty("exitKind").GetString());
+        Assert.Equal("end", Step(joined, "j").GetProperty("exitTo").GetString());
+
+        var divert = await Ok(await SaveAsync(admin, "出口转向" + U(), [
+            new { id = "w", type = "wait", name = "等", expression = "1 == 0", timeoutMs = 300, onFailure = "goto", onFailureGoto = "safe" },
+            new { id = "normal", type = "end", name = "正常" },
+            new { id = "safe", type = "end", name = "安全" }]));
+        var diverted = await RunAsync(admin, divert.GetProperty("id").GetInt32());
+        Assert.Equal("fail", Step(diverted, "w").GetProperty("exitKind").GetString());
+        Assert.Equal("safe", Step(diverted, "w").GetProperty("exitTo").GetString());
+
+        var cont = await Ok(await SaveAsync(admin, "出口继续" + U(), [
+            new { id = "w", type = "wait", name = "等", expression = "1 == 0", timeoutMs = 300, onFailure = "continue" },
+            new { id = "y", type = "end", name = "继续" }]));
+        var continued = await RunAsync(admin, cont.GetProperty("id").GetInt32());
+        Assert.Equal("Completed", continued.GetProperty("status").GetString());
+        Assert.Equal("next", Step(continued, "w").GetProperty("exitKind").GetString());
+        Assert.Equal("y", Step(continued, "w").GetProperty("exitTo").GetString());
+    }
+
+    [Fact]
+    public async Task RunKeepsTheLastPassesOfALoop()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var loop = await Ok(await SaveAsync(admin, "多次循环" + U(), [
+            new { id = "w", type = "wait", name = "等", expression = "1 == 1", timeoutMs = 1000 },
+            new { id = "again", type = "jump", name = "再来", target = "w", maxIterations = 9 }]));
+        var spun = await RunAsync(admin, loop.GetProperty("id").GetInt32());
+        Assert.Equal("Failed", spun.GetProperty("status").GetString());
+        Assert.Equal(10, Step(spun, "w").GetProperty("executions").GetInt32());
+        var waits = Step(spun, "w").GetProperty("recent").EnumerateArray().ToArray();
+        Assert.Equal(ControlWorkflowService.RecentPassLimit, waits.Length);
+        Assert.Equal(10 - ControlWorkflowService.RecentPassLimit + 1, waits[0].GetProperty("execution").GetInt32());
+        Assert.Equal(10, waits[^1].GetProperty("execution").GetInt32());
+        Assert.Equal("next", waits[^1].GetProperty("exitKind").GetString());
+        Assert.Equal("again", waits[^1].GetProperty("exitTo").GetString());
+        Assert.True(waits[^1].GetProperty("endedTs").GetInt64() >= waits[^1].GetProperty("startedTs").GetInt64());
+        var jumps = Step(spun, "again").GetProperty("recent").EnumerateArray().ToArray();
+        Assert.Equal(ControlWorkflowService.RecentPassLimit, jumps.Length);
+        Assert.Equal(10, jumps[^1].GetProperty("execution").GetInt32());
+        Assert.Contains("循环超过上限", jumps[^1].GetProperty("message").GetString());
+        Assert.Equal(JsonValueKind.Null, jumps[^1].GetProperty("exitKind").ValueKind);
+        Assert.Equal("target", jumps[^2].GetProperty("exitKind").GetString());
+        Assert.Equal("w", jumps[^2].GetProperty("exitTo").GetString());
+        // 列表接口每秒轮询，只给摘要；最近几次执行只随单条详情返回。
+        var listed = (await Ok(await admin.GetAsync($"/api/control/runs?sequenceId={loop.GetProperty("id").GetInt32()}"))).EnumerateArray().Single();
+        Assert.Empty(Step(listed, "w").GetProperty("recent").EnumerateArray());
+    }
+
+    [Fact]
     public async Task RunKeepsTheDefinitionItStartedWith()
     {
         var admin = await _site.ClientAsync("admin");
@@ -292,7 +411,7 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
         var id = created.GetProperty("id").GetInt32();
         var revision = created.GetProperty("revision").GetInt64();
         var run = await RunAsync(admin, id);
-        Assert.Equal(["s1", "s2"], run.GetProperty("definition").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToArray());
+        Assert.Equal(["s1", "s2"], run.GetProperty("definition").EnumerateArray().Select(x => x.GetProperty("id").GetString()!));
 
         var listed = (await Ok(await admin.GetAsync($"/api/control/runs?sequenceId={id}"))).EnumerateArray().Single();
         Assert.False(listed.TryGetProperty("definition", out _));
@@ -303,7 +422,7 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
             steps = new object[] { new { id = "s9", type = "end", name = "新结束" } }
         }));
         var again = await Ok(await admin.GetAsync($"/api/control/runs/{run.GetProperty("id").GetInt32()}"));
-        Assert.Equal(["s1", "s2"], again.GetProperty("definition").EnumerateArray().Select(x => x.GetProperty("id").GetString()).ToArray());
+        Assert.Equal(["s1", "s2"], again.GetProperty("definition").EnumerateArray().Select(x => x.GetProperty("id").GetString()!));
         var current = (await Ok(await admin.GetAsync("/api/control/sequences"))).EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == id);
         Assert.Equal("s9", current.GetProperty("steps")[0].GetProperty("id").GetString());
     }

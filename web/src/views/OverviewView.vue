@@ -9,8 +9,8 @@
       </el-tooltip>
       <el-tag v-if="dataStale" type="warning" size="small" data-test="overview-stale">{{ $t('overviewStatus.stale') }}</el-tag>
       <span class="spacer" />
-      <el-tooltip :content="$t('overviewView.k38108e')">
-        <el-button :icon="Refresh" :loading="loading" :aria-label="$t('overviewView.k38108e')" circle size="small" data-test="overview-refresh" @click="refresh" />
+      <el-tooltip :content="$t('overviewView.refresh')">
+        <el-button :icon="Refresh" :loading="loading" :aria-label="$t('overviewView.refresh')" circle size="small" data-test="overview-refresh" @click="refresh" />
       </el-tooltip>
     </div>
     <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
@@ -21,9 +21,9 @@
         :class="{ clickable: canGo('/realtime') }"
         v-bind="clickableAttrs('/realtime')"
         data-test="stat-devices"
-        :label="$t('overviewView.k99828c')"
+        :label="$t('overviewView.devicesOnline')"
         :value="`${health?.onlineDevices ?? '--'} / ${health?.totalDevices ?? '--'}`"
-        :sub="!health ? $t('overviewStatus.unknown') : loadError ? $t('overviewStatus.stale') : offlineCount > 0 ? $t('overviewView.offlineCount', [offlineCount]) : $t('overviewView.kc64267')"
+        :sub="!health ? $t('overviewStatus.unknown') : loadError ? $t('overviewStatus.stale') : offlineCount > 0 ? $t('overviewView.offlineCount', [offlineCount]) : $t('overviewView.collectionTaskStatus')"
         :tone="devAlarm ? 'alarm' : devWarn ? 'warn' : undefined"
         :series="series.online"
         :target="health?.totalDevices"
@@ -36,7 +36,7 @@
         data-test="stat-alarms"
         :label="$t('overviewStatus.activeUnack')"
         :value="`${unackCount ?? '--'}`"
-        :sub="$t('overviewView.ka84899', [activeAlarmTotal ?? '--']) + (summaryError ? ` · ${$t('overviewStatus.loadedOnly')}` : '')"
+        :sub="$t('overviewView.activeAlarms', [activeAlarmTotal ?? '--']) + (summaryError ? ` · ${$t('overviewStatus.loadedOnly')}` : '')"
         :tone="(unackCount ?? 0) > 0 ? 'alarm' : undefined"
         :series="series.unack"
         @click="openUnackAlarms"
@@ -88,20 +88,20 @@
         <span class="muted tiny">{{ $t('overviewStatus.listed', [attentionAlarms.length, attentionTotal ?? '--']) }}</span>
         <span class="spacer" />
         <el-button v-if="canGo('/console')" size="small" data-test="overview-open-console" @click="openConsole">{{ $t('overviewUx.openConsole') }}</el-button>
-        <el-button v-if="canGo('/alarms')" size="small" :icon="ArrowRight" @click="go('/alarms')">{{ $t('overviewView.ked2172') }}</el-button>
+        <el-button v-if="canGo('/alarms')" size="small" :icon="ArrowRight" @click="go('/alarms')">{{ $t('overviewView.viewAll') }}</el-button>
       </div>
       <p v-if="ackNotice" class="tiny" :class="ackNotice.type === 'fail' ? 'tag-fail' : 'muted'" role="status" data-test="overview-ack-notice">{{ ackNotice.text }}</p>
       <el-table class="desktop-table" :data="attentionAlarms" size="small" :empty-text="alarmEmptyText" data-test="overview-alarms">
-        <el-table-column :label="$t('overviewView.k254849')" width="90" show-overflow-tooltip>
+        <el-table-column :label="$t('overviewView.level')" width="90" show-overflow-tooltip>
           <template #default="{ row }"><el-tag class="alarm-level-tag" :data-level="row.level" :type="levelType(row.level)" size="small">{{ levelLabel(row.level) }}</el-tag></template>
         </el-table-column>
-        <el-table-column :label="$t('overviewView.kf3dd64')" min-width="200" show-overflow-tooltip>
+        <el-table-column :label="$t('overviewView.alarmText')" min-width="200" show-overflow-tooltip>
           <template #default="{ row }"><div>{{ alarmMessage(row) }}</div><span class="muted tiny">{{ alarmSource(row) }}</span></template>
         </el-table-column>
         <el-table-column :label="$t('overviewStatus.triggerValue')" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ alarmValue(row) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('overviewView.ke8868a')" width="165" show-overflow-tooltip>
+        <el-table-column :label="$t('overviewView.startTime')" width="165" show-overflow-tooltip>
           <template #default="{ row }">{{ formatTime(row.startTs) }}</template>
         </el-table-column>
         <el-table-column :label="$t('overviewStatus.state')" width="120" show-overflow-tooltip>
@@ -157,21 +157,21 @@
 
     <section class="overview-section" data-test="overview-device-section">
       <div class="toolbar">
-        <strong>{{ $t('overviewView.kd97d61') }}</strong>
+        <strong>{{ $t('overviewView.deviceCommunicationStatus') }}</strong>
         <span class="muted tiny">{{ healthUpdatedAt ? formatTime(healthUpdatedAt) : $t('overviewStatus.unknown') }}</span>
         <span class="spacer" />
         <el-switch v-model="abnormalOnly" :active-text="$t('overviewStatus.abnormalOnly')" data-test="overview-device-filter" />
       </div>
       <el-table class="desktop-table" :data="visibleDevices" size="small" max-height="300" :empty-text="deviceEmptyText" data-test="overview-devices">
-        <el-table-column :label="$t('overviewView.k01f2c1')" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="$t('overviewView.device')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }"><el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(row.deviceId)">{{ row.name }}</el-button><span v-else>{{ row.name }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('overviewView.k62e951')" width="110" show-overflow-tooltip>
+        <el-table-column :label="$t('overviewView.status')" width="110" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.k0373ff' : 'overviewView.k211357') }}</el-tag>
+            <el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('overviewView.k014935')" min-width="165">
+        <el-table-column :label="$t('overviewView.lastCollected')" min-width="165">
           <template #default="{ row }">
             <el-tooltip v-if="row.lastPollTs" :content="formatTime(row.lastPollTs)" placement="top">
               <span data-test="device-poll-age">{{ devicePollText(row) }}</span>
@@ -179,19 +179,19 @@
             <span v-else>--</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('overviewView.k8a12b1')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.lastCycleMs != null ? row.lastCycleMs.toFixed(2) + ' ms' : '--' }}</template></el-table-column>
-        <el-table-column prop="commFailures" :label="$t('overviewView.k6ac251')" width="100" show-overflow-tooltip />
-        <el-table-column :label="$t('overviewView.ka38a81')" min-width="180" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.error ?? '--' }}</span></template></el-table-column>
+        <el-table-column :label="$t('overviewView.period')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.lastCycleMs != null ? row.lastCycleMs.toFixed(2) + ' ms' : '--' }}</template></el-table-column>
+        <el-table-column prop="commFailures" :label="$t('overviewView.communicationFailed')" width="100" show-overflow-tooltip />
+        <el-table-column :label="$t('overviewView.errorMessage')" min-width="180" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.error ?? '--' }}</span></template></el-table-column>
       </el-table>
       <div class="mobile-list" data-test="overview-device-cards">
         <div v-for="device in visibleDevices" :key="device.deviceId" class="mobile-row">
           <div class="row-heading">
             <el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(device.deviceId)">{{ device.name }}</el-button>
             <strong v-else>{{ device.name }}</strong>
-            <el-tag :class="{ 'tag-quiet': !loadError && device.online }" :type="loadError ? 'info' : device.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(device.online ? 'overviewView.k0373ff' : 'overviewView.k211357') }}</el-tag>
+            <el-tag :class="{ 'tag-quiet': !loadError && device.online }" :type="loadError ? 'info' : device.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(device.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
           </div>
           <p v-if="device.error" class="tiny tag-fail">{{ device.error }}</p>
-          <div class="muted tiny">{{ $t('overviewView.k014935') }} {{ devicePollText(device) }}</div>
+          <div class="muted tiny">{{ $t('overviewView.lastCollected') }} {{ devicePollText(device) }}</div>
         </div>
         <p v-if="!visibleDevices.length" class="muted tiny">{{ deviceEmptyText }}</p>
       </div>
@@ -205,9 +205,9 @@
         :class="{ clickable: canGo('/realtime') }"
         v-bind="clickableAttrs('/realtime')"
         data-test="stat-tags"
-        :label="$t('overviewView.k674e52')"
+        :label="$t('overviewView.configureTags')"
         :value="`${health?.configuredTags ?? '--'}`"
-        :sub="$t('overviewView.k8e8615', [health?.busBacklog ?? '--'])"
+        :sub="$t('overviewView.channelBacklog', [health?.busBacklog ?? '--'])"
         :tone="backlogWarn ? 'warn' : undefined"
         @click="go('/realtime')"
         @keydown.enter="go('/realtime')"
@@ -216,16 +216,16 @@
         :class="{ clickable: canGo('/system') }"
         v-bind="clickableAttrs('/system')"
         data-test="stat-storage"
-        :label="$t('overviewView.k4d5c56')"
+        :label="$t('overviewView.historyStorage')"
         :value="health?.storage ? formatBytes(health.storage.historyBytes) : '--'"
-        :sub="$t('overviewView.kcc8821', [health?.disk?.freeGb ?? '-'])"
+        :sub="$t('overviewView.gbDiskFree', [health?.disk?.freeGb ?? '-'])"
         :tone="diskWarn ? 'alarm' : undefined"
         @click="go('/system')"
         @keydown.enter="go('/system')"
       />
       <KpiCard
         data-test="stat-uptime"
-        :label="$t('overviewView.k66836c')"
+        :label="$t('overviewView.runningTime')"
         :value="uptime"
         :sub="health?.environment ?? '-'"
       />
@@ -506,7 +506,7 @@ const lastSuccess = computed(() => {
 })
 const dataStale = computed(() => !!(loadError.value || tagError.value || alarmListError.value || returnedError.value || summaryError.value) || !!lastSuccess.value && now.value - lastSuccess.value > CONSOLE_ALARM_STALE_MS)
 const alarmEmptyText = computed(() => alarmListError.value || loadError.value || (!alarmsUpdatedAt.value ? tr('overviewStatus.unknown') : tr('overviewUx.listEmpty')))
-const deviceEmptyText = computed(() => loadError.value || (!health.value ? tr('overviewStatus.unknown') : tr(abnormalOnly.value ? 'overviewStatus.noDeviceIssues' : 'overviewView.k2b9379')))
+const deviceEmptyText = computed(() => loadError.value || (!health.value ? tr('overviewStatus.unknown') : tr(abnormalOnly.value ? 'overviewStatus.noDeviceIssues' : 'overviewView.noDevices')))
 const visibleDevices = computed(() => [...(health.value?.devices ?? [])]
   .filter(device => !abnormalOnly.value || !device.online || !!device.error)
   .sort((left, right) => Number(left.online) - Number(right.online) || Number(!!right.error) - Number(!!left.error) || left.name.localeCompare(right.name)))
@@ -521,7 +521,7 @@ function alarmValue(alarm: AlarmEvent): string {
 }
 function alarmStateKey(alarm: AlarmEvent): string {
   if (alarm.endTs && !alarm.ackTs) return 'overviewStatus.returned'
-  return alarm.ackTs ? 'overviewStatus.acked' : 'overviewView.k0642fa'
+  return alarm.ackTs ? 'overviewStatus.acked' : 'overviewView.unacknowledged'
 }
 function alarmStateType(alarm: AlarmEvent): 'warning' | 'info' | 'danger' {
   if (alarm.endTs && !alarm.ackTs) return 'warning'
@@ -660,8 +660,8 @@ const uptime = computed(() => {
   const days = Math.floor(seconds / 86400)
   const hours = Math.floor((seconds % 86400) / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
-  if (days > 0) return tr('overviewView.k4ed72e', [days, hours])
-  if (hours > 0) return tr('overviewView.k165ffa', [hours, minutes])
+  if (days > 0) return tr('overviewView.dH', [days, hours])
+  if (hours > 0) return tr('overviewView.hM', [hours, minutes])
   return tr('overviewView.uptimeMinutes', [minutes])
 })
 
@@ -690,7 +690,7 @@ async function loadStatus(): Promise<void> {
       healthUpdatedAt.value = Date.now()
       loadError.value = ''
       pushSample('online', value.onlineDevices)
-    }, error => { loadError.value = errorMessage(error, tr('overviewView.k6ac251')) }),
+    }, error => { loadError.value = errorMessage(error, tr('overviewView.communicationFailed')) }),
     alarmApi.summary().then(
       value => {
         alarmSummary.value = value

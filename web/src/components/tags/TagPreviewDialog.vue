@@ -1,44 +1,44 @@
 <template>
-  <el-dialog v-model="visible" :title="$t('tagsView.kdea846')" width="480px">
-    <el-alert type="info" :closable="false" show-icon :title="$t('tagsView.kd7595e')" style="margin-bottom: 12px" />
+  <el-dialog v-model="visible" :title="$t('tagsView.byteOrderAddressPreview')" width="480px">
+    <el-alert type="info" :closable="false" show-icon :title="$t('tagsView.modbusAddressesStart0As')" style="margin-bottom: 12px" />
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 12px" data-test="tag-preview-error" />
     <el-form label-width="100px">
-      <el-form-item :label="$t('tagsView.k01f2c1')">
+      <el-form-item :label="$t('tagsView.device')">
         <el-select v-model="deviceId" data-test="tag-preview-device" style="width: 100%" @change="selectDevice">
           <el-option v-for="device in devices" :key="device.id" :label="device.name" :value="device.id" />
         </el-select>
       </el-form-item>
-      <el-form-item :label="$t('tagsView.k17fc93')">
+      <el-form-item :label="$t('tagsView.area')">
         <el-select v-model="form.area" style="width: 100%">
           <el-option v-for="(label, value) in areas" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="!isOpc && !text" :label="$t('tagsView.k67d2d7')">
+      <el-form-item v-if="!isOpc && !text" :label="$t('tagsView.address')">
         <el-input-number v-model="form.address" :min="0" :max="65535" style="width: 100%" />
       </el-form-item>
       <el-form-item v-if="isOpc" :label="$t('tagsView.nodeId')"><el-input v-model="form.nodeId" /></el-form-item>
-      <el-form-item v-if="text" :label="$t('tagsView.k67d2d7')"><el-input v-model="form.nodeId" :placeholder="text.addressPlaceholder" /></el-form-item>
-      <el-form-item :label="$t('tagsView.kb031dc')">
+      <el-form-item v-if="text" :label="$t('tagsView.address')"><el-input v-model="form.nodeId" :placeholder="text.addressPlaceholder" /></el-form-item>
+      <el-form-item :label="$t('tagsView.dataType')">
         <el-select v-model="form.dataType" style="width: 100%">
           <el-option v-for="(label, value) in dataTypeLabels" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="isS7 && form.area === 'DataBlock'" :label="$t('tagsView.kaf82d3')"><el-input-number v-model="form.dbNumber" :min="1" :max="65535" /></el-form-item>
-      <el-form-item v-if="isS7 && form.dataType === 'Bool'" :label="$t('tagsView.k08ca6d')"><el-input-number v-model="form.bitOffset" :min="0" :max="7" /></el-form-item>
+      <el-form-item v-if="isS7 && form.area === 'DataBlock'" :label="$t('tagsView.dbNumber')"><el-input-number v-model="form.dbNumber" :min="1" :max="65535" /></el-form-item>
+      <el-form-item v-if="isS7 && form.dataType === 'Bool'" :label="$t('tagsView.bitOffset')"><el-input-number v-model="form.bitOffset" :min="0" :max="7" /></el-form-item>
     </el-form>
     <el-alert
       v-if="result"
       :type="good ? 'success' : 'error'"
       :closable="false"
       show-icon
-      :title="good ? $t('tagsView.k2d7a00', [formatValue(result.value)]) : result.message || $t('configurationUx.testUnknown')"
+      :title="good ? $t('tagsView.rawValue', [formatValue(result.value)]) : result.message || $t('configurationUx.testUnknown')"
     />
     <ConnectionGuidance v-if="result && !good" :message="result.message" :quality="result.quality" :protocol="deviceRow?.protocol">
-      <el-button v-if="deviceRow && can(auth.user, 'Configure', deviceRow.areaId)" link type="primary" @click="diagnosticsVisible = true">{{ $t('devicesView.ke7a75c') }}</el-button>
+      <el-button v-if="deviceRow && can(auth.user, 'Configure', deviceRow.areaId)" link type="primary" @click="diagnosticsVisible = true">{{ $t('devicesView.collectionDiagnostics') }}</el-button>
     </ConnectionGuidance>
     <template #footer>
-      <el-button @click="visible = false">{{ $t('tagsView.k6c14bd') }}</el-button>
-      <el-button type="primary" :loading="previewing" @click="run">{{ $t('tagsView.k591670') }}</el-button>
+      <el-button @click="visible = false">{{ $t('tagsView.close') }}</el-button>
+      <el-button type="primary" :loading="previewing" @click="run">{{ $t('tagsView.readPreview') }}</el-button>
     </template>
   </el-dialog>
   <CollectorDiagnosticsDialog v-if="deviceRow && can(auth.user, 'Configure', deviceRow.areaId)" v-model="diagnosticsVisible" :device="deviceRow" />
@@ -92,7 +92,7 @@ function open(): void {
 
 async function run(): Promise<void> {
   if (!deviceId.value) {
-    error.value = tr('tagsView.k61f337')
+    error.value = tr('tagsView.selectDevice')
     return
   }
   error.value = ''
@@ -108,7 +108,7 @@ async function run(): Promise<void> {
     )
     if (current === version) result.value = tested
   } catch (reason) {
-    if (current === version) result.value = { connected: false, message: errorMessage(reason, tr('tagsView.kd9f607')) }
+    if (current === version) result.value = { connected: false, message: errorMessage(reason, tr('tagsView.readFailed')) }
   } finally {
     if (current === version) previewing.value = false
   }

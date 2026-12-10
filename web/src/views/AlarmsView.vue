@@ -6,9 +6,9 @@
     </el-alert>
     <div class="panel alarm-panel" :aria-label="$t('alarmWorkbench.title')">
       <el-tabs v-model="tab" @tab-change="onTabChange">
-        <el-tab-pane :label="$t('alarmsView.kc97e08')" name="live" />
-        <el-tab-pane :label="$t('alarmsView.k894f96', [summary?.shelvedRules ?? shelves.length])" name="shelved" />
-        <el-tab-pane :label="$t('alarmsView.k8e0241')" name="history" />
+        <el-tab-pane :label="$t('alarmsView.liveAlarms')" name="live" />
+        <el-tab-pane :label="$t('alarmsView.shelved', [summary?.shelvedRules ?? shelves.length])" name="shelved" />
+        <el-tab-pane :label="$t('alarmsView.alarmHistory')" name="history" />
       </el-tabs>
       <div v-if="tab === 'live'" class="alarm-state-filters" role="group" :aria-label="$t('alarmWorkbench.states')">
         <el-button size="small" class="alarm-state-filter" :class="{ 'is-current': stateFilter === 'active' }" :aria-pressed="stateFilter === 'active'" data-test="filter-active" @click="stateFilter = 'active'">{{ $t('alarmsView.filterActive') }}</el-button>
@@ -26,16 +26,16 @@
           {{ $t('overviewStatus.acked') }} <span class="alarm-filter-count">{{ summary?.acked ?? '--' }}</span>
         </el-button>
         <el-button size="small" class="alarm-state-filter alarm-state-optional" :class="{ 'is-current': stateFilter === 'shelved', 'is-open': statesExpanded }" :aria-pressed="stateFilter === 'shelved'" data-test="filter-shelved" @click="stateFilter = 'shelved'; statesExpanded = false">
-          {{ $t('alarmsView.k06d561') }} <span class="alarm-filter-count">{{ summary?.shelved ?? '--' }}</span>
+          {{ $t('alarmsView.shelve') }} <span class="alarm-filter-count">{{ summary?.shelved ?? '--' }}</span>
         </el-button>
         <el-button size="small" class="alarm-state-filter alarm-state-optional" :class="{ 'is-current': stateFilter === 'suppressed', 'is-open': statesExpanded }" :aria-pressed="stateFilter === 'suppressed'" data-test="filter-suppressed" @click="stateFilter = 'suppressed'; statesExpanded = false">
-          {{ $t('alarmsView.kaa2e2b') }} <span class="alarm-filter-count">{{ summary?.suppressed ?? '--' }}</span>
+          {{ $t('alarmsView.suppress') }} <span class="alarm-filter-count">{{ summary?.suppressed ?? '--' }}</span>
         </el-button>
         <!-- 窄屏只常驻活动/未确认/已恢复待确认三个高频状态，其余按需展开，避免筛选条换行占掉首屏 -->
         <el-button size="small" class="alarm-state-filter alarm-state-more" :class="{ 'is-current': ['live', 'acked', 'shelved', 'suppressed'].includes(stateFilter) }" :aria-expanded="statesExpanded" data-test="alarm-more-states" @click="statesExpanded = !statesExpanded">
           {{ $t('uxImprove.moreStates') }}
         </el-button>
-        <span class="alarm-rule-count tiny muted">{{ $t('alarmsView.k0e262f', [summary?.outOfServiceRules ?? '--']) }}</span>
+        <span class="alarm-rule-count tiny muted">{{ $t('alarmsView.disableRule', [summary?.outOfServiceRules ?? '--']) }}</span>
       </div>
       <div class="toolbar alarm-toolbar">
         <div v-if="tab !== 'shelved'" class="alarm-query" role="group" :aria-label="$t('alarmWorkbench.filters')">
@@ -46,14 +46,14 @@
               <el-option :label="$t('alarmsView.range24h')" :value="24" />
               <el-option :label="$t('alarmsView.range7d')" :value="168" />
             </el-select>
-            <label class="alarm-sr-only" for="alarm-history-start">{{ $t('alarmsView.ke8868a') }}</label>
-            <label class="alarm-sr-only" for="alarm-history-end">{{ $t('alarmsView.ka0bb9f') }}</label>
+            <label class="alarm-sr-only" for="alarm-history-start">{{ $t('alarmsView.startTime') }}</label>
+            <label class="alarm-sr-only" for="alarm-history-end">{{ $t('alarmsView.endTime') }}</label>
             <!-- 两个端点分别由上面的 label 命名；不要再给整个控件加 aria-label，否则会覆盖成同一个“时间范围” -->
             <el-date-picker
               v-model="historyRange" :id="['alarm-history-start', 'alarm-history-end']" type="datetimerange"
-              :start-placeholder="$t('alarmsView.ke8868a')" :end-placeholder="$t('alarmsView.ka0bb9f')" class="alarm-history-range"
+              :start-placeholder="$t('alarmsView.startTime')" :end-placeholder="$t('alarmsView.endTime')" class="alarm-history-range"
               popper-class="alarm-date-popper" @change="rangePreset = ''" />
-            <el-button :icon="Search" :loading="loading" @click="searchHistory">{{ $t('alarmsView.k711363') }}</el-button>
+            <el-button :icon="Search" :loading="loading" @click="searchHistory">{{ $t('alarmsView.query') }}</el-button>
           </template>
           <el-select v-if="tab === 'live'" v-model="levelFilter" clearable :aria-label="$t('alarmsView.allLevels')" :placeholder="$t('alarmsView.allLevels')" class="alarm-level-filter" data-test="level-filter">
             <el-option v-for="l in levelOptions" :key="l" :label="levelLabel(l)" :value="l" />
@@ -71,7 +71,7 @@
               <el-option v-for="(label, value) in alarmCategoryLabels" :key="value" :label="label" :value="value" />
             </el-select>
           </div>
-          <el-input ref="keywordInputRef" v-model="keyword" :prefix-icon="Search" clearable :aria-label="$t('alarmsView.kd812c3')" :placeholder="$t('alarmsView.kd812c3')" class="alarm-keyword" data-test="alarm-keyword" />
+          <el-input ref="keywordInputRef" v-model="keyword" :prefix-icon="Search" clearable :aria-label="$t('alarmsView.filterByContent')" :placeholder="$t('alarmsView.filterByContent')" class="alarm-keyword" data-test="alarm-keyword" />
         </div>
         <div class="alarm-actions" role="group" :aria-label="$t('alarmWorkbench.actions')">
           <el-button v-if="tab === 'live' && canAck" type="primary" data-test="batch-ack" :disabled="!selectedAckable.length || loading" :loading="batchRunning" @click="batchAck">
@@ -89,7 +89,7 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <el-button :icon="Refresh" :loading="loading" data-test="alarms-refresh" @click="reload">{{ $t('alarmsView.k38108e') }}</el-button>
+          <el-button :icon="Refresh" :loading="loading" data-test="alarms-refresh" @click="reload">{{ $t('alarmsView.refresh') }}</el-button>
         </div>
       </div>
       <p v-if="batchProgress" class="tiny muted alarm-progress" role="status" data-test="batch-progress">{{ batchCancel ? $t('alarmsUx.stopping') : batchProgress }}</p>
@@ -97,7 +97,7 @@
         <el-tag v-if="route.query.tagIds || route.query.tagId" closable type="info" data-test="alarm-tag-filter" @close="clearTagFilter">{{ $t('realtimeMonitor.tagFilter', [route.query.tagIds || route.query.tagId]) }}</el-tag>
         <span class="tiny muted" role="status" data-test="alarm-result-count">
           <template v-if="loading">{{ $t('alarmsView.loadingResults') }}</template>
-          <template v-else>{{ $t('alarmsView.pageCount', [tab === 'live' ? stateLabel : $t('alarmsView.k8e0241'), alarms.length, (tab === 'live' ? liveTotal : historyTotal) ?? '--']) }}<template v-if="tab === 'live'"> · {{ $t('alarmsView.selectionCount', [selectableAlarms.length, selectedAckable.length]) }}</template>
+          <template v-else>{{ $t('alarmsView.pageCount', [tab === 'live' ? stateLabel : $t('alarmsView.alarmHistory'), alarms.length, (tab === 'live' ? liveTotal : historyTotal) ?? '--']) }}<template v-if="tab === 'live'"> · {{ $t('alarmsView.selectionCount', [selectableAlarms.length, selectedAckable.length]) }}</template>
           </template>
         </span>
         <el-button v-if="hasFilters" link type="primary" data-test="alarm-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
@@ -127,21 +127,21 @@
         <template #empty>
           <PageState v-if="loading" state="loading" compact />
           <PageState v-else-if="loadError && !shelves.length" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="reload()" />
-          <PageState v-else state="empty" :description="$t('alarmsView.k0d51d2')" compact />
+          <PageState v-else state="empty" :description="$t('alarmsView.noShelvedAlarms')" compact />
         </template>
         <el-table-column :label="$t('alarmListReview.source')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ shelfSource(row) }}</template></el-table-column>
-        <el-table-column prop="reason" :label="$t('alarmsView.k1ff9c3')" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="user" :label="$t('alarmsView.k06858d')" width="100" show-overflow-tooltip />
-        <el-table-column :label="$t('alarmsView.k79cc87')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
+        <el-table-column prop="reason" :label="$t('alarmsView.reason')" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="user" :label="$t('alarmsView.operator')" width="100" show-overflow-tooltip />
+        <el-table-column :label="$t('alarmsView.start')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
         <el-table-column :label="$t('alarmUx.shelfLeft')" width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <div data-test="shelf-remaining">{{ shelfRemaining(row) }}</div>
             <div class="tiny muted">{{ formatTime(row.untilTs) }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmsView.kf3ea6d')" width="100">
+        <el-table-column :label="$t('alarmsView.actions')" width="100">
           <template #default="{ row }">
-            <el-button v-if="canAckAlarm(row)" link type="primary" :disabled="batchRunning" @click="unshelve(row.ruleId)">{{ $t('alarmsView.kcd308e') }}</el-button>
+            <el-button v-if="canAckAlarm(row)" link type="primary" :disabled="batchRunning" @click="unshelve(row.ruleId)">{{ $t('alarmsView.unshelve') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -167,7 +167,7 @@
           </PageState>
         </template>
         <el-table-column v-if="tab === 'live' && canAck" type="selection" width="42" :reserve-selection="true" :selectable="canSelectAlarm" />
-        <el-table-column :label="`${$t('alarmsView.k62e951')} / ${$t('alarmsView.k254849')}`" width="150">
+        <el-table-column :label="`${$t('alarmsView.status')} / ${$t('alarmsView.level')}`" width="150">
           <template #default="{ row }">
             <div class="state-cell">
               <el-tag :class="{ 'tag-quiet': !alarmStateType(row.state) }" :type="alarmStateType(row.state)" size="small" data-test="alarm-state">{{ alarmStateLabels[row.state ?? 'Normal'] }}</el-tag>
@@ -186,7 +186,7 @@
               <!-- 暂挂/抑制/抖动合并为一枚标志：三种状态同时出现时不再把行高撑成三行 -->
               <el-tooltip
                 v-if="row.shelved || row.suppressed || row.chattering"
-                :content="[row.shelved ? $t('alarmsView.k06d561') : '', row.suppressed ? (row.suppressReason || $t('alarmsView.kb37a4e')) : '', row.chattering ? $t('alarmsView.ka60f92') : ''].filter(Boolean).join(' · ')"
+                :content="[row.shelved ? $t('alarmsView.shelve') : '', row.suppressed ? (row.suppressReason || $t('alarmsView.conditionalSuppression')) : '', row.chattering ? $t('alarmsView.chattering') : ''].filter(Boolean).join(' · ')"
                 placement="top"
               >
                 <el-tag class="flag-muted" size="small" effect="plain" type="info">{{ $t('uxImprove.flags') }}</el-tag>
@@ -194,9 +194,9 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmsView.kf3dd64')" min-width="260">
+        <el-table-column :label="$t('alarmsView.alarmText')" min-width="260">
           <template #default="{ row }">
-            <el-tag v-if="row.gatewayId" class="tag-quiet gateway-tag" :type="undefined" size="small" effect="plain">{{ $t('alarmsView.k38b4cc', [row.gatewayId]) }}</el-tag>
+            <el-tag v-if="row.gatewayId" class="tag-quiet gateway-tag" :type="undefined" size="small" effect="plain">{{ $t('alarmsView.gateway', [row.gatewayId]) }}</el-tag>
             <div class="alarm-message" :data-alarm-id="row.id">{{ alarmMessage(row) }}</div>
             <div class="alarm-source" data-test="alarm-source">
               <span v-if="row.category" class="alarm-category" data-test="alarm-category">{{ alarmCategoryLabels[row.category] ?? row.category }}</span>
@@ -205,36 +205,36 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmsView.k521523')" width="112" align="right" show-overflow-tooltip><template #default="{ row }">{{ alarmValueText(row) }}</template></el-table-column>
-        <el-table-column :label="`${$t('alarmsView.k79cc87')} / ${$t('alarmsView.k25722a')}`" width="165" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmsView.value')" width="112" align="right" show-overflow-tooltip><template #default="{ row }">{{ alarmValueText(row) }}</template></el-table-column>
+        <el-table-column :label="`${$t('alarmsView.start')} / ${$t('alarmsView.duration')}`" width="165" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ formatTime(row.startTs) }}</span>
             <div class="tiny muted">{{ duration(row) }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmsView.ke93ea4')" width="175" class-name="alarm-col-secondary" label-class-name="alarm-col-secondary" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmsView.endTimeReason')" width="175" class-name="alarm-col-secondary" label-class-name="alarm-col-secondary" show-overflow-tooltip>
           <template #default="{ row }">
-            {{ row.endTs ? formatTime(row.endTs) : $t('alarmsView.k559948') }}
+            {{ row.endTs ? formatTime(row.endTs) : $t('alarmsView.ongoing') }}
             <div v-if="row.endReason" class="tiny muted" style="white-space: normal">{{ row.endReason }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmsView.kb56d9a')" width="150" class-name="alarm-col-secondary" label-class-name="alarm-col-secondary" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmsView.confirm')" width="150" class-name="alarm-col-secondary" label-class-name="alarm-col-secondary" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.ackTs" class="tiny">{{ row.ackUser }}<br />{{ formatTime(row.ackTs) }}</span>
-            <span v-else class="muted tiny">{{ $t('alarmsView.k0642fa') }}</span>
+            <span v-else class="muted tiny">{{ $t('alarmsView.unacknowledged') }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmsView.kf3ea6d')" width="230" fixed="right">
+        <el-table-column :label="$t('alarmsView.actions')" width="230" fixed="right">
           <template #default="{ row }">
             <div class="alarm-row-actions">
-            <el-button v-if="!row.ackTs && canAckAlarm(row)" link type="primary" :disabled="batchRunning" data-test="ack" @click="openAck(row)">{{ $t('alarmsView.kb56d9a') }}</el-button>
+            <el-button v-if="!row.ackTs && canAckAlarm(row)" link type="primary" :disabled="batchRunning" data-test="ack" @click="openAck(row)">{{ $t('alarmsView.confirm') }}</el-button>
             <el-button v-if="row.tagId && can(auth.user, 'View')" link data-test="alarm-open-screen" @click="openAlarmScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
             <el-button link data-test="alarm-row-more" :aria-expanded="rowMenuId === row.id" @click.stop="rowMenuId = rowMenuId === row.id ? null : row.id">{{ $t('alarmUx.rowMore') }}</el-button>
             <div v-if="rowMenuId === row.id" class="alarm-row-menu">
-              <el-button v-if="canAckAlarm(row)" link :disabled="batchRunning" data-test="alarm-note" @click="chooseRowAction(() => openNote(row))">{{ $t('alarmsView.ke03614') }}</el-button>
-              <el-button v-if="canAckAlarm(row) && row.ruleId && !row.endTs && !row.shelved" link type="warning" :disabled="batchRunning" data-test="alarm-shelve" @click="chooseRowAction(() => openShelve(row))">{{ $t('alarmsView.k06d561') }}</el-button>
-              <el-button v-if="canAckAlarm(row) && row.ruleId && row.shelved" link type="warning" :disabled="batchRunning" data-test="alarm-unshelve" @click="chooseRowAction(() => unshelve(row.ruleId))">{{ $t('alarmsView.kcd308e') }}</el-button>
-              <el-button link data-test="timeline" @click="chooseRowAction(() => openTimeline(row))">{{ $t('alarmsView.k9058a1') }}</el-button>
+              <el-button v-if="canAckAlarm(row)" link :disabled="batchRunning" data-test="alarm-note" @click="chooseRowAction(() => openNote(row))">{{ $t('alarmsView.notes') }}</el-button>
+              <el-button v-if="canAckAlarm(row) && row.ruleId && !row.endTs && !row.shelved" link type="warning" :disabled="batchRunning" data-test="alarm-shelve" @click="chooseRowAction(() => openShelve(row))">{{ $t('alarmsView.shelve') }}</el-button>
+              <el-button v-if="canAckAlarm(row) && row.ruleId && row.shelved" link type="warning" :disabled="batchRunning" data-test="alarm-unshelve" @click="chooseRowAction(() => unshelve(row.ruleId))">{{ $t('alarmsView.unshelve') }}</el-button>
+              <el-button link data-test="timeline" @click="chooseRowAction(() => openTimeline(row))">{{ $t('alarmsView.records') }}</el-button>
             </div>
             </div>
           </template>
@@ -253,32 +253,32 @@
           <div class="alarm-card-head">
             <el-tag class="alarm-level-tag" :data-level="row.level" :type="levelType(row.level)" size="small">{{ levelLabel(row.level) }}</el-tag>
             <el-tag :class="{ 'tag-quiet': !alarmStateType(row.state) }" :type="alarmStateType(row.state)" size="small" effect="plain">{{ alarmStateLabels[row.state ?? 'Normal'] }}</el-tag>
-            <el-tag v-if="row.shelved" size="small" effect="plain" type="info">{{ $t('alarmsView.k06d561') }}</el-tag>
-            <el-tag v-if="row.suppressed" size="small" effect="plain" type="info">{{ $t('alarmsView.kaa2e2b') }}</el-tag>
+            <el-tag v-if="row.shelved" size="small" effect="plain" type="info">{{ $t('alarmsView.shelve') }}</el-tag>
+            <el-tag v-if="row.suppressed" size="small" effect="plain" type="info">{{ $t('alarmsView.suppress') }}</el-tag>
             <el-tag v-if="row.simulated" size="small" effect="plain" type="warning">{{ $t('alarmsView.simulated') }}</el-tag>
             <span class="alarm-card-duration tiny muted">{{ duration(row) }}</span>
           </div>
           <p class="alarm-card-message">{{ alarmMessage(row) }}</p>
           <div class="alarm-card-meta tiny">
             <span>{{ $t('alarmListReview.source') }}：{{ alarmSource(row) }}</span>
-            <span>{{ $t('alarmsView.k521523') }}：{{ alarmValueText(row) }}</span>
+            <span>{{ $t('alarmsView.value') }}：{{ alarmValueText(row) }}</span>
             <span>{{ formatTime(row.startTs) }}</span>
           </div>
           <div class="alarm-card-meta tiny">
             <span v-if="row.ackTs">{{ row.ackUser }} · {{ formatTime(row.ackTs) }}</span>
-            <span v-else class="alarm-card-unack">{{ $t('alarmsView.k0642fa') }}</span>
+            <span v-else class="alarm-card-unack">{{ $t('alarmsView.unacknowledged') }}</span>
             <router-link v-if="row.tagId && can(auth.user, 'View')" :to="trendQuery(row)" class="alarm-trend-link">{{ $t('overviewStatus.trend') }}</router-link>
           </div>
           <div class="alarm-card-actions">
-            <el-button v-if="!row.ackTs && canAckAlarm(row)" size="small" type="primary" :disabled="batchRunning" :data-test="`alarm-card-ack-${row.id}`" @click="openAck(row)">{{ $t('alarmsView.kb56d9a') }}</el-button>
+            <el-button v-if="!row.ackTs && canAckAlarm(row)" size="small" type="primary" :disabled="batchRunning" :data-test="`alarm-card-ack-${row.id}`" @click="openAck(row)">{{ $t('alarmsView.confirm') }}</el-button>
             <el-button v-if="row.tagId && can(auth.user, 'View')" size="small" data-test="alarm-open-screen" @click="openAlarmScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
             <el-dropdown trigger="click">
               <el-button size="small" data-test="alarm-card-more">{{ $t('alarmUx.rowMore') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item v-if="canAckAlarm(row)" :disabled="batchRunning" @click="openNote(row)">{{ $t('alarmsView.ke03614') }}</el-dropdown-item>
-                  <el-dropdown-item v-if="canAckAlarm(row) && row.ruleId && !row.endTs && !row.shelved" :disabled="batchRunning" @click="openShelve(row)">{{ $t('alarmsView.k06d561') }}</el-dropdown-item>
-                  <el-dropdown-item @click="openTimeline(row)">{{ $t('alarmsView.k9058a1') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="canAckAlarm(row)" :disabled="batchRunning" @click="openNote(row)">{{ $t('alarmsView.notes') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="canAckAlarm(row) && row.ruleId && !row.endTs && !row.shelved" :disabled="batchRunning" @click="openShelve(row)">{{ $t('alarmsView.shelve') }}</el-dropdown-item>
+                  <el-dropdown-item @click="openTimeline(row)">{{ $t('alarmsView.records') }}</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -324,47 +324,47 @@
       </div>
     </div>
 
-    <el-dialog v-model="ackDialog.visible" :title="ackDialog.mode === 'ack' ? $t('alarmsView.kff8fce') : $t('alarmsView.kb82157')" width="460px" :close-on-click-modal="!ackDialog.saving" :close-on-press-escape="!ackDialog.saving" :show-close="!ackDialog.saving" @keydown="onAckDialogKey">
+    <el-dialog v-model="ackDialog.visible" :title="ackDialog.mode === 'ack' ? $t('alarmsView.acknowledgeAlarm') : $t('alarmsView.addNote')" width="460px" :close-on-click-modal="!ackDialog.saving" :close-on-press-escape="!ackDialog.saving" :show-close="!ackDialog.saving" @keydown="onAckDialogKey">
       <el-alert v-if="ackError" :title="ackError" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="ack-error" />
       <div v-if="ackDialog.alarm" class="alarm-dialog-context">
         <el-tag class="alarm-level-tag" :data-level="ackDialog.alarm.level" :type="levelType(ackDialog.alarm.level)" size="small">{{ levelLabel(ackDialog.alarm.level) }}</el-tag>
         <strong>{{ alarmMessage(ackDialog.alarm) }}</strong>
         <span class="tiny muted">{{ $t('alarmListReview.source') }}：{{ alarmSource(ackDialog.alarm) }}</span>
-        <span class="tiny muted" data-test="ack-dialog-value">{{ $t('alarmsView.k521523') }}：{{ alarmValueText(ackDialog.alarm) }}</span>
+        <span class="tiny muted" data-test="ack-dialog-value">{{ $t('alarmsView.value') }}：{{ alarmValueText(ackDialog.alarm) }}</span>
       </div>
       <el-input
         v-model="ackDialog.note" :disabled="ackDialog.saving" type="textarea" :rows="3" maxlength="1000" show-word-limit
-        :aria-label="ackDialog.mode === 'ack' ? $t('alarmsView.k7eb18b') : $t('alarmsView.k11abee')"
-        :placeholder="ackDialog.mode === 'ack' ? $t('alarmsView.k7eb18b') : $t('alarmsView.k11abee')" data-test="note-input" @keydown="onAckDialogKey" />
+        :aria-label="ackDialog.mode === 'ack' ? $t('alarmsView.handlingNoteOptional') : $t('alarmsView.note')"
+        :placeholder="ackDialog.mode === 'ack' ? $t('alarmsView.handlingNoteOptional') : $t('alarmsView.note')" data-test="note-input" @keydown="onAckDialogKey" />
       <p v-if="ackDialog.mode === 'ack'" class="tiny muted ack-shortcut-hint" data-test="ack-shortcut-hint">{{ $t('alarmUx.ackShortcutHint', [ackModKey]) }}</p>
       <template #footer>
-        <el-button :disabled="ackDialog.saving" @click="ackDialog.visible = false">{{ $t('alarmsView.k4d0b46') }}</el-button>
-        <el-button v-if="ackDialog.mode === 'ack'" :loading="ackDialog.saving" data-test="note-submit" @click="submitAck(false)">{{ $t('alarmsView.kb56d9a') }}</el-button>
+        <el-button :disabled="ackDialog.saving" @click="ackDialog.visible = false">{{ $t('alarmsView.cancel') }}</el-button>
+        <el-button v-if="ackDialog.mode === 'ack'" :loading="ackDialog.saving" data-test="note-submit" @click="submitAck(false)">{{ $t('alarmsView.confirm') }}</el-button>
         <el-button v-if="ackDialog.mode === 'ack'" type="primary" :loading="ackDialog.saving" data-test="ack-and-next" @click="submitAck(true)">{{ $t('alarmUx.ackAndNext') }}</el-button>
-        <el-button v-else type="primary" :loading="ackDialog.saving" data-test="note-submit" @click="submitAck(false)">{{ $t('alarmsView.kfadf24') }}</el-button>
+        <el-button v-else type="primary" :loading="ackDialog.saving" data-test="note-submit" @click="submitAck(false)">{{ $t('alarmsView.save') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="shelveDialog.visible" :title="$t('alarmsView.ke90a39')" width="460px" :close-on-click-modal="!shelveDialog.saving" :close-on-press-escape="!shelveDialog.saving" :show-close="!shelveDialog.saving">
+    <el-dialog v-model="shelveDialog.visible" :title="$t('alarmsView.shelveAlarm')" width="460px" :close-on-click-modal="!shelveDialog.saving" :close-on-press-escape="!shelveDialog.saving" :show-close="!shelveDialog.saving">
       <el-form :disabled="shelveDialog.saving" label-width="80px" @submit.prevent>
-        <el-form-item :label="$t('alarmsView.k9f45b3')">{{ shelveDialog.alarm ? alarmMessage(shelveDialog.alarm) : '' }}</el-form-item>
-        <el-form-item :label="$t('alarmsView.k29d055')" for="alarm-shelve-duration">
+        <el-form-item :label="$t('alarmsView.alarms')">{{ shelveDialog.alarm ? alarmMessage(shelveDialog.alarm) : '' }}</el-form-item>
+        <el-form-item :label="$t('alarmsView.duration2')" for="alarm-shelve-duration">
           <el-select id="alarm-shelve-duration" v-model="shelveDialog.minutes" style="width: 160px">
-            <el-option v-for="m in [15, 30, 60, 120, 240, 480]" :key="m" :label="m >= 60 ? $t('alarmsView.k5247a4', [m / 60]) : $t('alarmsView.kc16d73', [m])" :value="m" />
+            <el-option v-for="m in [15, 30, 60, 120, 240, 480]" :key="m" :label="m >= 60 ? $t('alarmsView.h', [m / 60]) : $t('alarmsView.min', [m])" :value="m" />
           </el-select>
           <span class="tiny muted" style="margin-left: 8px">{{ $t('alarmsView.shelveHint') }}</span>
         </el-form-item>
-        <el-form-item :label="$t('alarmsView.k1ff9c3')" required :error="shelveError">
-          <el-input v-model="shelveDialog.reason" type="textarea" :rows="2" maxlength="500" :aria-label="$t('alarmsView.k7fc9ae')" :placeholder="$t('alarmsView.k7fc9ae')" data-test="shelve-reason" />
+        <el-form-item :label="$t('alarmsView.reason')" required :error="shelveError">
+          <el-input v-model="shelveDialog.reason" type="textarea" :rows="2" maxlength="500" :aria-label="$t('alarmsView.requiredEGInstrumentCalibration')" :placeholder="$t('alarmsView.requiredEGInstrumentCalibration')" data-test="shelve-reason" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="shelveDialog.saving" @click="shelveDialog.visible = false">{{ $t('alarmsView.k4d0b46') }}</el-button>
-        <el-button type="warning" :disabled="!shelveDialog.reason.trim()" :loading="shelveDialog.saving" data-test="shelve-submit" @click="submitShelve">{{ $t('alarmsView.k06d561') }}</el-button>
+        <el-button :disabled="shelveDialog.saving" @click="shelveDialog.visible = false">{{ $t('alarmsView.cancel') }}</el-button>
+        <el-button type="warning" :disabled="!shelveDialog.reason.trim()" :loading="shelveDialog.saving" data-test="shelve-submit" @click="submitShelve">{{ $t('alarmsView.shelve') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-drawer v-model="timelineVisible" :title="$t('alarmsView.kb2da68')" size="min(440px, 100%)" data-test="alarm-timeline">
+    <el-drawer v-model="timelineVisible" :title="$t('alarmsView.alarmHandlingRecords')" size="min(440px, 100%)" data-test="alarm-timeline">
       <div v-if="timelineAlarm" class="alarm-dialog-context">
         <el-tag class="alarm-level-tag" :data-level="timelineAlarm.level" :type="levelType(timelineAlarm.level)" size="small">{{ levelLabel(timelineAlarm.level) }}</el-tag>
         <strong>{{ timelineAlarm ? alarmMessage(timelineAlarm) : '' }}</strong>
@@ -383,14 +383,14 @@
           <el-tag :class="{ 'tag-quiet': !alarmStateType(timeline.alarm.state) }" :type="alarmStateType(timeline.alarm.state)" size="small">{{ alarmStateLabels[timeline.alarm.state ?? 'Normal'] }}</el-tag>
         </div>
         <el-timeline>
-          <el-timeline-item :timestamp="formatTime(timeline.alarm.startTs)" type="danger">{{ $t('alarmsView.k476f9e', [alarmValueText(timeline.alarm)]) }}</el-timeline-item>
+          <el-timeline-item :timestamp="formatTime(timeline.alarm.startTs)" type="danger">{{ $t('alarmsView.alarmRaisedValue', [alarmValueText(timeline.alarm)]) }}</el-timeline-item>
           <el-timeline-item v-for="item in timeline.activities" :key="item.id" :timestamp="formatTime(item.ts)" data-test="timeline-item">
             <b>{{ alarmActionLabels[item.action] ?? item.action }}</b>
             <span v-if="item.user" class="muted"> · {{ item.user }}</span>
             <div v-if="item.note" class="tiny">{{ item.note }}</div>
           </el-timeline-item>
         </el-timeline>
-        <div v-if="timeline.notifications.length" class="tiny muted">{{ $t('alarmsView.k9768ca', [timeline.notifications.length, timeline.notifications.filter((x) => !x.success).length]) }}</div>
+        <div v-if="timeline.notifications.length" class="tiny muted">{{ $t('alarmsView.sentTimesFailed', [timeline.notifications.length, timeline.notifications.filter((x) => !x.success).length]) }}</div>
       </template>
     </el-drawer>
     <el-dialog v-model="screenPicker" :title="$t('alarmUx.pickScreen')" width="420px" data-test="alarm-screen-picker">
@@ -398,7 +398,7 @@
         <el-radio v-for="screen in screenMatches" :key="screen.id" :value="screen.id" :data-test="`alarm-screen-${screen.id}`">{{ screen.name }}</el-radio>
       </el-radio-group>
       <template #footer>
-        <el-button @click="screenPicker = false">{{ $t('alarmsView.k4d0b46') }}</el-button>
+        <el-button @click="screenPicker = false">{{ $t('alarmsView.cancel') }}</el-button>
         <el-button type="primary" data-test="alarm-screen-open" :disabled="pickedScreenId == null" @click="pickedScreenId != null && goScreen(pickedScreenId)">{{ $t('alarmUx.openScreen') }}</el-button>
       </template>
     </el-dialog>

@@ -243,7 +243,9 @@ public static class ProjectExporter
             Add("channels", channel.Name, [], Node(channel));
         foreach (var device in devices)
         {
-            var node = Node(device, "hasOpcPassword", "disabledSinceTs");
+            // revision 是并发令牌，activeGatewayId/configuredStandby 是运行期叠加字段：都不属于工程内容，
+            // 否则同一份工程在导入/回滚后会被判成“有差异”，运行期主备切换也会改变内容哈希。
+            var node = Node(device, "hasOpcPassword", "disabledSinceTs", "revision", "activeGatewayId", "configuredStandby");
             Ref(node, "areaId", "areaRef", areaNames); Ref(node, "gatewayId", "gatewayRef", gateways);
             Ref(node, "standbyGatewayId", "standbyGatewayRef", gateways);
             Ref(node, "channelId", "acquisitionChannelRef", channelNames);

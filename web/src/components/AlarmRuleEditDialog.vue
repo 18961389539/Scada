@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     v-model="dialogVisible"
-    :title="editingId ? $t('alarmRulesView.kc9caa8') : (copying ? $t('alarmRulesView.k24245b') : $t('alarmRulesView.ke76def'))"
+    :title="editingId ? $t('alarmRulesView.editAlarmRule') : (copying ? $t('alarmRulesView.copyAlarmRule') : $t('alarmRulesView.addAlarmRule'))"
     width="520px" data-test="rule-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving"
     :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened">
     <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon tabindex="-1" data-test="rule-save-error" />
@@ -11,17 +11,17 @@
       :closable="false"
       show-icon
       data-test="rule-defaults-tip"
-      :title="$t('alarmRulesView.k4cad37')"
+      :title="$t('alarmRulesView.defaultsHighWarning3sDelay')"
       style="margin-bottom: 12px"
     />
     <el-alert v-if="fieldErrors._form" :title="fieldErrors._form" type="error" :closable="false" show-icon style="margin-bottom: 12px" />
     <el-form ref="formRef" :model="form" :rules="validationRules" :disabled="saving" label-width="110px" status-icon @submit.prevent="save">
-      <el-form-item :label="$t('alarmRulesView.k8cff1c')" prop="tagId" :error="fieldErrors.tagId">
+      <el-form-item :label="$t('alarmRulesView.tags')" prop="tagId" :error="fieldErrors.tagId">
         <el-select :model-value="form.tagId > 0 ? form.tagId : undefined" filterable remote :remote-method="searchRuleTags" :loading="ruleTagLoading" style="width: 100%" data-test="rule-tag" @update:model-value="onRuleTagPicked" @visible-change="onRuleTagsOpen">
           <el-option v-for="tag in ruleTagOptions" :key="tag.id" :label="alarmRuleTagLabel(tag)" :value="tag.id" />
         </el-select>
       </el-form-item>
-      <el-form-item :label="$t('alarmRulesView.k7655f4')" prop="type">
+      <el-form-item :label="$t('alarmRulesView.ruleType')" prop="type">
         <el-select v-model="form.type" style="width: 100%" data-test="rule-type" @change="onTypeChange">
           <el-option v-for="[value, label] in ruleTypeOptions" :key="value" :label="label" :value="value" />
           <el-option v-if="form.type === 'StateChange'" :label="alarmTypeLabels.StateChange" value="StateChange" />
@@ -31,7 +31,7 @@
         <el-input v-model="form.expression" type="textarea" :rows="3" maxlength="4096" :placeholder="$t('alarmRulesView.expressionPlaceholder')" data-test="rule-expression" />
         <span class="tiny muted">{{ $t('alarmRulesView.expressionHint') }}</span>
       </el-form-item>
-      <el-form-item v-if="form.type === 'Discrete'" :label="$t('alarmRulesView.kca6c9e')" prop="activeWhen">
+      <el-form-item v-if="form.type === 'Discrete'" :label="$t('alarmRulesView.activeWhen')" prop="activeWhen">
         <el-radio-group v-model="form.activeWhen" data-test="rule-active-when">
           <el-radio-button value="On">{{ activeWhenLabels.On }}</el-radio-button>
           <el-radio-button value="Off">{{ activeWhenLabels.Off }}</el-radio-button>
@@ -39,33 +39,33 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item v-if="form.type === 'Discrete'">
-        <p class="tiny muted">{{ $t('alarmRulesView.k1cb89d') }}</p>
+        <p class="tiny muted">{{ $t('alarmRulesView.discreteAlarmAlarmsWhileBit') }}</p>
       </el-form-item>
       <el-form-item v-if="needsBitIndex" :label="$t('alarmRulesView.bitIndex')" prop="bitIndex" :error="fieldErrors.bitIndex">
         <el-input-number v-model="form.bitIndex" :min="0" :max="selectedBitMax" :controls="false" style="width: 100%" data-test="rule-bit-index" />
         <span class="tiny muted">{{ $t('alarmRulesView.bitIndexHint', [selectedBitMax]) }}</span>
       </el-form-item>
-      <el-form-item v-if="isLevelType" :label="$t('alarmRulesView.ka05320')" prop="threshold" :error="fieldErrors.threshold">
+      <el-form-item v-if="isLevelType" :label="$t('alarmRulesView.threshold')" prop="threshold" :error="fieldErrors.threshold">
         <el-input-number v-model="form.threshold" :controls="false" style="width: 100%" data-test="rule-threshold" />
       </el-form-item>
-      <el-form-item :label="$t('alarmRulesView.k421fc5')" prop="autoPriority">
+      <el-form-item :label="$t('alarmRulesView.automaticPriority')" prop="autoPriority">
         <el-switch v-model="form.autoPriority" data-test="rule-auto-priority" />
-        <span class="tiny muted" style="margin-left: 8px">{{ $t('alarmRulesView.k464d7d') }}</span>
+        <span class="tiny muted" style="margin-left: 8px">{{ $t('alarmRulesView.computedFromConsequenceAllowedResponse') }}</span>
       </el-form-item>
-      <el-form-item v-if="form.autoPriority" :label="$t('alarmRulesView.k254849')">
+      <el-form-item v-if="form.autoPriority" :label="$t('alarmRulesView.level')">
         <el-tag :type="levelType(autoLevel)" data-test="rule-auto-level">{{ levelLabel(autoLevel) }}</el-tag>
       </el-form-item>
-      <el-form-item v-else :label="$t('alarmRulesView.k254849')" prop="level">
+      <el-form-item v-else :label="$t('alarmRulesView.level')" prop="level">
         <el-radio-group v-model="form.level" data-test="rule-level">
-          <el-radio-button value="Info">{{ $t('alarmRulesView.kab3656') }}</el-radio-button>
-          <el-radio-button value="Warning">{{ $t('alarmRulesView.k5521e3') }}</el-radio-button>
-          <el-radio-button value="Critical">{{ $t('alarmRulesView.k81ffc6') }}</el-radio-button>
+          <el-radio-button value="Info">{{ $t('alarmRulesView.hint') }}</el-radio-button>
+          <el-radio-button value="Warning">{{ $t('alarmRulesView.warning') }}</el-radio-button>
+          <el-radio-button value="Critical">{{ $t('alarmRulesView.critical') }}</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item :label="$t('alarmRulesView.kb62f14')" prop="message">
-        <el-input v-model="form.message" :placeholder="$t('alarmRulesView.k7c59bc')" data-test="rule-message" />
+      <el-form-item :label="$t('alarmRulesView.alarmMessage')" prop="message">
+        <el-input v-model="form.message" :placeholder="$t('alarmRulesView.leaveEmptyAutoGeneratePlaceholders')" data-test="rule-message" />
       </el-form-item>
-      <el-form-item :label="$t('alarmRulesView.kd4e9ca')" prop="enabled">
+      <el-form-item :label="$t('alarmRulesView.enable')" prop="enabled">
         <el-switch v-model="form.enabled" data-test="rule-enabled" />
       </el-form-item>
       <el-form-item class="rule-advanced-toggle">
@@ -76,35 +76,35 @@
         <span v-if="!showAdvanced" class="tiny muted rule-advanced-summary" data-test="rule-advanced-summary">{{ advancedSummary }}</span>
       </el-form-item>
       <div v-show="showAdvanced" id="rule-advanced" data-test="rule-advanced">
-        <el-form-item :label="$t('alarmRulesView.k31f7ba')" prop="category">
+        <el-form-item :label="$t('alarmRulesView.alarmCategory')" prop="category">
           <el-select v-model="form.category" style="width: 100%" data-test="rule-category">
             <el-option v-for="(label, value) in alarmCategoryLabels" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('alarmRulesView.kd02c6b')" prop="consequence">
+        <el-form-item :label="$t('alarmRulesView.consequence')" prop="consequence">
           <el-select v-model="form.consequence" style="width: 100%" data-test="rule-consequence">
             <el-option v-for="(label, value) in alarmConsequenceLabels" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('alarmRulesView.k14a01b')" prop="responseTimeSec" :error="fieldErrors.responseTimeSec">
+        <el-form-item :label="$t('alarmRulesView.allowedResponseTimeS')" prop="responseTimeSec" :error="fieldErrors.responseTimeSec">
           <el-input-number v-model="form.responseTimeSec" :min="0" :max="86400" style="width: 100%" data-test="rule-response-time" />
         </el-form-item>
-        <el-form-item v-if="formShowsTiming" :label="$t('alarmRulesView.kbaa5d6')" prop="delaySec" :error="fieldErrors.delaySec">
+        <el-form-item v-if="formShowsTiming" :label="$t('alarmRulesView.triggerDelayS')" prop="delaySec" :error="fieldErrors.delaySec">
           <el-input-number v-model="form.delaySec" :min="0" :max="3600" style="width: 100%" data-test="rule-delay" />
         </el-form-item>
-        <el-form-item v-if="formShowsTiming" :label="$t('alarmRulesView.kcf7b90')" prop="offDelaySec">
+        <el-form-item v-if="formShowsTiming" :label="$t('alarmRulesView.returnDelayS')" prop="offDelaySec">
           <el-input-number v-model="form.offDelaySec" :min="0" :max="3600" style="width: 100%" />
         </el-form-item>
-        <el-form-item v-if="isLevelType" :label="$t('alarmRulesView.k3b86db')" prop="recoverDeadband" :error="fieldErrors.recoverDeadband">
+        <el-form-item v-if="isLevelType" :label="$t('alarmRulesView.returnDeadband')" prop="recoverDeadband" :error="fieldErrors.recoverDeadband">
           <el-input-number v-model="form.recoverDeadband" :min="0" :step="0.1" style="width: 100%" />
         </el-form-item>
-        <el-form-item :label="$t('alarmRulesView.kb37a4e')" prop="suppressMode">
+        <el-form-item :label="$t('alarmRulesView.conditionalSuppression')" prop="suppressMode">
           <el-select v-model="form.suppressMode" style="width: 100%">
             <el-option v-for="(label, value) in suppressModeLabels" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="form.suppressMode !== 'None'" :label="$t('alarmRulesView.ka52424')" prop="suppressTagId" :error="fieldErrors.suppressTagId">
-          <el-select v-model="form.suppressTagId" filterable remote clearable :remote-method="searchSuppressTags" :loading="suppressTagLoading" style="width: 100%" :placeholder="$t('alarmRulesView.kd680cd')" @visible-change="onSuppressTagsOpen">
+        <el-form-item v-if="form.suppressMode !== 'None'" :label="$t('alarmRulesView.conditionTag')" prop="suppressTagId" :error="fieldErrors.suppressTagId">
+          <el-select v-model="form.suppressTagId" filterable remote clearable :remote-method="searchSuppressTags" :loading="suppressTagLoading" style="width: 100%" :placeholder="$t('alarmRulesView.eGEquipmentRunningSignal')" @visible-change="onSuppressTagsOpen">
             <el-option v-for="tag in suppressTagOptions" :key="tag.id" :label="alarmRuleTagLabel(tag)" :value="tag.id" />
           </el-select>
         </el-form-item>
@@ -127,8 +127,8 @@
     </el-form>
     <template #footer>
       <span class="edit-dialog-shortcut">{{ $t('editDialog.shortcut', [editDialog.modKey]) }}</span>
-      <el-button :disabled="saving" @click="editDialog.close">{{ $t('alarmRulesView.k4d0b46') }}</el-button>
-      <el-button type="primary" data-test="rule-save" :loading="saving" :disabled="!canSave" @click="save">{{ $t('alarmRulesView.kfadf24') }}</el-button>
+      <el-button :disabled="saving" @click="editDialog.close">{{ $t('alarmRulesView.cancel') }}</el-button>
+      <el-button type="primary" data-test="rule-save" :loading="saving" :disabled="!canSave" @click="save">{{ $t('alarmRulesView.save') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -249,27 +249,27 @@ function onRuleTagPicked(value: number | undefined): void {
 const editDialog = useEditDialog({ visible: dialogVisible, saving, form: formRef, snapshot: () => JSON.stringify(form), initialField: 'threshold', save })
 
 const validationRules = computed<FormRules>(() => ({
-  tagId: [{ required: true, type: 'number', min: 1, message: tr('alarmRulesView.k1a545c'), trigger: 'change' }],
+  tagId: [{ required: true, type: 'number', min: 1, message: tr('alarmRulesView.selectTag'), trigger: 'change' }],
   suppressTagId: [{
     validator: (_r, _v, cb) => {
-      if (form.suppressMode !== 'None' && !form.suppressTagId) cb(new Error(tr('alarmRulesView.kfb2726')))
+      if (form.suppressMode !== 'None' && !form.suppressTagId) cb(new Error(tr('alarmRulesView.selectSuppressConditionTag')))
       else cb()
     },
     trigger: 'change'
   }],
-  delaySec: [{ type: 'number', min: 0, max: 3600, message: tr('alarmRulesView.k233836'), trigger: 'change' }],
-  offDelaySec: [{ type: 'number', min: 0, max: 3600, message: tr('alarmRulesView.k04a0a0'), trigger: 'change' }],
+  delaySec: [{ type: 'number', min: 0, max: 3600, message: tr('alarmRulesView.delayMustBetween03600'), trigger: 'change' }],
+  offDelaySec: [{ type: 'number', min: 0, max: 3600, message: tr('alarmRulesView.clearDelayMustBetween0'), trigger: 'change' }],
   responseTimeSec: [
-    { type: 'number', min: 0, max: 86400, message: tr('alarmRulesView.kf07468'), trigger: 'change' },
+    { type: 'number', min: 0, max: 86400, message: tr('alarmRulesView.responseTimeMustBetween0'), trigger: 'change' },
     {
       validator: (_r, _v, cb) => {
-        if (form.autoPriority && form.responseTimeSec <= 0) cb(new Error(tr('alarmRulesView.kdf43a3')))
+        if (form.autoPriority && form.responseTimeSec <= 0) cb(new Error(tr('alarmRulesView.automaticPriorityRequiresNonZero')))
         else cb()
       },
       trigger: 'change'
     }
   ],
-  recoverDeadband: [{ type: 'number', min: 0, message: tr('alarmRulesView.ka8a2b8'), trigger: 'change' }],
+  recoverDeadband: [{ type: 'number', min: 0, message: tr('alarmRulesView.recoverDeadbandCannotNegative'), trigger: 'change' }],
   expression: [{
     validator: (_r, _v, cb) => {
       if (form.type === 'Expression' && !form.expression?.trim()) cb(new Error(tr('alarmRulesView.expressionRequired')))
@@ -331,7 +331,7 @@ async function openCopy(rule: AlarmRule): Promise<void> {
   copying.value = true
   clearFieldErrors(fieldErrors)
   saveError.value = ''
-  Object.assign(form, toAlarmRuleInput(rule, { message: rule.message ? tr('alarmRulesView.kc0769b', [rule.message]) : '' }))
+  Object.assign(form, toAlarmRuleInput(rule, { message: rule.message ? tr('alarmRulesView.copy2', [rule.message]) : '' }))
   await props.ensureDevices().catch(() => undefined)
   const tag = await props.resolveTag(rule.tagId)
   const suppress = rule.suppressTagId ? await props.resolveTag(rule.suppressTagId) : undefined
@@ -364,10 +364,10 @@ async function save(): Promise<void> {
       return false
     })
     if (!valid) {
-      saveError.value = tr('alarmRulesView.k02668e'); focusError = true; return
+      saveError.value = tr('alarmRulesView.pleaseFixHighlightedRequiredFields'); focusError = true; return
     }
     if (!canSave.value) {
-      saveError.value = tr('alarmRulesView.k1a545c'); focusError = true; return
+      saveError.value = tr('alarmRulesView.selectTag'); focusError = true; return
     }
     if (form.suppressMode === 'None') form.suppressTagId = null
     if (form.type !== 'Discrete') form.bitIndex = null
@@ -377,12 +377,12 @@ async function save(): Promise<void> {
       await ruleApi.create({ ...form })
       rememberNumber('rule-tag', form.tagId)
     }
-    ElMessage.success(tr('alarmRulesView.k7e68eb'))
+    ElMessage.success(tr('alarmRulesView.saved'))
     saveError.value = ''
     dialogVisible.value = false
     emit('saved')
   } catch (error) {
-    const mapped = serverFormErrors(error, tr('alarmRulesView.k40525a'), ['tagId', 'threshold', 'suppressTagId', 'delaySec', 'bitIndex', 'expression'])
+    const mapped = serverFormErrors(error, tr('alarmRulesView.saveFailed'), ['tagId', 'threshold', 'suppressTagId', 'delaySec', 'bitIndex', 'expression'])
     applyFieldErrors(fieldErrors, mapped.fields)
     invalidFields = Object.keys(mapped.fields)
     saveError.value = mapped.message

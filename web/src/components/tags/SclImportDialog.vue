@@ -49,7 +49,7 @@
       <el-table-column prop="path" :label="$t('tagsView.sclPath')" min-width="140" />
       <el-table-column prop="nodeId" :label="$t('tagsView.sclNodeId')" min-width="200" />
       <el-table-column :label="$t('tagsView.sclWritable')" width="70">
-        <template #default="{ row }">{{ row.writable ? $t('tagsView.k30160a') : $t('tagsView.k8bf5c1') }}</template>
+        <template #default="{ row }">{{ row.writable ? $t('tagsView.yes') : $t('tagsView.no') }}</template>
       </el-table-column>
     </el-table>
     <el-pagination
@@ -63,7 +63,7 @@
       data-test="scl-page"
     />
     <template #footer>
-      <el-button @click="$emit('update:modelValue', false)">{{ $t('tagsView.k4d0b46') }}</el-button>
+      <el-button @click="$emit('update:modelValue', false)">{{ $t('tagsView.cancel') }}</el-button>
       <el-button type="primary" :disabled="!selected.length || !deviceId" :loading="creating" data-test="scl-generate" @click="generate">{{ $t('tagsView.sclGenerate') }}</el-button>
     </template>
   </el-dialog>

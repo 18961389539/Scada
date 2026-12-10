@@ -1,39 +1,39 @@
 <template>
   <div class="page template-editor" v-loading="loading">
-    <div class="toolbar" :inert="busy"><el-button @click="router.push('/config/object-templates')">{{ $t('objectTemplateEditorView.k14c9bc') }}</el-button>
-      <el-input v-model="name" :aria-label="$t('objectTemplateEditorView.kbbc511')" maxlength="100" style="width: 240px" />
-      <el-tag :class="{ 'tag-quiet': !dirty }" :type="dirty ? 'warning' : undefined">{{ dirty ? $t('objectTemplateEditorView.k4123f1') : $t('objectTemplateEditorView.kcdfab9') }}</el-tag>
-      <span class="muted">{{ $t('objectTemplateEditorView.k23ffb3', [revision, latestVersion ? `v${latestVersion}` : $t('objectTemplateEditorView.k720777')]) }}</span><span class="spacer" />
-      <el-button @click="validate">{{ $t('objectTemplateEditorView.kbbe550') }}</el-button><el-button @click="save">{{ $t('objectTemplateEditorView.kfbfc58') }}</el-button><el-button type="primary" @click="publish">{{ $t('objectTemplateEditorView.k5f3ff9') }}</el-button>
+    <div class="toolbar" :inert="busy"><el-button @click="router.push('/config/object-templates')">{{ $t('objectTemplateEditorView.templates') }}</el-button>
+      <el-input v-model="name" :aria-label="$t('objectTemplateEditorView.templateName')" maxlength="100" style="width: 240px" />
+      <el-tag :class="{ 'tag-quiet': !dirty }" :type="dirty ? 'warning' : undefined">{{ dirty ? $t('objectTemplateEditorView.unsaved') : $t('objectTemplateEditorView.saved') }}</el-tag>
+      <span class="muted">{{ $t('objectTemplateEditorView.draftRLatestPublished', [revision, latestVersion ? `v${latestVersion}` : $t('objectTemplateEditorView.none')]) }}</span><span class="spacer" />
+      <el-button @click="validate">{{ $t('objectTemplateEditorView.validateTemplate') }}</el-button><el-button @click="save">{{ $t('objectTemplateEditorView.saveTemplate') }}</el-button><el-button type="primary" @click="publish">{{ $t('objectTemplateEditorView.publishNewVersion') }}</el-button>
     </div>
     <el-alert v-if="loadError" type="error" :title="loadError" :closable="false" />
     <el-button v-if="loadError && validId" class="mt" data-test="template-editor-retry" @click="load()">{{ $t('common.retry') }}</el-button>
     <el-alert v-if="actionError" type="error" :title="actionError" :closable="false" show-icon data-test="template-editor-error" />
     <template v-if="definition">
-      <el-alert :title="$t('objectTemplateEditorView.k72eae1')" type="info" :closable="false" />
+      <el-alert :title="$t('objectTemplateEditorView.tagLogicalKeysMatchAcross')" type="info" :closable="false" />
       <div :inert="busy">
       <el-tabs v-model="tab">
-        <el-tab-pane :label="$t('objectTemplateEditorView.k3f9859')" name="tags">
-          <div class="toolbar"><span>{{ $t('objectTemplateEditorView.kc76c5b') }}</span><span class="spacer" /><el-button @click="addTag">{{ $t('objectTemplateEditorView.keb0f47') }}</el-button></div>
+        <el-tab-pane :label="$t('objectTemplateEditorView.tagDefinitions')" name="tags">
+          <div class="toolbar"><span>{{ $t('objectTemplateEditorView.addressInstanceBaseRelativeOffset') }}</span><span class="spacer" /><el-button @click="addTag">{{ $t('objectTemplateEditorView.addTemplateTag') }}</el-button></div>
           <el-table :data="definition.tags" border size="small">
-            <el-table-column :label="$t('objectTemplateEditorView.k4c583d')" width="145"><template #default="{ row }"><el-input v-model="row.key" :aria-label="$t('objectTemplateEditorView.k7cd079')" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k1be7ae')" width="140"><template #default="{ row }"><el-input v-model="row.properties.name" :aria-label="$t('objectTemplateEditorView.k49183c')" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k17fc93')" width="155">
+            <el-table-column :label="$t('objectTemplateEditorView.logicalKey')" width="145"><template #default="{ row }"><el-input v-model="row.key" :aria-label="$t('objectTemplateEditorView.tagLogicalKey')" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.name')" width="140"><template #default="{ row }"><el-input v-model="row.properties.name" :aria-label="$t('objectTemplateEditorView.templateTagName')" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.area')" width="155">
               <template #default="{ row }">
                 <el-select v-model="row.properties.area" @change="areaChanged(row)">
                   <el-option v-for="(label, value) in areas" :key="value" :label="label" :value="value" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kde4c14')" width="105"><template #default="{ row }"><el-input-number v-model="row.addressOffset" :min="0" :max="65535" :controls="false" style="width: 85px" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.offset2')" width="105"><template #default="{ row }"><el-input-number v-model="row.addressOffset" :min="0" :max="65535" :controls="false" style="width: 85px" /></template></el-table-column>
             <el-table-column :label="$t('objectTemplateEditorView.nodeId')" width="260">
               <template #default="{ row }">
                 <el-input
                   v-if="row.properties.area === 'OpcNode' || row.properties.area === 'Address'" v-model="row.properties.nodeId"
-                  :placeholder="row.properties.area === 'Address' ? $t('objectTemplateEditorView.softElementPlaceholder') : $t('objectTemplateEditorView.k6ffd14')" />
+                  :placeholder="row.properties.area === 'Address' ? $t('objectTemplateEditorView.softElementPlaceholder') : $t('objectTemplateEditorView.supportsInstanceAddress')" />
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.ke4e46c')" width="120">
+            <el-table-column :label="$t('objectTemplateEditorView.type')" width="120">
               <template #default="{ row }">
                 <el-select v-model="row.properties.dataType" @change="typeChanged(row)">
                   <el-option v-for="type in dataTypes" :key="type" :value="type" :label="dataTypeLabels[type] ?? type" />
@@ -47,49 +47,49 @@
               </template>
             </el-table-column>
             <el-table-column :label="$t('objectTemplateEditorView.s7Db')" width="95"><template #default="{ row }"><el-input-number v-if="row.properties.area === 'DataBlock'" v-model="row.properties.dbNumber" :min="1" :max="65535" :controls="false" style="width: 75px" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k304afb')" width="85">
+            <el-table-column :label="$t('objectTemplateEditorView.s7Bit')" width="85">
               <template #default="{ row }">
                 <el-input-number
                   v-if="['DataBlock', 'Memory', 'Input', 'Output'].includes(row.properties.area) && row.properties.dataType === 'Bool'"
                   v-model="row.properties.bitOffset" :min="0" :max="7" :controls="false" style="width: 65px" />
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k8ec8c8')" width="85"><template #default="{ row }"><el-input v-if="!['Bool', 'String'].includes(row.properties.dataType)" v-model="row.properties.unit" maxlength="32" /><span v-else class="muted">—</span></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k8482e1')" width="100">
+            <el-table-column :label="$t('objectTemplateEditorView.unit')" width="85"><template #default="{ row }"><el-input v-if="!['Bool', 'String'].includes(row.properties.dataType)" v-model="row.properties.unit" maxlength="32" /><span v-else class="muted">—</span></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.scale')" width="100">
               <template #default="{ row }">
                 <el-input-number v-if="!['Bool', 'String'].includes(row.properties.dataType)" v-model="row.properties.scale" :controls="false" style="width: 80px" />
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.ka87924')" width="100">
+            <el-table-column :label="$t('objectTemplateEditorView.offset')" width="100">
               <template #default="{ row }">
                 <el-input-number v-if="!['Bool', 'String'].includes(row.properties.dataType)" v-model="row.properties.offset" :controls="false" style="width: 80px" />
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kaf3af1')" width="95">
+            <el-table-column :label="$t('objectTemplateEditorView.lowLimit')" width="95">
               <template #default="{ row }">
                 <el-input-number v-if="!['Bool', 'String'].includes(row.properties.dataType)" v-model="row.properties.minValue" :controls="false" style="width: 75px" />
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k0517c1')" width="95">
+            <el-table-column :label="$t('objectTemplateEditorView.highLimit')" width="95">
               <template #default="{ row }">
                 <el-input-number v-if="!['Bool', 'String'].includes(row.properties.dataType)" v-model="row.properties.maxValue" :controls="false" style="width: 75px" />
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k26ae2c')" width="65"><template #default="{ row }"><el-switch v-if="!readOnlyAreas.includes(row.properties.area)" v-model="row.properties.writable" /><span v-else class="muted">—</span></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kddfde7')" width="120">
+            <el-table-column :label="$t('objectTemplateEditorView.writable')" width="65"><template #default="{ row }"><el-switch v-if="!readOnlyAreas.includes(row.properties.area)" v-model="row.properties.writable" /><span v-else class="muted">—</span></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.archive')" width="120">
               <template #default="{ row }">
                 <el-select v-model="row.properties.archiveMode">
-                  <el-option :label="$t('objectTemplateEditorView.k8f29bd')" value="None" />
-                  <el-option :label="$t('objectTemplateEditorView.kda2ce3')" value="OnChange" />
-                  <el-option :label="$t('objectTemplateEditorView.k164395')" value="Periodic" />
+                  <el-option :label="$t('objectTemplateEditorView.noArchiving')" value="None" />
+                  <el-option :label="$t('objectTemplateEditorView.storeChange')" value="OnChange" />
+                  <el-option :label="$t('objectTemplateEditorView.periodicStorage')" value="Periodic" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k76d7e1')" width="110">
+            <el-table-column :label="$t('objectTemplateEditorView.archiveDeadband')" width="110">
               <template #default="{ row }">
                 <el-input-number
                   v-if="!['Bool', 'String'].includes(row.properties.dataType) && row.properties.archiveMode !== 'None'"
@@ -97,7 +97,7 @@
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kd25985')" width="110">
+            <el-table-column :label="$t('objectTemplateEditorView.archiveSeconds')" width="110">
               <template #default="{ row }">
                 <el-input-number
                   v-if="!['Bool', 'String'].includes(row.properties.dataType) && row.properties.archiveMode === 'Periodic'"
@@ -105,23 +105,23 @@
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k412f54')" min-width="170"><template #default="{ row }"><el-input v-model="row.properties.description" maxlength="500" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kf3ea6d')" width="70" fixed="right"><template #default="{ $index }"><el-button type="danger" link @click="definition!.tags.splice($index, 1)">{{ $t('objectTemplateEditorView.k2f752c') }}</el-button></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.description')" min-width="170"><template #default="{ row }"><el-input v-model="row.properties.description" maxlength="500" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.actions')" width="70" fixed="right"><template #default="{ $index }"><el-button type="danger" link @click="definition!.tags.splice($index, 1)">{{ $t('objectTemplateEditorView.remove') }}</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane :label="$t('objectTemplateEditorView.kaf4fca')" name="alarms">
-          <div class="toolbar"><span>{{ $t('objectTemplateEditorView.k131bf7') }}</span><span class="spacer" /><el-button @click="addAlarm">{{ $t('objectTemplateEditorView.kf54954') }}</el-button></div>
+        <el-tab-pane :label="$t('objectTemplateEditorView.alarmDefinitions')" name="alarms">
+          <div class="toolbar"><span>{{ $t('objectTemplateEditorView.alarmBoundTemplateTagLogical') }}</span><span class="spacer" /><el-button @click="addAlarm">{{ $t('objectTemplateEditorView.addTemplateAlarm') }}</el-button></div>
           <el-table :data="definition.alarms" border size="small">
-            <el-table-column :label="$t('objectTemplateEditorView.k4c583d')" width="135"><template #default="{ row }"><el-input v-model="row.key" :aria-label="$t('objectTemplateEditorView.k0fb5f1')" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k8cff1c')" min-width="160">
+            <el-table-column :label="$t('objectTemplateEditorView.logicalKey')" width="135"><template #default="{ row }"><el-input v-model="row.key" :aria-label="$t('objectTemplateEditorView.alarmLogicalKey')" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.tags')" min-width="160">
               <template #default="{ row }">
                 <el-select v-model="row.tagKey">
                   <el-option v-for="t in definition!.tags" :key="t.key" :label="`${t.properties.name} (${t.key})`" :value="t.key" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.ke4e46c')" width="135"><template #default="{ row }"><el-select v-model="row.properties.type"><el-option v-for="(label, value) in alarmTypes" :key="value" :label="label" :value="value" /></el-select></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kca6c9e')" width="120">
+            <el-table-column :label="$t('objectTemplateEditorView.type')" width="135"><template #default="{ row }"><el-select v-model="row.properties.type"><el-option v-for="(label, value) in alarmTypes" :key="value" :label="label" :value="value" /></el-select></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.activeWhen')" width="120">
               <template #default="{ row }">
                 <el-select v-if="row.properties.type === 'Discrete'" v-model="row.properties.activeWhen">
                   <el-option v-for="(label, value) in activeWhenLabels" :key="value" :label="label" :value="value" />
@@ -129,24 +129,30 @@
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.ka05320')" width="120">
+            <el-table-column :label="$t('objectTemplateEditorView.threshold')" width="120">
               <template #default="{ row }">
                 <el-input-number v-if="isLevelAlarm(row.properties.type)" v-model="row.properties.threshold" :controls="false" style="width: 100px" />
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k5c42c0')" width="120"><template #default="{ row }"><el-select v-model="row.properties.level"><el-option v-for="(label, value) in levels" :key="value" :label="label" :value="value" /></el-select></template></el-table-column>
-            <el-table-column :label="$t('alarmRulesView.k31f7ba')" width="110"><template #default="{ row }"><el-select v-model="row.properties.category"><el-option v-for="(label, value) in alarmCategoryLabels" :key="value" :label="label" :value="value" /></el-select></template></el-table-column>
-            <el-table-column :label="$t('alarmRulesView.kd02c6b')" width="105">
+            <el-table-column :label="$t('objectTemplateEditorView.level')" width="120"><template #default="{ row }"><el-select v-model="row.properties.level"><el-option v-for="(label, value) in levels" :key="value" :label="label" :value="value" /></el-select></template></el-table-column>
+            <el-table-column :label="$t('alarmRulesView.alarmCategory')" width="110">
+              <template #default="{ row }">
+                <el-select v-model="row.properties.category">
+                  <el-option v-for="(label, value) in alarmCategoryLabels" :key="value" :label="label" :value="value" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('alarmRulesView.consequence')" width="105">
               <template #default="{ row }">
                 <el-select v-model="row.properties.consequence">
                   <el-option v-for="(label, value) in alarmConsequenceLabels" :key="value" :label="label" :value="value" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('alarmRulesView.k14a01b')" width="115"><template #default="{ row }"><el-input-number v-model="row.properties.responseTimeSec" :min="0" :max="86400" :controls="false" style="width: 95px" /></template></el-table-column>
-            <el-table-column :label="$t('alarmRulesView.k421fc5')" width="90"><template #default="{ row }"><el-switch v-model="row.properties.autoPriority" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kbc1a7f')" width="120">
+            <el-table-column :label="$t('alarmRulesView.allowedResponseTimeS')" width="115"><template #default="{ row }"><el-input-number v-model="row.properties.responseTimeSec" :min="0" :max="86400" :controls="false" style="width: 95px" /></template></el-table-column>
+            <el-table-column :label="$t('alarmRulesView.automaticPriority')" width="90"><template #default="{ row }"><el-switch v-model="row.properties.autoPriority" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.delayS')" width="120">
               <template #default="{ row }">
                 <el-input-number
                   v-if="showsAlarmTiming(row.properties.type, row.properties.activeWhen)" v-model="row.properties.delaySec" :min="0"
@@ -154,44 +160,44 @@
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.k3b86db')" width="120">
+            <el-table-column :label="$t('objectTemplateEditorView.returnDeadband')" width="120">
               <template #default="{ row }">
                 <el-input-number v-if="isLevelAlarm(row.properties.type)" v-model="row.properties.recoverDeadband" :min="0" :controls="false" style="width: 95px" />
                 <span v-else class="muted">—</span>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kdc6de3')" min-width="200"><template #default="{ row }"><el-input v-model="row.properties.message" maxlength="500" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kd4e9ca')" width="70"><template #default="{ row }"><el-switch v-model="row.properties.enabled" /></template></el-table-column>
-            <el-table-column :label="$t('objectTemplateEditorView.kf3ea6d')" width="70"><template #default="{ $index }"><el-button type="danger" link @click="definition!.alarms.splice($index, 1)">{{ $t('objectTemplateEditorView.k2f752c') }}</el-button></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.message')" min-width="200"><template #default="{ row }"><el-input v-model="row.properties.message" maxlength="500" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.enable')" width="70"><template #default="{ row }"><el-switch v-model="row.properties.enabled" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.actions')" width="70"><template #default="{ $index }"><el-button type="danger" link @click="definition!.alarms.splice($index, 1)">{{ $t('objectTemplateEditorView.remove') }}</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane :label="$t('objectTemplateEditorView.k4fb3e5')" name="panel" lazy>
+        <el-tab-pane :label="$t('objectTemplateEditorView.faceplateTemplate')" name="panel" lazy>
           <ScreenDesignerView v-if="tab === 'panel'" :key="editorKey" embedded :disabled="busy" :model-value="editorDocument" :binding-tags="editorTags" @update:model-value="acceptPanel" @save="save" />
         </el-tab-pane>
-        <el-tab-pane :label="$t('objectTemplateEditorView.k26eaef')" name="versions">
+        <el-tab-pane :label="$t('objectTemplateEditorView.publishHistory')" name="versions">
           <el-table :data="versions">
-            <el-table-column prop="version" :label="$t('objectTemplateEditorView.kc789c1')" show-overflow-tooltip />
-            <el-table-column :label="$t('objectTemplateEditorView.k89b4aa')" show-overflow-tooltip>
+            <el-table-column prop="version" :label="$t('objectTemplateEditorView.publishedVersion')" show-overflow-tooltip />
+            <el-table-column :label="$t('objectTemplateEditorView.time')" show-overflow-tooltip>
               <template #default="{ row }">{{ formatTime(row.createdTs) }}</template>
             </el-table-column>
-            <el-table-column prop="createdBy" :label="$t('objectTemplateEditorView.k18d0fa')" show-overflow-tooltip />
-            <el-table-column :label="$t('objectTemplateEditorView.kf3ea6d')"><template #default="{ row }"><el-button link type="primary" @click="viewVersion(row.version)">{{ $t('objectTemplateEditorView.k311404') }}</el-button></template></el-table-column></el-table>
+            <el-table-column prop="createdBy" :label="$t('objectTemplateEditorView.publishedBy')" show-overflow-tooltip />
+            <el-table-column :label="$t('objectTemplateEditorView.actions')"><template #default="{ row }"><el-button link type="primary" @click="viewVersion(row.version)">{{ $t('objectTemplateEditorView.viewVersion') }}</el-button></template></el-table-column></el-table>
         </el-tab-pane>
       </el-tabs>
       </div>
     </template>
-    <el-dialog v-model="issuesVisible" :title="$t('objectTemplateEditorView.k77937a')" width="640px" data-test="template-editor-issues">
+    <el-dialog v-model="issuesVisible" :title="$t('objectTemplateEditorView.templateValidation')" width="640px" data-test="template-editor-issues">
       <el-alert v-if="issuesError" type="error" :title="issuesError" :closable="false" show-icon data-test="template-editor-issues-error" />
-      <template v-else><el-result v-if="!issues.length" icon="success" :title="$t('objectTemplateEditorView.k7035f8')" /><ul v-else><li v-for="(issue, index) in issues" :key="index">{{ issue }}</li></ul></template></el-dialog>
-    <el-dialog v-model="historyVisible" :title="$t('objectTemplateEditorView.kcd8e49', [historyVersion])" width="80%" destroy-on-close data-test="template-version-dialog">
+      <template v-else><el-result v-if="!issues.length" icon="success" :title="$t('objectTemplateEditorView.validationPassed')" /><ul v-else><li v-for="(issue, index) in issues" :key="index">{{ issue }}</li></ul></template></el-dialog>
+    <el-dialog v-model="historyVisible" :title="$t('objectTemplateEditorView.publishedVersionV', [historyVersion])" width="80%" destroy-on-close data-test="template-version-dialog">
       <el-alert v-if="historyError" type="error" :title="historyError" :closable="false" show-icon data-test="template-version-error" />
       <template v-else-if="historyDoc">
-        <p>{{ $t('objectTemplateEditorView.k32006c', [historyDoc.tags.length, historyDoc.alarms.length]) }}</p>
+        <p>{{ $t('objectTemplateEditorView.tagsAlarmsSnapshotCannotModified', [historyDoc.tags.length, historyDoc.alarms.length]) }}</p>
         <el-table :data="historyDoc.tags" data-test="template-version-tags">
-          <el-table-column prop="key" :label="$t('objectTemplateEditorView.k4c583d')" show-overflow-tooltip />
-          <el-table-column prop="properties.name" :label="$t('objectTemplateEditorView.k1be7ae')" show-overflow-tooltip />
-          <el-table-column prop="addressOffset" :label="$t('objectTemplateEditorView.kde4c14')" show-overflow-tooltip />
-          <el-table-column :label="$t('objectTemplateEditorView.ke4e46c')" show-overflow-tooltip>
+          <el-table-column prop="key" :label="$t('objectTemplateEditorView.logicalKey')" show-overflow-tooltip />
+          <el-table-column prop="properties.name" :label="$t('objectTemplateEditorView.name')" show-overflow-tooltip />
+          <el-table-column prop="addressOffset" :label="$t('objectTemplateEditorView.offset2')" show-overflow-tooltip />
+          <el-table-column :label="$t('objectTemplateEditorView.type')" show-overflow-tooltip>
             <template #default="{ row }">{{ dataTypeLabels[row.properties.dataType] ?? row.properties.dataType }}</template>
           </el-table-column>
         </el-table>
@@ -218,7 +224,7 @@ const loading = ref(true), loadError = ref(''), actionError = ref(''), busy = re
 const definition = ref<ObjectTemplateDocument>(), versions = ref<TemplateDetail['versions']>([]), tab = ref('tags'), editorKey = ref(0)
 const saved = ref(''), issues = ref<string[]>([]), issuesError = ref(''), issuesVisible = ref(false), historyVisible = ref(false), historyDoc = ref<ObjectTemplateDocument>(), historyError = ref(''), historyVersion = ref(0)
 let disposed = false
-const areas = { Coil: tr('objectTemplateEditorView.kf019ca'), DiscreteInput: tr('objectTemplateEditorView.k97accb'), HoldingRegister: tr('objectTemplateEditorView.k21dca7'), InputRegister: tr('objectTemplateEditorView.kbfbcca'), DataBlock: 'S7 DB', Memory: 'S7 M', Input: 'S7 I', Output: 'S7 Q', OpcNode: tr('objectTemplateEditorView.kf7748d'), Address: tr('objectTemplateEditorView.softElementArea') }
+const areas = { Coil: tr('objectTemplateEditorView.coil'), DiscreteInput: tr('objectTemplateEditorView.discreteInput'), HoldingRegister: tr('objectTemplateEditorView.holdingRegister'), InputRegister: tr('objectTemplateEditorView.inputRegister'), DataBlock: 'S7 DB', Memory: 'S7 M', Input: 'S7 I', Output: 'S7 Q', OpcNode: tr('objectTemplateEditorView.opcUaNodes'), Address: tr('objectTemplateEditorView.softElementArea') }
 // 只读区域不允许设为可写，切换区域时自动关闭。
 const readOnlyAreas = ['DiscreteInput', 'InputRegister', 'Input']
 function areaChanged(row: { properties: { area: string; writable: boolean } }): void { if (readOnlyAreas.includes(row.properties.area)) row.properties.writable = false }
@@ -232,7 +238,7 @@ function typeChanged(row: { properties: { dataType: string; bitOffset: number; t
     row.properties.textLength = 0
   }
 }
-const alarmTypes = { High: tr('objectTemplateEditorView.k88deca'), HighHigh: tr('objectTemplateEditorView.kfe8edb'), Low: tr('objectTemplateEditorView.kb44804'), LowLow: tr('objectTemplateEditorView.k09df8e'), StateChange: tr('objectTemplateEditorView.kc5277e'), Discrete: tr('objectTemplateEditorView.k19fa80') }, levels = { Info: tr('objectTemplateEditorView.kab3656'), Warning: tr('objectTemplateEditorView.k5521e3'), Critical: tr('objectTemplateEditorView.k81ffc6') }
+const alarmTypes = { High: tr('objectTemplateEditorView.highLimit2'), HighHigh: tr('objectTemplateEditorView.highHighLimit'), Low: tr('objectTemplateEditorView.lowLimit2'), LowLow: tr('objectTemplateEditorView.lowLowLimit'), StateChange: tr('objectTemplateEditorView.stateChange'), Discrete: tr('objectTemplateEditorView.discrete') }, levels = { Info: tr('objectTemplateEditorView.hint'), Warning: tr('objectTemplateEditorView.warning'), Critical: tr('objectTemplateEditorView.critical') }
 const levelAlarmTypes = ['High', 'HighHigh', 'Low', 'LowLow']
 function isLevelAlarm(type: string): boolean { return levelAlarmTypes.includes(type) }
 function showsAlarmTiming(type: string, activeWhen?: string): boolean { return isLevelAlarm(type) || (type === 'Discrete' && (activeWhen ?? 'On') !== 'Change') }
@@ -287,7 +293,7 @@ function acceptPanel(doc: ScreenDocument): void {
   }
   definition.value!.panel = doc; definition.value!.bindings = bindings; definition.value!.actionBindings = actions
 }
-function addTag(): void { definition.value!.tags.push({ key: `tag${definition.value!.tags.length + 1}`, addressOffset: 0, properties: { id: 0, deviceId: 1, kind: 'Physical', expression: '', calculationEnabled: true, calculationIntervalMs: 1000, inputMaxAgeMs: 15000, calculationRevision: 1, name: tr('objectTemplateEditorView.k7111d9'), area: 'HoldingRegister', address: 0, dbNumber: 1, bitOffset: 0, nodeId: '', dataType: 'Float', textLength: 0, scale: 1, offset: 0, unit: '', writable: false, archiveMode: 'OnChange', deadband: 0, archivePeriodSec: 600, minValue: 0, maxValue: 100 } }) }
+function addTag(): void { definition.value!.tags.push({ key: `tag${definition.value!.tags.length + 1}`, addressOffset: 0, properties: { id: 0, deviceId: 1, kind: 'Physical', expression: '', calculationEnabled: true, calculationIntervalMs: 1000, inputMaxAgeMs: 15000, calculationRevision: 1, name: tr('objectTemplateEditorView.newTag'), area: 'HoldingRegister', address: 0, dbNumber: 1, bitOffset: 0, nodeId: '', dataType: 'Float', textLength: 0, scale: 1, offset: 0, unit: '', writable: false, archiveMode: 'OnChange', deadband: 0, archivePeriodSec: 600, minValue: 0, maxValue: 100 } }) }
 function addAlarm(): void { definition.value!.alarms.push({ key: `alarm${definition.value!.alarms.length + 1}`, tagKey: definition.value!.tags[0]?.key ?? '', properties: { id: 0, tagId: 1, type: 'High', activeWhen: 'On', threshold: 100, level: 'Warning', category: 'Process', consequence: 'Major', responseTimeSec: 600, autoPriority: false, delaySec: 0, recoverDeadband: 1, enabled: true, message: '' } }) }
 function structuredErrors(e: unknown): string[] | null {
   const errors = (e as { response?: { data?: { errors?: string[] } } }).response?.data?.errors
@@ -297,7 +303,7 @@ function showIssues(list: string[]): void { issues.value = list; issuesError.val
 async function save(): Promise<boolean> {
   if (!definition.value || busy.value) return false
   busy.value = true; actionError.value = ''; const sent = snapshot()
-  try { const payload = JSON.parse(sent); const result = await objectTemplateApi.save(id, payload.name, revision.value, payload.document); revision.value = result.revision; saved.value = sent; actionError.value = ''; ElMessage.success(tr('objectTemplateEditorView.k97de92')); return true }
+  try { const payload = JSON.parse(sent); const result = await objectTemplateApi.save(id, payload.name, revision.value, payload.document); revision.value = result.revision; saved.value = sent; actionError.value = ''; ElMessage.success(tr('objectTemplateEditorView.templateDraftSaved')); return true }
   catch (e) { const errors = structuredErrors(e); if (errors) showIssues(errors); else actionError.value = errorMessage(e, tr('objectTemplateEditorView.actionFailed')); return false }
   finally { busy.value = false }
 }
@@ -308,7 +314,7 @@ async function validate(): Promise<void> {
 async function publish(): Promise<void> {
   if (busy.value || dirty.value && !await save()) return
   busy.value = true; actionError.value = ''
-  try { const result = await objectTemplateApi.publish(id, revision.value); revision.value = result.revision; latestVersion.value = result.latestVersion; versions.value = (await objectTemplateApi.get(id)).versions; actionError.value = ''; ElMessage.success(tr('objectTemplateEditorView.k14537b', [latestVersion.value])) }
+  try { const result = await objectTemplateApi.publish(id, revision.value); revision.value = result.revision; latestVersion.value = result.latestVersion; versions.value = (await objectTemplateApi.get(id)).versions; actionError.value = ''; ElMessage.success(tr('objectTemplateEditorView.templateVPublished', [latestVersion.value])) }
   catch (e) { const errors = structuredErrors(e); if (errors) showIssues(errors); else actionError.value = errorMessage(e, tr('objectTemplateEditorView.actionFailed')) }
   finally { busy.value = false }
 }
@@ -318,7 +324,7 @@ async function viewVersion(version: number): Promise<void> {
   catch (e) { historyDoc.value = undefined; historyError.value = errorMessage(e, tr('objectTemplateEditorView.actionFailed')); historyVisible.value = true }
 }
 function unload(e: BeforeUnloadEvent): void { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }
-async function confirmLeave(): Promise<boolean> { if (!dirty.value) return true; try { await ElMessageBox.confirm(tr('objectTemplateEditorView.k044b8c'), tr('objectTemplateEditorView.k70ac7e'), { confirmButtonText: tr('objectTemplateEditorView.k0ba189'), cancelButtonText: tr('objectTemplateEditorView.k3a481b'), type: 'warning' }); return true } catch { return false } }
+async function confirmLeave(): Promise<boolean> { if (!dirty.value) return true; try { await ElMessageBox.confirm(tr('objectTemplateEditorView.templateHasUnsavedChangesLeave'), tr('objectTemplateEditorView.unsavedChanges'), { confirmButtonText: tr('objectTemplateEditorView.leave'), cancelButtonText: tr('objectTemplateEditorView.keepEditing'), type: 'warning' }); return true } catch { return false } }
 onBeforeRouteLeave(confirmLeave)
 onBeforeRouteUpdate(confirmLeave)
 async function load(): Promise<void> {

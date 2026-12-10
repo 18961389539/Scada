@@ -1,6 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Scada.Core.Entities;
+using Scada.Core.Enums;
+using Scada.Core.Interfaces;
+using Scada.Core.Models;
+using Scada.Data;
 
 namespace Scada.Server.Tests;
 
@@ -148,13 +155,51 @@ public sealed class CatalogPageTests(AuthorizationTests.Site site) : IClassFixtu
         Assert.Equal(3, (await all.Content.ReadFromJsonAsync<JsonElement[]>() ?? []).Length);
     }
 
+    [Fact]
+    public async Task TagPageAppliesQualityFiltersAndAbnormalRankBeforePaging()
+    {
+        using var admin = await site.ClientAsync("admin");
+        var prefix = "quality-" + Guid.NewGuid().ToString("N")[..8];
+        var goodId = await CreateTag(admin, site.DeviceA, prefix + "-good");
+        var badId = await CreateTag(admin, site.DeviceA, prefix + "-bad");
+        await CreateTag(admin, site.DeviceA, prefix + "-stale");
+
+        var cache = site.Services.GetRequiredService<IRealtimeCache>();
+        cache.Set(new TagValue(goodId, 1, TagQuality.Good, ScadaTime.NowMs()));
+        cache.Set(new TagValue(badId, 2, TagQuality.Bad, ScadaTime.NowMs()));
+
+        using var good = await admin.GetAsync($"/api/tags?take=10&quality=good&search={Uri.EscapeDataString(prefix)}");
+        good.EnsureSuccessStatusCode();
+        Assert.Equal(1, Count(good));
+        Assert.Equal(2, int.Parse(Header(good, "X-Abnormal-Count")));
+        Assert.Equal(goodId, Assert.Single(await good.Content.ReadFromJsonAsync<JsonElement[]>() ?? []).GetProperty("id").GetInt32());
+
+        using var abnormal = await admin.GetAsync($"/api/tags?take=10&quality=abnormal&search={Uri.EscapeDataString(prefix)}");
+        abnormal.EnsureSuccessStatusCode();
+        Assert.Equal(2, Count(abnormal));
+        Assert.DoesNotContain(await abnormal.Content.ReadFromJsonAsync<JsonElement[]>() ?? [], item => item.GetProperty("id").GetInt32() == goodId);
+
+        // 有活动 Critical 报警的测点即使质量是 Good，也要排在异常质量之前。
+        await using (var runtime = await site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>().CreateDbContextAsync())
+        {
+            runtime.AlarmEvents.Add(new AlarmEvent { TagId = goodId, Level = AlarmLevel.Critical, StartTs = ScadaTime.NowMs(), Message = "critical" });
+            await runtime.SaveChangesAsync();
+        }
+
+        using var ranked = await admin.GetAsync($"/api/tags?take=1&sort=abnormal&search={Uri.EscapeDataString(prefix)}");
+        ranked.EnsureSuccessStatusCode();
+        Assert.Equal(3, Count(ranked));
+        Assert.Equal(2, int.Parse(Header(ranked, "X-Abnormal-Count")));
+        Assert.Equal(goodId, Assert.Single(await ranked.Content.ReadFromJsonAsync<JsonElement[]>() ?? []).GetProperty("id").GetInt32());
+    }
+
     private static async Task CreateDevice(HttpClient admin, string name, int area)
     {
         using var response = await admin.PostAsJsonAsync("/api/devices", AuthorizationTests.Site.DeviceRequest(name, area));
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
     }
 
-    private static async Task CreateTag(HttpClient admin, int deviceId, string name)
+    private static async Task<int> CreateTag(HttpClient admin, int deviceId, string name)
     {
         using var response = await admin.PostAsJsonAsync("/api/tags", new
         {
@@ -171,6 +216,7 @@ public sealed class CatalogPageTests(AuthorizationTests.Site site) : IClassFixtu
             archivePeriodSec = 600
         });
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
     }
 
     private static async Task CreateRule(HttpClient admin, int tagId, string message, double threshold)

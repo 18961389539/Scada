@@ -39,7 +39,7 @@
                     <strong>{{ station.name }}</strong> <el-tag v-if="isLocalWorkstation(station)" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag>
                     <span v-if="station.description" class="help"> · {{ station.description }}</span>
                   </span>
-                  <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.ka18e06') }}</el-tag>
+                  <el-tag size="small" :class="{ 'tag-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'">{{ $t(station.allowControl ? 'layoutCatalog.controlAllowed' : 'layoutsView.monitorOnly') }}</el-tag>
                 </li>
               </ul>
             </template>

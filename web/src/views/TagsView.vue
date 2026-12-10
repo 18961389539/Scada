@@ -2,22 +2,22 @@
   <div class="page page--fill">
     <div class="panel">
       <div class="toolbar">
-        <el-select v-model="filterDevice" clearable filterable :placeholder="$t('tagsView.kfb9b2c')" :aria-label="$t('tagsView.kfb9b2c')" style="width: 180px" data-test="tag-filter-device">
+        <el-select v-model="filterDevice" clearable filterable :placeholder="$t('tagsView.allDevices')" :aria-label="$t('tagsView.allDevices')" style="width: 180px" data-test="tag-filter-device">
           <el-option v-for="device in devices" :key="device.id" :label="device.name" :value="device.id" />
         </el-select>
-        <el-input v-model="search" clearable :placeholder="$t('tagsView.k06b76d')" :aria-label="$t('tagsView.k06b76d')" style="width: 220px" @keydown.enter="onSearchKey" />
+        <el-input v-model="search" clearable :placeholder="$t('tagsView.searchTagNameDescription')" :aria-label="$t('tagsView.searchTagNameDescription')" style="width: 220px" @keydown.enter="onSearchKey" />
         <el-button type="primary" :icon="Search" :loading="loading" data-test="tag-query" @click="applyQuery">{{ $t('configurationUx.query') }}</el-button>
         <el-button v-if="filterDevice !== undefined || search || appliedDeviceId || catalog.applied.value.search" link type="primary" data-test="tag-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
         <el-button :icon="Refresh" :loading="loading" data-test="tag-refresh" @click="load(true)">{{ $t('listFilters.refresh') }}</el-button>
-        <el-button v-if="controllableDevices.length" :icon="View" data-test="tag-preview" @click="openPreview">{{ $t('tagsView.k7f76da') }}</el-button>
+        <el-button v-if="controllableDevices.length" :icon="View" data-test="tag-preview" @click="openPreview">{{ $t('tagsView.byteOrderPreview') }}</el-button>
         <!-- 低频操作收进「更多」：查询、预览、批量建点和新建留在工具栏首层 -->
         <el-dropdown trigger="click" @command="onMoreCommand">
           <el-button data-test="tag-more-actions">{{ $t('uxImprove.more') }}<el-icon class="more-caret"><ArrowDown /></el-icon></el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="calculations" data-test="tag-calculations">{{ $t('tagsView.k4e0387') }}</el-dropdown-item>
-              <el-dropdown-item command="export" data-test="tag-export">{{ $t('tagsView.kc7f85b') }}</el-dropdown-item>
-              <el-dropdown-item v-if="canImport" command="import" :disabled="importing" data-test="tag-import">{{ $t('tagsView.k7d6dc8') }}</el-dropdown-item>
+              <el-dropdown-item command="calculations" data-test="tag-calculations">{{ $t('tagsView.calculatedTags') }}</el-dropdown-item>
+              <el-dropdown-item command="export" data-test="tag-export">{{ $t('tagsView.exportExcel') }}</el-dropdown-item>
+              <el-dropdown-item v-if="canImport" command="import" :disabled="importing" data-test="tag-import">{{ $t('tagsView.importExcel') }}</el-dropdown-item>
               <el-dropdown-item v-if="sclDevices.length" command="scl-import" data-test="tag-scl-import">{{ $t('tagsView.sclImport') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -28,18 +28,18 @@
           <el-text data-test="tag-batch-count">{{ $t('tagsUxExtra.pageSelected', [selected.length, tagTotal]) }}</el-text>
           <el-button v-if="tagTotal > selected.length" data-test="tag-select-all-matching" @click="selectAllMatching">{{ $t('tagsUxExtra.selectAllMatching') }}</el-button>
           <el-dropdown trigger="click" @command="batchArchive">
-            <el-button data-test="tag-batch-archive">{{ $t('tagsView.k66f217') }}</el-button>
+            <el-button data-test="tag-batch-archive">{{ $t('tagsView.batchArchive') }}</el-button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item v-for="(label, value) in archiveModeLabels" :key="value" :command="value">{{ label }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <el-button type="danger" plain data-test="tag-batch-delete" :loading="batching" @click="batchDelete">{{ $t('tagsView.k362aed') }}</el-button>
+          <el-button type="danger" plain data-test="tag-batch-delete" :loading="batching" @click="batchDelete">{{ $t('tagsView.batchDelete') }}</el-button>
           <el-button v-if="batching" type="warning" plain :disabled="batchCancel" data-test="tag-batch-stop" @click="batchCancel = true">{{ $t('batchUx.stopBatch') }}</el-button>
         </template>
-        <el-button v-if="batchableDevices.length" data-test="tag-batch-create" @click="openBatch">{{ $t('tagsView.k5342be') }}</el-button>
-        <el-button type="primary" :icon="Plus" data-test="tag-create" @click="openCreate">{{ $t('tagsView.k573b8c') }}</el-button>
+        <el-button v-if="batchableDevices.length" data-test="tag-batch-create" @click="openBatch">{{ $t('tagsView.batchCreateTags') }}</el-button>
+        <el-button type="primary" :icon="Plus" data-test="tag-create" @click="openCreate">{{ $t('tagsView.addTag') }}</el-button>
       </div>
       <div class="engineering-summary">
         <p v-if="!loading || tags.length" class="catalog-result muted" role="status" data-test="tag-result-count">{{ $t('listFilters.loadedCount', [tagTotal]) }}</p>
@@ -68,57 +68,57 @@
           <PageState v-else-if="filterDevice !== undefined || search.trim()" state="empty" :description="$t('listFilters.noMatches')" compact>
             <el-button link type="primary" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
           </PageState>
-          <PageState v-else state="empty" :description="$t('tagsView.k1b4bde')" compact />
+          <PageState v-else state="empty" :description="$t('tagsView.noTags')" compact />
         </template>
         <el-table-column type="selection" width="48" :selectable="canSelect" />
         <el-table-column v-if="showEngineering" prop="id" label="ID" width="70" align="right" sortable="custom" show-overflow-tooltip />
-        <el-table-column :label="$t('tagsView.k01f2c1')" width="130" show-overflow-tooltip>
+        <el-table-column :label="$t('tagsView.device')" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ deviceName(row.deviceId) }}</template>
         </el-table-column>
-        <el-table-column prop="name" :label="$t('tagsView.kd70b6b')" min-width="180" sortable="custom" show-overflow-tooltip>
+        <el-table-column prop="name" :label="$t('tagsView.tagName')" min-width="180" sortable="custom" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.name }}</div>
             <router-link v-if="canConfigureTag(row)" :to="{ path: '/config/rules', query: { tagId: String(row.id) } }" class="tiny" data-test="tag-rules">{{ $t('tagsView.viewRules') }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" prop="description" :label="$t('tagsView.k412f54')" min-width="140" show-overflow-tooltip />
-        <el-table-column v-if="showEngineering" :label="$t('tagsView.k17fc93')" width="90" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.kind === 'Calculated' ? $t('tagsView.k513c1c') : row.kind === 'Derived' ? $t('tagsView.k8efdcf') : areaLabels[row.area] }}</template>
+        <el-table-column v-if="showEngineering" prop="description" :label="$t('tagsView.description')" min-width="140" show-overflow-tooltip />
+        <el-table-column v-if="showEngineering" :label="$t('tagsView.area')" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.kind === 'Calculated' ? $t('tagsView.expression') : row.kind === 'Derived' ? $t('tagsView.calculationJobs') : areaLabels[row.area] }}</template>
         </el-table-column>
-        <el-table-column :label="$t('tagsView.k67d2d7')" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ addressLabel(row) }}<div class="tiny muted">{{ row.kind === 'Calculated' ? $t('tagsView.k513c1c') : row.kind === 'Derived' ? $t('tagsView.k8efdcf') : areaLabels[row.area] }}</div>
+        <el-table-column :label="$t('tagsView.address')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ addressLabel(row) }}<div class="tiny muted">{{ row.kind === 'Calculated' ? $t('tagsView.expression') : row.kind === 'Derived' ? $t('tagsView.calculationJobs') : areaLabels[row.area] }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('tagsView.ke4e46c')" width="80" show-overflow-tooltip>
+        <el-table-column :label="$t('tagsView.type')" width="80" show-overflow-tooltip>
           <template #default="{ row }">{{ dataTypeLabels[row.dataType] }}</template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" :label="$t('tagsView.k93c2cc')" width="100" align="right" show-overflow-tooltip>
+        <el-table-column v-if="showEngineering" :label="$t('tagsView.scaleOffset')" width="100" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ formatValue(row.scale) }} / {{ formatValue(row.offset) }}</template>
         </el-table-column>
-        <el-table-column prop="unit" :label="$t('tagsView.k8ec8c8')" width="70" show-overflow-tooltip />
-        <el-table-column :label="$t('tagsView.k26ae2c')" width="56" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.writable ? $t('tagsView.k30160a') : $t('tagsView.k8bf5c1') }}</template>
+        <el-table-column prop="unit" :label="$t('tagsView.unit')" width="70" show-overflow-tooltip />
+        <el-table-column :label="$t('tagsView.writable')" width="56" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.writable ? $t('tagsView.yes') : $t('tagsView.no') }}</template>
         </el-table-column>
-        <el-table-column :label="$t('tagsView.k091ca5')" width="90" show-overflow-tooltip>
+        <el-table-column :label="$t('tagsView.storage')" width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ archiveModeLabels[row.archiveMode] }}</template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" :label="$t('tagsView.k687c0b')" width="60" align="right" show-overflow-tooltip>
+        <el-table-column v-if="showEngineering" :label="$t('tagsView.deadband')" width="60" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ formatValue(row.deadband) }}</template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" :label="$t('tagsView.k9b415a')" width="90" align="right" show-overflow-tooltip>
+        <el-table-column v-if="showEngineering" :label="$t('tagsView.scanRate')" width="90" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ row.kind === 'Physical' && row.scanRateMs ? `${row.scanRateMs} ms` : '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('tagsView.kf3ea6d')" width="160" fixed="right">
+        <el-table-column :label="$t('tagsView.actions')" width="160" fixed="right">
           <template #default="{ row }"><div class="engineering-actions">
-            <el-button link type="primary" v-if="canConfigureTag(row)" @click="openEdit(row)">{{ row.kind === 'Calculated' ? $t('tagsView.kc4f4b2') : row.kind === 'Derived' ? $t('tagsView.k3725a1') : $t('tagsView.ka7f814') }}</el-button>
+            <el-button link type="primary" v-if="canConfigureTag(row)" @click="openEdit(row)">{{ row.kind === 'Calculated' ? $t('tagsView.calculationDefinition') : row.kind === 'Derived' ? $t('tagsView.job') : $t('tagsView.edit') }}</el-button>
             <template v-if="row.kind === 'Physical' && canConfigureTag(row)">
               <el-dropdown v-if="rowMenuId === row.id" ref="rowMenuRef" trigger="click" @command="onRowMenuCommand" @visible-change="onRowMenuVisible">
                 <el-button link data-test="tag-more">{{ $t('ux.tables.more') }}</el-button>
                 <template #dropdown><el-dropdown-menu>
-                  <el-dropdown-item command="rules" data-test="tag-add-rule">{{ $t('tagsView.k6ebd9c') }}</el-dropdown-item>
-                  <el-dropdown-item command="copy" data-test="tag-copy">{{ $t('tagsView.k4edd1d') }}</el-dropdown-item>
+                  <el-dropdown-item command="rules" data-test="tag-add-rule">{{ $t('tagsView.configureAlarms') }}</el-dropdown-item>
+                  <el-dropdown-item command="copy" data-test="tag-copy">{{ $t('tagsView.copy') }}</el-dropdown-item>
                   <el-dropdown-item command="usage" data-test="tag-usage">{{ $t('tagUsage.title') }}</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided data-test="tag-delete">{{ $t('tagsView.k3755f5') }}</el-dropdown-item>
+                  <el-dropdown-item command="delete" divided data-test="tag-delete">{{ $t('tagsView.delete') }}</el-dropdown-item>
                 </el-dropdown-menu></template>
               </el-dropdown>
               <el-button v-else link data-test="tag-more" @click="openRowMenu(row)">{{ $t('ux.tables.more') }}</el-button>
@@ -131,7 +131,7 @@
 
     <el-dialog
       v-model="dialogVisible"
-      :title="editingId ? $t('tagsView.k4521a6') : (copying ? $t('tagsView.k40056b') : $t('tagsView.k573b8c'))" width="720px"
+      :title="editingId ? $t('tagsView.editTag') : (copying ? $t('tagsView.copyTag') : $t('tagsView.addTag'))" width="720px"
       data-test="tag-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving"
       :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened">
       <el-alert
@@ -140,70 +140,70 @@
         :closable="false"
         show-icon
         data-test="tag-defaults-tip"
-        :title="$t('tagsView.k90e866')"
+        :title="$t('tagsView.defaultsFloatChangeArchive600s')"
         style="margin-bottom: 12px"
       />
       <el-alert v-if="fieldErrors._form" :title="fieldErrors._form" type="error" :closable="false" show-icon tabindex="-1" style="margin-bottom: 12px" data-test="tag-form-error" />
       <el-form ref="formRef" :model="form" :rules="rules" :disabled="saving" label-width="110px" :label-position="isMobile ? 'top' : 'right'" class="tag-form" status-icon @submit.prevent="save">
         <el-row :gutter="12">
           <el-col :xs="24" :sm="12">
-            <el-form-item :label="$t('tagsView.k6bb18f')" prop="deviceId" :error="fieldErrors.deviceId">
+            <el-form-item :label="$t('tagsView.device2')" prop="deviceId" :error="fieldErrors.deviceId">
               <el-select v-model="form.deviceId" style="width: 100%" data-test="tag-device" @change="selectFormDevice">
                 <el-option v-for="device in configurableDevices" :key="device.id" :label="device.name" :value="device.id" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12">
-            <el-form-item :label="$t('tagsView.kd70b6b')" prop="name" :error="fieldErrors.name">
+            <el-form-item :label="$t('tagsView.tagName')" prop="name" :error="fieldErrors.name">
               <el-input v-model="form.name" data-test="tag-name" maxlength="100" show-word-limit />
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item :label="$t('tagsView.k412f54')" prop="description">
+            <el-form-item :label="$t('tagsView.description')" prop="description">
               <el-input v-model="form.description" maxlength="500" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k17fc93')" prop="area">
+            <el-form-item :label="$t('tagsView.area')" prop="area">
               <el-select v-model="form.area" style="width: 100%" data-test="tag-area" @change="syncWritableByArea">
                 <el-option v-for="(label, value) in formAreas" :key="value" :label="label" :value="value" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col v-if="formIsS7 && form.area === 'DataBlock'" :xs="24" :sm="12" :md="8"><el-form-item :label="$t('tagsView.kaf82d3')"><el-input-number v-model="form.dbNumber" :min="1" :max="65535" style="width: 100%" /></el-form-item></el-col>
-          <el-col v-if="formIsS7 && form.dataType === 'Bool'" :xs="24" :sm="12" :md="8"><el-form-item :label="$t('tagsView.k08ca6d')"><el-input-number v-model="form.bitOffset" :min="0" :max="7" style="width: 100%" /></el-form-item></el-col>
-          <el-col v-if="formIsS7" :span="24"><el-text type="info">{{ $t('tagsView.kb5c05c') }}</el-text></el-col>
+          <el-col v-if="formIsS7 && form.area === 'DataBlock'" :xs="24" :sm="12" :md="8"><el-form-item :label="$t('tagsView.dbNumber')"><el-input-number v-model="form.dbNumber" :min="1" :max="65535" style="width: 100%" /></el-form-item></el-col>
+          <el-col v-if="formIsS7 && form.dataType === 'Bool'" :xs="24" :sm="12" :md="8"><el-form-item :label="$t('tagsView.bitOffset')"><el-input-number v-model="form.bitOffset" :min="0" :max="7" style="width: 100%" /></el-form-item></el-col>
+          <el-col v-if="formIsS7" :span="24"><el-text type="info">{{ $t('tagsView.s7AddressesByteOffsetsFrom') }}</el-text></el-col>
           <el-col v-if="!formIsOpc && !formText" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k67d2d7')" prop="address" :error="fieldErrors.address">
+            <el-form-item :label="$t('tagsView.address')" prop="address" :error="fieldErrors.address">
               <el-input-number v-model="form.address" :min="0" :max="65535" style="width: 100%" data-test="tag-address" />
             </el-form-item>
           </el-col>
           <el-col v-if="formIsOpc" :span="24"><el-form-item :label="$t('tagsView.nodeId')" prop="nodeId" :error="fieldErrors.nodeId" required><el-input v-model="form.nodeId" data-test="tag-node-id" placeholder="nsu=urn:plant;s=Boiler.Temperature" /></el-form-item></el-col>
           <el-col v-if="formText" :span="24">
-            <el-form-item :label="$t('tagsView.k67d2d7')" prop="nodeId" :error="fieldErrors.nodeId" required>
+            <el-form-item :label="$t('tagsView.address')" prop="nodeId" :error="fieldErrors.nodeId" required>
               <el-input v-model="form.nodeId" data-test="tag-text-address" :placeholder="formText.addressPlaceholder" />
               <el-text type="info" size="small">{{ formText.addressHelp }}</el-text>
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.kb031dc')" prop="dataType">
+            <el-form-item :label="$t('tagsView.dataType')" prop="dataType">
               <el-select v-model="form.dataType" style="width: 100%" data-test="tag-data-type">
                 <el-option v-for="(label, value) in dataTypeLabels" :key="value" :label="label" :value="value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k985c8c')">
+            <el-form-item :label="$t('tagsView.scaleFactor')">
               <el-input-number v-model="form.scale" :step="0.1" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.ka87924')">
+            <el-form-item :label="$t('tagsView.offset')">
               <el-input-number v-model="form.offset" :step="0.1" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k8ec8c8')" prop="unit" :error="fieldErrors.unit">
+            <el-form-item :label="$t('tagsView.unit')" prop="unit" :error="fieldErrors.unit">
               <el-input v-model="form.unit" placeholder="℃ / MPa" maxlength="32" />
             </el-form-item>
           </el-col>
@@ -213,46 +213,46 @@
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k30a088')" prop="archiveMode">
+            <el-form-item :label="$t('tagsView.storageMode')" prop="archiveMode">
               <el-select v-model="form.archiveMode" style="width: 100%" data-test="tag-archive-mode">
                 <el-option v-for="(label, value) in archiveModeLabels" :key="value" :label="label" :value="value" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric && form.archiveMode !== 'None'" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k687c0b')">
+            <el-form-item :label="$t('tagsView.deadband')">
               <el-input-number v-model="form.deadband" :min="0" :step="0.1" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric && form.archiveMode === 'Periodic'" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.ke4c7e2')" prop="archivePeriodSec" :error="fieldErrors.archivePeriodSec">
+            <el-form-item :label="$t('tagsView.periodS')" prop="archivePeriodSec" :error="fieldErrors.archivePeriodSec">
               <el-input-number v-model="form.archivePeriodSec" :min="1" style="width: 100%" data-test="tag-archive-period" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :md="8">
             <el-form-item>
               <template #label>
-                <span class="label-with-hint">{{ $t('tagsView.k9b415a') }}
-                  <el-tooltip :content="$t('tagsView.kd15d82')" placement="top">
-                    <el-icon class="label-hint" tabindex="0" role="img" :aria-label="$t('tagsView.kd15d82')" data-test="tag-scan-rate-hint"><InfoFilled /></el-icon>
+                <span class="label-with-hint">{{ $t('tagsView.scanRate') }}
+                  <el-tooltip :content="$t('tagsView.leaveEmptyFollowDevicePoll')" placement="top">
+                    <el-icon class="label-hint" tabindex="0" role="img" :aria-label="$t('tagsView.leaveEmptyFollowDevicePoll')" data-test="tag-scan-rate-hint"><InfoFilled /></el-icon>
                   </el-tooltip>
                 </span>
               </template>
-              <el-input-number v-model="form.scanRateMs" :min="10" :max="3600000" :step="100" :controls="false" style="width: 100%" :placeholder="$t('tagsView.k71ea75')" data-test="tag-scan-rate" />
+              <el-input-number v-model="form.scanRateMs" :min="10" :max="3600000" :step="100" :controls="false" style="width: 100%" :placeholder="$t('tagsView.followDevice')" data-test="tag-scan-rate" />
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.kc3d641')" :error="fieldErrors.minValue">
-              <el-input-number v-model="form.minValue" :controls="false" style="width: 100%" :placeholder="$t('tagsView.k09c4fc')" />
+            <el-form-item :label="$t('tagsView.minimum')" :error="fieldErrors.minValue">
+              <el-input-number v-model="form.minValue" :controls="false" style="width: 100%" :placeholder="$t('tagsView.unlimited')" />
             </el-form-item>
           </el-col>
           <el-col v-if="formIsNumeric" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.k018219')">
-              <el-input-number v-model="form.maxValue" :controls="false" style="width: 100%" :placeholder="$t('tagsView.k09c4fc')" />
+            <el-form-item :label="$t('tagsView.maximum')">
+              <el-input-number v-model="form.maxValue" :controls="false" style="width: 100%" :placeholder="$t('tagsView.unlimited')" />
             </el-form-item>
           </el-col>
           <el-col v-if="!formReadOnlyArea" :xs="24" :sm="12" :md="8">
-            <el-form-item :label="$t('tagsView.kc3dd2c')">
+            <el-form-item :label="$t('tagsView.allowWrite')">
               <el-switch v-model="form.writable" :disabled="wordBitAddress" data-test="tag-writable" />
               <p v-if="wordBitAddress" class="tiny" data-test="tag-word-bit">{{ $t('tagsView.wordBitReadonly') }}</p>
             </el-form-item>
@@ -261,8 +261,8 @@
       </el-form>
       <template #footer>
         <span class="edit-dialog-shortcut">{{ $t('editDialog.shortcut', [editDialog.modKey]) }}</span>
-        <el-button :disabled="saving" @click="editDialog.close">{{ $t('tagsView.k4d0b46') }}</el-button>
-        <el-button type="primary" data-test="tag-save" :loading="saving" :disabled="!canSave" @click="save">{{ $t('tagsView.kfadf24') }}</el-button>
+        <el-button :disabled="saving" @click="editDialog.close">{{ $t('tagsView.cancel') }}</el-button>
+        <el-button type="primary" data-test="tag-save" :loading="saving" :disabled="!canSave" @click="save">{{ $t('tagsView.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -408,21 +408,21 @@ const router = useRouter()
 const editDialog = useEditDialog({ visible: dialogVisible, saving, form: formRef, snapshot: () => JSON.stringify(form), initialField: 'name', save })
 
 const rules = computed<FormRules>(() => ({
-  deviceId: [{ required: true, type: 'number', min: 1, message: tr('tagsView.k61f337'), trigger: 'change' }],
+  deviceId: [{ required: true, type: 'number', min: 1, message: tr('tagsView.selectDevice'), trigger: 'change' }],
   name: [
-    { required: true, message: tr('tagsView.k7af69f'), trigger: 'blur' },
-    { min: 1, max: 100, message: tr('tagsView.kb535b0'), trigger: 'blur' }
+    { required: true, message: tr('tagsView.enterTagName'), trigger: 'blur' },
+    { min: 1, max: 100, message: tr('tagsView.tagNameMust1100'), trigger: 'blur' }
   ],
   nodeId: [{
     validator: (_r, _v, cb) => {
-      if ((formIsOpc.value || formText.value) && !String(form.nodeId || '').trim()) cb(new Error(formIsOpc.value ? tr('tagsView.k2fb788') : tr('tagsView.kf7dd03')))
+      if ((formIsOpc.value || formText.value) && !String(form.nodeId || '').trim()) cb(new Error(formIsOpc.value ? tr('tagsView.enterNodeid') : tr('tagsView.enterAddress')))
       else cb()
     },
     trigger: 'blur'
   }],
   archivePeriodSec: [{
     validator: (_r, v, cb) => {
-      if (form.archiveMode === 'Periodic' && (!v || v < 1)) cb(new Error(tr('tagsView.k903912')))
+      if (form.archiveMode === 'Periodic' && (!v || v < 1)) cb(new Error(tr('tagsView.periodicArchivePeriodMustGreater')))
       else cb()
     },
     trigger: 'change'
@@ -449,7 +449,7 @@ async function onBatchSaved(deviceId: number, created: number): Promise<void> {
   catalog.draft.deviceId = String(deviceId)
   catalog.draft.search = ''
   const filtered = await catalog.apply()
-  ElMessage.success(filtered ? tr('tagsUx.batchCreatedFiltered', [created, deviceLabel]) : tr('tagsView.k5e1fa9', [created]))
+  ElMessage.success(filtered ? tr('tagsUx.batchCreatedFiltered', [created, deviceLabel]) : tr('tagsView.createdTags', [created]))
   if (!filtered) await load(true)
 }
 
@@ -478,12 +478,12 @@ function canSelect(row: Tag): boolean { return row.kind === 'Physical' && canCon
 function onSelect(rows: Tag[]): void { selected.value = rows.filter(canSelect) }
 
 function deviceName(id: number | null): string {
-  if (id === null) return tr('tagsView.k8dc940')
+  if (id === null) return tr('tagsView.calculatedDerived')
   return deviceIndex.value.get(id)?.name ?? `#${id}`
 }
 function addressLabel(tag: Tag): string {
   if (tag.kind === 'Calculated') return tag.expression
-  if (tag.kind === 'Derived') return tr('tagsView.k8a818f', [tag.jobOutput ?? ''])
+  if (tag.kind === 'Derived') return tr('tagsView.jobOutput', [tag.jobOutput ?? ''])
   if (tag.area === 'OpcNode' || tag.area === 'Address') return tag.nodeId
   if (['DataBlock', 'Memory', 'Input', 'Output'].includes(tag.area)) {
     const prefix = tag.area === 'DataBlock' ? `DB${tag.dbNumber}` : ({ Memory: 'M', Input: 'I', Output: 'Q' } as Record<string, string>)[tag.area]
@@ -531,7 +531,7 @@ async function load(force = false): Promise<void> {
     loadError.value = ''
   } catch (error) {
     if (version !== loadVersion) return
-    loadError.value = errorMessage(error, tr('tagsView.kdf92e4'))
+    loadError.value = errorMessage(error, tr('tagsView.failedLoadTags'))
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -578,7 +578,7 @@ function openCopy(tag: Tag): void {
   editingId.value = null
   copying.value = true
   clearFieldErrors(fieldErrors)
-  fillForm(tag, tr('tagsView.kc0769b', [tag.name]))
+  fillForm(tag, tr('tagsView.copy2', [tag.name]))
   dialogVisible.value = true
 }
 
@@ -600,10 +600,10 @@ async function save(): Promise<void> {
   try {
     const valid = await formRef.value?.validate().catch(() => false)
     if (!valid) {
-      fieldErrors._form = tr('tagsView.k02668e'); focusError = true; return
+      fieldErrors._form = tr('tagsView.pleaseFixHighlightedRequiredFields'); focusError = true; return
     }
     if (!canSave.value) {
-      fieldErrors._form = tr('tagsView.k8512c2'); focusError = true; return
+      fieldErrors._form = tr('tagsView.selectDeviceEnterTagName'); focusError = true; return
     }
     const isString = form.dataType === 'String'
     const input = {
@@ -625,11 +625,11 @@ async function save(): Promise<void> {
       rememberText('tag-archive-mode', form.archiveMode)
       rememberNumber('tag-archive-period', form.archivePeriodSec)
     }
-    ElMessage.success(tr('tagsView.k7e68eb'))
+    ElMessage.success(tr('tagsView.saved'))
     dialogVisible.value = false
     await load(true)
   } catch (error) {
-    const mapped = serverFormErrors(error, tr('tagsView.k40525a'), ['name', 'deviceId', 'nodeId', 'address'])
+    const mapped = serverFormErrors(error, tr('tagsView.saveFailed'), ['name', 'deviceId', 'nodeId', 'address'])
     applyFieldErrors(fieldErrors, mapped.fields)
     fieldErrors._form = mapped.message
     focusError = true
@@ -657,13 +657,13 @@ async function remove(tag: Tag): Promise<void> {
     return
   }
   try {
-    await ElMessageBox.confirm(`${tr('tagsView.kb70f0d')}\n\n${tr('actionUx.deleteTagCascade')}`, tr('ux.tables.confirmDelete', [tag.name]), { type: 'warning', confirmButtonText: tr('tagsView.k3755f5'), cancelButtonText: tr('tagsView.k4d0b46') })
+    await ElMessageBox.confirm(`${tr('tagsView.deleteTag')}\n\n${tr('actionUx.deleteTagCascade')}`, tr('ux.tables.confirmDelete', [tag.name]), { type: 'warning', confirmButtonText: tr('tagsView.delete'), cancelButtonText: tr('tagsView.cancel') })
     await tagApi.remove(tag.id)
-    ElMessage.success(tr('tagsView.kfb5fe1'))
+    ElMessage.success(tr('tagsView.deleted'))
     await load(true)
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    actionError.value = errorMessage(error, tr('tagsView.k72250c'))
+    actionError.value = errorMessage(error, tr('tagsView.deleteFailed'))
   }
 }
 
@@ -675,9 +675,9 @@ async function reportBatch(report: Awaited<ReturnType<typeof runBatch>>, okText:
     if (report.canceled) ElMessage.info(tr('batchUx.stoppedOnly', [report.ok, report.total, pending]))
     else ElMessage.success(okText)
   } else {
-    const summary = summarizeBatch(report, tr('tagsView.k64728a'))
+    const summary = summarizeBatch(report, tr('tagsView.itemS'))
     const body = report.canceled ? `${summary}\n\n${tr('batchUx.stoppedSuffix', [pending])}` : summary
-    await ElMessageBox.alert(body, tr('tagsView.kcfc1db'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('tagsView.kcb63c6') })
+    await ElMessageBox.alert(body, tr('tagsView.batchResult'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('tagsView.ok') })
   }
   await load(true)
 }
@@ -686,15 +686,15 @@ async function batchDelete(): Promise<void> {
   const rows = selected.value.slice()
   if (!rows.length) return
   try {
-    await ElMessageBox.confirm(`${tr('tagsView.kcddd80', [rows.length])}\n\n${tr('actionUx.deleteTagCascade')}`, tr('tagsView.k362aed'), { type: 'warning', confirmButtonText: tr('tagsView.k3755f5'), cancelButtonText: tr('tagsView.k4d0b46') })
+    await ElMessageBox.confirm(`${tr('tagsView.deleteSelectedPhysicalTagS', [rows.length])}\n\n${tr('actionUx.deleteTagCascade')}`, tr('tagsView.batchDelete'), { type: 'warning', confirmButtonText: tr('tagsView.delete'), cancelButtonText: tr('tagsView.cancel') })
   } catch { return }
   batching.value = true
   batchCancel.value = false
   const report = await runBatch(rows, (t) => `#${t.id} ${t.name}`, async (t) => { await tagApi.remove(t.id) }, (p) => {
-    batchProgress.value = tr('tagsView.kee9792', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
+    batchProgress.value = tr('tagsView.deleting', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
-  await reportBatch(report, tr('tagsView.k8870a2', [report.ok]))
+  await reportBatch(report, tr('tagsView.deletedTagS', [report.ok]))
 }
 
 async function batchArchive(mode: string): Promise<void> {
@@ -703,10 +703,10 @@ async function batchArchive(mode: string): Promise<void> {
   batching.value = true
   batchCancel.value = false
   const report = await runBatch(rows, (t) => `#${t.id} ${t.name}`, async (t) => { await tagApi.update(t.id, toInput(t, { archiveMode: mode as TagInput['archiveMode'] })) }, (p) => {
-    batchProgress.value = tr('tagsView.kcd395b', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
+    batchProgress.value = tr('tagsView.updatingArchive', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
-  await reportBatch(report, tr('tagsView.k10213b', [report.ok]))
+  await reportBatch(report, tr('tagsView.updatedArchiveModeTagS', [report.ok]))
 }
 
 
@@ -733,7 +733,7 @@ async function exportTags(): Promise<void> {
   try {
     await ElMessageBox.confirm(
       tr(filtered ? 'tagsUxExtra.exportAllFilteredConfirm' : 'tagsUxExtra.exportAllConfirm'),
-      tr('tagsView.kc7f85b'),
+      tr('tagsView.exportExcel'),
       { type: 'warning' }
     )
   } catch { return }
@@ -742,7 +742,7 @@ async function exportTags(): Promise<void> {
     const blob = await tagApi.export(requestedQuery.value)
     downloadBlob(blob, `tags_${new Date().toISOString().slice(0, 10)}.xlsx`)
   } catch (error) {
-    actionError.value = await errorText(error, tr('tagsView.k675338'))
+    actionError.value = await errorText(error, tr('tagsView.exportFailed'))
   }
 }
 
@@ -793,7 +793,7 @@ async function loadDevices(): Promise<void> {
     devices.value = await deviceApi.list()
     devicesError.value = ''
   } catch (error) {
-    devicesError.value = errorMessage(error, tr('tagsView.ka70156'))
+    devicesError.value = errorMessage(error, tr('tagsView.failedLoadDevices'))
   }
 }
 onMounted(async () => { await Promise.all([loadDevices(), load()]) })

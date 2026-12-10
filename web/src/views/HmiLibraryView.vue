@@ -1,14 +1,14 @@
 <template>
   <div class="page"><div class="panel">
     <div class="toolbar"><span class="spacer" />
-      <el-button data-test="library-import-svg" :disabled="!!loadError" @click="svgInput?.click()">{{ $t('hmiLibraryView.ke94e6a') }}</el-button>
-      <el-button data-test="library-import" :disabled="!!loadError" @click="jsonInput?.click()">{{ $t('hmiLibraryView.ke6f963') }}</el-button>
-      <el-button data-test="library-export" :disabled="!library.items.length" @click="exportLibrary()">{{ $t('hmiLibraryView.k10d52a') }}</el-button>
+      <el-button data-test="library-import-svg" :disabled="!!loadError" @click="svgInput?.click()">{{ $t('hmiLibraryView.importSvgSymbol') }}</el-button>
+      <el-button data-test="library-import" :disabled="!!loadError" @click="jsonInput?.click()">{{ $t('hmiLibraryView.importLibrary') }}</el-button>
+      <el-button data-test="library-export" :disabled="!library.items.length" @click="exportLibrary()">{{ $t('hmiLibraryView.exportLibrary') }}</el-button>
       <input ref="svgInput" type="file" accept=".svg,image/svg+xml" multiple hidden data-test="library-svg-file" @change="importSvg" />
       <input ref="jsonInput" type="file" accept=".json,application/json" hidden data-test="library-json-file" @change="importJson" />
     </div>
     <el-dialog v-model="compareVisible" :title="$t('designReview2.libraryCompareTitle')" width="760px" data-test="library-import-compare" @close="cancelCompare">
-      <p>{{ $t('hmiLibraryView.k9e2089', [compareRows.map(row => row.key).join('、')]) }}</p>
+      <p>{{ $t('hmiLibraryView.existingItemsWillOverwrittenTemplates', [compareRows.map(row => row.key).join('、')]) }}</p>
       <div v-for="row in compareRows" :key="row.key" class="compare-row" data-test="library-import-compare-row">
         <div>
           <div class="tiny">{{ $t('designReview2.libraryCompareCurrent', [row.revision]) }}</div>
@@ -32,57 +32,57 @@
     <p class="page-desc">{{ $t('hmiTemplateEditing.description') }}</p>
     <div v-if="loadError" class="toolbar"><el-button data-test="library-retry" @click="reload()">{{ $t('common.retry') }}</el-button></div>
     <el-tabs v-model="tab">
-      <el-tab-pane :label="$t('hmiLibraryView.k6eaa88')" name="builtin">
+      <el-tab-pane :label="$t('hmiLibraryView.builtSymbols')" name="builtin">
         <div class="gallery" data-test="builtin-gallery">
           <figure v-for="s in builtinSymbols" :key="s.key" :data-symbol="s.key"><div class="preview" :style="{ color: previewColor }" v-html="safeSvg(s.svg)" /><figcaption>{{ locale === 'en-US' ? s.nameEn : s.name }}<small>{{ s.key }}</small></figcaption></figure>
         </div>
         <div class="toolbar">
-          <span class="tiny">{{ $t('hmiLibraryView.k2a9a07') }}</span>
-          <el-radio-group v-model="previewState" size="small" :aria-label="$t('hmiLibraryView.k2a9a07')">
-            <el-radio-button value="stopped">{{ $t('hmiLibraryView.ka17f70') }}</el-radio-button>
-            <el-radio-button value="running">{{ $t('hmiLibraryView.k0c3acd') }}</el-radio-button>
-            <el-radio-button value="alarm">{{ $t('hmiLibraryView.k9f45b3') }}</el-radio-button>
-            <el-radio-button value="unknown">{{ $t('hmiLibraryView.kd9c32a') }}</el-radio-button>
+          <span class="tiny">{{ $t('hmiLibraryView.previewStatus') }}</span>
+          <el-radio-group v-model="previewState" size="small" :aria-label="$t('hmiLibraryView.previewStatus')">
+            <el-radio-button value="stopped">{{ $t('hmiLibraryView.stop') }}</el-radio-button>
+            <el-radio-button value="running">{{ $t('hmiLibraryView.run') }}</el-radio-button>
+            <el-radio-button value="alarm">{{ $t('hmiLibraryView.alarms') }}</el-radio-button>
+            <el-radio-button value="unknown">{{ $t('hmiLibraryView.unknown') }}</el-radio-button>
           </el-radio-group>
         </div>
       </el-tab-pane>
-      <el-tab-pane :label="$t('hmiLibraryView.k0d94c6', [library.items.length])" name="user">
-        <el-table v-loading="loading" :data="library.items" size="small" data-test="library-items" :empty-text="loadError && !library.items.length ? loadError : $t('hmiLibraryView.k4827ec')">
-          <el-table-column :label="$t('hmiLibraryView.kde61aa')" width="90" show-overflow-tooltip>
+      <el-tab-pane :label="$t('hmiLibraryView.userLibrary', [library.items.length])" name="user">
+        <el-table v-loading="loading" :data="library.items" size="small" data-test="library-items" :empty-text="loadError && !library.items.length ? loadError : $t('hmiLibraryView.noUserSymbolsTemplatesYet')">
+          <el-table-column :label="$t('hmiLibraryView.preview')" width="90" show-overflow-tooltip>
             <template #default="{ row }">
               <div v-if="row.kind === 'symbol'" class="preview small" v-html="safeSvg(row.svg)" />
-              <el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('hmiLibraryView.k06d0f3') }}</el-tag>
+              <el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('hmiLibraryView.template') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="key" :label="$t('hmiLibraryView.k5a8c89')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="name" :label="$t('hmiLibraryView.k1be7ae')" min-width="140" show-overflow-tooltip />
-          <el-table-column prop="category" :label="$t('hmiLibraryView.k435c52')" width="110" show-overflow-tooltip />
-          <el-table-column :label="$t('hmiLibraryView.ka6ea64')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placeholders.join('、') }}</span></template></el-table-column>
-          <el-table-column :label="$t('hmiLibraryView.kc9c775')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">r{{ row.revision }} · {{ row.updatedBy }}</span></template></el-table-column>
+          <el-table-column prop="key" :label="$t('hmiLibraryView.key')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="name" :label="$t('hmiLibraryView.name')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="category" :label="$t('hmiLibraryView.category')" width="110" show-overflow-tooltip />
+          <el-table-column :label="$t('hmiLibraryView.placeholders')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placeholders.join('、') }}</span></template></el-table-column>
+          <el-table-column :label="$t('hmiLibraryView.edit2')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">r{{ row.revision }} · {{ row.updatedBy }}</span></template></el-table-column>
           <el-table-column :label="$t('hmiLibraryView.usedBy')" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="tiny" :class="{ muted: !row.usedBy?.length }" :data-used-by="row.usedBy?.length ?? 0">{{ row.usedBy?.length ? row.usedBy.join('、') : $t('hmiLibraryView.unused') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('hmiLibraryView.kf3ea6d')" width="160"><template #default="{ row }">
-            <el-button v-if="row.kind === 'template'" size="small" :data-test="`library-edit-${row.key}`" @click="editTemplate(row)">{{ $t('hmiLibraryView.ka7f814') }}</el-button>
-            <el-button size="small" type="danger" :data-test="`library-delete-${row.key}`" @click="remove(row)">{{ $t('hmiLibraryView.k3755f5') }}</el-button>
+          <el-table-column :label="$t('hmiLibraryView.actions')" width="160"><template #default="{ row }">
+            <el-button v-if="row.kind === 'template'" size="small" :data-test="`library-edit-${row.key}`" @click="editTemplate(row)">{{ $t('hmiLibraryView.edit') }}</el-button>
+            <el-button size="small" type="danger" :data-test="`library-delete-${row.key}`" @click="remove(row)">{{ $t('hmiLibraryView.delete') }}</el-button>
           </template></el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
   </div>
-  <el-dialog v-model="editVisible" :title="$t('hmiLibraryView.k80efab', [editing?.name ?? ''])" width="96%" top="2vh" destroy-on-close :show-close="!editSaving" :close-on-click-modal="!editSaving" :close-on-press-escape="!editSaving" data-test="library-template-dialog">
+  <el-dialog v-model="editVisible" :title="$t('hmiLibraryView.editTemplate', [editing?.name ?? ''])" width="96%" top="2vh" destroy-on-close :show-close="!editSaving" :close-on-click-modal="!editSaving" :close-on-press-escape="!editSaving" data-test="library-template-dialog">
     <el-alert v-if="editError" :title="editError" type="error" :closable="false" show-icon data-test="library-template-error" />
     <div class="toolbar" :inert="editSaving">
-      <span class="tiny">{{ $t('hmiLibraryView.ka6ea64') }}</span>
+      <span class="tiny">{{ $t('hmiLibraryView.placeholders') }}</span>
       <el-tag v-for="p in placeholders" :key="p.tagId" closable size="small" :data-test="`placeholder-${p.key}`" @close="removePlaceholder(p)">{{ p.key }}</el-tag>
-      <el-input v-model="newPlaceholder" size="small" style="width: 140px" :placeholder="$t('hmiLibraryView.k8b95a0')" data-test="placeholder-new" @keyup.enter="addPlaceholder()" />
-      <el-button size="small" @click="addPlaceholder()">{{ $t('hmiLibraryView.k94191c') }}</el-button>
+      <el-input v-model="newPlaceholder" size="small" style="width: 140px" :placeholder="$t('hmiLibraryView.newPlaceholder')" data-test="placeholder-new" @keyup.enter="addPlaceholder()" />
+      <el-button size="small" @click="addPlaceholder()">{{ $t('hmiLibraryView.add') }}</el-button>
       <span class="tiny muted">{{ $t('hmiTemplateEditing.bindingHint') }}</span>
     </div>
     <ScreenDesignerView v-if="editVisible && editDoc" :key="editKey" embedded :model-value="editDoc" :binding-tags="placeholderTags" :disabled="editSaving" @update:model-value="d => (editDoc = d)" @save="saveTemplate()" />
-    <template #footer><el-button :disabled="editSaving" @click="editVisible = false">{{ $t('hmiLibraryView.k4d0b46') }}</el-button><el-button type="primary" :loading="editSaving" data-test="library-template-save" @click="saveTemplate()">{{ $t('hmiLibraryView.kfbfc58') }}</el-button></template>
+    <template #footer><el-button :disabled="editSaving" @click="editVisible = false">{{ $t('hmiLibraryView.cancel') }}</el-button><el-button type="primary" :loading="editSaving" data-test="library-template-save" @click="saveTemplate()">{{ $t('hmiLibraryView.saveTemplate') }}</el-button></template>
   </el-dialog>
   </div>
 </template>
@@ -127,23 +127,23 @@ async function importSvg(ev: Event): Promise<void> {
       // 文件名归一化后可能撞键（Pump 1.svg 与 pump-1.svg）：同一批内加序号，不让后一个顶掉前一个
       let key = base
       for (let n = 2; items.some(x => x.key === key); n++) key = `${base}-${n}`
-      items.push({ key, name: f.name.replace(/\.svg$/i, '').slice(0, 100), category: tr('hmiLibraryView.kc49333'), kind: 'symbol', svg,
+      items.push({ key, name: f.name.replace(/\.svg$/i, '').slice(0, 100), category: tr('hmiLibraryView.custom'), kind: 'symbol', svg,
         width: Math.min(400, Math.max(16, vb?.[2] ?? 100)), height: Math.min(400, Math.max(16, vb?.[3] ?? 100)) })
     } catch (e) { actionError.value = `${f.name}：${(e as Error).message}`; return }
   }
   const accepted = await confirmOverwrite(items)
-  if (accepted?.length && await guard(async () => { const r = await hmiLibraryApi.import(accepted); ElMessage.success(tr('hmiLibraryView.k1228b3', [r.added, r.updated])) }, tr('hmiLibraryView.ka01a8d'))) await showImported()
+  if (accepted?.length && await guard(async () => { const r = await hmiLibraryApi.import(accepted); ElMessage.success(tr('hmiLibraryView.importedAddedOverwritten', [r.added, r.updated])) }, tr('hmiLibraryView.importFailed'))) await showImported()
 }
 async function importJson(ev: Event): Promise<void> {
   const file = (ev.target as HTMLInputElement).files?.[0]; (ev.target as HTMLInputElement).value = ''; if (!file) return
   actionError.value = ''
   if (loadError.value) { actionError.value = tr('designReview2.libraryMustReload'); return }
   let items: LibraryInput[]
-  try { const parsed = JSON.parse(await file.text()); items = (Array.isArray(parsed) ? parsed : parsed.items) as LibraryInput[]; if (!Array.isArray(items)) throw new Error(tr('hmiLibraryView.kf42b5e')) }
-  catch (e) { actionError.value = tr('hmiLibraryView.k04c9f0', [(e as Error).message]); return }
-  for (const x of items) if (x.kind === 'symbol' && x.svg) { try { x.svg = sanitizeSvg(x.svg) } catch { actionError.value = tr('hmiLibraryView.k448e4e', [x.key]); return } }
+  try { const parsed = JSON.parse(await file.text()); items = (Array.isArray(parsed) ? parsed : parsed.items) as LibraryInput[]; if (!Array.isArray(items)) throw new Error(tr('hmiLibraryView.invalidFormat')) }
+  catch (e) { actionError.value = tr('hmiLibraryView.invalidFile', [(e as Error).message]); return }
+  for (const x of items) if (x.kind === 'symbol' && x.svg) { try { x.svg = sanitizeSvg(x.svg) } catch { actionError.value = tr('hmiLibraryView.invalidSvg', [x.key]); return } }
   const accepted = await confirmOverwrite(items)
-  if (accepted && await guard(async () => { const r = await hmiLibraryApi.import(accepted); ElMessage.success(tr('hmiLibraryView.k1228b3', [r.added, r.updated])) }, tr('hmiLibraryView.ka01a8d'))) await showImported()
+  if (accepted && await guard(async () => { const r = await hmiLibraryApi.import(accepted); ElMessage.success(tr('hmiLibraryView.importedAddedOverwritten', [r.added, r.updated])) }, tr('hmiLibraryView.importFailed'))) await showImported()
 }
 async function showImported(): Promise<void> {
   try { await library.reload(); tab.value = 'user' } catch (e) { actionError.value = errorMessage(e, tr('hmiLibraryView.listFailed')) }
@@ -183,8 +183,8 @@ function exportLibrary(): void {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'scada-hmi-library.json'; a.click(); URL.revokeObjectURL(a.href)
 }
 async function remove(row: LibraryItem): Promise<void> {
-  try { await ElMessageBox.confirm(tr('hmiLibraryView.k5c9bb5', [row.name]), tr('hmiLibraryView.k3755f5'), { type: 'warning' }) } catch { return }
-  if (await guard(() => hmiLibraryApi.remove(row.id), tr('hmiLibraryView.k72250c'))) {
+  try { await ElMessageBox.confirm(tr('hmiLibraryView.deleteRefusedIfReferencedBy', [row.name]), tr('hmiLibraryView.delete'), { type: 'warning' }) } catch { return }
+  if (await guard(() => hmiLibraryApi.remove(row.id), tr('hmiLibraryView.deleteFailed'))) {
     try { await library.reload() } catch (e) { actionError.value = errorMessage(e, tr('hmiLibraryView.listFailed')) }
   }
 }
@@ -200,7 +200,7 @@ const placeholderTags = computed<Tag[]>(() => placeholders.value.map(p => ({
   bitOffset: 0, nodeId: '', dataType: 'Double', textLength: 0, scale: 1, offset: 0, archiveMode: 'None', deadband: 0, archivePeriodSec: 60
 })))
 function templateError(error: unknown): string {
-  return error instanceof TemplateBindingError ? tr('hmiTemplateEditing.invalidBinding', [error.nodeId, error.binding]) : errorMessage(error, tr('hmiLibraryView.k40525a'))
+  return error instanceof TemplateBindingError ? tr('hmiTemplateEditing.invalidBinding', [error.nodeId, error.binding]) : errorMessage(error, tr('hmiLibraryView.saveFailed'))
 }
 function editTemplate(row: LibraryItem): void {
   if (editSaving.value) return
@@ -215,7 +215,7 @@ function editTemplate(row: LibraryItem): void {
 function addPlaceholder(): void {
   if (editSaving.value) return
   const p = newPlaceholder.value.trim()
-  if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(p) || placeholders.value.some(placeholder => placeholder.key === p)) { editError.value = tr('hmiLibraryView.k5d1712'); return }
+  if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(p) || placeholders.value.some(placeholder => placeholder.key === p)) { editError.value = tr('hmiLibraryView.placeholdersMustUniqueKeysStarting'); return }
   placeholders.value.push(allocatePlaceholder(p)); newPlaceholder.value = ''; editError.value = ''
 }
 function removePlaceholder(placeholder: TemplatePlaceholder): void {
@@ -230,7 +230,7 @@ async function saveTemplate(): Promise<void> {
     const converted = templateFromEditor(doc, placeholders.value), nodes = converted.nodes.map(cleanNode)
     const width = Math.max(16, ...nodes.map(n => n.x + n.width)), height = Math.max(16, ...nodes.map(n => n.y + n.height))
     const r = await hmiLibraryApi.update(row.id, { ...toInput(row), placeholders: placeholders.value.map(p => p.key), width, height, revision: row.revision, document: { ...converted, nodes } })
-    ElMessage.success(r.usedBy.length ? tr('hmiTemplateEditing.savedAffected', [r.usedBy.join('、')]) : tr('hmiLibraryView.kcdfab9'))
+    ElMessage.success(r.usedBy.length ? tr('hmiTemplateEditing.savedAffected', [r.usedBy.join('、')]) : tr('hmiLibraryView.saved'))
     editVisible.value = false
     try { await library.reload() } catch (error) { actionError.value = errorMessage(error, tr('hmiLibraryView.listFailed')) }
   } catch (error) { editError.value = templateError(error) }

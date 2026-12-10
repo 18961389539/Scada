@@ -81,69 +81,18 @@ public static class TagEndpoints
             int? skip,
             int? take,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> contextFactory,
-            IDbContextFactory<RuntimeDbContext> runtime,
-            IRealtimeCache cache,
+            TagQueryService tags,
             CancellationToken cancellationToken) =>
         {
-            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var query = db.Tags.AsNoTracking();
-            if (deviceId is int id) query = query.Where(x => x.DeviceId == id);
-            var only = ParseIds(ids);
-            if (only is { Length: > 0 }) query = query.Where(x => only.Contains(x.Id));
-            var devices = ParseIds(deviceIds);
-            if (devices is { Length: > 0 }) query = query.Where(x => x.DeviceId != null && devices.Contains(x.DeviceId.Value));
-
-            if (!string.IsNullOrWhiteSpace(search))
-            {
-                var keyword = search.Trim();
-                var namedDevices = await db.Devices.AsNoTracking().Where(x => x.Name.Contains(keyword)).Select(x => x.Id).ToListAsync(cancellationToken);
-                query = query.Where(x => x.Name.Contains(keyword) || (x.Description != null && x.Description.Contains(keyword))
-                    || (x.DeviceId != null && namedDevices.Contains(x.DeviceId.Value)));
-            }
-
             var access = await http.GetAccessAsync();
-            var tags = (await query.OrderBy(x => x.DeviceId).ThenBy(x => x.Address).ToListAsync(cancellationToken))
-                .Where(x => access.CanTag(Permission.View, x.Id)).ToList();
-            if (take is not int pageSize || pageSize <= 0) return Results.Ok(tags);
-
-            pageSize = Math.Clamp(pageSize, 1, 500);
-            // 未采集到值的测点同样算异常：否则停用设备或新配置测点在顶部统计里会显示为 0。
-            var abnormal = tags.Count(tag => cache.Get(tag.Id) is not { Quality: TagQuality.Good });
-            // 与 X-Abnormal-Count 保持同一口径：没有缓存的测点算异常，只有明确 Good 才算正常。
-            var scoped = quality switch
+            var result = await tags.QueryAsync(new TagQueryRequest(
+                deviceId, search, ParseIds(ids), ParseIds(deviceIds), quality, sort, order, skip, take), access, cancellationToken);
+            if (result.Paged)
             {
-                "good" => tags.Where(tag => cache.Get(tag.Id) is { Quality: TagQuality.Good }).ToList(),
-                "abnormal" => tags.Where(tag => cache.Get(tag.Id) is not { Quality: TagQuality.Good }).ToList(),
-                _ => tags
-            };
-            if (sort == "abnormal")
-            {
-                var scopedIds = scoped.Select(tag => tag.Id).ToArray();
-                await using var operational = await runtime.CreateDbContextAsync(cancellationToken);
-                var alarms = await operational.AlarmEvents.AsNoTracking()
-                    .Where(alarm => alarm.EndTs == null && alarm.TagId != null && scopedIds.Contains(alarm.TagId.Value))
-                    .Select(alarm => new { TagId = alarm.TagId!.Value, alarm.Level })
-                    .ToListAsync(cancellationToken);
-                var rank = alarms.GroupBy(alarm => alarm.TagId).ToDictionary(group => group.Key, group => group.Any(alarm => alarm.Level == AlarmLevel.Critical) ? 4 : 3);
-                int Rank(Tag tag) => rank.TryGetValue(tag.Id, out var alarmRank) ? alarmRank : cache.Get(tag.Id) is { Quality: not TagQuality.Good } ? 2 : 0;
-                scoped = scoped.OrderByDescending(Rank).ThenBy(tag => tag.Id).ToList();
+                http.Response.Headers["X-Total-Count"] = result.Total.ToString();
+                http.Response.Headers["X-Abnormal-Count"] = result.Abnormal.ToString();
             }
-            else if (sort is "id" or "name")
-            {
-                // 排序必须在 skip/take 之前做：分页后只排当前页，会让"按名称排序"看起来只对 100 条生效。
-                // 名称用 OrdinalIgnoreCase 而非 CurrentCulture：服务器与容器语言环境不同时顺序才不会漂移。
-                var descending = order is "desc" or "descending";
-                scoped = sort == "id"
-                    ? (descending ? scoped.OrderByDescending(tag => tag.Id) : scoped.OrderBy(tag => tag.Id)).ToList()
-                    : (descending
-                        ? scoped.OrderByDescending(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
-                        : scoped.OrderBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)).ToList();
-            }
-
-            http.Response.Headers["X-Total-Count"] = scoped.Count.ToString();
-            http.Response.Headers["X-Abnormal-Count"] = abnormal.ToString();
-            return Results.Ok(scoped.Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToList());
+            return Results.Ok(result.Items);
         }).Produces<List<Tag>>(StatusCodes.Status200OK);
 
         group.MapGet("/{id:int}", async (
@@ -184,7 +133,6 @@ public static class TagEndpoints
                 return EndpointHelpers.ValidationProblem(
                     [EndpointHelpers.Issue("tag.rebind.target", nameof(request.TargetTagId), "请选择另一个测点作为替换目标")]);
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var source = await db.Tags.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             var target = await db.Tags.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.TargetTagId, cancellationToken);
             if (source is null || target is null) return Results.NotFound();
@@ -197,11 +145,10 @@ public static class TagEndpoints
             try
             {
                 var result = await usage.RebindAsync(db, source, target, access, http.User.GetUserName(), cancellationToken);
-                await db.SaveChangesAsync(cancellationToken);
-                runtime.OperationLogs.Add(Audit.Change(http,
+                Audit.Enqueue(db, http,
                     $"替换测点引用 #{source.Id} {source.Name} → #{target.Id} {target.Name}（画面 {result.Screens}、模板 {result.Templates}、报警规则 {result.AlarmRules}、顺控 {result.Sequences}、配方 {result.Recipes}）",
-                    "Tag", source.Id, null, new { sourceTagId = source.Id, targetTagId = target.Id, result.Screens, result.Templates, result.AlarmRules, result.Sequences, result.Recipes }));
-                await runtime.SaveChangesAsync(cancellationToken);
+                    "Tag", source.Id, null, new { sourceTagId = source.Id, targetTagId = target.Id, result.Screens, result.Templates, result.AlarmRules, result.Sequences, result.Recipes });
+                await db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 await reloader.ReloadAsync(cancellationToken);
                 return Results.Ok(result);
@@ -229,7 +176,6 @@ public static class TagEndpoints
             CancellationToken cancellationToken) =>
         {
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.DeviceId, cancellationToken);
             if (device is null)
             {
@@ -266,7 +212,6 @@ public static class TagEndpoints
             }
 
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var device = await db.Devices.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.DeviceId, cancellationToken);
             if (device is null)
             {
@@ -345,12 +290,11 @@ public static class TagEndpoints
             // 批量建点最多 500 个：逐条审计会淹没记录，改为保留下面这一条汇总。
             using var batchAudit = Scada.Core.Security.AuditContext.Suppress();
             db.Tags.AddRange(tags);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"批量创建测点：{device.Name}（{tags.Count} 个）", "Tag", null, null,
-                new { deviceId = device.Id, count = tags.Count, names = tags.Select(x => x.Name).Take(50) }));
+            Audit.Enqueue(db, http, $"批量创建测点：{device.Name}（{tags.Count} 个）", "Tag", null, null,
+                new { deviceId = device.Id, count = tags.Count, names = tags.Select(x => x.Name).Take(50) });
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
-                await runtimeDb.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException)
             {

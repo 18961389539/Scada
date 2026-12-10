@@ -3,6 +3,7 @@ using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Data.Auditing;
 using System.Text.Json;
 
 namespace Scada.Server.Services;
@@ -77,6 +78,8 @@ public sealed class ObjectTemplateCommandService
         row.DraftJson = ObjectTemplateJson.Write(document);
         row.UpdatedTs = now;
         row.UpdatedBy = actorName;
+        var action = creating ? $"创建对象模板 {row.Name}" : $"保存对象模板 {row.Name} r{row.Revision}";
+        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, action, row.Id, now), creating ? () => row.Id : null);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -85,9 +88,6 @@ public sealed class ObjectTemplateCommandService
         {
             return ObjectTemplateCommandResult.Failed(ObjectTemplateCommandError.DuplicateName, DuplicateNameMessage, row);
         }
-        var action = creating ? $"创建对象模板 {row.Name}" : $"保存对象模板 {row.Name} r{row.Revision}";
-        WriteAudit(runtime, actorName, actorUserId, action, row.Id, now);
-        await runtime.SaveChangesAsync(cancellationToken);
         return ObjectTemplateCommandResult.Ok(row, created: creating);
     }
 
@@ -125,12 +125,11 @@ public sealed class ObjectTemplateCommandService
             TemplateId = row.Id, Version = row.LatestVersion, DocumentJson = row.DraftJson,
             CreatedTs = now, CreatedBy = actorName
         });
-        WriteAudit(runtime, actorName, actorUserId, $"发布对象模板 {row.Name} v{row.LatestVersion}", row.Id, now);
+        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, $"发布对象模板 {row.Name} v{row.LatestVersion}", row.Id, now));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateException)
         {
@@ -139,10 +138,10 @@ public sealed class ObjectTemplateCommandService
         return ObjectTemplateCommandResult.Ok(row);
     }
 
-    private static void WriteAudit(RuntimeDbContext runtime, string actorName, int? actorUserId, string action, int templateId, long ts) =>
-        runtime.OperationLogs.Add(new OperationLog
+    private static OperationLog WriteAudit(string actorName, int? actorUserId, string action, int templateId, long ts) =>
+        new()
         {
             UserId = actorUserId, UserName = actorName, Ts = ts, Action = action,
             Result = "成功", TargetType = "DeviceObjectTemplate", TargetId = templateId == 0 ? null : templateId.ToString()
-        });
+        };
 }

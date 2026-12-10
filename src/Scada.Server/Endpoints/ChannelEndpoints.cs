@@ -124,7 +124,7 @@ public static class ChannelEndpoints
         group.MapPost("", async (
             ChannelRequest request,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> factory,
             ConfigReloader reloader, IConfiguredSerialProfiles serialProfiles,
             CancellationToken cancellationToken) =>
         {
@@ -133,17 +133,16 @@ public static class ChannelEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
 
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             if (await db.Channels.AnyAsync(x => x.Name == channel.Name, cancellationToken)) return EndpointHelpers.BadRequest("通道名称已存在");
             error = await ValidateSerialOwnershipAsync(db, channel, serialProfiles, cancellationToken);
             if (error is not null) return EndpointHelpers.BadRequest(error);
 
             db.Channels.Add(channel);
+            // 审计与通道同事务落配置库发件箱：运行库写失败不会再留下"通道已建、审计缺失"的窗口。
+            Audit.Enqueue(db, http, $"创建通道：{channel.Name}", "Channel", null, null, channel, lateTargetId: () => channel.Id);
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
-                runtime.OperationLogs.Add(Audit.Change(http, $"创建通道：{channel.Name}", "Channel", channel.Id, null, channel));
-                await runtime.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException)
             {
@@ -157,12 +156,11 @@ public static class ChannelEndpoints
             int id,
             ChannelRequest request,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> factory,
             ConfigReloader reloader, IConfiguredSerialProfiles serialProfiles,
             CancellationToken cancellationToken) =>
         {
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var channel = await db.Channels.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (channel is null) return Results.NotFound();
 
@@ -206,13 +204,12 @@ public static class ChannelEndpoints
             foreach (var member in standbyMembers)
                 DeviceAcquisitionRules.StampStandbyFromChannel(member, channel);
 
-            runtime.OperationLogs.Add(Audit.Change(http, $"修改通道：{channel.Name}", "Channel", channel.Id, before, channel));
+            Audit.Enqueue(db, http, $"修改通道：{channel.Name}", "Channel", channel.Id, before, channel);
             try { await db.SaveChangesAsync(cancellationToken); }
             catch (DbUpdateConcurrencyException)
             {
                 return Results.Conflict(new { message = ConfigRevision.ConflictMessage });
             }
-            await runtime.SaveChangesAsync(cancellationToken);
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(channel);
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -220,12 +217,11 @@ public static class ChannelEndpoints
         group.MapDelete("/{id:int}", async (
             int id,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> factory,
             ConfigReloader reloader, IConfiguredSerialProfiles serialProfiles,
             CancellationToken cancellationToken) =>
         {
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var channel = await db.Channels.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
             if (channel is null) return Results.NotFound();
             // 不静默解绑：解绑会让设备退回"用自己那份端点字段直连"，端点可能早已过期。
@@ -237,9 +233,8 @@ public static class ChannelEndpoints
             }
 
             db.Channels.Remove(channel);
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除通道：{channel.Name}", "Channel", channel.Id, channel, null));
+            Audit.Enqueue(db, http, $"删除通道：{channel.Name}", "Channel", channel.Id, channel, null);
             await db.SaveChangesAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
             await reloader.ReloadAsync(cancellationToken);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();

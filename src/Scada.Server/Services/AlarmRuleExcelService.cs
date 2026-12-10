@@ -7,6 +7,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Server.Endpoints;
 using Scada.Core.Configuration;
 
@@ -196,18 +197,19 @@ public sealed class AlarmRuleExcelService
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        var auditRows = new List<AuditOutboxEntry>();
         foreach (var (rule, before, action) in changes)
         {
-            runtime.OperationLogs.Add(new OperationLog
+            auditRows.Add(AuditOutbox.Enqueue(db, new OperationLog
             {
                 UserId = userId, UserName = userName, Ts = ScadaTime.NowMs(), Action = $"导入报警规则：{action} #{rule.Id}",
                 TargetType = "AlarmRule", TargetId = rule.Id.ToString(), OldValue = before, NewValue = JsonSerializer.Serialize(rule), Result = "成功"
-            });
+            }));
         }
 
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await runtime.SaveChangesAsync(cancellationToken);
+        await AuditOutbox.TryDeliverAsync(runtime, auditRows, cancellationToken);
         return new AlarmRuleImportResult(created, updated, skipped, errors.Take(50).ToList(), conflicts);
     }
 

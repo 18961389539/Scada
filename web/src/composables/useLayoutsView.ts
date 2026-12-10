@@ -40,11 +40,11 @@ export function useLayoutsView() {
   const isConflict = (reason: unknown) => (reason as { response?: { status?: number } })?.response?.status === 409
   async function guardDelete(action: () => Promise<unknown>): Promise<boolean> {
     deleteConflict.value = false
-    return runGuarded(async () => { try { await action() } catch (reason) { deleteConflict.value = isConflict(reason); throw reason } }, tr('layoutsView.k72250c'))
+    return runGuarded(async () => { try { await action() } catch (reason) { deleteConflict.value = isConflict(reason); throw reason } }, tr('layoutsView.deleteFailed'))
   }
   async function reloadAfterDeleteConflict(): Promise<void> { await load(); if (!loadError.value && !stationsError.value) { deleteConflict.value = false; actionError.value = '' } }
   const stationsError = ref(''), screensError = ref(''), loading = ref(false), saving = ref(false), stationSaving = ref(false)
-  const kinds: Record<RegionKind, string> = { screen: tr('layoutsView.k8a1840'), alarmBanner: tr('layoutsView.k77911d'), alarmList: tr('layoutsView.k459887'), navigation: tr('layoutsView.k6be0ed') }
+  const kinds: Record<RegionKind, string> = { screen: tr('layoutsView.processScreens'), alarmBanner: tr('layoutsView.alarmBanner'), alarmList: tr('layoutsView.alarmList'), navigation: tr('layoutsView.screenDirectory') }
   const editableKinds = { screen: kinds.screen, alarmList: kinds.alarmList, navigation: kinds.navigation }
   const getBinding = () => ({ ...getLocalWorkstation(), hasId: localStorage.getItem(WORKSTATION_ID_KEY) != null })
   const local = ref(getBinding())
@@ -78,7 +78,7 @@ export function useLayoutsView() {
     loading.value = true
     const [layoutResult, stationResult, screenResult] = await Promise.allSettled([hmiLayoutApi.list(true), hmiLayoutApi.workstations(), screenApi.list()])
     if (layoutResult.status === 'fulfilled') { layouts.value = layoutResult.value; loadError.value = '' }
-    else loadError.value = errorMessage(layoutResult.reason, tr('layoutsView.kf6b7a4'))
+    else loadError.value = errorMessage(layoutResult.reason, tr('layoutsView.failedLoad'))
     if (stationResult.status === 'fulfilled') {
       stations.value = stationResult.value; stationsError.value = ''
       const match = stations.value.find(isLocalWorkstation)
@@ -314,7 +314,7 @@ export function useLayoutsView() {
     endDrag(); preset(); monitorTab.value = '0'; selectedRegionIndex.value = 0; recordHistory()
   }
   async function removeMonitor(index: number): Promise<void> {
-    try { await ElMessageBox.confirm(tr('layoutMonitor.removeMonitor'), tr('layoutsView.k33160a'), { type: 'warning' }) } catch { return }
+    try { await ElMessageBox.confirm(tr('layoutMonitor.removeMonitor'), tr('layoutsView.deleteMonitor'), { type: 'warning' }) } catch { return }
     endDrag(); form.document.monitors.splice(index, 1); monitorTab.value = '0'; selectedRegionIndex.value = 0; recordHistory()
   }
   function preset(): void {
@@ -599,13 +599,13 @@ export function useLayoutsView() {
       if (reviewPublication) await lifecycle.value?.openPublish(saved.id)
     } catch (reason) {
       layoutConflict.value = (reason as { response?: { status?: number } }).response?.status === 409
-      layoutError.value = layoutConflict.value ? tr('layoutLifecycle.draftConflict') : errorMessage(reason, tr('layoutsView.k40525a'))
+      layoutError.value = layoutConflict.value ? tr('layoutLifecycle.draftConflict') : errorMessage(reason, tr('layoutsView.saveFailed'))
     } finally { saving.value = false }
   }
   async function remove(row: HmiLayout): Promise<void> {
     const assigned = layoutStations(row.id)
     const impact = stationsError.value ? tr('layoutImprovements.usageUnknown') : assigned.length ? tr('layoutImprovements.deleteImpact', [assigned.map(s => s.name).join('、')]) : ''
-    try { await ElMessageBox.confirm([tr('layoutsView.kb8c7a3', [row.name]), impact].filter(Boolean).join('\n'), tr('layoutsView.k3755f5'), { type: 'warning' }) } catch { return }
+    try { await ElMessageBox.confirm([tr('layoutsView.deleteLayoutWorkstationsAssignedWill', [row.name]), impact].filter(Boolean).join('\n'), tr('layoutsView.delete'), { type: 'warning' }) } catch { return }
     if (await guardDelete(() => hmiLayoutApi.remove(row.id, row.revision))) await load()
   }
 
@@ -638,21 +638,21 @@ export function useLayoutsView() {
     const saved = await runGuarded(async () => {
       try { savedStation = await hmiLayoutApi.saveWorkstation({ ...stationForm, layoutId: stationForm.layoutId ?? null }) }
       catch (reason) { stationConflict.value = isConflict(reason); throw reason }
-    }, tr('layoutsView.k40525a'), stationError)
+    }, tr('layoutsView.saveFailed'), stationError)
     stationSaving.value = false
     if (saved) {
       if (wasLocal && savedStation) { setLocalWorkstation(savedStation); syncLocal() }
-      ElMessage.success(tr('layoutsView.kcdfab9')); stationVisible.value = false; await load()
+      ElMessage.success(tr('layoutsView.saved')); stationVisible.value = false; await load()
     }
   }
   async function removeStation(row: HmiWorkstation): Promise<void> {
-    try { await ElMessageBox.confirm(tr('layoutsView.k54ad42', [row.name]), tr('layoutsView.k3755f5'), { type: 'warning' }) } catch { return }
+    try { await ElMessageBox.confirm(tr('layoutsView.deleteWorkstation', [row.name]), tr('layoutsView.delete'), { type: 'warning' }) } catch { return }
     if (await guardDelete(() => hmiLayoutApi.removeWorkstation(row.id, row.updatedTs))) {
       if (isLocalWorkstation(row)) { setLocalWorkstation(null); syncLocal() }
       await load()
     }
   }
-  function setLocal(station: HmiWorkstation | null): void { setLocalWorkstation(station); syncLocal(); ElMessage.success(station ? tr('layoutsView.k0a2885', [station.name]) : tr('layoutsView.k7507bc')) }
+  function setLocal(station: HmiWorkstation | null): void { setLocalWorkstation(station); syncLocal(); ElMessage.success(station ? tr('layoutsView.pcRegisteredAs', [station.name]) : tr('layoutsView.localRegistrationCleared')) }
   function syncLocal(): void { local.value = getBinding() }
   onMounted(() => { void load(); window.addEventListener('beforeunload', beforeUnload) })
   onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))

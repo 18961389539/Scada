@@ -21,7 +21,7 @@ import { tr } from '../../i18n'
 
 const props = withDefaults(defineProps<{ document: HmiLayoutDocument; screenNames?: ReadonlyMap<number, string>; limit?: number; compact?: boolean }>(), { limit: 2, compact: false })
 const monitors = computed(() => props.document.monitors.slice(0, props.limit).map(contentMonitor))
-const kindKeys = { screen: 'layoutsView.k8a1840', alarmList: 'layoutsView.k459887', navigation: 'layoutsView.k6be0ed', alarmBanner: 'layoutsView.k77911d' }
+const kindKeys = { screen: 'layoutsView.processScreens', alarmList: 'layoutsView.alarmList', navigation: 'layoutsView.screenDirectory', alarmBanner: 'layoutsView.alarmBanner' }
 function regionLabel(region: HmiRegion): string {
   return region.kind === 'screen' ? props.screenNames?.get(region.screenId ?? -1) || tr('layoutImprovements.unavailableScreen', [region.screenId ?? '—']) : tr(kindKeys[region.kind])
 }

@@ -2,11 +2,11 @@
   <div class="page"><div class="panel">
     <div class="toolbar">
       <h3>{{ $t('controlView.rules') }}</h3>
-      <el-tooltip :content="$t('controlView.kb7e396')" placement="bottom-start" :show-after="200">
+      <el-tooltip :content="$t('controlView.everyWriteFromRealtimeScreens')" placement="bottom-start" :show-after="200">
         <el-icon class="info-icon"><InfoFilled /></el-icon>
       </el-tooltip>
       <span class="spacer" />
-      <el-button @click="refresh()">{{ $t('controlView.k38108e') }}</el-button>
+      <el-button @click="refresh()">{{ $t('controlView.refresh') }}</el-button>
     </div>
     <el-alert class="control-write-hint" type="info" :closable="false" show-icon data-test="control-write-hint" :title="$t('controlUx.writeHint')">
       <div class="control-write-links">
@@ -18,157 +18,157 @@
     <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
     <el-alert v-if="mobileBlocked" type="warning" :closable="false" show-icon :title="$t('screenRuntime.mobileControlBlocked')" data-test="mobile-control-blocked" style="margin-bottom: 8px" />
     <el-tabs v-model="tab">
-      <el-tab-pane :label="$t('controlView.k4bcbaa', [pending.length])" name="requests">
+      <el-tab-pane :label="$t('controlView.pendingApproval2', [pending.length])" name="requests">
         <p v-if="orderedRequests.length" class="tiny muted control-kbd-hint" data-test="control-kbd-hint">{{ $t('controlUx.kbdRequests') }}</p>
-        <el-table :data="orderedRequests" size="small" row-key="request.id" data-test="control-requests" :row-class-name="requestRowClass" :empty-text="loadError && !requests.length ? loadError : $t('controlView.k7d3e31')">
-          <el-table-column :label="$t('controlView.k163aec')" min-width="220" show-overflow-tooltip><template #default="{ row }">
+        <el-table :data="orderedRequests" size="small" row-key="request.id" data-test="control-requests" :row-class-name="requestRowClass" :empty-text="loadError && !requests.length ? loadError : $t('controlView.noApprovalRequests')">
+          <el-table-column :label="$t('controlView.content')" min-width="220" show-overflow-tooltip><template #default="{ row }">
             <span v-if="row.request.kind === 'command'">{{ tagName(row.request.tagId) }} ← <strong>{{ row.request.value }}</strong></span>
-            <span v-else-if="row.request.kind === 'recipe'">{{ $t('controlView.kaed0af', [row.recipe?.recipeName, row.recipe?.version]) }}
+            <span v-else-if="row.request.kind === 'recipe'">{{ $t('controlView.recipeV', [row.recipe?.recipeName, row.recipe?.version]) }}
               <div v-for="r in row.recipe?.results ?? []" :key="r.key" class="tiny">{{ r.name }} ← <strong>{{ r.target }}</strong></div></span>
-            <span v-else>{{ $t('controlView.k9038ea', [row.sequenceName]) }}</span>
+            <span v-else>{{ $t('controlView.sequence', [row.sequenceName]) }}</span>
             <div class="tiny muted">{{ row.request.source }}</div>
           </template></el-table-column>
-          <el-table-column :label="$t('controlView.kbfdd7d')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.request.requestedBy }} · {{ formatTime(row.request.requestedTs) }}</span></template></el-table-column>
+          <el-table-column :label="$t('controlView.request')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.request.requestedBy }} · {{ formatTime(row.request.requestedTs) }}</span></template></el-table-column>
           <el-table-column :label="$t('controlView.remaining')" width="120" data-test="request-expiry" show-overflow-tooltip><template #default="{ row }">
             <span v-if="row.request.status === 'Pending'" class="tiny" :class="expiringSoon(row.request.expiresTs) ? 'tag-fail' : 'muted'">
               {{ remaining(row.request.expiresTs) }}
             </span>
             <span v-else class="muted tiny">-</span>
           </template></el-table-column>
-          <el-table-column :label="$t('controlView.k62e951')" width="100" show-overflow-tooltip>
+          <el-table-column :label="$t('controlView.status')" width="100" show-overflow-tooltip>
             <template #default="{ row }">
               <el-tag
                 size="small" :class="{ 'tag-quiet': listedType(statusType, requestStatus(row.request)) == null }"
                 :type="listedType(statusType, requestStatus(row.request))">{{ statusLabels[requestStatus(row.request)] ?? row.request.status }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('controlView.k0a2c91')" min-width="200" show-overflow-tooltip>
+          <el-table-column :label="$t('controlView.result')" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="tiny">{{ row.request.decidedBy ? `${row.request.decidedBy}：` : '' }}{{ row.request.resultMessage ?? row.request.comment ?? '' }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('controlView.kf3ea6d')" width="190"><template #default="{ row }">
+          <el-table-column :label="$t('controlView.actions')" width="190"><template #default="{ row }">
             <template v-if="requestStatus(row.request) === 'Pending'">
-              <el-button v-if="!row.mine" size="small" type="primary" :disabled="mobileBlocked" :loading="deciding.has(row.request.id)" :data-test="`approve-${row.request.id}`" @click="decide(row, true)">{{ $t('controlView.kea39c9') }}</el-button>
-              <el-button size="small" :disabled="mobileBlocked || deciding.has(row.request.id)" :data-test="`reject-${row.request.id}`" @click="decide(row, false)">{{ row.mine ? $t('controlView.kf16418') : $t('controlView.k21ec78') }}</el-button>
+              <el-button v-if="!row.mine" size="small" type="primary" :disabled="mobileBlocked" :loading="deciding.has(row.request.id)" :data-test="`approve-${row.request.id}`" @click="decide(row, true)">{{ $t('controlView.approveExecution') }}</el-button>
+              <el-button size="small" :disabled="mobileBlocked || deciding.has(row.request.id)" :data-test="`reject-${row.request.id}`" @click="decide(row, false)">{{ row.mine ? $t('controlView.withdraw') : $t('controlView.reject') }}</el-button>
             </template>
           </template></el-table-column>
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane :label="$t('controlView.k8d2356')" name="lockouts">
+      <el-tab-pane :label="$t('controlView.tagOut')" name="lockouts">
         <div class="toolbar">
-          <el-select v-model="lockForm.target" filterable :placeholder="$t('controlView.k1eeca1')" style="width: 260px" data-test="lock-target">
-            <el-option-group :label="$t('controlView.k01f2c1')"><el-option v-for="d in controllableDevices" :key="`d${d.id}`" :value="`d${d.id}`" :label="d.name" /></el-option-group>
-            <el-option-group :label="$t('controlView.k8cff1c')"><el-option v-for="t in controllableTags" :key="`t${t.id}`" :value="`t${t.id}`" :label="tagName(t.id)" /></el-option-group>
+          <el-select v-model="lockForm.target" filterable :placeholder="$t('controlView.deviceTag')" style="width: 260px" data-test="lock-target">
+            <el-option-group :label="$t('controlView.device')"><el-option v-for="d in controllableDevices" :key="`d${d.id}`" :value="`d${d.id}`" :label="d.name" /></el-option-group>
+            <el-option-group :label="$t('controlView.tags')"><el-option v-for="t in controllableTags" :key="`t${t.id}`" :value="`t${t.id}`" :label="tagName(t.id)" /></el-option-group>
           </el-select>
-          <el-select v-model="lockForm.kind" style="width: 120px"><el-option value="NoOperate" :label="$t('controlView.k7966a0')" /><el-option value="Maintenance" :label="$t('controlView.k3799ee')" /></el-select>
-          <el-input v-model="lockForm.reason" :placeholder="$t('controlView.k3cfd71')" style="width: 240px" maxlength="200" data-test="lock-reason" />
-          <el-button type="danger" :disabled="mobileBlocked || !lockForm.target || !lockForm.reason.trim() || actionBusy.has('lock:place')" :loading="actionBusy.has('lock:place')" data-test="lock-place" @click="placeLock()">{{ $t('controlView.k8d2356') }}</el-button>
-          <span class="spacer" /><el-checkbox v-model="showRemoved" @change="loadLockouts()">{{ $t('controlView.k634f10') }}</el-checkbox>
+          <el-select v-model="lockForm.kind" style="width: 120px"><el-option value="NoOperate" :label="$t('controlView.doNotOperate')" /><el-option value="Maintenance" :label="$t('controlView.underMaintenance')" /></el-select>
+          <el-input v-model="lockForm.reason" :placeholder="$t('controlView.tagOutReason')" style="width: 240px" maxlength="200" data-test="lock-reason" />
+          <el-button type="danger" :disabled="mobileBlocked || !lockForm.target || !lockForm.reason.trim() || actionBusy.has('lock:place')" :loading="actionBusy.has('lock:place')" data-test="lock-place" @click="placeLock()">{{ $t('controlView.tagOut') }}</el-button>
+          <span class="spacer" /><el-checkbox v-model="showRemoved" @change="loadLockouts()">{{ $t('controlView.showRemovedTagOuts') }}</el-checkbox>
         </div>
         <p v-if="lockouts.length" class="tiny muted control-kbd-hint">{{ $t('controlUx.kbdLockouts') }}</p>
-        <el-table :data="lockouts" size="small" row-key="id" data-test="lockouts" :row-class-name="lockoutRowClass" :empty-text="loadError && !lockouts.length ? loadError : $t('controlView.k1aab4e')">
-          <el-table-column :label="$t('controlView.k539cb3')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.deviceId ? $t('controlView.k065e16', [deviceName(row.deviceId)]) : $t('controlView.k87f55c', [tagName(row.tagId)]) }}</template></el-table-column>
-          <el-table-column :label="$t('controlView.k265dc5')" width="100" show-overflow-tooltip>
+        <el-table :data="lockouts" size="small" row-key="id" data-test="lockouts" :row-class-name="lockoutRowClass" :empty-text="loadError && !lockouts.length ? loadError : $t('controlView.noActiveTagOuts')">
+          <el-table-column :label="$t('controlView.object')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.deviceId ? $t('controlView.device2', [deviceName(row.deviceId)]) : $t('controlView.tag2', [tagName(row.tagId)]) }}</template></el-table-column>
+          <el-table-column :label="$t('controlView.tag')" width="100" show-overflow-tooltip>
             <template #default="{ row }">
-              <el-tag size="small" :type="row.kind === 'NoOperate' ? 'danger' : 'warning'">{{ row.kind === 'NoOperate' ? $t('controlView.k7966a0') : $t('controlView.k3799ee') }}</el-tag>
+              <el-tag size="small" :type="row.kind === 'NoOperate' ? 'danger' : 'warning'">{{ row.kind === 'NoOperate' ? $t('controlView.doNotOperate') : $t('controlView.underMaintenance') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="reason" :label="$t('controlView.k1ff9c3')" min-width="160" show-overflow-tooltip />
-          <el-table-column :label="$t('controlView.k8d2356')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placedBy }} · {{ formatTime(row.placedTs) }}</span></template></el-table-column>
-          <el-table-column :label="$t('controlView.k0e3083')" min-width="160"><template #default="{ row }">
+          <el-table-column prop="reason" :label="$t('controlView.reason')" min-width="160" show-overflow-tooltip />
+          <el-table-column :label="$t('controlView.tagOut')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.placedBy }} · {{ formatTime(row.placedTs) }}</span></template></el-table-column>
+          <el-table-column :label="$t('controlView.removeTagOut')" min-width="160"><template #default="{ row }">
             <span v-if="row.removedTs" class="tiny">{{ row.removedBy }} · {{ formatTime(row.removedTs) }} · {{ row.removeReason }}</span>
-            <el-button v-else-if="canRemoveLock(row)" size="small" :disabled="mobileBlocked" :loading="actionBusy.has('lock:' + row.id)" :data-test="`unlock-${row.id}`" @click="removeLock(row)">{{ $t('controlView.k0e3083') }}</el-button>
+            <el-button v-else-if="canRemoveLock(row)" size="small" :disabled="mobileBlocked" :loading="actionBusy.has('lock:' + row.id)" :data-test="`unlock-${row.id}`" @click="removeLock(row)">{{ $t('controlView.removeTagOut') }}</el-button>
           </template></el-table-column>
         </el-table>
         <el-button v-if="lockoutsMore" :loading="lockoutsLoadingOlder" data-test="lockouts-older" @click="loadOlderLockouts">{{ $t('designReview2.loadOlder') }}</el-button>
-        <p class="tiny muted">{{ $t('controlView.kc26b48') }}</p>
+        <p class="tiny muted">{{ $t('controlView.doNotOperateTagBlocks') }}</p>
       </el-tab-pane>
 
-      <el-tab-pane :label="$t('controlView.k0e9ffe')" name="modes">
+      <el-tab-pane :label="$t('controlView.controlOwnership')" name="modes">
         <el-table :data="devices" size="small" data-test="modes">
-          <el-table-column prop="name" :label="$t('controlView.k01f2c1')" min-width="160" show-overflow-tooltip />
-          <el-table-column :label="$t('controlView.k0e9ffe')" width="120" show-overflow-tooltip>
+          <el-table-column prop="name" :label="$t('controlView.device')" min-width="160" show-overflow-tooltip />
+          <el-table-column :label="$t('controlView.controlOwnership')" width="120" show-overflow-tooltip>
             <template #default="{ row }">
               <el-tag
                 size="small" :class="{ 'tag-quiet': modesReady && modeOf(row.id)?.mode !== 'Local' }"
                 :type="!modesReady ? 'info' : modeOf(row.id)?.mode === 'Local' ? 'warning' : undefined"
-                :data-test="`mode-state-${row.id}`">{{ !modesReady ? $t('operationsReview.modeUnknown') : modeOf(row.id)?.mode === 'Local' ? $t('controlView.kee521f') : $t('controlView.k801947') }}</el-tag>
+                :data-test="`mode-state-${row.id}`">{{ !modesReady ? $t('operationsReview.modeUnknown') : modeOf(row.id)?.mode === 'Local' ? $t('controlView.local') : $t('controlView.remote') }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('controlView.k0ca7ec')" min-width="220" show-overflow-tooltip>
+          <el-table-column :label="$t('controlView.lastSwitchover')" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="modeOf(row.id)" class="tiny">{{ modeOf(row.id)!.changedBy }} · {{ formatTime(modeOf(row.id)!.changedTs) }} · {{ modeOf(row.id)!.reason }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('controlView.kf3ea6d')" width="140"><template #default="{ row }">
+          <el-table-column :label="$t('controlView.actions')" width="140"><template #default="{ row }">
             <el-button
               v-if="canControlDevice(row.id)" size="small" :disabled="mobileBlocked || !modesReady"
-              :loading="changingModes.has(row.id)" :data-test="`mode-${row.id}`" @click="toggleMode(row.id)">{{ !modesReady ? $t('operationsReview.modeUnknown') : $t('controlView.kb3190e', [modeOf(row.id)?.mode === 'Local' ? $t('controlView.k801947') : $t('controlView.kee521f')]) }}</el-button>
+              :loading="changingModes.has(row.id)" :data-test="`mode-${row.id}`" @click="toggleMode(row.id)">{{ !modesReady ? $t('operationsReview.modeUnknown') : $t('controlView.switch', [modeOf(row.id)?.mode === 'Local' ? $t('controlView.remote') : $t('controlView.local')]) }}</el-button>
           </template></el-table-column>
         </el-table>
-        <p class="tiny muted">{{ $t('controlView.k4ac15d') }}</p>
+        <p class="tiny muted">{{ $t('controlView.localFieldHasTakenOver') }}</p>
       </el-tab-pane>
 
-      <el-tab-pane :label="$t('controlView.k31d7f3')" name="sequences">
-        <div class="toolbar"><el-button v-if="configurableAreas.length" type="primary" data-test="sequence-new" @click="editSequence()">{{ $t('controlView.k69e7ba') }}</el-button></div>
-        <el-table :data="sequences" size="small" data-test="sequences" :empty-text="loadError && !sequences.length ? loadError : $t('controlView.kdf719b')">
-          <el-table-column prop="name" :label="$t('controlView.k1be7ae')" min-width="160" show-overflow-tooltip />
-          <el-table-column :label="$t('controlView.kd13bfa')" min-width="260" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ stepsSummary(row.steps) }}</span></template></el-table-column>
-          <el-table-column :label="$t('controlView.kb38c92')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.dualApproval ? $t('controlView.k1b5fdf') : '-' }}</template></el-table-column>
-          <el-table-column :label="$t('controlView.kf3ea6d')" width="300"><template #default="{ row }">
-            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :disabled="mobileBlocked" :loading="actionBusy.has('start:' + row.id)" :data-test="`sequence-start-${row.id}`" @click="startSequence(row)">{{ $t('controlView.k28febb') }}</el-button>
+      <el-tab-pane :label="$t('controlView.sequences')" name="sequences">
+        <div class="toolbar"><el-button v-if="configurableAreas.length" type="primary" data-test="sequence-new" @click="editSequence()">{{ $t('controlView.newSequence') }}</el-button></div>
+        <el-table :data="sequences" size="small" data-test="sequences" :empty-text="loadError && !sequences.length ? loadError : $t('controlView.noSequencesYet')">
+          <el-table-column prop="name" :label="$t('controlView.name')" min-width="160" show-overflow-tooltip />
+          <el-table-column :label="$t('controlView.steps')" min-width="260" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ stepsSummary(row.steps) }}</span></template></el-table-column>
+          <el-table-column :label="$t('controlView.approve2')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.dualApproval ? $t('controlView.dual') : '-' }}</template></el-table-column>
+          <el-table-column :label="$t('controlView.actions')" width="300"><template #default="{ row }">
+            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :disabled="mobileBlocked" :loading="actionBusy.has('start:' + row.id)" :data-test="`sequence-start-${row.id}`" @click="startSequence(row)">{{ $t('controlView.execute') }}</el-button>
             <el-button v-if="canControlArea(row.areaId)" size="small" :disabled="mobileBlocked" :data-test="`sequence-start-batch-${row.id}`" @click="startAsBatch(row)">{{ $t('productionBatches.startAsBatch') }}</el-button>
-            <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editSequence(row)">{{ $t('controlView.ka7f814') }}</el-button>
-            <el-button v-if="canConfigureArea(row.areaId)" size="small" type="danger" @click="removeSequence(row)">{{ $t('controlView.k3755f5') }}</el-button>
+            <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editSequence(row)">{{ $t('controlView.edit') }}</el-button>
+            <el-button v-if="canConfigureArea(row.areaId)" size="small" type="danger" @click="removeSequence(row)">{{ $t('controlView.delete') }}</el-button>
           </template></el-table-column>
         </el-table>
-        <h4>{{ $t('controlView.k24fb42') }}</h4>
+        <h4>{{ $t('controlView.runRecords') }}</h4>
         <p v-if="runs.length" class="tiny muted control-kbd-hint">{{ $t('controlUx.kbdRuns') }}</p>
-        <el-table :data="runs" size="small" row-key="id" data-test="runs" :row-class-name="runRowClass" :empty-text="loadError && !runs.length ? loadError : $t('controlView.k58c81e')">
-          <el-table-column :label="$t('controlView.k0c3acd')" min-width="160" show-overflow-tooltip><template #default="{ row }">#{{ row.id }} {{ row.sequenceName }}</template></el-table-column>
-          <el-table-column :label="$t('controlView.k62e951')" width="90" show-overflow-tooltip>
+        <el-table :data="runs" size="small" row-key="id" data-test="runs" :row-class-name="runRowClass" :empty-text="loadError && !runs.length ? loadError : $t('controlView.noRunRecordsYet')">
+          <el-table-column :label="$t('controlView.run')" min-width="160" show-overflow-tooltip><template #default="{ row }">#{{ row.id }} {{ row.sequenceName }}</template></el-table-column>
+          <el-table-column :label="$t('controlView.status')" width="90" show-overflow-tooltip>
             <template #default="{ row }">
               <el-tag
                 size="small" :class="{ 'tag-quiet': listedType(runType, row.status) == null }" :type="listedType(runType, row.status)"
                 :data-test="`run-status-${row.id}`">{{ runLabels[row.status] ?? row.status }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('controlView.kd13bfa')" min-width="320" show-overflow-tooltip><template #default="{ row }">
+          <el-table-column :label="$t('controlView.steps')" min-width="320" show-overflow-tooltip><template #default="{ row }">
             <div v-for="s in row.steps" :key="s.index" class="tiny">
-              <el-tag size="small" :class="{ 'tag-quiet': listedType(stepType, s.status) == null }" :type="listedType(stepType, s.status)">{{ stepLabels[s.status] ?? s.status }}</el-tag> {{ s.stepId ?? s.index }}. {{ s.name }}<span v-if="(s.executions ?? 0) > 1" class="muted">{{ $t('controlView.k61803b', [s.executions]) }}</span> <span class="muted">{{ s.message }}</span>
+              <el-tag size="small" :class="{ 'tag-quiet': listedType(stepType, s.status) == null }" :type="listedType(stepType, s.status)">{{ stepLabels[s.status] ?? s.status }}</el-tag> {{ s.stepId ?? s.index }}. {{ s.name }}<span v-if="(s.executions ?? 0) > 1" class="muted">{{ $t('controlView.times2', [s.executions]) }}</span> <span class="muted">{{ s.message }}</span>
             </div>
           </template></el-table-column>
-          <el-table-column :label="$t('controlView.k28febb')" min-width="170" show-overflow-tooltip>
+          <el-table-column :label="$t('controlView.execute')" min-width="170" show-overflow-tooltip>
             <template #default="{ row }">
-              <span class="tiny">{{ row.startedBy }}{{ row.approvedBy ? $t('controlView.kabef81', [row.approvedBy]) : '' }} · {{ formatTime(row.startedTs) }}</span>
+              <span class="tiny">{{ row.startedBy }}{{ row.approvedBy ? $t('controlView.approval', [row.approvedBy]) : '' }} · {{ formatTime(row.startedTs) }}</span>
               <div class="tiny muted">{{ row.message }}</div>
             </template>
           </el-table-column>
           <el-table-column label="" width="190">
             <template #default="{ row }">
-              <el-button size="small" link :data-test="`run-flow-${row.id}`" @click="openRunFlow(row)">{{ $t('controlView.k3bffba') }}</el-button>
+              <el-button size="small" link :data-test="`run-flow-${row.id}`" @click="openRunFlow(row)">{{ $t('controlView.flow') }}</el-button>
               <el-button
                 v-if="(row.status === 'Failed' || row.status === 'Aborted') && sequences.some(s => s.id === row.sequenceId) && canControlArea(row.areaId)"
                 size="small" link type="primary" :disabled="mobileBlocked" :data-test="`run-rerun-${row.id}`" @click="rerunRun(row)">{{ $t('controlUx.rerun') }}</el-button>
-              <el-button v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked" @click="abort(row)">{{ $t('controlView.k67847e') }}</el-button>
+              <el-button v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" :disabled="mobileBlocked" @click="abort(row)">{{ $t('controlView.abort') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
         <el-button v-if="runsMore" :loading="runsLoadingOlder" data-test="runs-older" @click="loadOlderRuns">{{ $t('designReview2.loadOlder') }}</el-button>
       </el-tab-pane>
 
-      <el-tab-pane :label="$t('controlView.k6a4d18')" name="points">
+      <el-tab-pane :label="$t('controlView.controlPolicies')" name="points">
         <div class="toolbar">
-          <el-select v-model="pointTag" filterable :placeholder="$t('controlView.k76ac2d')" style="width: 280px" data-test="point-tag"><el-option v-for="t in configurableTags" :key="t.id" :value="t.id" :label="tagName(t.id)" /></el-select>
-          <el-button :disabled="!pointTag || !canConfigureTag(pointTag)" data-test="point-edit" @click="editPoint(pointTag!)">{{ $t('controlView.kd7d7ce') }}</el-button>
+          <el-select v-model="pointTag" filterable :placeholder="$t('controlView.selectWritableTag')" style="width: 280px" data-test="point-tag"><el-option v-for="t in configurableTags" :key="t.id" :value="t.id" :label="tagName(t.id)" /></el-select>
+          <el-button :disabled="!pointTag || !canConfigureTag(pointTag)" data-test="point-edit" @click="editPoint(pointTag!)">{{ $t('controlView.configuration') }}</el-button>
         </div>
-        <el-table :data="points" size="small" data-test="points" :empty-text="loadError && !points.length ? loadError : $t('controlView.kd68130')">
-          <el-table-column :label="$t('controlView.k8cff1c')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ tagName(row.tagId) }}</template></el-table-column>
-          <el-table-column :label="$t('controlView.kf3c498')" min-width="360" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ pointSummary(row) }}</span></template></el-table-column>
-          <el-table-column :label="$t('controlView.kf3ea6d')" width="150"><template #default="{ row }">
-            <el-button v-if="canConfigureTag(row.tagId)" size="small" @click="editPoint(row.tagId)">{{ $t('controlView.ka7f814') }}</el-button><el-button v-if="canConfigureTag(row.tagId)" size="small" type="danger" @click="removePoint(row.tagId)">{{ $t('controlView.k3755f5') }}</el-button>
+        <el-table :data="points" size="small" data-test="points" :empty-text="loadError && !points.length ? loadError : $t('controlView.noControlPoliciesYetUnconfigured')">
+          <el-table-column :label="$t('controlView.tags')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ tagName(row.tagId) }}</template></el-table-column>
+          <el-table-column :label="$t('controlView.policy')" min-width="360" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ pointSummary(row) }}</span></template></el-table-column>
+          <el-table-column :label="$t('controlView.actions')" width="150"><template #default="{ row }">
+            <el-button v-if="canConfigureTag(row.tagId)" size="small" @click="editPoint(row.tagId)">{{ $t('controlView.edit') }}</el-button><el-button v-if="canConfigureTag(row.tagId)" size="small" type="danger" @click="removePoint(row.tagId)">{{ $t('controlView.delete') }}</el-button>
           </template></el-table-column>
         </el-table>
       </el-tab-pane>
@@ -179,7 +179,7 @@
 
   <SequenceEditorDialog ref="sequenceDialog" :areas="configurableAreas" :tags="configurableTags" :tag-name="tagName" :describe-step="describeStep" @saved="reloadSequences" />
 
-  <el-dialog v-model="runFlowVisible" :title="runFlow ? $t('controlView.k27f0ec', [runFlow.id, runFlow.sequenceName, runLabels[runFlow.status] ?? runFlow.status]) : ''" width="1000px" data-test="run-flow-dialog" @opened="fitRunFlow">
+  <el-dialog v-model="runFlowVisible" :title="runFlow ? $t('controlView.run2', [runFlow.id, runFlow.sequenceName, runLabels[runFlow.status] ?? runFlow.status]) : ''" width="1180px" data-test="run-flow-dialog" @opened="fitRunFlow">
     <div v-if="runFlow && runFlowChartPending" v-loading="true" style="min-height: 80px" data-test="run-flow-pending" />
     <template v-else-if="runFlow && runFlowSteps">
       <div v-if="runFlowFailure" class="run-failure" :class="runFlow.status === 'Failed' ? 'is-failed' : 'is-aborted'" data-test="run-failure">
@@ -193,10 +193,41 @@
         <p class="run-failure-advice" data-test="run-failure-advice">{{ $t(runFlow.status === 'Aborted' ? 'controlUx.runAdviceAborted' : 'controlUx.runAdviceFailed') }}</p>
       </div>
       <!-- 有摘要块时把画布收窄，总高度与原来持平，避免流程图被挤出可视区 -->
-      <SequenceFlow ref="runFlowRef" :steps="runFlowSteps" :results="runFlow.steps" :describe="describeStep" :height="runFlowFailure ? 440 : 520" />
-      <p v-if="runFlowRevisionChanged" class="tiny muted" data-test="run-flow-stale">{{ $t('controlView.k00bc51') }}</p>
+      <div class="run-flow-body">
+        <div class="run-flow-chart">
+          <SequenceFlow v-model="runFlowStepId" ref="runFlowRef" :steps="runFlowSteps" :results="runFlow.steps" :describe="describeStep" :height="runFlowFailure ? 440 : 520" @show-history="revealRunHistory" />
+        </div>
+        <aside class="run-step" data-test="run-step">
+          <template v-if="runFlowStep">
+            <div class="run-step-head">
+              <strong data-test="run-step-title">{{ runFlowStep.id }} · {{ runFlowStep.name }}</strong>
+              <el-tag size="small" data-test="run-step-status">{{ stepLabels[runFlowStep.status] ?? runFlowStep.status }}</el-tag>
+            </div>
+            <p class="run-step-message" data-test="run-step-message">{{ runFlowStep.message || $t('controlUx.stepNoMessage') }}</p>
+            <dl>
+              <div><dt>{{ $t('controlUx.stepStarted') }}</dt><dd data-test="run-step-started">{{ formatTime(runFlowStep.startedTs) }}</dd></div>
+              <div><dt>{{ $t('controlUx.stepEnded') }}</dt><dd data-test="run-step-ended">{{ runFlowStep.status === 'running' ? $t('controlUx.stepRunning') : formatTime(runFlowStep.endedTs) }}</dd></div>
+              <div v-if="runFlowStep.duration"><dt>{{ $t('controlUx.stepDuration') }}</dt><dd data-test="run-step-duration">{{ runFlowStep.duration }}</dd></div>
+              <div v-if="runFlowStep.tagId != null"><dt>{{ $t('controlUx.stepValue') }}</dt><dd data-test="run-step-value">{{ tagName(runFlowStep.tagId) }} ← {{ runFlowStep.value }}</dd></div>
+              <div><dt>{{ $t('controlUx.stepExecutions') }}</dt><dd data-test="run-step-executions">{{ runFlowStep.executions }}</dd></div>
+            </dl>
+            <div v-if="runFlowStep.executions > 1 && !runFlowStep.recentPending" data-test="run-step-history">
+              <p class="tiny muted">{{ runFlowStep.recent.length === 0 ? $t('controlUx.stepRecentMissing') : (runFlowStep.recent.length < runFlowStep.executions ? $t('controlUx.stepRecentOf', [runFlowStep.recent.length, runFlowStep.executions]) : $t('controlUx.stepRecent')) }}</p>
+              <ol v-if="runFlowStep.recent.length" class="run-step-history">
+                <li v-for="pass in runFlowStep.recent" :key="pass.execution" :data-test="`run-step-pass-${pass.execution}`">
+                  <div class="run-step-pass"><strong>#{{ pass.execution }}</strong><span>{{ stepLabels[pass.status] ?? pass.status }}</span><span v-if="pass.duration">{{ pass.duration }}</span></div>
+                  <div class="tiny" data-test="run-step-pass-exit">{{ pass.exit }}</div>
+                  <div v-if="pass.message" class="tiny muted">{{ pass.message }}</div>
+                </li>
+              </ol>
+            </div>
+          </template>
+          <p v-else class="tiny muted" data-test="run-step-empty">{{ $t('controlUx.stepPick') }}</p>
+        </aside>
+      </div>
+      <p v-if="runFlowRevisionChanged" class="tiny muted" data-test="run-flow-stale">{{ $t('controlView.sequenceDefinitionChangedAfterRun') }}</p>
     </template>
-    <p v-else class="muted">{{ $t('controlView.kf65452') }}</p>
+    <p v-else class="muted">{{ $t('controlView.sequenceDefinitionWasDeletedFlow') }}</p>
     <template #footer>
       <el-button @click="runFlowVisible = false">{{ $t('controlUx.close') }}</el-button>
       <el-button v-if="runFlowFailure && runFlowSequence && canControlArea(runFlow!.areaId)" type="primary" :disabled="mobileBlocked" data-test="run-rerun" @click="rerunRun(runFlow!)">{{ $t('controlUx.rerun') }}</el-button>
@@ -211,7 +242,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled } from '@element-plus/icons-vue'
 import { areaApi, deviceApi, tagApi } from '../api'
-import { controlApi, type ControlLockout, type ControlPoint, type ControlRequest, type ControlRun, type ControlSequence, type ControlStep, type DeviceControlState } from '../api/control'
+import { controlApi, type ControlLockout, type ControlPoint, type ControlRequest, type ControlRun, type ControlSequence, type ControlStep, type ControlStepResult, type DeviceControlState } from '../api/control'
 import { isPendingControlRequest, usePendingApprovals } from '../composables/pendingApprovals'
 import { commandErrorMessage, continueFrom, errorMessage } from '../api/http'
 import type { RecipeDownload } from '../api/recipes'
@@ -341,11 +372,11 @@ const writableTags = computed(() => tags.value.filter(x => x.writable && x.devic
 const configurableTags = computed(() => writableTags.value.filter(t => canConfigureTag(t.id)))
 const controllableTags = computed(() => writableTags.value.filter(t => canControlTag(t.id)))
 const controllableDevices = computed(() => devices.value.filter(d => canControlDevice(d.id)))
-const statusLabels: Record<string, string> = { Pending: tr('controlView.k4607ba'), Executing: tr('controlView.k1f425b'), Executed: tr('controlView.kab1f36'), Failed: tr('controlView.k3e3c80'), Rejected: tr('controlView.ke944e4'), Expired: tr('controlView.k411ebf'), Cancelled: tr('controlView.kc05f5f') }
+const statusLabels: Record<string, string> = { Pending: tr('controlView.pendingApproval'), Executing: tr('controlView.running'), Executed: tr('controlView.executed'), Failed: tr('controlView.failed'), Rejected: tr('controlView.rejected'), Expired: tr('controlView.timedOut'), Cancelled: tr('controlView.withdrawn') }
 const statusType: Record<string, 'warning' | 'danger' | 'info' | undefined> = { Pending: 'warning', Executing: 'warning', Executed: undefined, Failed: 'danger', Rejected: 'info', Expired: 'info', Cancelled: 'info' }
-const runLabels: Record<string, string> = { Running: tr('controlView.k594249'), Completed: tr('controlView.k33246f'), Failed: tr('controlView.k3e3c80'), Aborted: tr('controlView.k5c1747') }
+const runLabels: Record<string, string> = { Running: tr('controlView.running2'), Completed: tr('controlView.done'), Failed: tr('controlView.failed'), Aborted: tr('controlView.aborted') }
 const runType: Record<string, 'warning' | 'danger' | 'info' | undefined> = { Running: 'warning', Completed: undefined, Failed: 'danger', Aborted: 'info' }
-const stepLabels: Record<string, string> = { pending: tr('controlView.k25d23b'), running: tr('controlView.k1f425b'), done: tr('controlView.k33246f'), failed: tr('controlView.k3e3c80'), skipped: tr('controlView.k31a985') }
+const stepLabels: Record<string, string> = { pending: tr('controlView.wait2'), running: tr('controlView.running'), done: tr('controlView.done'), failed: tr('controlView.failed'), skipped: tr('controlView.skip') }
 const stepType: Record<string, 'warning' | 'danger' | 'info' | undefined> = { running: 'warning', done: undefined, failed: 'danger' }
 function listedType(map: Record<string, 'warning' | 'danger' | 'info' | undefined>, key: string): 'warning' | 'danger' | 'info' | undefined {
   return Object.hasOwn(map, key) ? map[key] : 'info'
@@ -358,11 +389,11 @@ function tagName(id: number | null): string {
 const modeOf = (deviceId: number) => modes.value.find(x => x.deviceId === deviceId)
 function pointSummary(p: ControlPoint): string {
   const parts: string[] = []
-  if (p.requireConfirm) parts.push(tr('controlView.k5930b5')); if (p.dualApproval) parts.push(tr('controlView.ke933e1', [p.approvalTimeoutSec]))
-  if (p.limitMin != null || p.limitMax != null) parts.push(tr('controlView.k0ddda5', [p.limitMin ?? '-', p.limitMax ?? '-']))
-  if (p.maxStep != null) parts.push(tr('controlView.kf1ec42', [p.maxStep])); if (p.permitExpression) parts.push(tr('controlView.kd9028d', [p.permitExpression]))
-  if (p.feedbackExpression) parts.push(tr('controlView.k51c036', [p.feedbackExpression, p.feedbackTimeoutMs]))
-  return parts.join('；') || tr('controlView.kb693a7')
+  if (p.requireConfirm) parts.push(tr('controlView.confirmationRequired')); if (p.dualApproval) parts.push(tr('controlView.dualApprovalS', [p.approvalTimeoutSec]))
+  if (p.limitMin != null || p.limitMax != null) parts.push(tr('controlView.limits', [p.limitMin ?? '-', p.limitMax ?? '-']))
+  if (p.maxStep != null) parts.push(tr('controlView.perStep', [p.maxStep])); if (p.permitExpression) parts.push(tr('controlView.permissive', [p.permitExpression]))
+  if (p.feedbackExpression) parts.push(tr('controlView.feedbackMs', [p.feedbackExpression, p.feedbackTimeoutMs]))
+  return parts.join('；') || tr('controlView.basicChecksOnly')
 }
 
 async function guard(action: () => Promise<unknown>, fallback: string, target: { value: string }): Promise<boolean> {
@@ -419,7 +450,7 @@ async function refresh(): Promise<void> {
     await loadLockouts()
     loadError.value = ''; requestsError.value = ''; runsError.value = ''
   } catch (e) {
-    loadError.value = errorMessage(e, tr('controlView.kf6b7a4'))
+    loadError.value = errorMessage(e, tr('controlView.failedLoad'))
   }
 }
 
@@ -437,9 +468,9 @@ async function decide(row: ControlRequestRow, approve: boolean): Promise<void> {
   try {
     // 弹窗会遮住表格：把请求摘要与剩余有效期带进来，避免看不到详情只能盲批
     const summary = tr('controlView.requestSummary', [describeRequest(row), r.requestedBy, formatTime(r.requestedTs), remaining(r.expiresTs)])
-    const prompt = approve ? `${summary} — ${tr('controlView.k72554c')}` : `${summary} — ${tr('controlView.ka2c8f8')}`
+    const prompt = approve ? `${summary} — ${tr('controlView.verifyTargetFieldBeforeApproving')}` : `${summary} — ${tr('controlView.note')}`
     let comment = ''
-    try { comment = (await ElMessageBox.prompt(prompt, approve ? tr('controlView.kea39c9') : tr('controlView.k0bf71b'), { inputValue: '', confirmButtonText: approve ? tr('controlView.k62e26d') : tr('controlView.kf526c8') })).value ?? '' }
+    try { comment = (await ElMessageBox.prompt(prompt, approve ? tr('controlView.approveExecution') : tr('controlView.rejectedWithdrawn'), { inputValue: '', confirmButtonText: approve ? tr('controlView.approve') : tr('controlView.ok') })).value ?? '' }
     catch { return }
     if (disposed) return
     if (!requestIsCurrent(r.id)) { actionError.value = tr('operationsReview.requestChanged'); return }
@@ -448,12 +479,12 @@ async function decide(row: ControlRequestRow, approve: boolean): Promise<void> {
     const decided = await guardCommand(async () => {
       if (approve) {
         const result = await controlApi.approve(r.id, comment)
-        if (result.runId) ElMessage.success(tr('controlView.kdca8dd', [result.runId]))
-        else if (r.kind === 'recipe') ElMessage.success(result.request.resultMessage ?? tr('controlView.k6ea386'))
-        else if (result.result?.success) ElMessage.success(tr('controlView.k82a465', [result.result.readBack]))
-        else actionError.value = result.result?.message ?? result.request.resultMessage ?? tr('controlView.k9746cf')
+        if (result.runId) ElMessage.success(tr('controlView.sequenceStartedRun', [result.runId]))
+        else if (r.kind === 'recipe') ElMessage.success(result.request.resultMessage ?? tr('controlView.approvedDownloadingRecipe'))
+        else if (result.result?.success) ElMessage.success(tr('controlView.executedReadBack', [result.result.readBack]))
+        else actionError.value = result.result?.message ?? result.request.resultMessage ?? tr('controlView.executionFailed')
       } else await controlApi.reject(r.id, comment)
-    }, tr('controlView.k09e424'), actionError)
+    }, tr('controlView.operationFailed'), actionError)
     await refresh()
     if (decided && !disposed) focusAfterDecision(r.id, queue)
   } finally { deciding.delete(r.id) }
@@ -478,8 +509,8 @@ async function placeLock(): Promise<void> {
   actionBusy.add(key)
   try {
     const id = Number(lockForm.target.slice(1))
-    if (await guardCommand(() => controlApi.placeLockout({ deviceId: lockForm.target.startsWith('d') ? id : null, tagId: lockForm.target.startsWith('t') ? id : null, kind: lockForm.kind, reason: lockForm.reason.trim() }), tr('controlView.k56fa45'), actionError)) {
-      ElMessage.success(tr('controlView.k127732')); lockForm.reason = ''; await loadLockouts()
+    if (await guardCommand(() => controlApi.placeLockout({ deviceId: lockForm.target.startsWith('d') ? id : null, tagId: lockForm.target.startsWith('t') ? id : null, kind: lockForm.kind, reason: lockForm.reason.trim() }), tr('controlView.tagOutFailed'), actionError)) {
+      ElMessage.success(tr('controlView.taggedOut')); lockForm.reason = ''; await loadLockouts()
     }
   } finally { actionBusy.delete(key) }
 }
@@ -490,9 +521,9 @@ async function removeLock(row: ControlLockout): Promise<void> {
   actionBusy.add(key)
   try {
     let reason = ''
-    try { reason = (await ElMessageBox.prompt(tr('controlView.k1c8743'), tr('controlView.k0e3083'), { inputPattern: /\S/, inputErrorMessage: tr('controlView.k44d98b') })).value }
+    try { reason = (await ElMessageBox.prompt(tr('controlView.removalNoteEGMaintenance'), tr('controlView.removeTagOut'), { inputPattern: /\S/, inputErrorMessage: tr('controlView.enterDescription') })).value }
     catch { return }
-    if (await guardCommand(() => controlApi.removeLockout(row.id, reason), tr('controlView.k40edec'), actionError)) { ElMessage.success(tr('controlView.kb0dfde')); await loadLockouts() }
+    if (await guardCommand(() => controlApi.removeLockout(row.id, reason), tr('controlView.failedRemoveTagOut'), actionError)) { ElMessage.success(tr('controlView.tagOutRemoved')); await loadLockouts() }
   } finally { actionBusy.delete(key) }
 }
 async function toggleMode(deviceId: number): Promise<void> {
@@ -502,10 +533,10 @@ async function toggleMode(deviceId: number): Promise<void> {
   const next = modeOf(deviceId)?.mode === 'Local' ? 'Remote' : 'Local'
   try {
     let reason = ''
-    try { reason = (await ElMessageBox.prompt(tr('controlView.kf81167', [deviceName(deviceId), next === 'Local' ? tr('controlView.k03d4f7') : tr('controlView.k801947')]), tr('controlView.k8010de'), { inputPattern: /\S/, inputErrorMessage: tr('controlView.k18169c') })).value }
+    try { reason = (await ElMessageBox.prompt(tr('controlView.switchReason', [deviceName(deviceId), next === 'Local' ? tr('controlView.localCenterCannotWrite') : tr('controlView.remote')]), tr('controlView.transferControl'), { inputPattern: /\S/, inputErrorMessage: tr('controlView.enterReason') })).value }
     catch { return }
     if (disposed || !modesReady.value) return
-    if (await guardCommand(() => controlApi.setMode(deviceId, next, reason), tr('controlView.k9e2fdc'), actionError) && !disposed) { ElMessage.success(tr('controlView.k1dfbf8')); await loadModes() }
+    if (await guardCommand(() => controlApi.setMode(deviceId, next, reason), tr('controlView.switchFailed'), actionError) && !disposed) { ElMessage.success(tr('controlView.switched')); await loadModes() }
   } finally { changingModes.delete(deviceId) }
 }
 
@@ -513,21 +544,26 @@ const pointTag = ref<number | null>(null)
 const pointDialog = ref<InstanceType<typeof ControlPointDialog>>()
 function editPoint(tagId: number): void { pointDialog.value?.open(tagId) }
 async function reloadPoints(): Promise<void> {
-  await guard(async () => { points.value = await controlApi.points() }, tr('controlView.kf6b7a4'), loadError)
+  await guard(async () => { points.value = await controlApi.points() }, tr('controlView.failedLoad'), loadError)
 }
 async function removePoint(tagId: number): Promise<void> {
-  try { await ElMessageBox.confirm(tr('controlView.k71549f', [tagName(tagId)]), tr('controlView.k3755f5'), { type: 'warning' }) } catch { return }
-  if (await guard(() => controlApi.removePoint(tagId), tr('controlView.k72250c'), actionError)) points.value = await controlApi.points()
+  try { await ElMessageBox.confirm(tr('controlView.deleteControlPolicyOnlyBasic', [tagName(tagId)]), tr('controlView.delete'), { type: 'warning' }) } catch { return }
+  if (await guard(() => controlApi.removePoint(tagId), tr('controlView.deleteFailed'), actionError)) points.value = await controlApi.points()
 }
 
-const stepTypeLabels: Record<string, string> = { write: tr('controlView.kc570f0'), wait: tr('controlView.k25d23b'), condition: tr('controlView.k315a7e'), parallel: tr('controlView.k090e93'), join: tr('controlView.k871c34'), jump: tr('controlView.k817b2f'), end: tr('controlView.k76b988') }
+const stepTypeLabels: Record<string, string> = { write: tr('controlView.writeTag'), wait: tr('controlView.wait2'), condition: tr('controlView.conditionBranch'), parallel: tr('controlView.parallel'), join: tr('controlView.join2'), jump: tr('controlView.jumpLoop'), end: tr('controlView.end') }
 const sequenceDialog = ref<InstanceType<typeof SequenceEditorDialog>>()
 async function editSequence(row?: ControlSequence): Promise<void> { (await whenMounted(sequenceDialog))?.open(row) }
 async function reloadSequences(): Promise<void> {
-  await guard(async () => { sequences.value = await controlApi.sequences() }, tr('controlView.kf6b7a4'), loadError)
+  await guard(async () => { sequences.value = await controlApi.sequences() }, tr('controlView.failedLoad'), loadError)
 }
-const runFlowVisible = ref(false), runFlowId = ref<number | null>(null)
-const runFlow = computed(() => runs.value.find(r => r.id === runFlowId.value) ?? null)
+const runFlowVisible = ref(false), runFlowId = ref<number | null>(null), runFlowStepId = ref<string | null>(null)
+// 列表接口每秒轮询且不返回每步的历史明细，弹窗打开后按需取单条详情；详情失败时回退列表数据。
+const runFlowDetail = ref<ControlRun | null>(null)
+const runFlow = computed(() => {
+  const detail = runFlowDetail.value
+  return detail && detail.id === runFlowId.value ? detail : runs.value.find(r => r.id === runFlowId.value) ?? null
+})
 const runFlowSequence = computed(() => sequences.value.find(s => s.id === runFlow.value?.sequenceId) ?? null)
 // undefined：单条运行还没返回；null：没有快照（旧运行）；数组：启动时冻结的步骤图。
 const runFlowDefinition = ref<ControlStep[] | null | undefined>(undefined)
@@ -539,19 +575,58 @@ const runFlowSteps = computed(() => {
   return runFlowSequence.value?.steps ?? null
 })
 const runFlowRevisionChanged = computed(() => runFlowDefinition.value === null && !!runFlow.value && !!runFlowSequence.value && runFlowSequence.value.updatedTs > runFlow.value.startedTs)
+// 旧运行的结果没有 stepId，按 index 回退到定义步骤；否则节点状态与选中联动会全部落空。
+function stepResultKey(step: ControlStepResult, steps?: ControlStep[] | null): string {
+  return step.stepId ?? steps?.[step.index]?.id ?? `#${step.index}`
+}
+const runFlowStep = computed(() => {
+  const id = runFlowStepId.value
+  const run = runFlow.value
+  if (!id || !run) return null
+  const result = run.steps.find(step => stepResultKey(step, runFlowSteps.value) === id)
+  const defined = runFlowSteps.value?.find(step => step.id === id)
+  if (!result && !defined) return null
+  const started = result?.startedTs ?? null
+  const ended = result?.endedTs ?? null
+  const end = ended ?? (result?.status === 'running' ? now.value : null)
+  return {
+    id,
+    name: result?.name || defined?.name || id,
+    status: result?.status ?? 'pending',
+    message: result?.message ?? null,
+    startedTs: started,
+    endedTs: ended,
+    duration: started != null && end != null ? formatStepDuration(Math.max(0, end - started)) : null,
+    tagId: result?.tagId ?? null,
+    value: result?.value ?? defined?.value ?? 0,
+    executions: result?.executions ?? 0,
+    // 详情还没到（列表不带历史明细）时不显示“没有留下记录”，避免把加载中误报成旧运行。
+    recentPending: runFlowDetail.value?.id !== run.id,
+    recent: (result?.recent ?? []).map(pass => ({
+      ...pass,
+      duration: pass.startedTs != null && pass.endedTs != null ? formatStepDuration(Math.max(0, pass.endedTs - pass.startedTs)) : null,
+      exit: pass.exitKind && pass.exitTo ? tr('controlUx.stepPassExit', [tr(`flow.port.${pass.exitKind}`), pass.exitTo]) : tr('controlUx.stepNoExit')
+    })).sort((a, b) => a.execution - b.execution)
+  }
+})
+function formatStepDuration(ms: number): string {
+  if (ms < 1000) return tr('controlUx.stepDurationMs', [ms])
+  if (ms < 60_000) return tr('controlUx.stepDurationSec', [ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)])
+  return tr('controlUx.stepDurationMin', [Math.floor(ms / 60_000), Math.round((ms % 60_000) / 1000)])
+}
 // 失败/中止的运行，光看节点图看不出「哪一步失败、为什么、现场动到哪一步了」。
 // 这里把操作员真正要判断的三件事算出来：失败原因、已执行（现场已被改变）、未执行。
 const runFlowFailure = computed(() => {
   const run = runFlow.value
   if (!run || (run.status !== 'Failed' && run.status !== 'Aborted')) return null
-  const stepIds = (list: typeof run.steps) => list.map(s => s.stepId ?? `#${s.index}`)
+  const stepIds = (list: typeof run.steps) => list.map(s => stepResultKey(s, runFlowSteps.value))
   const failed = run.steps.filter(s => s.status === 'failed')
   const executed = run.steps.filter(s => s.status === 'done')
   const notExecuted = run.steps.filter(s => s.status === 'pending' || s.status === 'skipped')
   const unknown = run.steps.some(s => s.status === 'running')
   const reason = run.message ?? failed.find(s => s.message)?.message ?? ''
   return {
-    failedSteps: failed.map(s => ({ id: s.stepId ?? `#${s.index}`, name: s.name, message: s.message })),
+    failedSteps: failed.map(s => ({ id: stepResultKey(s, runFlowSteps.value), name: s.name, message: s.message })),
     executedIds: stepIds(executed),
     notExecutedIds: stepIds(notExecuted),
     reason,
@@ -559,22 +634,40 @@ const runFlowFailure = computed(() => {
   }
 })
 let runFlowToken = 0
+function revealRunHistory(): void {
+  void nextTick(() => document.querySelector('[data-test="run-step-history"]')?.scrollIntoView({ block: 'nearest' }))
+}
 function openRunFlow(row: ControlRun): void {
+  const failed = row.steps.find(step => step.status === 'failed')
   runFlowId.value = row.id
+  runFlowDetail.value = null
+  runFlowStepId.value = failed ? stepResultKey(failed, runFlowSequence.value?.steps) : null
   runFlowDefinition.value = undefined
   runFlowVisible.value = true
-  void loadRunDefinition(row.id)
+  void loadRunDetail(row.id)
 }
-async function loadRunDefinition(id: number): Promise<void> {
+// 关闭弹窗后丢掉单条详情；下次打开重新取，避免用旧快照覆盖列表里的新状态。
+watch(runFlowVisible, visible => {
+  if (visible) return
+  runFlowToken++
+  runFlowId.value = null
+  runFlowStepId.value = null
+  runFlowDetail.value = null
+  runFlowDefinition.value = undefined
+})
+async function loadRunDetail(id: number): Promise<void> {
   const token = ++runFlowToken
   try {
     const detail = await controlApi.run(id)
     if (token !== runFlowToken || runFlowId.value !== id) return
-    const definition = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail.definition : null
-    runFlowDefinition.value = Array.isArray(definition) && definition.length > 0 ? definition : null
+    const run = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : null
+    if (run) runFlowDetail.value = run
+    const definition = run?.definition
+    if (Array.isArray(definition) && definition.length > 0) runFlowDefinition.value = definition
+    else if (runFlowDefinition.value === undefined) runFlowDefinition.value = null
   } catch {
     if (token !== runFlowToken || runFlowId.value !== id) return
-    runFlowDefinition.value = null
+    if (runFlowDefinition.value === undefined) runFlowDefinition.value = null
   }
 }
 function runIdFromQuery(value: unknown): number | null {
@@ -609,18 +702,18 @@ function rerunRun(row: ControlRun): void {
   if (sequence) void startSequence(sequence)
 }
 async function removeSequence(row: ControlSequence): Promise<void> {
-  try { await ElMessageBox.confirm(tr('controlView.ke80fda', [row.name]), tr('controlView.k3755f5'), { type: 'warning' }) } catch { return }
-  if (await guard(() => controlApi.removeSequence(row.id), tr('controlView.k72250c'), actionError)) sequences.value = await controlApi.sequences()
+  try { await ElMessageBox.confirm(tr('controlView.deleteSequenceRunRecordsKept', [row.name]), tr('controlView.delete'), { type: 'warning' }) } catch { return }
+  if (await guard(() => controlApi.removeSequence(row.id), tr('controlView.deleteFailed'), actionError)) sequences.value = await controlApi.sequences()
 }
 function describeStep(s: ControlStep): string {
   switch (s.type ?? 'write') {
-    case 'write': return tr('controlView.k05884f', [tagName(s.tagId), s.value, s.confirmExpression ? tr('controlView.k6ea817', [s.confirmExpression]) : ''])
-    case 'wait': return tr('controlView.k1b9683', [s.expression])
-    case 'condition': return tr('controlView.k7c6fbe', [s.expression, s.then, s.else ?? tr('controlView.kea0ef2')])
-    case 'parallel': return tr('controlView.k4e03cc', [(s.branches ?? []).join('、'), s.join])
-    case 'join': return tr('controlView.k2b87ac', [s.joinMode === 'any' ? tr('controlView.k31af9a') : tr('controlView.k778fc8')])
-    case 'jump': return tr('controlView.ka4f091', [s.target, s.maxIterations])
-    default: return tr('controlView.k76b988')
+    case 'write': return tr('controlView.text', [tagName(s.tagId), s.value, s.confirmExpression ? tr('controlView.waiting', [s.confirmExpression]) : ''])
+    case 'wait': return tr('controlView.wait', [s.expression])
+    case 'condition': return tr('controlView.ifThenElse', [s.expression, s.then, s.else ?? tr('controlView.nextStep')])
+    case 'parallel': return tr('controlView.parallelJoin', [(s.branches ?? []).join('、'), s.join])
+    case 'join': return tr('controlView.join', [s.joinMode === 'any' ? tr('controlView.any') : tr('controlView.all')])
+    case 'jump': return tr('controlView.goMostTimes', [s.target, s.maxIterations])
+    default: return tr('controlView.end')
   }
 }
 function stepsSummary(steps: ControlStep[]): string { return steps.map(s => `${s.id}.${s.name}${s.type && s.type !== 'write' ? `[${stepTypeLabels[s.type] ?? s.type}]` : ''}`).join(' → ') }
@@ -634,11 +727,11 @@ async function startSequence(row: ControlSequence): Promise<void> {
   actionBusy.add(key)
   try {
     const text = row.steps.map(s => `${s.id}. ${s.name}：${describeStep(s)}`).join('；')
-    try { await ElMessageBox.confirm(text, tr('controlView.k69fc97', [row.name, row.dualApproval ? tr('controlView.kdc05b6') : '']), { type: 'warning', confirmButtonText: row.dualApproval ? tr('controlView.k61385c') : tr('controlView.kae1109') }) } catch { return }
+    try { await ElMessageBox.confirm(text, tr('controlView.runSequence', [row.name, row.dualApproval ? tr('controlView.dualApprovalRequired') : '']), { type: 'warning', confirmButtonText: row.dualApproval ? tr('controlView.submitApproval') : tr('controlView.confirmExecution') }) } catch { return }
     await guardCommand(async () => {
       const result = await controlApi.start(row.id)
-      if (result.pending) ElMessage.warning(tr('controlView.k480392')); else ElMessage.success(tr('controlView.k42a539', [result.runId]))
-    }, tr('controlView.k65525f'), actionError)
+      if (result.pending) ElMessage.warning(tr('controlView.submittedDualApproval')); else ElMessage.success(tr('controlView.runStarted', [result.runId]))
+    }, tr('controlView.startFailed'), actionError)
     await refresh()
   } finally { actionBusy.delete(key) }
 }
@@ -656,8 +749,8 @@ async function loadOlderRuns(): Promise<void> {
 }
 async function abort(row: ControlRun): Promise<void> {
   if (rejectMobileControl()) return
-  try { await ElMessageBox.confirm(tr('controlView.k689787'), tr('controlView.kf11c45', [row.id]), { type: 'warning' }) } catch { return }
-  await guardCommand(() => controlApi.abort(row.id), tr('controlView.k50cf66'), actionError); await refresh()
+  try { await ElMessageBox.confirm(tr('controlView.stopsAfterCurrentWriteCompletes'), tr('controlView.abortRun', [row.id]), { type: 'warning' }) } catch { return }
+  await guardCommand(() => controlApi.abort(row.id), tr('controlView.abortFailed'), actionError); await refresh()
 }
 
 // 运行中的流程要秒级进度；没有运行项时只走本地时钟，不发请求。
@@ -667,6 +760,8 @@ let lastRunSync = 0
 usePolling(async () => {
   now.value = Date.now()
   const running = runs.value.some(x => x.status === 'Running')
+  // 弹窗打开期间，列表只给摘要；运行中的详情单独刷新，才能看到最近几次执行。
+  if (runFlowVisible.value && runFlowId.value != null && (running || runFlow.value?.status === 'Running')) void loadRunDetail(runFlowId.value)
   if (!running && (tab.value !== 'sequences' || now.value - lastRunSync < 5000)) return
   lastRunSync = now.value
   try {
@@ -795,4 +890,21 @@ h4 { margin: 16px 0 6px; }
 .run-failure-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .run-failure-reason { margin: 6px 0 0; word-break: break-word; }
 .run-failure-advice { margin: 4px 0 0; color: var(--scada-text-muted); }
+.run-flow-body { display: flex; gap: 10px; align-items: stretch; min-width: 0; }
+.run-flow-chart { flex: 1 1 0; min-width: 0; }
+.run-flow-chart :deep(.flow) { width: 100%; }
+.run-step { width: 250px; flex: 0 0 250px; box-sizing: border-box; max-height: 560px; overflow: auto; padding: 10px 12px; border: 1px solid var(--scada-border); border-radius: var(--scada-radius-sm); background: var(--scada-panel-muted); }
+.run-step-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.run-step-message { margin: 8px 0; word-break: break-word; }
+.run-step dl { margin: 0; display: grid; gap: 6px; }
+.run-step dl div { display: grid; grid-template-columns: 4.5em 1fr; gap: 8px; }
+.run-step dt { color: var(--scada-text-muted); }
+.run-step dd { margin: 0; word-break: break-word; }
+.run-step-history { margin: 4px 0 0; padding: 0; list-style: none; }
+.run-step-history li { padding: 6px 0; border-top: 1px solid var(--scada-border); }
+.run-step-pass { display: flex; gap: 8px; align-items: baseline; }
+@media (max-width: 900px) {
+  .run-flow-body { flex-direction: column; }
+  .run-step { width: 100%; flex-basis: auto; max-height: none; }
+}
 </style>

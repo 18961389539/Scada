@@ -6,115 +6,115 @@
       <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="notifications-areas-error" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="notifications-action-error" />
       <el-tabs v-model="tab">
-        <el-tab-pane :label="$t('notificationsView.k77d257')" name="routes">
+        <el-tab-pane :label="$t('notificationsView.notificationRoutes')" name="routes">
           <div class="toolbar">
-            <span class="tiny muted">{{ $t('notificationsView.kc73ef7') }}</span>
+            <span class="tiny muted">{{ $t('notificationsView.routeAlarmsChannelsByLevel') }}</span>
             <span class="spacer" />
             <span v-if="!loadError && !channels.length" class="tiny muted">{{ $t('notificationsView.routeNeedsChannel') }}</span>
-            <el-button type="primary" :icon="Plus" :disabled="!channels.length || (!globalConfigure && !configurableAreas.length)" data-test="route-add" @click="openRoute()">{{ $t('notificationsView.kdc3efe') }}</el-button>
+            <el-button type="primary" :icon="Plus" :disabled="!channels.length || (!globalConfigure && !configurableAreas.length)" data-test="route-add" @click="openRoute()">{{ $t('notificationsView.addRoute') }}</el-button>
           </div>
-          <el-table :data="routes" size="small" :empty-text="loadError && !routes.length ? loadError : $t('notificationsView.kf4733f')">
-            <el-table-column prop="name" :label="$t('notificationsView.k1be7ae')" min-width="120" show-overflow-tooltip />
-            <el-table-column :label="$t('notificationsView.k17fc93')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.areaId ? areaName(row.areaId) : $t('notificationsView.k486677') }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.k224396')" width="90" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.minLevel) }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.k851d63')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.shiftId ? shiftName(row.shiftId) : $t('notificationsView.k09c4fc') }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kf3c5b9')" width="130" show-overflow-tooltip><template #default="{ row }">{{ channelName(row.channelId) }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.k27eccf')" width="160" show-overflow-tooltip>
+          <el-table :data="routes" size="small" :empty-text="loadError && !routes.length ? loadError : $t('notificationsView.noRoutes')">
+            <el-table-column prop="name" :label="$t('notificationsView.name')" min-width="120" show-overflow-tooltip />
+            <el-table-column :label="$t('notificationsView.area')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.areaId ? areaName(row.areaId) : $t('notificationsView.allAreas') }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.minimumLevel')" width="90" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.minLevel) }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.shifts')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.shiftId ? shiftName(row.shiftId) : $t('notificationsView.unlimited') }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.channel')" width="130" show-overflow-tooltip><template #default="{ row }">{{ channelName(row.channelId) }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.trigger')" width="160" show-overflow-tooltip>
               <template #default="{ row }">
-                <span v-if="row.escalateAfterMinutes">{{ $t('notificationsView.k7d9878', [row.escalateAfterMinutes]) }}</span>
-                <span v-else>{{ [row.onRaise ? $t('notificationsView.k9f45b3') : '', row.onRecover ? $t('notificationsView.k79748c') : ''].filter(Boolean).join(' / ') }}</span>
+                <span v-if="row.escalateAfterMinutes">{{ $t('notificationsView.escalateAfterMinUnacknowledged', [row.escalateAfterMinutes]) }}</span>
+                <span v-else>{{ [row.onRaise ? $t('notificationsView.alarms') : '', row.onRecover ? $t('notificationsView.restore') : ''].filter(Boolean).join(' / ') }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="recipients" :label="$t('notificationsView.k529414')" min-width="160" show-overflow-tooltip />
-            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip>
+            <el-table-column prop="recipients" :label="$t('notificationsView.recipients')" min-width="160" show-overflow-tooltip />
+            <el-table-column :label="$t('notificationsView.enable')" width="88" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag>
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.yes') : $t('notificationsView.no') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('notificationsView.kf3ea6d')" width="120" fixed="right">
+            <el-table-column :label="$t('notificationsView.actions')" width="120" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="canRoute(row.areaId)" link type="primary" @click="openRoute(row)">{{ $t('notificationsView.ka7f814') }}</el-button>
-                <el-popconfirm v-if="canRoute(row.areaId)" :title="$t('notificationsView.kcfe004')" @confirm="removeRoute(row.id)">
-                  <template #reference><el-button link type="danger">{{ $t('notificationsView.k3755f5') }}</el-button></template>
+                <el-button v-if="canRoute(row.areaId)" link type="primary" @click="openRoute(row)">{{ $t('notificationsView.edit') }}</el-button>
+                <el-popconfirm v-if="canRoute(row.areaId)" :title="$t('notificationsView.deleteRoute')" @confirm="removeRoute(row.id)">
+                  <template #reference><el-button link type="danger">{{ $t('notificationsView.delete') }}</el-button></template>
                 </el-popconfirm>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane :label="$t('notificationsView.k010a5f')" name="channels">
+        <el-tab-pane :label="$t('notificationsView.notificationChannels')" name="channels">
           <div class="toolbar">
-            <span class="tiny muted">{{ $t('notificationsView.k0dd0a5') }}</span>
+            <span class="tiny muted">{{ $t('notificationsView.credentialsSuchAsPasswordsAuth') }}</span>
             <span class="spacer" />
-            <el-button v-if="globalConfigure" type="primary" :icon="Plus" data-test="channel-add" @click="openChannel()">{{ $t('notificationsView.k427a9b') }}</el-button>
+            <el-button v-if="globalConfigure" type="primary" :icon="Plus" data-test="channel-add" @click="openChannel()">{{ $t('notificationsView.addChannel') }}</el-button>
           </div>
-          <el-table :data="channels" size="small" :empty-text="loadError && !channels.length ? loadError : $t('notificationsView.k40caa6')">
-            <el-table-column prop="name" :label="$t('notificationsView.k1be7ae')" min-width="120" show-overflow-tooltip />
-            <el-table-column :label="$t('notificationsView.ke4e46c')" width="140" show-overflow-tooltip><template #default="{ row }">{{ channelTypeLabels[row.type] }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.k67d2d7')" min-width="200" show-overflow-tooltip>
+          <el-table :data="channels" size="small" :empty-text="loadError && !channels.length ? loadError : $t('notificationsView.noChannels')">
+            <el-table-column prop="name" :label="$t('notificationsView.name')" min-width="120" show-overflow-tooltip />
+            <el-table-column :label="$t('notificationsView.type')" width="140" show-overflow-tooltip><template #default="{ row }">{{ channelTypeLabels[row.type] }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.address')" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">{{ row.type === 'Email' ? `${row.settings.host}:${row.settings.port}` : row.settings.url }}</template>
             </el-table-column>
-            <el-table-column :label="$t('notificationsView.k131caf')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.hasSecret ? '***' : $t('notificationsView.k720777') }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip>
+            <el-table-column :label="$t('notificationsView.credentials')" width="80" show-overflow-tooltip><template #default="{ row }">{{ row.hasSecret ? '***' : $t('notificationsView.none') }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.enable')" width="88" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag>
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.yes') : $t('notificationsView.no') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column v-if="globalConfigure" :label="$t('notificationsView.kf3ea6d')" width="170" fixed="right">
+            <el-table-column v-if="globalConfigure" :label="$t('notificationsView.actions')" width="170" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openChannel(row)">{{ $t('notificationsView.ka7f814') }}</el-button>
-                <el-button link :loading="testingId === row.id" @click="testChannel(row)">{{ $t('notificationsView.k0b5d7e') }}</el-button>
-                <el-popconfirm :title="$t('notificationsView.k276aa6')" @confirm="removeChannel(row.id)">
-                  <template #reference><el-button link type="danger">{{ $t('notificationsView.k3755f5') }}</el-button></template>
+                <el-button link type="primary" @click="openChannel(row)">{{ $t('notificationsView.edit') }}</el-button>
+                <el-button link :loading="testingId === row.id" @click="testChannel(row)">{{ $t('notificationsView.test') }}</el-button>
+                <el-popconfirm :title="$t('notificationsView.deleteChannel')" @confirm="removeChannel(row.id)">
+                  <template #reference><el-button link type="danger">{{ $t('notificationsView.delete') }}</el-button></template>
                 </el-popconfirm>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane :label="$t('notificationsView.k851d63')" name="shifts">
+        <el-tab-pane :label="$t('notificationsView.shifts')" name="shifts">
           <div class="toolbar">
             <span class="spacer" />
-            <el-button v-if="globalConfigure" type="primary" :icon="Plus" @click="openShift()">{{ $t('notificationsView.k724c0a') }}</el-button>
+            <el-button v-if="globalConfigure" type="primary" :icon="Plus" @click="openShift()">{{ $t('notificationsView.addShift') }}</el-button>
           </div>
-          <el-table :data="shifts" size="small" :empty-text="loadError && !shifts.length ? loadError : $t('notificationsView.k6f52d8')">
-            <el-table-column prop="name" :label="$t('notificationsView.k1be7ae')" show-overflow-tooltip />
-            <el-table-column :label="$t('notificationsView.k89b4aa')" width="160" show-overflow-tooltip><template #default="{ row }">{{ minuteToTime(row.startMinute) }} - {{ minuteToTime(row.endMinute) }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.ke35269')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ dayNames.filter((_, i) => row.days & (1 << i)).join(' ') }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kd4e9ca')" width="88" show-overflow-tooltip>
+          <el-table :data="shifts" size="small" :empty-text="loadError && !shifts.length ? loadError : $t('notificationsView.noShifts')">
+            <el-table-column prop="name" :label="$t('notificationsView.name')" show-overflow-tooltip />
+            <el-table-column :label="$t('notificationsView.time')" width="160" show-overflow-tooltip><template #default="{ row }">{{ minuteToTime(row.startMinute) }} - {{ minuteToTime(row.endMinute) }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.weekday')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ dayNames.filter((_, i) => row.days & (1 << i)).join(' ') }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.enable')" width="88" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.k30160a') : $t('notificationsView.k8bf5c1') }}</el-tag>
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('notificationsView.yes') : $t('notificationsView.no') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column v-if="globalConfigure" :label="$t('notificationsView.kf3ea6d')" width="120">
+            <el-table-column v-if="globalConfigure" :label="$t('notificationsView.actions')" width="120">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openShift(row)">{{ $t('notificationsView.ka7f814') }}</el-button>
-                <el-popconfirm :title="$t('notificationsView.k6e0bb2')" @confirm="removeShift(row.id)">
-                  <template #reference><el-button link type="danger">{{ $t('notificationsView.k3755f5') }}</el-button></template>
+                <el-button link type="primary" @click="openShift(row)">{{ $t('notificationsView.edit') }}</el-button>
+                <el-popconfirm :title="$t('notificationsView.deleteShift')" @confirm="removeShift(row.id)">
+                  <template #reference><el-button link type="danger">{{ $t('notificationsView.delete') }}</el-button></template>
                 </el-popconfirm>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
-        <el-tab-pane :label="$t('notificationsView.kae95e7', [failedRows.length ? ` (${failedRows.length})` : ''])" name="failed">
-          <div class="toolbar"><span class="tiny muted">{{ $t('notificationsView.k5882d5') }} {{ $t('designReview.retryOutboxHint') }}</span>
+        <el-tab-pane :label="$t('notificationsView.deliveryFailed', [failedRows.length ? ` (${failedRows.length})` : ''])" name="failed">
+          <div class="toolbar"><span class="tiny muted">{{ $t('notificationsView.notificationsExhaustedRetriesUnacknowledgedFailures') }} {{ $t('designReview.retryOutboxHint') }}</span>
             <span v-if="failedMore" class="tiny" data-test="outbox-failed-limit">{{ $t('designReview.failedLimit', [FAILED_LIMIT]) }}</span>
             <el-button v-if="failedMore" :loading="failedLoadingOlder" data-test="outbox-failed-older" @click="loadOlderFailed">{{ $t('designReview2.loadOlder') }}</el-button><span class="spacer" />
-            <el-button @click="loadFailed">{{ $t('notificationsView.k38108e') }}</el-button>
-            <el-button type="warning" :disabled="!failedRows.length" data-test="outbox-ack-all" @click="acknowledge(null)">{{ $t('notificationsView.k9b1c0d') }}</el-button>
+            <el-button @click="loadFailed">{{ $t('notificationsView.refresh') }}</el-button>
+            <el-button type="warning" :disabled="!failedRows.length" data-test="outbox-ack-all" @click="acknowledge(null)">{{ $t('notificationsView.acknowledgeAll') }}</el-button>
             <el-button type="primary" :disabled="!failedRows.length" :loading="retrying" data-test="outbox-retry-all" @click="retry(null)">{{ $t('designReview.retryOutboxAll') }}</el-button></div>
           <el-alert v-if="failedError" :title="failedError" type="error" :closable="false" show-icon data-test="notifications-failed-error" />
           <el-alert v-if="ackError" :title="ackError" type="error" :closable="false" show-icon data-test="notifications-ack-error" />
           <el-alert v-if="retryError" :title="retryError" type="error" :closable="false" show-icon data-test="notifications-retry-error" />
-          <el-table :data="failedRows" :empty-text="failedError && !failedRows.length ? failedError : $t('notificationsView.kca08f2')" data-test="outbox-failed-table">
-            <el-table-column :label="$t('notificationsView.k9f45b3')" min-width="200" show-overflow-tooltip><template #default="{ row }">#{{ row.alarmEventId }} {{ row.alarmMessage }}</template></el-table-column>
-            <el-table-column prop="action" :label="$t('notificationsView.kd9d982')" width="90" show-overflow-tooltip />
-            <el-table-column prop="attempts" :label="$t('notificationsView.kd4a97e')" width="70" show-overflow-tooltip />
-            <el-table-column prop="lastError" :label="$t('notificationsView.k03af10')" min-width="220" show-overflow-tooltip />
-            <el-table-column :label="$t('notificationsView.k09e8b7')" width="170" show-overflow-tooltip><template #default="{ row }">{{ row.finishedTs ? formatTime(row.finishedTs) : '--' }}</template></el-table-column>
-            <el-table-column :label="$t('notificationsView.kf3ea6d')" width="160">
+          <el-table :data="failedRows" :empty-text="failedError && !failedRows.length ? failedError : $t('notificationsView.noUnacknowledgedDeliveryFailures')" data-test="outbox-failed-table">
+            <el-table-column :label="$t('notificationsView.alarms')" min-width="200" show-overflow-tooltip><template #default="{ row }">#{{ row.alarmEventId }} {{ row.alarmMessage }}</template></el-table-column>
+            <el-table-column prop="action" :label="$t('notificationsView.action')" width="90" show-overflow-tooltip />
+            <el-table-column prop="attempts" :label="$t('notificationsView.count')" width="70" show-overflow-tooltip />
+            <el-table-column prop="lastError" :label="$t('notificationsView.lastError')" min-width="220" show-overflow-tooltip />
+            <el-table-column :label="$t('notificationsView.failed')" width="170" show-overflow-tooltip><template #default="{ row }">{{ row.finishedTs ? formatTime(row.finishedTs) : '--' }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.actions')" width="160">
               <template #default="{ row }">
-                <el-button link type="warning" @click="acknowledge([row.id])">{{ $t('notificationsView.kfa4d47') }}</el-button>
+                <el-button link type="warning" @click="acknowledge([row.id])">{{ $t('notificationsView.acknowledged2') }}</el-button>
                 <el-button link type="primary" data-test="outbox-retry-one" @click="retry([row.id])">{{ $t('designReview.retryOutbox') }}</el-button>
               </template>
             </el-table-column>
@@ -123,108 +123,113 @@
       </el-tabs>
     </div>
 
-    <el-dialog v-model="routeDialog.visible" :title="routeDialog.id ? $t('notificationsView.kf6f2dc') : $t('notificationsView.kb17731')" width="560px" :before-close="routeGuard.beforeClose" @keydown="routeGuard.onKey">
+    <el-dialog v-model="routeDialog.visible" :title="routeDialog.id ? $t('notificationsView.editNotificationRoute') : $t('notificationsView.addNotificationRoute')" width="560px" :before-close="routeGuard.beforeClose" @keydown="routeGuard.onKey">
       <el-alert v-if="routeError" :title="routeError" type="error" :closable="false" show-icon data-test="route-save-error" />
       <el-form label-width="100px">
-        <el-form-item :label="$t('notificationsView.k1be7ae')" required><el-input v-model="routeForm.name" data-test="route-name" /></el-form-item>
-        <el-form-item :label="$t('notificationsView.kf3c5b9')" required>
+        <el-form-item :label="$t('notificationsView.name')" required><el-input v-model="routeForm.name" data-test="route-name" /></el-form-item>
+        <el-form-item :label="$t('notificationsView.channel')" required>
           <el-select v-model="routeForm.channelId" style="width: 100%">
             <el-option v-for="c in channels" :key="c.id" :label="`${c.name}（${channelTypeLabels[c.type]}）`" :value="c.id" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.k17fc93')">
-          <el-select v-model="routeForm.areaId" :clearable="globalConfigure" :placeholder="$t('notificationsView.kb3e2f6')" style="width: 100%" data-test="route-area">
+        <el-form-item :label="$t('notificationsView.area')">
+          <el-select v-model="routeForm.areaId" :clearable="globalConfigure" :placeholder="$t('notificationsView.allAreasRequiresGlobalConfigure')" style="width: 100%" data-test="route-area">
             <el-option v-for="a in configurableAreas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.k224396')">
+        <el-form-item :label="$t('notificationsView.minimumLevel')">
           <el-radio-group v-model="routeForm.minLevel">
-            <el-radio-button value="Info">{{ $t('notificationsView.kab3656') }}</el-radio-button>
-            <el-radio-button value="Warning">{{ $t('notificationsView.k5521e3') }}</el-radio-button>
-            <el-radio-button value="Critical">{{ $t('notificationsView.k81ffc6') }}</el-radio-button>
+            <el-radio-button value="Info">{{ $t('notificationsView.hint') }}</el-radio-button>
+            <el-radio-button value="Warning">{{ $t('notificationsView.warning') }}</el-radio-button>
+            <el-radio-button value="Critical">{{ $t('notificationsView.critical') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.k851d63')">
-          <el-select v-model="routeForm.shiftId" clearable :placeholder="$t('notificationsView.k09c4fc')" style="width: 100%">
+        <el-form-item :label="$t('notificationsView.shifts')">
+          <el-select v-model="routeForm.shiftId" clearable :placeholder="$t('notificationsView.unlimited')" style="width: 100%">
             <el-option v-for="s in shifts" :key="s.id" :label="`${s.name} ${minuteToTime(s.startMinute)}-${minuteToTime(s.endMinute)}`" :value="s.id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="routeForm.channelId && routeChannelType !== 'Webhook'" :label="$t('notificationsView.k529414')">
-          <el-input v-model="routeForm.recipients" type="textarea" :rows="2" :placeholder="$t('notificationsView.k48135d')" />
+        <el-form-item v-if="routeForm.channelId && routeChannelType !== 'Webhook'" :label="$t('notificationsView.recipients')">
+          <el-input v-model="routeForm.recipients" type="textarea" :rows="2" :placeholder="$t('notificationsView.emailsPhoneNumbersSeparatedBy')" />
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.k2e8e70')">
-          <el-switch v-model="routeEscalate" :active-text="$t('notificationsView.ka5c346')" />
+        <el-form-item :label="$t('notificationsView.upgrade')">
+          <el-switch v-model="routeEscalate" :active-text="$t('notificationsView.escalateWhenUnacknowledged')" />
           <el-input-number v-if="routeEscalate" v-model="routeEscalateMinutes" :min="1" :max="10080" style="margin-left: 12px" />
-          <span v-if="routeEscalate" class="tiny muted" style="margin-left: 6px">{{ $t('notificationsView.k28bf22') }}</span>
+          <span v-if="routeEscalate" class="tiny muted" style="margin-left: 6px">{{ $t('notificationsView.minutes') }}</span>
         </el-form-item>
-        <el-form-item v-if="!routeEscalate" :label="$t('notificationsView.k043f90')">
-          <el-checkbox v-model="routeForm.onRaise">{{ $t('notificationsView.k9f45b3') }}</el-checkbox>
-          <el-checkbox v-model="routeForm.onRecover">{{ $t('notificationsView.k79748c') }}</el-checkbox>
+        <el-form-item v-if="!routeEscalate" :label="$t('notificationsView.whenSend')">
+          <el-checkbox v-model="routeForm.onRaise">{{ $t('notificationsView.alarms') }}</el-checkbox>
+          <el-checkbox v-model="routeForm.onRecover">{{ $t('notificationsView.restore') }}</el-checkbox>
           <el-checkbox v-model="routeForm.includeSimulated">{{ $t('notificationsView.includeSimulated') }}</el-checkbox>
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.kd4e9ca')"><el-switch v-model="routeForm.enabled" /></el-form-item>
+        <el-form-item :label="$t('notificationsView.enable')"><el-switch v-model="routeForm.enabled" /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="routeGuard.close()">{{ $t('notificationsView.k4d0b46') }}</el-button>
-        <el-button type="primary" data-test="route-save" @click="saveRoute">{{ $t('notificationsView.kfadf24') }}</el-button>
+        <el-button @click="routeGuard.close()">{{ $t('notificationsView.cancel') }}</el-button>
+        <el-button type="primary" data-test="route-save" @click="saveRoute">{{ $t('notificationsView.save') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="channelDialog.visible" :title="channelDialog.id ? $t('notificationsView.k30f46b') : $t('notificationsView.k427a9b')" width="560px" :before-close="channelGuard.beforeClose" @keydown="channelGuard.onKey">
+    <el-dialog v-model="channelDialog.visible" :title="channelDialog.id ? $t('notificationsView.editChannel') : $t('notificationsView.addChannel')" width="560px" :before-close="channelGuard.beforeClose" @keydown="channelGuard.onKey">
       <el-alert v-if="channelError" :title="channelError" type="error" :closable="false" show-icon data-test="channel-save-error" />
       <el-form label-width="110px">
-        <el-form-item :label="$t('notificationsView.k1be7ae')" required><el-input v-model="channelForm.name" data-test="channel-name" /></el-form-item>
-        <el-form-item :label="$t('notificationsView.ke4e46c')">
+        <el-form-item :label="$t('notificationsView.name')" required><el-input v-model="channelForm.name" data-test="channel-name" /></el-form-item>
+        <el-form-item :label="$t('notificationsView.type')">
           <el-select v-model="channelForm.type" style="width: 100%" data-test="channel-type">
             <el-option v-for="(label, value) in channelTypeLabels" :key="value" :label="label" :value="value" />
           </el-select>
         </el-form-item>
         <el-alert type="info" :closable="false" show-icon data-test="channel-outbound-hint" :title="$t('notificationsUx.outboundHint')" />
         <template v-if="channelForm.type === 'Email'">
-          <el-form-item :label="$t('notificationsView.k941346')" required><el-input v-model="channelForm.settings.host" /></el-form-item>
-          <el-form-item :label="$t('notificationsView.k6cbb73')"><el-input-number v-model="channelForm.settings.port" :min="1" :max="65535" /> <el-checkbox v-model="channelForm.settings.useSsl" style="margin-left: 12px">SSL/STARTTLS</el-checkbox></el-form-item>
-          <el-form-item :label="$t('notificationsView.k388b42')" required><el-input v-model="channelForm.settings.from" placeholder="scada@plant.local" /></el-form-item>
-          <el-form-item :label="$t('notificationsView.k450070')"><el-input v-model="channelForm.settings.userName" /></el-form-item>
-          <el-form-item :label="$t('notificationsView.k3e3f89')"><el-input v-model="channelForm.secret" type="password" show-password :placeholder="channelDialog.hasSecret ? $t('notificationsView.kc79793') : ''" autocomplete="new-password" /></el-form-item>
+          <el-form-item :label="$t('notificationsView.smtpServer')" required><el-input v-model="channelForm.settings.host" /></el-form-item>
+          <el-form-item :label="$t('notificationsView.port')"><el-input-number v-model="channelForm.settings.port" :min="1" :max="65535" /> <el-checkbox v-model="channelForm.settings.useSsl" style="margin-left: 12px">SSL/STARTTLS</el-checkbox></el-form-item>
+          <el-form-item :label="$t('notificationsView.sender')" required><el-input v-model="channelForm.settings.from" placeholder="scada@plant.local" /></el-form-item>
+          <el-form-item :label="$t('notificationsView.account')"><el-input v-model="channelForm.settings.userName" /></el-form-item>
+          <el-form-item :label="$t('notificationsView.password')"><el-input v-model="channelForm.secret" type="password" show-password :placeholder="channelDialog.hasSecret ? $t('notificationsView.setLeaveEmptyKeepUnchanged') : ''" autocomplete="new-password" /></el-form-item>
         </template>
         <template v-else>
           <el-alert v-if="channelForm.type === 'SmsHttp'" type="info" :closable="false" show-icon data-test="sms-payload" :title="$t('notificationsView.smsPayload')" />
           <el-form-item label="URL" required><el-input v-model="channelForm.settings.url" placeholder="https://..." data-test="channel-url" /></el-form-item>
-          <el-form-item :label="$t('notificationsView.k8d89f3')"><el-input v-model="channelForm.settings.headerName" :placeholder="$t('notificationsView.k69fda5')" data-test="channel-header" /></el-form-item>
-          <el-form-item :label="$t('notificationsView.kc4ad57')"><el-input v-model="channelForm.secret" type="password" show-password :placeholder="channelDialog.hasSecret ? $t('notificationsView.kc79793') : ''" autocomplete="new-password" data-test="channel-secret" /></el-form-item>
+          <el-form-item :label="$t('notificationsView.authHeaderName')"><el-input v-model="channelForm.settings.headerName" :placeholder="$t('notificationsView.eGAuthorizationXApi')" data-test="channel-header" /></el-form-item>
+          <el-form-item :label="$t('notificationsView.authHeaderValue')">
+            <el-input
+              v-model="channelForm.secret" type="password" show-password :placeholder="channelDialog.hasSecret ? $t('notificationsView.setLeaveEmptyKeepUnchanged') : ''"
+              autocomplete="new-password" data-test="channel-secret"
+            />
+          </el-form-item>
         </template>
-        <el-form-item :label="$t('notificationsView.k9f6d02')"><el-input-number v-model="channelForm.settings.timeoutMs" :min="500" :max="channelForm.type === 'Email' ? 120000 : 30000" :step="500" /></el-form-item>
-        <el-form-item :label="$t('notificationsView.kd4e9ca')"><el-switch v-model="channelForm.enabled" /></el-form-item>
+        <el-form-item :label="$t('notificationsView.timeoutMs')"><el-input-number v-model="channelForm.settings.timeoutMs" :min="500" :max="channelForm.type === 'Email' ? 120000 : 30000" :step="500" /></el-form-item>
+        <el-form-item :label="$t('notificationsView.enable')"><el-switch v-model="channelForm.enabled" /></el-form-item>
         <el-form-item v-if="channelDialog.hasSecret" label="">
-          <el-checkbox v-model="channelDialog.clearSecret">{{ $t('notificationsView.kbb965c') }}</el-checkbox>
+          <el-checkbox v-model="channelDialog.clearSecret">{{ $t('notificationsView.clearSavedCredentials') }}</el-checkbox>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="channelGuard.close()">{{ $t('notificationsView.k4d0b46') }}</el-button>
-        <el-button type="primary" data-test="channel-save" @click="saveChannel">{{ $t('notificationsView.kfadf24') }}</el-button>
+        <el-button @click="channelGuard.close()">{{ $t('notificationsView.cancel') }}</el-button>
+        <el-button type="primary" data-test="channel-save" @click="saveChannel">{{ $t('notificationsView.save') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="shiftDialog.visible" :title="shiftDialog.id ? $t('notificationsView.kf339ae') : $t('notificationsView.k724c0a')" width="480px" :before-close="shiftGuard.beforeClose" @keydown="shiftGuard.onKey">
+    <el-dialog v-model="shiftDialog.visible" :title="shiftDialog.id ? $t('notificationsView.editShift') : $t('notificationsView.addShift')" width="480px" :before-close="shiftGuard.beforeClose" @keydown="shiftGuard.onKey">
       <el-alert v-if="shiftError" :title="shiftError" type="error" :closable="false" show-icon data-test="shift-save-error" />
       <el-form label-width="80px">
-        <el-form-item :label="$t('notificationsView.k1be7ae')" required><el-input v-model="shiftForm.name" /></el-form-item>
-        <el-form-item :label="$t('notificationsView.k89b4aa')">
+        <el-form-item :label="$t('notificationsView.name')" required><el-input v-model="shiftForm.name" /></el-form-item>
+        <el-form-item :label="$t('notificationsView.time')">
           <el-time-select v-model="shiftStart" start="00:00" end="23:30" step="00:30" style="width: 120px" />
-          <span style="margin: 0 8px">{{ $t('notificationsView.k43401e') }}</span>
+          <span style="margin: 0 8px">{{ $t('notificationsView.to') }}</span>
           <el-time-select v-model="shiftEnd" start="00:00" end="23:30" step="00:30" style="width: 120px" />
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.ke35269')">
+        <el-form-item :label="$t('notificationsView.weekday')">
           <el-checkbox-group v-model="shiftDays">
             <el-checkbox v-for="(d, i) in dayNames" :key="i" :value="i">{{ d }}</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
-        <el-form-item :label="$t('notificationsView.kd4e9ca')"><el-switch v-model="shiftForm.enabled" /></el-form-item>
-        <div class="tiny muted">{{ $t('notificationsView.k63b715') }}</div>
+        <el-form-item :label="$t('notificationsView.enable')"><el-switch v-model="shiftForm.enabled" /></el-form-item>
+        <div class="tiny muted">{{ $t('notificationsView.endEarlierThanStartSpans') }}</div>
       </el-form>
       <template #footer>
-        <el-button @click="shiftGuard.close()">{{ $t('notificationsView.k4d0b46') }}</el-button>
-        <el-button type="primary" @click="saveShift">{{ $t('notificationsView.kfadf24') }}</el-button>
+        <el-button @click="shiftGuard.close()">{{ $t('notificationsView.cancel') }}</el-button>
+        <el-button type="primary" @click="saveShift">{{ $t('notificationsView.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -259,7 +264,7 @@ watch(() => pageRoute.query.tab, value => {
     tab.value = value as (typeof notificationTabs)[number]
   }
 })
-const dayNames = [tr('notificationsView.kc34057'), tr('notificationsView.k792c34'), tr('notificationsView.k8f0344'), tr('notificationsView.k254556'), tr('notificationsView.k18f1fd'), tr('notificationsView.k4344fc'), tr('notificationsView.kf0c619')]
+const dayNames = [tr('notificationsView.sun'), tr('notificationsView.mon'), tr('notificationsView.tue'), tr('notificationsView.wed'), tr('notificationsView.thu'), tr('notificationsView.fri'), tr('notificationsView.sat')]
 const loading = ref(true)
 const loadError = ref(''), actionError = ref(''), routeError = ref(''), channelError = ref(''), shiftError = ref('')
 const routes = ref<NotificationRoute[]>([])
@@ -337,7 +342,7 @@ async function load(): Promise<void> {
     areas.value = a
     loadError.value = ''
   } catch (error) {
-    loadError.value = errorMessage(error, tr('notificationsView.k24bf56'))
+    loadError.value = errorMessage(error, tr('notificationsView.failedLoadNotificationSettings'))
   } finally {
     loading.value = false
   }
@@ -363,11 +368,11 @@ async function saveRoute(): Promise<void> {
     if (routeDialog.id) await notificationApi.updateRoute(routeDialog.id, input)
     else await notificationApi.createRoute(input)
     routeError.value = ''
-    ElMessage.success(tr('notificationsView.kcdfab9'))
+    ElMessage.success(tr('notificationsView.saved'))
     routeDialog.visible = false
     await load()
   } catch (error) {
-    routeError.value = errorMessage(error, tr('notificationsView.k40525a'))
+    routeError.value = errorMessage(error, tr('notificationsView.saveFailed'))
   } finally { saving.value = false }
 }
 
@@ -378,7 +383,7 @@ async function removeRoute(id: number): Promise<void> {
     actionError.value = ''
     await load()
   } catch (error) {
-    actionError.value = errorMessage(error, tr('notificationsView.k72250c'))
+    actionError.value = errorMessage(error, tr('notificationsView.deleteFailed'))
   }
 }
 
@@ -403,11 +408,11 @@ async function saveChannel(): Promise<void> {
     if (channelDialog.id) await notificationApi.updateChannel(channelDialog.id, input)
     else await notificationApi.createChannel(input)
     channelError.value = ''
-    ElMessage.success(tr('notificationsView.kcdfab9'))
+    ElMessage.success(tr('notificationsView.saved'))
     channelDialog.visible = false
     await load()
   } catch (error) {
-    channelError.value = outboundError(error, tr('notificationsView.k40525a'))
+    channelError.value = outboundError(error, tr('notificationsView.saveFailed'))
   } finally { saving.value = false }
 }
 
@@ -419,16 +424,16 @@ async function testChannel(channel: NotificationChannel): Promise<void> {
     let recipients = ''
     if (channel.type !== 'Webhook') {
       try {
-        recipients = (await ElMessageBox.prompt(tr('notificationsView.kbf93ab'), tr('notificationsView.ka79500', [channel.name]))).value
+        recipients = (await ElMessageBox.prompt(tr('notificationsView.testRecipientEmailPhone'), tr('notificationsView.testChannel', [channel.name]))).value
       } catch { return }
     }
     try {
       actionError.value = ''
       const result = await notificationApi.testChannel(channel.id, recipients)
-      if (result.success) { actionError.value = ''; ElMessage.success(tr('notificationsView.k09b30e')) }
-      else actionError.value = outboundMessage(result.message || tr('notificationsView.k4184cd'))
+      if (result.success) { actionError.value = ''; ElMessage.success(tr('notificationsView.testMessageSent')) }
+      else actionError.value = outboundMessage(result.message || tr('notificationsView.testFailed'))
     } catch (error) {
-      actionError.value = outboundError(error, tr('notificationsView.k4184cd'))
+      actionError.value = outboundError(error, tr('notificationsView.testFailed'))
     }
   } finally { testingId.value = null }
 }
@@ -440,7 +445,7 @@ async function removeChannel(id: number): Promise<void> {
     actionError.value = ''
     await load()
   } catch (error) {
-    actionError.value = errorMessage(error, tr('notificationsView.k72250c'))
+    actionError.value = errorMessage(error, tr('notificationsView.deleteFailed'))
   }
 }
 
@@ -464,11 +469,11 @@ async function saveShift(): Promise<void> {
     if (shiftDialog.id) await notificationApi.updateShift(shiftDialog.id, input)
     else await notificationApi.createShift(input)
     shiftError.value = ''
-    ElMessage.success(tr('notificationsView.kcdfab9'))
+    ElMessage.success(tr('notificationsView.saved'))
     shiftDialog.visible = false
     await load()
   } catch (error) {
-    shiftError.value = errorMessage(error, tr('notificationsView.k40525a'))
+    shiftError.value = errorMessage(error, tr('notificationsView.saveFailed'))
   } finally { saving.value = false }
 }
 
@@ -479,7 +484,7 @@ async function removeShift(id: number): Promise<void> {
     actionError.value = ''
     await load()
   } catch (error) {
-    actionError.value = errorMessage(error, tr('notificationsView.k72250c'))
+    actionError.value = errorMessage(error, tr('notificationsView.deleteFailed'))
   }
 }
 
@@ -495,7 +500,7 @@ async function applyFailed(page: Awaited<ReturnType<typeof notificationApi.faile
 }
 async function loadFailed(): Promise<void> {
   try { await applyFailed(await notificationApi.failed(), false) }
-  catch (e) { failedError.value = errorMessage(e, tr('notificationsView.kdbc902')) }
+  catch (e) { failedError.value = errorMessage(e, tr('notificationsView.failedReadDeliveryFailureRecords')) }
 }
 async function loadOlderFailed(): Promise<void> {
   if (failedLoadingOlder.value || failedNext.value == null) return
@@ -510,7 +515,7 @@ async function acknowledge(ids: number[] | null): Promise<void> {
   const targets = ids ?? failedRows.value.map(x => x.id)
   if (!ids) {
     const message = tr('designReview.ackAllConfirm', [targets.length]) + (failedMore.value ? tr('designReview.ackAllMore') : '')
-    try { await ElMessageBox.confirm(message, tr('notificationsView.k9b1c0d'), { type: 'warning' }) } catch { return }
+    try { await ElMessageBox.confirm(message, tr('notificationsView.acknowledgeAll'), { type: 'warning' }) } catch { return }
   }
   ackError.value = ''
   try {
@@ -520,8 +525,8 @@ async function acknowledge(ids: number[] | null): Promise<void> {
       acknowledged += result.acknowledged
     }
     ackError.value = ''
-    ElMessage.success(tr('notificationsView.k76339f', [acknowledged])); await loadFailed()
-  } catch (e) { ackError.value = errorMessage(e, tr('notificationsView.k09e424')) }
+    ElMessage.success(tr('notificationsView.acknowledged', [acknowledged])); await loadFailed()
+  } catch (e) { ackError.value = errorMessage(e, tr('notificationsView.operationFailed')) }
 }
 async function retry(ids: number[] | null): Promise<void> {
   const targets = ids ?? failedRows.value.map(x => x.id)

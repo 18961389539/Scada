@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../src', import.meta.url))
 // 额度是棘轮：清理后同步下调，不允许上调；新增 any 必须改用具体类型或带类型守卫的 unknown。
 // tokenColor：.vue 样式块里写死、但 style.css 已有同值变量的颜色（应改用 var(--scada-*) / var(--console-*)）。
 // longTemplateLine：模板里超过 300 字符的行。剩下的多是一整段 {{ }} 表达式，应改成计算属性而不是硬折行。
-const BUDGET = { any: 0, consoleLog: 0, tokenColor: 0, longTemplateLine: 18 }
+const BUDGET = { any: 0, consoleLog: 0, tokenColor: 0, longTemplateLine: 15 }
 const LONG_LINE = 300
 
 const themeSource = readFileSync(join(root, 'style.css'), 'utf8')

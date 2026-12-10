@@ -1,22 +1,22 @@
 <template>
   <div class="login-page">
     <div class="login-card">
-      <div class="login-title" data-test="login-site-name">{{ siteInfo?.siteName ?? $t('loginView.kb42eeb') }}</div>
-      <div class="login-sub">{{ $t('loginView.k3e639d') }}</div>
+      <div class="login-title" data-test="login-site-name">{{ siteInfo?.siteName ?? $t('loginView.scadaMonitoringSystem') }}</div>
+      <div class="login-sub">{{ $t('loginView.dataAcquisitionRealtimeMonitoringAlarms') }}</div>
       <el-alert v-if="siteError" :title="siteError" type="error" :closable="false" show-icon data-test="login-site-error"><el-button link type="primary" :loading="siteLoading" data-test="login-site-retry" @click="reloadSite">{{ $t('common.retry') }}</el-button></el-alert>
       <el-alert v-if="siteInfo?.demoMode" :title="$t('ux.login.demo')" type="warning" :closable="false" show-icon data-test="login-demo-mode" />
       <el-alert v-if="sessionExpired" :title="$t('loginUx.sessionExpired')" type="info" :closable="false" show-icon data-test="login-session-expired" class="login-expired" />
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="submit">
-        <el-form-item :label="$t('loginView.ka1aaf3')" prop="userName">
-          <el-input v-model="form.userName" size="large" autocomplete="username" data-test="login-user-name" :placeholder="$t('loginView.kad5f05')" :prefix-icon="User" />
+        <el-form-item :label="$t('loginView.userName')" prop="userName">
+          <el-input v-model="form.userName" size="large" autocomplete="username" data-test="login-user-name" :placeholder="$t('loginView.enterUserName')" :prefix-icon="User" />
         </el-form-item>
-        <el-form-item :label="$t('loginView.kc839a8')" prop="password">
+        <el-form-item :label="$t('loginView.password')" prop="password">
           <el-input
             v-model="form.password"
             type="password"
             size="large"
             show-password
-            :placeholder="$t('loginView.k713b73')"
+            :placeholder="$t('loginView.enterPassword')"
             :prefix-icon="Lock"
             autocomplete="current-password"
             data-test="login-password"
@@ -26,12 +26,12 @@
         </el-form-item>
         <p v-if="capsLock" class="login-caps" role="status" data-test="login-caps-lock">{{ $t('loginUx.capsLockOn') }}</p>
         <el-button type="primary" size="large" style="width: 100%" :loading="loading" @click="submit">
-          {{ $t('loginView.ke37413') }}
+          {{ $t('loginView.sign') }}
         </el-button>
       </el-form>
       <el-alert v-if="loginError" :title="loginError" type="error" :closable="false" show-icon style="margin-top: 12px" data-test="login-error" />
       <el-select :model-value="locale" size="small" class="login-locale" data-test="login-locale" @change="switchLocale"><el-option v-for="l in locales" :key="l.value" :label="l.label" :value="l.value" /></el-select>
-      <div v-if="siteInfo?.demoMode" class="login-tip" data-test="login-demo-credentials">{{ $t('loginView.k6475b9') }}<el-button link type="primary" @click="fillDemoCredentials">{{ $t('ux.login.fillDemo') }}</el-button></div>
+      <div v-if="siteInfo?.demoMode" class="login-tip" data-test="login-demo-credentials">{{ $t('loginView.defaultAdministratorAdminAdmin123') }}<el-button link type="primary" @click="fillDemoCredentials">{{ $t('ux.login.fillDemo') }}</el-button></div>
       <div v-else class="login-tip">{{ $t('ux.login.productionHint') }}</div>
     </div>
   </div>
@@ -73,8 +73,8 @@ watch(siteInfo, info => {
 }, { immediate: true })
 
 const rules: FormRules = {
-  userName: [{ required: true, message: tr('loginView.kad5f05'), trigger: 'blur' }],
-  password: [{ required: true, message: tr('loginView.k713b73'), trigger: 'blur' }]
+  userName: [{ required: true, message: tr('loginView.enterUserName'), trigger: 'blur' }],
+  password: [{ required: true, message: tr('loginView.enterPassword'), trigger: 'blur' }]
 }
 
 async function submit(): Promise<void> {
@@ -96,7 +96,7 @@ async function submit(): Promise<void> {
     if (changed) { location.href = redirect; return }
     await router.replace(redirect)
   } catch (error) {
-    loginError.value = errorMessage(error, tr('loginView.kaeb6c8'))
+    loginError.value = errorMessage(error, tr('loginView.signFailed'))
   } finally {
     loading.value = false
   }

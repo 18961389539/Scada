@@ -57,6 +57,9 @@ public sealed class KioskPlaylistTests(AuthorizationTests.Site site) : IClassFix
             monitorOnly = true
         }));
         var id = created.GetProperty("id").GetInt32();
+        // 播放列表实现 IAuditedEntity：一次保存只应留一条业务化审计，不能自动再来一条。
+        await using (var runtime = await site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>().CreateDbContextAsync())
+            Assert.Equal(1, await runtime.OperationLogs.CountAsync(x => x.TargetType == "KioskPlaylist" && x.TargetId == id.ToString()));
         Assert.Equal(new[] { first, second }, created.GetProperty("screenIds").EnumerateArray().Select(x => x.GetInt32()).ToArray());
         Assert.Equal(15, created.GetProperty("intervalSeconds").GetInt32());
         Assert.True(created.GetProperty("monitorOnly").GetBoolean());

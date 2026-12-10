@@ -18,19 +18,21 @@ public sealed record ChannelTestRequest(string? Recipients);
 public sealed record OutboxAcknowledgeRequest(long[]? Ids);
 public sealed record OutboxRetryRequest(long[]? Ids);
 
+/// <summary>通知通道的对外视图：凭据只回显是否已设置与掩码，永不返回明文。</summary>
+public sealed record NotificationChannelView(int Id, string Name, NotificationChannelType Type, bool Enabled, long Revision,
+    NotificationChannelSettings? Settings, bool HasSecret, string? Secret);
+
 // 报警通知配置：通道（含加密凭据）与班次是跨区域对象，需全局配置权限；路由按区域授权，区域管理员只能管理本区域路由。
 public static class NotificationEndpoints
 {
     public const string Mask = "***";
 
     // 对外/审计视图：凭据永不回显，只给出是否已设置。
-    public static object View(NotificationChannel c) => new
-    {
+    public static NotificationChannelView View(NotificationChannel c) => new(
         c.Id, c.Name, c.Type, c.Enabled, c.Revision,
-        settings = NotificationChannelSettings.Parse(c.SettingsJson),
-        hasSecret = !string.IsNullOrEmpty(c.SecretProtected),
-        secret = string.IsNullOrEmpty(c.SecretProtected) ? null : Mask
-    };
+        NotificationChannelSettings.Parse(c.SettingsJson),
+        !string.IsNullOrEmpty(c.SecretProtected),
+        string.IsNullOrEmpty(c.SecretProtected) ? null : Mask);
 
     private static object AuditView(NotificationChannel c) => new
     {
@@ -97,28 +99,25 @@ public static class NotificationEndpoints
         channels.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            return Results.Ok((await db.NotificationChannels.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct)).Select(View));
-        }).RequireAuthorization(AccessPolicies.Configure);
+            return Results.Ok((await db.NotificationChannels.AsNoTracking().OrderBy(x => x.Name).ToListAsync(ct)).Select(View).ToList());
+        }).RequireAuthorization(AccessPolicies.Configure).Produces<List<NotificationChannelView>>();
 
-        channels.MapPost("", async (NotificationChannelRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ISecretProtector secrets, CancellationToken ct) =>
+        channels.MapPost("", async (NotificationChannelRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, ISecretProtector secrets, CancellationToken ct) =>
         {
             var channel = new NotificationChannel();
             if (Apply(channel, request, secrets) is { } error) return EndpointHelpers.BadRequest(error);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             if (await db.NotificationChannels.AnyAsync(x => x.Name == channel.Name, ct)) return EndpointHelpers.BadRequest("通道名称已存在");
             if (channel.Revision < 1) channel.Revision = ConfigRevision.Initial;
             db.NotificationChannels.Add(channel);
+            Audit.Enqueue(db, http, $"创建通知通道：{channel.Name}", "NotificationChannel", null, null, AuditView(channel), lateTargetId: () => channel.Id);
             await db.SaveChangesAsync(ct);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"创建通知通道：{channel.Name}", "NotificationChannel", channel.Id, null, AuditView(channel)));
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.Created($"/api/notification-channels/{channel.Id}", View(channel));
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite().Produces<NotificationChannelView>(StatusCodes.Status201Created);
 
-        channels.MapPut("/{id:int}", async (int id, NotificationChannelRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ISecretProtector secrets, CancellationToken ct) =>
+        channels.MapPut("/{id:int}", async (int id, NotificationChannelRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, ISecretProtector secrets, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var channel = await db.NotificationChannels.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (channel is null) return Results.NotFound();
             if (!ConfigRevision.TryAccept(channel.Revision, request.Revision, out var channelRevisionIssue))
@@ -127,23 +126,20 @@ public static class NotificationEndpoints
             if (Apply(channel, request, secrets) is { } error) return EndpointHelpers.BadRequest(error);
             channel.Revision = ConfigRevision.Next(channel.Revision);
             if (await db.NotificationChannels.AnyAsync(x => x.Id != id && x.Name == channel.Name, ct)) return EndpointHelpers.BadRequest("通道名称已存在");
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"修改通知通道：{channel.Name}", "NotificationChannel", channel.Id, before, AuditView(channel)));
+            Audit.Enqueue(db, http, $"修改通知通道：{channel.Name}", "NotificationChannel", channel.Id, before, AuditView(channel));
             await db.SaveChangesAsync(ct);
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(View(channel));
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite().Produces<NotificationChannelView>();
 
-        channels.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        channels.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var channel = await db.NotificationChannels.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (channel is null) return Results.NotFound();
             if (await db.NotificationRoutes.AnyAsync(x => x.ChannelId == id, ct)) return EndpointHelpers.BadRequest("仍有通知路由使用该通道，请先删除路由");
             db.NotificationChannels.Remove(channel);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"删除通知通道：{channel.Name}", "NotificationChannel", channel.Id, AuditView(channel), null));
+            Audit.Enqueue(db, http, $"删除通知通道：{channel.Name}", "NotificationChannel", channel.Id, AuditView(channel), null);
             await db.SaveChangesAsync(ct);
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
@@ -174,48 +170,42 @@ public static class NotificationEndpoints
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             return Results.Ok(await db.DutyShifts.AsNoTracking().OrderBy(x => x.StartMinute).ToListAsync(ct));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).Produces<List<DutyShift>>();
 
-        shifts.MapPost("", async (DutyShiftRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        shifts.MapPost("", async (DutyShiftRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             var shift = new DutyShift();
             if (Apply(shift, request) is { } error) return EndpointHelpers.BadRequest(error);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             if (await db.DutyShifts.AnyAsync(x => x.Name == shift.Name, ct)) return EndpointHelpers.BadRequest("班次名称已存在");
             db.DutyShifts.Add(shift);
+            Audit.Enqueue(db, http, $"创建班次：{shift.Name}", "DutyShift", null, null, shift, lateTargetId: () => shift.Id);
             await db.SaveChangesAsync(ct);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"创建班次：{shift.Name}", "DutyShift", shift.Id, null, shift));
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.Created($"/api/duty-shifts/{shift.Id}", shift);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite().Produces<DutyShift>(StatusCodes.Status201Created);
 
-        shifts.MapPut("/{id:int}", async (int id, DutyShiftRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        shifts.MapPut("/{id:int}", async (int id, DutyShiftRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var shift = await db.DutyShifts.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (shift is null) return Results.NotFound();
             var before = new DutyShift { Id = shift.Id, Name = shift.Name, StartMinute = shift.StartMinute, EndMinute = shift.EndMinute, Days = shift.Days, Enabled = shift.Enabled };
             if (Apply(shift, request) is { } error) return EndpointHelpers.BadRequest(error);
             if (await db.DutyShifts.AnyAsync(x => x.Id != id && x.Name == shift.Name, ct)) return EndpointHelpers.BadRequest("班次名称已存在");
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"修改班次：{shift.Name}", "DutyShift", shift.Id, before, shift));
+            Audit.Enqueue(db, http, $"修改班次：{shift.Name}", "DutyShift", shift.Id, before, shift);
             await db.SaveChangesAsync(ct);
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(shift);
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite().Produces<DutyShift>();
 
-        shifts.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        shifts.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var shift = await db.DutyShifts.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (shift is null) return Results.NotFound();
             if (await db.NotificationRoutes.AnyAsync(x => x.ShiftId == id, ct)) return EndpointHelpers.BadRequest("仍有通知路由引用该班次");
             db.DutyShifts.Remove(shift);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"删除班次：{shift.Name}", "DutyShift", shift.Id, shift, null));
+            Audit.Enqueue(db, http, $"删除班次：{shift.Name}", "DutyShift", shift.Id, shift, null);
             await db.SaveChangesAsync(ct);
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
 
@@ -226,26 +216,23 @@ public static class NotificationEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var list = await db.NotificationRoutes.AsNoTracking().OrderBy(x => x.AreaId).ThenBy(x => x.Name).ToListAsync(ct);
             return Results.Ok(list.Where(x => CanRoute(access, x.AreaId)));
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.Configure).Produces<List<NotificationRoute>>();
 
-        routes.MapPost("", async (NotificationRouteRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        routes.MapPost("", async (NotificationRouteRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             if (await RequireRouteAreaAsync(http, request.AreaId, $"创建通知路由：{request.Name}") is { } denied) return denied;
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var route = new NotificationRoute();
             if (await ApplyAsync(db, route, request, ct) is { } error) return EndpointHelpers.BadRequest(error);
             db.NotificationRoutes.Add(route);
+            Audit.Enqueue(db, http, $"创建通知路由：{route.Name}", "NotificationRoute", null, null, route, lateTargetId: () => route.Id);
             await db.SaveChangesAsync(ct);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"创建通知路由：{route.Name}", "NotificationRoute", route.Id, null, route));
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.Created($"/api/notification-routes/{route.Id}", route);
-        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<NotificationRoute>(StatusCodes.Status201Created);
 
-        routes.MapPut("/{id:int}", async (int id, NotificationRouteRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        routes.MapPut("/{id:int}", async (int id, NotificationRouteRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var route = await db.NotificationRoutes.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (route is null) return Results.NotFound();
             // 改区域需新旧两个区域都有配置权限。
@@ -256,27 +243,24 @@ public static class NotificationEndpoints
                 return Results.Conflict(new { message = ConfigRevision.ConflictMessage, issues = new[] { revisionIssue!.Value.ToApiIssue() } });
             if (await ApplyAsync(db, route, request, ct) is { } error) return EndpointHelpers.BadRequest(error);
             route.Revision = ConfigRevision.Next(before.Revision);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"修改通知路由：{route.Name}", "NotificationRoute", route.Id, before, route));
+            Audit.Enqueue(db, http, $"修改通知路由：{route.Name}", "NotificationRoute", route.Id, before, route);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException)
             {
                 return Results.Conflict(new { message = ConfigRevision.ConflictMessage });
             }
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.Ok(route);
-        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<NotificationRoute>();
 
-        routes.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        routes.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtimeDb = await runtimeFactory.CreateDbContextAsync(ct);
             var route = await db.NotificationRoutes.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (route is null) return Results.NotFound();
             if (await RequireRouteAreaAsync(http, route.AreaId, $"删除通知路由 #{id}") is { } denied) return denied;
             db.NotificationRoutes.Remove(route);
-            runtimeDb.OperationLogs.Add(Audit.Change(http, $"删除通知路由：{route.Name}", "NotificationRoute", route.Id, route, null));
+            Audit.Enqueue(db, http, $"删除通知路由：{route.Name}", "NotificationRoute", route.Id, route, null);
             await db.SaveChangesAsync(ct);
-            await runtimeDb.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using Scada.Data.Auditing;
 using Scada.Server.Auth;
 
 namespace Scada.Server.Mcp;
@@ -124,6 +125,8 @@ public static class McpEndpoints
         finally
         {
             await AuditAsync(services, http, "McpTool", name, outcome);
+            // 命令服务把业务审计写进配置库发件箱；工具结果返回前补投一次。
+            await FlushBusinessAuditAsync(services, http);
         }
     }
 
@@ -156,6 +159,30 @@ public static class McpEndpoints
         finally
         {
             await AuditAsync(services, http, kind, name, outcome);
+            // 命令服务把业务审计写进配置库发件箱；工具结果返回前补投一次，
+            // 让 MCP 调用方和审计页都能立即看到这次变更。
+            await FlushBusinessAuditAsync(services, http);
+        }
+    }
+
+    private static async Task FlushBusinessAuditAsync(IServiceProvider? services, HttpContext http)
+    {
+        try
+        {
+            // MCP 工具处理器不保证共享调用方的 AsyncLocal 待投递标记，因此这里不做标记判断：
+            // 每次工具返回后都尝试投递一次，发件箱为空时开销很小。
+            var drainer = services?.GetService<AuditOutboxDrainer>();
+            if (drainer is not null)
+                await drainer.DrainAsync(AuditOutboxDrainer.BatchSize, AuditOutboxDrainer.InlineTimeoutSeconds, http.RequestAborted);
+        }
+        catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested)
+        {
+            // 调用方断开：行已在发件箱，后台会补投。
+        }
+        catch (Exception ex)
+        {
+            services?.GetService<ILoggerFactory>()?.CreateLogger("Scada.Server.Mcp")
+                .LogDebug(ex, "MCP 业务审计补投失败，已留在发件箱等待重试");
         }
     }
 

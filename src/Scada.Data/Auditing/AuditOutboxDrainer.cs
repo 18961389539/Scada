@@ -20,6 +20,7 @@ namespace Scada.Data.Auditing;
 public sealed class AuditOutboxDrainer(
     IDbContextFactory<ConfigDbContext> configFactory,
     IDbContextFactory<RuntimeDbContext> runtimeFactory,
+    AuditOutboxHealthState health,
     ILogger<AuditOutboxDrainer> logger)
 {
     public const int BatchSize = 200;
@@ -60,16 +61,18 @@ public sealed class AuditOutboxDrainer(
                 .Where(x => x.NextAttemptTs <= ScadaTime.NowMs())
                 .OrderBy(x => x.Id).Take(maxRows)
                 .ToListAsync(cancellationToken);
-            if (rows.Count == 0) return true;
+            if (rows.Count == 0) { health.RecordSuccess(ScadaTime.NowMs()); return true; }
             var logs = Read(rows);
             if (logs.Count > 0) await DeliverAsync(logs, commandTimeoutSeconds, cancellationToken);
             // 行留着：后台 DrainAsync 会按 SourceId 查重后安全删掉，不会写出重复审计。
+            health.RecordSuccess(ScadaTime.NowMs());
             return true;
         }
         catch (Exception ex)
         {
             // 运行库被锁是常态（报警风暴），内联失败只影响时效；后台会带退避重试。
             // 这里连退避都不写：写退避同样要抢配置库写锁。
+            health.RecordFailure(ScadaTime.NowMs(), ex.Message);
             logger.LogDebug(ex, "审计内联投递未完成，等待后台补投");
             return false;
         }
@@ -101,17 +104,19 @@ public sealed class AuditOutboxDrainer(
                 .OrderBy(x => x.Id)
                 .Take(maxRows)
                 .ToListAsync(cancellationToken);
-            if (rows.Count == 0) return true;
+            if (rows.Count == 0) { health.RecordSuccess(ScadaTime.NowMs()); return true; }
 
             var logs = Read(rows);
             if (logs.Count > 0) await DeliverAsync(logs, commandTimeoutSeconds, cancellationToken);
 
             config.Set<AuditOutboxEntry>().RemoveRange(rows);
             await config.SaveChangesAsync(cancellationToken);
+            health.RecordSuccess(ScadaTime.NowMs());
             return true;
         }
         catch (Exception ex)
         {
+            health.RecordFailure(ScadaTime.NowMs(), ex.Message);
             logger.LogWarning(ex, "审计发件箱投递失败，已留待重试");
             await BackoffAsync(maxRows, ex, cancellationToken);
             return false;

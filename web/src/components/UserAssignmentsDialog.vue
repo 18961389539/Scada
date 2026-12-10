@@ -1,31 +1,31 @@
 <template>
-  <el-dialog :model-value="modelValue" :title="$t('userAssignmentsDialog.kcaae71', [user?.userName ?? ''])" width="620px" @update:model-value="emit('update:modelValue', $event)" @open="load">
-    <p class="muted">{{ $t('userAssignmentsDialog.k46e6e4', [roleLabels[user?.role ?? 'None']]) }}</p>
+  <el-dialog :model-value="modelValue" :title="$t('userAssignmentsDialog.areaGrants', [user?.userName ?? ''])" width="620px" @update:model-value="emit('update:modelValue', $event)" @open="load">
+    <p class="muted">{{ $t('userAssignmentsDialog.builtRoleAppliesAllAreas', [roleLabels[user?.role ?? 'None']]) }}</p>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="assignment-load-error" style="margin-bottom: 12px" />
     <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" show-icon data-test="assignment-save-error" style="margin-bottom: 12px" />
     <el-table :data="rows" border size="small" data-test="assignment-table" :empty-text="loadError || undefined">
-      <el-table-column :label="$t('userAssignmentsDialog.k6b2669')" min-width="180">
+      <el-table-column :label="$t('userAssignmentsDialog.roles')" min-width="180">
         <template #default="{ row }">
-          <el-select v-model="row.roleId" :placeholder="$t('userAssignmentsDialog.k215093')" data-test="assignment-role">
+          <el-select v-model="row.roleId" :placeholder="$t('userAssignmentsDialog.selectRole')" data-test="assignment-role">
             <el-option v-for="r in roles" :key="r.id" :label="r.name" :value="r.id" />
           </el-select>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('userAssignmentsDialog.k5c5e19')" min-width="180">
+      <el-table-column :label="$t('userAssignmentsDialog.areaScope')" min-width="180">
         <template #default="{ row }">
-          <el-select v-model="row.areaId" :placeholder="$t('userAssignmentsDialog.k486677')" clearable data-test="assignment-area">
+          <el-select v-model="row.areaId" :placeholder="$t('userAssignmentsDialog.allAreas')" clearable data-test="assignment-area">
             <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
           </el-select>
         </template>
       </el-table-column>
       <el-table-column width="70">
-        <template #default="{ $index }"><el-button link type="danger" @click="rows.splice($index, 1)">{{ $t('userAssignmentsDialog.k2f752c') }}</el-button></template>
+        <template #default="{ $index }"><el-button link type="danger" @click="rows.splice($index, 1)">{{ $t('userAssignmentsDialog.remove') }}</el-button></template>
       </el-table-column>
     </el-table>
-    <el-button class="add" data-test="assignment-add" @click="rows.push({ roleId: roles[0]?.id ?? 0, areaId: null })" :disabled="!roles.length">{{ $t('userAssignmentsDialog.k4ff615') }}</el-button>
+    <el-button class="add" data-test="assignment-add" @click="rows.push({ roleId: roles[0]?.id ?? 0, areaId: null })" :disabled="!roles.length">{{ $t('userAssignmentsDialog.addGrant') }}</el-button>
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">{{ $t('userAssignmentsDialog.k4d0b46') }}</el-button>
-      <el-button type="primary" data-test="assignment-save" @click="save">{{ $t('userAssignmentsDialog.kfadf24') }}</el-button>
+      <el-button @click="emit('update:modelValue', false)">{{ $t('userAssignmentsDialog.cancel') }}</el-button>
+      <el-button type="primary" data-test="assignment-save" @click="save">{{ $t('userAssignmentsDialog.save') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -65,7 +65,7 @@ async function save(): Promise<void> {
   try {
     await roleApi.saveAssignments(props.user.id, rows.value.filter(x => x.roleId > 0).map(x => ({ roleId: x.roleId, areaId: x.areaId ?? null })))
     saveError.value = ''
-    ElMessage.success(tr('userAssignmentsDialog.k3faa95'))
+    ElMessage.success(tr('userAssignmentsDialog.grantsSaved'))
     emit('saved')
     emit('update:modelValue', false)
   } catch (e) { saveError.value = errorMessage(e, tr('userAssignmentsDialog.saveFailed')) }

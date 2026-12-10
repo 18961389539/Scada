@@ -125,7 +125,7 @@ public sealed class ScreenVersionMcpTests(McpConfigurationTests.Site site) : ICl
         using var admin = await site.ClientAsync("admin");
         using var client = site.Server.CreateClient();
         var name = Key();
-        using var response = await admin.PostAsJsonAsync("/api/tags", site.TagBody(site.DeviceA, name));
+        using var response = await admin.PostAsJsonAsync("/api/tags", site.TagBody(site.DeviceA, name, address: 20));
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var tag = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
         var screenId = Data(await CallAsync(client, "create_screen", new { name })).GetProperty("screenId").GetInt32();

@@ -48,10 +48,10 @@ export function alarmTrendQuery(alarm: { tagId: number | null; startTs: number; 
 }
 
 export const qualityLabels: Record<TagQuality, string> = {
-  Good: tr('utils.kf78d03'),
-  Bad: tr('utils.k5e3fe5'),
-  CommFailure: tr('utils.k05e165'),
-  Uncertain: tr('utils.k520965')
+  Good: tr('utils.normal'),
+  Bad: tr('utils.fault'),
+  CommFailure: tr('utils.communicationLost'),
+  Uncertain: tr('utils.qualityUncertain')
 }
 
 export function qualityType(quality: TagQuality): 'warning' | 'danger' | undefined {
@@ -66,9 +66,9 @@ export function withSimulationLabel(label: string, simulated?: boolean | null): 
 }
 
 export const levelLabels: Record<AlarmLevel, string> = {
-  Info: tr('utils.kab3656'),
-  Warning: tr('utils.k5521e3'),
-  Critical: tr('utils.k81ffc6')
+  Info: tr('utils.hint'),
+  Warning: tr('utils.warning'),
+  Critical: tr('utils.critical')
 }
 
 export function levelType(level: AlarmLevel): 'info' | 'warning' | 'danger' {
@@ -110,23 +110,23 @@ export function notificationType(level?: string | null): 'info' | 'warning' | 'e
 }
 
 export const areaLabels: Record<string, string> = {
-  DataBlock: tr('utils.kfe529c'), Memory: tr('utils.k909a63'), Input: tr('utils.k8bcfd0'), Output: tr('utils.k4341c2'),
-  OpcNode: tr('utils.kf7748d'),
-  Address: tr('utils.k349db8'),
-  Coil: tr('utils.kf019ca'),
-  DiscreteInput: tr('utils.k97accb'),
-  HoldingRegister: tr('utils.k21dca7'),
-  InputRegister: tr('utils.kbfbcca')
+  DataBlock: tr('utils.dataBlockDb'), Memory: tr('utils.memoryAreaM'), Input: tr('utils.inputIReadOnly'), Output: tr('utils.outputQ'),
+  OpcNode: tr('utils.opcUaNodes'),
+  Address: tr('utils.textAddress'),
+  Coil: tr('utils.coil'),
+  DiscreteInput: tr('utils.discreteInput'),
+  HoldingRegister: tr('utils.holdingRegister'),
+  InputRegister: tr('utils.inputRegister')
 }
 
 export const dataTypeLabels: Record<string, string> = {
-  Bool: tr('utils.ka091ff'),
+  Bool: tr('utils.boolean'),
   Int16: 'Int16',
   UInt16: 'UInt16',
   Int32: 'Int32',
   UInt32: 'UInt32',
-  Float: tr('utils.k1a1a34'),
-  Double: tr('utils.k42ceb5'),
+  Float: tr('utils.float'),
+  Double: tr('utils.double'),
   String: tr('utils.ktext')
 }
 
@@ -136,40 +136,40 @@ export function protocolAreas(protocol?: string): Record<string, string> {
 }
 
 export const archiveModeLabels: Record<string, string> = {
-  None: tr('utils.kde1b2a'),
-  OnChange: tr('utils.kda2ce3'),
-  Periodic: tr('utils.k164395')
+  None: tr('utils.doNotStore'),
+  OnChange: tr('utils.storeChange'),
+  Periodic: tr('utils.periodicStorage')
 }
 
 export const alarmTypeLabels: Record<string, string> = {
-  High: tr('utils.k88deca'),
-  HighHigh: tr('utils.kfe8edb'),
-  Low: tr('utils.kb44804'),
-  LowLow: tr('utils.k09df8e'),
-  StateChange: tr('utils.kc5277e'),
-  Discrete: tr('utils.k19fa80'),
+  High: tr('utils.highLimit'),
+  HighHigh: tr('utils.highHighLimit'),
+  Low: tr('utils.lowLimit'),
+  LowLow: tr('utils.lowLowLimit'),
+  StateChange: tr('utils.stateChange'),
+  Discrete: tr('utils.discrete'),
   BadQuality: tr('utils.qualityBadAlarm'),
   Expression: tr('utils.expressionAlarm')
 }
 
 export const activeWhenLabels: Record<string, string> = {
-  On: tr('utils.k387d7a'),
-  Off: tr('utils.kad5048'),
-  Change: tr('utils.k0713c8')
+  On: tr('utils.on'),
+  Off: tr('utils.off'),
+  Change: tr('utils.change')
 }
 
 export const alarmCategoryLabels: Record<string, string> = {
-  Process: tr('utils.k731ce9'),
-  Equipment: tr('utils.k01f2c1'),
-  Safety: tr('utils.k8e662a'),
-  Diagnostic: tr('utils.ke0b478')
+  Process: tr('utils.process'),
+  Equipment: tr('utils.equipment'),
+  Safety: tr('utils.safety'),
+  Diagnostic: tr('utils.diagnostic')
 }
 
 export const alarmConsequenceLabels: Record<string, string> = {
-  Minor: tr('utils.kfcb9a2'),
-  Major: tr('utils.k3b41ee'),
-  Severe: tr('utils.k738f2f'),
-  Safety: tr('utils.k8e662a')
+  Minor: tr('utils.minor'),
+  Major: tr('utils.major'),
+  Severe: tr('utils.severe'),
+  Safety: tr('utils.safety')
 }
 
 // 与后端 Scada.Core.Models.AlarmPriority.Compute 保持同一套简化矩阵。
@@ -181,10 +181,10 @@ export function alarmPriorityLevel(consequence: AlarmConsequence, responseTimeSe
 }
 
 export const roleLabels: Record<string, string> = {
-  Admin: tr('utils.kef84e7'),
-  Operator: tr('utils.k0c7c09'),
-  Viewer: tr('utils.k41d997'),
-  None: tr('utils.kcc3f9c')
+  Admin: tr('utils.administrator'),
+  Operator: tr('utils.operator'),
+  Viewer: tr('utils.viewer'),
+  None: tr('utils.areaGrantsOnly')
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {
@@ -251,19 +251,19 @@ export function canActOnDevice(user: AccessHolder, permission: Permission, devic
 
 
 export const permissionLabels: Record<Permission, string> = {
-  View: tr('utils.kf7acef'),
-  Control: tr('utils.k223826'),
-  AckAlarm: tr('utils.kff8fce'),
-  Configure: tr('utils.kd7d7ce'),
-  ManageUsers: tr('utils.kbaf847'),
-  System: tr('utils.k8f7aed')
+  View: tr('utils.view'),
+  Control: tr('utils.control'),
+  AckAlarm: tr('utils.acknowledgeAlarm'),
+  Configure: tr('utils.configuration'),
+  ManageUsers: tr('utils.userManagement'),
+  System: tr('utils.systemMaintenance')
 }
 
 export const alarmStateLabels: Record<string, string> = {
-  Unack: tr('utils.k0642fa'),
-  Acked: tr('utils.kd9fea6'),
-  RtnUnack: tr('utils.kffe3f8'),
-  Normal: tr('utils.k802043')
+  Unack: tr('utils.unacknowledged'),
+  Acked: tr('utils.confirmed'),
+  RtnUnack: tr('utils.clearedUnacknowledged'),
+  Normal: tr('utils.clearedAcknowledged')
 }
 
 export function alarmStateType(state?: string | null): 'danger' | 'warning' | 'info' | undefined {
@@ -274,29 +274,29 @@ export function alarmStateType(state?: string | null): 'danger' | 'warning' | 'i
 }
 
 export const alarmActionLabels: Record<string, string> = {
-  raise: tr('utils.k27eccf'),
-  change: tr('utils.kc5277e'),
-  recover: tr('utils.k79748c'),
-  ack: tr('utils.kb56d9a'),
-  comment: tr('utils.ke03614'),
-  shelve: tr('utils.k06d561'),
-  unshelve: tr('utils.kcd308e'),
-  suppress: tr('utils.kaa2e2b'),
-  unsuppress: tr('utils.k5e6c1d'),
-  notify: tr('utils.k7a66c0'),
-  escalate: tr('utils.k7b4e6e')
+  raise: tr('utils.trigger'),
+  change: tr('utils.stateChange'),
+  recover: tr('utils.restore'),
+  ack: tr('utils.confirm'),
+  comment: tr('utils.notes'),
+  shelve: tr('utils.shelve'),
+  unshelve: tr('utils.unshelve'),
+  suppress: tr('utils.suppress'),
+  unsuppress: tr('utils.unsuppress'),
+  notify: tr('utils.notifications'),
+  escalate: tr('utils.upgradeNotice')
 }
 
 export const suppressModeLabels: Record<string, string> = {
-  None: tr('utils.k58c2fc'),
-  WhenOn: tr('utils.k709394'),
-  WhenOff: tr('utils.k86ec86')
+  None: tr('utils.noSuppression'),
+  WhenOn: tr('utils.suppressWhenConditionTag1'),
+  WhenOff: tr('utils.suppressWhenConditionTag0')
 }
 
 export const channelTypeLabels: Record<string, string> = {
-  Email: tr('utils.k4c544f'),
+  Email: tr('utils.emailSmtp'),
   Webhook: 'Webhook',
-  SmsHttp: tr('utils.ka50103')
+  SmsHttp: tr('utils.smsHttpGateway')
 }
 
 export function minuteToTime(minute: number): string {

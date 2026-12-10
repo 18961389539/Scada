@@ -37,8 +37,13 @@ public sealed class EndpointRegistrationTests
 
     private static string FindRoot([CallerFilePath] string source = "")
     {
-        for (var dir = new DirectoryInfo(Path.GetDirectoryName(source) ?? "."); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "Scada.sln"))) return dir.FullName;
+        // 发布构建会把 CallerFilePath 映射成 /_/... 的确定性路径；本地解析不到时从测试工作目录向上找。
+        foreach (var start in new[] { Path.GetDirectoryName(source), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            if (string.IsNullOrEmpty(start)) continue;
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, "Scada.sln"))) return dir.FullName;
+        }
         throw new InvalidOperationException("repo root not found");
     }
 }

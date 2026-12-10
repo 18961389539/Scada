@@ -69,10 +69,9 @@ public static class HmiLayoutEndpoints
             var version = await db.HmiLayoutVersions.AsNoTracking().SingleOrDefaultAsync(x => x.LayoutId == id && x.Revision == revision, ct);
             return version is null ? Results.NotFound() : Results.Ok(new { version.Revision, version.Name, version.PublishedTs, version.PublishedBy, version.Note, version.RestoredFromRevision, version.Kind, ScreenRevisions = LayoutScreenRevisionCapture.Parse(version.ScreenRevisionsJson), Document = JsonSerializer.Deserialize<HmiLayoutDocument>(version.DocumentJson, Json) });
         }).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        layouts.MapDelete("/{id:int}", async (int id, int? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        layouts.MapDelete("/{id:int}", async (int id, int? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             var row = await db.HmiLayouts.SingleOrDefaultAsync(x => x.Id == id, ct); if (row is null) return Results.NotFound();
             if (revision != row.Revision) return Conflict();
@@ -85,8 +84,8 @@ public static class HmiLayoutEndpoints
                 station.UpdatedBy = http.User.GetUserName();
             }
             db.HmiLayouts.Remove(row);
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除运行布局 {row.Name}", "HmiLayout", row.Id, View(row), null));
-            try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); await runtime.SaveChangesAsync(ct); }
+            Audit.Enqueue(db, http, $"删除运行布局 {row.Name}", "HmiLayout", row.Id, View(row), null);
+            try { await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Conflict(); }
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();

@@ -65,7 +65,7 @@ export const useAuthStore = defineStore('auth', () => {
       persist()
     } catch {
       logout()
-      throw new Error(tr('auth.k756ae9'))
+      throw new Error(tr('auth.sessionExpired'))
     }
   }
 

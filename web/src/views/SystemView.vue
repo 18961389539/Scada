@@ -2,91 +2,91 @@
   <div class="page">
     <div class="panel">
       <el-tabs v-model="activeTab" class="system-tabs">
-        <el-tab-pane v-if="canUsers" :label="$t('systemView.kbaf847')" name="users">
+        <el-tab-pane v-if="canUsers" :label="$t('systemView.userManagement')" name="users">
           <div class="toolbar">
-            <el-button type="primary" :icon="Plus" @click="openCreate">{{ $t('systemView.k304164') }}</el-button>
+            <el-button type="primary" :icon="Plus" @click="openCreate">{{ $t('systemView.newUser') }}</el-button>
             <span class="spacer" />
-            <el-button :icon="Refresh" @click="loadUsers">{{ $t('systemView.k38108e') }}</el-button>
+            <el-button :icon="Refresh" @click="loadUsers">{{ $t('systemView.refresh') }}</el-button>
           </div>
           <el-alert v-if="usersError" :title="usersError" type="error" :closable="false" show-icon data-test="users-error" style="margin-bottom: 12px" />
           <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="users-action-error" style="margin-bottom: 12px" />
           <el-table :data="users" v-loading="usersLoading" border stripe :empty-text="usersError || undefined">
             <el-table-column prop="id" label="ID" width="70" show-overflow-tooltip />
-            <el-table-column prop="userName" :label="$t('systemView.ka1aaf3')" min-width="140" show-overflow-tooltip />
-            <el-table-column prop="displayName" :label="$t('systemView.kc10bbf')" min-width="140" show-overflow-tooltip />
-            <el-table-column :label="$t('systemView.k6b2669')" width="110" show-overflow-tooltip>
+            <el-table-column prop="userName" :label="$t('systemView.userName')" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="displayName" :label="$t('systemView.displayName')" min-width="140" show-overflow-tooltip />
+            <el-table-column :label="$t('systemView.roles')" width="110" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-tag class="tag-quiet" :type="undefined">
                   {{ roleLabels[row.role as Role] ?? row.role }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('systemView.k62e951')" width="100" show-overflow-tooltip>
+            <el-table-column :label="$t('systemView.status')" width="100" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'">{{ row.enabled ? $t('systemView.kd4e9ca') : $t('systemView.kd989e5') }}</el-tag>
+                <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'">{{ row.enabled ? $t('systemView.enable') : $t('systemView.disable') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column :label="$t('systemView.kf3ea6d')" width="340" fixed="right">
+            <el-table-column :label="$t('systemView.actions')" width="340" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openEdit(row)">{{ $t('systemView.ka7f814') }}</el-button>
-                <el-button link data-test="user-assign" @click="openAssign(row)">{{ $t('systemView.kdf6c37') }}</el-button>
-                <el-button link @click="openPassword(row)">{{ $t('systemView.k7e4221') }}</el-button>
+                <el-button link type="primary" @click="openEdit(row)">{{ $t('systemView.edit') }}</el-button>
+                <el-button link data-test="user-assign" @click="openAssign(row)">{{ $t('systemView.areaGrants') }}</el-button>
+                <el-button link @click="openPassword(row)">{{ $t('systemView.resetPassword') }}</el-button>
                 <el-button link type="danger" :disabled="row.id === auth.user?.id" @click="removeUser(row)">
-                  {{ $t('systemView.k3755f5') }}
+                  {{ $t('systemView.delete') }}
                 </el-button>
               </template>
             </el-table-column>
           </el-table>
         </el-tab-pane>
 
-        <el-tab-pane v-if="canSystem" :label="$t('systemView.kf4bc87')" name="logs">
+        <el-tab-pane v-if="canSystem" :label="$t('systemView.operationLog')" name="logs">
           <div class="toolbar">
             <el-date-picker
               v-model="logRange"
               type="datetimerange"
-              :start-placeholder="$t('systemView.ke8868a')"
-              :end-placeholder="$t('systemView.ka0bb9f')"
+              :start-placeholder="$t('systemView.startTime')"
+              :end-placeholder="$t('systemView.endTime')"
               :aria-label="$t('common.timeRange')"
               style="width: 360px"
             />
             <span v-if="!logRange" class="tiny muted" data-test="log-default-range">{{ $t('designReview.logDefaultRange') }}</span>
             <el-input
               v-model="logKeyword"
-              :placeholder="$t('systemView.k405cf1')"
+              :placeholder="$t('systemView.userActionResult')"
               clearable
               style="width: 220px"
               @keyup.enter="searchLogs"
             />
-            <el-button type="primary" :icon="Search" @click="searchLogs">{{ $t('systemView.k711363') }}</el-button>
+            <el-button type="primary" :icon="Search" @click="searchLogs">{{ $t('systemView.query') }}</el-button>
             <span class="spacer" />
-            <el-button :icon="Refresh" @click="loadLogs">{{ $t('systemView.k38108e') }}</el-button>
+            <el-button :icon="Refresh" @click="loadLogs">{{ $t('systemView.refresh') }}</el-button>
           </div>
           <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" show-icon data-test="logs-error" style="margin-bottom: 12px" />
           <el-table :data="logs" v-loading="logsLoading" border stripe :empty-text="logsError || undefined">
-            <el-table-column :label="$t('systemView.k89b4aa')" width="180" show-overflow-tooltip>
+            <el-table-column :label="$t('systemView.time')" width="180" show-overflow-tooltip>
               <template #default="{ row }">{{ formatTime(row.ts) }}</template>
             </el-table-column>
-            <el-table-column prop="userName" :label="$t('systemView.k06858d')" width="130" show-overflow-tooltip />
-            <el-table-column prop="action" :label="$t('systemView.kd9d982')" min-width="160" show-overflow-tooltip />
-            <el-table-column prop="tagId" :label="$t('systemView.k8cff1c')" width="90" show-overflow-tooltip>
+            <el-table-column prop="userName" :label="$t('systemView.operator')" width="130" show-overflow-tooltip />
+            <el-table-column prop="action" :label="$t('systemView.action')" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="tagId" :label="$t('systemView.tags2')" width="90" show-overflow-tooltip>
               <template #default="{ row }">{{ row.tagId ?? '-' }}</template>
             </el-table-column>
-            <el-table-column prop="oldValue" :label="$t('systemView.kefb4f3')" width="120" show-overflow-tooltip>
+            <el-table-column prop="oldValue" :label="$t('systemView.previousValue')" width="120" show-overflow-tooltip>
               <template #default="{ row }">{{ row.oldValue ?? '-' }}</template>
             </el-table-column>
-            <el-table-column prop="newValue" :label="$t('systemView.kc4f3da')" width="120" show-overflow-tooltip>
+            <el-table-column prop="newValue" :label="$t('systemView.newValue')" width="120" show-overflow-tooltip>
               <template #default="{ row }">{{ row.newValue ?? '-' }}</template>
             </el-table-column>
-            <el-table-column :label="$t('systemView.k675b71')" min-width="200" show-overflow-tooltip>
+            <el-table-column :label="$t('systemView.changeDetails')" min-width="200" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-popover v-if="row.details" placement="left" :width="460" trigger="click">
-                  <template #reference><el-button link type="primary" size="small">{{ row.targetType ?? $t('systemView.kf611e2') }} #{{ row.targetId ?? '' }}</el-button></template>
+                  <template #reference><el-button link type="primary" size="small">{{ row.targetType ?? $t('systemView.delta') }} #{{ row.targetId ?? '' }}</el-button></template>
                   <pre class="diff">{{ prettyDetails(row.details) }}</pre>
                 </el-popover>
                 <span v-else>-</span>
               </template>
             </el-table-column>
-            <el-table-column prop="result" :label="$t('systemView.k0a2c91')" min-width="180" show-overflow-tooltip>
+            <el-table-column prop="result" :label="$t('systemView.result')" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">
                 <el-tag v-if="row.result" :class="{ 'tag-quiet': !resultType(row.result) }" :type="resultType(row.result)" size="small" data-test="log-result">{{ resultLabel(row.result) }}</el-tag>
                 <span v-else>-</span>
@@ -106,38 +106,38 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane v-if="canAccess" :label="$t('systemView.k393769')" name="access">
+        <el-tab-pane v-if="canAccess" :label="$t('systemView.areasRoles')" name="access">
           <AccessManagement />
         </el-tab-pane>
 
-        <el-tab-pane v-if="canSystem" :label="$t('systemView.kd27e7c')" name="health">
+        <el-tab-pane v-if="canSystem" :label="$t('systemView.systemStatus')" name="health">
           <div class="toolbar">
-            <el-button :icon="Refresh" :loading="healthLoading" @click="loadHealth()">{{ $t('systemView.k38108e') }}</el-button>
-            <span class="muted">{{ $t('systemView.k0c62f6') }}</span>
+            <el-button :icon="Refresh" :loading="healthLoading" @click="loadHealth()">{{ $t('systemView.refresh') }}</el-button>
+            <span class="muted">{{ $t('systemView.autoRefreshEvery10S') }}</span>
           </div>
           <!-- 失败就地提示并保留上次数据。手动刷新额外弹一次；后台轮询不再连弹 toast。 -->
           <el-alert v-if="healthError" :title="healthError" type="warning" :closable="false" show-icon style="margin-bottom: 12px" data-test="health-error" />
           <template v-if="health">
             <div class="card-grid">
               <div class="stat-card">
-                <div class="label">{{ $t('systemView.k2a4080') }}</div>
+                <div class="label">{{ $t('systemView.runState') }}</div>
                 <div class="value" :class="{ bad: health.status !== 'ok' }">
-                  {{ health.status === 'ok' ? $t('systemView.kf78d03') : $t('systemView.kc6fdea') }}
+                  {{ health.status === 'ok' ? $t('systemView.normal') : $t('systemView.someDevicesOffline') }}
                 </div>
                 <div class="sub">{{ health.environment }}</div>
               </div>
               <div class="stat-card">
-                <div class="label">{{ $t('systemView.k66836c') }}</div>
+                <div class="label">{{ $t('systemView.runningTime') }}</div>
                 <div class="value">{{ uptimeText }}</div>
-                <div class="sub">{{ $t('systemView.kf0ccc2', [formatTime(serverStartTs)]) }} · {{ $t('systemView.hostUptime', [hostUptimeText]) }}</div>
+                <div class="sub">{{ $t('systemView.started', [formatTime(serverStartTs)]) }} · {{ $t('systemView.hostUptime', [hostUptimeText]) }}</div>
               </div>
               <div class="stat-card">
-                <div class="label">{{ $t('systemView.k9c0cfc') }}</div>
+                <div class="label">{{ $t('systemView.onlineDevices') }}</div>
                 <div class="value">{{ health.onlineDevices }} / {{ health.totalDevices }}</div>
-                <div class="sub">{{ $t('systemView.kfead4c', [health.configuredTags]) }}</div>
+                <div class="sub">{{ $t('systemView.collectedTags', [health.configuredTags]) }}</div>
               </div>
               <div class="stat-card">
-                <div class="label">{{ $t('systemView.k9ef115') }}</div>
+                <div class="label">{{ $t('systemView.dataBusBacklog') }}</div>
                 <div class="value">{{ health.busBacklog }}</div>
                 <div class="sub" data-test="health-bus-sub">
                   {{ $t('designReview.busBacklogSub') }}<span v-if="health.busDropped" class="bus-dropped">{{ $t('designReview.busDropped', [health.busDropped]) }}</span>
@@ -146,15 +146,15 @@
                 </div>
               </div>
               <div class="stat-card">
-                <div class="label">{{ $t('systemView.k6e7fe2') }}</div>
+                <div class="label">{{ $t('systemView.diskSpace') }}</div>
                 <!-- 服务端读不到盘时容量与剩余都给 0：总容量为 0 只能是没读到，不能显示成「剩余 0 GB」 -->
                 <div class="value" data-test="health-disk-free">{{ health.disk?.totalGb ? health.disk.freeGb.toFixed(1) + ' GB' : $t('designReview.diskUnknown') }}</div>
-                <div class="sub">{{ health.disk?.totalGb ? $t('systemView.kfcc67b', [health.disk.totalGb.toFixed(1), health.disk.root]) : health.disk?.root ?? '--' }}</div>
+                <div class="sub">{{ health.disk?.totalGb ? $t('systemView.totalGb', [health.disk.totalGb.toFixed(1), health.disk.root]) : health.disk?.root ?? '--' }}</div>
               </div>
               <div class="stat-card">
-                <div class="label">{{ $t('systemView.k0090e4') }}</div>
+                <div class="label">{{ $t('systemView.historicalData') }}</div>
                 <div class="value">{{ health.storage ? formatBytes(health.storage.historyBytes) : '--' }}</div>
-                <div class="sub">{{ health.storage ? $t('systemView.k287238', [formatBytes(health.storage.configDbBytes)]) : '--' }}</div>
+                <div class="sub">{{ health.storage ? $t('systemView.configStore', [formatBytes(health.storage.configDbBytes)]) : '--' }}</div>
               </div>
               <div class="stat-card" data-test="health-notifications">
                 <div class="label">{{ $t('systemView.notifications') }}</div>
@@ -256,22 +256,22 @@
             />
 
             <el-table :data="health.devices" border stripe style="margin-top: 16px">
-              <el-table-column prop="name" :label="$t('systemView.k01f2c1')" min-width="160" show-overflow-tooltip />
-              <el-table-column :label="$t('systemView.k62e951')" width="110" show-overflow-tooltip>
+              <el-table-column prop="name" :label="$t('systemView.device')" min-width="160" show-overflow-tooltip />
+              <el-table-column :label="$t('systemView.status')" width="110" show-overflow-tooltip>
                 <template #default="{ row }">
-                  <el-tag :class="{ 'tag-quiet': row.online }" :type="row.online ? undefined : 'danger'" effect="plain">{{ row.online ? $t('systemView.k0373ff') : $t('systemView.k211357') }}</el-tag>
+                  <el-tag :class="{ 'tag-quiet': row.online }" :type="row.online ? undefined : 'danger'" effect="plain">{{ row.online ? $t('systemView.online') : $t('systemView.offline') }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('systemView.k6443e3')" width="180" show-overflow-tooltip>
+              <el-table-column :label="$t('systemView.lastPoll')" width="180" show-overflow-tooltip>
                 <template #default="{ row }">{{ formatTime(row.lastPollTs) }}</template>
               </el-table-column>
-              <el-table-column :label="$t('systemView.k9b415a')" width="120" align="right" show-overflow-tooltip>
+              <el-table-column :label="$t('systemView.collectionPeriod')" width="120" align="right" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.lastCycleMs ? `${row.lastCycleMs} ms` : '-' }}</template>
               </el-table-column>
-              <el-table-column prop="tagCount" :label="$t('systemView.k217dc2')" width="100" align="right" show-overflow-tooltip />
-              <el-table-column prop="reconnectAttempts" :label="$t('systemView.kc95ae0')" width="110" align="right" show-overflow-tooltip />
-              <el-table-column prop="commFailures" :label="$t('systemView.k6ac251')" width="110" align="right" show-overflow-tooltip />
-              <el-table-column prop="error" :label="$t('systemView.k5e8913')" min-width="220" show-overflow-tooltip>
+              <el-table-column prop="tagCount" :label="$t('systemView.tags')" width="100" align="right" show-overflow-tooltip />
+              <el-table-column prop="reconnectAttempts" :label="$t('systemView.reconnects')" width="110" align="right" show-overflow-tooltip />
+              <el-table-column prop="commFailures" :label="$t('systemView.communicationFailed')" width="110" align="right" show-overflow-tooltip />
+              <el-table-column prop="error" :label="$t('systemView.lastError')" min-width="220" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.error ?? '-' }}</template>
               </el-table-column>
             </el-table>
@@ -281,50 +281,50 @@
       <p class="app-meta tiny muted" data-test="app-meta">{{ $t('uxImprove.appMeta') }}</p>
     </div>
 
-    <el-dialog v-model="userDialog" :title="editingUser ? $t('systemView.k2b8f00') : $t('systemView.k304164')" width="460px">
+    <el-dialog v-model="userDialog" :title="editingUser ? $t('systemView.editUser') : $t('systemView.newUser')" width="460px">
       <el-alert v-if="userError" :title="userError" type="error" :closable="false" show-icon data-test="user-save-error" />
       <el-form :model="userForm" label-width="90px">
-        <el-form-item :label="$t('systemView.ka1aaf3')">
+        <el-form-item :label="$t('systemView.userName')">
           <el-input v-model="userForm.userName" :disabled="!!editingUser" maxlength="32" data-test="user-name" />
         </el-form-item>
-        <el-form-item v-if="!editingUser" :label="$t('systemView.k961fcb')">
+        <el-form-item v-if="!editingUser" :label="$t('systemView.initialPassword')">
           <el-input v-model="userForm.password" type="password" show-password maxlength="64" data-test="user-password" />
         </el-form-item>
-        <el-form-item :label="$t('systemView.kc10bbf')">
+        <el-form-item :label="$t('systemView.displayName')">
           <el-input v-model="userForm.displayName" maxlength="32" data-test="user-display" />
         </el-form-item>
-        <el-form-item :label="$t('systemView.k6b2669')">
+        <el-form-item :label="$t('systemView.roles')">
           <el-select v-model="userForm.role" style="width: 100%">
-            <el-option :label="$t('systemView.kef84e7')" value="Admin" />
-            <el-option :label="$t('systemView.k0c7c09')" value="Operator" />
-            <el-option :label="$t('systemView.k41d997')" value="Viewer" />
-            <el-option :label="$t('systemView.k4d7974')" value="None" />
+            <el-option :label="$t('systemView.administrator')" value="Admin" />
+            <el-option :label="$t('systemView.operator2')" value="Operator" />
+            <el-option :label="$t('systemView.viewer')" value="Viewer" />
+            <el-option :label="$t('systemView.noGlobalRoleAreaGrants')" value="None" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('systemView.kd4e9ca')">
+        <el-form-item :label="$t('systemView.enable')">
           <el-switch v-model="userForm.enabled" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="userDialog = false">{{ $t('systemView.k4d0b46') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveUser">{{ $t('systemView.kfadf24') }}</el-button>
+        <el-button @click="userDialog = false">{{ $t('systemView.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveUser">{{ $t('systemView.save') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="passwordDialog" :title="$t('systemView.k7e4221')" width="400px">
+    <el-dialog v-model="passwordDialog" :title="$t('systemView.resetPassword')" width="400px">
       <el-alert v-if="passwordError" :title="passwordError" type="error" :closable="false" show-icon data-test="password-error" />
       <el-form label-width="90px" @submit.prevent="resetPassword">
-        <el-form-item :label="$t('systemView.k9ba763')">
+        <el-form-item :label="$t('systemView.user')">
           <span>{{ passwordTarget?.userName }}</span>
         </el-form-item>
-        <el-form-item :label="$t('systemView.kd22c9c')">
+        <el-form-item :label="$t('systemView.newPassword')">
           <el-input v-model="newPassword" type="password" show-password maxlength="64" />
         </el-form-item>
       </el-form>
       <p class="tiny muted" data-test="password-revoke-hint">{{ $t('designReview.passwordRevokes') }}</p>
       <template #footer>
-        <el-button @click="passwordDialog = false">{{ $t('systemView.k4d0b46') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="resetPassword">{{ $t('systemView.kf526c8') }}</el-button>
+        <el-button @click="passwordDialog = false">{{ $t('systemView.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="resetPassword">{{ $t('systemView.ok') }}</el-button>
       </template>
     </el-dialog>
     <UserAssignmentsDialog v-model="assignDialog" :user="assignTarget" @saved="loadUsers" />
@@ -460,9 +460,9 @@ const durationText = (total: number): string => {
   const hours = Math.floor((total % 86400) / 3600)
   const minutes = Math.floor((total % 3600) / 60)
   const seconds = total % 60
-  if (days > 0) return tr('systemView.k468f8c', [days, hours])
-  if (hours > 0) return tr('systemView.k1cf4ee', [hours, minutes])
-  return tr('systemView.k76dfb6', [minutes, seconds])
+  if (days > 0) return tr('systemView.dH', [days, hours])
+  if (hours > 0) return tr('systemView.hMin', [hours, minutes])
+  return tr('systemView.minS', [minutes, seconds])
 }
 // uptimeSeconds 是进程运行时长（服务重启归零），hostUptimeSeconds 是主机开机时长（机器重启归零）。
 // 两者并列才能区分「服务刚重启」和「整机刚重启」。
@@ -483,7 +483,7 @@ function resultType(result: string): 'warning' | 'danger' | 'info' | undefined {
 }
 
 const exactResults: Record<string, string> = {
-  '成功': 'systemView.k51991a', // i18n-ignore server result text
+  '成功': 'systemView.success', // i18n-ignore server result text
   '成功（未启用签名）': 'systemView.resultOkUnsigned', // i18n-ignore server result text
   '成功，已签名': 'systemView.resultOkSigned', // i18n-ignore server result text
   '管理员请求': 'systemView.resultAdminRequest', // i18n-ignore server result text
@@ -492,8 +492,8 @@ const exactResults: Record<string, string> = {
   '连接取消或超时，结果未确认，请查询实际状态': 'systemView.resultGatewayUnconfirmed', // i18n-ignore server result text
   '网关已接受重连请求': 'systemView.resultGatewayReconnect', // i18n-ignore server result text
   '失败，结果未确认': 'systemView.resultFailedUnconfirmed', // i18n-ignore server result text
-  '取消': 'systemView.k4d0b46', // i18n-ignore server result text
-  '无变化': 'systemView.k208a9a', // i18n-ignore server result text
+  '取消': 'systemView.cancel', // i18n-ignore server result text
+  '无变化': 'systemView.noChange', // i18n-ignore server result text
   '超时': 'systemView.resultTimeout' // i18n-ignore server result text
 }
 
@@ -514,7 +514,7 @@ async function loadUsers(): Promise<void> {
     users.value = await userApi.list()
     usersError.value = ''
   } catch (error) {
-    usersError.value = errorMessage(error, tr('systemView.ka07db7'))
+    usersError.value = errorMessage(error, tr('systemView.failedLoadUsers'))
   } finally {
     usersLoading.value = false
   }
@@ -544,11 +544,11 @@ async function saveUser(): Promise<void> {
   userError.value = ''
   if (!editingUser.value) {
     if (userForm.value.userName.trim().length < 3) {
-      userError.value = tr('systemView.k2d4a4b')
+      userError.value = tr('systemView.userNameMustLeast3')
       return
     }
     if (userForm.value.password.length < 6) {
-      userError.value = tr('systemView.kc0a16c')
+      userError.value = tr('systemView.passwordMustLeast6Characters')
       return
     }
   }
@@ -558,8 +558,8 @@ async function saveUser(): Promise<void> {
   if (before && (before.role !== userForm.value.role || (before.enabled && !userForm.value.enabled))) {
     const self = before.userName === auth.user?.userName
     try {
-      await ElMessageBox.confirm(tr(self ? 'designReview.userRevokeSelf' : 'designReview.userRevoke', [before.userName]), tr('systemView.k2b8f00'), {
-        type: 'warning', confirmButtonText: tr(self ? 'designReview.saveAndSignOut' : 'systemView.kfadf24')
+      await ElMessageBox.confirm(tr(self ? 'designReview.userRevokeSelf' : 'designReview.userRevoke', [before.userName]), tr('systemView.editUser'), {
+        type: 'warning', confirmButtonText: tr(self ? 'designReview.saveAndSignOut' : 'systemView.save')
       })
     } catch { return }
   }
@@ -582,11 +582,11 @@ async function saveUser(): Promise<void> {
       })
     }
     userError.value = ''
-    ElMessage.success(tr('systemView.kcdfab9'))
+    ElMessage.success(tr('systemView.saved'))
     userDialog.value = false
     await loadUsers()
   } catch (error) {
-    userError.value = errorMessage(error, tr('systemView.k40525a'))
+    userError.value = errorMessage(error, tr('systemView.saveFailed'))
   } finally {
     saving.value = false
   }
@@ -603,7 +603,7 @@ async function resetPassword(): Promise<void> {
   if (!passwordTarget.value || saving.value) return
   passwordError.value = ''
   if (newPassword.value.length < 6) {
-    passwordError.value = tr('systemView.kc0a16c')
+    passwordError.value = tr('systemView.passwordMustLeast6Characters')
     return
   }
 
@@ -611,10 +611,10 @@ async function resetPassword(): Promise<void> {
   try {
     await userApi.resetPassword(passwordTarget.value.id, newPassword.value)
     passwordError.value = ''
-    ElMessage.success(tr('systemView.kd9de45'))
+    ElMessage.success(tr('systemView.passwordReset'))
     passwordDialog.value = false
   } catch (error) {
-    passwordError.value = errorMessage(error, tr('systemView.kdd9a02'))
+    passwordError.value = errorMessage(error, tr('systemView.resetFailed'))
   } finally {
     saving.value = false
   }
@@ -622,7 +622,7 @@ async function resetPassword(): Promise<void> {
 
 async function removeUser(user: UserItem): Promise<void> {
   try {
-    await ElMessageBox.confirm(tr('systemView.keb8334', [user.userName]), tr('systemView.kbcfca9'), { type: 'warning' })
+    await ElMessageBox.confirm(tr('systemView.deleteUser2', [user.userName]), tr('systemView.deleteUser'), { type: 'warning' })
   } catch {
     return
   }
@@ -631,10 +631,10 @@ async function removeUser(user: UserItem): Promise<void> {
   try {
     await userApi.remove(user.id)
     actionError.value = ''
-    ElMessage.success(tr('systemView.kfb5fe1'))
+    ElMessage.success(tr('systemView.deleted'))
     await loadUsers()
   } catch (error) {
-    actionError.value = errorMessage(error, tr('systemView.k72250c'))
+    actionError.value = errorMessage(error, tr('systemView.deleteFailed'))
   }
 }
 
@@ -661,7 +661,7 @@ async function loadLogs(): Promise<void> {
     logsError.value = ''
   } catch (error) {
     if (seq !== logsSeq) return
-    logsError.value = errorMessage(error, tr('systemView.k205db9'))
+    logsError.value = errorMessage(error, tr('systemView.failedLoadOperationLog'))
   } finally {
     if (seq === logsSeq) logsLoading.value = false
   }
@@ -675,7 +675,7 @@ async function loadHealth(background = false): Promise<void> {
     health.value = await healthApi.get()
     healthError.value = ''
   } catch (error) {
-    const message = errorMessage(error, tr('systemView.k1eccb5'))
+    const message = errorMessage(error, tr('systemView.failedGetSystemStatus'))
     healthError.value = message
     if (!background) ElMessage.error(message)
   } finally {

@@ -269,6 +269,8 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
     private enum PathOutcome { Ended, Joined, Failed, Aborted }
     private sealed record PathResult(PathOutcome Outcome, string? Message = null);
     public const int MaxExecutedSteps = 10_000;
+    // 每步只保留这么多次最近记录。StepsJson 每次步骤结束都整份重写，不能按总步数上限去追加全量轨迹。
+    public const int RecentPassLimit = 8;
 
     private async Task RunAsync(int runId, ControlSequence sequence, IReadOnlyList<ControlSequenceStep> steps, ControlActor actor, string? approvedBy, CancellationToken ct)
     {
@@ -297,7 +299,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         catch (Exception ex) { status = ControlRunStatus.Failed; message = Trim("顺控执行异常：" + ex.Message); logger.LogError(ex, "顺控 {Name} 执行异常", sequence.Name); }
         lock (ctx.Results)
         {
-            foreach (var r in ctx.Results.Where(x => x.Status == "running")) { r.Status = "failed"; r.Message = _shutdown.IsCancellationRequested ? "服务停止，中断" : r.Message ?? "未完成"; r.EndedTs = ScadaTime.NowMs(); }
+            foreach (var r in ctx.Results.Where(x => x.Status == "running")) { r.Status = "failed"; r.Message = _shutdown.IsCancellationRequested ? "服务停止，中断" : r.Message ?? "未完成"; r.EndedTs = ScadaTime.NowMs(); Remember(ctx, r); }
             foreach (var r in ctx.Results.Where(x => x.Status is "pending")) r.Status = "skipped";
         }
         try
@@ -329,24 +331,32 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             if (ctx.Abort.IsCancellationRequested) return new(PathOutcome.Aborted, $"在步骤“{step.Name}”之前中止");
             if (branch.IsCancellationRequested) return new(PathOutcome.Aborted, "分支已停止（其他分支已满足汇合条件或已失败）");
             if (Interlocked.Increment(ref ctx.Executed) > MaxExecutedSteps) return new(PathOutcome.Failed, $"执行步数超过 {MaxExecutedSteps}，已停止");
-            lock (ctx.Results) { r.Status = "running"; r.StartedTs = ScadaTime.NowMs(); r.EndedTs = null; r.Executions++; r.Message = null; }
+            lock (ctx.Results) { r.Status = "running"; r.StartedTs = ScadaTime.NowMs(); r.EndedTs = null; r.Executions++; r.Message = null; r.ExitKind = null; r.ExitTo = null; }
             await SaveAsync(ctx, null, null);
-            if (step.Type == "end") { Finish(ctx, r, "done", "结束"); return new(PathOutcome.Ended); }
-            var (ok, text, next) = await ExecuteStepAsync(ctx, i, step, branch);
-            if (ok) { Finish(ctx, r, "done", text); id = next; continue; }
-            Finish(ctx, r, "failed", text);
-            var failure = $"第 {i + 1} 步“{step.Name}”失败：{text}";
+            if (step.Type == "end") { Finish(ctx, r, "done", "结束"); Remember(ctx, r); return new(PathOutcome.Ended); }
+            var outcome = await ExecuteStepAsync(ctx, i, step, branch);
+            if (outcome.Ok) { Finish(ctx, r, "done", outcome.Message); TakeExit(ctx, r, outcome.ExitKind, outcome.ExitTo); Remember(ctx, r); id = outcome.Next; continue; }
+            Finish(ctx, r, "failed", outcome.Message);
+            var failure = $"第 {i + 1} 步“{step.Name}”失败：{outcome.Message}";
             // 中止与服务停止不走失败处理（不能因此转入其他步骤继续下发）。
-            if (ctx.Abort.IsCancellationRequested) return new(PathOutcome.Aborted, $"在步骤“{step.Name}”中止");
-            if (_shutdown.IsCancellationRequested) return new(PathOutcome.Failed, $"服务停止，顺控在步骤“{step.Name}”中断；请核对现场状态后重新执行");
-            if (branch.IsCancellationRequested) return new(PathOutcome.Aborted, "分支已停止（其他分支已满足汇合条件或已失败）");
+            if (ctx.Abort.IsCancellationRequested) { Remember(ctx, r); return new(PathOutcome.Aborted, $"在步骤“{step.Name}”中止"); }
+            if (_shutdown.IsCancellationRequested) { Remember(ctx, r); return new(PathOutcome.Failed, $"服务停止，顺控在步骤“{step.Name}”中断；请核对现场状态后重新执行"); }
+            if (branch.IsCancellationRequested) { Remember(ctx, r); return new(PathOutcome.Aborted, "分支已停止（其他分支已满足汇合条件或已失败）"); }
             switch (step.OnFailure)
             {
-                case "continue": lock (ctx.Continued) ctx.Continued.Add(failure); id = Fallthrough(ctx, i); continue;
+                case "continue":
+                    lock (ctx.Continued) ctx.Continued.Add(failure);
+                    id = Fallthrough(ctx, i);
+                    TakeExit(ctx, r, "next", id);
+                    Remember(ctx, r);
+                    continue;
                 case "goto":
                     lock (ctx.Continued) ctx.Diverted ??= $"{failure}，已转入失败处理步骤 {step.OnFailureGoto}";
-                    id = step.OnFailureGoto; continue;
-                default: return new(PathOutcome.Failed, failure);
+                    id = step.OnFailureGoto;
+                    TakeExit(ctx, r, "fail", id);
+                    Remember(ctx, r);
+                    continue;
+                default: Remember(ctx, r); return new(PathOutcome.Failed, failure);
             }
         }
     }
@@ -356,7 +366,34 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         lock (ctx.Results) { r.Status = status; r.Message = message is null ? null : Trim(message); r.EndedTs = ScadaTime.NowMs(); }
     }
 
-    private async Task<(bool Ok, string Message, string? Next)> ExecuteStepAsync(RunContext ctx, int i, ControlSequenceStep step, CancellationToken branch)
+    // 记下本步这一次离开时走的边。目标为空表示没有边（例如已经是最后一步）。
+    private static void TakeExit(RunContext ctx, ControlStepResult r, string? kind, string? to)
+    {
+        if (string.IsNullOrEmpty(kind) || string.IsNullOrEmpty(to)) return;
+        lock (ctx.Results) { r.ExitKind = kind; r.ExitTo = to; }
+    }
+
+    // 这一次已经结束（离开、失败或被中止）后记一笔。仍在执行的不记，最近若干次之外的丢掉。
+    private static void Remember(RunContext ctx, ControlStepResult r)
+    {
+        lock (ctx.Results)
+        {
+            r.Recent.Add(new ControlStepPass
+            {
+                Execution = r.Executions, Status = r.Status, Message = r.Message,
+                StartedTs = r.StartedTs, EndedTs = r.EndedTs, ExitKind = r.ExitKind, ExitTo = r.ExitTo
+            });
+            if (r.Recent.Count > RecentPassLimit) r.Recent.RemoveRange(0, r.Recent.Count - RecentPassLimit);
+        }
+    }
+
+    private readonly record struct StepOutcome(bool Ok, string Message, string? Next, string? ExitKind, string? ExitTo)
+    {
+        public static StepOutcome Pass(string message, string? next, string kind) => new(true, message, next, next is null ? null : kind, next);
+        public static StepOutcome Stop(string message) => new(false, message, null, null, null);
+    }
+
+    private async Task<StepOutcome> ExecuteStepAsync(RunContext ctx, int i, ControlSequenceStep step, CancellationToken branch)
     {
         var timeout = TimeSpan.FromMilliseconds(Math.Clamp(step.TimeoutMs, 100, 600_000));
         // 等待可被服务停止、中止或并行分支停止打断（写入本身不会被打断）。
@@ -364,11 +401,11 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         try { return await ExecuteCoreAsync(ctx, i, step, branch, timeout, waitCts.Token); }
         catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested && (branch.IsCancellationRequested || ctx.Abort.IsCancellationRequested))
         {
-            return (false, ctx.Abort.IsCancellationRequested ? "已中止" : "分支已停止", null);
+            return StepOutcome.Stop(ctx.Abort.IsCancellationRequested ? "已中止" : "分支已停止");
         }
     }
 
-    private async Task<(bool Ok, string Message, string? Next)> ExecuteCoreAsync(RunContext ctx, int i, ControlSequenceStep step, CancellationToken branch, TimeSpan timeout, CancellationToken wait)
+    private async Task<StepOutcome> ExecuteCoreAsync(RunContext ctx, int i, ControlSequenceStep step, CancellationToken branch, TimeSpan timeout, CancellationToken wait)
     {
         var allowSimulated = commands.AllowsSimulatedConditions(ctx.Steps.Where(x => x.Type == "write" && x.TagId is int).Select(x => x.TagId!.Value));
         switch (step.Type)
@@ -377,32 +414,34 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             {
                 var result = await commands.SubmitAsync(new ControlSubmission(step.TagId!.Value, step.Value, ctx.Actor, ControlOrigin.Sequence, $"顺控 {ctx.Sequence.Name} 步骤 {step.Id} {step.Name}",
                     Confirmed: true, PreApproved: ctx.ApprovedBy is not null, ApprovedBy: ctx.ApprovedBy), CancellationToken.None);
-                if (!result.Success) return (false, result.Message, null);
+                if (!result.Success) return StepOutcome.Stop(result.Message);
                 if (step.DelayMs > 0) await Task.Delay(Math.Min(step.DelayMs, 600_000), wait);
                 if (!string.IsNullOrWhiteSpace(step.ConfirmExpression))
                 {
                     var (ok, why) = await commands.WaitAsync(step.ConfirmExpression, timeout, wait, allowSimulated);
-                    if (!ok) return (false, why.Contains("无法判定", StringComparison.Ordinal) ? $"完成条件无法判定：{why}" : $"完成条件未满足：{why}", null);
+                    if (!ok) return StepOutcome.Stop(why.Contains("无法判定", StringComparison.Ordinal) ? $"完成条件无法判定：{why}" : $"完成条件未满足：{why}");
                 }
-                return (true, result.Message, Fallthrough(ctx, i));
+                return StepOutcome.Pass(result.Message, Fallthrough(ctx, i), "next");
             }
             case "wait":
             {
                 var (ok, why) = await commands.WaitAsync(step.Expression!, timeout, wait, allowSimulated);
-                if (ok) return (true, "条件成立", Fallthrough(ctx, i));
-                return (false, why.Contains("无法判定", StringComparison.Ordinal) ? $"等待条件无法判定：{why}" : $"等待条件超时：{why}", null);
+                if (ok) return StepOutcome.Pass("条件成立", Fallthrough(ctx, i), "next");
+                return StepOutcome.Stop(why.Contains("无法判定", StringComparison.Ordinal) ? $"等待条件无法判定：{why}" : $"等待条件超时：{why}");
             }
             case "condition":
             {
                 var (value, why) = commands.TryEvaluate(step.Expression!, allowSimulated);
-                if (value is null) return (false, $"条件无法判定：{why}", null);
-                return value.Value ? (true, $"条件成立 → {step.Then}", step.Then) : (true, $"条件不成立 → {step.Else ?? Fallthrough(ctx, i) ?? "结束"}", step.Else ?? Fallthrough(ctx, i));
+                if (value is null) return StepOutcome.Stop($"条件无法判定：{why}");
+                return value.Value
+                    ? StepOutcome.Pass($"条件成立 → {step.Then}", step.Then, "then")
+                    : StepOutcome.Pass($"条件不成立 → {step.Else ?? Fallthrough(ctx, i) ?? "结束"}", step.Else ?? Fallthrough(ctx, i), "else");
             }
             case "jump":
             {
                 var count = ctx.Jumps.AddOrUpdate(step.Id!, 1, (_, n) => n + 1);
-                if (count > step.MaxIterations) return (false, $"循环超过上限 {step.MaxIterations} 次", null);
-                return (true, $"第 {count} 次跳转 → {step.Target}", step.Target);
+                if (count > step.MaxIterations) return StepOutcome.Stop($"循环超过上限 {step.MaxIterations} 次");
+                return StepOutcome.Pass($"第 {count} 次跳转 → {step.Target}", step.Target, "target");
             }
             case "parallel":
             {
@@ -435,18 +474,21 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                 }
                 var r = ctx.Results[join];
                 lock (ctx.Results) { r.Executions++; r.StartedTs ??= ScadaTime.NowMs(); }
-                if (_shutdown.IsCancellationRequested) { Finish(ctx, r, "failed", "服务停止，中断"); return (false, "服务停止，中断", null); }
-                if (ctx.Abort.IsCancellationRequested) { Finish(ctx, r, "failed", "已中止"); return (false, "已中止", null); }
+                if (_shutdown.IsCancellationRequested) { Finish(ctx, r, "failed", "服务停止，中断"); Remember(ctx, r); return StepOutcome.Stop("服务停止，中断"); }
+                if (ctx.Abort.IsCancellationRequested) { Finish(ctx, r, "failed", "已中止"); Remember(ctx, r); return StepOutcome.Stop("已中止"); }
                 var success = joinStep.JoinMode == "any" ? winner is not null : failures.Count == 0;
                 if (!success)
                 {
                     var why = joinStep.JoinMode == "any" ? $"所有分支均未成功：{string.Join("；", failures)}" : $"分支失败：{string.Join("；", failures)}";
-                    Finish(ctx, r, "failed", why); return (false, why, null);
+                    Finish(ctx, r, "failed", why); Remember(ctx, r); return StepOutcome.Stop(why);
                 }
+                var after = Fallthrough(ctx, join);
                 Finish(ctx, r, "done", joinStep.JoinMode == "any" ? "任一分支完成，已汇合" : "全部分支完成，已汇合");
-                return (true, $"并行完成（{(joinStep.JoinMode == "any" ? "任一" : "全部")}）", Fallthrough(ctx, join));
+                TakeExit(ctx, r, "next", after);
+                Remember(ctx, r);
+                return new StepOutcome(true, $"并行完成（{(joinStep.JoinMode == "any" ? "任一" : "全部")}）", after, "join", step.Join);
             }
-            default: return (false, $"步骤类型 {step.Type} 不能直接执行", null);
+            default: return StepOutcome.Stop($"步骤类型 {step.Type} 不能直接执行");
         }
     }
 

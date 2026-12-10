@@ -34,7 +34,7 @@
       </div>
     </el-alert>
     <template #footer>
-      <el-button :disabled="simulate.loading" @click="simulate.visible = false">{{ $t('alarmRulesView.k4d0b46') }}</el-button>
+      <el-button :disabled="simulate.loading" @click="simulate.visible = false">{{ $t('alarmRulesView.cancel') }}</el-button>
       <el-button type="primary" :loading="simulate.loading" data-test="simulate-run" @click="runSimulate">{{ $t('alarmRulesView.simulateRun') }}</el-button>
     </template>
   </el-dialog>

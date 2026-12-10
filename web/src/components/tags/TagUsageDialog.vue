@@ -119,7 +119,7 @@ async function loadUsage(): Promise<void> {
   loading.value = true
   error.value = ''
   try { usage.value = await tagApi.usage(tag.value.id) }
-  catch (reason) { error.value = tr('tagUsage.loadFailed', [errorMessage(reason, tr('tagsView.k72250c'))]) }
+  catch (reason) { error.value = tr('tagUsage.loadFailed', [errorMessage(reason, tr('tagsView.deleteFailed'))]) }
   finally { loading.value = false }
 }
 
@@ -132,7 +132,7 @@ async function rebind(): Promise<void> {
     await ElMessageBox.confirm(
       tr('tagUsage.replaceConfirm', [count, row.name, targetTag?.name ?? `#${target}`]),
       tr('tagUsage.replace'),
-      { type: 'warning', confirmButtonText: tr('tagUsage.replace'), cancelButtonText: tr('tagsView.k4d0b46') })
+      { type: 'warning', confirmButtonText: tr('tagUsage.replace'), cancelButtonText: tr('tagsView.cancel') })
   } catch { return }
   busy.value = true
   error.value = ''
@@ -147,7 +147,7 @@ async function rebind(): Promise<void> {
     emit('changed')
     await loadUsage()
   } catch (reason) {
-    error.value = tr('tagUsage.replaceFailed', [errorMessage(reason, tr('tagsView.k72250c'))])
+    error.value = tr('tagUsage.replaceFailed', [errorMessage(reason, tr('tagsView.deleteFailed'))])
   } finally { busy.value = false }
 }
 

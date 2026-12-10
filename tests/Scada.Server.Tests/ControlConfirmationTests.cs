@@ -35,14 +35,14 @@ public sealed class ControlConfirmationTests : IClassFixture<ControlConfirmation
     private async Task<int> TagAsync(HttpClient admin, string name) =>
         (await Body(await admin.PostAsJsonAsync("/api/tags", new
         {
-            deviceId = _site.DeviceA, name = name + U(), area = "HoldingRegister", address = 0, dataType = "Float",
+            deviceId = _site.DeviceA, name = name + U(), area = "HoldingRegister", address = _site.NextTagAddress(), dataType = "Float",
             scale = 1.0, offset = 0.0, writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
         }))).GetProperty("id").GetInt32();
 
     private async Task<int> TextTagAsync(HttpClient admin, string name) =>
         (await Body(await admin.PostAsJsonAsync("/api/tags", new
         {
-            deviceId = _site.DeviceA, name = name + U(), area = "HoldingRegister", address = 100, dataType = "String",
+            deviceId = _site.DeviceA, name = name + U(), area = "HoldingRegister", address = _site.NextTagAddress(), dataType = "String",
             textLength = 16, scale = 1.0, offset = 0.0, writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
         }))).GetProperty("id").GetInt32();
 

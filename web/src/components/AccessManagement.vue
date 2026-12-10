@@ -2,79 +2,79 @@
   <div>
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="access-action-error" style="margin-bottom: 12px" />
     <el-tabs v-model="tab">
-      <el-tab-pane v-if="canAreas" :label="$t('accessManagement.k17fc93')" name="areas">
+      <el-tab-pane v-if="canAreas" :label="$t('accessManagement.area')" name="areas">
         <div class="toolbar">
-          <el-button type="primary" data-test="area-create" @click="openArea()">{{ $t('accessManagement.k03c732') }}</el-button>
+          <el-button type="primary" data-test="area-create" @click="openArea()">{{ $t('accessManagement.newArea') }}</el-button>
           <span class="spacer" />
-          <el-button @click="loadAreas">{{ $t('accessManagement.k38108e') }}</el-button>
+          <el-button @click="loadAreas">{{ $t('accessManagement.refresh') }}</el-button>
         </div>
         <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="access-areas-error" style="margin-bottom: 12px" />
         <el-table :data="areas" border stripe data-test="area-table" :empty-text="areasError || undefined">
           <el-table-column prop="id" label="ID" width="70" show-overflow-tooltip />
-          <el-table-column prop="name" :label="$t('accessManagement.k1be7ae')" min-width="160" show-overflow-tooltip />
-          <el-table-column prop="description" :label="$t('accessManagement.k26670d')" min-width="200" show-overflow-tooltip />
-          <el-table-column prop="deviceCount" :label="$t('accessManagement.k7beb4b')" width="90" show-overflow-tooltip />
-          <el-table-column :label="$t('accessManagement.kf3ea6d')" width="160">
+          <el-table-column prop="name" :label="$t('accessManagement.name')" min-width="160" show-overflow-tooltip />
+          <el-table-column prop="description" :label="$t('accessManagement.description')" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="deviceCount" :label="$t('accessManagement.devices')" width="90" show-overflow-tooltip />
+          <el-table-column :label="$t('accessManagement.actions')" width="160">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openArea(row)">{{ $t('accessManagement.ka7f814') }}</el-button>
-              <el-button link type="danger" :disabled="row.isDefault" @click="removeArea(row)">{{ $t('accessManagement.k3755f5') }}</el-button>
+              <el-button link type="primary" @click="openArea(row)">{{ $t('accessManagement.edit') }}</el-button>
+              <el-button link type="danger" :disabled="row.isDefault" @click="removeArea(row)">{{ $t('accessManagement.delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
-      <el-tab-pane v-if="canRoles" :label="$t('accessManagement.k6b2669')" name="roles">
+      <el-tab-pane v-if="canRoles" :label="$t('accessManagement.roles')" name="roles">
         <div class="toolbar">
-          <el-button type="primary" data-test="role-create" @click="openRole()">{{ $t('accessManagement.k7a0524') }}</el-button>
+          <el-button type="primary" data-test="role-create" @click="openRole()">{{ $t('accessManagement.newRole') }}</el-button>
           <span class="spacer" />
-          <el-button @click="loadRoles">{{ $t('accessManagement.k38108e') }}</el-button>
+          <el-button @click="loadRoles">{{ $t('accessManagement.refresh') }}</el-button>
         </div>
         <el-alert type="info" :closable="false" show-icon class="hint"
-          :title="$t('accessManagement.k003c57')" />
+          :title="$t('accessManagement.builtRolesAdminOperatorViewer')" />
         <el-alert v-if="rolesError" :title="rolesError" type="error" :closable="false" show-icon data-test="access-roles-error" style="margin-bottom: 12px" />
         <el-table :data="catalog?.roles ?? []" border stripe data-test="role-table" :empty-text="rolesError || undefined">
-          <el-table-column prop="name" :label="$t('accessManagement.k6b2669')" min-width="140" show-overflow-tooltip />
-          <el-table-column :label="$t('accessManagement.k560165')" min-width="260">
+          <el-table-column prop="name" :label="$t('accessManagement.roles')" min-width="140" show-overflow-tooltip />
+          <el-table-column :label="$t('accessManagement.permissions')" min-width="260">
             <template #default="{ row }">
               <el-tag v-for="p in row.permissions" :key="p" size="small" class="perm">{{ permissionLabels[p as Permission] }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="assignments" :label="$t('accessManagement.kf3640c')" width="90" show-overflow-tooltip />
-          <el-table-column :label="$t('accessManagement.kf3ea6d')" width="160">
+          <el-table-column prop="assignments" :label="$t('accessManagement.grants')" width="90" show-overflow-tooltip />
+          <el-table-column :label="$t('accessManagement.actions')" width="160">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openRole(row)">{{ $t('accessManagement.ka7f814') }}</el-button>
-              <el-button link type="danger" :disabled="row.assignments > 0" @click="removeRole(row)">{{ $t('accessManagement.k3755f5') }}</el-button>
+              <el-button link type="primary" @click="openRole(row)">{{ $t('accessManagement.edit') }}</el-button>
+              <el-button link type="danger" :disabled="row.assignments > 0" @click="removeRole(row)">{{ $t('accessManagement.delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="areaDialog" :title="areaForm.id ? $t('accessManagement.k4331ec') : $t('accessManagement.k03c732')" width="420px">
+    <el-dialog v-model="areaDialog" :title="areaForm.id ? $t('accessManagement.editArea') : $t('accessManagement.newArea')" width="420px">
       <el-alert v-if="areaError" :title="areaError" type="error" :closable="false" show-icon data-test="area-save-error" />
       <el-form label-width="70px">
-        <el-form-item :label="$t('accessManagement.k1be7ae')"><el-input v-model="areaForm.name" maxlength="100" data-test="area-name" /></el-form-item>
-        <el-form-item :label="$t('accessManagement.k26670d')"><el-input v-model="areaForm.description" maxlength="500" /></el-form-item>
+        <el-form-item :label="$t('accessManagement.name')"><el-input v-model="areaForm.name" maxlength="100" data-test="area-name" /></el-form-item>
+        <el-form-item :label="$t('accessManagement.description')"><el-input v-model="areaForm.description" maxlength="500" /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="areaDialog = false">{{ $t('accessManagement.k4d0b46') }}</el-button>
-        <el-button type="primary" data-test="area-save" @click="saveArea">{{ $t('accessManagement.kfadf24') }}</el-button>
+        <el-button @click="areaDialog = false">{{ $t('accessManagement.cancel') }}</el-button>
+        <el-button type="primary" data-test="area-save" @click="saveArea">{{ $t('accessManagement.save') }}</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="roleDialog" :title="roleForm.id ? $t('accessManagement.kb9dcd8') : $t('accessManagement.k7a0524')" width="480px">
+    <el-dialog v-model="roleDialog" :title="roleForm.id ? $t('accessManagement.editRole') : $t('accessManagement.newRole')" width="480px">
       <el-alert v-if="roleError" :title="roleError" type="error" :closable="false" show-icon data-test="role-save-error" />
       <el-form label-width="70px">
-        <el-form-item :label="$t('accessManagement.k1be7ae')"><el-input v-model="roleForm.name" maxlength="100" data-test="role-name" /></el-form-item>
-        <el-form-item :label="$t('accessManagement.k26670d')"><el-input v-model="roleForm.description" maxlength="500" /></el-form-item>
-        <el-form-item :label="$t('accessManagement.k560165')">
+        <el-form-item :label="$t('accessManagement.name')"><el-input v-model="roleForm.name" maxlength="100" data-test="role-name" /></el-form-item>
+        <el-form-item :label="$t('accessManagement.description')"><el-input v-model="roleForm.description" maxlength="500" /></el-form-item>
+        <el-form-item :label="$t('accessManagement.permissions')">
           <el-checkbox-group v-model="roleForm.permissions" data-test="role-permissions">
             <el-checkbox v-for="p in allPermissions" :key="p" :value="p">{{ permissionLabels[p] }}</el-checkbox>
           </el-checkbox-group>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="roleDialog = false">{{ $t('accessManagement.k4d0b46') }}</el-button>
-        <el-button type="primary" data-test="role-save" @click="saveRole">{{ $t('accessManagement.kfadf24') }}</el-button>
+        <el-button @click="roleDialog = false">{{ $t('accessManagement.cancel') }}</el-button>
+        <el-button type="primary" data-test="role-save" @click="saveRole">{{ $t('accessManagement.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -131,12 +131,12 @@ async function saveArea(): Promise<void> {
     else await areaApi.create(input)
     areaError.value = ''
     areaDialog.value = false
-    ElMessage.success(tr('accessManagement.kcdfab9'))
+    ElMessage.success(tr('accessManagement.saved'))
     await loadAreas()
   } catch (e) { areaError.value = errorMessage(e, tr('accessManagement.saveFailed')) }
 }
 async function removeArea(area: Area): Promise<void> {
-  try { await ElMessageBox.confirm(tr('accessManagement.k699f6a', [area.name]), tr('accessManagement.kb56d9a'), { type: 'warning' }) }
+  try { await ElMessageBox.confirm(tr('accessManagement.deleteArea', [area.name]), tr('accessManagement.confirm'), { type: 'warning' }) }
   catch { return }
   actionError.value = ''
   try { await areaApi.remove(area.id); actionError.value = ''; await loadAreas() }
@@ -156,12 +156,12 @@ async function saveRole(): Promise<void> {
     else await roleApi.create(input)
     roleError.value = ''
     roleDialog.value = false
-    ElMessage.success(tr('accessManagement.kcdfab9'))
+    ElMessage.success(tr('accessManagement.saved'))
     await loadRoles()
   } catch (e) { roleError.value = errorMessage(e, tr('accessManagement.saveFailed')) }
 }
 async function removeRole(role: AccessRoleItem): Promise<void> {
-  try { await ElMessageBox.confirm(tr('accessManagement.k662beb', [role.name]), tr('accessManagement.kb56d9a'), { type: 'warning' }) }
+  try { await ElMessageBox.confirm(tr('accessManagement.deleteRole', [role.name]), tr('accessManagement.confirm'), { type: 'warning' }) }
   catch { return }
   actionError.value = ''
   try { await roleApi.remove(role.id); actionError.value = ''; await loadRoles() }

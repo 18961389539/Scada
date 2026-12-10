@@ -1,35 +1,35 @@
 <template>
   <el-dialog
     v-model="visible"
-    :title="editingId ? $t('devicesView.ke1db1a') : (copying ? $t('devicesView.k9d4ba0') : $t('devicesView.k56ac09'))"
+    :title="editingId ? $t('devicesView.editDevice') : (copying ? $t('devicesView.copyDevice') : $t('devicesView.addDevice'))"
     width="600px" top="5vh" data-test="device-dialog" :before-close="editDialog.beforeClose" :close-on-click-modal="!saving"
     :close-on-press-escape="!saving" :show-close="!saving" @keydown="editDialog.onKey" @opened="onDialogOpened"
     @closed="form.opcPassword = ''; form.clearOpcPassword = false">
-    <el-alert v-if="!editingId && creatingForGateway" :title="$t('devicesView.kace170', [creatingForGateway])" type="info" :closable="false" />
+    <el-alert v-if="!editingId && creatingForGateway" :title="$t('devicesView.newDevicesRegisteredCenterDisabled', [creatingForGateway])" type="info" :closable="false" />
     <el-alert
       v-if="!editingId"
       type="info"
       :closable="false"
       show-icon
       data-test="device-defaults-tip"
-      :title="$t('devicesView.k35f2b4')"
+      :title="$t('devicesView.defaultsModbusTcp1270')"
       style="margin-bottom: 12px"
     />
     <el-alert v-if="fieldErrors._form" :title="fieldErrors._form" type="error" :closable="false" show-icon tabindex="-1" style="margin-bottom: 12px" data-test="device-form-error" />
     <el-form ref="formRef" :model="form" :rules="validationRules" :disabled="saving" label-width="110px" status-icon style="max-height: 68vh; overflow-y: auto; padding-right: 12px" @submit.prevent="save">
       <h4>{{ $t('configurationUx.basic') }}</h4>
-      <el-form-item :label="$t('devicesView.k4433eb')" prop="name" :error="fieldErrors.name">
-        <el-input v-model="form.name" data-test="device-name" :placeholder="$t('devicesView.kc55ec1')" maxlength="100" show-word-limit />
+      <el-form-item :label="$t('devicesView.deviceName')" prop="name" :error="fieldErrors.name">
+        <el-input v-model="form.name" data-test="device-name" :placeholder="$t('devicesView.eGBoiler1')" maxlength="100" show-word-limit />
       </el-form-item>
-      <el-form-item :label="$t('devicesView.kac1459')">
+      <el-form-item :label="$t('devicesView.area2')">
         <el-select v-model="form.areaId" data-test="device-area" style="width: 100%">
           <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
       </el-form-item>
-      <el-form-item :label="$t('devicesView.kb0c431')">
+      <el-form-item :label="$t('devicesView.protocol')">
         <el-select v-model="form.protocol" style="width: 100%" @change="protocolChanged">
           <el-option label="Modbus TCP" value="ModbusTcp" />
-          <el-option :label="$t('devicesView.k6d140f')" value="ModbusRtu" />
+          <el-option :label="$t('devicesView.modbusRtuSerial')" value="ModbusRtu" />
           <el-option label="Modbus ASCII" value="ModbusAscii" />
           <el-option label="Modbus RTU over TCP" value="ModbusRtuOverTcp" />
           <el-option label="Siemens S7" value="SiemensS7" />
@@ -46,41 +46,41 @@
         <div v-if="channelsError" class="tiny danger">{{ $t('devicesView.channelsUnavailable') }}</div>
         <div v-else class="tiny muted">{{ $t('devicesView.channelHint') }}</div>
       </el-form-item>
-      <el-form-item v-if="showHostPort" :label="$t('devicesView.k2e8a0c')" prop="host" :error="fieldErrors.host">
+      <el-form-item v-if="showHostPort" :label="$t('devicesView.primary')" prop="host" :error="fieldErrors.host">
         <el-input v-model="form.host" data-test="device-host" :disabled="channelBound" placeholder="127.0.0.1" />
       </el-form-item>
-      <el-form-item v-if="showHostPort" :label="$t('devicesView.k6cbb73')" prop="port" :error="fieldErrors.port">
+      <el-form-item v-if="showHostPort" :label="$t('devicesView.port')" prop="port" :error="fieldErrors.port">
         <el-input-number v-model="form.port" data-test="device-port" :disabled="channelBound" :min="1" :max="65535" style="width: 100%" />
       </el-form-item>
       <template v-if="showSerial">
-        <el-form-item :label="$t('devicesView.kedd09e')" required><el-input v-model="form.serialPort" :disabled="channelBound" :placeholder="$t('devicesView.kdd7399')" /></el-form-item>
-        <el-form-item :label="$t('devicesView.k917c91')"><el-input-number v-model="form.baudRate" :disabled="channelBound" :min="300" :max="921600" /></el-form-item>
-        <el-form-item :label="$t('devicesView.k39a52f')"><el-select v-model="form.dataBits" :disabled="channelBound"><el-option :value="8" /></el-select></el-form-item>
-        <el-form-item :label="$t('devicesView.k20feec')">
+        <el-form-item :label="$t('devicesView.serialPort')" required><el-input v-model="form.serialPort" :disabled="channelBound" :placeholder="$t('devicesView.com1DevTtyusb0')" /></el-form-item>
+        <el-form-item :label="$t('devicesView.baudRate')"><el-input-number v-model="form.baudRate" :disabled="channelBound" :min="300" :max="921600" /></el-form-item>
+        <el-form-item :label="$t('devicesView.dataBits')"><el-select v-model="form.dataBits" :disabled="channelBound"><el-option :value="8" /></el-select></el-form-item>
+        <el-form-item :label="$t('devicesView.validate')">
           <el-select v-model="form.parity" :disabled="channelBound">
-            <el-option :label="$t('devicesView.k720777')" value="None" />
-            <el-option :label="$t('devicesView.kc23797')" value="Odd" />
-            <el-option :label="$t('devicesView.k4421c7')" value="Even" />
+            <el-option :label="$t('devicesView.none2')" value="None" />
+            <el-option :label="$t('devicesView.odd')" value="Odd" />
+            <el-option :label="$t('devicesView.even')" value="Even" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('devicesView.ka04650')"><el-select v-model="form.stopBits" :disabled="channelBound"><el-option label="1" value="One" /><el-option label="2" value="Two" /></el-select></el-form-item>
+        <el-form-item :label="$t('devicesView.stopBits')"><el-select v-model="form.stopBits" :disabled="channelBound"><el-option label="1" value="One" /><el-option label="2" value="Two" /></el-select></el-form-item>
       </template>
       <template v-if="form.protocol === 'SiemensS7'">
         <el-form-item :label="$t('devicesView.cpu')"><el-select v-model="form.cpu"><el-option v-for="cpu in ['S7200', 'S7300', 'S7400', 'S71200', 'S71500']" :key="cpu" :value="cpu" /></el-select></el-form-item>
-        <el-form-item :label="$t('devicesView.kc40935')"><el-input-number v-model="form.rack" :min="0" :max="7" /></el-form-item>
-        <el-form-item :label="$t('devicesView.k911ac3')"><el-input-number v-model="form.slot" :min="0" :max="31" /></el-form-item>
-        <el-alert :title="$t('devicesView.k5b3f14')" type="info" :closable="false" />
+        <el-form-item :label="$t('devicesView.rack')"><el-input-number v-model="form.rack" :min="0" :max="7" /></el-form-item>
+        <el-form-item :label="$t('devicesView.slot')"><el-input-number v-model="form.slot" :min="0" :max="31" /></el-form-item>
+        <el-alert :title="$t('devicesView.absoluteAddressingS712001500')" type="info" :closable="false" />
       </template>
       <template v-if="form.protocol === 'OpcUa'">
-        <el-form-item :label="$t('devicesView.k285482')" prop="opcEndpointUrl"><el-input v-model="form.opcEndpointUrl" data-test="device-opc-url" placeholder="opc.tcp://host:4840/path" /></el-form-item>
-        <el-form-item :label="$t('devicesView.k38ba2b')">
+        <el-form-item :label="$t('devicesView.endpointUrl')" prop="opcEndpointUrl"><el-input v-model="form.opcEndpointUrl" data-test="device-opc-url" placeholder="opc.tcp://host:4840/path" /></el-form-item>
+        <el-form-item :label="$t('devicesView.securityMode')">
           <el-select v-model="form.opcSecurityMode" @change="opcModeChanged">
-            <el-option :label="$t('devicesView.kc870dd')" value="SignAndEncrypt" />
-            <el-option :label="$t('devicesView.k8ba46c')" value="Sign" />
-            <el-option :label="$t('devicesView.k6e017f')" value="None" />
+            <el-option :label="$t('devicesView.signEncrypt')" value="SignAndEncrypt" />
+            <el-option :label="$t('devicesView.signature')" value="Sign" />
+            <el-option :label="$t('devicesView.none')" value="None" />
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('devicesView.k7fb276')">
+        <el-form-item :label="$t('devicesView.securityPolicy')">
           <el-select v-model="form.opcSecurityPolicy">
             <el-option v-if="form.opcSecurityMode === 'None'" value="None" />
             <template v-else>
@@ -88,10 +88,10 @@
             </template>
           </el-select>
         </el-form-item>
-        <el-form-item :label="$t('devicesView.ka1aaf3')"><el-input v-model="form.opcUserName" autocomplete="off" :placeholder="$t('devicesView.k4d54b9')" /></el-form-item>
-        <el-form-item :label="$t('devicesView.kc839a8')"><el-input v-model="form.opcPassword" type="password" autocomplete="new-password" show-password :placeholder="storedPassword ? $t('devicesView.k050138') : $t('devicesView.ke22306')" /></el-form-item>
-        <el-form-item v-if="storedPassword" :label="$t('devicesView.kbcf73a')"><el-checkbox v-model="form.clearOpcPassword">{{ $t('devicesView.k1ee6d7') }}</el-checkbox></el-form-item>
-        <el-alert :title="form.opcSecurityMode === 'None' ? $t('devicesView.k334ebb') : $t('devicesView.kd9f837')" :type="form.opcSecurityMode === 'None' ? 'warning' : 'info'" :closable="false" />
+        <el-form-item :label="$t('devicesView.userName')"><el-input v-model="form.opcUserName" autocomplete="off" :placeholder="$t('devicesView.leaveEmptyAnonymousIdentity')" /></el-form-item>
+        <el-form-item :label="$t('devicesView.password')"><el-input v-model="form.opcPassword" type="password" autocomplete="new-password" show-password :placeholder="storedPassword ? $t('devicesView.savedLeaveEmptyKeepExisting') : $t('devicesView.serverIdentityPassword')" /></el-form-item>
+        <el-form-item v-if="storedPassword" :label="$t('devicesView.clearPassword')"><el-checkbox v-model="form.clearOpcPassword">{{ $t('devicesView.clearSavedPasswordSave') }}</el-checkbox></el-form-item>
+        <el-alert :title="form.opcSecurityMode === 'None' ? $t('devicesView.modeProvidesNoMessageSigning') : $t('devicesView.verifyTrustServerCertificateOpc')" :type="form.opcSecurityMode === 'None' ? 'warning' : 'info'" :closable="false" />
       </template>
       <template v-if="currentDef">
         <el-alert v-if="currentDef.notice" :title="currentDef.notice" type="warning" :closable="false" />
@@ -103,15 +103,15 @@
           <el-text v-if="f.help" type="info" size="small">{{ f.help }}</el-text>
         </el-form-item>
         <template v-if="currentDef.credentials">
-          <el-form-item :label="$t('devicesView.ka1aaf3')"><el-input v-model="form.opcUserName" autocomplete="off" :placeholder="$t('devicesView.kb297e0')" /></el-form-item>
-          <el-form-item :label="$t('devicesView.kc839a8')"><el-input v-model="form.opcPassword" type="password" autocomplete="new-password" show-password :placeholder="storedPassword ? $t('devicesView.k050138') : $t('devicesView.kc839a8')" /></el-form-item>
-          <el-form-item v-if="storedPassword" :label="$t('devicesView.kbcf73a')"><el-checkbox v-model="form.clearOpcPassword">{{ $t('devicesView.k1ee6d7') }}</el-checkbox></el-form-item>
+          <el-form-item :label="$t('devicesView.userName')"><el-input v-model="form.opcUserName" autocomplete="off" :placeholder="$t('devicesView.leaveEmptyNoAuthentication')" /></el-form-item>
+          <el-form-item :label="$t('devicesView.password')"><el-input v-model="form.opcPassword" type="password" autocomplete="new-password" show-password :placeholder="storedPassword ? $t('devicesView.savedLeaveEmptyKeepExisting') : $t('devicesView.password')" /></el-form-item>
+          <el-form-item v-if="storedPassword" :label="$t('devicesView.clearPassword')"><el-checkbox v-model="form.clearOpcPassword">{{ $t('devicesView.clearSavedPasswordSave') }}</el-checkbox></el-form-item>
         </template>
       </template>
-      <el-form-item v-if="showStation" :label="$t('devicesView.k60aa5c')">
+      <el-form-item v-if="showStation" :label="$t('devicesView.stationNumber')">
         <el-input-number v-model="form.stationNumber" :min="stationMin" :max="stationMax" style="width: 100%" />
       </el-form-item>
-      <el-form-item :label="$t('devicesView.kd4e9ca')">
+      <el-form-item :label="$t('devicesView.enable')">
         <el-switch v-model="form.enabled" :disabled="form.protocol === 'Iec61850'" data-test="device-enabled" />
         <p v-if="form.protocol === 'Iec61850'" class="tiny" data-test="device-enable-locked">{{ currentDef?.notice }}</p>
       </el-form-item>
@@ -172,7 +172,7 @@
       <details :open="advancedOpen" data-test="device-advanced" @toggle="advancedOpen = ($event.target as HTMLDetailsElement).open">
         <summary>{{ $t('configurationUx.advanced') }}</summary>
         <p class="tiny muted">{{ $t('configurationUx.advancedHint') }}</p>
-      <el-form-item v-if="showStation" :label="$t('devicesView.ka15ac8')">
+      <el-form-item v-if="showStation" :label="$t('devicesView.byteOrder')">
         <el-radio-group v-model="form.byteOrder">
           <el-radio-button value="ABCD">ABCD</el-radio-button>
           <el-radio-button value="BADC">BADC</el-radio-button>
@@ -180,10 +180,10 @@
           <el-radio-button value="DCBA">DCBA</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item :label="$t('devicesView.k750bbf')">
+      <el-form-item :label="$t('devicesView.collectionPeriodMs')">
         <el-input-number v-model="form.pollIntervalMs" data-test="device-poll" :min="100" :max="600000" :step="100" style="width: 100%" />
       </el-form-item>
-      <el-form-item :label="$t('devicesView.ke4bc6d')">
+      <el-form-item :label="$t('devicesView.timeoutMs')">
         <el-input-number v-model="form.timeoutMs" data-test="device-timeout" :min="100" :max="60000" :step="100" style="width: 100%" />
       </el-form-item>
       </details>
@@ -192,9 +192,9 @@
     <ConnectionGuidance v-if="draftTestResult && !draftTestGood" :message="draftTestResult.message" :quality="draftTestResult.quality" :protocol="form.protocol" />
     <template #footer>
       <span class="edit-dialog-shortcut">{{ $t('editDialog.shortcut', [editDialog.modKey]) }}</span>
-      <el-button v-if="canTestDraft" :loading="draftTesting" data-test="device-test-draft" @click="testDraft">{{ $t('devicesView.k10b7d8') }}</el-button>
-      <el-button :disabled="saving" @click="editDialog.close">{{ $t('devicesView.k4d0b46') }}</el-button>
-      <el-button type="primary" data-test="device-save" :loading="saving" :disabled="!canSave" @click="save">{{ $t('devicesView.kfadf24') }}</el-button>
+      <el-button v-if="canTestDraft" :loading="draftTesting" data-test="device-test-draft" @click="testDraft">{{ $t('devicesView.testConnection') }}</el-button>
+      <el-button :disabled="saving" @click="editDialog.close">{{ $t('devicesView.cancel') }}</el-button>
+      <el-button type="primary" data-test="device-save" :loading="saving" :disabled="!canSave" @click="save">{{ $t('devicesView.save') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -232,30 +232,30 @@ const fieldErrors = reactive<FieldErrorMap>({})
 
 const validationRules = computed<FormRules>(() => ({
   name: [
-    { required: true, message: tr('devicesView.kac75fb'), trigger: 'blur' },
-    { min: 1, max: 100, message: tr('devicesView.k616c06'), trigger: 'blur' }
+    { required: true, message: tr('devicesView.enterDeviceName'), trigger: 'blur' },
+    { min: 1, max: 100, message: tr('devicesView.deviceNameMust1100'), trigger: 'blur' }
   ],
   host: [{
     validator: (_r, v, cb) => {
-      if (showHostPort.value && !form.simulationEnabled && !String(v || '').trim()) cb(new Error(tr('devicesView.kb695a3')))
+      if (showHostPort.value && !form.simulationEnabled && !String(v || '').trim()) cb(new Error(tr('devicesView.enterHostAddress')))
       else cb()
     }, trigger: 'blur'
   }],
   port: [{
     validator: (_r, v, cb) => {
-      if (showHostPort.value && !form.simulationEnabled && !(v >= 1 && v <= 65535)) cb(new Error(tr('devicesView.ke6b89c')))
+      if (showHostPort.value && !form.simulationEnabled && !(v >= 1 && v <= 65535)) cb(new Error(tr('devicesView.portMust165535')))
       else cb()
     }, trigger: 'change'
   }],
   serialPort: [{
     validator: (_r, v, cb) => {
-      if (['ModbusRtu', 'ModbusAscii'].includes(form.protocol) && !form.simulationEnabled && !String(v || '').trim()) cb(new Error(tr('devicesView.keaabc9')))
+      if (['ModbusRtu', 'ModbusAscii'].includes(form.protocol) && !form.simulationEnabled && !String(v || '').trim()) cb(new Error(tr('devicesView.enterSerialPort')))
       else cb()
     }, trigger: 'blur'
   }],
   opcEndpointUrl: [{
     validator: (_r, v, cb) => {
-      if (form.protocol === 'OpcUa' && !form.simulationEnabled && !String(v || '').trim()) cb(new Error(tr('devicesView.k41d3d1')))
+      if (form.protocol === 'OpcUa' && !form.simulationEnabled && !String(v || '').trim()) cb(new Error(tr('devicesView.enterOpcUaEndpointUrl')))
       else cb()
     }, trigger: 'blur'
   }]
@@ -285,7 +285,7 @@ const draftTestTitle = computed(() => {
   const result = draftTestResult.value
   if (!result) return ''
   if (!draftTestGood.value) return result.message || tr('configurationUx.testUnknown')
-  return result.value != null ? tr('devicesView.kb834a8', [formatValue(result.value)]) : tr('devicesView.keb0663')
+  return result.value != null ? tr('devicesView.readSucceeded', [formatValue(result.value)]) : tr('devicesView.connectedSuccessfully')
 })
 let draftTestVersion = 0
 
@@ -503,7 +503,7 @@ function openCopy(device: Device): void {
   copying.value = true
   clearFieldErrors(fieldErrors)
   storedPassword.value = false
-  fillFromDevice(device, tr('devicesView.kc0769b', [device.name]))
+  fillFromDevice(device, tr('devicesView.copy2', [device.name]))
   form.enabled = false
   visible.value = true
 }
@@ -569,10 +569,10 @@ async function save(): Promise<void> {
   try {
     const valid = await formRef.value?.validate().catch(() => false)
     if (!valid) {
-      fieldErrors._form = tr('devicesView.k02668e'); focusError = true; return
+      fieldErrors._form = tr('devicesView.pleaseFixHighlightedRequiredFields'); focusError = true; return
     }
     if (!canSave.value) {
-      fieldErrors._form = tr('devicesView.k9124df'); focusError = true; return
+      fieldErrors._form = tr('devicesView.enterDeviceNameConnectionAddress'); focusError = true; return
     }
     if (!editingId.value && !props.areas.some(area => area.id === form.areaId)) {
       fieldErrors._form = tr('devicesView.areaRequired'); focusError = true; return
@@ -583,10 +583,10 @@ async function save(): Promise<void> {
       : await deviceApi.create(input)
     emit('saved', saved, creatingForGateway.value)
     rememberNumber('device-area', form.areaId)
-    ElMessage.success(tr('devicesView.k7e68eb'))
+    ElMessage.success(tr('devicesView.saved'))
     visible.value = false
   } catch (error) {
-    const mapped = serverFormErrors(error, tr('devicesView.k40525a'), ['name', 'host', 'port', 'opcEndpointUrl', 'serialPort'])
+    const mapped = serverFormErrors(error, tr('devicesView.saveFailed'), ['name', 'host', 'port', 'opcEndpointUrl', 'serialPort'])
     applyFieldErrors(fieldErrors, mapped.fields)
     fieldErrors._form = mapped.message
     focusError = true
@@ -607,7 +607,7 @@ async function testDraft(): Promise<void> {
     const result = await deviceApi.testDraft(devicePayload(), editingId.value)
     if (version === draftTestVersion) draftTestResult.value = result
   } catch (error) {
-    if (version === draftTestVersion) draftTestResult.value = { connected: false, message: errorMessage(error, tr('devicesView.k3c97f5')) }
+    if (version === draftTestVersion) draftTestResult.value = { connected: false, message: errorMessage(error, tr('devicesView.connectionTestFailedCheckNetwork')) }
   } finally {
     if (version === draftTestVersion) draftTesting.value = false
   }

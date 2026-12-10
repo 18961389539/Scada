@@ -2,34 +2,34 @@
   <div class="page page--fill">
     <div class="panel">
       <div class="toolbar">
-        <el-select v-model="filterTag" clearable filterable remote :remote-method="searchFilterTags" :loading="filterTagLoading" :placeholder="$t('alarmRulesView.kb8ceed')" :aria-label="$t('alarmRulesView.kb8ceed')" style="width: 220px" data-test="rule-filter-tag" @visible-change="onFilterTagsOpen">
+        <el-select v-model="filterTag" clearable filterable remote :remote-method="searchFilterTags" :loading="filterTagLoading" :placeholder="$t('alarmRulesView.allTags')" :aria-label="$t('alarmRulesView.allTags')" style="width: 220px" data-test="rule-filter-tag" @visible-change="onFilterTagsOpen">
           <el-option v-for="tag in filterTagOptions" :key="tag.id" :label="alarmRuleTagLabel(tag)" :value="tag.id" />
         </el-select>
         <span class="spacer" />
         <template v-if="selected.length">
-          <el-text data-test="rule-batch-count">{{ $t('alarmRulesView.k805f4f', [selected.length]) }}</el-text>
-          <el-button data-test="rule-batch-enable" :loading="batching" @click="batchSetEnabled(true)">{{ $t('alarmRulesView.kf5e360') }}</el-button>
-          <el-button data-test="rule-batch-disable" :loading="batching" @click="batchSetEnabled(false)">{{ $t('alarmRulesView.k45f528') }}</el-button>
-          <el-button type="danger" plain data-test="rule-batch-delete" :loading="batching" @click="batchDelete">{{ $t('alarmRulesView.k362aed') }}</el-button>
+          <el-text data-test="rule-batch-count">{{ $t('alarmRulesView.selected', [selected.length]) }}</el-text>
+          <el-button data-test="rule-batch-enable" :loading="batching" @click="batchSetEnabled(true)">{{ $t('alarmRulesView.batchEnable') }}</el-button>
+          <el-button data-test="rule-batch-disable" :loading="batching" @click="batchSetEnabled(false)">{{ $t('alarmRulesView.batchDisable') }}</el-button>
+          <el-button type="danger" plain data-test="rule-batch-delete" :loading="batching" @click="batchDelete">{{ $t('alarmRulesView.batchDelete') }}</el-button>
           <el-button v-if="batching" type="warning" plain :disabled="batchCancel" data-test="rule-batch-stop" @click="batchCancel = true">{{ $t('batchUx.stopBatch') }}</el-button>
         </template>
-        <el-button v-if="can(auth.user, 'Configure')" data-test="rule-quad-create" @click="openQuad">{{ $t('alarmRulesView.k7a0a8e') }}</el-button>
+        <el-button v-if="can(auth.user, 'Configure')" data-test="rule-quad-create" @click="openQuad">{{ $t('alarmRulesView.batchFourLimit') }}</el-button>
         <el-button :icon="Download" :loading="exporting" data-test="rule-export-xlsx" @click="exportRules('xlsx')">{{ $t('alarmRulesView.exportXlsx') }}</el-button>
         <el-button :icon="Download" :loading="exporting" data-test="rule-export-csv" @click="exportRules('csv')">{{ $t('alarmRulesView.exportCsv') }}</el-button>
         <el-button v-if="canImport" :icon="Upload" :loading="importing" data-test="rule-import" @click="pickImport">{{ $t('alarmRulesView.importRules') }}</el-button>
         <input ref="importInput" type="file" accept=".xlsx,.csv" hidden data-test="rule-import-file" @change="onImportFile" />
-        <el-button type="primary" :icon="Plus" data-test="rule-create" @click="openCreate">{{ $t('alarmRulesView.k945c08') }}</el-button>
+        <el-button type="primary" :icon="Plus" data-test="rule-create" @click="openCreate">{{ $t('alarmRulesView.addRule') }}</el-button>
       </div>
       <div class="catalog-filters">
         <el-input v-model="search" clearable :prefix-icon="Search" :placeholder="$t('alarmRulesView.searchPlaceholder')" :aria-label="$t('alarmRulesView.searchPlaceholder')" class="catalog-search" />
         <el-select v-model="filterState" :aria-label="$t('listFilters.status')" class="catalog-select" data-test="rule-filter-state">
           <el-option :label="$t('listFilters.allStates')" value="all" />
-          <el-option :label="$t('alarmRulesView.kd4e9ca')" value="enabled" />
-          <el-option :label="$t('alarmRulesView.kbe70be')" value="disabled" />
-          <el-option :label="$t('alarmRulesView.ka3f7d9')" value="outOfService" />
+          <el-option :label="$t('alarmRulesView.enable')" value="enabled" />
+          <el-option :label="$t('alarmRulesView.disabled2')" value="disabled" />
+          <el-option :label="$t('alarmRulesView.disabling')" value="outOfService" />
         </el-select>
-        <el-select v-model="filterCategory" :aria-label="$t('alarmRulesView.k31f7ba')" class="catalog-select" data-test="rule-filter-category">
-          <el-option :label="$t('alarmRulesView.k8b5074')" value="all" />
+        <el-select v-model="filterCategory" :aria-label="$t('alarmRulesView.alarmCategory')" class="catalog-select" data-test="rule-filter-category">
+          <el-option :label="$t('alarmRulesView.allCategories')" value="all" />
           <el-option v-for="(label, value) in alarmCategoryLabels" :key="value" :label="label" :value="value" />
         </el-select>
         <el-button v-if="hasFilters" link type="primary" data-test="rule-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
@@ -47,19 +47,19 @@
           <PageState v-else-if="hasFilters" state="empty" :description="$t('listFilters.noMatches')" compact>
             <el-button link type="primary" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
           </PageState>
-          <PageState v-else state="empty" :description="$t('alarmRulesView.ka0230f')" compact />
+          <PageState v-else state="empty" :description="$t('alarmRulesView.noAlarmRules')" compact />
         </template>
         <el-table-column type="selection" width="42" :selectable="canSelectRule" />
-        <el-table-column prop="tagName" :label="$t('alarmRulesView.k8cff1c')" width="125" sortable="custom" show-overflow-tooltip>
+        <el-table-column prop="tagName" :label="$t('alarmRulesView.tags')" width="125" sortable="custom" show-overflow-tooltip>
           <template #default="{ row }">{{ tagName(row.tagId) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRulesView.ke4e46c')" width="90" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmRulesView.type')" width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ alarmTypeLabels[row.type] }}</template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRulesView.k31f7ba')" width="90" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmRulesView.alarmCategory')" width="90" show-overflow-tooltip>
           <template #default="{ row }">{{ alarmCategoryLabels[row.category] ?? row.category }}</template>
         </el-table-column>
-        <el-table-column :label="`${$t('alarmRulesView.ka05320')} / ${$t('alarmRulesView.k254849')}`" width="150" show-overflow-tooltip>
+        <el-table-column :label="`${$t('alarmRulesView.threshold')} / ${$t('alarmRulesView.level')}`" width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="isLevelRule(row)" class="mono">{{ row.threshold }}</span>
             <span v-else-if="row.type === 'Discrete'" class="mono">{{ activeWhenLabels[row.activeWhen ?? 'On'] }}<template v-if="row.bitIndex != null"> · bit {{ row.bitIndex }}</template></span>
@@ -68,7 +68,7 @@
             <el-tag :type="levelType(row.level)" size="small" style="margin-left: 6px">{{ levelLabel(row.level) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="`${$t('alarmRulesView.k27cd56')} / ${$t('alarmRulesView.k3b86db')}`" width="170" show-overflow-tooltip>
+        <el-table-column :label="`${$t('alarmRulesView.triggerReturnDelay')} / ${$t('alarmRulesView.returnDeadband')}`" width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="isLevelRule(row)">
               <span class="mono">{{ row.delaySec }}s / {{ row.offDelaySec ?? 0 }}s</span>
@@ -78,22 +78,22 @@
             <span v-else class="muted tiny">—</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRulesView.kb37a4e')" width="120" show-overflow-tooltip>
+        <el-table-column :label="$t('alarmRulesView.conditionalSuppression')" width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <span v-if="row.suppressMode && row.suppressMode !== 'None'" class="tiny">{{ $t('alarmRulesView.k045924', [tagName(row.suppressTagId), row.suppressMode === 'WhenOn' ? 1 : 0]) }}</span>
+            <span v-if="row.suppressMode && row.suppressMode !== 'None'" class="tiny">{{ $t('alarmRulesView.when', [tagName(row.suppressTagId), row.suppressMode === 'WhenOn' ? 1 : 0]) }}</span>
             <span v-else class="muted tiny">-</span>
           </template>
         </el-table-column>
-        <el-table-column prop="message" :label="$t('alarmRulesView.kb62f14')" min-width="150" show-overflow-tooltip sortable="custom">
+        <el-table-column prop="message" :label="$t('alarmRulesView.alarmMessage')" min-width="150" show-overflow-tooltip sortable="custom">
           <template #default="{ row }">{{ localizedText(row.message, row.messageEn) || '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRulesView.kd4e9ca')" width="78">
+        <el-table-column :label="$t('alarmRulesView.enable')" width="78">
           <template #default="{ row }">
-            <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small" :data-test="`rule-enabled-${row.id}`">{{ row.enabled ? $t('alarmRulesView.kd4e9ca') : $t('alarmRulesView.kbe70be') }}</el-tag>
-            <el-tooltip v-if="row.outOfService" :content="row.outOfServiceReason || ''"><el-tag type="warning" size="small" data-test="oos-tag">{{ $t('alarmRulesView.ka3f7d9') }}</el-tag></el-tooltip>
+            <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small" :data-test="`rule-enabled-${row.id}`">{{ row.enabled ? $t('alarmRulesView.enable') : $t('alarmRulesView.disabled2') }}</el-tag>
+            <el-tooltip v-if="row.outOfService" :content="row.outOfServiceReason || ''"><el-tag type="warning" size="small" data-test="oos-tag">{{ $t('alarmRulesView.disabling') }}</el-tag></el-tooltip>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('alarmRulesView.kf3ea6d')" width="170" fixed="right">
+        <el-table-column :label="$t('alarmRulesView.actions')" width="170" fixed="right">
           <template #default="{ row }">
             <AlarmRuleRowActions :rule="row" :can-configure="canConfigureRule(row)" @edit="openEdit" @out-of-service="setOutOfService" @remove="remove" @simulate="openSimulate" @copy="openCopy" />
           </template>
@@ -211,7 +211,7 @@ async function ensureDevices(): Promise<void> {
       .then(list => { devices.value = list; devicesLoaded = true; catalogError.value = '' })
       .catch(error => {
         devicesPromise = null
-        catalogError.value = errorMessage(error, tr('alarmRulesView.kdf92e4'))
+        catalogError.value = errorMessage(error, tr('alarmRulesView.failedLoadTags'))
         throw error
       })
   }
@@ -263,10 +263,10 @@ async function setOutOfService(rule: AlarmRule, outOfService: boolean): Promise<
   let reason: string | undefined
   if (outOfService) {
     try {
-      const result = await ElMessageBox.prompt(tr('alarmRulesView.k3db650'), tr('alarmRulesView.kbba488'), {
-        inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmRulesView.k75ebf5')),
-        confirmButtonText: tr('alarmRulesView.kd989e5'),
-        cancelButtonText: tr('alarmRulesView.k4d0b46')
+      const result = await ElMessageBox.prompt(tr('alarmRulesView.whileDisabledRuleNotEvaluated'), tr('alarmRulesView.disableAlarmRule'), {
+        inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmRulesView.reasonRequired')),
+        confirmButtonText: tr('alarmRulesView.disable'),
+        cancelButtonText: tr('alarmRulesView.cancel')
       })
       reason = result.value.trim()
     } catch {
@@ -276,11 +276,11 @@ async function setOutOfService(rule: AlarmRule, outOfService: boolean): Promise<
   actionError.value = ''
   try {
     await ruleApi.outOfService(rule.id, outOfService, reason)
-    ElMessage.success(outOfService ? tr('alarmRulesView.k6c7dcb') : tr('alarmRulesView.k6aa9ad'))
+    ElMessage.success(outOfService ? tr('alarmRulesView.disabled') : tr('alarmRulesView.restored'))
     actionError.value = ''
     await load()
   } catch (error) {
-    actionError.value = errorMessage(error, tr('alarmRulesView.k09e424'))
+    actionError.value = errorMessage(error, tr('alarmRulesView.operationFailed'))
   }
 }
 
@@ -338,7 +338,7 @@ async function load(): Promise<void> {
     loadError.value = ''
   } catch (error) {
     if (version !== loadVersion) return
-    loadError.value = errorMessage(error, tr('alarmRulesView.k9174d4'))
+    loadError.value = errorMessage(error, tr('alarmRulesView.failedLoadRules'))
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -375,7 +375,7 @@ async function onImportFile(event: Event): Promise<void> {
     if (!await confirmExcelImportPreview(preview, tr('importPreview.titleRules'))) return
     const result = await ruleApi.importApply(preview.id)
     const summary = tr('importPreview.done', [result.created, result.updated, result.skipped, result.conflicts ?? 0])
-    if (result.errors.length) await ElMessageBox.alert(`${summary}\n${result.errors.join('\n')}`, tr('importPreview.titleRules'), { type: 'warning', confirmButtonText: tr('alarmRulesView.kcb63c6') })
+    if (result.errors.length) await ElMessageBox.alert(`${summary}\n${result.errors.join('\n')}`, tr('importPreview.titleRules'), { type: 'warning', confirmButtonText: tr('alarmRulesView.ok') })
     else ElMessage.success(summary)
     await load()
   } catch (error) {
@@ -399,17 +399,17 @@ async function resetFilters(): Promise<void> {
 async function remove(rule: AlarmRule): Promise<void> {
   actionError.value = ''
   try {
-    await ElMessageBox.confirm(tr('alarmRulesView.k2343c0'), tr('ux.tables.confirmDelete', [`${tagName(rule.tagId)} · ${alarmTypeLabels[rule.type] ?? rule.type}`]), { type: 'warning', confirmButtonText: tr('alarmRulesView.k3755f5'), cancelButtonText: tr('alarmRulesView.k4d0b46') })
+    await ElMessageBox.confirm(tr('alarmRulesView.deleteRule'), tr('ux.tables.confirmDelete', [`${tagName(rule.tagId)} · ${alarmTypeLabels[rule.type] ?? rule.type}`]), { type: 'warning', confirmButtonText: tr('alarmRulesView.delete'), cancelButtonText: tr('alarmRulesView.cancel') })
   } catch {
     return
   }
   try {
     await ruleApi.remove(rule.id)
     actionError.value = ''
-    ElMessage.success(tr('alarmRulesView.kfb5fe1'))
+    ElMessage.success(tr('alarmRulesView.deleted'))
     await load()
   } catch (error) {
-    actionError.value = errorMessage(error, tr('alarmRulesView.k72250c'))
+    actionError.value = errorMessage(error, tr('alarmRulesView.deleteFailed'))
   }
 }
 
@@ -421,9 +421,9 @@ async function reportBatch(report: Awaited<ReturnType<typeof runBatch>>, okText:
     if (report.canceled) ElMessage.info(tr('batchUx.stoppedOnly', [report.ok, report.total, pending]))
     else ElMessage.success(okText)
   } else {
-    const summary = summarizeBatch(report, tr('alarmRulesView.kbce2ef'))
+    const summary = summarizeBatch(report, tr('alarmRulesView.itemS'))
     const body = report.canceled ? `${summary}\n\n${tr('batchUx.stoppedSuffix', [pending])}` : summary
-    await ElMessageBox.alert(body, tr('alarmRulesView.kcfc1db'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('alarmRulesView.kcb63c6') })
+    await ElMessageBox.alert(body, tr('alarmRulesView.batchResult'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('alarmRulesView.ok') })
   }
   await load()
 }
@@ -434,25 +434,25 @@ async function batchSetEnabled(enabled: boolean): Promise<void> {
   batching.value = true
   batchCancel.value = false
   const report = await runBatch(rows, (r) => `#${r.id} ${r.message || tagName(r.tagId)}`, async (r) => { await ruleApi.update(r.id, toAlarmRuleInput(r, { enabled })) }, (p) => {
-    batchProgress.value = tr('alarmRulesView.k4c5062', [enabled ? tr('alarmRulesView.kd4e9ca') : tr('alarmRulesView.kd989e5'), p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
+    batchProgress.value = tr('alarmRulesView.text', [enabled ? tr('alarmRulesView.enable') : tr('alarmRulesView.disable'), p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
-  await reportBatch(report, tr('alarmRulesView.k611dcc', [enabled ? tr('alarmRulesView.kd4e9ca') : tr('alarmRulesView.kd989e5'), report.ok]))
+  await reportBatch(report, tr('alarmRulesView.ruleS', [enabled ? tr('alarmRulesView.enable') : tr('alarmRulesView.disable'), report.ok]))
 }
 
 async function batchDelete(): Promise<void> {
   const rows = selected.value.slice()
   if (!rows.length) return
   try {
-    await ElMessageBox.confirm(tr('alarmRulesView.k6db0fb', [rows.length]), tr('alarmRulesView.k362aed'), { type: 'warning', confirmButtonText: tr('alarmRulesView.k3755f5'), cancelButtonText: tr('alarmRulesView.k4d0b46') })
+    await ElMessageBox.confirm(tr('alarmRulesView.deleteSelectedAlarmRuleS', [rows.length]), tr('alarmRulesView.batchDelete'), { type: 'warning', confirmButtonText: tr('alarmRulesView.delete'), cancelButtonText: tr('alarmRulesView.cancel') })
   } catch { return }
   batching.value = true
   batchCancel.value = false
   const report = await runBatch(rows, (r) => `#${r.id} ${r.message || tagName(r.tagId)}`, async (r) => { await ruleApi.remove(r.id) }, (p) => {
-    batchProgress.value = tr('alarmRulesView.kee9792', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
+    batchProgress.value = tr('alarmRulesView.deleting', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
-  await reportBatch(report, tr('alarmRulesView.kad6890', [report.ok]))
+  await reportBatch(report, tr('alarmRulesView.deletedRuleS', [report.ok]))
 }
 
 onMounted(async () => {

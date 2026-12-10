@@ -45,6 +45,6 @@ export async function runBatch<T>(
 export function summarizeBatch(report: BatchReport, unitLabel: string): string {
   if (report.failed.length === 0) return `${report.ok}/${report.total} ${unitLabel}`
   const lines = report.failed.slice(0, 8).map((f) => `${f.label}：${f.error}`)
-  const more = report.failed.length > 8 ? tr('batchRunner.k26edde', [report.failed.length - 8]) : ''
-  return tr('batchRunner.kabac79', [report.ok, report.total, report.failed.length, lines.join('\n'), more])
+  const more = report.failed.length > 8 ? tr('batchRunner.moreFailureS', [report.failed.length - 8]) : ''
+  return tr('batchRunner.succeededFailed', [report.ok, report.total, report.failed.length, lines.join('\n'), more])
 }

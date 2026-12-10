@@ -264,6 +264,8 @@ public sealed class AssetApiTests : IClassFixture<AuthorizationTests.Site>
         var id = created.GetProperty("id").GetInt32();
         await using var runtime = await _site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>().CreateDbContextAsync();
         var logs = await runtime.OperationLogs.AsNoTracking().Where(x => x.TargetType == "Asset" && x.TargetId == id.ToString()).ToListAsync();
+        // 报废是业务事件：只留专门文案，不能再有自动的「创建资产」凑成两行。
+        Assert.Single(logs);
         Assert.Contains(logs, x => x.Action.Contains("资产报废") && x.Action.Contains("新建即报废，归档处理"));
     }
 }

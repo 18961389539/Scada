@@ -93,7 +93,7 @@ test('console keeps layout target refresh on the main bar', async ({ page, reque
   }))
   await page.route(url => url.pathname === '/api/screens', route => route.fulfill({ json: [{ id: 1, name: '画面A', publishedRevision: 1 }] }))
   await page.route(url => url.pathname === '/api/screens/folders', route => route.fulfill({ json: [] }))
-  await page.route(url => url.pathname === '/api/alarms/active', route => route.fulfill({ json: [] }))
+  await page.route(url => url.pathname === '/api/alarms', route => route.fulfill({ json: [] }))
   await page.route(url => url.pathname === '/api/alarms/summary', route => route.fulfill({
     json: { unack: 0, ackableUnack: 0, acked: 0, rtnUnack: 0, shelved: 0, suppressed: 0, outOfServiceRules: 0, shelvedRules: 0 }
   }))

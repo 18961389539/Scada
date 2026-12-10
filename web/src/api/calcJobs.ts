@@ -1,10 +1,11 @@
+import type { components } from './contract'
 import { http } from './http'
 
-export type CalcJobKind = 'Accumulator' | 'RunHours' | 'Energy' | 'Script' | 'CSharp'
-export type AccumulatorMode = 'Pulse' | 'Flow'
-export type CalcResetPeriod = 'None' | 'Shift' | 'Day' | 'Month'
-export type BadQualityPolicy = 'Hold' | 'Skip' | 'Zero'
-export type CalcTrigger = 'Periodic' | 'OnChange' | 'OnAlarm' | 'OnStartup'
+export type CalcJobKind = NonNullable<components['schemas']['CalcJobKind']>
+export type AccumulatorMode = NonNullable<components['schemas']['AccumulatorMode']>
+export type CalcResetPeriod = NonNullable<components['schemas']['CalcResetPeriod']>
+export type BadQualityPolicy = NonNullable<components['schemas']['BadQualityPolicy']>
+export type CalcTrigger = NonNullable<components['schemas']['CalcTrigger']>
 
 export interface CalcJob {
   id: number; name: string; kind: CalcJobKind; enabled: boolean; areaId: number; intervalMs: number; revision: number

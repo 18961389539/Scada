@@ -1,8 +1,9 @@
 import type { HistoryGap } from '../types'
+import type { components } from './contract'
 import { http, readPage } from './http'
 
-export type ReportPeriod = 'Shift' | 'Day' | 'Month'
-export type ReportColumnKind = 'TagAvg' | 'TagMax' | 'TagMin' | 'TagDiff' | 'TagSum' | 'CalcSnapshot' | 'AlarmCount' | 'Formula' | 'AlarmKpi' | 'OeeKpi'
+export type ReportPeriod = NonNullable<components['schemas']['ReportPeriod']>
+export type ReportColumnKind = NonNullable<components['schemas']['ReportColumnKind']>
 export interface ReportColumn {
   key: string; title: string; kind: ReportColumnKind; tagId?: number | null; jobId?: number | null; output?: string | null
   factor?: number | null; minLevel?: number | null; formula?: string | null; decimals: number; unit?: string | null

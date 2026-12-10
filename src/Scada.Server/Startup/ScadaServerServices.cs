@@ -9,6 +9,7 @@ using Scada.Data;
 using Scada.Data.RuntimeCleanup;
 using Scada.Engine;
 using Scada.Server.Ai;
+using Scada.Server.Auth;
 using Scada.Server.External;
 using Scada.Server.External.Rest;
 using Scada.Server.Hubs;
@@ -87,6 +88,8 @@ internal static class ScadaServerServices
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
         });
         builder.Services.AddProblemDetails();
+        // 审计发件箱的请求级补投：端点事务提交后、结果写出前把手工审计送到运行库。
+        builder.Services.AddSingleton<AuditFlushFilter>();
         builder.Services.AddScadaMcp(builder.Configuration);
         // AI 只读 API：供大模型用 Function Calling 直接调用，与 MCP 共用数据与权限模型。
         builder.Services.Configure<Scada.Server.Ai.AiOptions>(builder.Configuration.GetSection("Scada:Ai"));
@@ -144,6 +147,7 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<ShiftTimeZoneService>();
         // 测点/设备写入的唯一落地点：REST 与 MCP 共用同一套校验顺序与落盘顺序。
         builder.Services.AddSingleton<TagCommandService>();
+        builder.Services.AddSingleton<TagQueryService>();
         builder.Services.AddSingleton<TagUsageService>();
         builder.Services.AddSingleton<RuntimeCleanupRunner>();
         RuntimeCleanupExecutor.EnsureRegistered();

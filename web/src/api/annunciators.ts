@@ -1,8 +1,9 @@
+import type { components } from './contract'
 import { http } from './http'
 
-export type AnnunciatorChannelKind = 'Horn' | 'Beacon' | 'TowerRed' | 'TowerYellow' | 'TowerBlue' | 'TowerGreen'
-export type AnnunciatorLatchMode = 'Follow' | 'Latch'
-export type AlarmLevel = 'Info' | 'Warning' | 'Critical'
+export type AnnunciatorChannelKind = NonNullable<components['schemas']['AnnunciatorChannelKind']>
+export type AnnunciatorLatchMode = NonNullable<components['schemas']['AnnunciatorLatchMode']>
+export type AlarmLevel = NonNullable<components['schemas']['AlarmLevel']>
 
 export interface AnnunciatorOutput {
   id?: number

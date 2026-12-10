@@ -7,7 +7,7 @@
     <el-alert v-else-if="monitorNotice" :title="$t(monitorNotice === 'denied' ? 'screenUx.monitorsDenied' : 'screenUx.monitorsUnavailable')" type="info" :closable="false" show-icon data-test="console-monitor-notice" />
     <p class="mapping-help">{{ $t('monitorImprovements.remembered') }}</p>
     <el-form label-position="top">
-      <el-form-item v-for="(logical, index) in layout.document.monitors" :key="index" :label="logical.name || $t('consoleView.k47eff4', [index + 1])">
+      <el-form-item v-for="(logical, index) in layout.document.monitors" :key="index" :label="logical.name || $t('consoleView.monitor', [index + 1])">
         <div class="monitor-mapping-row">
           <span v-if="index === monitorIndex">{{ $t('layoutMonitor.currentWindow') }}<template v-if="currentPhysical >= 0"> ({{ monitors[currentPhysical]?.label }})</template></span>
           <template v-else>
@@ -25,9 +25,9 @@
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="visible = false">{{ $t('consoleView.k4d0b46') }}</el-button>
+      <el-button @click="visible = false">{{ $t('consoleView.cancel') }}</el-button>
       <WorkbenchTooltip :content="$t('workbenchTips.openAll')">
-        <el-button type="primary" data-test="console-open-mapped" @click="openAll">{{ $t('consoleView.k65fc81') }}</el-button>
+        <el-button type="primary" data-test="console-open-mapped" @click="openAll">{{ $t('consoleView.open') }}</el-button>
       </WorkbenchTooltip>
     </template>
   </el-dialog>
@@ -165,9 +165,9 @@ function openOne(index: number): boolean {
   try {
     const target = monitors.value[mappings.value[index]]
     const opened = openOnMonitor(`/console/${props.layout.id}?monitor=${index}`, `scada-console-${props.layout.id}-${index}`, target)
-    if (!opened || opened.closed) { windowError.value = tr('consoleView.kee31b7'); updateStatuses(); return false }
+    if (!opened || opened.closed) { windowError.value = tr('consoleView.browserBlockedNewWindowAllow'); updateStatuses(); return false }
     handles.set(index, opened); statuses.value[index] = 'open'; windowError.value = ''; return true
-  } catch { windowError.value = tr('consoleView.kee31b7'); updateStatuses(); return false }
+  } catch { windowError.value = tr('consoleView.browserBlockedNewWindowAllow'); updateStatuses(); return false }
 }
 function openAll(): void {
   if (!isPrepared()) return
@@ -175,7 +175,7 @@ function openAll(): void {
   for (let index = 0; index < props.layout.document.monitors.length; index++) {
     if (index !== props.monitorIndex && !openOne(index)) blocked = true
   }
-  if (blocked) windowError.value = tr('consoleView.kee31b7')
+  if (blocked) windowError.value = tr('consoleView.browserBlockedNewWindowAllow')
   else visible.value = false
 }
 function focusWindow(index: number): void {

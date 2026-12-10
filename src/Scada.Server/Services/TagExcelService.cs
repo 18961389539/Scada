@@ -8,6 +8,7 @@ using Scada.Core.Models;
 using Scada.Core.Protocols;
 using System.Text.RegularExpressions;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Engine.Control;
 using Scada.Server.Endpoints;
 using Scada.Core.Configuration;
@@ -327,6 +328,7 @@ public sealed class TagExcelService
         if (!dryRun) await db.SaveChangesAsync(cancellationToken);
         var calculationCreated = 0;
         var calculationUpdated = 0;
+        var auditRows = new List<AuditOutboxEntry>();
         if (hasCalculations)
         {
             try
@@ -334,6 +336,7 @@ public sealed class TagExcelService
                 var result = await ImportCalculationsAsync(db, runtime, calculationSheet!, idMap, userId, userName, cancellationToken, dryRun);
                 calculationCreated = result.Created;
                 calculationUpdated = result.Updated;
+                auditRows.AddRange(result.Audits);
                 created += result.Created; updated += result.Updated;
             }
             catch (Exception ex) when (ex is TagExpressionException or ArgumentException or DbUpdateException)
@@ -344,13 +347,14 @@ public sealed class TagExcelService
             await transaction.RollbackAsync(cancellationToken);
             return new ImportResult(created, updated, skipped, errors.Take(50).ToList(), conflicts);
         }
+        auditRows.Add(AddImportSummary(db, userId, userName, fileName, created, updated, skipped, errors, calculationCreated + calculationUpdated));
+        await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        AddImportSummary(runtime, userId, userName, fileName, created, updated, skipped, errors, calculationCreated + calculationUpdated);
-        await runtime.SaveChangesAsync(cancellationToken);
+        await AuditOutbox.TryDeliverAsync(runtime, auditRows, cancellationToken);
         return new ImportResult(created, updated, skipped, errors.Take(50).ToList(), conflicts);
     }
 
-    private static void AddImportSummary(RuntimeDbContext runtime, int? userId, string userName, string? fileName, int created, int updated, int skipped, IReadOnlyList<string> errors, int calculationRowLogs)
+    private static AuditOutboxEntry AddImportSummary(ConfigDbContext db, int? userId, string userName, string? fileName, int created, int updated, int skipped, IReadOnlyList<string> errors, int calculationRowLogs)
     {
         object details = calculationRowLogs > 0
             ? new
@@ -371,7 +375,7 @@ public sealed class TagExcelService
                 Skipped = skipped,
                 errors = errors.Take(10).ToArray()
             };
-        runtime.OperationLogs.Add(new OperationLog
+        return AuditOutbox.Enqueue(db, new OperationLog
         {
             UserId = userId,
             UserName = userName,
@@ -383,8 +387,9 @@ public sealed class TagExcelService
         });
     }
 
-    private static async Task<(int Created, int Updated)> ImportCalculationsAsync(ConfigDbContext db, RuntimeDbContext runtime, IXLWorksheet sheet, Dictionary<int, Tag> idMap, int? userId, string userName, CancellationToken ct, bool dryRun = false)
+    private static async Task<(int Created, int Updated, List<AuditOutboxEntry> Audits)> ImportCalculationsAsync(ConfigDbContext db, RuntimeDbContext runtime, IXLWorksheet sheet, Dictionary<int, Tag> idMap, int? userId, string userName, CancellationToken ct, bool dryRun = false)
     {
+        var audits = new List<AuditOutboxEntry>();
         if (sheet.Cell(1, 1).GetString() != "原测点ID" || sheet.Cell(1, 3).GetString() != "表达式") throw new TagExpressionException("计算工作表表头无效");
         var last = sheet.LastRowUsed()?.RowNumber() ?? 1;
         if (last > 2001) throw new TagExpressionException("计算工作表最多 2000 行");
@@ -422,11 +427,10 @@ public sealed class TagExcelService
             await db.TagDependencies.Where(x => x.TagId == row.Tag.Id).ExecuteDeleteAsync(ct);
             db.TagDependencies.AddRange(plan[row.Tag.Id].Expression.Dependencies.Select(x => new TagDependency { TagId = row.Tag.Id, InputTagId = x }));
             if (!dryRun)
-                runtime.OperationLogs.Add(new OperationLog { UserId = userId, UserName = userName, TagId = row.Tag.Id, Ts = ScadaTime.NowMs(), Action = $"导入计算测点：{row.Tag.Name}", OldValue = row.Before, NewValue = System.Text.Json.JsonSerializer.Serialize(row.Tag), Result = "成功" });
+                audits.Add(AuditOutbox.Enqueue(db, new OperationLog { UserId = userId, UserName = userName, TagId = row.Tag.Id, Ts = ScadaTime.NowMs(), Action = $"导入计算测点：{row.Tag.Name}", OldValue = row.Before, NewValue = System.Text.Json.JsonSerializer.Serialize(row.Tag), Result = "成功" }));
         }
         await db.SaveChangesAsync(ct);
-        if (!dryRun) await runtime.SaveChangesAsync(ct);
-        return (created, updated);
+        return (created, updated, audits);
     }
 
 

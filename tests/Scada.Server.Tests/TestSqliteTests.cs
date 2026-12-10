@@ -71,8 +71,8 @@ public sealed class TestSqliteTests
             Assert.True(TempCleanup.PendingCount > 0, "删不掉的目标必须登记到进程退出兜底，而不是直接放弃");
         }
 
-        // 句柄释放后，进程退出时的兜底必须能真的清掉。
-        TempCleanup.Flush();
+        // 句柄释放后，进程退出时的兜底必须能真的清掉；只清这一项，避免删掉其他测试仍在用的目录。
+        TempCleanup.Flush(temp.Path);
         Assert.False(Directory.Exists(temp.Path), "兜底清理后目录不应残留");
     }
 

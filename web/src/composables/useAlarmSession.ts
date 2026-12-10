@@ -98,7 +98,7 @@ function notifyRaise(alarm: AlarmEvent): void {
   // 控制室改为聚焦本布局报警条，Kiosk 用屏内横幅；预览不弹可点击 toast。
   if (critical && surface !== 'toast') return
   const handle: NotificationHandle = ElNotification({
-    title: tr('appLayout.k8e59ff', [levelLabel(alarm.level)]),
+    title: tr('appLayout.alarm', [levelLabel(alarm.level)]),
     message: critical
       ? h('div', [
           h('div', alarmMessage(alarm)),

@@ -39,7 +39,7 @@ export function layoutComparison(before: LayoutContent | null, after: LayoutCont
     if ((previous ?? '') === (current ?? '')) return false
     changes.push({ path, before: format(previous), after: format(current) }); return true
   }
-  const kindValue = (input: unknown) => input == null ? empty() : tr(({ screen: 'layoutsView.k8a1840', alarmBanner: 'layoutsView.k77911d', alarmList: 'layoutsView.k459887', navigation: 'layoutsView.k6be0ed' } as Record<string, string>)[String(input)] ?? String(input))
+  const kindValue = (input: unknown) => input == null ? empty() : tr(({ screen: 'layoutsView.processScreens', alarmBanner: 'layoutsView.alarmBanner', alarmList: 'layoutsView.alarmList', navigation: 'layoutsView.screenDirectory' } as Record<string, string>)[String(input)] ?? String(input))
   const screenValue = (input: unknown) => input == null ? empty() : screens.has(Number(input)) ? `${screens.get(Number(input))} (#${input})` : `#${input}`
   if (add(tr('layoutLifecycle.fieldName'), before?.name, after.name)) count('layoutName')
   const previousMonitors = before?.document.monitors ?? []

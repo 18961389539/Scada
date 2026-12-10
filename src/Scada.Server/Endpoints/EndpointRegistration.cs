@@ -14,69 +14,72 @@ public static class EndpointRegistration
 {
     public static void MapScadaEndpoints(this IEndpointRouteBuilder app, bool externalApiEnabled, ScadaSettings settings)
     {
-        app.MapLicenseEndpoints();
-        app.MapAuthEndpoints();
-        app.MapDeviceEndpoints();
-        app.MapProtocolCatalogEndpoints();
-        app.MapIec61850SclEndpoints();
-        app.MapChannelEndpoints();
-        app.MapSimulationEndpoints();
-        app.MapAssetEndpoints();
-        app.MapSpcEndpoints();
-        app.MapQualityEndpoints();
-        app.MapGatewayEndpoints();
-        app.MapCollectorDiagnosticEndpoints();
-        app.MapOpcEndpoints();
-        app.MapTagEndpoints();
-        app.MapCalculatedTagEndpoints();
-        app.MapCalcJobEndpoints();
-        app.MapSerialProfileEndpoints();
-        app.MapReportTemplateEndpoints();
-        app.MapProjectEndpoints();
-        app.MapAlarmRuleEndpoints();
-        app.MapRealtimeEndpoints();
-        app.MapHistoryEndpoints();
-        app.MapAlarmEndpoints();
-        app.MapAlarmAnalyticsEndpoints();
-        app.MapAnnunciatorEndpoints();
-        app.MapOeeEndpoints();
-        app.MapAlarmShelveEndpoints();
-        app.MapNotificationEndpoints();
-        app.MapCommandEndpoints();
-        app.MapControlEndpoints();
-        app.MapProcessUnitEndpoints();
-        app.MapRecipeEndpoints();
-        app.MapProductionBatchEndpoints();
-        app.MapTraceabilityEndpoints();
-        app.MapReportEndpoints();
-        app.MapLogEndpoints();
-        app.MapUserEndpoints();
-        app.MapAccessEndpoints();
-        app.MapScreenEndpoints();
-        app.MapHmiLibraryEndpoints();
-        app.MapHmiLayoutEndpoints();
-        app.MapKioskPlaylistEndpoints();
-        app.MapDesktopClientEndpoints();
+        // 所有接口共享审计补投过滤器：端点自己开事务时，提交后、响应写出前补一次发件箱投递。
+        var root = app.MapGroup("").AddEndpointFilter<Auth.AuditFlushFilter>();
+
+        root.MapLicenseEndpoints();
+        root.MapAuthEndpoints();
+        root.MapDeviceEndpoints();
+        root.MapProtocolCatalogEndpoints();
+        root.MapIec61850SclEndpoints();
+        root.MapChannelEndpoints();
+        root.MapSimulationEndpoints();
+        root.MapAssetEndpoints();
+        root.MapSpcEndpoints();
+        root.MapQualityEndpoints();
+        root.MapGatewayEndpoints();
+        root.MapCollectorDiagnosticEndpoints();
+        root.MapOpcEndpoints();
+        root.MapTagEndpoints();
+        root.MapCalculatedTagEndpoints();
+        root.MapCalcJobEndpoints();
+        root.MapSerialProfileEndpoints();
+        root.MapReportTemplateEndpoints();
+        root.MapProjectEndpoints();
+        root.MapAlarmRuleEndpoints();
+        root.MapRealtimeEndpoints();
+        root.MapHistoryEndpoints();
+        root.MapAlarmEndpoints();
+        root.MapAlarmAnalyticsEndpoints();
+        root.MapAnnunciatorEndpoints();
+        root.MapOeeEndpoints();
+        root.MapAlarmShelveEndpoints();
+        root.MapNotificationEndpoints();
+        root.MapCommandEndpoints();
+        root.MapControlEndpoints();
+        root.MapProcessUnitEndpoints();
+        root.MapRecipeEndpoints();
+        root.MapProductionBatchEndpoints();
+        root.MapTraceabilityEndpoints();
+        root.MapReportEndpoints();
+        root.MapLogEndpoints();
+        root.MapUserEndpoints();
+        root.MapAccessEndpoints();
+        root.MapScreenEndpoints();
+        root.MapHmiLibraryEndpoints();
+        root.MapHmiLayoutEndpoints();
+        root.MapKioskPlaylistEndpoints();
+        root.MapDesktopClientEndpoints();
 
         // 客户端策略：前端据此在手机上隐藏/禁用控制入口（服务端中间件仍会强制拒绝）。
-        app.MapGet("/api/client-policy", (HttpContext http, Microsoft.Extensions.Options.IOptionsMonitor<MobileOptions> mobile) =>
+        root.MapGet("/api/client-policy", (HttpContext http, Microsoft.Extensions.Options.IOptionsMonitor<MobileOptions> mobile) =>
             Results.Ok(new { mobileControl = mobile.CurrentValue.Permits(http.User) })).RequireAuthorization();
 
-        app.MapObjectTemplateEndpoints();
-        app.MapExternalRestEndpoints();
-        app.MapExternalAdminEndpoints();
-        app.MapAiEndpoints();
+        root.MapObjectTemplateEndpoints();
+        root.MapExternalRestEndpoints();
+        root.MapExternalAdminEndpoints();
+        root.MapAiEndpoints();
         if (externalApiEnabled)
         {
-            app.MapOpenApi("/openapi/v1.json").AllowAnonymous();
+            root.MapOpenApi("/openapi/v1.json").AllowAnonymous();
             // AI 只读契约单独一份文档，方便直接把工具定义喂给模型。
-            app.MapOpenApi("/openapi/ai.json").AllowAnonymous();
+            root.MapOpenApi("/openapi/ai.json").AllowAnonymous();
         }
 
-        app.MapHealthEndpoints(settings);
-        app.MapMetricsEndpoints();
-        app.MapMaintenanceEndpoints();
-        Ha.HaEndpoints.MapHaEndpoints(app);
+        root.MapHealthEndpoints(settings);
+        root.MapMetricsEndpoints();
+        root.MapMaintenanceEndpoints();
+        Ha.HaEndpoints.MapHaEndpoints(root);
         // WebSocket 长连接：不能被默认读超时切断，否则实时推送每 30 秒断一次再重连。
         app.MapHub<Hubs.RealtimeHub>("/hubs/realtime").DisableRequestTimeout().MarkConfigurationWrite();
     }

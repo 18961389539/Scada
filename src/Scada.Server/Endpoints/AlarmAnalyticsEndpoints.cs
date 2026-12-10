@@ -143,21 +143,19 @@ public static class AlarmAnalyticsEndpoints
         });
 
         group.MapPut("/thresholds", async (AlarmThresholdsRequest request, HttpContext http, AlarmAnalyticsService analytics, AlarmRollupService rollup,
-            IOptions<ScadaSettings> options, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+            IOptions<ScadaSettings> options, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             if (request.Thresholds is null) return EndpointHelpers.BadRequest("阈值不能为空");
             if (request.Thresholds.Validate() is string error) return EndpointHelpers.BadRequest(error);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var row = await db.AlarmAnalyticsConfigs.SingleOrDefaultAsync(x => x.Id == 1, ct);
             if ((row?.Revision ?? 0) != request.Revision) return Results.Conflict(new { message = "阈值已被他人修改，请刷新后重试" });
             var before = analytics.Parse(row?.ThresholdsJson);
             if (row is null) { row = new AlarmAnalyticsConfig { Id = 1, Revision = 0 }; db.AlarmAnalyticsConfigs.Add(row); }
             row.ThresholdsJson = AlarmAnalyticsService.Serialize(request.Thresholds);
             row.Revision++; row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
-            runtime.OperationLogs.Add(Audit.Change(http, "修改报警分析阈值", "AlarmAnalytics", 1, before, request.Thresholds));
+            Audit.Enqueue(db, http, "修改报警分析阈值", "AlarmAnalytics", 1, before, request.Thresholds);
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             // 瞬时报警秒数影响预聚合中的瞬时计数：重算小时保留期内的预聚合。
             if (before.FleetingSec != request.Thresholds.FleetingSec)
                 await rollup.RequestRebuildAsync(ScadaTime.NowMs() - options.Value.AlarmRollupHourlyRetentionDays * AlarmAnalyticsService.DayMs, ct);

@@ -24,7 +24,7 @@ public sealed class DesktopClientApiTests(AuthorizationTests.Site site) : IClass
         var limit = endpoint.Metadata.GetMetadata<IRequestSizeLimitMetadata>();
 
         Assert.NotNull(limit);
-        Assert.Equal(4096, limit!.MaxRequestBodySize);
+        Assert.Equal(8192, limit!.MaxRequestBodySize);
     }
 
     [Fact]

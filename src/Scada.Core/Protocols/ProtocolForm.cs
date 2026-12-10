@@ -50,21 +50,21 @@ public static class ProtocolForms
         DefaultPort: 1883,
         Fields:
         [
-            FormField.Text("clientId", "", labelKey: "protocols.k920416", placeholderKey: "protocols.k01f463"),
-            FormField.Select("version", "V500", ["V500", "V311"], labelKey: "protocols.k5793c2"),
+            FormField.Text("clientId", "", labelKey: "protocols.clientId", placeholderKey: "protocols.leaveEmptyAutoGenerateUnique"),
+            FormField.Select("version", "V500", ["V500", "V311"], labelKey: "protocols.mqttVersion"),
             FormField.Bool("useTls", false, label: "TLS"),
-            FormField.Bool("allowUntrustedCertificate", false, labelKey: "protocols.k91ae87", helpKey: "protocols.ka4a388"),
-            FormField.Bool("allowPlaintextPassword", false, labelKey: "protocols.k659c62", helpKey: "protocols.kcf8baf"),
-            FormField.Number("keepAliveSec", 30, labelKey: "protocols.kf01fbd", min: 5, max: 3600),
+            FormField.Bool("allowUntrustedCertificate", false, labelKey: "protocols.skipCertificateValidation", helpKey: "protocols.debuggingOnlyImportTrustedCa"),
+            FormField.Bool("allowPlaintextPassword", false, labelKey: "protocols.allowPlaintextPassword", helpKey: "protocols.sendsPasswordWithoutTlsIsolated"),
+            FormField.Number("keepAliveSec", 30, labelKey: "protocols.heartbeatS", min: 5, max: 3600),
             FormField.Number("qos", 1, label: "QoS", min: 0, max: 2),
-            FormField.Bool("cleanSession", true, labelKey: "protocols.kefcec3"),
-            FormField.Bool("retainWrites", false, labelKey: "protocols.kb64e3b"),
-            FormField.Bool("confirmWrites", true, labelKey: "protocols.kfbdf65", helpKey: "protocols.k16f1af"),
-            FormField.Number("staleAfterMs", 0, labelKey: "protocols.k6e99fa", min: 0, max: 86400000, helpKey: "protocols.kade0e0"),
+            FormField.Bool("cleanSession", true, labelKey: "protocols.clearSession"),
+            FormField.Bool("retainWrites", false, labelKey: "protocols.writeRetainedMessage"),
+            FormField.Bool("confirmWrites", true, labelKey: "protocols.writeWaitsStatusReport", helpKey: "protocols.whenOffSuccessfulPublishCounts"),
+            FormField.Number("staleAfterMs", 0, labelKey: "protocols.failureDetectionMs", min: 0, max: 86400000, helpKey: "protocols.qualityBecomesUncertainIfNo"),
         ],
         AddressPlaceholder: "plant/boiler|$.temp;w=plant/boiler/set;wpath=$.value;ts=$.ts",
-        AddressHelpKey: "protocols.kc378f3",
-        LabelKey: "protocols.k85cc9d");
+        AddressHelpKey: "protocols.stateTopicJsonPathW",
+        LabelKey: "protocols.mqttJsonTopicMapping");
 
     public static ProtocolFormSpec SparkplugB { get; } = new(
         DefaultPort: 1883,
@@ -72,70 +72,70 @@ public static class ProtocolForms
         [
             FormField.Text("groupId", "", label: "Group ID"),
             FormField.Text("edgeNodeId", "", label: "Edge Node ID"),
-            FormField.Text("deviceId", "", label: "Device ID", placeholderKey: "protocols.k0b8f28"),
-            FormField.Text("primaryHostId", "", label: "Primary Host ID", helpKey: "protocols.k2f164b"),
-            FormField.Bool("requestRebirth", true, labelKey: "protocols.k0d723b"),
-            FormField.Bool("confirmWrites", true, labelKey: "protocols.kd4cb51"),
-            FormField.Text("clientId", "", labelKey: "protocols.k920416", placeholderKey: "protocols.k01f463"),
-            FormField.Select("version", "V500", ["V500", "V311"], labelKey: "protocols.k5793c2"),
+            FormField.Text("deviceId", "", label: "Device ID", placeholderKey: "protocols.leaveEmptyNodeLevelMetric"),
+            FormField.Text("primaryHostId", "", label: "Primary Host ID", helpKey: "protocols.whenSetPublishStateSet"),
+            FormField.Bool("requestRebirth", true, labelKey: "protocols.requestRebirthAutomatically"),
+            FormField.Bool("confirmWrites", true, labelKey: "protocols.writeWaitsDataReport"),
+            FormField.Text("clientId", "", labelKey: "protocols.clientId", placeholderKey: "protocols.leaveEmptyAutoGenerateUnique"),
+            FormField.Select("version", "V500", ["V500", "V311"], labelKey: "protocols.mqttVersion"),
             FormField.Bool("useTls", false, label: "TLS"),
-            FormField.Bool("allowUntrustedCertificate", false, labelKey: "protocols.k91ae87", helpKey: "protocols.ka4a388"),
-            FormField.Bool("allowPlaintextPassword", false, labelKey: "protocols.k659c62", helpKey: "protocols.kcf8baf"),
-            FormField.Number("keepAliveSec", 30, labelKey: "protocols.kf01fbd", min: 5, max: 3600),
+            FormField.Bool("allowUntrustedCertificate", false, labelKey: "protocols.skipCertificateValidation", helpKey: "protocols.debuggingOnlyImportTrustedCa"),
+            FormField.Bool("allowPlaintextPassword", false, labelKey: "protocols.allowPlaintextPassword", helpKey: "protocols.sendsPasswordWithoutTlsIsolated"),
+            FormField.Number("keepAliveSec", 30, labelKey: "protocols.heartbeatS", min: 5, max: 3600),
         ],
         AddressPlaceholder: "Inputs/Temperature",
-        AddressHelpKey: "protocols.k081bc9",
+        AddressHelpKey: "protocols.metricNameMustAppearNbirth",
         Label: "MQTT Sparkplug B");
 
     public static ProtocolFormSpec MitsubishiMc { get; } = new(
         DefaultPort: 5000,
         Fields:
         [
-            FormField.Select("engine", "Native", ["Native", "IotClient"], labelKey: "protocols.k07a4d4", helpKey: "protocols.k92fb17"),
-            FormField.Select("format", "Binary", ["Binary", "Ascii"], labelKey: "protocols.k453f47"),
-            FormField.Select("transport", "Tcp", ["Tcp", "Udp"], labelKey: "protocols.k14b6b3"),
-            FormField.Number("networkNo", 0, labelKey: "protocols.ke5af88", min: 0, max: 255),
-            FormField.Number("pcNo", 255, labelKey: "protocols.kd3ebc6", min: 0, max: 255),
-            FormField.Number("moduleIo", 1023, labelKey: "protocols.kc9270d", min: 0, max: 65535, helpKey: "protocols.ke2bf38"),
-            FormField.Number("moduleStation", 0, labelKey: "protocols.k338ed2", min: 0, max: 255),
-            FormField.Number("monitoringTimer", 8, labelKey: "protocols.k30f7f3", min: 0, max: 65535),
-            FormField.Bool("highWordFirst", false, labelKey: "protocols.kbcb4ea", helpKey: "protocols.k5250f0"),
-            FormField.Number("maxGap", 16, labelKey: "protocols.k7c5907", min: 0, max: 256),
+            FormField.Select("engine", "Native", ["Native", "IotClient"], labelKey: "protocols.transportEngine", helpKey: "protocols.iotclientEngineSupportsTcpBinary"),
+            FormField.Select("format", "Binary", ["Binary", "Ascii"], labelKey: "protocols.messageFormat"),
+            FormField.Select("transport", "Tcp", ["Tcp", "Udp"], labelKey: "protocols.transport"),
+            FormField.Number("networkNo", 0, labelKey: "protocols.networkNumber", min: 0, max: 255),
+            FormField.Number("pcNo", 255, labelKey: "protocols.pcNumber", min: 0, max: 255),
+            FormField.Number("moduleIo", 1023, labelKey: "protocols.requestTargetModuleIo", min: 0, max: 65535, helpKey: "protocols.default0x03ffLocalCpu"),
+            FormField.Number("moduleStation", 0, labelKey: "protocols.requestTargetStationNumber", min: 0, max: 255),
+            FormField.Number("monitoringTimer", 8, labelKey: "protocols.watchdogTimer250Ms", min: 0, max: 65535),
+            FormField.Bool("highWordFirst", false, labelKey: "protocols.text32BitHighWordFirst", helpKey: "protocols.mitsubishiDefaultsLowWordFirst"),
+            FormField.Number("maxGap", 16, labelKey: "protocols.batchReadGapMerge", min: 0, max: 256),
         ],
         AddressPlaceholder: "D100、D100.3、M10、X1F、W1A0、ZR1000",
-        AddressHelpKey: "protocols.k947bf7",
-        NoticeKey: "protocols.k31ab95",
-        LabelKey: "protocols.kc2fc66");
+        AddressHelpKey: "protocols.deviceNumberXYB",
+        NoticeKey: "protocols.plcMustOpenMcProtocol",
+        LabelKey: "protocols.mitsubishiMc3eFrame");
 
     public static ProtocolFormSpec OmronFins { get; } = new(
         DefaultPort: 9600,
         Fields:
         [
-            FormField.Select("transport", "Udp", ["Udp", "Tcp"], labelKey: "protocols.k14b6b3"),
-            FormField.Number("destNetwork", 0, labelKey: "protocols.k5e32b3", min: 0, max: 127),
-            FormField.Number("destNode", 0, labelKey: "protocols.kc8b52c", min: 0, max: 254, helpKey: "protocols.kbdd818"),
-            FormField.Number("destUnit", 0, labelKey: "protocols.kcad17f", min: 0, max: 255, helpKey: "protocols.k45bc58"),
-            FormField.Number("sourceNetwork", 0, labelKey: "protocols.kc676ea", min: 0, max: 127),
-            FormField.Number("sourceNode", 0, labelKey: "protocols.kd107dc", min: 0, max: 254, helpKey: "protocols.kf38242"),
-            FormField.Bool("highWordFirst", false, labelKey: "protocols.kbcb4ea"),
-            FormField.Number("maxGap", 16, labelKey: "protocols.k7c5907", min: 0, max: 256),
+            FormField.Select("transport", "Udp", ["Udp", "Tcp"], labelKey: "protocols.transport"),
+            FormField.Number("destNetwork", 0, labelKey: "protocols.plcNetworkNumber", min: 0, max: 127),
+            FormField.Number("destNode", 0, labelKey: "protocols.plcNodeNumber", min: 0, max: 254, helpKey: "protocols.requiredUdpUsuallyLastOctet"),
+            FormField.Number("destUnit", 0, labelKey: "protocols.plcUnitNumber", min: 0, max: 255, helpKey: "protocols.text0CpuUnit"),
+            FormField.Number("sourceNetwork", 0, labelKey: "protocols.localNetworkNumber", min: 0, max: 127),
+            FormField.Number("sourceNode", 0, labelKey: "protocols.localNodeNumber", min: 0, max: 254, helpKey: "protocols.requiredUdpUniqueNetworkWith"),
+            FormField.Bool("highWordFirst", false, labelKey: "protocols.text32BitHighWordFirst"),
+            FormField.Number("maxGap", 16, labelKey: "protocols.batchReadGapMerge", min: 0, max: 256),
         ],
         AddressPlaceholder: "D100、CIO10.05、W3.00、H10、A100、T5、CNT5",
-        AddressHelpKey: "protocols.ka9c0bd",
-        LabelKey: "protocols.k589dd4");
+        AddressHelpKey: "protocols.areaDecimalWordAddressBit",
+        LabelKey: "protocols.omronFins");
 
     public static ProtocolFormSpec Iec104 { get; } = new(
         DefaultPort: 2404,
         Fields:
         [
-            FormField.Number("commonAddress", 1, labelKey: "protocols.ka8738c", min: 1, max: 65534),
-            FormField.Number("originatorAddress", 0, labelKey: "protocols.k4baa03", min: 0, max: 255),
-            FormField.Select("commandMode", "SelectExecute", ["SelectExecute", "Direct"], labelKey: "protocols.k40f8dd", helpKey: "protocols.k58d70d"),
-            FormField.Bool("waitActTerm", true, labelKey: "protocols.kb15ee7", helpKey: "protocols.k65b800"),
-            FormField.Number("giIntervalSec", 900, labelKey: "protocols.k6bd1d8", min: 0, max: 86400, helpKey: "protocols.k120d54"),
-            FormField.Number("counterIntervalSec", 0, labelKey: "protocols.kc59dea", min: 0, max: 86400),
-            FormField.Bool("clockSync", true, labelKey: "protocols.k138e54"),
-            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.k941e2f"),
+            FormField.Number("commonAddress", 1, labelKey: "protocols.commonAddressCa", min: 1, max: 65534),
+            FormField.Number("originatorAddress", 0, labelKey: "protocols.originatorAddress", min: 0, max: 255),
+            FormField.Select("commandMode", "SelectExecute", ["SelectExecute", "Direct"], labelKey: "protocols.commandMode", helpKey: "protocols.selectBeforeOperateSboDirect"),
+            FormField.Bool("waitActTerm", true, labelKey: "protocols.waitingActivationTermination", helpKey: "protocols.reportResultUnknownIfActterm"),
+            FormField.Number("giIntervalSec", 900, labelKey: "protocols.generalInterrogationPeriodS", min: 0, max: 86400, helpKey: "protocols.text0OnlyAfterConnectOutstation"),
+            FormField.Number("counterIntervalSec", 0, labelKey: "protocols.energyInterrogationPeriodS", min: 0, max: 86400),
+            FormField.Bool("clockSync", true, labelKey: "protocols.syncClockAfterConnect"),
+            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.outstationTimestampsUtc"),
             FormField.Number("t1Sec", 15, label: "t1 (s)", min: 1, max: 255),
             FormField.Number("t2Sec", 10, label: "t2 (s)", min: 1, max: 255),
             FormField.Number("t3Sec", 20, label: "t3 (s)", min: 1, max: 172800),
@@ -143,56 +143,56 @@ public static class ProtocolForms
             FormField.Number("w", 8, label: "w", min: 1, max: 32767),
         ],
         AddressPlaceholder: "",
-        AddressPlaceholderKey: "protocols.kf6e9ef",
-        AddressHelpKey: "protocols.k292a6e",
-        NoticeKey: "protocols.k078f54",
-        LabelKey: "protocols.k1f8f6b");
+        AddressPlaceholderKey: "protocols.mSp1001CmdC",
+        AddressHelpKey: "protocols.typeInformationObjectAddressTypes",
+        NoticeKey: "protocols.selectBeforeOperateNeedsSeveral",
+        LabelKey: "protocols.iec608705104Master");
 
     public static ProtocolFormSpec BacnetIp { get; } = new(
         DefaultPort: 47808,
         Fields:
         [
             // Below-minimum default is an unset sentinel: clients must omit it until explicitly entered.
-            FormField.Number("deviceInstance", -1, labelKey: "protocols.k9b82e7", min: 0, max: 4194302, helpKey: "protocols.k0ded08"),
-            FormField.Bool("whoIs", true, labelKey: "protocols.k1be3a9", helpKey: "protocols.ka3015e"),
-            FormField.Number("writePriority", 8, labelKey: "protocols.k5d6d59", min: 1, max: 16, helpKey: "protocols.ka31759"),
-            FormField.Bool("readMultiple", true, label: "ReadPropertyMultiple", helpKey: "protocols.k7f4060"),
-            FormField.Number("maxObjectsPerRequest", 16, labelKey: "protocols.k0423a0", min: 1, max: 64),
-            FormField.Number("readRetries", 1, labelKey: "protocols.k115c35", min: 0, max: 3, helpKey: "protocols.k29e72b"),
-            FormField.Bool("useCov", false, labelKey: "protocols.k3d9997", helpKey: "protocols.kb2cc87"),
-            FormField.Number("covLifetimeSec", 300, labelKey: "protocols.k55e18f", min: 60, max: 28800),
-            FormField.Number("localPort", 0, labelKey: "protocols.ke1df15", min: 0, max: 65535, helpKey: "protocols.keba495"),
+            FormField.Number("deviceInstance", -1, labelKey: "protocols.deviceInstance", min: 0, max: 4194302, helpKey: "protocols.targetDeviceObjectInstanceUsed"),
+            FormField.Bool("whoIs", true, labelKey: "protocols.whoConnect", helpKey: "protocols.fallBackReadingDeviceObject"),
+            FormField.Number("writePriority", 8, labelKey: "protocols.defaultWritePriority", min: 1, max: 16, helpKey: "protocols.text1166ReservedTags"),
+            FormField.Bool("readMultiple", true, label: "ReadPropertyMultiple", helpKey: "protocols.fallBackReadpropertyWhenDevice"),
+            FormField.Number("maxObjectsPerRequest", 16, labelKey: "protocols.objectsPerRead", min: 1, max: 64),
+            FormField.Number("readRetries", 1, labelKey: "protocols.readRetries", min: 0, max: 3, helpKey: "protocols.doNotResendWriteCommands"),
+            FormField.Bool("useCov", false, labelKey: "protocols.covSubscription", helpKey: "protocols.subscribeUnconfirmedCovNotificationsSupported"),
+            FormField.Number("covLifetimeSec", 300, labelKey: "protocols.covSubscriptionLifetimeS", min: 60, max: 28800),
+            FormField.Number("localPort", 0, labelKey: "protocols.localUdpPort", min: 0, max: 65535, helpKey: "protocols.text0AutoUse47808If"),
         ],
         AddressPlaceholder: "AI:1、AV:10;pri=12、BO:3、MSV:2",
-        AddressHelpKey: "protocols.kad2c9a",
-        NoticeKey: "protocols.ke1ab45",
+        AddressHelpKey: "protocols.objecttypeInstancePri116",
+        NoticeKey: "protocols.msTpDevicesBehindRouters",
         Label: "BACnet/IP");
 
     public static ProtocolFormSpec OpcDa { get; } = new(
         DefaultPort: 0,
         Fields:
         [
-            FormField.Text("progId", "", labelKey: "protocols.k581c5d", helpKey: "protocols.kdad167"),
-            FormField.Text("node", "", labelKey: "protocols.k323319", helpKey: "protocols.kac1e80"),
-            FormField.Bool("readFromDevice", false, labelKey: "protocols.k2e0e82", helpKey: "protocols.kabe258"),
-            FormField.Number("updateRateMs", 1000, labelKey: "protocols.k69a9cf", min: 50, max: 3600000),
-            FormField.Bool("timestampsUtc", false, labelKey: "protocols.k48e3f3", helpKey: "protocols.kfd8ead"),
+            FormField.Text("progId", "", labelKey: "protocols.serverProgid", helpKey: "protocols.eGKepwareKepserverexV6"),
+            FormField.Text("node", "", labelKey: "protocols.remoteNode", helpKey: "protocols.dcomRemoteHostIpEmpty"),
+            FormField.Bool("readFromDevice", false, labelKey: "protocols.readFromDevice", helpKey: "protocols.whenOffReadFromServer"),
+            FormField.Number("updateRateMs", 1000, labelKey: "protocols.groupUpdateRateMs", min: 50, max: 3600000),
+            FormField.Bool("timestampsUtc", false, labelKey: "protocols.timestampsUtc", helpKey: "protocols.whenOffInterpretedCollectorS"),
         ],
         AddressPlaceholder: "Channel1.Device1.Tag1",
-        AddressHelpKey: "protocols.k248d7c",
-        NoticeKey: "protocols.k61622d",
-        LabelKey: "protocols.k0c887c");
+        AddressHelpKey: "protocols.serverSExactItemidCase",
+        NoticeKey: "protocols.opcDaDependsWindowsCom",
+        LabelKey: "protocols.opcDaWindowsOnly");
 
     public static ProtocolFormSpec Iec61850 { get; } = new(
         DefaultPort: 102,
         Fields:
         [
-            FormField.Bool("useReports", false, labelKey: "protocols.kcf36a3", helpKey: "protocols.reportsUnread", locked: true),
+            FormField.Bool("useReports", false, labelKey: "protocols.usageReportReserved", helpKey: "protocols.reportsUnread", locked: true),
         ],
         AddressPlaceholder: "IED1LD0/MMXU1.MX.TotW.mag.f",
-        AddressHelpKey: "protocols.k1d54e4",
-        NoticeKey: "protocols.k96f300",
-        LabelKey: "protocols.kfaee37");
+        AddressHelpKey: "protocols.ldLnFcDoDa",
+        NoticeKey: "protocols.noIec61850MmsClient",
+        LabelKey: "protocols.iec61850MmsExternalImplementation");
 
     public static ProtocolFormSpec EtherNetIp { get; } = new(
         DefaultPort: 44818,
@@ -200,13 +200,13 @@ public static class ProtocolForms
         [
             FormField.Select("plcType", "ControlLogix",
                 ["ControlLogix", "CompactLogix", "Micro800", "Slc500", "Plc5", "LogixPccc", "MicroLogix", "Omron"],
-                labelKey: "protocols.ka7495b"),
-            FormField.Text("path", "1,0", labelKey: "protocols.k6f8319", placeholder: "1,0", helpKey: "protocols.k19b7ff"),
-            FormField.Bool("allowPacking", true, labelKey: "protocols.k7589db"),
+                labelKey: "protocols.plcType"),
+            FormField.Text("path", "1,0", labelKey: "protocols.backplanePath", placeholder: "1,0", helpKey: "protocols.controllogixCompactlogixUseBackplanePath"),
+            FormField.Bool("allowPacking", true, labelKey: "protocols.allowCipMultiRequestPacking"),
         ],
         AddressPlaceholder: "MyTag、MyArray[3]、Program:MainProgram.MyTag、N7:4",
-        AddressHelpKey: "protocols.k17a145",
-        NoticeKey: "protocols.k0ba872",
+        AddressHelpKey: "protocols.cipTagNameEG",
+        NoticeKey: "protocols.ethernetIpUsesTcp44818",
         Label: "EtherNet/IP");
 
     public static ProtocolFormSpec Inovance { get; } = new(
@@ -214,8 +214,8 @@ public static class ProtocolForms
         Fields:
         [
             FormField.Select("series", "H3U", ["H3U", "H5U", "Easy", "AM", "AC"], labelKey: "protocols.inovanceSeries", helpKey: "protocols.inovanceSeriesHelp"),
-            FormField.Select("transport", "Tcp", ["Tcp", "Rtu"], labelKey: "protocols.k14b6b3", helpKey: "protocols.inovanceTransportHelp"),
-            FormField.Number("maxGap", 16, labelKey: "protocols.k7c5907", min: 0, max: 256),
+            FormField.Select("transport", "Tcp", ["Tcp", "Rtu"], labelKey: "protocols.transport", helpKey: "protocols.inovanceTransportHelp"),
+            FormField.Number("maxGap", 16, labelKey: "protocols.batchReadGapMerge", min: 0, max: 256),
         ],
         AddressPlaceholder: "D10、M100、X10、MW0、QX0.0、IX0.0",
         AddressHelpKey: "protocols.inovanceAddressHelp",
@@ -227,8 +227,8 @@ public static class ProtocolForms
         Fields:
         [
             FormField.Select("series", "XC", ["XC", "XD", "XL"], labelKey: "protocols.xinjeSeries", helpKey: "protocols.xinjeSeriesHelp"),
-            FormField.Select("transport", "Tcp", ["Tcp", "Rtu"], labelKey: "protocols.k14b6b3", helpKey: "protocols.inovanceTransportHelp"),
-            FormField.Number("maxGap", 16, labelKey: "protocols.k7c5907", min: 0, max: 256),
+            FormField.Select("transport", "Tcp", ["Tcp", "Rtu"], labelKey: "protocols.transport", helpKey: "protocols.inovanceTransportHelp"),
+            FormField.Number("maxGap", 16, labelKey: "protocols.batchReadGapMerge", min: 0, max: 256),
         ],
         AddressPlaceholder: "D10、D10.3、M100、X10、Y0、TD0、FD0",
         AddressHelpKey: "protocols.xinjeAddressHelp",
@@ -240,8 +240,8 @@ public static class ProtocolForms
         Fields:
         [
             FormField.Select("series", "DVP", ["DVP", "AS"], labelKey: "protocols.deltaSeries", helpKey: "protocols.deltaSeriesHelp"),
-            FormField.Select("transport", "Tcp", ["Tcp", "Rtu"], labelKey: "protocols.k14b6b3", helpKey: "protocols.inovanceTransportHelp"),
-            FormField.Number("maxGap", 16, labelKey: "protocols.k7c5907", min: 0, max: 256),
+            FormField.Select("transport", "Tcp", ["Tcp", "Rtu"], labelKey: "protocols.transport", helpKey: "protocols.inovanceTransportHelp"),
+            FormField.Number("maxGap", 16, labelKey: "protocols.batchReadGapMerge", min: 0, max: 256),
         ],
         AddressPlaceholder: "D10、D10.3、M100、X10、Y0、X0.0",
         AddressHelpKey: "protocols.deltaAddressHelp",

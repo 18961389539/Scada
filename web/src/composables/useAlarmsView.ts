@@ -162,7 +162,7 @@ export function useAlarmsView() {
 
   const stateLabel = computed(() => tr({
     active: 'alarmsView.filterActive', live: 'alarmWorkbench.liveScope', unack: 'overviewStatus.activeUnack', rtnUnack: 'overviewStatus.returned',
-    acked: 'overviewStatus.acked', shelved: 'alarmsView.k06d561', suppressed: 'alarmsView.kaa2e2b'
+    acked: 'overviewStatus.acked', shelved: 'alarmsView.shelve', suppressed: 'alarmsView.suppress'
   }[stateFilter.value]))
   const hasFilters = computed(() => !!queryTagIdsParam() || !!keyword.value || !!levelFilter.value || !!categoryFilter.value || tab.value === 'live' && stateFilter.value !== 'active')
   const emptyText = computed(() => {
@@ -360,11 +360,11 @@ export function useAlarmsView() {
       if (needsNote) {
         // 严重报警确认必须留下处理说明，批量确认时统一填写一次。
         try {
-          const result = await ElMessageBox.prompt(`${scope} ${tr('alarmsView.k8ea5fe')}`, tr('alarmsView.confirmTitle'), {
+          const result = await ElMessageBox.prompt(`${scope} ${tr('alarmsView.criticalAlarmsRequireHandlingNote')}`, tr('alarmsView.confirmTitle'), {
             inputType: 'textarea',
-            inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmsView.k8ea5fe')),
+            inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmsView.criticalAlarmsRequireHandlingNote')),
             confirmButtonText: tr(mode === 'visible' ? 'alarmsView.ackVisible' : 'alarmsView.batchAck'),
-            cancelButtonText: tr('alarmsView.k4d0b46')
+            cancelButtonText: tr('alarmsView.cancel')
           })
           batchNote = result.value.trim()
         } catch { return }
@@ -373,7 +373,7 @@ export function useAlarmsView() {
           await ElMessageBox.confirm(
             scope,
             tr('alarmsView.confirmTitle'),
-            { type: 'warning', confirmButtonText: tr(mode === 'visible' ? 'alarmsView.ackVisible' : 'alarmsView.batchAck'), cancelButtonText: tr('alarmsView.k4d0b46') }
+            { type: 'warning', confirmButtonText: tr(mode === 'visible' ? 'alarmsView.ackVisible' : 'alarmsView.batchAck'), cancelButtonText: tr('alarmsView.cancel') }
           )
         } catch { return }
       }
@@ -489,9 +489,9 @@ export function useAlarmsView() {
   function duration(alarm: AlarmEvent): string {
     const end = alarm.endTs ?? now.value
     const seconds = Math.max(0, Math.floor((end - alarm.startTs) / 1000))
-    if (seconds < 60) return tr('alarmsView.k99598b', [seconds])
-    if (seconds < 3600) return tr('alarmsView.k76dfb6', [Math.floor(seconds / 60), seconds % 60])
-    return tr('alarmsView.k1cf4ee', [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60)])
+    if (seconds < 60) return tr('alarmsView.s', [seconds])
+    if (seconds < 3600) return tr('alarmsView.minS', [Math.floor(seconds / 60), seconds % 60])
+    return tr('alarmsView.hMin', [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60)])
   }
 
   async function loadSummary(): Promise<void> {
@@ -540,7 +540,7 @@ export function useAlarmsView() {
       loadError.value = ''
     } catch (error) {
       if (disposed || seq !== listSeq || tab.value !== mode) return
-      loadError.value = errorMessage(error, tr('alarmsView.k620b67'))
+      loadError.value = errorMessage(error, tr('alarmsView.failedLoadAlarms'))
     } finally {
       if (seq === listSeq) loading.value = false
     }
@@ -633,7 +633,7 @@ export function useAlarmsView() {
       loadError.value = ''
     } catch (error) {
       if (disposed || seq !== listSeq || tab.value !== 'history') return
-      loadError.value = errorMessage(error, tr('alarmsView.k620b67'))
+      loadError.value = errorMessage(error, tr('alarmsView.failedLoadAlarms'))
     } finally {
       if (seq === listSeq) loading.value = false
     }
@@ -730,7 +730,7 @@ export function useAlarmsView() {
       await ElMessageBox.confirm(tr('alarmsView.silenceAnnConfirm', [ackable.length]), tr('alarmsView.confirmTitle'), {
         type: 'warning',
         confirmButtonText: tr('alarmsView.silenceAnn'),
-        cancelButtonText: tr('alarmsView.k4d0b46')
+        cancelButtonText: tr('alarmsView.cancel')
       })
     } catch {
       return
@@ -743,7 +743,7 @@ export function useAlarmsView() {
     })
     if (untils.length) silenceUntil.value = Math.max(...untils)
     if (report.failed.length === 0) ElMessage.success(tr('alarmsView.silenceAnnOk'))
-    else await ElMessageBox.alert(summarizeBatch(report, ''), tr('alarmsView.confirmTitle'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('alarmsView.k4d0b46') })
+    else await ElMessageBox.alert(summarizeBatch(report, ''), tr('alarmsView.confirmTitle'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('alarmsView.cancel') })
   }
   function reload(): Promise<void> {
     return tab.value === 'history' ? loadHistory() : load()
@@ -780,11 +780,11 @@ export function useAlarmsView() {
     const startIndex = alarms.value.findIndex(row => row.id === alarm.id)
     ackError.value = ''
     if (mode === 'note' && !note) {
-      ackError.value = tr('alarmsView.kc31ec2')
+      ackError.value = tr('alarmsView.enterNote')
       return
     }
     if (mode === 'ack' && alarm.level === 'Critical' && !note) {
-      ackError.value = tr('alarmsView.k8ea5fe')
+      ackError.value = tr('alarmsView.criticalAlarmsRequireHandlingNote')
       return
     }
     ackDialog.saving = true
@@ -792,7 +792,7 @@ export function useAlarmsView() {
       if (mode === 'ack') await alarmApi.ack(alarm.id, note)
       else await alarmApi.note(alarm.id, note)
       if (disposed) return
-      ElMessage.success(mode === 'ack' ? tr('alarmsView.kd9fea6') : tr('alarmsView.kbad4a8'))
+      ElMessage.success(mode === 'ack' ? tr('alarmsView.confirmed') : tr('alarmsView.noteSaved'))
       ackDialog.visible = false
       await reload()
       if (disposed || mode !== 'ack' || !continueNext) return
@@ -801,7 +801,7 @@ export function useAlarmsView() {
       focusedId.value = next.id
       openAck(next)
     } catch (error) {
-      if (!disposed) ackError.value = errorMessage(error, tr('alarmsView.k09e424'))
+      if (!disposed) ackError.value = errorMessage(error, tr('alarmsView.operationFailed'))
     } finally {
       ackDialog.saving = false
     }
@@ -832,12 +832,12 @@ export function useAlarmsView() {
     try {
       await ruleApi.shelve(ruleId, minutes, reason)
       if (disposed) return
-      ElMessage.success(tr('alarmsView.ka7f94c'))
+      ElMessage.success(tr('alarmsView.shelved2'))
       shelveDialog.visible = false
       await reload()
     } catch (error) {
       // 服务端 400 尽量落到原因字段旁，避免只弹一条全局提示
-      if (!disposed) shelveError.value = serverFormErrors(error, tr('alarmsView.k2fe047')).message
+      if (!disposed) shelveError.value = serverFormErrors(error, tr('alarmsView.shelveFailed')).message
     } finally {
       shelveDialog.saving = false
     }
@@ -848,8 +848,8 @@ export function useAlarmsView() {
     try {
       await ElMessageBox.confirm(tr('alarmsView.unshelveConfirm'), tr('alarmsView.confirmTitle'), {
         type: 'warning',
-        confirmButtonText: tr('alarmsView.kcd308e'),
-        cancelButtonText: tr('alarmsView.k4d0b46')
+        confirmButtonText: tr('alarmsView.unshelve'),
+        cancelButtonText: tr('alarmsView.cancel')
       })
     } catch {
       return
@@ -857,10 +857,10 @@ export function useAlarmsView() {
     actionError.value = ''
     try {
       await ruleApi.unshelve(ruleId)
-      ElMessage.success(tr('alarmsView.kdaf18d'))
+      ElMessage.success(tr('alarmsView.unshelved'))
       await reload()
     } catch (error) {
-      actionError.value = errorMessage(error, tr('alarmsView.k7286b4'))
+      actionError.value = errorMessage(error, tr('alarmsView.unlinkFailed'))
     }
   }
 
@@ -876,7 +876,7 @@ export function useAlarmsView() {
       const result = await alarmApi.timeline(alarm.id)
       if (!disposed && seq === timelineSeq) timeline.value = result
     } catch (error) {
-      if (!disposed && seq === timelineSeq) timelineError.value = errorMessage(error, tr('alarmsView.k760fd5'))
+      if (!disposed && seq === timelineSeq) timelineError.value = errorMessage(error, tr('alarmsView.failedLoadHandlingRecords'))
     } finally { if (!disposed && seq === timelineSeq) timelineLoading.value = false }
   }
   function retryTimeline(): void {

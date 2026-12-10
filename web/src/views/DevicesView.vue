@@ -2,25 +2,25 @@
   <div class="page page--fill">
     <div class="panel">
       <div class="toolbar">
-        <h3>{{ $t('devicesView.kc70d1b') }}</h3>
-        <el-button v-if="gatewayFilter !== null" link @click="clearFilter">{{ $t('devicesView.k48528b') }}</el-button>
+        <h3>{{ $t('devicesView.devices') }}</h3>
+        <el-button v-if="gatewayFilter !== null" link @click="clearFilter">{{ $t('devicesView.showAllDevices') }}</el-button>
         <span class="spacer" />
         <template v-if="selected.length">
-          <el-text data-test="device-batch-count">{{ $t('devicesView.k805f4f', [selected.length]) }}</el-text>
-          <el-button data-test="device-batch-enable" :loading="batching" @click="batchSetEnabled(true)">{{ $t('devicesView.kf5e360') }}</el-button>
-          <el-button data-test="device-batch-disable" :loading="batching" @click="batchSetEnabled(false)">{{ $t('devicesView.k45f528') }}</el-button>
-          <el-button type="danger" plain data-test="device-batch-delete" :loading="batching" @click="batchDelete">{{ $t('devicesView.k362aed') }}</el-button>
+          <el-text data-test="device-batch-count">{{ $t('devicesView.selected', [selected.length]) }}</el-text>
+          <el-button data-test="device-batch-enable" :loading="batching" @click="batchSetEnabled(true)">{{ $t('devicesView.batchEnable') }}</el-button>
+          <el-button data-test="device-batch-disable" :loading="batching" @click="batchSetEnabled(false)">{{ $t('devicesView.batchDisable') }}</el-button>
+          <el-button type="danger" plain data-test="device-batch-delete" :loading="batching" @click="batchDelete">{{ $t('devicesView.batchDelete') }}</el-button>
           <el-button v-if="batching" type="warning" plain :disabled="batchCancel" data-test="device-batch-stop" @click="batchCancel = true">{{ $t('batchUx.stopBatch') }}</el-button>
         </template>
         <el-dropdown v-if="canOpenCertificates" trigger="click" @command="onMoreCommand">
           <el-button data-test="device-more-actions">{{ $t('uxImprove.more') }}<el-icon class="more-caret"><ArrowDown /></el-icon></el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="certificates" data-test="device-certificates">{{ $t('devicesView.k1c11ad') }}</el-dropdown-item>
+              <el-dropdown-item command="certificates" data-test="device-certificates">{{ $t('devicesView.opcUaCertificates') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button v-if="configurableAreas.length" type="primary" :icon="Plus" data-test="device-create" @click="openCreate">{{ $t('devicesView.k56ac09') }}</el-button>
+        <el-button v-if="configurableAreas.length" type="primary" :icon="Plus" data-test="device-create" @click="openCreate">{{ $t('devicesView.addDevice') }}</el-button>
       </div>
       <form class="catalog-filters" @submit.prevent="applyQuery">
         <el-input v-model="search" clearable :prefix-icon="Search" :placeholder="$t('devicesView.searchPlaceholder')" :aria-label="$t('devicesView.searchPlaceholder')" class="catalog-search" @keydown.enter="onSearchKey" />
@@ -49,7 +49,7 @@
       <p class="tiny muted" role="status" data-test="device-query-context">{{ $t('configurationUx.resultScope', [queryScope, page, deviceTotal]) }}</p>
       <el-alert v-if="batchProgress" :title="batchCancel ? $t('batchUx.stopping') : batchProgress" type="info" :closable="false" show-icon style="margin-bottom: 8px" data-test="device-batch-progress" />
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
-      <el-alert v-if="gatewayFilter !== null" :title="$t('devicesView.kf60ef3', [gatewayFilter])" type="info" :closable="false" />
+      <el-alert v-if="gatewayFilter !== null" :title="$t('devicesView.showingDevicesCurrentlyAcquiredBy', [gatewayFilter])" type="info" :closable="false" />
       <el-alert v-if="savedDevice" :title="$t('configurationUx.savedNext', [savedDevice.name])" type="success" :closable="true" data-test="device-saved-next" @close="savedDevice = null">
         <el-button v-if="can(auth.user, 'Control', savedDevice.areaId)" link type="primary" @click="openTest(savedDevice)">{{ $t('configurationUx.testConnection') }}</el-button>
         <el-button link @click="router.push({ path: '/config/tags', query: { deviceId: String(savedDevice.id) } })">{{ $t('configurationUx.addTags') }}</el-button>
@@ -60,11 +60,11 @@
           <PageState v-else-if="hasFilters" state="empty" :description="$t('listFilters.noMatches')" compact>
             <el-button link type="primary" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
           </PageState>
-          <PageState v-else state="empty" :description="$t('devicesView.k2b9379')" compact />
+          <PageState v-else state="empty" :description="$t('devicesView.noDevices')" compact />
         </template>
         <el-table-column type="selection" width="48" :selectable="canConfigureDevice" />
         <el-table-column v-if="showEngineering" prop="id" label="ID" width="60" sortable="custom" show-overflow-tooltip />
-        <el-table-column prop="name" :label="$t('devicesView.k1be7ae')" min-width="180" sortable="custom" show-overflow-tooltip>
+        <el-table-column prop="name" :label="$t('devicesView.name')" min-width="180" sortable="custom" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.name }} <el-tag v-if="row.simulationEnabled" type="warning" size="small" data-test="device-simulation-badge">{{ $t('simulation.badge') }}</el-tag>
               <el-tag v-if="row.channelId != null" type="info" size="small" data-test="device-channel-badge">{{ channelName(row.channelId) }}</el-tag>
@@ -72,23 +72,23 @@
             <router-link v-if="canConfigureDevice(row)" :to="{ path: '/config/tags', query: { deviceId: String(row.id) } }" class="tiny" data-test="device-tags">{{ $t('devicesView.viewTags') }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.k17fc93')" width="110" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
-        <el-table-column :label="$t('devicesView.kb0c431')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ protocolLabel(row.protocol) }}</template></el-table-column>
-        <el-table-column :label="$t('devicesView.k5dfe3e')" width="180" show-overflow-tooltip data-test="device-active-gateway"><template #default="{ row }">
-          <router-link v-if="displayGatewayId(row) !== null && globalConfigure" :to="{ path: '/config/gateways', query: { gatewayId: String(displayGatewayId(row)) } }">{{ $t('devicesView.k38b4cc', [displayGatewayId(row)]) }}</router-link>
-          <span v-else-if="displayGatewayId(row) !== null">{{ $t('devicesView.k38b4cc', [displayGatewayId(row)]) }}</span>
-          <span v-else>{{ $t('devicesView.k3963d7') }}</span>
+        <el-table-column :label="$t('devicesView.area')" width="110" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
+        <el-table-column :label="$t('devicesView.protocol')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ protocolLabel(row.protocol) }}</template></el-table-column>
+        <el-table-column :label="$t('devicesView.collectionSite')" width="180" show-overflow-tooltip data-test="device-active-gateway"><template #default="{ row }">
+          <router-link v-if="displayGatewayId(row) !== null && globalConfigure" :to="{ path: '/config/gateways', query: { gatewayId: String(displayGatewayId(row)) } }">{{ $t('devicesView.gateway', [displayGatewayId(row)]) }}</router-link>
+          <span v-else-if="displayGatewayId(row) !== null">{{ $t('devicesView.gateway', [displayGatewayId(row)]) }}</span>
+          <span v-else>{{ $t('devicesView.centerLocal') }}</span>
           <el-tag v-if="row.configuredStandby || isConfiguredStandby(row)" size="small" type="warning" style="margin-left: 4px">{{ $t('devicesView.configuredStandby') }}</el-tag>
         </template></el-table-column>
-        <el-table-column :label="$t('devicesView.k67d2d7')" min-width="190" show-overflow-tooltip>
+        <el-table-column :label="$t('devicesView.address')" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">{{ activeEndpointText(row) }}</template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" prop="stationNumber" :label="$t('devicesView.k60aa5c')" width="70" sortable="custom" show-overflow-tooltip />
-        <el-table-column v-if="showEngineering" prop="byteOrder" :label="$t('devicesView.ka15ac8')" width="90" show-overflow-tooltip />
-        <el-table-column v-if="showEngineering" prop="pollIntervalMs" :label="$t('devicesView.k9b415a')" width="95" sortable="custom" show-overflow-tooltip>
+        <el-table-column v-if="showEngineering" prop="stationNumber" :label="$t('devicesView.stationNumber')" width="70" sortable="custom" show-overflow-tooltip />
+        <el-table-column v-if="showEngineering" prop="byteOrder" :label="$t('devicesView.byteOrder')" width="90" show-overflow-tooltip />
+        <el-table-column v-if="showEngineering" prop="pollIntervalMs" :label="$t('devicesView.collectionPeriod')" width="95" sortable="custom" show-overflow-tooltip>
           <template #default="{ row }">{{ row.pollIntervalMs }} ms</template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" prop="timeoutMs" :label="$t('devicesView.kff06c2')" width="80" show-overflow-tooltip>
+        <el-table-column v-if="showEngineering" prop="timeoutMs" :label="$t('devicesView.timeout')" width="80" show-overflow-tooltip>
           <template #default="{ row }">{{ row.timeoutMs }} ms</template>
         </el-table-column>
         <el-table-column :label="$t('devicesView.runtimeStatus')" width="110" data-test="device-health-column">
@@ -126,24 +126,24 @@
         <el-table-column v-if="showEngineering" :label="$t('devicesView.lastError')" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ deviceHealth(row.id)?.error || '—' }}</template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.kd4e9ca')" width="80" show-overflow-tooltip>
+        <el-table-column :label="$t('devicesView.enable')" width="80" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('devicesView.kd4e9ca') : $t('devicesView.kd989e5') }}</el-tag>
+            <el-tag :class="{ 'tag-quiet': row.enabled }" :type="row.enabled ? undefined : 'warning'" size="small">{{ row.enabled ? $t('devicesView.enable') : $t('devicesView.disable') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.kf3ea6d')" width="220" fixed="right">
+        <el-table-column :label="$t('devicesView.actions')" width="220" fixed="right">
           <template #default="{ row }"><div class="engineering-actions">
-            <el-button link type="primary" :disabled="!can(auth.user, 'Configure', row.areaId)" @click="openEdit(row)">{{ $t('devicesView.ka7f814') }}</el-button>
-            <el-button link :disabled="!can(auth.user, 'Control', row.areaId)" @click="openTest(row)">{{ $t('devicesView.k10b7d8') }}</el-button>
+            <el-button link type="primary" :disabled="!can(auth.user, 'Configure', row.areaId)" @click="openEdit(row)">{{ $t('devicesView.edit') }}</el-button>
+            <el-button link :disabled="!can(auth.user, 'Control', row.areaId)" @click="openTest(row)">{{ $t('devicesView.testConnection') }}</el-button>
             <el-dropdown trigger="click">
               <el-button link data-test="device-more">{{ $t('ux.tables.more') }}</el-button>
               <template #dropdown><el-dropdown-menu>
-                <el-dropdown-item @click="diagnosticDevice = row; diagnosticsVisible = true">{{ $t('devicesView.ke7a75c') }}</el-dropdown-item>
+                <el-dropdown-item @click="diagnosticDevice = row; diagnosticsVisible = true">{{ $t('devicesView.collectionDiagnostics') }}</el-dropdown-item>
                 <el-dropdown-item v-if="row.simulationEnabled" :disabled="!can(auth.user, 'Control', row.areaId)" data-test="device-simulation-open" @click="openSimulation(row)">{{ $t('simulation.open') }}</el-dropdown-item>
-                <el-dropdown-item v-if="row.protocol === 'OpcUa'" :disabled="!canConfigureDevice(row)" @click="openBrowse(row)">{{ $t('devicesView.kfcad10') }}</el-dropdown-item>
-                <el-dropdown-item :disabled="!canConfigureDevice(row)" data-test="device-copy" @click="openCopy(row)">{{ $t('devicesView.k4edd1d') }}</el-dropdown-item>
-                <el-dropdown-item v-if="globalConfigure" data-test="device-assign" @click="openAssignment(row.id)">{{ $t('devicesView.k5ad09b') }}</el-dropdown-item>
-                <el-dropdown-item divided :disabled="!canConfigureDevice(row)" data-test="device-delete" @click="remove(row)">{{ $t('devicesView.k3755f5') }}</el-dropdown-item>
+                <el-dropdown-item v-if="row.protocol === 'OpcUa'" :disabled="!canConfigureDevice(row)" @click="openBrowse(row)">{{ $t('devicesView.browseVariables') }}</el-dropdown-item>
+                <el-dropdown-item :disabled="!canConfigureDevice(row)" data-test="device-copy" @click="openCopy(row)">{{ $t('devicesView.copy') }}</el-dropdown-item>
+                <el-dropdown-item v-if="globalConfigure" data-test="device-assign" @click="openAssignment(row.id)">{{ $t('devicesView.changeCollectionSite') }}</el-dropdown-item>
+                <el-dropdown-item divided :disabled="!canConfigureDevice(row)" data-test="device-delete" @click="remove(row)">{{ $t('devicesView.delete') }}</el-dropdown-item>
               </el-dropdown-menu></template>
             </el-dropdown>
           </div></template>
@@ -239,7 +239,7 @@ const queryScope = computed(() => [
   catalog.applied.value.protocol !== 'all' ? protocolLabel(catalog.applied.value.protocol) : '',
   catalog.applied.value.enabled !== 'all' ? tr(catalog.applied.value.enabled === 'enabled' ? 'listFilters.enabled' : 'listFilters.disabled') : '',
   filterHealth.value !== 'all' ? tr(`devicesView.status${filterHealth.value[0].toUpperCase()}${filterHealth.value.slice(1)}`) : '',
-  gatewayFilter.value ? tr('devicesView.k38b4cc', [gatewayFilter.value]) : ''
+  gatewayFilter.value ? tr('devicesView.gateway', [gatewayFilter.value]) : ''
 ].filter(Boolean).join(' · ') || tr('configurationUx.all'))
 const tableRef = ref<TableInstance>()
 const PAGE_SIZE = 100
@@ -276,10 +276,15 @@ async function loadAcquisition(): Promise<void> {
     acquisitionError.value = errorMessage(error, tr('devicesView.acquisitionLoadFailed'))
   }
 }
+// 主通道与每条备路径通道都算同一条总线：切换备路径后仍与同一批设备争用链路。
+function busChannels(device: Device): number[] {
+  return [device.channelId, ...(device.acquisitionPaths ?? []).map(path => path.channelId)]
+    .filter((id): id is number => id != null)
+}
 function sharesBusWith(left: Device, right: Device): boolean {
   if (left.id === right.id) return false
-  if (left.channelId != null && left.channelId === right.channelId) return true
-  return left.standbyChannelId != null && left.standbyChannelId === right.standbyChannelId
+  const rightChannels = new Set(busChannels(right))
+  return busChannels(left).some(id => rightChannels.has(id))
 }
 async function busPeerNames(device: Device): Promise<string[]> {
   let catalog = devices.value
@@ -325,7 +330,7 @@ async function confirmPathChange(device: Device, path: 'Primary' | 'Standby' | '
     await ElMessageBox.confirm(lines.join('\n\n'), tr('devicesView.switchConfirmTitle', [device.name]), {
       type: 'warning',
       confirmButtonText: path === 'auto' ? tr('devicesView.resumeAuto') : (path === 'Primary' || path === 0) ? tr('devicesView.switchToPrimary') : typeof path === 'number' ? tr('devicesView.switchToStandbyN', [standbyOrder(device, path)]) : tr('devicesView.switchToStandby'),
-      cancelButtonText: tr('devicesView.k4d0b46')
+      cancelButtonText: tr('devicesView.cancel')
     })
     return true
   } catch { return false }
@@ -429,14 +434,14 @@ async function scanCertificates(): Promise<void> {
       if (summary.expiring.length) expiring.push(`${label}: ${summary.expiring.map(x => x.subject || x.notAfter).join('、')}`)
     }
     if (globalConfigure.value) {
-      try { collect(tr('opcCertificatesDialog.k3963d7'), await opcApi.certificates(undefined, request.signal)) }
+      try { collect(tr('opcCertificatesDialog.centerLocal'), await opcApi.certificates(undefined, request.signal)) }
       catch { /* 中心证书读失败不挡住设备页 */ }
     }
     const remotes = devices.value.filter(d => d.protocol === 'OpcUa' && d.gatewayId != null && canConfigureDevice(d))
     for (const device of remotes) {
       if (request.signal.aborted || current !== certScan) return
       try {
-        collect(tr('opcCertificatesDialog.kc3a1fc', [device.gatewayId, device.name]), await opcApi.certificates({ deviceId: device.id, gatewayId: device.gatewayId! }, request.signal))
+        collect(tr('opcCertificatesDialog.gateway2', [device.gatewayId, device.name]), await opcApi.certificates({ deviceId: device.id, gatewayId: device.gatewayId! }, request.signal))
       } catch { /* 单台网关失败时继续扫其余证书 */ }
     }
     if (current !== certScan) return
@@ -573,7 +578,7 @@ async function loadDevices(): Promise<void> {
     selected.value = []
     loadError.value = ''
   } catch (error) {
-    if (version === loadVersion) loadError.value = errorMessage(error, tr('devicesView.ka70156'))
+    if (version === loadVersion) loadError.value = errorMessage(error, tr('devicesView.failedLoadDevices'))
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -655,9 +660,9 @@ async function reportBatch(report: Awaited<ReturnType<typeof runBatch>>, okText:
     if (report.canceled) ElMessage.info(tr('batchUx.stoppedOnly', [report.ok, report.total, pending]))
     else ElMessage.success(okText)
   } else {
-    const summary = summarizeBatch(report, tr('devicesView.kdda4f8'))
+    const summary = summarizeBatch(report, tr('devicesView.deviceS2'))
     const body = report.canceled ? `${summary}\n\n${tr('batchUx.stoppedSuffix', [pending])}` : summary
-    await ElMessageBox.alert(body, tr('devicesView.kcfc1db'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('devicesView.kcb63c6') })
+    await ElMessageBox.alert(body, tr('devicesView.batchResult'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('devicesView.ok') })
   }
   await load()
 }
@@ -668,37 +673,37 @@ async function batchSetEnabled(enabled: boolean): Promise<void> {
   batching.value = true
   batchCancel.value = false
   const report = await runBatch(rows, (d) => `#${d.id} ${d.name}`, async (d) => { await deviceApi.update(d.id, toDeviceInput(d, { enabled })) }, (p) => {
-    batchProgress.value = tr('devicesView.k4c5062', [enabled ? tr('devicesView.kd4e9ca') : tr('devicesView.kd989e5'), p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
+    batchProgress.value = tr('devicesView.text', [enabled ? tr('devicesView.enable') : tr('devicesView.disable'), p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
-  await reportBatch(report, tr('devicesView.k312a99', [enabled ? tr('devicesView.kd4e9ca') : tr('devicesView.kd989e5'), report.ok]))
+  await reportBatch(report, tr('devicesView.deviceS', [enabled ? tr('devicesView.enable') : tr('devicesView.disable'), report.ok]))
 }
 
 async function batchDelete(): Promise<void> {
   const rows = selected.value.filter(d => canConfigureDevice(d))
   if (!rows.length) return
   try {
-    await ElMessageBox.confirm(`${tr('devicesView.k072151', [rows.length])}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('devicesView.k362aed'), { type: 'warning', confirmButtonText: tr('devicesView.k3755f5'), cancelButtonText: tr('devicesView.k4d0b46') })
+    await ElMessageBox.confirm(`${tr('devicesView.deleteSelectedDeviceSTags', [rows.length])}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('devicesView.batchDelete'), { type: 'warning', confirmButtonText: tr('devicesView.delete'), cancelButtonText: tr('devicesView.cancel') })
   } catch { return }
   batching.value = true
   batchCancel.value = false
   const report = await runBatch(rows, (d) => `#${d.id} ${d.name}`, async (d) => { await deviceApi.remove(d.id) }, (p) => {
-    batchProgress.value = tr('devicesView.kee9792', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
+    batchProgress.value = tr('devicesView.deleting', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
-  await reportBatch(report, tr('devicesView.k9d4fef', [report.ok]))
+  await reportBatch(report, tr('devicesView.deletedDeviceS', [report.ok]))
 }
 
 async function remove(device: Device): Promise<void> {
   actionError.value = ''
   try {
-    await ElMessageBox.confirm(`${tr('devicesView.kd54ce8')}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('ux.tables.confirmDelete', [device.name]), { type: 'warning', confirmButtonText: tr('devicesView.k3755f5'), cancelButtonText: tr('devicesView.k4d0b46') })
+    await ElMessageBox.confirm(`${tr('devicesView.deleteDeviceItsTags')}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('ux.tables.confirmDelete', [device.name]), { type: 'warning', confirmButtonText: tr('devicesView.delete'), cancelButtonText: tr('devicesView.cancel') })
     await deviceApi.remove(device.id)
-    ElMessage.success(tr('devicesView.kfb5fe1'))
+    ElMessage.success(tr('devicesView.deleted'))
     await load()
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    actionError.value = errorMessage(error, tr('devicesView.k72250c'))
+    actionError.value = errorMessage(error, tr('devicesView.deleteFailed'))
   }
 }
 

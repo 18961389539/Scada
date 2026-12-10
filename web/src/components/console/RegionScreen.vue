@@ -7,17 +7,17 @@
       <template #toolbar-start>
         <div class="region-nav">
           <el-button-group size="small">
-            <WorkbenchTooltip :content="$t('workbenchTips.historyBack')" :disabled-trigger="(index <= 0)"><el-button :disabled="index <= 0" :data-test="`region-back-${region.id}`" :icon="ArrowLeft" :aria-label="$t('regionScreen.k4cf4c1')" @click="go(-1)" /></WorkbenchTooltip>
+            <WorkbenchTooltip :content="$t('workbenchTips.historyBack')" :disabled-trigger="(index <= 0)"><el-button :disabled="index <= 0" :data-test="`region-back-${region.id}`" :icon="ArrowLeft" :aria-label="$t('regionScreen.back')" @click="go(-1)" /></WorkbenchTooltip>
             <WorkbenchTooltip :content="$t('workbenchTips.historyForward')" :disabled-trigger="(index >= stack.length - 1)">
               <el-button
                 :disabled="index >= stack.length - 1" :data-test="`region-forward-${region.id}`" :icon="ArrowRight"
-                :aria-label="$t('regionScreen.k320ffe')" @click="go(1)" />
+                :aria-label="$t('regionScreen.forward')" @click="go(1)" />
             </WorkbenchTooltip>
-            <WorkbenchTooltip :content="$t('workbenchTips.historyHome')" :disabled-trigger="(current === region.screenId)"><el-button :disabled="current === region.screenId" :icon="House" :aria-label="$t('regionScreen.k25c408')" @click="navigateHome" /></WorkbenchTooltip>
+            <WorkbenchTooltip :content="$t('workbenchTips.historyHome')" :disabled-trigger="(current === region.screenId)"><el-button :disabled="current === region.screenId" :icon="House" :aria-label="$t('regionScreen.home')" @click="navigateHome" /></WorkbenchTooltip>
           </el-button-group>
           <strong class="region-title" :title="regionLabel" data-test="region-current-screen">{{ regionLabel }}</strong>
           <el-button size="small" link :data-test="`region-focus-${region.id}`" @click="$emit('focus')">{{ focused ? $t('consoleUx.focusExit') : $t('consoleUx.focusRegion') }}</el-button>
-          <WorkbenchTooltip :content="$t('workbenchTips.detach')"><el-button size="small" link :data-test="`region-window-${region.id}`" @click="$emit('detach', current)">{{ $t('regionScreen.kad9ce6') }}</el-button></WorkbenchTooltip>
+          <WorkbenchTooltip :content="$t('workbenchTips.detach')"><el-button size="small" link :data-test="`region-window-${region.id}`" @click="$emit('detach', current)">{{ $t('regionScreen.newWindow') }}</el-button></WorkbenchTooltip>
           <div v-if="!useSharedReplay" class="region-replay" data-test="console-replay">
             <ScreenReplayControls v-model="replayAt" size="small" />
           </div>

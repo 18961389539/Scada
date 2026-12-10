@@ -34,9 +34,9 @@
             </td>
             <td class="alarm-action">
               <WorkbenchTooltip v-if="!a.ackTs && canAck(a)" :content="$t('workbenchTips.acknowledge')" :disabled-trigger="(unavailable)">
-                <el-button :disabled="unavailable" :aria-label="$t('layoutMonitor.ackAlarm', [alarmMessage(a)])" size="small" link @click="emit('ack', a)">{{ $t('consoleView.kb56d9a') }}</el-button>
+                <el-button :disabled="unavailable" :aria-label="$t('layoutMonitor.ackAlarm', [alarmMessage(a)])" size="small" link @click="emit('ack', a)">{{ $t('consoleView.confirm') }}</el-button>
               </WorkbenchTooltip>
-              <span v-else-if="a.ackTs" class="muted">{{ $t('consoleView.kd9fea6') }}</span>
+              <span v-else-if="a.ackTs" class="muted">{{ $t('consoleView.confirmed') }}</span>
               <span v-else class="muted">{{ $t('layoutMonitor.ackUnavailable') }}</span>
               <el-button v-if="a.tagId" size="small" link data-test="alarm-open-screen" @click="emit('openScreen', a)">{{ $t('alarmUx.openScreen') }}</el-button>
             </td>

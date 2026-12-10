@@ -82,7 +82,7 @@
     </div>
     <template #footer>
       <div class="quick-layout-footer">
-        <el-button :disabled="saving" @click="close()">{{ $t('layoutsView.k4d0b46') }}</el-button>
+        <el-button :disabled="saving" @click="close()">{{ $t('layoutsView.cancel') }}</el-button>
         <el-button v-if="step === 'preview'" :disabled="saving" data-test="quick-layout-back" @click="back()">{{ $t('workbench.back') }}</el-button>
         <WorkbenchTooltip v-if="step === 'select'" :content="$t('layoutPreview.readOnlyHelp')" :disabled-trigger="(!canProceed)"><el-button type="primary" :disabled="!canProceed" data-test="quick-layout-next" @click="next()">{{ $t('workbench.nextPreview') }}</el-button></WorkbenchTooltip>
         <WorkbenchTooltip v-else :content="$t('workbenchTips.saveReview')" :disabled-trigger="(!canSave) || (saving)"><el-button type="primary" :loading="saving" :disabled="!canSave" data-test="quick-layout-save" @click="save()">{{ $t('workbench.saveAndReview') }}</el-button></WorkbenchTooltip>

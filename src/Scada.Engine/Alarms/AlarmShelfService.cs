@@ -49,7 +49,8 @@ public sealed class AlarmShelfService
         finally { _gate.Release(); }
     }
 
-    public async Task<ShelveResult> ShelveAsync(int ruleId, int minutes, string? reason, string user, int maxMinutes, CancellationToken ct = default)
+    public async Task<ShelveResult> ShelveAsync(int ruleId, int minutes, string? reason, string user, int maxMinutes, CancellationToken ct = default,
+        Action<ConfigDbContext, AlarmShelve>? audit = null)
     {
         if (string.IsNullOrWhiteSpace(reason)) return new(false, "暂挂必须填写原因");
         if (minutes < 1 || minutes > Math.Max(maxMinutes, 1)) return new(false, $"暂挂时长须在 1～{Math.Max(maxMinutes, 1)} 分钟之间");
@@ -68,6 +69,8 @@ public sealed class AlarmShelfService
             }
             shelve = new AlarmShelve { RuleId = ruleId, Reason = reason.Trim(), User = user, StartTs = now, UntilTs = now + minutes * 60_000L };
             db.AlarmShelves.Add(shelve);
+            // 审计与暂挂行同事务进入配置库发件箱；运行库被锁不再让调用方看不到审计。
+            audit?.Invoke(db, shelve);
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
             foreach (var alarm in await runtime.AlarmEvents.Where(x => x.RuleId == ruleId && x.EndTs == null && !x.Shelved).ToListAsync(ct))
             {
@@ -86,7 +89,8 @@ public sealed class AlarmShelfService
         return new(true, null, shelve);
     }
 
-    public async Task<bool> UnshelveAsync(int ruleId, string? user, string note, CancellationToken ct = default)
+    public async Task<bool> UnshelveAsync(int ruleId, string? user, string note, CancellationToken ct = default,
+        Action<ConfigDbContext, IReadOnlyList<AlarmShelve>>? audit = null)
     {
         await EnsureLoadedAsync(ct);
         var notify = new List<AlarmEvent>();
@@ -102,6 +106,7 @@ public sealed class AlarmShelfService
             }
             var now = ScadaTime.NowMs();
             foreach (var s in shelves) { s.ClearedTs = now; s.ClearedBy = user ?? "system"; }
+            audit?.Invoke(db, shelves);
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
             foreach (var alarm in await runtime.AlarmEvents.Where(x => x.RuleId == ruleId && x.EndTs == null && x.Shelved).ToListAsync(ct))
             {

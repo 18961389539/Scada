@@ -216,7 +216,7 @@ public static class AuthEndpoints
         app.MapPost("/api/auth/password", async (
             PasswordChangeRequest request,
             HttpContext http,
-            IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            IDbContextFactory<ConfigDbContext> contextFactory,
             JwtTokenService tokenService,
             Scada.Data.AccessModelProvider access,
             LoginThrottle throttle,
@@ -231,7 +231,6 @@ public static class AuthEndpoints
                 return EndpointHelpers.BadRequest("新密码至少需要 6 个字符");
 
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var user = await db.Users.FirstOrDefaultAsync(x => x.Id == userId, cancellationToken);
             if (user is null || !user.Enabled) return Results.Unauthorized();
             if (!PasswordHasher.Verify(request.CurrentPassword, user.PasswordHash))
@@ -242,10 +241,9 @@ public static class AuthEndpoints
             user.PasswordHash = PasswordHasher.Hash(request.NewPassword);
             user.MustChangePassword = false;
             user.PasswordChangedTs = ScadaTime.NowMs();
-            runtime.OperationLogs.Add(Audit.Change(http, $"修改密码：{user.UserName}", "User", user.Id,
-                new { password = "old" }, new { password = "new" }));
+            Audit.Enqueue(db, http, $"修改密码：{user.UserName}", "User", user.Id,
+                new { password = "old" }, new { password = "new" });
             await db.SaveChangesAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
             // 密码变了，凭据版本随之改变：清掉令牌校验缓存，否则旧缓存会让刚签发的新令牌在 5 秒窗口内被判为失效。
             tokenCache.Invalidate(user.Id);
             kioskMonitors.LeaveUser(user.Id);

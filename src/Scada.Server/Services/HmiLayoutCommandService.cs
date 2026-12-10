@@ -4,6 +4,7 @@ using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Server.Auth;
 
 namespace Scada.Server.Services;
@@ -82,10 +83,10 @@ public sealed class HmiLayoutCommandService
         row.UpdatedBy = actorName;
         try
         {
+            AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, $"{(creating ? "新建" : "保存")}运行布局草稿 {text}", row.Id, now, before, Snapshot(row)),
+                creating ? () => row.Id : null);
             await db.SaveChangesAsync(cancellationToken);
-            WriteAudit(runtime, actorName, actorUserId, $"{(creating ? "新建" : "保存")}运行布局草稿 {text}", row.Id, now, before, Snapshot(row));
             await transaction.CommitAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -149,12 +150,11 @@ public sealed class HmiLayoutCommandService
         var action = targetRevision is int from
             ? $"回退运行布局 {name} r{from} → r{row.Revision}：{note}"
             : $"发布运行布局 {name} r{row.Revision}：{note}";
-        WriteAudit(runtime, actorName, actorUserId, action, row.Id, now, before, Snapshot(row));
+        AuditOutbox.Enqueue(db, WriteAudit(actorName, actorUserId, action, row.Id, now, before, Snapshot(row)));
         try
         {
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            await runtime.SaveChangesAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -169,11 +169,11 @@ public sealed class HmiLayoutCommandService
         x.PublishedRevision, x.PublishedName, x.PublishedTs, x.PublishedBy
     };
 
-    private static void WriteAudit(RuntimeDbContext runtime, string actorName, int? actorUserId, string action, int layoutId, long ts, object? before, object? after) =>
-        runtime.OperationLogs.Add(new OperationLog
+    private static OperationLog WriteAudit(string actorName, int? actorUserId, string action, int layoutId, long ts, object? before, object? after) =>
+        new()
         {
             UserId = actorUserId, UserName = actorName, Ts = ts, Action = action,
             TargetType = "HmiLayout", TargetId = layoutId.ToString(),
             Details = Scada.Server.Auth.Audit.Diff(before, after), Result = "成功"
-        });
+        };
 }

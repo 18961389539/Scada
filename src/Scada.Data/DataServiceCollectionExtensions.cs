@@ -45,6 +45,8 @@ public static class DataServiceCollectionExtensions
         // 启动迁移的条数/耗时快照；DatabaseInitializer 写入，/metrics 读取。
         services.AddSingleton<MigrationTelemetry>();
         // 审计发件箱的投递器：拦截器内联调用它（短超时），后台服务按周期补齐没投成功的行。
+        // 健康状态与投递器分开注册：/health 只读内存快照，不碰数据库。
+        services.AddSingleton<AuditOutboxHealthState>();
         services.AddSingleton<AuditOutboxDrainer>();
         services.AddHostedService<AuditOutboxService>();
         // 跨进程配置刷新：别的宿主改了配置，本进程也能在 ConfigRefreshSeconds 内看到。

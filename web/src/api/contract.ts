@@ -932,6 +932,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/demo-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue a default administrator session when DemoMode is enabled */
+        post: operations["CreateDemoSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices/acquisition": {
         parameters: {
             query?: never;
@@ -1688,7 +1705,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Asset"][];
+                    };
                 };
             };
         };
@@ -1706,12 +1725,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Asset"];
+                    };
                 };
             };
         };
@@ -1749,7 +1770,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["Asset"];
+                    };
                 };
             };
         };
@@ -1808,7 +1831,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceWorkOrder"][];
+                    };
                 };
             };
         };
@@ -1826,12 +1851,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceWorkOrder"];
+                    };
                 };
             };
         };
@@ -1869,7 +1896,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceWorkOrder"];
+                    };
                 };
             };
         };
@@ -1928,7 +1957,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceWorkOrder"];
+                    };
                 };
             };
         };
@@ -1961,7 +1992,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SparePartMovement"][];
+                    };
                 };
             };
         };
@@ -2021,7 +2054,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SparePart"][];
+                    };
                 };
             };
         };
@@ -2039,12 +2074,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SparePart"];
+                    };
                 };
             };
         };
@@ -2082,7 +2119,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SparePart"];
+                    };
                 };
             };
         };
@@ -2135,7 +2174,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SparePartMovement"][];
+                    };
                 };
             };
         };
@@ -2160,7 +2201,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["SparePart"];
+                    };
                 };
             };
         };
@@ -8689,7 +8732,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NotificationChannelView"][];
+                    };
                 };
             };
         };
@@ -8707,12 +8752,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NotificationChannelView"];
+                    };
                 };
             };
         };
@@ -8750,7 +8797,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NotificationChannelView"];
+                    };
                 };
             };
         };
@@ -8840,7 +8889,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["DutyShift"][];
+                    };
                 };
             };
         };
@@ -8858,12 +8909,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["DutyShift"];
+                    };
                 };
             };
         };
@@ -8901,7 +8954,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["DutyShift"];
+                    };
                 };
             };
         };
@@ -8952,7 +9007,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NotificationRoute"][];
+                    };
                 };
             };
         };
@@ -8970,12 +9027,14 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Created */
+                201: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NotificationRoute"];
+                    };
                 };
             };
         };
@@ -9013,7 +9072,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["NotificationRoute"];
+                    };
                 };
             };
         };
@@ -11445,6 +11506,41 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/tag-index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScreenTagIndexEntry"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -15510,6 +15606,33 @@ export interface components {
             /** Format: int64 */
             revision?: null | number | string;
         };
+        Asset: {
+            /** Format: int32 */
+            id?: number | string;
+            code?: string;
+            name?: string;
+            category?: string;
+            model?: string;
+            manufacturer?: string;
+            serialNumber?: string;
+            location?: string;
+            /** Format: int32 */
+            areaId?: number | string;
+            /** Format: int32 */
+            deviceId?: null | number | string;
+            status?: components["schemas"]["AssetStatus"];
+            /** Format: int64 */
+            commissionedTs?: null | number | string;
+            /** Format: int64 */
+            warrantyUntilTs?: null | number | string;
+            description?: string;
+            enabled?: boolean;
+            /** Format: int64 */
+            createdTs?: number | string;
+            /** Format: int64 */
+            updatedTs?: number | string;
+            updatedBy?: string;
+        };
         AssetRequest: {
             code: string;
             name: string;
@@ -15533,7 +15656,7 @@ export interface components {
             statusReason?: null | string;
         };
         /** @enum {unknown} */
-        AssetStatus: "InService" | "Standby" | "Maintenance" | "Retired" | null;
+        AssetStatus: "InService" | "Standby" | "Maintenance" | "Retired";
         AssignmentItem: {
             /** Format: int32 */
             roleId: number | string;
@@ -16005,22 +16128,6 @@ export interface components {
             simulationEnabled?: boolean;
             simulationOptions?: string;
             /** Format: int32 */
-            standbyGatewayId?: null | number | string;
-            /** Format: int32 */
-            standbyChannelId?: null | number | string;
-            standbyHost?: null | string;
-            /** Format: int32 */
-            standbyPort?: null | number | string;
-            standbySerialPort?: null | string;
-            /** Format: int32 */
-            standbyBaudRate?: null | number | string;
-            /** Format: int32 */
-            standbyDataBits?: null | number | string;
-            standbyParity?: null | components["schemas"]["SerialParity"];
-            standbyStopBits?: null | components["schemas"]["SerialStopBits"];
-            /** Format: int32 */
-            standbyTimeoutMs?: null | number | string;
-            /** Format: int32 */
             failoverHoldMs?: number | string;
             /** Format: int32 */
             switchbackHoldMs?: number | string;
@@ -16195,13 +16302,6 @@ export interface components {
             simulationOptions?: null | string;
             /** Format: int32 */
             channelId?: null | number | string;
-            /** Format: int32 */
-            standbyGatewayId?: null | number | string;
-            /** Format: int32 */
-            standbyChannelId?: null | number | string;
-            standbyHost?: null | string;
-            /** Format: int32 */
-            standbyPort?: null | number | string;
             /**
              * Format: int32
              * @default 10000
@@ -16247,6 +16347,18 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+        };
+        DutyShift: {
+            /** Format: int32 */
+            id?: number | string;
+            name?: string;
+            /** Format: int32 */
+            startMinute?: number | string;
+            /** Format: int32 */
+            endMinute?: number | string;
+            /** Format: int32 */
+            days?: number | string;
+            enabled?: boolean;
         };
         DutyShiftRequest: {
             name: string;
@@ -16583,6 +16695,40 @@ export interface components {
             userName: string;
             password: string;
         };
+        MaintenanceWorkOrder: {
+            /** Format: int32 */
+            id?: number | string;
+            number?: string;
+            title?: string;
+            /** Format: int32 */
+            assetId?: null | number | string;
+            /** Format: int32 */
+            deviceId?: null | number | string;
+            /** Format: int32 */
+            areaId?: number | string;
+            type?: components["schemas"]["WorkOrderType"];
+            priority?: components["schemas"]["WorkOrderPriority"];
+            status?: components["schemas"]["WorkOrderStatus"];
+            description?: string;
+            assignee?: string;
+            reporter?: string;
+            /** Format: int64 */
+            plannedStartTs?: null | number | string;
+            /** Format: int64 */
+            plannedEndTs?: null | number | string;
+            /** Format: int64 */
+            startedTs?: null | number | string;
+            /** Format: int64 */
+            completedTs?: null | number | string;
+            /** Format: int32 */
+            downtimeMinutes?: number | string;
+            resolution?: string;
+            /** Format: int64 */
+            createdTs?: number | string;
+            /** Format: int64 */
+            updatedTs?: number | string;
+            updatedBy?: string;
+        };
         NotificationChannelRequest: {
             name: string;
             type: components["schemas"]["NotificationChannelType"];
@@ -16606,6 +16752,39 @@ export interface components {
         };
         /** @enum {unknown} */
         NotificationChannelType: "Email" | "Webhook" | "SmsHttp";
+        NotificationChannelView: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            type: components["schemas"]["NotificationChannelType"];
+            enabled: boolean;
+            /** Format: int64 */
+            revision: number | string;
+            settings: null | components["schemas"]["NotificationChannelSettings"];
+            hasSecret: boolean;
+            secret: null | string;
+        };
+        NotificationRoute: {
+            /** Format: int32 */
+            id?: number | string;
+            name?: string;
+            enabled?: boolean;
+            /** Format: int32 */
+            channelId?: number | string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            minLevel?: components["schemas"]["AlarmLevel"];
+            /** Format: int32 */
+            shiftId?: null | number | string;
+            recipients?: string;
+            onRaise?: boolean;
+            onRecover?: boolean;
+            /** Format: int32 */
+            escalateAfterMinutes?: null | number | string;
+            includeSimulated?: boolean;
+            /** Format: int64 */
+            revision?: number | string;
+        };
         NotificationRouteRequest: {
             name: string;
             enabled: boolean;
@@ -17317,6 +17496,16 @@ export interface components {
             label: string;
             color: string;
         };
+        ScreenTagIndexEntry: {
+            /** Format: int32 */
+            tagId: number | string;
+            screens: components["schemas"]["ScreenTagScreen"][];
+        };
+        ScreenTagScreen: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+        };
         ScreenTargetLine: {
             /** Format: double */
             value: number | string;
@@ -17509,6 +17698,45 @@ export interface components {
         SiteInfoResponse: {
             siteName: string;
             demoMode: boolean;
+        };
+        SparePart: {
+            /** Format: int32 */
+            id?: number | string;
+            code?: string;
+            name?: string;
+            specification?: string;
+            unit?: string;
+            /** Format: double */
+            stock?: number | string;
+            /** Format: double */
+            minStock?: number | string;
+            location?: string;
+            supplier?: string;
+            /** Format: double */
+            unitPrice?: null | number | string;
+            description?: string;
+            enabled?: boolean;
+            /** Format: int64 */
+            createdTs?: number | string;
+            /** Format: int64 */
+            updatedTs?: number | string;
+        };
+        SparePartMovement: {
+            /** Format: int32 */
+            id?: number | string;
+            /** Format: int32 */
+            partId?: number | string;
+            type?: components["schemas"]["SparePartMovementType"];
+            /** Format: double */
+            quantity?: number | string;
+            /** Format: double */
+            balanceAfter?: number | string;
+            /** Format: int32 */
+            workOrderId?: null | number | string;
+            operator?: string;
+            note?: string;
+            /** Format: int64 */
+            ts?: number | string;
         };
         SparePartMovementRequest: {
             type: components["schemas"]["SparePartMovementType"];
@@ -17918,7 +18146,7 @@ export interface components {
             note: null | string;
         };
         /** @enum {unknown} */
-        WorkOrderPriority: "Low" | "Normal" | "High" | "Urgent" | null;
+        WorkOrderPriority: "Low" | "Normal" | "High" | "Urgent";
         WorkOrderRequest: {
             title: string;
             /** Format: int32 */
@@ -17938,7 +18166,7 @@ export interface components {
             plannedEndTs: null | number | string;
         };
         /** @enum {unknown} */
-        WorkOrderStatus: "Open" | "InProgress" | "OnHold" | "Completed" | "Cancelled" | null;
+        WorkOrderStatus: "Open" | "InProgress" | "OnHold" | "Completed" | "Cancelled";
         WorkOrderStatusRequest: {
             status: components["schemas"]["WorkOrderStatus"];
             resolution: null | string;
@@ -17947,7 +18175,7 @@ export interface components {
             note: null | string;
         };
         /** @enum {unknown} */
-        WorkOrderType: "Corrective" | "Preventive" | "Inspection" | "Improvement" | null;
+        WorkOrderType: "Corrective" | "Preventive" | "Inspection" | "Improvement";
     };
     responses: never;
     parameters: never;
@@ -18041,6 +18269,33 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SiteInfoResponse"];
                 };
+            };
+        };
+    };
+    CreateDemoSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

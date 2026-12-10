@@ -5,22 +5,45 @@
 // 拿同名实体去比只会误报。
 import type { components } from './contract'
 import type { AnnunciatorPanelInput } from './annunciators'
-import type { TagRebindResult, TagUsageRef } from './index'
+import type { ScriptPreviewSample } from './calcJobs'
+import type { HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
+import type { SiteInfo, TagRebindResult, TagUsageRef } from './index'
+import type { KioskPlaylistRequest } from './kioskPlaylists'
+import type { ScreenTagIndexRow } from './screens'
+import type {
+  ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
+  ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenTargetLine
+} from '../screens/model'
+import type { SerialProfileInfo, SerialProfileInput, SerialProfileList } from './serialProfiles'
+import type { ObjectTemplateDocument } from './objectTemplates'
+import type { OeeThresholds } from './oee'
+import type { ProjectPackage } from './project'
+import type { RecipeParameter, RecipeValue } from './recipes'
+import type { ReportColumn } from './reports'
+import type { TraceabilityField, TraceabilityScannerOptions, TraceabilityStatus } from './traceability'
 import type {
   AlarmRule,
   AlarmRuleInput,
+  AlarmShelve,
+  Asset,
   AssetInput,
   Device,
+  DeviceAcquisitionPathDraft,
   DeviceInput,
   DutyShift,
   HistoryPoint,
   HistorySeries,
   ImportResult,
+  MaintenanceWorkOrder,
+  NotificationChannel,
   NotificationChannelInput,
   NotificationChannelSettings,
+  NotificationRoute,
   QualityDefectCodeInput,
   QualityInspectionInput,
+  SparePart,
   SparePartInput,
+  SparePartMovement,
   SpcChartInput,
   Tag,
   TagInput,
@@ -46,14 +69,58 @@ type NoDrift<T extends never> = T
 
 export type ContractDrift = [
   NoDrift<Drift<Device, Schema['Device']>>,
+  NoDrift<Drift<Asset, Schema['Asset']>>,
+  NoDrift<Drift<MaintenanceWorkOrder, Schema['MaintenanceWorkOrder']>>,
+  NoDrift<Drift<SparePart, Schema['SparePart']>>,
+  NoDrift<Drift<SparePartMovement, Schema['SparePartMovement']>>,
+  NoDrift<Drift<DutyShift, Schema['DutyShift']>>,
+  NoDrift<Drift<NotificationRoute, Schema['NotificationRoute']>>,
   NoDrift<Drift<Tag, Schema['Tag']>>,
   NoDrift<Drift<AlarmRule, Schema['AlarmRule']>>,
+  NoDrift<Drift<NotificationChannel, Schema['NotificationChannelView']>>,
   NoDrift<Drift<NotificationChannelSettings, Schema['NotificationChannelSettings']>>,
   NoDrift<Drift<HistoryPoint, Schema['HistoryPoint']>>,
   NoDrift<Drift<HistorySeries, Schema['HistorySeries']>>,
   NoDrift<Drift<ImportResult, Schema['ImportResult']>>,
   NoDrift<Drift<TagUsageRef, Schema['TagUsageRef']>>,
   NoDrift<Drift<TagRebindResult, Schema['TagRebindResult']>>,
+  // 列表接口在搁置实体上额外关联了 tagId；这里只比对实体本身，避免把有意的投影字段当成漂移。
+  NoDrift<Drift<Omit<AlarmShelve, 'tagId'>, Schema['AlarmShelve']>>,
+  NoDrift<Drift<HmiLayoutDocument, Schema['HmiLayoutDocument']>>,
+  NoDrift<Drift<HmiMonitor, Schema['HmiMonitor']>>,
+  NoDrift<Drift<HmiMonitorMapping, Schema['HmiMonitorMapping']>>,
+  NoDrift<Drift<HmiRegion, Schema['HmiRegion']>>,
+  NoDrift<Drift<HmiReportedDisplay, Schema['HmiReportedDisplay']>>,
+  NoDrift<Drift<KioskPlaylistRequest, Schema['KioskPlaylistRequest']>>,
+  NoDrift<Drift<ObjectTemplateDocument, Schema['ObjectTemplateDocument']>>,
+  NoDrift<Drift<OeeThresholds, Schema['OeeThresholds']>>,
+  // 工程包允许透传任意键（本地有索引签名），只比对控制台固定使用的元数据字段。
+  NoDrift<Drift<Pick<ProjectPackage, 'exportedTs' | 'exportedBy' | 'partial'>, Pick<Schema['ProjectPackage'], 'exportedTs' | 'exportedBy' | 'partial'>>>,
+  NoDrift<Drift<RecipeParameter, Schema['RecipeParameter']>>,
+  NoDrift<Drift<RecipeValue, Schema['RecipeValue']>>,
+  NoDrift<Drift<ReportColumn, Schema['ReportColumn']>>,
+  NoDrift<Drift<ScriptPreviewSample, Schema['ScriptPreviewSample']>>,
+  NoDrift<Drift<TraceabilityField, Schema['TraceabilityField']>>,
+  NoDrift<Drift<TraceabilityScannerOptions, Schema['TraceabilityScannerOptions']>>,
+  NoDrift<Drift<TraceabilityStatus, Schema['TraceabilityStatus']>>,
+  NoDrift<Drift<SiteInfo, Schema['SiteInfoResponse']>>,
+  NoDrift<Drift<SerialProfileInfo, Schema['SerialProfileResponse']>>,
+  NoDrift<Drift<SerialProfileList, Schema['SerialProfileListResponse']>>,
+  NoDrift<Drift<DeviceAcquisitionPathDraft, Schema['DevicePathDraft']>>,
+  NoDrift<Drift<ScreenTagIndexRow, Schema['ScreenTagIndexEntry']>>,
+  NoDrift<Drift<ScreenDocument, Schema['ScreenDocument']>>,
+  // ownerId 是面板模板展开后前端用来关联内部节点的临时字段，保存前会被剥离，不属于传输契约。
+  NoDrift<Drift<Omit<ScreenNode, 'ownerId'>, Schema['ScreenNode']>>,
+  NoDrift<Drift<ScreenAction, Schema['ScreenAction']>>,
+  NoDrift<Drift<ScreenAnimation, Schema['ScreenAnimation']>>,
+  NoDrift<Drift<ScreenBinding, Schema['ScreenBinding']>>,
+  NoDrift<Drift<ScreenChartOptions, Schema['ScreenChartOptions']>>,
+  NoDrift<Drift<ScreenGaugeBand, Schema['ScreenGaugeBand']>>,
+  NoDrift<Drift<ScreenPanelCommand, Schema['ScreenPanelCommand']>>,
+  NoDrift<Drift<ScreenPoint, Schema['ScreenPoint']>>,
+  NoDrift<Drift<ScreenPort, Schema['ScreenPort']>>,
+  NoDrift<Drift<ScreenState, Schema['ScreenState']>>,
+  NoDrift<Drift<ScreenTargetLine, Schema['ScreenTargetLine']>>,
 
   NoDrift<Drift<DeviceInput, Schema['DeviceRequest']>>,
   NoDrift<Drift<TagInput, Schema['TagRequest']>>,
@@ -66,5 +133,6 @@ export type ContractDrift = [
   NoDrift<Drift<QualityDefectCodeInput, Schema['QualityDefectCodeRequest']>>,
   NoDrift<Drift<QualityInspectionInput, Schema['QualityInspectionRequest']>>,
   NoDrift<Drift<Omit<DutyShift, 'id'>, Schema['DutyShiftRequest']>>,
-  NoDrift<Drift<AnnunciatorPanelInput, Schema['AnnunciatorPanelInput']>>
+  NoDrift<Drift<AnnunciatorPanelInput, Schema['AnnunciatorPanelInput']>>,
+  NoDrift<Drift<SerialProfileInput, Schema['SerialProfileRequest']>>
 ]

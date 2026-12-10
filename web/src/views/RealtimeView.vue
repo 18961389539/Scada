@@ -2,10 +2,10 @@
   <div class="page page--fill page--workspace">
     <div class="monitor-controls">
       <div class="toolbar monitor-filters">
-        <el-select v-model="filterDevice" clearable filterable :aria-label="$t('realtimeView.kfb9b2c')" :placeholder="$t('realtimeView.kfb9b2c')" class="device-filter" data-test="device-filter">
+        <el-select v-model="filterDevice" clearable filterable :aria-label="$t('realtimeView.allDevices')" :placeholder="$t('realtimeView.allDevices')" class="device-filter" data-test="device-filter">
           <el-option v-for="device in devices" :key="device.id" :label="device.name" :value="device.id" />
         </el-select>
-        <el-input v-model="search" clearable :aria-label="$t('realtimeView.kc23497')" :placeholder="$t('realtimeView.kc23497')" class="tag-search" data-test="realtime-search" />
+        <el-input v-model="search" clearable :aria-label="$t('realtimeView.searchTags')" :placeholder="$t('realtimeView.searchTags')" class="tag-search" data-test="realtime-search" />
         <el-select v-model="qualityFilter" size="small" :aria-label="$t('realtimeMonitor.quality')" class="quality-filter" data-test="quality-filter">
           <el-option :label="$t('realtimeView.qualityAll')" value="all" />
           <el-option :label="$t('realtimeView.qualityAbnormal')" value="abnormal" />
@@ -24,7 +24,7 @@
         <el-button size="small" :icon="frozen ? VideoPlay : VideoPause" :type="frozen ? 'warning' : 'default'" data-test="freeze-toggle" @click="toggleFreeze">
           {{ frozen ? $t('realtimeView.resume') : $t('realtimeView.pause') }}
         </el-button>
-        <el-button size="small" :icon="Refresh" :loading="configLoading || snapshotLoading" :disabled="frozen" data-test="snapshot-refresh" @click="refresh">{{ $t(loadError || configError ? 'realtimeMonitor.retry' : 'realtimeView.ka4fa6a') }}</el-button>
+        <el-button size="small" :icon="Refresh" :loading="configLoading || snapshotLoading" :disabled="frozen" data-test="snapshot-refresh" @click="refresh">{{ $t(loadError || configError ? 'realtimeMonitor.retry' : 'realtimeView.refreshSnapshot') }}</el-button>
       </div>
       <el-alert v-if="frozen" type="warning" :closable="false" show-icon :title="$t('realtimeView.frozenHint', [formatTime(frozenAt)])" data-test="realtime-frozen">
         <el-button link type="primary" @click="toggleFreeze">{{ $t('realtimeView.resume') }}</el-button>
@@ -35,9 +35,9 @@
 
     <section class="monitor-results">
       <div class="toolbar">
-        <strong>{{ $t('realtimeView.k60a3fe') }}</strong>
+        <strong>{{ $t('realtimeView.liveTags') }}</strong>
         <span class="spacer" />
-        <el-tag class="tag-quiet" :type="undefined" size="small">{{ $t('realtimeView.keb7bc0', [totalCount]) }}</el-tag>
+        <el-tag class="tag-quiet" :type="undefined" size="small">{{ $t('realtimeView.points', [totalCount]) }}</el-tag>
         <el-tag v-if="abnormalCount" type="danger" size="small" data-test="abnormal-count">{{ $t('realtimeView.abnormalCount', [abnormalCount]) }}</el-tag>
         <el-tag v-if="scopedAlarmCount" type="danger" size="small" data-test="realtime-alarm-count">{{ $t('realtimeMonitor.alarmCount', [scopedAlarmCount]) }}</el-tag>
       </div>
@@ -45,11 +45,11 @@
         <template #empty>
           <PageState :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="refresh()" />
         </template>
-        <el-table-column :label="$t('realtimeView.k01f2c1')" width="120" show-overflow-tooltip>
+        <el-table-column :label="$t('realtimeView.device')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ deviceName(row.deviceId) }}</template>
         </el-table-column>
-        <el-table-column prop="name" :label="$t('realtimeView.k8cff1c')" min-width="130" show-overflow-tooltip />
-        <el-table-column :label="$t('realtimeView.k521523')" width="150" align="right" show-overflow-tooltip>
+        <el-table-column prop="name" :label="$t('realtimeView.tags')" min-width="130" show-overflow-tooltip />
+        <el-table-column :label="$t('realtimeView.value')" width="150" align="right" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="value-strong" :class="valueClass(row.id)">
               {{ displayTag(row) }} <span class="muted tiny">{{ row.unit }}</span>
@@ -70,17 +70,17 @@
         <el-table-column :label="$t('realtimeMonitor.sampleTime')" width="170" show-overflow-tooltip>
           <template #default="{ row }"><div>{{ formatTime(valueOf(row.id)?.ts) }}</div><el-tag v-if="sampleStale(row)" type="warning" size="small">{{ $t('realtimeMonitor.stale') }}</el-tag></template>
         </el-table-column>
-        <el-table-column :label="$t('realtimeView.k412f54')" min-width="160" show-overflow-tooltip>
+        <el-table-column :label="$t('realtimeView.description')" min-width="160" show-overflow-tooltip>
           <template #default="{ row }"><div>{{ row.description }}</div><div v-if="valueOf(row.id)?.error" class="tiny tag-fail" data-test="realtime-point-error">{{ valueOf(row.id)?.error }}</div></template>
         </el-table-column>
-        <el-table-column :label="$t('realtimeView.kf3ea6d')" width="220" fixed="right">
+        <el-table-column :label="$t('realtimeView.actions')" width="220" fixed="right">
           <template #default="{ row }"><div class="row-actions">
             <el-button v-if="canViewScreens" link data-test="realtime-screen" @click="openScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
             <router-link v-if="canViewTrends" :to="{ path: '/trends', query: { tagId: String(row.id) } }" data-test="realtime-trend">{{ $t('realtimeView.viewTrend') }}</router-link>
             <el-button v-if="row.writable && canControlTag(row)" link type="primary" :disabled="frozen" data-test="realtime-write" @click="openWrite(row)">
-              {{ $t('realtimeView.k2fb871') }}
+              {{ $t('realtimeView.writeValue') }}
             </el-button>
-            <span v-else class="muted tiny">{{ row.writable ? $t('realtimeView.kb44182') : $t('realtimeView.kffc1d0') }}</span>
+            <span v-else class="muted tiny">{{ row.writable ? $t('realtimeView.viewerReadOnly') : $t('realtimeView.readOnly') }}</span>
           </div></template>
         </el-table-column>
       </el-table>
@@ -104,7 +104,7 @@
             <span class="muted tiny">{{ $t('realtimeMonitor.sampleTime') }} {{ formatTime(valueOf(tag.id)?.ts) }}</span>
             <el-button v-if="canViewScreens" link @click="openScreen(tag)">{{ $t('alarmUx.openScreen') }}</el-button>
             <router-link v-if="canViewTrends" :to="{ path: '/trends', query: { tagId: String(tag.id) } }" class="tiny">{{ $t('realtimeView.viewTrend') }}</router-link>
-            <el-button v-if="tag.writable && canControlTag(tag)" link type="primary" :disabled="frozen" @click="openWrite(tag)">{{ $t('realtimeView.k2fb871') }}</el-button>
+            <el-button v-if="tag.writable && canControlTag(tag)" link type="primary" :disabled="frozen" @click="openWrite(tag)">{{ $t('realtimeView.writeValue') }}</el-button>
           </div>
         </article>
         <PageState v-if="!tags.length" :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="refresh()" />
@@ -114,16 +114,16 @@
 
     <CommandReceipt v-if="receiptId && !writeVisible" :id="receiptId" />
     <ControlConfirmDialog ref="confirmDialog" />
-    <el-dialog v-model="writeVisible" :title="$t('realtimeView.k859e7c', [writeTag?.name ?? ''])" width="420px" :close-on-click-modal="!writing" :close-on-press-escape="!writing" :show-close="!writing" data-test="realtime-write-dialog">
+    <el-dialog v-model="writeVisible" :title="$t('realtimeView.writeTag', [writeTag?.name ?? ''])" width="420px" :close-on-click-modal="!writing" :close-on-press-escape="!writing" :show-close="!writing" data-test="realtime-write-dialog">
       <el-form label-width="90px">
-        <el-form-item :label="$t('realtimeView.k8b0db6')">
+        <el-form-item :label="$t('realtimeView.currentValue')">
           <span class="value-strong">{{ writeTag ? displayTag(writeTag) : '--' }}{{ writeTag && writeTag.dataType !== 'Bool' && writeTag.dataType !== 'String' ? ` ${writeTag.unit ?? ''}` : '' }}</span>
           <div class="muted tiny">{{ $t('realtimeMonitor.sampleTime') }} {{ formatTime(writeTag ? valueOf(writeTag.id)?.ts : null) }}</div>
         </el-form-item>
-        <el-form-item :label="$t('realtimeView.kba60a3')">
-          <el-input v-if="writeTag?.dataType === 'String'" v-model="writeText" :disabled="writing || !!writeRequestId" :aria-label="$t('realtimeView.kba60a3')" style="width: 100%" data-test="write-text" />
+        <el-form-item :label="$t('realtimeView.targetValue')">
+          <el-input v-if="writeTag?.dataType === 'String'" v-model="writeText" :disabled="writing || !!writeRequestId" :aria-label="$t('realtimeView.targetValue')" style="width: 100%" data-test="write-text" />
           <el-switch v-else-if="writeTag?.dataType === 'Bool'" v-model="writeValue" :active-value="1" :inactive-value="0" :disabled="writing || !!writeRequestId" :active-text="$t('realtimeMonitor.bitOne')" :inactive-text="$t('realtimeMonitor.bitZero')" data-test="write-boolean" />
-          <el-input-number v-else v-model="writeValue" :disabled="writing || !!writeRequestId" :min="writeTag?.minValue ?? undefined" :max="writeTag?.maxValue ?? undefined" :aria-label="$t('realtimeView.kba60a3')" style="width: 100%" data-test="write-number" />
+          <el-input-number v-else v-model="writeValue" :disabled="writing || !!writeRequestId" :min="writeTag?.minValue ?? undefined" :max="writeTag?.maxValue ?? undefined" :aria-label="$t('realtimeView.targetValue')" style="width: 100%" data-test="write-number" />
           <div v-if="writeTag?.dataType === 'String'" class="tiny muted" style="width: 100%; margin-top: 4px" data-test="write-text-hint">
             {{ $t('realtimeView.writeTextHint', [writeTag?.textLength ?? 0]) }} · {{ $t('realtimeView.writeCurrent', [writeCurrentValue, '']) }}
           </div>
@@ -135,13 +135,13 @@
         <el-alert v-if="writeTag && !unread(writeTag.id) && tagPathSwitching(writeTag)" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.pathSwitching')" data-test="write-path-switching" />
         <el-alert v-else-if="writeTag && !unread(writeTag.id) && acquisitionError" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.acquisitionUnknown')" data-test="write-path-unknown" />
         <el-alert v-else-if="writeTag && !unread(writeTag.id) && (sampleStale(writeTag) || qualityOf(writeTag.id) !== 'Good')" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.writeReferenceWarning')" data-test="write-reference-warning" />
-        <el-alert type="warning" :closable="false" show-icon :title="writeRequestId ? $t('realtimeView.ke50c4d') : $t('realtimeView.k7868f7')" />
+        <el-alert type="warning" :closable="false" show-icon :title="writeRequestId ? $t('realtimeView.operationKeepsOriginalCommandId') : $t('realtimeView.limitsInterlocksTagsOutControl')" />
         <el-alert v-if="writeError" type="error" :closable="false" show-icon :title="writeError" style="margin-top: 8px" data-test="realtime-write-error" />
         <CommandReceipt v-if="receiptId && writeVisible" :id="receiptId" />
       </el-form>
       <template #footer>
-        <el-button :disabled="writing" @click="writeVisible = false">{{ $t('realtimeView.k4d0b46') }}</el-button>
-        <el-button type="primary" :loading="writing" @click="submitWrite">{{ $t('realtimeView.ka1468f') }}</el-button>
+        <el-button :disabled="writing" @click="writeVisible = false">{{ $t('realtimeView.cancel') }}</el-button>
+        <el-button type="primary" :loading="writing" @click="submitWrite">{{ $t('realtimeView.download') }}</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="screenPicker" :title="$t('alarmUx.pickScreen')" width="420px" data-test="realtime-screen-picker">
@@ -315,7 +315,7 @@ function onStatusAction(id?: string): void {
   void refresh()
 }
 const scopedAlarmCount = computed(() => tags.value.reduce((total, tag) => total + alarmsFor(tag.id).length, 0))
-const emptyText = computed(() => loadError.value || configError.value || attentionError.value || (!configReady.value || deviceState.value === 'offline' && !attentionReady.value ? tr('realtimeMonitor.loading') : hasFilters.value ? tr('realtimeMonitor.noMatch') : tr('realtimeView.k1b4bde')))
+const emptyText = computed(() => loadError.value || configError.value || attentionError.value || (!configReady.value || deviceState.value === 'offline' && !attentionReady.value ? tr('realtimeMonitor.loading') : hasFilters.value ? tr('realtimeMonitor.noMatch') : tr('realtimeView.noTags')))
 // 把三种"无行可显示"的原因分开：加载中显示骨架、失败显示错误+重试、其余才是真正的空结果。
 const tableState = computed<'loading' | 'error' | 'empty' | 'ready'>(() => {
   if (loadError.value || configError.value || attentionError.value) return 'error'
@@ -427,7 +427,7 @@ function rowClass({ row }: { row: Tag }): string {
 }
 
 function deviceName(id: number | null): string {
-  if (id === null) return tr('realtimeView.k4e0387')
+  if (id === null) return tr('realtimeView.calculatedTags')
   return deviceIndex.value.get(id)?.name ?? `#${id}`
 }
 
@@ -447,7 +447,7 @@ async function loadSnapshot(): Promise<void> {
 
   } catch (error) {
     if (seq !== snapshotSeq || disposed || frozen.value) return
-    snapshotError.value = errorMessage(error, tr('realtimeView.k990c88'))
+    snapshotError.value = errorMessage(error, tr('realtimeView.failedReadLiveValues'))
   } finally {
     if (seq === snapshotSeq) snapshotLoading.value = false
   }
@@ -527,12 +527,12 @@ async function submitWrite(): Promise<void> {
       try {
         check = await controlApi.checkText(tag.id, text)
       } catch (error) {
-        if (!disposed) writeError.value = tr('commandUx.checkFailed', [errorMessage(error, tr('controlConfirmDialog.k831e7c'))])
+        if (!disposed) writeError.value = tr('commandUx.checkFailed', [errorMessage(error, tr('controlConfirmDialog.controlCheckFailed'))])
         return
       }
       if (check.refusals.length) { writeError.value = check.refusals.join('；'); return }
       if (check.requireConfirm) {
-        const confirmed = await confirmDialog.value?.open(tag.id, text, tr('realtimeView.k71fb1d', [tag.name]), check) ?? false
+        const confirmed = await confirmDialog.value?.open(tag.id, text, tr('realtimeView.write', [tag.name]), check) ?? false
         if (!confirmed) return
         if (disposed || frozen.value) return
       }
@@ -540,14 +540,14 @@ async function submitWrite(): Promise<void> {
       const result = await commandApi.write(tag.id, 0, requestId, true, text)
       receiptId.value = result.commandId ?? null
       if (result.success) {
-        ElMessage.success(tr('realtimeView.kf2b186', [result.readBackText ?? text]))
+        ElMessage.success(tr('realtimeView.writtenReadBack', [result.readBackText ?? text]))
         writeVisible.value = false
         await loadSnapshot()
       } else {
-        writeError.value = result.message || tr('realtimeView.ke92dc2')
+        writeError.value = result.message || tr('realtimeView.writeFailed')
       }
     } catch (error) {
-      if (!disposed) writeError.value = commandErrorMessage(error, tr('realtimeView.ke92dc2'))
+      if (!disposed) writeError.value = commandErrorMessage(error, tr('realtimeView.writeFailed'))
     } finally {
       writing.value = false
     }
@@ -569,30 +569,30 @@ async function submitWrite(): Promise<void> {
       check = await controlApi.check(tag.id, target)
     } catch (error) {
       // 预检查失败说明命令还没下发，明确说出来，操作员才敢直接重试
-      if (!disposed) writeError.value = tr('commandUx.checkFailed', [errorMessage(error, tr('controlConfirmDialog.k831e7c'))])
+      if (!disposed) writeError.value = tr('commandUx.checkFailed', [errorMessage(error, tr('controlConfirmDialog.controlCheckFailed'))])
       return
     }
     if (check.refusals.length) { writeError.value = check.refusals.join('；'); return }
     const needsConfirm = !!check.requireConfirm
-    if (needsConfirm && !writeRequestId.value && !await confirmDialog.value?.open(tag.id, target, tr('realtimeView.k71fb1d', [tag.name]), check)) return
+    if (needsConfirm && !writeRequestId.value && !await confirmDialog.value?.open(tag.id, target, tr('realtimeView.write', [tag.name]), check)) return
     if (disposed || frozen.value) return
     writeRequestId.value ??= createCommandId()
     const result = await commandApi.write(tag.id, target, writeRequestId.value, needsConfirm)
     receiptId.value = result.commandId ?? null
     if (result.pending) {
-      ElMessage.warning(tr('realtimeView.kf1787c')); writeVisible.value = false
+      ElMessage.warning(tr('realtimeView.submittedDualApprovalWaitingAnother')); writeVisible.value = false
     } else if (result.success) {
-      ElMessage.success(tr('realtimeView.kf2b186', [formatValue(result.readBack)]))
+      ElMessage.success(tr('realtimeView.writtenReadBack', [formatValue(result.readBack)]))
       writeVisible.value = false
       await loadSnapshot()
     } else {
-      writeError.value = result.message || tr('realtimeView.ke92dc2')
+      writeError.value = result.message || tr('realtimeView.writeFailed')
     }
   } catch (error) {
     if (disposed) return
     if (devices.value.find(x => x.id === tag.deviceId)?.gatewayId != null) receiptId.value = writeRequestId.value
     // 超时/断网时命令可能已经下发，不能只说「写入失败，请重试」
-    writeError.value = commandErrorMessage(error, tr('realtimeView.ke92dc2'))
+    writeError.value = commandErrorMessage(error, tr('realtimeView.writeFailed'))
   } finally {
     writing.value = false
   }
@@ -637,7 +637,7 @@ async function refreshData(): Promise<void> {
   try {
     if (!devices.value.length) {
       try { devices.value = await deviceApi.list() }
-      catch (error) { handleConfigFailure(error, first, tr('realtimeView.k9060ce')); return }
+      catch (error) { handleConfigFailure(error, first, tr('realtimeView.failedLoadConfiguration')); return }
     }
     await loadAcquisition()
     await loadAttention()
@@ -656,7 +656,7 @@ async function refreshData(): Promise<void> {
         take: 100
       })
     } catch (error) {
-      handleConfigFailure(error, first, tr('realtimeView.k9060ce'))
+      handleConfigFailure(error, first, tr('realtimeView.failedLoadConfiguration'))
       return
     }
     if (disposed || frozen.value) return

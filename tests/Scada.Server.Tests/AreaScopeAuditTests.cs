@@ -199,9 +199,11 @@ public sealed class AreaScopeAuditTests : IClassFixture<AuthorizationTests.Site>
         return json.TryGetProperty(field, out var value) && value.TryGetInt32(out var id) ? id : null;
     }
 
+    private static int _nextTagAddress = 2000;
+
     private static object TagBody(int deviceId, string name) => new
     {
-        deviceId, name, area = "HoldingRegister", address = 0, dataType = "Bool", scale = 1.0, offset = 0.0,
+        deviceId, name, area = "HoldingRegister", address = Interlocked.Add(ref _nextTagAddress, 2), dataType = "Bool", scale = 1.0, offset = 0.0,
         writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
     };
 }

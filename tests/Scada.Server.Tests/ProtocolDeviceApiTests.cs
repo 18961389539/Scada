@@ -22,12 +22,12 @@ public sealed class ProtocolDeviceApiTests : IClassFixture<AuthorizationTests.Si
         var items = await admin.GetFromJsonAsync<JsonElement[]>("/api/protocols");
         Assert.NotNull(items);
         var names = items!.Select(x => x.GetProperty("value").GetString()).ToArray();
-        Assert.Equal(new[] { "Mqtt", "SparkplugB", "MitsubishiMc", "OmronFins", "Iec104", "BacnetIp", "OpcDa", "Iec61850", "EtherNetIp", "Inovance", "Xinje", "Delta" }, names);
+        Assert.Equal(new[] { "Mqtt", "SparkplugB", "MitsubishiMc", "OmronFins", "Iec104", "BacnetIp", "OpcDa", "Iec61850", "EtherNetIp", "Inovance", "Xinje", "Delta", "Dnp3", "Keyence" }, names);
         var mqtt = items.First(x => x.GetProperty("value").GetString() == "Mqtt");
         Assert.Equal(1883, mqtt.GetProperty("defaultPort").GetInt32());
         Assert.True(mqtt.GetProperty("hostPort").GetBoolean());
         Assert.True(mqtt.GetProperty("credentials").GetBoolean());
-        Assert.Equal("protocols.k85cc9d", mqtt.GetProperty("labelKey").GetString());
+        Assert.Equal("protocols.mqttJsonTopicMapping", mqtt.GetProperty("labelKey").GetString());
         var keys = mqtt.GetProperty("fields").EnumerateArray().Select(x => x.GetProperty("key").GetString()).ToArray();
         Assert.Contains("clientId", keys);
         Assert.Contains("qos", keys);
@@ -120,10 +120,10 @@ public sealed class ProtocolDeviceApiTests : IClassFixture<AuthorizationTests.Si
         Assert.Equal(HttpStatusCode.BadRequest, overlap.StatusCode);
         var body = await overlap.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("tag.address.overlap", body.GetProperty("issues")[0].GetProperty("code").GetString());
-        Assert.Equal(1, (await admin.GetFromJsonAsync<JsonElement[]>($"/api/tags?deviceId={deviceId}"))!.Length);
+        Assert.Single((await admin.GetFromJsonAsync<JsonElement[]>($"/api/tags?deviceId={deviceId}"))!);
         var inBatch = await admin.PostAsJsonAsync("/api/tags/batch", new { deviceId, tags = new[] { BatchTag("批" + u + "-a", 30), BatchTag("批" + u + "-b", 31) } });
         Assert.Equal(HttpStatusCode.BadRequest, inBatch.StatusCode);
-        Assert.Equal(1, (await admin.GetFromJsonAsync<JsonElement[]>($"/api/tags?deviceId={deviceId}"))!.Length);
+        Assert.Single((await admin.GetFromJsonAsync<JsonElement[]>($"/api/tags?deviceId={deviceId}"))!);
     }
 
     [Fact]

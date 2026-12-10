@@ -254,23 +254,15 @@ import { screenApi } from '../api/screens'
 
 import { useWorkspaceAlarms } from '../composables/useWorkspaceAlarms'
 import type { ScreenSummary } from '../screens/model'
+import {
+  appendHistory, closeRightTabs, createTab, cycleTab, jumpHistory, keepTabs, moveTab,
+  nextTabAfterRemoval, normalizeHistory, removeTab, reorderPinned, stepHistory,
+  type TabHistoryEntry, type WorkspaceLayout, type WorkspaceTab
+} from '../screens/workspaceTabs'
 import { useAuthStore } from '../stores/auth'
 import { tr } from '../i18n'
 import type { AlarmEvent } from '../types'
 
-interface TabHistoryEntry { screenId: number; name: string }
-interface WorkspaceTab {
-  key: number
-  screenId: number
-  name: string
-  mounted: boolean
-  pinned: boolean
-  reloadNonce: number
-  history: TabHistoryEntry[]
-  index: number
-  /** 用于"标签达上限时替换最久未使用"；不持久化 */
-  lastActiveAt: number
-}
 interface StoredTab {
   screenId: number
   name: string
@@ -279,10 +271,8 @@ interface StoredTab {
   index?: number
 }
 interface StoredState { tabs: StoredTab[]; activeIndex: number; cache: boolean; layout?: WorkspaceLayout }
-type WorkspaceLayout = 'single' | 'grid2' | 'grid3'
 
 const MAX_TABS = 8
-const MAX_HISTORY = 20
 const MAX_CLOSED = 10
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const screens = ref<ScreenSummary[]>([])
@@ -358,32 +348,8 @@ function screenName(id: number, fallback?: string): string {
   return screens.value.find(screen => screen.id === id)?.name ?? fallback ?? `#${id}`
 }
 
-function normalizeHistory(history: unknown, screenId: number, name: string): { history: TabHistoryEntry[]; index: number } {
-  const entries: TabHistoryEntry[] = []
-  if (Array.isArray(history)) {
-    for (const item of history) {
-      if (!item || typeof item !== 'object') continue
-      const id = Number((item as { screenId?: unknown }).screenId)
-      const label = (item as { name?: unknown }).name
-      if (!Number.isSafeInteger(id) || id <= 0 || typeof label !== 'string') continue
-      entries.push({ screenId: id, name: label })
-      if (entries.length >= MAX_HISTORY) break
-    }
-  }
-  if (!entries.length) return { history: [{ screenId, name }], index: 0 }
-  let index = entries.findIndex(entry => entry.screenId === screenId)
-  if (index < 0) {
-    entries.push({ screenId, name })
-    index = entries.length - 1
-  }
-  return { history: entries, index }
-}
-
 function makeTab(screenId: number, name: string, history?: TabHistoryEntry[], index?: number, pinned = false): WorkspaceTab {
-  const entries = history?.length ? history.slice(-MAX_HISTORY) : [{ screenId, name }]
-  const safeIndex = index != null && Number.isSafeInteger(index) && index >= 0 && index < entries.length ? index : entries.length - 1
-  const current = entries[safeIndex] ?? { screenId, name }
-  return { key: nextKey++, screenId: current.screenId, name: current.name, mounted: false, pinned, reloadNonce: 0, history: entries, index: safeIndex, lastActiveAt: Date.now() }
+  return createTab(nextKey++, screenId, name, history, index, pinned)
 }
 
 function readStored(): StoredState | null {
@@ -596,13 +562,6 @@ async function openCatalog(): Promise<void> {
   await loadScreens()
 }
 
-function applyCurrent(tab: WorkspaceTab): void {
-  const entry = tab.history[tab.index] ?? { screenId: tab.screenId, name: tab.name }
-  tab.screenId = entry.screenId
-  tab.name = entry.name
-  tab.mounted = true
-}
-
 async function onNavigate(id: number): Promise<void> {
   const tab = activeTab.value
   if (!tab) {
@@ -618,34 +577,25 @@ async function onNavigate(id: number): Promise<void> {
     return
   }
   if (tab.screenId === id) return
-  tab.history = [...tab.history.slice(0, tab.index + 1), { screenId: id, name: summary.name }].slice(-MAX_HISTORY)
-  tab.index = tab.history.length - 1
-  applyCurrent(tab)
+  appendHistory(tab, id, summary.name)
   persist()
 }
 
 function goBack(): void {
   const tab = activeTab.value
-  if (!tab || tab.index <= 0) return
-  tab.index -= 1
-  applyCurrent(tab)
+  if (!tab || !stepHistory(tab, -1)) return
   persist()
 }
 
 function goForward(): void {
   const tab = activeTab.value
-  if (!tab || tab.index >= tab.history.length - 1) return
-  tab.index += 1
-  applyCurrent(tab)
+  if (!tab || !stepHistory(tab, 1)) return
   persist()
 }
 
 function jumpTrail(index: number): void {
   const tab = activeTab.value
-  if (!tab || index < 0 || index >= tab.history.length || index === tab.index) return
-  tab.history = tab.history.slice(0, index + 1)
-  tab.index = index
-  applyCurrent(tab)
+  if (!tab || !jumpHistory(tab, index)) return
   persist()
 }
 
@@ -688,12 +638,12 @@ function closeTab(key: number): void {
     ElMessage.warning(tr('workspace.pinBlocked'))
     return
   }
-  const tab = tabs.value[index]
-  rememberClosed(tab)
+  rememberClosed(tabs.value[index])
   const wasActive = key === activeKey.value
-  tabs.value.splice(index, 1)
+  const result = removeTab(tabs.value, key)
+  tabs.value = result.tabs
   if (wasActive) {
-    const next = tabs.value[index] ?? tabs.value[index - 1] ?? null
+    const next = nextTabAfterRemoval(result.tabs, result.index)
     activeKey.value = null
     if (next) activate(next.key)
     else persist()
@@ -705,19 +655,20 @@ function closeTab(key: number): void {
 function closeOthers(keepKey = activeKey.value): void {
   const keep = tabs.value.find(tab => tab.key === keepKey) ?? activeTab.value
   if (!keep) return
-  rememberClosedTabs(tabs.value.filter(tab => !tab.pinned && tab.key !== keep.key))
-  tabs.value = tabs.value.filter(tab => tab.pinned || tab.key === keep.key)
+  const result = keepTabs(tabs.value, tab => tab.pinned || tab.key === keep.key)
+  rememberClosedTabs(result.removed)
+  tabs.value = result.kept
   keep.mounted = true
   activeKey.value = keep.key
   persist()
 }
 
 function closeAll(): void {
-  const kept = tabs.value.filter(tab => tab.pinned)
-  rememberClosedTabs(tabs.value.filter(tab => !tab.pinned))
-  tabs.value = kept
-  if (!kept.some(tab => tab.key === activeKey.value)) {
-    const next = kept[0] ?? null
+  const result = keepTabs(tabs.value, tab => tab.pinned)
+  rememberClosedTabs(result.removed)
+  tabs.value = result.kept
+  if (!result.kept.some(tab => tab.key === activeKey.value)) {
+    const next = result.kept[0] ?? null
     activeKey.value = next?.key ?? null
     if (next) next.mounted = true
   }
@@ -725,18 +676,16 @@ function closeAll(): void {
 }
 
 function closeRight(key: number): void {
-  const index = tabs.value.findIndex(tab => tab.key === key)
-  if (index < 0) return
-  const removed = tabs.value.slice(index + 1).filter(tab => !tab.pinned)
-  if (!removed.length) return
-  rememberClosedTabs([...removed].reverse())
-  tabs.value = tabs.value.filter((tab, at) => at <= index || tab.pinned)
+  const result = closeRightTabs(tabs.value, key)
+  if (result.index < 0 || !result.removed.length) return
+  rememberClosedTabs([...result.removed].reverse())
+  tabs.value = result.kept
   if (!tabs.value.some(tab => tab.key === activeKey.value)) activate(key)
   else persist()
 }
 
 function reorderTabs(): void {
-  tabs.value = [...tabs.value.filter(tab => tab.pinned), ...tabs.value.filter(tab => !tab.pinned)]
+  tabs.value = reorderPinned(tabs.value)
 }
 
 function togglePin(key: number): void {
@@ -822,15 +771,13 @@ async function copyGroupLink(): Promise<void> {
 }
 
 function nextTab(): void {
-  if (!tabs.value.length) return
-  const index = Math.max(0, activeIndex.value)
-  activate(tabs.value[(index + 1) % tabs.value.length].key)
+  const tab = cycleTab(tabs.value, activeKey.value, 1)
+  if (tab) activate(tab.key)
 }
 
 function previousTab(): void {
-  if (!tabs.value.length) return
-  const index = Math.max(0, activeIndex.value)
-  activate(tabs.value[(index - 1 + tabs.value.length) % tabs.value.length].key)
+  const tab = cycleTab(tabs.value, activeKey.value, -1)
+  if (tab) activate(tab.key)
 }
 
 function onAuxClick(event: MouseEvent, key: number): void {
@@ -851,10 +798,10 @@ function dropTab(index: number): void {
   const from = dragIndex.value
   dragIndex.value = null
   dragOverIndex.value = null
-  if (from == null || from === index || from < 0 || from >= tabs.value.length) return
-  if (tabs.value[from].pinned !== tabs.value[index]?.pinned) return
-  const [moved] = tabs.value.splice(from, 1)
-  if (moved) tabs.value.splice(index, 0, moved)
+  if (from == null) return
+  const next = moveTab(tabs.value, from, index)
+  if (!next) return
+  tabs.value = next
   persist()
 }
 

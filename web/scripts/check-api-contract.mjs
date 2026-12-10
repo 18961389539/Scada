@@ -3,10 +3,10 @@
 // 服务端产物需先构建：npm run test:e2e:build（CI 里由前一步完成）。
 // 用法：node scripts/check-api-contract.mjs [--update]
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import openapiTS, { astToString } from 'openapi-typescript'
 
 const update = process.argv.includes('--update')
@@ -92,10 +92,18 @@ try {
 
   const generated = `// 由 scripts/generate-api-types.mjs 从 /openapi/v1.json 生成，请勿手改。\n${astToString(await openapiTS(schema))}`
 
+  const required = baseline.withResponse + Math.max(0, operations.length - baseline.operations)
   if (update) {
     writeFileSync(contractPath, generated, 'utf8')
-    writeFileSync(coveragePath, `${JSON.stringify({ operations: operations.length, withResponse }, null, 2)}\n`, 'utf8')
-    console.log(`[api-contract] 已更新 ${contractPath}；响应契约覆盖 ${withResponse}/${operations.length}`)
+    // 更新契约时也不能顺手放过新增的匿名响应端点：只有覆盖达标才写回基线。
+    if (withResponse < required) {
+      console.error(`[api-contract] 已更新 ${contractPath}，但响应契约覆盖 ${withResponse}/${operations.length} 低于要求 ${required}。`)
+      console.error('  新增端点须先声明 TypedResults<T> 或 .Produces<T>()；确实要移除声明时请手工改 contract-coverage.json。')
+      process.exitCode = 1
+    } else {
+      writeFileSync(coveragePath, `${JSON.stringify({ operations: operations.length, withResponse }, null, 2)}\n`, 'utf8')
+      console.log(`[api-contract] 已更新 ${contractPath}；响应契约覆盖 ${withResponse}/${operations.length}`)
+    }
   } else {
     const committed = existsSync(contractPath) ? readFileSync(contractPath, 'utf8') : ''
     if (committed !== generated) {
@@ -106,7 +114,6 @@ try {
       console.log('[api-contract] 契约一致')
     }
 
-    const required = baseline.withResponse + Math.max(0, operations.length - baseline.operations)
     if (withResponse < required) {
       console.error(`[api-contract] 响应契约覆盖不足：${withResponse}/${operations.length}，要求至少 ${required}。`)
       console.error('  新增端点请用 TypedResults<T> 或 .Produces<T>() 声明响应类型；有意移除声明时同步更新 contract-coverage.json。')
@@ -114,6 +121,38 @@ try {
     } else {
       console.log(`[api-contract] 响应契约覆盖 ${withResponse}/${operations.length}（新增端点须声明响应类型）`)
     }
+  }
+
+  // 手写 DTO 覆盖门禁：与 OpenAPI schema 同名的前端导出类型必须登记在 contractDrift.ts，
+  // 否则新增的手写类型会绕过编译期漂移检查（contractDrift 只检查登记过的类型）。
+  const schemaNames = new Set(Object.keys(schema.components?.schemas ?? {}))
+  const handwritten = new Map()
+  const scanTypes = file => {
+    const text = readFileSync(file, 'utf8')
+    for (const match of text.matchAll(/^export\s+(?:interface|type)\s+([A-Z]\w*)/gm)) {
+      // 已经从 contract 生成的别名（ApiSchema['X'] / components['schemas']['X']）本身不会漂移。
+      const declaration = text.slice(match.index, match.index + 240)
+      if (/\b(?:ApiSchema|Schema)\[|components\[["']schemas["']\]/.test(declaration)) continue
+      handwritten.set(match[1], file)
+    }
+  }
+  scanTypes(resolve('src/types.ts'))
+  scanTypes(resolve('src/screens/model.ts'))
+  const apiDir = resolve('src/api')
+  for (const name of readdirSync(apiDir)) {
+    if (!name.endsWith('.ts') || name === 'contract.ts' || name === 'contractDrift.ts' || name.endsWith('.test.ts')) continue
+    scanTypes(join(apiDir, name))
+  }
+  const driftSource = readFileSync(resolve(apiDir, 'contractDrift.ts'), 'utf8')
+  const registered = new Set([...driftSource.matchAll(/Schema\['([^']+)'\]/g)].map(match => match[1]))
+  const unchecked = [...handwritten].filter(([name]) => schemaNames.has(name) && !registered.has(name))
+  if (unchecked.length) {
+    console.error(`[api-contract] ${unchecked.length} 个手写 DTO 与 OpenAPI schema 同名但未登记漂移检查：`)
+    for (const [name, file] of unchecked) console.error(`  ${name} (${relative(process.cwd(), file)})`)
+    console.error("  请在 src/api/contractDrift.ts 增加 Drift<本地类型, Schema['同名']>，或改掉本地类型名。")
+    process.exitCode = 1
+  } else {
+    console.log(`[api-contract] ${[...handwritten.keys()].filter(name => schemaNames.has(name)).length} 个同名手写 DTO 均已登记漂移检查`)
   }
 } catch (error) {
   console.error(`[api-contract] ${error.message}`)

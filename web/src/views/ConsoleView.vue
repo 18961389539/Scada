@@ -8,9 +8,12 @@
       <h1 class="console-title" :title="layout?.name">{{ layout?.name ?? $t('workbench.navTitle') }}</h1>
       <el-tag v-if="layout" :disable-transitions="true" size="small" :class="{ 'version-quiet': !previewLayout }" :type="previewLayout ? 'warning' : undefined" data-test="console-version">{{ previewLayout ? $t('screenRuntime.draftPreviewControlActionsDisabled') : `V${layout.revision}` }}</el-tag>
       <el-radio-group v-if="layout && layout.document.monitors.length > 1" :model-value="monitorIndex" size="small" data-test="console-monitor" @change="router.replace({ query: { monitor: $event } })">
-        <el-radio-button v-for="(m, i) in layout.document.monitors" :key="i" :value="i" :title="m.name">{{ m.name || $t('consoleView.k47eff4', [i + 1]) }}</el-radio-button>
+        <el-radio-button v-for="(m, i) in layout.document.monitors" :key="i" :value="i" :title="m.name">{{ m.name || $t('consoleView.monitor', [i + 1]) }}</el-radio-button>
       </el-radio-group>
-      <el-tag v-if="station" size="small" effect="plain" :class="{ 'station-quiet': station.allowControl }" :type="station.allowControl ? undefined : 'warning'" data-test="console-station">{{ $t('consoleView.k327883', [station.name, station.allowControl ? '' : $t('consoleView.k44b8e4')]) }}</el-tag>
+      <el-tag
+        v-if="station" size="small" effect="plain" :class="{ 'station-quiet': station.allowControl }"
+        :type="station.allowControl ? undefined : 'warning'" data-test="console-station"
+      >{{ $t('consoleView.workstation', [station.name, station.allowControl ? '' : $t('consoleView.monitorOnly')]) }}</el-tag>
       <span class="spacer" />
       <ServiceStatusChips
         :health-abnormal="healthAbnormal"
@@ -45,7 +48,7 @@
         <el-option v-for="region in screenRegions" :key="region.id" :value="region.id" :label="region.title || region.id" />
       </el-select></WorkbenchTooltip></label>
       <WorkbenchTooltip :content="$t('workbenchTips.monitorOnly')"><el-switch :model-value="monitorMode" :active-text="$t('consoleImprovements.monitorOnly')" data-test="console-monitor-mode" @change="setMonitorMode" /></WorkbenchTooltip>
-      <WorkbenchTooltip :content="$t('workbenchTips.refreshRuntime')" :disabled-trigger="(loading || refreshing)"><el-button size="small" :loading="loading || refreshing" data-test="console-refresh" @click="refreshConsole">{{ $t('layoutsView.k38108e') }}</el-button></WorkbenchTooltip>
+      <WorkbenchTooltip :content="$t('workbenchTips.refreshRuntime')" :disabled-trigger="(loading || refreshing)"><el-button size="small" :loading="loading || refreshing" data-test="console-refresh" @click="refreshConsole">{{ $t('layoutsView.refresh') }}</el-button></WorkbenchTooltip>
       <PageHelpButton v-if="!previewLayout" help-key="console" compact />
       <el-button v-if="!previewLayout && !soundEnabled" type="warning" plain size="small" data-test="console-sound-muted" @click="soundEnabled = true">{{ $t('uxShell.soundMuted') }}</el-button>
       <el-tooltip v-if="!previewLayout" :content="$t('appLayout.soundHint')" placement="bottom">
@@ -57,9 +60,9 @@
       <div class="console-more-actions">
         <el-button v-if="layout && layout.document.monitors.length > 1 && !previewLayout" size="small" data-test="console-open-monitors" @click="openMonitorsFromMore">{{ $t('consoleUx.openMonitors') }}</el-button>
         <el-button v-if="canConfigure" size="small" data-test="console-configure" @click="runMore('configure')">{{ $t('workbench.configure') }}</el-button>
-        <el-button v-if="layout && layout.document.monitors.length > 1" size="small" data-test="console-open-all" @click="runMore('monitors')">{{ $t('consoleView.k6f3df7') }}</el-button>
-        <el-button size="small" data-test="console-fullscreen" @click="runMore('fullscreen')">{{ $t('consoleView.k93c44f') }}</el-button>
-        <el-button size="small" data-test="console-overview" @click="runMore('overview')">{{ $t('consoleView.k11d024') }}</el-button>
+        <el-button v-if="layout && layout.document.monitors.length > 1" size="small" data-test="console-open-all" @click="runMore('monitors')">{{ $t('consoleView.openEachMonitor') }}</el-button>
+        <el-button size="small" data-test="console-fullscreen" @click="runMore('fullscreen')">{{ $t('consoleView.fullscreen') }}</el-button>
+        <el-button size="small" data-test="console-overview" @click="runMore('overview')">{{ $t('consoleView.back') }}</el-button>
       </div>
     </div>
     <div v-if="statusItems.length" class="console-status" data-test="console-status">
@@ -85,12 +88,12 @@
             <span class="muted">{{ formatTime(topAlarm.startTs) }}</span>
           </button>
           <span v-else-if="alarmsUnavailable" data-test="console-alarm-error">{{ alarmError || $t('layoutMonitor.alarmsStale') }}</span>
-          <span v-else>{{ $t('consoleView.k9d0a39') }}</span>
+          <span v-else>{{ $t('consoleView.noActiveAlarms') }}</span>
           <span class="spacer" />
           <span v-if="silenceUntil > now" class="banner-silence" data-test="console-silence-until">{{ $t('consoleUx.silenceUntil', [formatTime(silenceUntil)]) }}</span>
           <el-button v-if="fullscreen" size="small" link data-test="console-exit-fullscreen" @click="toggleFullscreen">{{ $t('consoleUx.exitFullscreen') }}</el-button>
           <el-button v-if="!previewLayout" size="small" link :disabled="mobileBlocked" data-test="console-silence" @click="silenceBanner">{{ $t('consoleUx.silence') }}</el-button>
-          <span data-test="alarm-banner-count">{{ $t('consoleView.kded3fc', [unackShown, activeShown]) }}</span>
+          <span data-test="alarm-banner-count">{{ $t('consoleView.unacknowledgedActive', [unackShown, activeShown]) }}</span>
           <span data-test="alarm-returned-count">{{ $t('layoutMonitor.returnedCount', [returnedShown]) }}</span>
           <span v-if="truncated" data-test="alarm-truncated">{{ $t('consoleView.truncated', [ALARM_LIMIT]) }}</span>
           <span v-if="layout" class="banner-fresh" data-test="console-freshness">{{ $t('consoleUx.freshness', [alarmListAt ? formatTime(alarmListAt) : '--']) }}</span>
@@ -145,11 +148,11 @@
         <el-radio v-for="item in screenChoices" :key="item.id" :value="item.id">{{ item.name }}</el-radio>
       </el-radio-group>
       <template #footer>
-        <el-button @click="screenPicker = false">{{ $t('consoleView.k4d0b46') }}</el-button>
+        <el-button @click="screenPicker = false">{{ $t('consoleView.cancel') }}</el-button>
         <el-button type="primary" data-test="console-screen-open" :disabled="pickedScreenId == null" @click="pickedScreenId != null && showAlarmScreen(pickedScreenId)">{{ $t('alarmUx.openScreen') }}</el-button>
       </template>
     </el-dialog>
-    <el-drawer v-model="timelineVisible" :title="$t('alarmsView.kb2da68')" size="min(440px, 100%)" append-to-body data-test="alarm-timeline">
+    <el-drawer v-model="timelineVisible" :title="$t('alarmsView.alarmHandlingRecords')" size="min(440px, 100%)" append-to-body data-test="alarm-timeline">
       <div v-if="timelineAlarm" class="alarm-dialog-context"><strong>{{ alarmMessage(timelineAlarm) }}</strong></div>
       <div v-if="timelineLoading" v-loading="true" style="min-height: 80px" data-test="alarm-timeline-loading" />
       <el-alert v-if="timelineError" :title="timelineError" type="error" :closable="false" show-icon data-test="alarm-timeline-error" />
@@ -158,17 +161,17 @@
         <el-timeline-item v-for="item in timeline.activities" :key="item.id" :timestamp="formatTime(item.ts)" data-test="timeline-item">{{ item.action }}</el-timeline-item>
       </el-timeline>
     </el-drawer>
-    <el-dialog v-model="monitorPick" :title="$t('consoleView.k1782d1')" class="monitor-dialog">
-      <p class="tiny muted">{{ windowManagementSupported() ? $t('consoleView.k2f5ceb') : $t('consoleView.k226c52') }}</p>
+    <el-dialog v-model="monitorPick" :title="$t('consoleView.selectMonitor')" class="monitor-dialog">
+      <p class="tiny muted">{{ windowManagementSupported() ? $t('consoleView.browserProvidedMonitorInformation') : $t('consoleView.browserDoesNotSupportWindow') }}</p>
       <el-alert v-if="windowError" :title="windowError" type="warning" :closable="false" show-icon data-test="console-window-error" />
       <el-alert v-else-if="monitorNotice" :title="$t(monitorNotice === 'denied' ? 'screenUx.monitorsDenied' : 'screenUx.monitorsUnavailable')" type="info" :closable="false" show-icon data-test="console-monitor-notice" />
       <el-radio-group v-model="pickIndex" style="display: flex; flex-direction: column; align-items: flex-start">
-        <el-radio v-for="(m, i) in monitors" :key="i" :value="i">{{ m.label }}（{{ m.width }}×{{ m.height }}{{ m.isPrimary ? $t('consoleView.k0f9378') : '' }}）</el-radio>
+        <el-radio v-for="(m, i) in monitors" :key="i" :value="i">{{ m.label }}（{{ m.width }}×{{ m.height }}{{ m.isPrimary ? $t('consoleView.primaryMonitor') : '' }}）</el-radio>
       </el-radio-group>
       <template #footer>
-        <el-button @click="monitorPick = false">{{ $t('consoleView.k4d0b46') }}</el-button>
+        <el-button @click="monitorPick = false">{{ $t('consoleView.cancel') }}</el-button>
         <WorkbenchTooltip :content="$t('workbenchTips.detach')">
-          <el-button type="primary" data-test="monitor-open" @click="confirmDetach()">{{ $t('consoleView.k65fc81') }}</el-button>
+          <el-button type="primary" data-test="monitor-open" @click="confirmDetach()">{{ $t('consoleView.open') }}</el-button>
         </WorkbenchTooltip>
       </template>
     </el-dialog>
@@ -344,7 +347,7 @@ function openMonitorsFromMore(): void {
 }
 const faceplateWorkspace = ref<InstanceType<typeof FaceplateWorkspace>>()
 const monitorWindows = ref<InstanceType<typeof MonitorWindows>>()
-const screenName = (id: number) => screens.value.find(s => s.id === id)?.name ?? tr('consoleView.k570a22', [id])
+const screenName = (id: number) => screens.value.find(s => s.id === id)?.name ?? tr('consoleView.screen', [id])
 const deviceAreas = ref<Map<number, number>>(new Map())
 function canAckAlarm(alarm: AlarmEvent): boolean {
   return !props.previewLayout && canAckAlarmEvent(auth.user, alarm, deviceAreas.value)
@@ -426,7 +429,7 @@ async function load(): Promise<void> {
   } catch (e) {
     if (!isCurrent()) return
     layout.value = null
-    layoutError.value = errorMessage(e, tr('consoleView.k9f7b8c'))
+    layoutError.value = errorMessage(e, tr('consoleView.failedLoadLayout'))
   } finally { if (sequence === loadSequence) loading.value = false }
 }
 watch(() => route.params.layoutId, () => void load())
@@ -625,16 +628,16 @@ async function ack(alarm: AlarmEvent): Promise<void> {
   let note: string | undefined
   if (alarm.level === 'Critical') {
     try {
-      const result = await ElMessageBox.prompt(tr('alarmsView.k8ea5fe'), tr('alarmsView.kff8fce'), {
+      const result = await ElMessageBox.prompt(tr('alarmsView.criticalAlarmsRequireHandlingNote'), tr('alarmsView.acknowledgeAlarm'), {
         inputType: 'textarea',
-        inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmsView.k8ea5fe')),
-        confirmButtonText: tr('alarmsView.kb56d9a'),
-        cancelButtonText: tr('alarmsView.k4d0b46')
+        inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmsView.criticalAlarmsRequireHandlingNote')),
+        confirmButtonText: tr('alarmsView.confirm'),
+        cancelButtonText: tr('alarmsView.cancel')
       })
       note = result.value.trim()
     } catch { return }
   }
-  try { await alarmApi.ack(alarm.id, note); await refreshAlarms() } catch (e) { ackError.value = errorMessage(e, tr('consoleView.kc490c1')) }
+  try { await alarmApi.ack(alarm.id, note); await refreshAlarms() } catch (e) { ackError.value = errorMessage(e, tr('consoleView.confirmationFailed')) }
 }
 function focusAlarmRow(alarm: AlarmEvent | undefined): void {
   if (!alarm) return
@@ -787,7 +790,7 @@ async function openTimeline(alarm: AlarmEvent): Promise<void> {
     const result = await alarmApi.timeline(alarm.id)
     if (!disposed && seq === timelineSeq) timeline.value = result
   } catch (error) {
-    if (!disposed && seq === timelineSeq) timelineError.value = errorMessage(error, tr('alarmsView.k760fd5'))
+    if (!disposed && seq === timelineSeq) timelineError.value = errorMessage(error, tr('alarmsView.failedLoadHandlingRecords'))
   } finally { if (!disposed && seq === timelineSeq) timelineLoading.value = false }
 }
 function onAlarmKey(event: KeyboardEvent, region: HmiRegion): void {
@@ -822,7 +825,7 @@ async function detach(screenId: number, faceplateKey?: number): Promise<void> {
 function confirmDetach(): void {
   if (pendingScreen.value == null) return
   if (!openOnMonitor(`/kiosk/screens/${pendingScreen.value}${monitorMode.value ? '?monitorOnly=1' : ''}`, `scada-screen-${pendingScreen.value}`, monitors.value[pickIndex.value])) {
-    windowError.value = tr('consoleView.kee31b7')
+    windowError.value = tr('consoleView.browserBlockedNewWindowAllow')
     return
   }
   if (pendingFaceplate.value != null) faceplateWorkspace.value?.close(pendingFaceplate.value)

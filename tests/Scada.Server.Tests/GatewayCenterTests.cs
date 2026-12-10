@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -27,6 +28,41 @@ namespace Scada.Server.Tests;
 
 public partial class GatewayCenterTests
 {
+    // 行数棘轮：网关中心按会话/收件箱/管理面/命令/工程/死信/设备报警拆分后，任何一块都不能再长回巨型文件。
+    [Fact]
+    public void ServiceFilesStayWithinTheirResponsibilityBudget()
+    {
+        var services = Path.Combine(FindRoot(), "src", "Scada.Server", "Services");
+        var boundaries = new (string File, int MaxLines)[]
+        {
+            ("GatewayCenterService.cs", 220),
+            ("GatewayCenterService.Catalog.cs", 200),
+            ("GatewayCenterService.Sessions.cs", 220),
+            ("GatewayCenterService.Ingest.cs", 260),
+            ("GatewayCenterService.DeadLetterReplay.cs", 240),
+            ("GatewayCenterCommands.cs", 340),
+            ("GatewayCenterEngineering.cs", 260),
+            ("GatewayDeviceAlarms.cs", 220)
+        };
+        var over = boundaries
+            .Select(x => (x.File, x.MaxLines, Lines: File.ReadAllLines(Path.Combine(services, x.File)).Length))
+            .Where(x => x.Lines > x.MaxLines)
+            .Select(x => $"{x.File}: {x.Lines} > {x.MaxLines}")
+            .ToArray();
+        Assert.True(over.Length == 0, "网关中心服务重新变大，请按职责拆到对应 partial 或独立组件：\n" + string.Join("\n", over));
+    }
+
+    private static string FindRoot([CallerFilePath] string source = "")
+    {
+        foreach (var start in new[] { Path.GetDirectoryName(source), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            if (string.IsNullOrEmpty(start)) continue;
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, "Scada.sln"))) return dir.FullName;
+        }
+        throw new InvalidOperationException("repo root not found");
+    }
+
     [Fact]
     public async Task GracefulGoodbyeOnlyReleasesTheCurrentAuthenticatedSession()
     {
@@ -260,6 +296,75 @@ public partial class GatewayCenterTests
             => Task.FromException(new InvalidDataException("simulated poison packet"));
     }
 
+    [Fact]
+    public async Task SwitchingAcquisitionLocationWritesOneAuditRow()
+    {
+        await using var rig = await Rig.CreateAsync(audit: true);
+        int idleId;
+        await using (var db = rig.Factory.CreateDbContext())
+        {
+            // 一台从未分配过网关、已停用的设备：不触发「原网关尚未确认停用」的前置检查。
+            var idle = new Device { Name = "idle", Enabled = false, DisabledSinceTs = rig.Clock.Now };
+            db.Devices.Add(idle);
+            await db.SaveChangesAsync();
+            idleId = idle.Id;
+        }
+
+        await rig.Service.AssignAsync(idleId, rig.Caller.Id, 1, "tester", default);
+
+        await using var verify = rig.Factory.CreateDbContext();
+        // 切换本身只留业务化那一行；Device 的自动审计被抑制，不会再来一条「修改设备」。
+        Assert.Equal(1, await verify.AuditOutbox.CountAsync(x => x.Payload.Contains("切换设备采集位置")));
+        Assert.Equal(0, await verify.AuditOutbox.CountAsync(x => x.Payload.Contains("修改设备")));
+        Assert.Equal(rig.Caller.Id, (await verify.Devices.AsNoTracking().SingleAsync(x => x.Id == idleId)).GatewayId);
+    }
+
+    [Fact]
+    public async Task ManagementPlaneAuditCommitsWithTheConfigurationChange()
+    {
+        await using var rig = await Rig.CreateAsync();
+        await using (var db = rig.Factory.CreateDbContext())
+            Assert.Equal(1, await db.AuditOutbox.CountAsync(x => x.Payload.Contains("创建采集网关")));
+
+        await rig.Service.ChangeAsync(rig.Caller.Id, "edge-renamed", null, rotateKey: false, release: false, 1, "test", default);
+
+        // 审计和网关改名同一个配置事务：提交后审计就在发件箱里，不需要再写运行库。
+        await using (var db = rig.Factory.CreateDbContext())
+            Assert.Equal(1, await db.AuditOutbox.CountAsync(x => x.Payload.Contains("修改采集网关") && x.Payload.Contains("edge-renamed")));
+        // 运行库被锁时，原先“提交后补写审计”会让接口报错但网关已经改好；现在管理面不再碰运行库。
+        await using (var runtime = rig.Runtime.CreateDbContext())
+            Assert.False(await runtime.OperationLogs.AnyAsync(x => x.Action.Contains("采集网关")));
+    }
+
+    [Fact]
+    public async Task DiscardingDeadLetterAuditsInTheSameRuntimeTransaction()
+    {
+        await using var rig = await Rig.CreateAsync(maxAttempts: 2, retryBaseMs: 10, retryMaxMs: 10);
+        await rig.AcceptAsync(rig.Packet(1, 11));
+        var poisoned = rig.MakeService(new PoisonHistory());
+        await Assert.ThrowsAsync<InvalidDataException>(() => poisoned.ProcessOneAsync(default));
+        rig.Clock.Now += 20;
+        Assert.True(await poisoned.ProcessOneAsync(default));
+
+        Guid stream; long sequence;
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var dead = await runtime.GatewayInbox.SingleAsync(x => x.DeadLetteredTs != null);
+            stream = dead.StreamId; sequence = dead.Sequence;
+        }
+        await rig.Service.DiscardDeadLetterAsync(rig.Caller.Id, stream, sequence, 1, "tester", default);
+
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            Assert.Empty(await runtime.GatewayInbox.Where(x => x.DeadLetteredTs != null).ToListAsync());
+            // 删除与审计都在运行库，同一个事务落库：不会再出现“死信已删、审计没写”。
+            Assert.True(await runtime.OperationLogs.AnyAsync(x => x.Action.Contains("死信") && x.UserName == "tester"));
+        }
+        // 死信删除不需要配置库写事务，配置库被锁也不影响这个操作。
+        await using (var db = rig.Factory.CreateDbContext())
+            Assert.False(await db.AuditOutbox.AnyAsync(x => x.Payload.Contains("死信")));
+    }
+
     private sealed class PromotedRole : INodeRole
     {
         private readonly HashSet<Guid> _used = [];
@@ -323,12 +428,12 @@ public partial class GatewayCenterTests
             await Config.ReloadAsync(); Revision = (await Service.ConfigurationAsync(Caller, Session.SessionId, default)).Revision;
             await Service.HeartbeatAsync(Caller, Session.SessionId, new(Revision, 0, 0, null, null, [new(DeviceId, "remote", true, null, Clock.Now, 1, 1, 0, 0)]), default);
         }
-        public static async Task<Rig> CreateAsync(long maxInboxBytes = 1024 * 1024, int maxAttempts = 10, int retryBaseMs = 1000, int retryMaxMs = 60000, bool includeText = false, IDeviceAcquisitionPaths? paths = null, Func<Rig, Task>? configure = null, IOptions<ScadaSettings>? scadaSettings = null)
+        public static async Task<Rig> CreateAsync(long maxInboxBytes = 1024 * 1024, int maxAttempts = 10, int retryBaseMs = 1000, int retryMaxMs = 60000, bool includeText = false, IDeviceAcquisitionPaths? paths = null, Func<Rig, Task>? configure = null, IOptions<ScadaSettings>? scadaSettings = null, bool audit = false)
         {
             var rig = new Rig(); Directory.CreateDirectory(rig._root);
             var configPath = Path.Combine(rig._root, "config.db");
             rig.ConfigPath = configPath;
-            rig.Factory = new Factory(configPath);
+            rig.Factory = new Factory(configPath, audit);
             rig.Runtime = TestRuntime.Factory(Path.Combine(Path.GetDirectoryName(configPath)!, "runtime.db"));
             await using (var db = rig.Factory.CreateDbContext()) await db.Database.MigrateAsync();
             rig.Config = new ConfigSnapshot(rig.Factory); await rig.Config.ReloadAsync();
@@ -381,9 +486,16 @@ public partial class GatewayCenterTests
         public Task PublishAlarmAsync(AlarmEvent alarm, string action, CancellationToken ct = default)
         { Events.Enqueue((alarm.Id, action)); return Fail ? Task.FromException(new IOException("notification unavailable")) : Task.CompletedTask; }
     }
-    private sealed class Factory(string path) : IDbContextFactory<ConfigDbContext>
+    private sealed class Factory(string path, bool audit = false) : IDbContextFactory<ConfigDbContext>
     {
-        public ConfigDbContext CreateDbContext() => new(new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite($"Data Source={path};Pooling=False").Options);
+        // 拦截器只用 GetService 取发件箱投递器与日志工厂；测试里两者都不需要，空容器即可。
+        private static readonly IServiceProvider NoServices = new ServiceCollection().BuildServiceProvider();
+        public ConfigDbContext CreateDbContext()
+        {
+            var builder = new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite($"Data Source={path};Pooling=False");
+            if (audit) builder.AddInterceptors(new Scada.Data.Auditing.AuditInterceptor(NoServices));
+            return new ConfigDbContext(builder.Options);
+        }
         public Task<ConfigDbContext> CreateDbContextAsync(CancellationToken ct = default) => Task.FromResult(CreateDbContext());
     }
     private sealed class HistoryFactory(string root) : IHistoryDbFactory

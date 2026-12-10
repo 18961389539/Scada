@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
+using Scada.Core.Models;
 using Scada.Data.Auditing;
 using Scada.Data.Infrastructure;
 
@@ -57,6 +58,60 @@ public sealed class AuditOutboxTests
         Assert.Contains("\"pollIntervalMs\"", update.Details);
         Assert.Contains("\"op\":\"update\"", update.Details);
         Assert.Equal(deviceId.ToString(), update.TargetId);
+    }
+
+    [Fact]
+    public async Task ManualAuditUsesTheSameOutboxAndFillsTheGeneratedId()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+
+        int shiftId;
+        await using (var config = await ConfigAsync(provider))
+        {
+            var shift = new DutyShift { Name = "手工审计班次", StartMinute = 0, EndMinute = 480, Days = 62, Enabled = true };
+            config.DutyShifts.Add(shift);
+            // 模拟业务化文案：实体本身不走 IAuditedEntity 自动审计，手工入队也必须与配置同事务。
+            AuditOutbox.Enqueue(config, new OperationLog
+            {
+                UserName = "operator", Ts = 1, Action = "手工审计：班次", Result = "成功", TargetType = "DutyShift"
+            }, () => shift.Id);
+            await config.SaveChangesAsync();
+            shiftId = shift.Id;
+        }
+
+        await using var runtime = await RuntimeAsync(provider);
+        var log = await runtime.OperationLogs.AsNoTracking().SingleAsync(x => x.Action == "手工审计：班次");
+        Assert.Equal(shiftId.ToString(), log.TargetId);
+
+        await using var verify = await ConfigAsync(provider);
+        Assert.Equal(1, await verify.AuditOutbox.CountAsync());
+        Assert.True(await provider.GetRequiredService<AuditOutboxDrainer>().DrainAsync(10, 2, CancellationToken.None));
+        Assert.Equal(0, await verify.AuditOutbox.CountAsync());
+        Assert.Equal(1, await runtime.OperationLogs.CountAsync(x => x.Action == "手工审计：班次"));
+    }
+
+    [Fact]
+    public async Task ManualAuditSurvivesAnUnreachableRuntimeDatabase()
+    {
+        using var root = new TempRoot();
+        File.WriteAllText(root.Path("blocked"), "not a directory");
+        var blocked = System.IO.Path.Combine(root.Root, "blocked", "runtime.db");
+        await using var provider = Build(root.Path("scada.db"), blocked, migrateRuntime: false);
+
+        await using var config = await ConfigAsync(provider);
+        var shift = new DutyShift { Name = "运行库不可用手工班次", StartMinute = 0, EndMinute = 480, Days = 62, Enabled = true };
+        config.DutyShifts.Add(shift);
+        AuditOutbox.Enqueue(config, new OperationLog
+        {
+            UserName = "operator", Ts = 1, Action = "手工审计：运行库不可用", Result = "成功", TargetType = "DutyShift"
+        }, () => shift.Id);
+        await config.SaveChangesAsync();
+
+        Assert.True(shift.Id > 0);
+        var pending = await config.AuditOutbox.AsNoTracking().SingleAsync();
+        Assert.Contains("运行库不可用", pending.Payload);
+        Assert.Equal(0, pending.Attempts);
     }
 
     [Fact]
@@ -124,6 +179,46 @@ public sealed class AuditOutboxTests
         Assert.Equal(0, await config.AuditOutbox.CountAsync());
     }
 
+    [Fact]
+    public async Task DrainerRecordsDeliveryHealthForTheHealthEndpoint()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        var state = provider.GetRequiredService<AuditOutboxHealthState>();
+
+        Assert.Equal(0, state.Snapshot().ConsecutiveFailures);
+        Assert.True(await drainer.DrainAsync(10, 2, CancellationToken.None));
+
+        var healthy = state.Snapshot();
+        Assert.True(healthy.LastSuccessTs > 0);
+        Assert.Equal(0, healthy.LastFailureTs);
+        Assert.Null(healthy.LastError);
+    }
+
+    [Fact]
+    public async Task DrainerCountsConsecutiveFailuresSoHealthCanWarn()
+    {
+        using var root = new TempRoot();
+        File.WriteAllText(root.Path("blocked"), "not a directory");
+        var blocked = System.IO.Path.Combine(root.Root, "blocked", "runtime.db");
+        await using var provider = Build(root.Path("scada.db"), blocked, migrateRuntime: false);
+        // 空批次会被当成成功，发件箱里必须有待投递行才能走到运行库写入。
+        await InsertOutboxAsync(provider, 7, System.Text.Json.JsonSerializer.Serialize(new OperationLog
+        {
+            UserName = "system", Ts = 1, Action = "测试：投递健康", Result = "成功", TargetType = "Device", TargetId = "1"
+        }));
+
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        var state = provider.GetRequiredService<AuditOutboxHealthState>();
+
+        Assert.False(await drainer.DrainAsync(10, 2, CancellationToken.None));
+        var failed = state.Snapshot();
+        Assert.Equal(1, failed.ConsecutiveFailures);
+        Assert.True(failed.LastFailureTs > 0);
+        Assert.False(string.IsNullOrWhiteSpace(failed.LastError));
+    }
+
     private static async Task InsertOutboxAsync(IServiceProvider provider, long id, string payload)
     {
         await using var config = await ConfigAsync(provider);
@@ -141,6 +236,7 @@ public sealed class AuditOutboxTests
         services.AddDbContextFactory<RuntimeDbContext>(options => options
             .UseSqlite($"Data Source={runtimePath};Pooling=False")
             .AddInterceptors(new SqlitePragmaInterceptor(fullDurability: true)));
+        services.AddSingleton<AuditOutboxHealthState>();
         services.AddSingleton<AuditOutboxDrainer>();
         var provider = services.BuildServiceProvider();
 

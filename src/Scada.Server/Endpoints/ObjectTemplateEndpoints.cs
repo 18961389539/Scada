@@ -61,16 +61,16 @@ public static class ObjectTemplateEndpoints
             if (result.Success) return Results.Ok(new { result.Template!.Id, result.Template.Revision, result.Template.LatestVersion });
             return MapObjectError(result);
         }).MarkConfigurationWrite();
-        templates.MapDelete("/{id:int}", async (int id, int revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        templates.MapDelete("/{id:int}", async (int id, int revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var row = await db.ObjectTemplates.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
             if (row.Revision != revision) return Collision();
             if (await db.ObjectInstances.AnyAsync(x => x.TemplateId == id, ct)) return EndpointHelpers.BadRequest("仍有实例使用此模板，请先解除关联");
-            db.ObjectTemplates.Remove(row); AuditAction(runtime, http, $"删除对象模板 {row.Name}");
-            try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); } catch (DbUpdateException) { return Collision(); }
+            db.ObjectTemplates.Remove(row);
+            Audit.Enqueue(db, http, $"删除对象模板 {row.Name}", "DeviceObjectTemplate", id, null, null);
+            try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { return Collision(); }
             return Results.NoContent();
         }).MarkConfigurationWrite();
         templates.MapPost("/{id:int}/instantiate/preview", (int id, ObjectBatchRequest request, ObjectTemplateService service, CancellationToken ct) =>
@@ -103,12 +103,12 @@ public static class ObjectTemplateEndpoints
         instances.MapDelete("/{id:int}", async (int id, int revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var row = await db.ObjectInstances.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
             if (row.Revision != revision) return Collision();
-            db.ObjectInstances.Remove(row); AuditAction(runtime, http, $"解除对象模板关联 {row.Name}，保留测点、报警及面板");
-            try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); } catch (DbUpdateException) { return Collision(); }
+            db.ObjectInstances.Remove(row);
+            Audit.Enqueue(db, http, $"解除对象模板关联 {row.Name}，保留测点、报警及面板", "DeviceObjectInstance", id, null, null);
+            try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { return Collision(); }
             return Results.NoContent();
         }).MarkConfigurationWrite();
     }
@@ -135,5 +135,4 @@ public static class ObjectTemplateEndpoints
         catch (TemplateOperationException ex) { return Results.Json(new { message = ex.Message, details = ex.Details }, statusCode: ex.Status); }
         catch (DbUpdateException) { return Collision(); }
     }
-    private static void AuditAction(RuntimeDbContext runtime, HttpContext http, string action) => runtime.OperationLogs.Add(new OperationLog { UserId = http.User.GetUserId(), UserName = http.User.GetUserName(), Ts = ScadaTime.NowMs(), Action = action, Result = "成功" });
 }

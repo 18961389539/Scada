@@ -1,26 +1,26 @@
 <template>
-  <el-dialog v-model="visible" :title="$t('devicesView.k0e247b')" width="480px">
+  <el-dialog v-model="visible" :title="$t('devicesView.testConnectionReadPreview')" width="480px">
     <p v-if="targetText" class="tiny muted" data-test="device-test-target">{{ targetText }}</p>
     <el-form label-width="100px">
-      <el-form-item :label="$t('devicesView.k17fc93')">
+      <el-form-item :label="$t('devicesView.area')">
         <el-select v-model="form.area" style="width: 100%">
           <el-option v-for="(label, value) in areas" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="text" :label="$t('devicesView.k67d2d7')"><el-input v-model="form.nodeId" :placeholder="text.addressPlaceholder" /></el-form-item>
-      <el-form-item v-if="!isOpc && !text" :label="$t('devicesView.k67d2d7')">
+      <el-form-item v-if="text" :label="$t('devicesView.address')"><el-input v-model="form.nodeId" :placeholder="text.addressPlaceholder" /></el-form-item>
+      <el-form-item v-if="!isOpc && !text" :label="$t('devicesView.address')">
         <el-input-number v-model="form.address" :min="0" :max="65535" style="width: 100%" />
       </el-form-item>
       <el-form-item v-if="isOpc" :label="$t('tagsView.nodeId')"><el-input v-model="form.nodeId" placeholder="nsu=urn:plant;s=Boiler.Temperature" /></el-form-item>
-      <el-form-item :label="$t('devicesView.kb031dc')">
+      <el-form-item :label="$t('devicesView.dataType')">
         <el-select v-model="form.dataType" style="width: 100%">
           <el-option v-for="(label, value) in dataTypeLabels" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
       <template v-if="isS7">
-        <el-form-item v-if="form.area === 'DataBlock'" :label="$t('devicesView.kaf82d3')"><el-input-number v-model="form.dbNumber" :min="1" :max="65535" /></el-form-item>
-        <el-form-item v-if="form.dataType === 'Bool'" :label="$t('devicesView.k08ca6d')"><el-input-number v-model="form.bitOffset" :min="0" :max="7" /></el-form-item>
-        <el-text type="info">{{ $t('devicesView.k91ff21') }}</el-text>
+        <el-form-item v-if="form.area === 'DataBlock'" :label="$t('devicesView.dbNumber')"><el-input-number v-model="form.dbNumber" :min="1" :max="65535" /></el-form-item>
+        <el-form-item v-if="form.dataType === 'Bool'" :label="$t('devicesView.bitOffset')"><el-input-number v-model="form.bitOffset" :min="0" :max="7" /></el-form-item>
+        <el-text type="info">{{ $t('devicesView.addressesByteOffsetsFrom0') }}</el-text>
       </template>
     </el-form>
     <el-alert
@@ -28,15 +28,15 @@
       :type="good ? 'success' : 'error'"
       :closable="false"
       show-icon
-      :title="good ? $t('devicesView.kdeaab5', [formatValue(result.value)]) : result.message || $t('configurationUx.testUnknown')"
+      :title="good ? $t('devicesView.connectedRawValue', [formatValue(result.value)]) : result.message || $t('configurationUx.testUnknown')"
     />
     <ConnectionGuidance v-if="result && !good" :message="result.message" :quality="result.quality" :protocol="device?.protocol">
-      <el-button v-if="canDiagnose" link type="primary" @click="diagnose">{{ $t('devicesView.ke7a75c') }}</el-button>
-      <el-button v-if="isOpc && canOpenCertificates" link @click="emit('certificates')">{{ $t('devicesView.k1c11ad') }}</el-button>
+      <el-button v-if="canDiagnose" link type="primary" @click="diagnose">{{ $t('devicesView.collectionDiagnostics') }}</el-button>
+      <el-button v-if="isOpc && canOpenCertificates" link @click="emit('certificates')">{{ $t('devicesView.opcUaCertificates') }}</el-button>
     </ConnectionGuidance>
     <template #footer>
-      <el-button @click="visible = false">{{ $t('devicesView.k6c14bd') }}</el-button>
-      <el-button type="primary" :loading="testing" @click="runTest">{{ $t('devicesView.ke373f7') }}</el-button>
+      <el-button @click="visible = false">{{ $t('devicesView.close') }}</el-button>
+      <el-button type="primary" :loading="testing" @click="runTest">{{ $t('devicesView.testRead') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -81,7 +81,7 @@ const targetText = computed(() => {
   const port = acq?.activePort ?? row.port
   const address = row.protocol === 'OpcUa' ? (row.opcEndpointUrl || '') : rtu ? `${serial} · ${row.baudRate}` : `${host}:${port}`
   const gatewayId = acq?.activeGatewayId ?? row.activeGatewayId ?? row.gatewayId
-  const place = gatewayId != null ? tr('devicesView.k38b4cc', [gatewayId]) : tr('devicesView.k3963d7')
+  const place = gatewayId != null ? tr('devicesView.gateway', [gatewayId]) : tr('devicesView.centerLocal')
   return tr('devicesView.testTarget', [path, address, place])
 })
 let version = 0
@@ -110,7 +110,7 @@ async function runTest(): Promise<void> {
     const response = await deviceApi.test(deviceId.value, form.area, form.address, form.dataType, form.dbNumber, form.dataType === 'Bool' ? form.bitOffset : 0, form.nodeId, form.dataType === 'String' ? 32 : 0)
     if (current === version) result.value = response
   } catch (error) {
-    if (current === version) result.value = { connected: false, message: errorMessage(error, tr('devicesView.k4184cd')) }
+    if (current === version) result.value = { connected: false, message: errorMessage(error, tr('devicesView.testFailed')) }
   } finally {
     if (current === version) testing.value = false
   }

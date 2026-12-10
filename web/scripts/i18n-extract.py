@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""一次性/增量抽取：把 src 下 .vue/.ts 中的中文字面量替换为 t()/$t() 调用，并把文案写入 src/i18n/locales/zh-CN.json。
-带 `i18n-ignore` 注释的行不处理；对象键位置的中文字符串不处理（由 i18n-check 报告）。"""
-import hashlib, json, os, re, sys
+"""增量替换：把 src 下 .vue/.ts 中的中文字面量换成 t()/$t() 调用。
+语义 key 由人工维护：脚本只复用 zh-CN.json 里已有的文案，找不到语义 key 的字面量会保留原样并以非零码退出，
+避免哈希 key（kxxxxxx）重新进入代码库。带 `i18n-ignore` 注释的行不处理；对象键位置的中文字符串不处理（由 i18n-check 报告）。"""
+import json, os, re, sys
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', 'src')
 ZH = os.path.join(ROOT, 'i18n', 'locales', 'zh-CN.json')
@@ -19,14 +20,30 @@ def escape_msg(text):
         out.append("{'" + ch + "'}" if ch in '{}@$|' else ch)
     return ''.join(out)
 
+def build_message_index():
+    """(命名空间, 文案) -> 语义 key；同一文案存在多个 key 时优先非哈希 key。"""
+    index = {}
+    for ns, entries in messages.items():
+        if not isinstance(entries, dict):
+            continue
+        for key, value in entries.items():
+            if not isinstance(value, str):
+                continue
+            previous = index.get((ns, value))
+            if previous is None or re.fullmatch(r'k[0-9a-f]{6,7}', previous):
+                index[(ns, value)] = key
+    return index
+
+MESSAGE_KEYS = build_message_index()
+NEW_MESSAGES = []
+CURRENT_PATH = ''
+
 def key_for(ns, msg):
-    h = hashlib.sha1(msg.encode('utf-8')).hexdigest()[:6]
-    messages.setdefault(ns, {})
-    existing = messages[ns].get('k' + h)
-    if existing is not None and existing != msg:
-        h = hashlib.sha1(('x' + msg).encode('utf-8')).hexdigest()[:7]
-    messages[ns]['k' + h] = msg
-    return f'{ns}.k{h}'
+    key = MESSAGE_KEYS.get((ns, msg))
+    if key is None:
+        NEW_MESSAGES.append((CURRENT_PATH, ns, msg))
+        return None
+    return f'{ns}.{key}'
 
 def js_quote(s):
     return "'" + s.replace('\\', '\\\\').replace("'", "\\'") + "'"
@@ -111,9 +128,13 @@ def transform_js(src, ns, fn):
                     if isinstance(p, tuple): msg += '{' + str(len(args)) + '}'; args.append(transform_js(p[1], ns, fn)[0].strip())
                     else: msg += escape_msg(unescape_js(p))
                 k = key_for(ns, msg)
+                if k is None:
+                    out.append(lit); i = j; continue
                 out.append(f"{fn}('{k}', [{', '.join(args)}])" if args else f"{fn}('{k}')")
             else:
                 k = key_for(ns, escape_msg(unescape_js(lit[1:-1])))
+                if k is None:
+                    out.append(lit); i = j; continue
                 out.append(f"{fn}('{k}')")
             changed = True; i = j; continue
         out.append(c); i += 1
@@ -156,7 +177,7 @@ def transform_tag(tag, ns):
             code, _ = transform_js(val.replace('&quot;', '"'), ns, '$t')
             return f'{sp}{name}="{code}"'
         k = key_for(ns, escape_msg(val))
-        return f'{sp}:{name}="$t(\'{k}\')"'
+        return m.group(0) if k is None else f'{sp}:{name}="$t(\'{k}\')"'
     m = re.match(r'(<[\w\-]+)(.*?)(/?>)$', tag, re.S)
     if not m: return tag
     return m.group(1) + ATTR.sub(rep, m.group(2)) + m.group(3)
@@ -176,6 +197,8 @@ def transform_text(text, ns):
         else:
             msg += escape_msg(re.sub(r'\s+', ' ', p.replace('&nbsp;', ' ')))
     k = key_for(ns, msg)
+    if k is None:
+        return text
     return lead + ("{{ $t('" + k + "', [" + ', '.join(args) + "]) }}" if args else "{{ $t('" + k + "') }}") + trail
 
 def rel_import(path):
@@ -191,6 +214,8 @@ def ensure_import(script, path):
     return script[:pos] + line + script[pos:]
 
 def process(path):
+    global CURRENT_PATH
+    CURRENT_PATH = path
     src = open(path, encoding='utf-8').read(); ns = ns_of(path)
     if path.endswith('.ts'):
         new, changed = transform_js(src, ns, 'tr')
@@ -212,4 +237,12 @@ targets = sys.argv[1:] or [os.path.join(dp, f) for dp, _, fs in os.walk(ROOT) fo
 for p in targets:
     try: process(p)
     except Exception as e: print('FAILED', p, e)
-json.dump(messages, open(ZH, 'w', encoding='utf-8'), ensure_ascii=False, indent=1, sort_keys=True)
+if NEW_MESSAGES:
+    print('以下中文文案没有语义 key，已保留原样：')
+    for path, ns, msg in NEW_MESSAGES:
+        try: shown = os.path.relpath(path, ROOT)
+        except ValueError: shown = path
+        print(f"  {shown} [{ns}] {msg}")
+    print('请在 zh-CN.json / en-US.json 中新增语义 key（如 view.save），再重新运行本脚本。')
+    sys.exit(1)
+print(f'i18n-extract ok: {len(targets)} files, {len(MESSAGE_KEYS)} messages')

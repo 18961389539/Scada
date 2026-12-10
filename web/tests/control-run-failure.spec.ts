@@ -32,7 +32,7 @@ const completedRun = {
   steps: [stepResult(1, 'done'), stepResult(2, 'done')]
 }
 
-async function openSequences(page: Page, request: APIRequestContext, runs: readonly unknown[], options: { missingSequence?: boolean } = {}) {
+async function openSequences(page: Page, request: APIRequestContext, runs: readonly Record<string, unknown>[], options: { missingSequence?: boolean } = {}) {
   const auth = await loginApi(request)
   await page.addInitScript(({ token, user }) => {
     localStorage.setItem('scada_token', token)
@@ -48,6 +48,11 @@ async function openSequences(page: Page, request: APIRequestContext, runs: reado
   }))
   await page.route(url => url.pathname === '/api/control/sequences', route => route.fulfill({ json: options.missingSequence ? [] : [sequence] }))
   await page.route(url => url.pathname === '/api/control/runs', route => route.fulfill({ json: runs }))
+  // 列表只返回摘要；弹窗打开后单独取单条详情（含每步最近几次执行）。
+  await page.route(url => /^\/api\/control\/runs\/\d+$/.test(url.pathname), route => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').pop())
+    route.fulfill({ json: runs.find(run => run.id === id) ?? {} })
+  })
   await page.goto('/control')
   await page.locator('.el-tabs__item', { hasText: '顺控' }).first().click()
 }
@@ -67,6 +72,15 @@ test('失败运行的流程图给出可直接判断的摘要', async ({ page, re
   // 下一步做什么
   await expect(page.locator('[data-test="run-failure-advice"]')).toContainText('核对现场')
   await expect(panel).toHaveClass(/is-failed/)
+  await expect(page.locator('[data-test="run-step-title"]')).toContainText('s3')
+  await expect(page.locator('[data-test="run-step-message"]')).toContainText('反馈确认超时')
+  await expect(page.locator('[data-test="run-step-value"]')).toContainText('阀门3')
+  await expect(page.locator('[data-test="run-step-executions"]')).toHaveText('1')
+  await page.locator('[data-test="flow-fit"]').click()
+  await page.locator('[data-test="flow-node-s1"]').click()
+  await expect(page.locator('[data-test="run-step-title"]')).toContainText('s1')
+  await expect(page.locator('[data-test="run-step-message"]')).toContainText('这一步没有留下说明')
+  await expect(page.locator('[data-test="run-step-status"]')).toContainText('完成')
 })
 
 test('中止的运行给中止建议，不套用失败措辞', async ({ page, request }) => {
@@ -84,6 +98,7 @@ test('正常完成的运行不显示失败摘要', async ({ page, request }) => 
   await expect(page.locator('[data-test="run-flow-dialog"]')).toBeVisible()
   await expect(page.locator('[data-test="run-failure"]')).toHaveCount(0)
   await expect(page.locator('[data-test="run-rerun"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="run-step-empty"]')).toBeVisible()
 })
 
 test('重新执行先弹确认框并列出当前定义，确认后才下发', async ({ page, request }) => {
@@ -135,4 +150,32 @@ test('停留在顺控页时，别人启动的运行会自动出现', async ({ pa
   // 另一位操作员在下位机侧启动了顺控：本页只靠轮询发现，没有推送
   runs = [{ ...failedRun, id: 51, status: 'Running', endedTs: null, message: null, startedBy: 'operator2', steps: [stepResult(1, 'running')] }]
   await expect(page.locator('[data-test="run-status-51"]')).toBeVisible({ timeout: 12_000 })
+})
+
+test('次数角标打开这一步最近几次记录', async ({ page, request }) => {
+  const started = Date.now() - 5_000
+  const pass = (execution: number, status: string, message: string, exitKind: string | null, exitTo: string | null) => ({
+    execution, status, message, startedTs: started + execution * 100, endedTs: started + execution * 100 + 80, exitKind, exitTo
+  })
+  const loopRun = {
+    ...completedRun, id: 46,
+    steps: [
+      stepResult(1, 'done'),
+      {
+        ...stepResult(2, 'done', '条件成立'), executions: 12, exitKind: 'target', exitTo: 's1',
+        recent: [pass(10, 'done', '条件成立', 'next', 's3'), pass(11, 'failed', '循环超过上限 9 次', null, null), pass(12, 'done', '条件成立', 'target', 's1')]
+      }
+    ]
+  }
+  await openSequences(page, request, [loopRun])
+  await page.locator('[data-test="run-flow-46"]').click()
+  await expect(page.locator('[data-test="run-step-empty"]')).toBeVisible()
+  await page.locator('[data-test="flow-fit"]').click()
+  await page.locator('[data-test="flow-executions-s2"]').click()
+  await expect(page.locator('[data-test="run-step-title"]')).toContainText('s2')
+  await expect(page.locator('[data-test="run-step-history"]')).toContainText('最近 3 次，共执行 12 次')
+  await expect(page.locator('[data-test="run-step-pass-10"]')).toContainText('下一步 → s3')
+  await expect(page.locator('[data-test="run-step-pass-11"]')).toContainText('没有离开')
+  await expect(page.locator('[data-test="run-step-pass-11"]')).toContainText('循环超过上限')
+  await expect(page.locator('[data-test="run-step-pass-12"]')).toContainText('跳转目标 → s1')
 })

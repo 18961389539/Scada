@@ -48,9 +48,8 @@ public static class RecipeEndpoints
             if (await Busy(runtime, id, ct)) return Results.Conflict(new { message = "该模板的配方正在下发或待复核" });
             var count = await db.Recipes.CountAsync(x => x.TemplateId == id, ct);
             db.RecipeTemplates.Remove(template); // 配方与版本级联删除；下发记录保留
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除配方模板 {template.Name}（含 {count} 个配方）", "RecipeTemplate", id, View(template), null));
+            Audit.Enqueue(db, http, $"删除配方模板 {template.Name}（含 {count} 个配方）", "RecipeTemplate", id, View(template), null);
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
         }).MarkConfigurationWrite();
 
@@ -87,9 +86,8 @@ public static class RecipeEndpoints
             if (await runtime.RecipeDownloads.AnyAsync(x => x.RecipeId == id && (x.Status == RecipeDownloadStatus.Running || x.Status == RecipeDownloadStatus.Pending), ct))
                 return Results.Conflict(new { message = "配方正在下发或待复核" });
             db.Recipes.Remove(recipe);
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除配方 {template.Name}/{recipe.Name}", "Recipe", id, new { recipe.Name, recipe.CurrentVersion }, null));
+            Audit.Enqueue(db, http, $"删除配方 {template.Name}/{recipe.Name}", "Recipe", id, new { recipe.Name, recipe.CurrentVersion }, null);
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
         }).MarkConfigurationWrite();
         group.MapGet("/{id:int}/versions", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -304,12 +302,12 @@ public static class RecipeEndpoints
         var template = existing ?? db.RecipeTemplates.Add(new RecipeTemplate()).Entity;
         template.Name = name; template.AreaId = request.AreaId; template.UnitId = request.UnitId is > 0 ? request.UnitId : null; template.Description = Blank(request.Description); template.DualApproval = request.DualApproval;
         template.ParametersJson = JsonSerializer.Serialize(request.Parameters, RecipeService.Json); template.UpdatedTs = ScadaTime.NowMs(); template.UpdatedBy = http.User.GetUserName();
+        var auditAfter = View(template);
+        Audit.Enqueue(db, http, action, "RecipeTemplate", existing is null ? null : template.Id, before, auditAfter,
+            lateTargetId: existing is null ? () => template.Id : null);
         await db.SaveChangesAsync(ct);
-        await runtime.SaveChangesAsync(ct);
-        runtime.OperationLogs.Add(Audit.Change(http, action, "RecipeTemplate", template.Id, before, View(template)));
-        await db.SaveChangesAsync(ct);
-        await runtime.SaveChangesAsync(ct);
-        return existing is null ? Results.Created($"/api/recipes/templates/{template.Id}", View(template)) : Results.Ok(View(template));
+        var after = View(template);
+        return existing is null ? Results.Created($"/api/recipes/templates/{template.Id}", after) : Results.Ok(after);
     }
 
     // 保存配方：新建为 v1；修改生成新版本（旧版本不可变），Version 须等于当前版本（乐观并发）。
@@ -353,10 +351,10 @@ public static class RecipeEndpoints
             CreatedTs = ScadaTime.NowMs(), CreatedBy = http.User.GetUserName()
         };
         db.RecipeVersions.Add(version);
-        runtime.OperationLogs.Add(Audit.Change(http, action + $" → v{version.Version}", "Recipe", recipe.Id, before,
-            new { recipe.Name, recipe.Description, version = version.Version, values = ordered.ToDictionary(x => x.Key, x => x.Value) }));
+        Audit.Enqueue(db, http, action + $" → v{version.Version}", "Recipe", recipe.Id, before,
+            new { recipe.Name, recipe.Description, version = version.Version, values = ordered.ToDictionary(x => x.Key, x => x.Value) });
+        // 版本与审计同一次保存：审计进入配置库发件箱，运行库写失败不再影响配方保存。
         await db.SaveChangesAsync(ct);
-        await runtime.SaveChangesAsync(ct);
         var view = new { recipe = RecipeView(recipe, template, version), warnings };
         return existing is null ? Results.Created($"/api/recipes/{recipe.Id}", view) : Results.Ok(view);
     }

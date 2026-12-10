@@ -46,21 +46,20 @@ public static class KioskPlaylistEndpoints
             sessions.Leave(http);
             return Results.NoContent();
         }).MarkConfigurationWrite();
-        group.MapPost("", (KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            SaveAsync(null, request, http, factory, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
-        group.MapPut("/{id:int}", (int id, KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            SaveAsync(id, request, http, factory, runtimeFactory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
-        group.MapDelete("/{id:int}", async (int id, long? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapPost("", (KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+            SaveAsync(null, request, http, factory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        group.MapPut("/{id:int}", (int id, KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+            SaveAsync(id, request, http, factory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        group.MapDelete("/{id:int}", async (int id, long? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var row = await db.KioskPlaylists.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
             if (revision is long expected && expected != row.UpdatedTs) return Results.Conflict(new { message = "播放列表已被他人修改，请刷新后重试" });
             var before = View(row);
             db.KioskPlaylists.Remove(row);
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除 Kiosk 播放列表 {row.Name}", "KioskPlaylist", row.Id, before, null));
-            try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); }
+            Audit.Enqueue(db, http, $"删除 Kiosk 播放列表 {row.Name}", "KioskPlaylist", row.Id, before, null);
+            try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "播放列表已被他人修改，请刷新后重试" }); }
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
@@ -68,7 +67,7 @@ public static class KioskPlaylistEndpoints
 
     private static async Task<IResult> SaveAsync(
         int? id, KioskPlaylistRequest request, HttpContext http,
-        IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+        IDbContextFactory<ConfigDbContext> factory, CancellationToken ct)
     {
         var name = request.Name?.Trim() ?? "";
         if (name.Length is 0 or > 100) return EndpointHelpers.BadRequest("名称须为 1～100 个字符");
@@ -77,7 +76,6 @@ public static class KioskPlaylistEndpoints
             return EndpointHelpers.BadRequest(parseError!);
 
         await using var db = await factory.CreateDbContextAsync(ct);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var published = (await db.ProcessScreens.AsNoTracking()
             .Where(x => ids.Contains(x.Id) && x.PublishedJson != null)
             .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
@@ -109,14 +107,17 @@ public static class KioskPlaylistEndpoints
         row.MonitorOnly = request.MonitorOnly;
         row.UpdatedTs = Math.Max(ScadaTime.NowMs(), row.UpdatedTs + 1);
         row.UpdatedBy = http.User.GetUserName();
-        try { await db.SaveChangesAsync(ct); }
+        var auditAfter = View(row);
+        Audit.Enqueue(db, http, $"{(id is null ? "新建" : "保存")} Kiosk 播放列表 {row.Name}", "KioskPlaylist",
+            id is null ? null : row.Id, before, auditAfter, lateTargetId: id is null ? () => row.Id : null);
+        // KioskPlaylist 实现 IAuditedEntity：不抑制会再多一条「新建/保存 Kiosk 播放列表」的自动审计，
+        // 同一次保存出现两行。业务化文案已带改动前后，保留它并关掉自动那条。
+        try { using (AuditContext.Suppress()) await db.SaveChangesAsync(ct); }
         catch (DbUpdateException)
         {
             return EndpointHelpers.BadRequest("已存在同名播放列表");
         }
         var after = View(row);
-        runtime.OperationLogs.Add(Audit.Change(http, $"{(id is null ? "新建" : "保存")} Kiosk 播放列表 {row.Name}", "KioskPlaylist", row.Id, before, after));
-        await runtime.SaveChangesAsync(ct);
         return id is null ? Results.Created($"/api/kiosk-playlists/{row.Id}", after) : Results.Ok(after);
     }
 

@@ -58,13 +58,12 @@ public static class AssetEndpoints
             if (keyword is { Length: > 0 })
                 rows = rows.Where(x => $"{x.Code} {x.Name} {x.Category} {x.Model} {x.SerialNumber} {x.Location}".Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
             return Results.Ok(rows.Where(x => access.Has(Permission.View, x.AreaId)).ToList());
-        });
+        }).Produces<List<Asset>>();
 
         group.MapPost("", async (
             AssetRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var areaId = request.AreaId ?? Area.DefaultId;
             if (request.DeviceId is int deviceId)
             {
@@ -89,21 +88,18 @@ public static class AssetEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             if (await db.Assets.AnyAsync(x => x.Code == asset.Code, ct)) return EndpointHelpers.BadRequest("资产编号已存在");
             db.Assets.Add(asset);
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException) { return EndpointHelpers.BadRequest("资产编号已存在"); }
             if (retiring)
-            {
-                runtime.OperationLogs.Add(Audit.Change(http, $"资产报废：{asset.Code}（{retireReason}）", "Asset", asset.Id, null, asset));
-                await runtime.SaveChangesAsync(ct);
-            }
+                Audit.Enqueue(db, http, $"资产报废：{asset.Code}（{retireReason}）", "Asset", null, null, asset, lateTargetId: () => asset.Id);
+            // 报废已有专门文案：抑制自动那条，否则一次创建会落「创建资产」+「资产报废」两行。
+            try { using (retiring ? AuditContext.Suppress() : null) await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException) { return EndpointHelpers.BadRequest("资产编号已存在"); }
             return Results.Created($"/api/assets/{asset.Id}", asset);
-        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<Asset>(StatusCodes.Status201Created);
 
         group.MapPut("/{id:int}", async (
             int id, AssetRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var asset = await db.Assets.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (asset is null) return Results.NotFound();
             if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"修改设备资产 #{id}") is { } denied) return denied;
@@ -129,15 +125,15 @@ public static class AssetEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             if (await db.Assets.AnyAsync(x => x.Id != id && x.Code == asset.Code, ct)) return EndpointHelpers.BadRequest("资产编号已存在");
             if (retiring)
-                runtime.OperationLogs.Add(Audit.Change(http, $"资产报废：{asset.Code}（{retireReason}）", "Asset", asset.Id, before, asset));
+                Audit.Enqueue(db, http, $"资产报废：{asset.Code}（{retireReason}）", "Asset", asset.Id, before, asset);
             try
             {
-                await db.SaveChangesAsync(ct);
-                if (retiring) await runtime.SaveChangesAsync(ct);
+                // 同创建：报废时用专门文案，抑制泛化的「修改资产」。
+                using (retiring ? AuditContext.Suppress() : null) await db.SaveChangesAsync(ct);
             }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("资产编号已存在"); }
             return Results.Ok(asset);
-        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<Asset>();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -175,7 +171,7 @@ public static class AssetEndpoints
             if (keyword is { Length: > 0 })
                 rows = rows.Where(x => $"{x.Number} {x.Title} {x.Assignee} {x.Reporter}".Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
             return Results.Ok(rows.Where(x => access.Has(Permission.View, x.AreaId)).ToList());
-        });
+        }).Produces<List<MaintenanceWorkOrder>>();
 
         group.MapPost("", async (
             WorkOrderRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -200,7 +196,7 @@ public static class AssetEndpoints
             db.MaintenanceWorkOrders.Add(order);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/work-orders/{order.Id}", order);
-        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession().Produces<MaintenanceWorkOrder>(StatusCodes.Status201Created);
 
         group.MapPut("/{id:int}", async (
             int id, WorkOrderRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -224,13 +220,12 @@ public static class AssetEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             await db.SaveChangesAsync(ct);
             return Results.Ok(order);
-        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession();
+        }).RequireAuthorization(AccessPolicies.Configure).RequireControlSession().Produces<MaintenanceWorkOrder>();
 
         group.MapPost("/{id:int}/status", async (
             int id, WorkOrderStatusRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var order = await db.MaintenanceWorkOrders.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (order is null) return Results.NotFound();
             if (await EndpointHelpers.RequireAreaAsync(http, order.AreaId, Permission.Control, $"更新维护工单状态 #{id}") is { } denied) return denied;
@@ -265,24 +260,22 @@ public static class AssetEndpoints
             order.Status = request.Status; order.UpdatedTs = now; order.UpdatedBy = http.User.GetUserName();
             var error = AssetValidation.WorkOrder(order);
             if (error is not null) return EndpointHelpers.BadRequest(error);
-            runtime.OperationLogs.Add(Audit.Change(http, $"维护工单状态：{order.Number} → {order.Status}", "MaintenanceWorkOrder", order.Id, before, order));
             // 业务事件已有专门文案；抑制拦截器，避免同一改动及其连带的资产状态同步各落一行。
             using (Scada.Core.Security.AuditContext.Suppress())
             {
+                Audit.Enqueue(db, http, $"维护工单状态：{order.Number} → {order.Status}", "MaintenanceWorkOrder", order.Id, before, order);
                 await db.SaveChangesAsync(ct);
                 await SyncAssetStatusAsync(db, order.AssetId, ct);
                 await db.SaveChangesAsync(ct);
             }
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(order);
-        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession().Produces<MaintenanceWorkOrder>();
 
         group.MapPost("/{id:int}/parts", async (
             int id, WorkOrderPartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             if (!double.IsFinite(request.Quantity) || request.Quantity <= 0) return EndpointHelpers.BadRequest("领用数量须大于 0");
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             // 库存是读改写热点：IMMEDIATE 事务先拿写锁，避免两个请求基于同一旧库存各扣一次。
             await using var tx = await BeginWriteAsync(db, ct);
             var order = await db.MaintenanceWorkOrders.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -299,12 +292,14 @@ public static class AssetEndpoints
                 PartId = part.Id, Type = SparePartMovementType.Out, Quantity = request.Quantity, BalanceAfter = part.Stock,
                 WorkOrderId = order.Id, Operator = http.User.GetUserName(), Note = request.Note?.Trim() ?? "", Ts = now
             });
-            runtime.OperationLogs.Add(Audit.Change(http, $"工单领用备件：{order.Number} / {part.Name} × {request.Quantity:0.###}",
-                "SparePartMovement", part.Id, new { stock = part.Stock + request.Quantity }, new { stock = part.Stock, orderId = order.Id }));
             // 业务事件已有专门文案；抑制拦截器，避免库存改动再落一行泛化的“修改备件”。
-            using (Scada.Core.Security.AuditContext.Suppress()) await db.SaveChangesAsync(ct);
+            using (Scada.Core.Security.AuditContext.Suppress())
+            {
+                Audit.Enqueue(db, http, $"工单领用备件：{order.Number} / {part.Name} × {request.Quantity:0.###}",
+                    "SparePartMovement", part.Id, new { stock = part.Stock + request.Quantity }, new { stock = part.Stock, orderId = order.Id });
+                await db.SaveChangesAsync(ct);
+            }
             await tx.CommitAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(new { partId = part.Id, stock = part.Stock, balanceAfter = part.Stock });
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
@@ -316,7 +311,7 @@ public static class AssetEndpoints
             if (order is null || !(await http.GetAccessAsync()).Has(Permission.View, order.AreaId)) return Results.NotFound();
             var rows = await db.SparePartMovements.AsNoTracking().Where(x => x.WorkOrderId == id).OrderByDescending(x => x.Ts).ToListAsync(ct);
             return Results.Ok(rows);
-        });
+        }).Produces<List<SparePartMovement>>();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -348,13 +343,12 @@ public static class AssetEndpoints
             if (keyword is { Length: > 0 })
                 rows = rows.Where(x => $"{x.Code} {x.Name} {x.Specification} {x.Location} {x.Supplier}".Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
             return Results.Ok(rows);
-        });
+        }).Produces<List<SparePart>>();
 
         group.MapPost("", async (
             SparePartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var now = ScadaTime.NowMs();
             var part = new SparePart
             {
@@ -370,13 +364,12 @@ public static class AssetEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("备件编号已存在"); }
             return Results.Created($"/api/spare-parts/{part.Id}", part);
-        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<SparePart>(StatusCodes.Status201Created);
 
         group.MapPut("/{id:int}", async (
             int id, SparePartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             Microsoft.Data.Sqlite.SqliteTransaction? tx = null;
             try
             {
@@ -410,32 +403,30 @@ public static class AssetEndpoints
                         PartId = part.Id, Type = SparePartMovementType.Adjust, Quantity = part.Stock, BalanceAfter = part.Stock,
                         Operator = http.User.GetUserName(), Note = reason, Ts = part.UpdatedTs
                     });
-                    runtime.OperationLogs.Add(Audit.Change(http, $"备件库存调整：{part.Name}", "SparePart", part.Id, new { stock = beforeStock }, new { stock = part.Stock, reason }));
                 }
                 try
                 {
                     if (stockChanged)
                     {
                         using var suppress = Scada.Core.Security.AuditContext.Suppress();
+                        Audit.Enqueue(db, http, $"备件库存调整：{part.Name}", "SparePart", part.Id, new { stock = beforeStock }, new { stock = part.Stock, reason });
                         await db.SaveChangesAsync(ct);
                     }
                     else await db.SaveChangesAsync(ct);
                     if (tx is not null) await tx.CommitAsync(ct);
                 }
                 catch (DbUpdateException) { return EndpointHelpers.BadRequest("备件编号已存在"); }
-                if (stockChanged) await runtime.SaveChangesAsync(ct);
                 return Results.Ok(part);
             }
             finally
             {
                 if (tx is not null) await tx.DisposeAsync();
             }
-        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<SparePart>();
 
         group.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var part = await db.SpareParts.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (part is null) return Results.NotFound();
             if (await db.SparePartMovements.AnyAsync(x => x.PartId == id, ct)) return EndpointHelpers.BadRequest("备件已有出入库流水，请停用而不是删除");
@@ -451,7 +442,7 @@ public static class AssetEndpoints
             if (!await db.SpareParts.AnyAsync(x => x.Id == id, ct)) return Results.NotFound();
             var rows = await db.SparePartMovements.AsNoTracking().Where(x => x.PartId == id).OrderByDescending(x => x.Ts).Take(500).ToListAsync(ct);
             return Results.Ok(rows);
-        });
+        }).Produces<List<SparePartMovement>>();
 
         group.MapPost("/{id:int}/movements", async (
             int id, SparePartMovementRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -460,7 +451,6 @@ public static class AssetEndpoints
             var error = AssetValidation.Movement(request.Type, request.Quantity, note);
             if (error is not null) return EndpointHelpers.BadRequest(error);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             // 与工单领用共用同一条串行化路径：先拿写锁再读库存。
             await using var tx = await BeginWriteAsync(db, ct);
             var part = await db.SpareParts.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -482,13 +472,15 @@ public static class AssetEndpoints
                 PartId = part.Id, Type = request.Type, Quantity = request.Quantity, BalanceAfter = part.Stock,
                 WorkOrderId = request.WorkOrderId, Operator = http.User.GetUserName(), Note = note, Ts = part.UpdatedTs
             });
-            runtime.OperationLogs.Add(Audit.Change(http, $"备件出入库：{part.Name} {request.Type}", "SparePart", part.Id, new { stock = before }, new { stock = part.Stock, request.Quantity }));
             // 业务事件已有专门文案；抑制拦截器，避免库存改动再落一行泛化的“修改备件”。
-            using (Scada.Core.Security.AuditContext.Suppress()) await db.SaveChangesAsync(ct);
+            using (Scada.Core.Security.AuditContext.Suppress())
+            {
+                Audit.Enqueue(db, http, $"备件出入库：{part.Name} {request.Type}", "SparePart", part.Id, new { stock = before }, new { stock = part.Stock, request.Quantity });
+                await db.SaveChangesAsync(ct);
+            }
             await tx.CommitAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(part);
-        }).RequireAuthorization(AccessPolicies.Control).MarkConfigurationWrite();
+        }).RequireAuthorization(AccessPolicies.Control).MarkConfigurationWrite().Produces<SparePart>();
     }
 
     private static async Task<Microsoft.Data.Sqlite.SqliteTransaction> BeginWriteAsync(ConfigDbContext db, CancellationToken ct)

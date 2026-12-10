@@ -25,6 +25,8 @@ public sealed record ScreenCommandRequest(int PublishedRevision, Guid? RequestId
 public sealed record ScreenThumbnailNode(string Id, string Type, double X, double Y, double Width, double Height, double Rotation, string Color, string? Text, IReadOnlyList<ScreenPoint>? Points);
 public sealed record ScreenThumbnail(double Width, double Height, string Background, bool Truncated, IReadOnlyList<ScreenThumbnailNode> Nodes);
 public sealed record ScreenTagScreen(int Id, string Name);
+/// <summary>测点 → 已发布画面索引的一行；用于运行端从报警直接跳转画面。</summary>
+public sealed record ScreenTagIndexEntry(int TagId, IReadOnlyList<ScreenTagScreen> Screens);
 
 public static class ScreenEndpoints
 {
@@ -124,8 +126,8 @@ public static class ScreenEndpoints
             }
             if (screens.Count > 0 && parsed == 0)
                 return Results.Json(new { message = "已发布画面都无法解析" }, statusCode: StatusCodes.Status500InternalServerError);
-            return Results.Ok(index.OrderBy(x => x.Key).Select(x => new { tagId = x.Key, screens = x.Value }));
-        });
+            return Results.Ok(index.OrderBy(x => x.Key).Select(x => new ScreenTagIndexEntry(x.Key, x.Value)).ToList());
+        }).Produces<IReadOnlyList<ScreenTagIndexEntry>>();
 
         group.MapGet("/folders", async (int? areaId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {

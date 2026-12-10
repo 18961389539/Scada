@@ -56,7 +56,6 @@ public static class ControlEndpoints
             if (!(await http.GetAccessAsync()).CanTag(Permission.Configure, tagId))
                 return await Audit.ForbidAsync(http, $"配置控制策略：测点 #{tagId}", "无该测点区域的配置权限", "ControlPoint", tagId);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var tag = await db.Tags.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tagId, ct);
             if (tag is null) return Results.NotFound();
             if (tag.Kind != TagKind.Physical || !tag.Writable) return EndpointHelpers.BadRequest("只有可写的采集测点可以配置控制策略");
@@ -77,9 +76,8 @@ public static class ControlEndpoints
             point.LimitMin = request.LimitMin; point.LimitMax = request.LimitMax; point.MaxStep = request.MaxStep;
             point.FeedbackExpression = Blank(request.FeedbackExpression); point.FeedbackTimeoutMs = request.FeedbackTimeoutMs;
             point.UpdatedTs = ScadaTime.NowMs(); point.UpdatedBy = http.User.GetUserName();
-            runtime.OperationLogs.Add(Audit.Change(http, $"配置控制策略：{tag.Name}", "ControlPoint", tagId, before, Copy(point)));
+            Audit.Enqueue(db, http, $"配置控制策略：{tag.Name}", "ControlPoint", tagId, before, Copy(point));
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.Ok(point);
         }).MarkConfigurationWrite();
         group.MapDelete("/points/{tagId:int}", async (int tagId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -87,13 +85,11 @@ public static class ControlEndpoints
             if (!(await http.GetAccessAsync()).CanTag(Permission.Configure, tagId))
                 return await Audit.ForbidAsync(http, $"删除控制策略：测点 #{tagId}", "无该测点区域的配置权限", "ControlPoint", tagId);
             await using var db = await factory.CreateDbContextAsync(ct);
-            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var point = await db.ControlPoints.SingleOrDefaultAsync(x => x.TagId == tagId, ct);
             if (point is null) return Results.NotFound();
             db.ControlPoints.Remove(point);
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除控制策略：测点 #{tagId}", "ControlPoint", tagId, Copy(point), null));
+            Audit.Enqueue(db, http, $"删除控制策略：测点 #{tagId}", "ControlPoint", tagId, Copy(point), null);
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
         }).MarkConfigurationWrite();
 
@@ -292,9 +288,8 @@ public static class ControlEndpoints
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, sequence.AreaId)) return await Audit.ForbidAsync(http, $"删除顺控 {sequence.Name}", "无该区域的配置权限", "ControlSequence", id);
             if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == id && x.Status == ControlRunStatus.Running, ct)) return Results.Conflict(new { message = "顺控正在运行" });
             db.ControlSequences.Remove(sequence);
-            runtime.OperationLogs.Add(Audit.Change(http, $"删除顺控 {sequence.Name}", "ControlSequence", id, View(sequence), null));
+            Audit.Enqueue(db, http, $"删除顺控 {sequence.Name}", "ControlSequence", id, View(sequence), null);
             await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
             return Results.NoContent();
         }).MarkConfigurationWrite();
         group.MapPost("/sequences/{id:int}/check-start", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, BatchConfirmationStore confirmations, ControlWorkflowService workflow, CancellationToken ct) =>
@@ -343,14 +338,14 @@ public static class ControlEndpoints
             var more = rows.Count > 200;
             if (more) rows.RemoveAt(rows.Count - 1);
             EndpointHelpers.MarkPage(http, more, rows.Count > 0 ? rows[^1].Id : null);
-            return Results.Ok(rows.Select(RunView));
+            return Results.Ok(rows.Select(row => RunView(row)));
         });
         group.MapGet("/runs/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var run = await runtime.ControlSequenceRuns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-            return run is null || !(await http.GetAccessAsync()).Has(Permission.View, run.AreaId) ? Results.NotFound() : Results.Ok(RunView(run, includeDefinition: true));
+            return run is null || !(await http.GetAccessAsync()).Has(Permission.View, run.AreaId) ? Results.NotFound() : Results.Ok(RunView(run, includeDefinition: true, includePasses: true));
         });
         group.MapPost("/runs/{id:int}/abort", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlWorkflowService workflow, CancellationToken ct) =>
         {
@@ -515,10 +510,12 @@ public static class ControlEndpoints
         if (unitError is not null) return EndpointHelpers.BadRequest(unitError);
         sequence.Name = name; sequence.AreaId = request.AreaId; sequence.UnitId = request.UnitId is > 0 ? request.UnitId : null; sequence.Description = Blank(request.Description); sequence.DualApproval = request.DualApproval;
         sequence.StepsJson = JsonSerializer.Serialize(steps, ControlWorkflowService.Json); sequence.UpdatedTs = ScadaTime.NowMs(); sequence.UpdatedBy = http.User.GetUserName();
+        var auditAfter = View(sequence);
+        Audit.Enqueue(db, http, action, "ControlSequence", existing is null ? null : sequence.Id, before, auditAfter,
+            lateTargetId: existing is null ? () => sequence.Id : null);
         await db.SaveChangesAsync(ct);
-        runtime.OperationLogs.Add(Audit.Change(http, action, "ControlSequence", sequence.Id, before, View(sequence)));
-        await runtime.SaveChangesAsync(ct);
-        return existing is null ? Results.Created($"/api/control/sequences/{sequence.Id}", View(sequence)) : Results.Ok(View(sequence));
+        var after = View(sequence);
+        return existing is null ? Results.Created($"/api/control/sequences/{sequence.Id}", after) : Results.Ok(after);
     }
 
     // 顺控步骤图校验（接口与工程导入共用）。
@@ -531,12 +528,22 @@ public static class ControlEndpoints
 
     private static object View(ControlSequence x) => new { x.Id, x.Name, x.AreaId, x.UnitId, x.Description, x.DualApproval, x.Revision, x.UpdatedTs, x.UpdatedBy, steps = ControlWorkflowService.Steps(x) };
     // 列表不带定义快照：顺控页按秒轮询，一次最多 200 条，整图放进列表会把轮询撑大。打开流程图时走单条接口。
-    private static object RunView(ControlSequenceRun x, bool includeDefinition = false)
+    // 列表接口每 1 秒被轮询一次，每次最多 200 条运行；历史明细只给详情接口，避免列表响应随循环次数膨胀。
+    private static object RunView(ControlSequenceRun x, bool includeDefinition = false, bool includePasses = false)
     {
-        var steps = JsonSerializer.Deserialize<List<ControlStepResult>>(x.StepsJson, ControlWorkflowService.Json);
+        var steps = ReadSteps(x.StepsJson);
+        if (!includePasses)
+            foreach (var step in steps) step.Recent = [];
         if (!includeDefinition)
             return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps };
         return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, definition = DefinitionOf(x) };
+    }
+
+    // StepsJson 来自历史运行，可能为空或损坏：单条坏数据不能让整个运行列表 500，也不能让前端拿到 null。
+    private static List<ControlStepResult> ReadSteps(string json)
+    {
+        try { return JsonSerializer.Deserialize<List<ControlStepResult>>(json, ControlWorkflowService.Json) ?? []; }
+        catch (JsonException) { return []; }
     }
 
     private static List<ControlSequenceStep>? DefinitionOf(ControlSequenceRun x)

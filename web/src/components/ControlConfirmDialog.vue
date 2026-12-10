@@ -1,27 +1,27 @@
 <template>
-  <el-dialog v-model="visible" :title="$t('controlConfirmDialog.kdee660')" width="480px" append-to-body data-test="control-confirm" @update:model-value="finish(false)">
+  <el-dialog v-model="visible" :title="$t('controlConfirmDialog.controlConfirmation')" width="480px" append-to-body data-test="control-confirm" @update:model-value="finish(false)">
     <div v-loading="loading">
       <el-descriptions v-if="check" :column="1" size="small" border>
-        <el-descriptions-item :label="$t('controlConfirmDialog.kf3ea6d')">{{ title }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('controlConfirmDialog.k8cff1c')">{{ check.tagName }}（#{{ check.tagId }}）</el-descriptions-item>
-        <el-descriptions-item :label="$t('controlConfirmDialog.kd49433')"><strong>{{ currentLabel }} → {{ value }}</strong></el-descriptions-item>
+        <el-descriptions-item :label="$t('controlConfirmDialog.actions')">{{ title }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('controlConfirmDialog.tags')">{{ check.tagName }}（#{{ check.tagId }}）</el-descriptions-item>
+        <el-descriptions-item :label="$t('controlConfirmDialog.currentValueTargetValue')"><strong>{{ currentLabel }} → {{ value }}</strong></el-descriptions-item>
         <el-descriptions-item v-if="check.qualityReason" :label="$t('controlConfirmDialog.quality')">{{ check.qualityReason }}</el-descriptions-item>
-        <el-descriptions-item v-if="check.limitMin != null || check.limitMax != null" :label="$t('controlConfirmDialog.kb3bb3c')">[{{ check.limitMin ?? '-' }}, {{ check.limitMax ?? '-' }}]</el-descriptions-item>
-        <el-descriptions-item v-if="check.maxStep != null" :label="$t('controlConfirmDialog.k2a415d')">{{ check.maxStep }}</el-descriptions-item>
-        <el-descriptions-item v-if="check.feedback" :label="$t('controlConfirmDialog.k463dc4')">{{ check.feedback }}</el-descriptions-item>
-        <el-descriptions-item :label="$t('controlConfirmDialog.k0e9ffe')">{{ check.mode === 'Local' ? $t('controlConfirmDialog.kee521f') : $t('controlConfirmDialog.k801947') }}</el-descriptions-item>
-        <el-descriptions-item v-if="check.lockouts.length" :label="$t('controlConfirmDialog.k8d2356')">{{ check.lockouts.join('；') }}</el-descriptions-item>
+        <el-descriptions-item v-if="check.limitMin != null || check.limitMax != null" :label="$t('controlConfirmDialog.operatingLimits')">[{{ check.limitMin ?? '-' }}, {{ check.limitMax ?? '-' }}]</el-descriptions-item>
+        <el-descriptions-item v-if="check.maxStep != null" :label="$t('controlConfirmDialog.maxChangePerStep')">{{ check.maxStep }}</el-descriptions-item>
+        <el-descriptions-item v-if="check.feedback" :label="$t('controlConfirmDialog.feedbackCondition')">{{ check.feedback }}</el-descriptions-item>
+        <el-descriptions-item :label="$t('controlConfirmDialog.controlOwnership')">{{ check.mode === 'Local' ? $t('controlConfirmDialog.local') : $t('controlConfirmDialog.remote') }}</el-descriptions-item>
+        <el-descriptions-item v-if="check.lockouts.length" :label="$t('controlConfirmDialog.tagOut')">{{ check.lockouts.join('；') }}</el-descriptions-item>
       </el-descriptions>
       <el-alert v-if="checkError" :title="checkError" type="error" :closable="false" show-icon style="margin-top: 8px" data-test="control-check-error" />
       <el-alert v-for="r in check?.refusals ?? []" :key="r" :title="r" type="error" :closable="false" show-icon style="margin-top: 8px" data-test="control-refusal" />
       <el-alert v-if="check && !check.refusals.length && check.dualApproval" type="warning" :closable="false" show-icon style="margin-top: 8px"
-        :title="$t('controlConfirmDialog.k21e633')" />
+        :title="$t('controlConfirmDialog.tagRequiresDualApprovalAfter')" />
       <el-alert v-if="check && !check.refusals.length && !check.dualApproval" type="info" :closable="false" show-icon style="margin-top: 8px"
-        :title="$t('controlConfirmDialog.k63bcfd')" />
+        :title="$t('controlConfirmDialog.afterConfirmationValuesWrittenSequentially')" />
     </div>
     <template #footer>
-      <el-button @click="finish(false)">{{ $t('controlConfirmDialog.k4d0b46') }}</el-button>
-      <el-button type="primary" :disabled="!check || check.refusals.length > 0" data-test="control-confirm-ok" @click="finish(true)">{{ check?.dualApproval ? $t('controlConfirmDialog.k61385c') : $t('controlConfirmDialog.k00bb4a') }}</el-button>
+      <el-button @click="finish(false)">{{ $t('controlConfirmDialog.cancel') }}</el-button>
+      <el-button type="primary" :disabled="!check || check.refusals.length > 0" data-test="control-confirm-ok" @click="finish(true)">{{ check?.dualApproval ? $t('controlConfirmDialog.submitApproval') : $t('controlConfirmDialog.confirmDownload') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -34,7 +34,7 @@ import { errorMessage } from '../api/http'
 import { tr } from '../i18n'
 
 const visible = ref(false), loading = ref(false), check = ref<ControlCheck | null>(null), checkError = ref(''), title = ref(''), value = ref<number | string>(0)
-const currentLabel = computed(() => controlConfirmCurrentLabel(controlConfirmKind(value.value), check.value?.current, tr('controlConfirmDialog.kb20e33'), check.value?.qualityReason))
+const currentLabel = computed(() => controlConfirmCurrentLabel(controlConfirmKind(value.value), check.value?.current, tr('controlConfirmDialog.noValidValue'), check.value?.qualityReason))
 let resolver: ((ok: boolean) => void) | null = null
 let generation = 0
 
@@ -52,7 +52,7 @@ function open(tagId: number, target: number | string, label: string, loaded?: Co
   void request.then(result => {
     if (currentGeneration === generation) check.value = result
   }).catch(e => {
-    if (currentGeneration === generation) checkError.value = errorMessage(e, tr('controlConfirmDialog.k831e7c'))
+    if (currentGeneration === generation) checkError.value = errorMessage(e, tr('controlConfirmDialog.controlCheckFailed'))
   }).finally(() => {
     if (currentGeneration === generation) loading.value = false
   })

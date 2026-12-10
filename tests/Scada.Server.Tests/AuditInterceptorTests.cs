@@ -96,7 +96,7 @@ public sealed class AuditInterceptorTests : IClassFixture<AuditInterceptorTests.
 
         var updated = await admin.PutAsJsonAsync($"/api/tags/{id}", new
         {
-            deviceId = _site.DeviceA, name, description = "改过描述", area = "HoldingRegister", address = 0,
+            deviceId = _site.DeviceA, name, description = "改过描述", area = "HoldingRegister", address = _site.NextTagAddress(),
             dataType = "Float", scale = 1.0, offset = 0.0, writable = true, archiveMode = "None",
             deadband = 0.0, archivePeriodSec = 600
         });

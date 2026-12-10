@@ -58,10 +58,15 @@ public sealed class ProtocolRegistryConsistencyTests
 
     private static string SourcePath([CallerFilePath] string source = "")
     {
-        for (var dir = new DirectoryInfo(Path.GetDirectoryName(source) ?? "."); dir is not null; dir = dir.Parent)
+        // 发布构建会把 CallerFilePath 映射成 /_/... 的确定性路径；本地解析不到时从测试工作目录向上找仓库根。
+        foreach (var start in new[] { Path.GetDirectoryName(source), Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
         {
-            var candidate = Path.Combine(dir.FullName, "src", "Scada.Collector", "DeviceDriverFactory.cs");
-            if (File.Exists(candidate)) return candidate;
+            if (string.IsNullOrEmpty(start)) continue;
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+            {
+                var candidate = Path.Combine(dir.FullName, "src", "Scada.Collector", "DeviceDriverFactory.cs");
+                if (File.Exists(candidate)) return candidate;
+            }
         }
         throw new InvalidOperationException("DeviceDriverFactory.cs not found");
     }

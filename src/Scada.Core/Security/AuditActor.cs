@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Scada.Core.Security;
 
 /// <summary>
@@ -19,8 +21,37 @@ public static class AuditContext
 {
     private static readonly AsyncLocal<AuditActor?> Actor = new();
     private static readonly AsyncLocal<int> Depth = new();
+    // 本次请求写进过审计发件箱：请求结束前由端点过滤器补一次内联投递。
+    // AsyncLocal 直接赋新值只在被调用方可见，过滤器在 next 之后读不到；
+    // 这里传的是一个可变引用，调用方与被调用方改的是同一个对象。
+    private static readonly AsyncLocal<StrongBox<bool>?> PendingFlush = new();
 
     public static AuditActor Current => Actor.Value ?? AuditActor.System;
+
+    /// <summary>请求级作用域：分配一个待投递标记，释放时恢复上一层的标记。</summary>
+    public static IDisposable BeginRequest()
+    {
+        var previous = PendingFlush.Value;
+        PendingFlush.Value = new StrongBox<bool>(false);
+        return new Restore(() => PendingFlush.Value = previous);
+    }
+
+    public static void MarkPendingFlush()
+    {
+        if (PendingFlush.Value is { } box) box.Value = true;
+    }
+
+    public static bool ConsumePendingFlush()
+    {
+        if (PendingFlush.Value is not { Value: true } box) return false;
+        box.Value = false;
+        return true;
+    }
+
+    public static void ResetPendingFlush()
+    {
+        if (PendingFlush.Value is { } box) box.Value = false;
+    }
 
     /// <summary>工程导入这类批量操作会一次性改动上千行，逐行写审计会淹没有效信息，也拖慢事务。</summary>
     public static bool Suppressed => Depth.Value > 0;

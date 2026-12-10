@@ -1,7 +1,8 @@
+import type { components } from './contract'
 import { http } from './http'
 
-export type OeeLossCategory = 'Availability' | 'Performance' | 'Quality'
-export type LineState = 'Unknown' | 'Running' | 'Stopped' | 'Fault' | 'Setup'
+export type OeeLossCategory = NonNullable<components['schemas']['OeeLossCategory']>
+export type LineState = NonNullable<components['schemas']['LineState']>
 
 export interface ProductionLine {
   id: number; name: string; areaId: number; description?: string | null

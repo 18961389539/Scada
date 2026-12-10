@@ -90,7 +90,8 @@ public sealed class ExternalOpcUaTests : IClassFixture<ExternalOpcUaTests.OpcSit
         ];
         for (var i = 0; i < qualities.Length; i++)
         {
-            var ts = ScadaTime.NowMs() - 60_000 - i;
+            // 必须落在陈旧阈值（至少 15 秒）以内，否则合格值会先被 TagFreshness 判成 Bad。
+            var ts = ScadaTime.NowMs() - i;
             var sample = new TagValue(_site.TagA, 11.5 + i, qualities[i].Quality, ts, i % 2 == 0 ? ts - 10_000 : null);
             cache.Set(sample);
             var read = await anonSession.ReadAsync(null, 0, TimestampsToReturn.Both,

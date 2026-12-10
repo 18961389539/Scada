@@ -47,6 +47,9 @@ public sealed class TemplateCommandDualEntryTests(McpConfigurationTests.Site sit
 
         var created = await Ok(await rest.PostAsJsonAsync("/api/report-templates", ReportBody(restName)));
         var restId = created.GetProperty("id").GetInt32();
+        // 模板实现 IAuditedEntity：手工审计带改动明细，自动那条必须被抑制，否则一次保存两行同文案。
+        Assert.Equal(1, await runtime.OperationLogs.CountAsync(
+            x => x.TargetType == "ReportTemplate" && x.TargetId == restId.ToString() && x.Action.StartsWith("创建报表模板")));
         Assert.True(await runtime.OperationLogs.AsNoTracking().AnyAsync(
             x => x.TargetType == "ReportTemplate" && x.TargetId == restId.ToString() && x.Action.StartsWith("创建报表模板") && x.UserName == "admin"));
 

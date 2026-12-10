@@ -12,6 +12,7 @@ namespace Scada.Server.Tests;
 
 // 主备集成测试：在本机以两个独立进程启动两个中心实例（各自的数据目录、共享仲裁目录），
 // 验证选主、备机只读/不接网关、配置与历史复制、手动切换、主机被杀后自动接管、原主机重启后回到备机，且全程无双主。
+[Collection("ha-cluster")]
 public sealed class HaClusterTests : IAsyncLifetime
 {
     private const string Key = "ha-cluster-tests-shared-key-0123456789abcdef";

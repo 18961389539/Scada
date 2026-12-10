@@ -528,12 +528,14 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         // 串行停 100 台设备最坏要等 100 × 5 秒，必然超过宿主停机预算：并行执行，每台各自限时。
         await Parallel.ForEachAsync(ids, new ParallelOptions { MaxDegreeOfParallelism = 8 }, async (deviceId, _) => await StopWorkerAsync(deviceId));
 
-        if (_workerCts is not null)
+        // 先摘掉字段再取消：重建与停机可能同时走到这里，避免第二个调用把字段置空后第一个调用 Dispose 到 null。
+        var workerCts = _workerCts;
+        _workerCts = null;
+        if (workerCts is not null)
         {
-            try { await _workerCts.CancelAsync(); }
+            try { await workerCts.CancelAsync(); }
             catch (ObjectDisposedException) { }
-            _workerCts.Dispose();
-            _workerCts = null;
+            workerCts.Dispose();
         }
 
         _workers.Clear();

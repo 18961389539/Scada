@@ -70,3 +70,22 @@ test('ops page shows standalone HA, runs a backup with restore drill and metrics
   const audit = await (await request.get(`/api/logs?keyword=${encodeURIComponent('备份并演练')}`, { headers })).json()
   expect(audit.items.length).toBeGreaterThan(0)
 })
+
+test('ops page shows health warnings even when redundancy is disabled', async ({ page, request }) => {
+  const session = await auth(request)
+  await page.route('**/api/health', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      warnings: [{ code: 'audit_outbox_failed', message: '审计投递连续失败 2 次（最近：database is locked）' }]
+    })
+  }))
+  await signIn(page, session)
+  await page.goto('/ops')
+  // 单机部署也要能看到 /health 的告警：原先这段只在“主备已启用”的分支里渲染。
+  await expect(page.locator('[data-test=ha-standalone]')).toBeVisible()
+  const panel = page.locator('[data-test=ops-health-panel]')
+  await expect(panel).toContainText('系统告警')
+  const warning = page.locator('[data-test=ops-health-warning]')
+  await expect(warning).toContainText('审计投递连续失败 2 次')
+  await expect(warning).toContainText('audit_outbox_failed')
+})

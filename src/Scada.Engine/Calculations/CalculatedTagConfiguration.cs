@@ -6,6 +6,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Data.RuntimeCleanup;
 
 namespace Scada.Engine.Calculations;
@@ -61,7 +62,6 @@ public sealed class CalculatedTagConfiguration(IDbContextFactory<ConfigDbContext
     {
         var candidate = Map(request, id ?? 0); Validate(candidate);
         await using var db = await factory.CreateDbContextAsync(ct); await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         Tag tag; string? before = null;
         if (id is int existing)
         {
@@ -81,9 +81,10 @@ public sealed class CalculatedTagConfiguration(IDbContextFactory<ConfigDbContext
         var inputs = plan.Single(x => x.Tag.Id == tag.Id).Expression.Dependencies;
         await db.TagDependencies.Where(x => x.TagId == tag.Id).ExecuteDeleteAsync(ct);
         db.TagDependencies.AddRange(inputs.Select(x => new TagDependency { TagId = tag.Id, InputTagId = x }));
-        Audit(runtime, tag, id is null ? "创建计算测点" : "修改计算测点", before, JsonSerializer.Serialize(tag), userId, userName);
+        var auditRow = AuditOutbox.Enqueue(db, Audit(tag, id is null ? "创建计算测点" : "修改计算测点", before, JsonSerializer.Serialize(tag), userId, userName));
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
-        await runtime.SaveChangesAsync(ct); return tag;
+        await DeliverAuditAsync(auditRow, ct);
+        return tag;
     }
     public async Task DeleteAsync(int id, long revision, int userId, string userName, CancellationToken ct)
     {
@@ -92,18 +93,29 @@ public sealed class CalculatedTagConfiguration(IDbContextFactory<ConfigDbContext
         var tag = await db.Tags.SingleOrDefaultAsync(x => x.Id == id && x.Kind == TagKind.Calculated, ct) ?? throw new CalculationRequestException(404, "计算测点不存在");
         if (revision != tag.CalculationRevision) throw new CalculationRequestException(409, "计算定义已变化，请重新读取后核对");
         if (await db.TagDependencies.AnyAsync(x => x.InputTagId == id, ct)) throw new CalculationRequestException(409, "测点仍被其他计算定义引用，请先修改依赖定义");
-        Audit(runtime, tag, "删除计算测点", JsonSerializer.Serialize(tag), null, userId, userName);
+        var auditRow = AuditOutbox.Enqueue(db, Audit(tag, "删除计算测点", JsonSerializer.Serialize(tag), null, userId, userName));
         db.Tags.Remove(tag);
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        await runtime.SaveChangesAsync(ct);
+        await AuditOutbox.TryDeliverAsync(runtime, [auditRow], ct);
         cache.Remove(id);
         await RuntimeCleanupExecutor.AfterDeletedAsync(runtime, "Tag", [id], ct);
     }
-    private static void Audit(RuntimeDbContext runtime, Tag tag, string action, string? before, string? after, int userId, string userName) => runtime.OperationLogs.Add(new OperationLog
+    // 直接调用方不经过 HTTP 过滤器：事务提交后补投一次，保持审计立即可见。
+    private async Task DeliverAuditAsync(AuditOutboxEntry row, CancellationToken ct)
+    {
+        try
+        {
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            await AuditOutbox.TryDeliverAsync(runtime, [row], ct);
+        }
+        catch (Exception) { /* 发件箱行已提交，后台服务会重试。 */ }
+    }
+
+    private static OperationLog Audit(Tag tag, string action, string? before, string? after, int userId, string userName) => new()
     {
         UserId = userId, UserName = userName, TagId = tag.Id, Ts = ScadaTime.NowMs(), Action = $"{action}：{tag.Name}", OldValue = before, NewValue = after, Result = "成功",
         TargetType = "CalculatedTag", TargetId = tag.Id.ToString(),
         Details = Scada.Core.Security.AuditDiff.Compute(before is null ? null : JsonDocument.Parse(before).RootElement, after is null ? null : JsonDocument.Parse(after).RootElement)
-    });
+    };
 }

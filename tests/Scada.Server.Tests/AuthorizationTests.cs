@@ -276,8 +276,9 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
             AreaB = await IdAsync(await admin.PostAsJsonAsync("/api/areas", new { name = "B车间" }));
             DeviceA = await IdAsync(await admin.PostAsJsonAsync("/api/devices", DeviceRequest("A区设备", AreaA)));
             DeviceB = await IdAsync(await admin.PostAsJsonAsync("/api/devices", DeviceRequest("B区设备", AreaB)));
-            TagA = await IdAsync(await admin.PostAsJsonAsync("/api/tags", TagBody(DeviceA, "A温度")));
-            TagB = await IdAsync(await admin.PostAsJsonAsync("/api/tags", TagBody(DeviceB, "B温度")));
+            // 这两个种子测点保持地址 0：对外 Modbus/OPC 用例按 Fixed 地址断言；其余测试建点走唯一地址。
+            TagA = await IdAsync(await admin.PostAsJsonAsync("/api/tags", TagBody(DeviceA, "A温度", address: 0)));
+            TagB = await IdAsync(await admin.PostAsJsonAsync("/api/tags", TagBody(DeviceB, "B温度", address: 0)));
             var operate = await IdAsync(await admin.PostAsJsonAsync("/api/roles", new { name = "区域操作员", permissions = new[] { "View", "Control", "AckAlarm" } }));
             var configure = await IdAsync(await admin.PostAsJsonAsync("/api/roles", new { name = "区域配置员", permissions = new[] { "View", "Configure" } }));
             var opA = await CreateUserAsync(admin, "opA");
@@ -315,9 +316,14 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
             name, protocol = "ModbusTcp", host = "127.0.0.1", port = 1502, stationNumber = 1, byteOrder = "ABCD", pollIntervalMs = 1000, timeoutMs = 500, enabled = false, areaId = area
         };
 
-        public object TagBody(int deviceId, string name) => new
+        private int _nextTagAddress = 1000;
+
+        /// <summary>同一站点会在设备上反复建点；按 64 个寄存器留槽，Float/String 等不同长度都不会互相重叠。</summary>
+        public int NextTagAddress() => Interlocked.Add(ref _nextTagAddress, 64);
+
+        public object TagBody(int deviceId, string name, int? address = null) => new
         {
-            deviceId, name, area = "HoldingRegister", address = 0, dataType = "Float", scale = 1.0, offset = 0.0, writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
+            deviceId, name, area = "HoldingRegister", address = address ?? NextTagAddress(), dataType = "Float", scale = 1.0, offset = 0.0, writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
         };
 
         public object DeviceBody(JsonElement device, int? area, string? name = null, int? pollIntervalMs = null) => new
