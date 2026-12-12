@@ -10,6 +10,7 @@
       <router-link to="/console" class="screens-path-link" data-test="screens-open-console">{{ $t('screensView.openConsole') }}</router-link>
       <el-button v-if="admin" type="primary" :icon="Plus" data-test="screen-create" @click="create">{{ $t('screensView.newScreen') }}</el-button><el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('screensView.refresh') }}</el-button></div>
     <p class="tiny muted screens-path-hint" data-test="screens-path-hint">{{ $t('screensView.pathHint') }}</p>
+    <RoleTaskCards />
     <div class="screen-filters">
       <el-input v-model="search" clearable :prefix-icon="Search" :placeholder="$t('screensView.searchPlaceholder')" :aria-label="$t('screensView.searchPlaceholder')" class="screen-search" data-test="screens-search" />
       <el-select v-if="admin" v-model="status" :aria-label="$t('screensView.statusLabel')" class="screen-select" data-test="screens-status">
@@ -188,6 +189,7 @@ import { screenCardPrimaryAction } from '../screens/screenCardActions'
 import type { ScreenDocument, ScreenSummary } from '../screens/model'
 import { readCatalogMemory, toggleScreenFavorite } from '../screens/screenMemory'
 import { tr } from '../i18n'
+import RoleTaskCards from '../components/RoleTaskCards.vue'
 import QuickLayoutCreate from '../components/console/QuickLayoutCreate.vue'
 import ScreenRuntime from '../components/ScreenRuntime.vue'
 const auth = useAuthStore(), route = useRoute(), router = useRouter()
@@ -529,7 +531,7 @@ onBeforeUnmount(() => thumbObserver?.disconnect())
 .folder-tree { width: 220px; flex-shrink: 0; border-right: 1px solid var(--scada-border); padding: 8px; }
 .folder-tree-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .folder-item { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: inherit; padding: 6px 8px; cursor: pointer; border-radius: 4px; }
-.folder-item.active { background: var(--scada-tag-info-bg, #244d46); }
+.folder-item.active { background: var(--scada-tag-info-bg, #244d46); color: var(--el-color-white); font-weight: 600; }
 .folder-item-row { display: flex; align-items: center; }
 .screen-list { flex: 1; min-width: 0; }
 .screen-card { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(160px, .4fr) auto; align-items: center; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--scada-border); }

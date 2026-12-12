@@ -1,12 +1,22 @@
+import { siteSuffix } from './siteStorage'
+
 const LIMIT = 8
 
 function key(userName: string | null | undefined): string {
+  return `scada_nav_recent_${siteSuffix()}_${userName || 'anon'}`
+}
+
+function legacyKey(userName: string | null | undefined): string {
   return `scada_nav_recent_${userName || 'anon'}`
 }
 
 export function loadRecents(userName: string | null | undefined): string[] {
   try {
-    const raw = localStorage.getItem(key(userName))
+    let raw = localStorage.getItem(key(userName))
+    if (!raw) {
+      raw = localStorage.getItem(legacyKey(userName))
+      if (raw) localStorage.setItem(key(userName), raw)
+    }
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []

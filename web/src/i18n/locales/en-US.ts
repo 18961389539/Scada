@@ -87,6 +87,7 @@ export default {
   },
   trendsUx: {
     recentTags: 'Recently used', allTags: 'All tags',
+    backToAlarms: 'Back to alarms',
     limitReached: 'Limit of 50 tags reached; remove one before adding',
     alarmMarks: 'Dots mark alarm start, acknowledgment and return inside the queried range. Click a dot to open that alarm.',
     alarmMarksCapped: 'Too many alarms; only the latest {0} are marked.',
@@ -250,7 +251,7 @@ export default {
     modbusHelp: 'Modbus: check station number, register area and zero-based address. If connected values are incorrect, check data type and byte order.',
     protocolHelp: 'Check connection settings and addresses against the protocol manual. Diagnostics show whether configuration has taken effect.',
     verify: 'Verify again', setupDevice: 'Device to verify', setupProgress: '{0} / {1} checks verified',
-    setupScope: 'Saved configuration, connectivity, tag quality and alarm rules are verified for the selected device. Published screens are checked across the site visible to this account. Status comes from actual data, not manual checkboxes.',
+    setupScope: 'Saved configuration, connectivity, tag quality, alarm rules and published-screen tag bindings are verified for the selected device. A binding only proves the screen references the tag; open the screen and confirm units, ranges and values before checking it off.',
     checkedAt: 'Checked at {0}', done: 'Verified', pending: 'Pending', unknown: 'Unverified',
     deviceSaved: 'Device configuration saved', deviceSavedHint: 'Saving does not verify connectivity. Add tags and verify collection next.',
     tagsSaved: 'Tag configuration saved', tagsSavedHint: '{0} physical tags configured for the selected device.',
@@ -260,9 +261,16 @@ export default {
     alarmRulesPendingHint: 'Configure at least one enabled alarm rule for these tags. Disabled rules do not count.',
     alarmRulesFailed: 'Failed to read alarm rules. Verify again.',
     screenPublished: 'Site has published screens', screenHint: 'Visible published screens: {0}. This does not verify binding to the selected device or runtime appearance.',
+    bindingTitle: 'Screen binding verified',
+    screensLoading: 'Reading screen and tag bindings…',
+    bindingFailed: 'Failed to read screen binding information. Verify again.',
+    bindingReady: '{0} tags are bound to {1} published screens ({2} tags total). Open the screen and verify units, ranges and values, then check the confirmation.',
+    bindingPending: 'Bound tags: {0} / {1}. Bind the tags to a published screen and verify units, ranges and values.',
+    bindingChecked: 'I opened the bound screen and verified units, ranges and values',
+    openBoundScreen: 'Open bound screen',
     expired: 'The diagnostic snapshot expired or configuration is pending. Verify again.',
     openStep: 'Open step', continueSetup: 'Continue setup: {0}',
-    manualChecks: 'Manual checks remain necessary: screen bindings, units, ranges, runtime appearance, backup and restore. Automatic checks do not replace site acceptance.',
+    manualChecks: 'Manual checks remain necessary: displayed values, units, ranges, runtime appearance, backup and restore. Automatic checks do not replace site acceptance.',
     tagsFailed: 'Failed to read tag configuration. Verify again.',
     screensFailed: 'Failed to read screen publication status. Verify again.',
     diagnosticsFailed: 'Collector diagnostics are unavailable. Check device enablement, configuration application and gateway connectivity, then verify again.',
@@ -313,6 +321,7 @@ export default {
     empty: 'No data',
     error: 'Load failed',
     forbidden: 'Your account cannot view this content',
+    stale: 'Data is stale; this may not be the latest result',
   },
   alarmReview: {
     conditionsChanged: 'Filters have changed. The previous analysis is still displayed. Run the query again before exporting.',
@@ -1256,5 +1265,100 @@ export default {
     failed: 'Failed to rebuild history aggregates',
     standby: 'Rebuild history aggregates on the primary node. A standby node cannot run a rebuild.',
     range: 'Choose a valid time range'
+  },
+  handoverUx: {
+    linkNoPermission: 'A handover link only opens a page; it does not grant permissions. The next shift still needs the area and action permissions.'
+  },
+  templateSafety: {
+    title: 'Templates and defaults',
+    body: 'Sample values and historical defaults do not become site-confirmed values automatically. Preview impact, dependencies, and differences before import or batch instantiation.',
+    dangerous: 'Dangerous settings such as writable, permission scope, and automatic publication must be confirmed one by one; keep them off unless explicitly selected.'
+  },
+  pageHelpQuick: {
+    when: 'When to use',
+    how: 'How to use',
+    success: 'How to know it worked',
+    failure: 'Where to look on failure',
+    whenFallback: 'Confirm the page and account permissions, then follow the steps below.',
+    howFallback: 'Read the first step under How to use and follow the page prompts.',
+    successFallback: 'No error is shown and data time and state match reality. Check the page status if unsure.',
+    failureFallback: 'Read the page error and retry. If it persists, contact the system administrator with the page, time, and error.',
+    overview: {
+      success: 'The freshness bar does not say data is stale, and alarm and device states open their pages.',
+      failure: 'If data is stale, hover the freshness bar for source times; retry or contact an administrator.'
+    },
+    alarms: {
+      success: 'State filters, list, and counts agree; acknowledged and returned states are distinct.',
+      failure: 'Retry after a read error. A failed acknowledgement is never shown as success; follow the error.'
+    },
+    devices: {
+      success: 'The device appears in the list and saved results expose Add tags and Test read.',
+      failure: 'A failed save keeps the form. Use collector diagnostics for connection failures; do not disable security.'
+    },
+    tags: {
+      success: 'The tag appears under its device with the expected address, type, and unit.',
+      failure: 'A failed read keeps prior results. Fix row-level import errors and retry.'
+    },
+    screens: {
+      success: 'Screen state and published revision are correct, and the runtime page opens.',
+      failure: 'Retry on read failure. Use the empty state to create a screen; ask an administrator for permissions.'
+    },
+    console: {
+      success: 'Layout name, version, alarm banner, and every region render correctly.',
+      failure: 'Use quick create or configure layout when none exists; read the error on failure.'
+    },
+    handover: {
+      success: 'Generated time, unacknowledged counts, and every link open the expected page.',
+      failure: 'Section read failures are listed separately. Refresh and retry; contact an administrator if it persists.'
+    },
+    trends: {
+      success: 'Time range, tags, and units on the chart match the selection.',
+      failure: 'A failed query keeps prior results. Change the time range or verify the tags when empty.'
+    },
+    realtime: {
+      success: 'Device, tags, quality, and update times display normally.',
+      failure: 'Filter bad-quality or stale points as prompted. A failed snapshot shows unread, never zero.'
+    },
+    reportCenter: {
+      success: 'Archive, signature state, and download links match the list.',
+      failure: 'Read the error on generation or download failure; request signature permission when required.'
+    }
+  },
+  tasks: {
+    section: 'Common tasks',
+    hint: 'Start with the work this role does most often. Collapse it when needed; alarms and production data stay visible.',
+    collapse: 'Collapse',
+    expand: 'Expand',
+    dismiss: 'Close',
+    restore: 'Show common tasks',
+    siteHealthTitle: 'Check site health',
+    siteHealthHint: 'Check version, connectivity, data freshness, backups, and diagnostics.',
+    firstTagTitle: 'Continue verifying the first tag',
+    firstTagHint: 'Check device, tag, collection diagnostics, live value, and screen binding in order.',
+    readonlyScreenTitle: 'Open a process screen',
+    readonlyScreenHint: 'Check units, update time, and quality before trusting the data.',
+    alarmTriageTitle: 'Review unacknowledged alarms',
+    alarmTriageHint: 'Start with active unacknowledged alarms and separate returned from active ones.',
+    handoverTitle: 'Complete a shift handover',
+    handoverHint: 'Review active unacknowledged, returned-unacknowledged, and pending approvals.',
+    liveCheckTitle: 'Review live area data',
+    liveCheckHint: 'Filter by device and look for bad quality or stale points first.',
+    traceabilityTitle: 'Find a unit record by serial number',
+    traceabilityHint: 'Separate collection success, inspection result, and product pass/fail.',
+    reportArchiveTitle: 'Find an archived report',
+    reportArchiveHint: 'Separate preview, formal archive, and signature status.',
+    oeeShiftTitle: 'Review OEE by shift',
+    oeeShiftHint: 'Confirm shift boundaries, time window, and metric definitions first.',
+    keywords: {
+      siteHealth: 'site health normal read only degraded fault version backup ha ops',
+      firstTag: 'first tag commissioning device no data collection diagnostics binding',
+      readonlyScreen: 'process screen catalog read only units update time data trust',
+      alarmTriage: 'shift alarm unacknowledged return trend handover acknowledge',
+      handover: 'shift handover unacknowledged returned pending',
+      liveCheck: 'live data bad quality stale realtime',
+      traceability: 'serial number SN unit traceability',
+      reportArchive: 'archive report signature',
+      oeeShift: 'OEE shift downtime yield'
+    }
   },
 }

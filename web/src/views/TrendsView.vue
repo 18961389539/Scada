@@ -45,6 +45,9 @@
         <el-button :icon="Download" :disabled="!hasData || pendingConditions || loading" data-test="trend-export" @click="exportData">{{ $t('trendsView.exportCsv') }}</el-button>
       </div>
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
+      <p v-if="showBackToAlarms" class="tiny" data-test="trend-back-alarms">
+        <el-button link type="primary" @click="backToAlarms">{{ $t('trendsUx.backToAlarms') }}</el-button>
+      </p>
       <p v-if="resolution || totalPoints" class="trend-meta tiny muted" role="status">
         <span v-if="resolution" data-test="trend-source">{{ $t('trendsView.source', [resolutionLabel]) }}</span>
         <span v-if="totalPoints" data-test="point-count">{{ $t('trendsView.pointCount', [totalPoints, series.length]) }}</span>
@@ -210,6 +213,14 @@ const alarmRows = computed(() => [...trendAlarms.value].sort((a, b) => b.startTs
 const visibleAlarmRows = computed(() => alarmRows.value.slice(0, alarmListLimit.value))
 function isoTime(ts: number): string { return new Date(ts).toISOString() }
 function openAlarm(alarm: AlarmEvent): void { void router.push(alarmPageQuery(alarm)) }
+const showBackToAlarms = computed(() => {
+  const back = window.history.state?.back
+  return typeof back === 'string' && back.startsWith('/alarms')
+})
+function backToAlarms(): void {
+  if (showBackToAlarms.value) router.back()
+  else void router.push('/alarms?state=unack')
+}
 const canViewAlarms = computed(() => visibleNavItems(auth.user).some(item => item.path === '/alarms'))
 // chartPalette 读取 localStorage，不是响应式数据；主题切换时递增版本号让图表配置重新构建。
 const themeVersion = ref(0)

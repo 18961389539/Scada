@@ -532,7 +532,7 @@ async function submitWrite(): Promise<void> {
       }
       if (check.refusals.length) { writeError.value = check.refusals.join('；'); return }
       if (check.requireConfirm) {
-        const confirmed = await confirmDialog.value?.open(tag.id, text, tr('realtimeView.write', [tag.name]), check) ?? false
+        const confirmed = await confirmDialog.value?.open(tag.id, text, tr('realtimeView.write', [tag.name]), check, tag.unit) ?? false
         if (!confirmed) return
         if (disposed || frozen.value) return
       }
@@ -574,7 +574,7 @@ async function submitWrite(): Promise<void> {
     }
     if (check.refusals.length) { writeError.value = check.refusals.join('；'); return }
     const needsConfirm = !!check.requireConfirm
-    if (needsConfirm && !writeRequestId.value && !await confirmDialog.value?.open(tag.id, target, tr('realtimeView.write', [tag.name]), check)) return
+    if (needsConfirm && !writeRequestId.value && !await confirmDialog.value?.open(tag.id, target, tr('realtimeView.write', [tag.name]), check, tag.unit)) return
     if (disposed || frozen.value) return
     writeRequestId.value ??= createCommandId()
     const result = await commandApi.write(tag.id, target, writeRequestId.value, needsConfirm)

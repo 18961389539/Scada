@@ -9,6 +9,8 @@
       <el-button data-test="handover-refresh" :loading="loading" @click="load">{{ $t('dutyHandover.refresh') }}</el-button>
       <el-button type="primary" data-test="handover-print" @click="print">{{ $t('dutyHandover.print') }}</el-button>
     </div>
+    <RoleTaskCards class="no-print" />
+    <p class="tiny muted no-print" data-test="handover-permission-note">{{ $t('handoverUx.linkNoPermission') }}</p>
     <el-alert v-if="error" class="no-print" :title="error" type="error" :closable="false" show-icon data-test="handover-error" />
     <el-alert v-if="sectionErrorList.length" class="no-print" :title="$t('dutyHandover.sectionsFailed')" type="error" :closable="false" show-icon data-test="handover-section-errors">
       <ul class="section-errors">
@@ -180,6 +182,7 @@ import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
 import { formatTime, levelLabel } from '../utils'
 import { tr } from '../i18n'
+import RoleTaskCards from '../components/RoleTaskCards.vue'
 import type { AlarmEvent, AlarmLevel, AlarmRule, MaintenanceWorkOrder } from '../types'
 
 const auth = useAuthStore()

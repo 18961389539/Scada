@@ -7,6 +7,7 @@
       <el-button @click="load">{{ $t('objectTemplatesView.refresh') }}</el-button>
       <el-button type="primary" @click="createTemplate">{{ $t('objectTemplatesView.newTemplate') }}</el-button>
     </div>
+    <TemplateSafetyNotice data-test="object-template-safety" />
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="object-load-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="object-action-error" />
     <el-tabs v-model="tab">
@@ -151,6 +152,7 @@ import { errorMessage } from '../api/http'
 import type { Device } from '../types'
 import { formatTime } from '../utils'
 import { tr } from '../i18n'
+import TemplateSafetyNotice from '../components/TemplateSafetyNotice.vue'
 import { useEditDialog } from '../composables/useEditDialog'
 const router = useRouter(), templates = ref<TemplateSummary[]>([]), instances = ref<ObjectInstance[]>([]), devices = ref<Device[]>([])
 const tab = ref('templates'), filterTemplate = ref<number>(), selected = ref<ObjectInstance[]>([]), loading = ref(false), busy = ref(false), loadError = ref(''), actionError = ref('')

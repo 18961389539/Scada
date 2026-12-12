@@ -1,3 +1,5 @@
+import { siteSuffix } from './nav/siteStorage'
+
 export type ThemeMode = 'light' | 'dark'
 export type DensityMode = 'comfortable' | 'compact'
 export type DisplayMode = 'standard' | 'control-room'
@@ -6,16 +8,25 @@ const THEME_KEY = 'scada_theme'
 const DENSITY_KEY = 'scada_density'
 const DISPLAY_KEY = 'scada_display'
 
+function readPreference(key: string): string | null {
+  return localStorage.getItem(`${key}_${siteSuffix()}`) ?? localStorage.getItem(key)
+}
+
+function writePreference(key: string, value: string): void {
+  localStorage.setItem(`${key}_${siteSuffix()}`, value)
+  localStorage.setItem(key, value)
+}
+
 export function currentTheme(): ThemeMode {
-  return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'
+  return readPreference(THEME_KEY) === 'dark' ? 'dark' : 'light'
 }
 
 export function currentDensity(): DensityMode {
-  return localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable'
+  return readPreference(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable'
 }
 
 export function currentDisplay(): DisplayMode {
-  return localStorage.getItem(DISPLAY_KEY) === 'control-room' ? 'control-room' : 'standard'
+  return readPreference(DISPLAY_KEY) === 'control-room' ? 'control-room' : 'standard'
 }
 
 // 主题切换不再整页刷新：图表在 canvas 上绘制、不跟随 CSS 变量，由各页面监听该事件后重建配色，
@@ -23,7 +34,7 @@ export function currentDisplay(): DisplayMode {
 export const THEME_CHANGED_EVENT = 'scada:theme-changed'
 
 export function applyTheme(mode: ThemeMode): void {
-  localStorage.setItem(THEME_KEY, mode)
+  writePreference(THEME_KEY, mode)
   document.documentElement.classList.toggle('dark', mode === 'dark')
   document.documentElement.dataset.theme = mode
   window.dispatchEvent(new CustomEvent<ThemeMode>(THEME_CHANGED_EVENT, { detail: mode }))
@@ -36,13 +47,13 @@ export function onThemeChanged(handler: (mode: ThemeMode) => void): () => void {
 }
 
 export function applyDensity(mode: DensityMode): void {
-  localStorage.setItem(DENSITY_KEY, mode)
+  writePreference(DENSITY_KEY, mode)
   document.documentElement.dataset.density = mode
 }
 
 // 控制室档与紧凑档方向相反：面向 2–3 米观看距离，放大字号、提高对比、去掉装饰阴影。
 export function applyDisplay(mode: DisplayMode): void {
-  localStorage.setItem(DISPLAY_KEY, mode)
+  writePreference(DISPLAY_KEY, mode)
   document.documentElement.dataset.display = mode
 }
 

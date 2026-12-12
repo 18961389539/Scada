@@ -87,6 +87,7 @@ export default {
   },
   trendsUx: {
     recentTags: '最近使用', allTags: '全部测点',
+    backToAlarms: '返回报警列表',
     limitReached: '已达 50 个测点上限，先移除再添加',
     alarmMarks: '圆点标出查询区间内的报警开始、确认和恢复。点击圆点打开该条报警。',
     alarmMarksCapped: '报警太多，只标出最近 {0} 条。',
@@ -250,7 +251,7 @@ export default {
     modbusHelp: 'Modbus：核对站号、寄存器区域和零基地址；连接成功但数值异常时检查数据类型及字节序。',
     protocolHelp: '按设备协议手册核对连接参数和采集地址；采集诊断可查看配置是否生效。',
     verify: '重新验证', setupDevice: '本次验证的设备', setupProgress: '已验证 {0} / {1} 项',
-    setupScope: '按所选设备验证保存、连接、测点质量与报警规则；画面发布检查为当前账号可见的站点范围。状态来自实际数据，不使用人工勾选。',
+    setupScope: '按所选设备验证保存、连接、测点质量、报警规则和已发布画面中的测点绑定。绑定只能证明画面引用了测点，显示效果仍需打开画面人工核对并勾选。',
     checkedAt: '检查于 {0}', done: '已验证', pending: '待完成', unknown: '待验证',
     deviceSaved: '设备配置已保存', deviceSavedHint: '保存配置不等于连接成功；请继续建立测点并验证采集。',
     tagsSaved: '测点配置已保存', tagsSavedHint: '所选设备已配置 {0} 个物理测点。',
@@ -260,9 +261,16 @@ export default {
     alarmRulesPendingHint: '为测点配置至少一条启用的报警规则；停用规则不计入完成。',
     alarmRulesFailed: '报警规则读取失败，请重新验证。',
     screenPublished: '站点已有发布画面', screenHint: '当前可见的已发布画面：{0}。此项不验证画面与所选设备的绑定或显示效果。',
+    bindingTitle: '画面绑定已核对',
+    screensLoading: '正在读取画面与测点绑定…',
+    bindingFailed: '画面绑定信息读取失败，请重新验证。',
+    bindingReady: '已发现 {0} 个测点绑定到 {1} 个已发布画面（共 {2} 个测点）。请打开画面核对单位、量程和显示值后勾选确认。',
+    bindingPending: '已绑定测点 {0} / {1}。请把测点绑定到已发布画面，并打开核对单位、量程和显示值。',
+    bindingChecked: '我已打开绑定画面，核对单位、量程和显示值',
+    openBoundScreen: '打开绑定画面',
     expired: '诊断快照已过期或配置尚未生效，请重新验证。',
     openStep: '前往处理', continueSetup: '继续配置：{0}',
-    manualChecks: '仍需人工核对：画面绑定、单位、量程、运行效果以及备份恢复。自动验证不替代现场验收。',
+    manualChecks: '仍需人工核对：画面显示值、单位、量程、运行效果以及备份恢复。自动检查不替代现场验收。',
     tagsFailed: '测点配置读取失败，请重新验证。',
     screensFailed: '画面发布状态读取失败，请重新验证。',
     diagnosticsFailed: '采集诊断暂不可用，请检查设备是否已启用、配置是否生效及网关连接，再重新验证。',
@@ -313,6 +321,7 @@ export default {
     empty: '暂无数据',
     error: '加载失败',
     forbidden: '当前账号无权查看该内容',
+    stale: '数据已过期，当前显示可能不是最新结果',
   },
   alarmReview: {
     conditionsChanged: '筛选条件已更改，当前仍显示上次分析结果，请重新查询后导出。',
@@ -1256,5 +1265,100 @@ export default {
     failed: '重建历史聚合失败',
     standby: '请在主机上重建历史聚合，备机不能执行重建',
     range: '请选择有效的时间范围'
+  },
+  handoverUx: {
+    linkNoPermission: '交接链接只打开页面，不会授予权限；接班账号仍需具备对应区域和操作权限。'
+  },
+  templateSafety: {
+    title: '模板与默认值',
+    body: '模板中的示例值和历史默认值不会自动成为现场确认值。导入或批量实例化前先预览影响、依赖和差异。',
+    dangerous: '可写、权限范围、自动发布等危险参数必须逐项确认；没有明确选择时保持关闭。'
+  },
+  pageHelpQuick: {
+    when: '何时用',
+    how: '怎么做',
+    success: '怎么判断成功',
+    failure: '失败找哪里',
+    whenFallback: '先确认当前页面和账号权限，再按下方步骤操作。',
+    howFallback: '阅读“怎么用”的第一条步骤，按页面提示完成。',
+    successFallback: '页面没有错误提示，数据时间和状态与实际一致；仍不确定时查看页面状态提示。',
+    failureFallback: '先看页面错误提示并重试；仍无法恢复时联系系统管理员，附上页面名称、操作时间和错误提示。',
+    overview: {
+      success: '顶部更新条不是“数据已过期”，报警和设备状态都能打开对应页面。',
+      failure: '数据过期时悬停更新条查看各来源时间；接口失败按提示重试或联系管理员。'
+    },
+    alarms: {
+      success: '状态筛选、列表和数量一致；已确认与已恢复分别显示。',
+      failure: '读取失败按错误提示重试；确认失败不会显示成功，按错误说明处理。'
+    },
+    devices: {
+      success: '设备出现在列表中，保存后能看到“添加测点”和“测试读取”入口。',
+      failure: '保存失败会保留表单；连接失败看采集诊断，不要关闭安全校验。'
+    },
+    tags: {
+      success: '测点出现在对应设备下，地址、类型和单位与现场一致。',
+      failure: '读取失败保留上次结果；导入失败看行级错误后修正再试。'
+    },
+    screens: {
+      success: '画面状态和发布版本正确，运行页能打开。',
+      failure: '读取失败可重试；没有画面时按空态创建；权限不足找管理员。'
+    },
+    console: {
+      success: '布局名称、版本、报警横幅和各区域内容都正常显示。',
+      failure: '没有布局时用快速创建或配置布局；读取失败看错误提示。'
+    },
+    handover: {
+      success: '生成时间、未确认数量和各项跳转都能打开对应页面。',
+      failure: '分区读取失败会单独列出；刷新重试，仍失败联系管理员。'
+    },
+    trends: {
+      success: '曲线的时间范围、测点和单位与选择一致。',
+      failure: '查询失败保留上次结果；无数据先换时间范围或核对测点。'
+    },
+    realtime: {
+      success: '设备、测点、质量和更新时间显示正常。',
+      failure: '坏质量或未更新按提示筛选；快照失败显示“未读取”，不当成 0。'
+    },
+    reportCenter: {
+      success: '归档、签核状态和下载入口与列表一致。',
+      failure: '生成或下载失败看错误提示；未签核不能下载时按权限申请。'
+    }
+  },
+  tasks: {
+    section: '常用任务',
+    hint: '从当前角色最常做的工作开始；可收起，不会遮挡报警和生产数据。',
+    collapse: '收起',
+    expand: '展开',
+    dismiss: '关闭',
+    restore: '显示常用任务',
+    siteHealthTitle: '确认站点运行状态',
+    siteHealthHint: '看版本、连接、数据新鲜度、备份和诊断出口。',
+    firstTagTitle: '继续验证首个测点',
+    firstTagHint: '按设备、测点、采集诊断、实时值和画面绑定逐项核对。',
+    readonlyScreenTitle: '打开指定工艺画面',
+    readonlyScreenHint: '确认单位、更新时间和质量状态，再判断数据是否可信。',
+    alarmTriageTitle: '查看本区域未确认报警',
+    alarmTriageHint: '先看活动未确认，再分清已经恢复和仍在发生的报警。',
+    handoverTitle: '完成一次交接班',
+    handoverHint: '核对活动未确认、已恢复待确认和待复核事项。',
+    liveCheckTitle: '查看本区域实时数据',
+    liveCheckHint: '按设备筛选，优先看坏质量和未更新测点。',
+    traceabilityTitle: '按序列号查单件记录',
+    traceabilityHint: '区分采集成功、检测结果和产品合格。',
+    reportArchiveTitle: '找到已归档报表',
+    reportArchiveHint: '区分预览、正式归档和签核状态。',
+    oeeShiftTitle: '按班次查看 OEE',
+    oeeShiftHint: '先确认班次边界、时间窗和统计口径。',
+    keywords: {
+      siteHealth: '站点 正常 只读 降级 故障 版本 备份 ha ops',
+      firstTag: '首个 测点 接入 设备没数据 采集 诊断 绑定 device tag commissioning',
+      readonlyScreen: '工艺画面 画面目录 只读 单位 更新时间 数据可信 screen read only',
+      alarmTriage: '接班 报警 未确认 恢复 趋势 交接 alarm acknowledge trend handover',
+      handover: '接班 交接班 未确认 待确认 交班 shift handover',
+      liveCheck: '实时 数据 坏质量 未更新 realtime quality stale',
+      traceability: '序列号 SN 单件 追溯 traceability serial',
+      reportArchive: '归档 报表 签核 report archive signature',
+      oeeShift: 'OEE 班次 停机 良品 oee shift downtime'
+    }
   },
 }

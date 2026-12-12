@@ -57,6 +57,12 @@
         <el-button link type="primary" @click="query = ''">{{ $t('pageHelp.searchClear') }}</el-button>
       </div>
       <div v-else class="page-help-body">
+        <section class="page-help-quick" data-test="page-help-quick">
+          <div class="page-help-quick-row"><strong>{{ $t('pageHelpQuick.when') }}</strong><span>{{ quickWhen }}</span></div>
+          <div class="page-help-quick-row"><strong>{{ $t('pageHelpQuick.how') }}</strong><span>{{ quickHow }}</span></div>
+          <div class="page-help-quick-row"><strong>{{ $t('pageHelpQuick.success') }}</strong><span>{{ quickSuccess }}</span></div>
+          <div class="page-help-quick-row"><strong>{{ $t('pageHelpQuick.failure') }}</strong><span>{{ quickFailure }}</span></div>
+        </section>
         <section v-if="!activeQuery && quickSteps.length" class="page-help-start" data-test="page-help-start">
           <div class="page-help-start-head">
             <strong class="page-help-start-title">{{ $t('pageHelp.startHere') }}</strong>
@@ -170,7 +176,7 @@ import type { InputInstance } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { Close, QuestionFilled, Search } from '@element-plus/icons-vue'
 import { isMobile } from '../mobile'
-import { currentLocale } from '../i18n'
+import { currentLocale, tr } from '../i18n'
 import { helpKeyForPath, helpPathForKey } from '../help/pages'
 import { visibleNavItems } from '../nav/catalog'
 import { useAuthStore } from '../stores/auth'
@@ -303,7 +309,8 @@ const visibleSections = computed(() => searchResult.value.sections)
 const matchCount = computed(() => searchResult.value.count)
 const allExpanded = computed(() => outline.value.every(section => !collapsed.value.has(section.id)))
 const quickSteps = computed<QuickStep[]>(() => {
-  const how = outline.value[2]
+  const howPattern = new RegExp('\\u600e\\u4e48\\u7528|how to use', 'i')
+  const how = outline.value.find(section => howPattern.test(section.title))
   if (!how) return []
   return how.blocks.filter(block => block.kind === 'step').map(block => ({
     sectionId: how.id,
@@ -313,6 +320,14 @@ const quickSteps = computed<QuickStep[]>(() => {
     detail: block.lead ? clip(block.text, 120) : ''
   }))
 })
+function quickText(suffix: 'success' | 'failure', fallbackKey: string): string {
+  const value = key.value ? tr(`pageHelpQuick.${key.value}.${suffix}`) : ''
+  return value && value !== `pageHelpQuick.${key.value}.${suffix}` ? value : tr(fallbackKey)
+}
+const quickWhen = computed(() => messages.value?.summary || tr('pageHelpQuick.whenFallback'))
+const quickHow = computed(() => quickSteps.value[0]?.label || tr('pageHelpQuick.howFallback'))
+const quickSuccess = computed(() => quickText('success', 'pageHelpQuick.successFallback'))
+const quickFailure = computed(() => quickText('failure', 'pageHelpQuick.failureFallback'))
 
 function restingCollapsed(sections: HelpSection[]): Set<string> {
   return new Set(sections.map(section => section.id))
@@ -448,6 +463,10 @@ watch(() => route.path, () => {
 .page-help-head h2 { margin: 0; font-size: 20px; line-height: 1.3; color: var(--scada-text); }
 .page-help-head p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--scada-text-secondary); }
 .page-help-body { display: flex; flex-direction: column; gap: 8px; padding-right: 4px; color: var(--scada-text); font-size: 14px; line-height: 1.7; }
+.page-help-quick { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--scada-border); border-radius: 8px; background: var(--scada-panel-muted); font-size: 13px; line-height: 1.55; }
+.page-help-quick-row { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px; }
+.page-help-quick-row strong { color: var(--scada-text-secondary); font-weight: 600; }
+.page-help-quick-row span { overflow-wrap: anywhere; }
 .page-help-start {
   display: flex;
   flex-direction: column;

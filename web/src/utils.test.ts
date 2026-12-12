@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AccessHolder } from './access/policies'
-import { canAckAlarmEvent, expressionTagIds, healthWarningSummary, minuteToTime, timeToMinute } from './utils'
+import { alarmTrendQuery, canAckAlarmEvent, expressionTagIds, healthWarningSummary, minuteToTime, timeToMinute } from './utils'
 
 describe('healthWarningSummary', () => {
   it('replaces engineering history warnings with a short localized summary', () => {
@@ -10,6 +10,16 @@ describe('healthWarningSummary', () => {
   })
   it('keeps server text for warnings without a local summary', () => {
     expect(healthWarningSummary({ code: 'ha_peer_down', message: '主备对端不可达' })).toBe('主备对端不可达')
+  })
+})
+
+describe('alarmTrendQuery', () => {
+  it('keeps the alarm drill-down context and time window', () => {
+    const query = alarmTrendQuery({ tagId: 601, startTs: 1_700_000_000_000, endTs: 1_700_000_600_000 })
+    expect(query.path).toBe('/trends')
+    expect(query.query.tagId).toBe('601')
+    expect(Number(query.query.from)).toBeLessThan(1_700_000_000_000)
+    expect(Number(query.query.to)).toBeGreaterThan(1_700_000_600_000)
   })
 })
 

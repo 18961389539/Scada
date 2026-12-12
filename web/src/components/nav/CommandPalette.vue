@@ -38,7 +38,7 @@
           <div class="cmd-section-title">{{ $t(section.titleKey) }}</div>
           <div
             v-for="(item, i) in section.items"
-            :key="item.path"
+            :key="item.id"
             class="cmd-row"
             :class="{ active: section.start + i === active }"
             :data-test="'command-palette-item-' + item.id"
@@ -46,13 +46,15 @@
           >
             <button type="button" class="cmd-open" @focus="active = section.start + i" @click="go(item)">
               <el-icon><component :is="item.icon" /></el-icon>
-              <span class="cmd-title">{{ $t(item.titleKey) }}</span>
-              <span class="cmd-group">{{ $t(navGroupTitleKey(item.group)) }}</span>
+              <span class="cmd-title">{{ item.title }}</span>
+              <span v-if="item.description" class="cmd-desc">{{ item.description }}</span>
+              <span class="cmd-group">{{ item.group }}</span>
               <span class="cmd-path">{{ item.path }}</span>
             </button>
             <el-button
+              v-if="item.starrable"
               text size="small" class="cmd-star" :class="{ on: favSet.has(item.path) }"
-              :aria-label="$t(favSet.has(item.path) ? 'nav.removeFavorite' : 'nav.addFavorite', [$t(item.titleKey)])"
+              :aria-label="$t(favSet.has(item.path) ? 'nav.removeFavorite' : 'nav.addFavorite', [item.title])"
               :aria-pressed="favSet.has(item.path)"
               data-test="command-palette-star"
               @click="star(item)"
@@ -61,7 +63,7 @@
             </el-button>
           </div>
         </section>
-        <div v-if="query.trim() && !results.length" class="cmd-empty" data-test="command-palette-empty">
+        <div v-if="query.trim() && !flatItems.length" class="cmd-empty" data-test="command-palette-empty">
           <p>{{ $t('nav.noResults') }}</p>
           <el-button link type="primary" @click="clearSearch">{{ $t('nav.clearSearch') }}</el-button>
         </div>
@@ -79,8 +81,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, ref, watch, type Component } from 'vue'
+import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { Close, Search, Star, StarFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '../../stores/auth'
 import { tr } from '../../i18n'
@@ -94,6 +96,19 @@ import {
 } from '../../nav/catalog'
 import { loadFavorites, toggleFavorite } from '../../nav/favorites'
 import { loadRecents } from '../../nav/recents'
+import { taskSearchText, visibleTasks, type TaskDef } from '../../tasks/catalog'
+
+interface PaletteItem {
+  id: string
+  path: string
+  target: RouteLocationRaw
+  title: string
+  group: string
+  description: string
+  icon: Component
+  searchText: string
+  starrable: boolean
+}
 
 const open = defineModel<boolean>({ default: false })
 const router = useRouter()
@@ -110,6 +125,36 @@ const recentPaths = ref<string[]>([])
 const allowed = computed(() => visibleNavItems(auth.user))
 const favSet = computed(() => new Set(favPaths.value))
 
+function navPalette(item: NavItemDef): PaletteItem {
+  return {
+    id: item.id,
+    path: item.path,
+    target: item.path,
+    title: tr(item.titleKey),
+    group: tr(navGroupTitleKey(item.group)),
+    description: '',
+    icon: item.icon,
+    searchText: navSearchText(item, tr),
+    starrable: true
+  }
+}
+
+function taskPalette(task: TaskDef): PaletteItem {
+  const query = task.target.query
+  const path = query ? `${task.target.path}?${new URLSearchParams(query).toString()}` : task.target.path
+  return {
+    id: `task-${task.id}`,
+    path,
+    target: task.target,
+    title: tr(task.titleKey),
+    group: tr('tasks.section'),
+    description: tr(task.hintKey),
+    icon: task.icon,
+    searchText: taskSearchText(task, tr),
+    starrable: false
+  }
+}
+
 const favorites = computed(() =>
   favPaths.value.map((p) => findNavByPath(p)).filter((x): x is NavItemDef => !!x && allowed.value.some((a) => a.path === x.path))
 )
@@ -122,23 +167,41 @@ const recents = computed(() => {
     .filter((x): x is NavItemDef => !!x && allowed.value.some((a) => a.path === x.path) && !favs.has(x.path))
 })
 
-const results = computed(() => {
+const favoriteItems = computed(() => favorites.value.map(navPalette))
+const recentItems = computed(() => recents.value.map(navPalette))
+const pageItems = computed(() => allowed.value.map(navPalette))
+const taskItems = computed(() => visibleTasks(auth.user).map(taskPalette))
+
+function matches(item: PaletteItem, needle: string): boolean {
+  return fuzzyMatch(item.searchText, needle)
+}
+
+const pageResults = computed(() => {
   const q = query.value.trim()
-  const list = allowed.value
   if (!q) {
-    const shown = new Set([...favorites.value, ...recents.value].map(item => item.path))
-    return list.filter(item => !shown.has(item.path))
+    const shown = new Set([...favoriteItems.value, ...recentItems.value].map(item => item.path))
+    return pageItems.value.filter(item => !shown.has(item.path))
   }
-  return list.filter((item) => fuzzyMatch(navSearchText(item, tr), q))
+  return pageItems.value.filter(item => matches(item, q))
+})
+
+const taskResults = computed(() => {
+  const q = query.value.trim()
+  return q ? taskItems.value.filter(item => matches(item, q)) : taskItems.value
 })
 
 const sections = computed(() => {
-  const groups = query.value.trim()
-    ? [{ id: 'result', titleKey: 'nav.results', items: results.value }]
+  const q = query.value.trim()
+  const groups = q
+    ? [
+        { id: 'task', titleKey: 'tasks.section', items: taskResults.value },
+        { id: 'result', titleKey: 'nav.results', items: pageResults.value }
+      ]
     : [
-        { id: 'fav', titleKey: 'nav.favorites', items: favorites.value },
-        { id: 'recent', titleKey: 'nav.recent', items: recents.value },
-        { id: 'result', titleKey: favorites.value.length || recents.value.length ? 'nav.otherPages' : 'nav.allPages', items: results.value }
+        { id: 'fav', titleKey: 'nav.favorites', items: favoriteItems.value },
+        { id: 'recent', titleKey: 'nav.recent', items: recentItems.value },
+
+        { id: 'result', titleKey: favoriteItems.value.length || recentItems.value.length ? 'nav.otherPages' : 'nav.allPages', items: pageResults.value }
       ]
   let start = 0
   return groups.filter(group => group.items.length).map(group => {
@@ -184,12 +247,13 @@ async function onOpened(): Promise<void> {
   revealActive()
 }
 
-function go(item: NavItemDef): void {
+function go(item: PaletteItem): void {
   open.value = false
-  void router.push(item.path)
+  void router.push(item.target)
 }
 
-async function star(item: NavItemDef): Promise<void> {
+async function star(item: PaletteItem): Promise<void> {
+  if (!item.starrable) return
   const selector = `[data-test="command-palette-item-${item.id}"] .cmd-star`
   const restoreFocus = resultsEl.value?.querySelector(selector) === document.activeElement
   favPaths.value = toggleFavorite(auth.user?.userName, item.path)
@@ -257,6 +321,7 @@ function onKey(e: KeyboardEvent): void {
 .cmd-open:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: -2px; }
 .cmd-row .el-icon { color: var(--scada-text-secondary); flex-shrink: 0; }
 .cmd-title { font-weight: 500; overflow-wrap: anywhere; }
+.cmd-desc { flex: 1 1 160px; min-width: 0; font-size: 12px; line-height: 1.4; color: var(--scada-text-secondary); overflow-wrap: anywhere; }
 .cmd-group {
   font-size: 11px; color: var(--scada-text-muted);
   padding: 1px 6px; border-radius: 4px; background: var(--scada-panel-muted);

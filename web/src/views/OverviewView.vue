@@ -15,7 +15,8 @@
     </div>
     <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
     <AlarmFloodBanner :summary="alarmSummary" compact :review="canGo('/alarms')" data-test="overview-flood" @review="go('/alarms')" />
-    <SetupGuide v-if="can(auth.user, 'Configure') && !setupComplete" @status="onSetupStatus" />
+    <RoleTaskCards />
+    <SetupGuide v-if="can(auth.user, 'Configure') && (!setupComplete || route.query.setup === '1')" @status="onSetupStatus" />
     <div class="card-grid operational-grid">
       <KpiCard
         :class="{ clickable: canGo('/realtime') }"
@@ -199,7 +200,7 @@
 
     <details class="overview-section" data-test="overview-maintenance">
       <summary>{{ $t('overviewStatus.maintenance') }}</summary>
-      <SetupGuide v-if="can(auth.user, 'Configure') && setupComplete" @status="onSetupStatus" />
+      <SetupGuide v-if="can(auth.user, 'Configure') && setupComplete && route.query.setup !== '1'" @status="onSetupStatus" />
       <div class="card-grid maintenance-grid">
       <KpiCard
         :class="{ clickable: canGo('/realtime') }"
@@ -312,6 +313,7 @@ import { isMobile } from '../mobile'
 import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
 import KpiCard from '../components/KpiCard.vue'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
+import RoleTaskCards from '../components/RoleTaskCards.vue'
 import SetupGuide from '../components/SetupGuide.vue'
 
 const route = useRoute()

@@ -16,6 +16,7 @@
       </template>
     </el-alert>
     <el-alert v-else-if="state === 'forbidden'" type="warning" :title="text" :closable="false" show-icon />
+    <el-alert v-else-if="state === 'stale'" type="warning" :title="text" :closable="false" show-icon />
     <slot v-else />
   </div>
 </template>
@@ -31,7 +32,7 @@ import { tr } from '../i18n'
  * 这里的 error 只用于"表格自身拿不到数据"的兜底，保证空表不会伪装成"没有数据"。
  */
 const props = withDefaults(defineProps<{
-  state: 'loading' | 'empty' | 'error' | 'forbidden' | 'ready'
+  state: 'loading' | 'empty' | 'error' | 'forbidden' | 'stale' | 'ready'
   /** 覆盖默认文案；空数据可给更具体的说明 */
   description?: string
   /** 显示重试按钮的文案；留空则不渲染按钮 */
@@ -48,6 +49,7 @@ const text = computed(() => {
   if (props.description) return props.description
   if (props.state === 'error') return tr('pageState.error')
   if (props.state === 'forbidden') return tr('pageState.forbidden')
+  if (props.state === 'stale') return tr('pageState.stale')
   return tr('pageState.empty')
 })
 </script>
