@@ -17,6 +17,17 @@ public interface IHistoryStreamReader
         => Task.FromResult<IReadOnlyList<HistoryValue>>([]);
 }
 
+/// <summary>
+/// 聚合趋势的流式读取。趋势查询需要同时拿到 Avg/Count/BadCount 与 SimulatedCount，
+/// 预算按数据库返回行计（含仅仿真窗口），避免为生成缺口再读一遍同一区间。
+/// </summary>
+public interface IHistoryAggregateStreamReader
+{
+    IAsyncEnumerable<AggregatePoint> ReadAggregatePointsAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to,
+        HistoryResolution resolution, CancellationToken cancellationToken);
+}
+
 public interface IHistoryStore
 {
     Task WriteRawAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken);

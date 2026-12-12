@@ -121,7 +121,7 @@ test('monitoring lifecycle refreshes without waiting for an obsolete snapshot', 
     if (old) await pending
     await route.fulfill({ json: values(old ? 99 : 30, await page.evaluate(() => Date.now())) })
   })
-  await page.clock.runFor(6000)
+  await page.clock.runFor(31_000)
   await expect.poll(() => calls).toBe(1)
   try {
     await refreshRuntime(page)

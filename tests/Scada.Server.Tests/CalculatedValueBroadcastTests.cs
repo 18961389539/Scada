@@ -40,8 +40,10 @@ public class CalculatedValueBroadcastTests
     {
         var sessions = new SessionRegistry(); sessions.Register("browser", 1, "Admin", "v", () => { });
         var access = new AccessModelProvider(_ => Task.FromResult(AccessModel.Build([], [], [], [(1, UserRole.Admin, true)], [], ScadaTime.NowMs())));
-        using var service = new SignalRRealtimeBroadcaster(new Bus(), new Hub(new Client()), new RealtimeSubscriptionStore(), Options.Create(new ScadaSettings()), NullLogger<SignalRRealtimeBroadcaster>.Instance, new Snapshot(), access, sessions);
-        var payloads = await service.BuildPayloadsAsync([("browser", new[] { 1, 3 })], [
+        var subscriptions = new RealtimeSubscriptionStore();
+        subscriptions.Subscribe("browser", [1, 3]);
+        using var service = new SignalRRealtimeBroadcaster(new Bus(), new Hub(new Client()), subscriptions, Options.Create(new ScadaSettings()), NullLogger<SignalRRealtimeBroadcaster>.Instance, new Snapshot(), access, sessions);
+        var payloads = await service.BuildPayloadsAsync([
             new TagValue(3, 50, TagQuality.Good, 2001),
             new TagValue(1, 30, TagQuality.Good, 2001, DefinitionRevision: 2),
             new TagValue(3, 77, TagQuality.Good, 2002),

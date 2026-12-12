@@ -167,9 +167,9 @@ export const tagApi = {
   list: async (params?: { deviceId?: number; search?: string; ids?: number[] }) => params
     ? (await http.get<Tag[]>('/tags', { params: params.ids ? { ...params, ids: params.ids.join(',') } : params })).data
     : cachedCatalog('tags', async () => (await http.get<Tag[]>('/tags')).data),
-  page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; skip: number; take: number }) => {
+  page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; includeAbnormal?: boolean; skip: number; take: number }) => {
     const response = await http.get<Tag[]>('/tags', {
-      params: { ...params, deviceIds: params.deviceIds?.join(','), quality: params.quality, sort: params.sort, order: params.order }
+      params: { ...params, deviceIds: params.deviceIds?.join(','), quality: params.quality, sort: params.sort, order: params.order, includeAbnormal: params.includeAbnormal }
     })
     const header = (name: string) => Number(response.headers[name] ?? response.headers[name.toLowerCase()] ?? 0)
     // 少数调用方（E2E mock、反向代理丢头）拿不到 X-Total-Count：退化为当前批条数，至少分页不会显示 0。

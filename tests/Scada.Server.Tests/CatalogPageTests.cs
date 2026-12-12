@@ -193,6 +193,27 @@ public sealed class CatalogPageTests(AuthorizationTests.Site site) : IClassFixtu
         Assert.Equal(goodId, Assert.Single(await ranked.Content.ReadFromJsonAsync<JsonElement[]>() ?? []).GetProperty("id").GetInt32());
     }
 
+    [Fact]
+    public async Task TagPageCanSkipAbnormalAggregate()
+    {
+        using var admin = await site.ClientAsync("admin");
+        var prefix = "no-abnormal-" + Guid.NewGuid().ToString("N")[..8];
+        var goodId = await CreateTag(admin, site.DeviceA, prefix + "-good");
+        var badId = await CreateTag(admin, site.DeviceA, prefix + "-bad");
+        var cache = site.Services.GetRequiredService<IRealtimeCache>();
+        cache.Set(new TagValue(goodId, 1, TagQuality.Good, ScadaTime.NowMs()));
+        cache.Set(new TagValue(badId, 2, TagQuality.Bad, ScadaTime.NowMs()));
+
+        using var skipped = await admin.GetAsync($"/api/tags?take=10&includeAbnormal=false&search={Uri.EscapeDataString(prefix)}");
+        skipped.EnsureSuccessStatusCode();
+        Assert.Equal(2, Count(skipped));
+        Assert.Equal(0, int.Parse(Header(skipped, "X-Abnormal-Count")));
+
+        using var included = await admin.GetAsync($"/api/tags?take=10&search={Uri.EscapeDataString(prefix)}");
+        included.EnsureSuccessStatusCode();
+        Assert.Equal(1, int.Parse(Header(included, "X-Abnormal-Count")));
+    }
+
     private static async Task CreateDevice(HttpClient admin, string name, int area)
     {
         using var response = await admin.PostAsJsonAsync("/api/devices", AuthorizationTests.Site.DeviceRequest(name, area));

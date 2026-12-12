@@ -16,7 +16,8 @@ public sealed record TagQueryRequest(
     string? Sort = null,
     string? Order = null,
     int? Skip = null,
-    int? Take = null);
+    int? Take = null,
+    bool IncludeAbnormal = true);
 
 public sealed record TagQueryResult(IReadOnlyList<Tag> Items, int Total, int Abnormal, bool Paged);
 
@@ -71,21 +72,37 @@ public sealed class TagQueryService(
         }
 
         pageSize = Math.Clamp(pageSize, 1, 500);
-        var snapshot = cache.Snapshot();
-        bool IsGood(int tagId) => snapshot.TryGetValue(tagId, out var value) && value.Quality == TagQuality.Good;
+        var quality = new Dictionary<int, bool>();
+        bool IsGood(int tagId)
+        {
+            if (!quality.TryGetValue(tagId, out var good))
+                quality[tagId] = good = cache.Get(tagId) is { Quality: TagQuality.Good };
+            return good;
+        }
         var descending = request.Order is "desc" or "descending";
         var skip = Math.Max(0, request.Skip ?? 0);
 
-        // 最常见的“无质量筛选、默认/按 id 排序”路径：内存只读可见 id，分页与排序下推 SQL，
-        // 只有最终一页读完整实体。
+        // 最常见的“无质量筛选、默认/按 id 排序”路径：分页与排序下推 SQL，
+        // 只有最终一页读完整实体；不需要异常汇总时连可见 id 都不取。
         if (request.Quality is null && request.Sort is not ("name" or "abnormal"))
         {
-            var visibleIds = await query.Select(tag => tag.Id).ToListAsync(cancellationToken);
+            int total;
+            var pageAbnormal = 0;
+            if (request.IncludeAbnormal)
+            {
+                var visibleIds = await query.Select(tag => tag.Id).ToListAsync(cancellationToken);
+                total = visibleIds.Count;
+                pageAbnormal = visibleIds.Count(tagId => !IsGood(tagId));
+            }
+            else
+            {
+                total = await query.CountAsync(cancellationToken);
+            }
             IOrderedQueryable<Tag> ordered = request.Sort == "id"
                 ? (descending ? query.OrderByDescending(tag => tag.Id) : query.OrderBy(tag => tag.Id))
                 : query.OrderBy(tag => tag.DeviceId).ThenBy(tag => tag.Address);
             var items = await ordered.Skip(skip).Take(pageSize).ToListAsync(cancellationToken);
-            return new TagQueryResult(items, visibleIds.Count, visibleIds.Count(tagId => !IsGood(tagId)), Paged: true);
+            return new TagQueryResult(items, total, pageAbnormal, Paged: true);
         }
 
         // 质量筛选与异常排序需要逐点看实时快照：只读列表需要的列，完整实体只取最终一页。
@@ -93,7 +110,7 @@ public sealed class TagQueryService(
             .OrderBy(tag => tag.DeviceId).ThenBy(tag => tag.Address)
             .Select(tag => new TagListRow(tag.Id, tag.DeviceId, tag.Address, tag.Name))
             .ToListAsync(cancellationToken);
-        var abnormal = candidates.Count(row => !IsGood(row.Id));
+        var abnormal = request.IncludeAbnormal ? candidates.Count(row => !IsGood(row.Id)) : 0;
 
         IEnumerable<TagListRow> scoped = candidates;
         if (request.Quality is "good") scoped = scoped.Where(row => IsGood(row.Id));

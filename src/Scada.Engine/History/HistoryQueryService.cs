@@ -1,3 +1,4 @@
+using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
@@ -72,6 +73,23 @@ public sealed class HistoryQueryService : IDisposable
         var span = TimeSpan.FromMilliseconds(Math.Max(to - from, 0));
         var resolution = span <= RawLimit ? HistoryResolution.Raw
             : span <= FiveMinuteLimit ? HistoryResolution.FiveMinute : HistoryResolution.Hour;
+        if (_store is IHistoryAggregateStreamReader aggregateReader &&
+            resolution is HistoryResolution.FiveMinute or HistoryResolution.Hour)
+        {
+            var simulated = new List<AggregatePoint>();
+            var rows = ReadLimitedAggregatesAsync(
+                aggregateReader.ReadAggregatePointsAsync(tagIds, from, to, resolution, cancellationToken),
+                Math.Max(1, _settings.HistoryQueryMaxReadPoints), simulated, cancellationToken);
+            if (maxPoints <= 0)
+            {
+                var series = await CollectAsync(ToHistoryValuesAsync(rows, cancellationToken), cancellationToken);
+                return await FinalizeAsync(new HistoryQueryResult(resolution, series), tagIds, from, to, cancellationToken, simulated);
+            }
+            var (streamed, downsampled) = await HistoryDownsampler.ApplyStreamingAsync(
+                ToHistoryValuesAsync(rows, cancellationToken), tagIds, from, to, maxPoints, cancellationToken);
+            return await FinalizeAsync(new HistoryQueryResult(resolution, streamed, downsampled, maxPoints),
+                tagIds, from, to, cancellationToken, simulated);
+        }
         if (_store is IHistoryStreamReader reader)
         {
             var values = ReadLimitedAsync(reader.ReadAsync(tagIds, from, to, resolution, cancellationToken),
@@ -129,6 +147,32 @@ public sealed class HistoryQueryService : IDisposable
         }
     }
 
+    private async IAsyncEnumerable<AggregatePoint> ReadLimitedAggregatesAsync(
+        IAsyncEnumerable<AggregatePoint> rows, int limit, List<AggregatePoint> simulated,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var count = 0;
+        await foreach (var row in rows.WithCancellation(cancellationToken))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++count > limit) throw ReadLimitExceeded();
+            if (row.SimulatedCount > 0) simulated.Add(row);
+            yield return row;
+        }
+    }
+
+    private static async IAsyncEnumerable<HistoryValue> ToHistoryValuesAsync(
+        IAsyncEnumerable<AggregatePoint> rows,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (var row in rows.WithCancellation(cancellationToken))
+        {
+            if (row.Count <= 0) continue;
+            yield return new HistoryValue(row.TagId, row.Ts, row.Avg,
+                row.BadCount > 0 ? TagQuality.Uncertain : TagQuality.Good);
+        }
+    }
+
     private HistoryQueryException ReadLimitExceeded()
     {
         Interlocked.Increment(ref _readLimited);
@@ -149,10 +193,10 @@ public sealed class HistoryQueryService : IDisposable
     public void Dispose() => _slots.Dispose();
 
     private async Task<HistoryQueryResult> FinalizeAsync(
-        HistoryQueryResult result, IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken)
+        HistoryQueryResult result, IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken,
+        IReadOnlyList<AggregatePoint>? aggregates = null)
     {
-        IReadOnlyList<AggregatePoint>? aggregates = null;
-        if (result.Resolution is HistoryResolution.FiveMinute or HistoryResolution.Hour)
+        if (result.Resolution is HistoryResolution.FiveMinute or HistoryResolution.Hour && aggregates is null)
             aggregates = await _store.QueryAggregatePointsAsync(tagIds, from, to, result.Resolution, cancellationToken);
         return WithGaps(EnsureSimulatedSeries(result, aggregates), from, to, aggregates);
     }

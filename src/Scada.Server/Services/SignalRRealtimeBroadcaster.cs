@@ -62,26 +62,22 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                     continue;
                 }
 
-                var subscribers = _subscriptions.Snapshot();
-                if (subscribers.Count > 0)
-                {
-                    var payloads = await BuildPayloadsAsync(subscribers, buffer, stoppingToken);
-                    // 逐个连接 await 会让慢连接拖住后面所有连接：1000 个连接即使每个 1 毫秒也要 1 秒，
-                    // 正好顶满推送周期。改为受限并发，单个连接失败只影响自己。
-                    await Parallel.ForEachAsync(payloads,
-                        new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentSends, CancellationToken = stoppingToken },
-                        async (payload, token) =>
+                var payloads = await BuildPayloadsAsync(buffer, stoppingToken);
+                // 逐个连接 await 会让慢连接拖住后面所有连接：1000 个连接即使每个 1 毫秒也要 1 秒，
+                // 正好顶满推送周期。改为受限并发，单个连接失败只影响自己。
+                await Parallel.ForEachAsync(payloads,
+                    new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentSends, CancellationToken = stoppingToken },
+                    async (payload, token) =>
+                    {
+                        try
                         {
-                            try
-                            {
-                                await _hub.Clients.Client(payload.Key).SendAsync("values", payload.Value, token);
-                            }
-                            catch (Exception ex) when (ex is not OperationCanceledException)
-                            {
-                                _logger.LogDebug(ex, "实时数据推送失败：{ConnectionId}", payload.Key);
-                            }
-                        });
-                }
+                            await _hub.Clients.Client(payload.Key).SendAsync("values", payload.Value, token);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            _logger.LogDebug(ex, "实时数据推送失败：{ConnectionId}", payload.Key);
+                        }
+                    });
 
                 buffer.Clear();
             }
@@ -101,7 +97,6 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
     // 用"测点 → 订阅连接"的反向索引组织，复杂度从 订阅者 × 变更点 降到 订阅关系数：
     // 原来的写法每个订阅者都要把整个变更集扫一遍，1000 连接 × 每周期 5000 个点就是 500 万次判断。
     internal async Task<Dictionary<string, List<TagValue>>> BuildPayloadsAsync(
-        IReadOnlyList<(string ConnectionId, IReadOnlyCollection<int> TagIds)> subscribers,
         IReadOnlyList<TagValue> buffer,
         CancellationToken cancellationToken)
     {
@@ -116,27 +111,17 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         }
         if (byTag.Count == 0) return new();
 
-        var watchers = new Dictionary<int, List<string>>();
-        foreach (var (connectionId, tagIds) in subscribers)
-        {
-            foreach (var tagId in tagIds)
-            {
-                if (!byTag.ContainsKey(tagId)) continue;
-                if (!watchers.TryGetValue(tagId, out var connections)) watchers[tagId] = connections = [];
-                connections.Add(connectionId);
-            }
-        }
-        if (watchers.Count == 0) return new();
-
         var payloads = new Dictionary<string, List<TagValue>>();
+        var accessByUser = new Dictionary<int, AccessContext>();
         foreach (var (tagId, value) in byTag)
         {
-            if (!watchers.TryGetValue(tagId, out var connections)) continue;
-            foreach (var connectionId in connections)
+            foreach (var connectionId in _subscriptions.SubscribersOf(tagId))
             {
                 var userId = _sessions.UserOf(connectionId);
                 if (userId is null) continue;
-                if (!model.For(userId).CanTag(Permission.View, tagId)) continue;
+                if (!accessByUser.TryGetValue(userId.Value, out var access))
+                    accessByUser[userId.Value] = access = model.For(userId.Value);
+                if (!access.CanTag(Permission.View, tagId)) continue;
                 if (!payloads.TryGetValue(connectionId, out var selected)) payloads[connectionId] = selected = [];
                 selected.Add(value);
             }

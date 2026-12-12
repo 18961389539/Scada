@@ -256,6 +256,7 @@ function resetFilters(): void { filterDevice.value = undefined; search.value = '
 const frozen = ref(false)
 const frozenAt = ref<number | null>(null), snapshotLoading = ref(false)
 let snapshotSeq = 0, disposed = false
+let snapshotTask: Promise<void> | null = null
 const values = reactive<Record<number, TagValue>>({})
 // 连接状态由共享连接模块统一维护（disconnected / connecting / connected / reconnecting）
 const hubState = realtimeHubState()
@@ -268,6 +269,7 @@ const connectionLabel = computed(() => ({
 
 let subscription: TagSubscription | undefined
 let disposeReconnected: (() => void) | undefined
+let subscriptionKey = ''
 
 const page = ref(positiveQueryId(initialQuery.page) ?? 1)
 // 筛选、排序和页码都是排查上下文：下钻返回、刷新或分享链接后应回到同一张列表。
@@ -431,8 +433,20 @@ function deviceName(id: number | null): string {
   return deviceIndex.value.get(id)?.name ?? `#${id}`
 }
 
-async function loadSnapshot(): Promise<void> {
+async function loadSnapshot(force = false): Promise<void> {
   if (frozen.value || disposed || !configReady.value) return
+  // 同一时刻只保留一个快照请求：轮询与目录/手动刷新重叠时复用进行中的请求，
+  // 手动刷新等到当前请求结束后再发起一次，避免重复请求把页面与 mock 压出并发问题。
+  if (snapshotTask) {
+    await snapshotTask
+    if (!force || frozen.value || disposed || !configReady.value) return
+  }
+  const task = loadSnapshotCore()
+  snapshotTask = task
+  try { await task } finally { if (snapshotTask === task) snapshotTask = null }
+}
+
+async function loadSnapshotCore(): Promise<void> {
   const seq = ++snapshotSeq
   snapshotLoading.value = true
   try {
@@ -473,12 +487,19 @@ function applyValue(value: TagValue): void {
 
 // 共享连接按 tagId 只回传本页订阅的测点，无需再自行过滤；
 // 订阅走引用计数，离开页面时释放，不影响其他页面订阅的同一测点。
+function currentTagKey(): string {
+  return tags.value.map(tag => tag.id).sort((left, right) => left - right).join(',')
+}
+
 async function startSubscription(): Promise<void> {
+  const key = currentTagKey()
+  if (subscription && key === subscriptionKey) return
   const next = await subscribeTags(tags.value.map((x) => x.id), applyValue)
   if (disposed) { next.dispose(); return }
   // 先订阅新的再释放旧的：重叠测点不会出现取消/重订抖动
   subscription?.dispose()
   subscription = next
+  subscriptionKey = key
 }
 
 const confirmDialog = ref<InstanceType<typeof ControlConfirmDialog> | null>(null)
@@ -542,7 +563,7 @@ async function submitWrite(): Promise<void> {
       if (result.success) {
         ElMessage.success(tr('realtimeView.writtenReadBack', [result.readBackText ?? text]))
         writeVisible.value = false
-        await loadSnapshot()
+        await loadSnapshot(true)
       } else {
         writeError.value = result.message || tr('realtimeView.writeFailed')
       }
@@ -584,7 +605,7 @@ async function submitWrite(): Promise<void> {
     } else if (result.success) {
       ElMessage.success(tr('realtimeView.writtenReadBack', [formatValue(result.readBack)]))
       writeVisible.value = false
-      await loadSnapshot()
+      await loadSnapshot(true)
     } else {
       writeError.value = result.message || tr('realtimeView.writeFailed')
     }
@@ -630,36 +651,30 @@ function handleConfigFailure(error: unknown, first: boolean, fallback: string): 
   loadError.value = ''
 }
 
-async function refreshData(): Promise<void> {
-  if (disposed || frozen.value) return
+const sensitiveCatalog = computed(() => qualityFilter.value !== 'all' || sortOrder.value === 'abnormal' || deviceState.value === 'offline')
+
+async function refreshCatalog(): Promise<{ ok: boolean; changed: boolean }> {
+  if (disposed || frozen.value) return { ok: false, changed: false }
   const first = !configReady.value
   if (first) configLoading.value = true
   try {
-    if (!devices.value.length) {
-      try { devices.value = await deviceApi.list() }
-      catch (error) { handleConfigFailure(error, first, tr('realtimeView.failedLoadConfiguration')); return }
-    }
+    if (!devices.value.length) devices.value = await deviceApi.list()
     await loadAcquisition()
     await loadAttention()
-    if (disposed || frozen.value) return
-    if (deviceState.value === 'offline' && !attentionReady.value) return
+    if (disposed || frozen.value) return { ok: false, changed: false }
+    if (deviceState.value === 'offline' && !attentionReady.value) return { ok: false, changed: false }
     const offlineIds = deviceState.value === 'offline' ? [...attentionDeviceIds.value] : undefined
-    let result: Awaited<ReturnType<typeof tagApi.page>>
-    try {
-      result = await tagApi.page({
-        deviceId: filterDevice.value,
-        search: search.value.trim() || undefined,
-        quality: qualityFilter.value === 'all' ? undefined : qualityFilter.value,
-        sort: sortOrder.value === 'abnormal' ? 'abnormal' : undefined,
-        deviceIds: offlineIds ? (offlineIds.length ? offlineIds : [0]) : undefined,
-        skip: (page.value - 1) * 100,
-        take: 100
-      })
-    } catch (error) {
-      handleConfigFailure(error, first, tr('realtimeView.failedLoadConfiguration'))
-      return
-    }
-    if (disposed || frozen.value) return
+    const previousKey = currentTagKey()
+    const result = await tagApi.page({
+      deviceId: filterDevice.value,
+      search: search.value.trim() || undefined,
+      quality: qualityFilter.value === 'all' ? undefined : qualityFilter.value,
+      sort: sortOrder.value === 'abnormal' ? 'abnormal' : undefined,
+      deviceIds: offlineIds ? (offlineIds.length ? offlineIds : [0]) : undefined,
+      skip: (page.value - 1) * 100,
+      take: 100
+    })
+    if (disposed || frozen.value) return { ok: false, changed: false }
     tags.value = result.items
     totalCount.value = result.total
     abnormalTotal.value = result.abnormal
@@ -667,12 +682,42 @@ async function refreshData(): Promise<void> {
     lastConfigAt.value = Date.now()
     configError.value = ''
     loadError.value = ''
+    const changed = first || previousKey !== currentTagKey()
     await startSubscription()
-    await Promise.all([loadSnapshot(), loadAlarms()])
+    return { ok: true, changed }
+  } catch (error) {
+    handleConfigFailure(error, first, tr('realtimeView.failedLoadConfiguration'))
+    return { ok: false, changed: false }
   } finally { if (first) configLoading.value = false }
 }
 
-const { run: refresh } = usePolling(refreshData, 10_000, { immediate: true, enabled: () => !frozen.value })
+async function refreshCatalogCycle(): Promise<void> {
+  const result = await refreshCatalog()
+  if (result.ok && result.changed) await loadSnapshot()
+}
+
+async function refreshValues(): Promise<void> {
+  if (frozen.value || disposed || !configReady.value) return
+  await loadSnapshot()
+}
+
+async function refreshAlarms(): Promise<void> {
+  if (frozen.value || disposed || !configReady.value || !canViewAlarms.value) return
+  await loadAlarms()
+}
+
+async function refresh(): Promise<void> {
+  if (disposed || frozen.value) return
+  const result = await refreshCatalog()
+  if (!result.ok) return
+  if (disposed || frozen.value) return
+  await Promise.all([loadSnapshot(true), loadAlarms()])
+}
+
+usePolling(refreshCatalogCycle, 30_000, { enabled: () => !frozen.value && !sensitiveCatalog.value })
+usePolling(refreshCatalogCycle, 10_000, { enabled: () => !frozen.value && sensitiveCatalog.value })
+usePolling(refreshValues, 10_000, { enabled: () => !frozen.value && configReady.value })
+usePolling(refreshAlarms, 20_000, { enabled: () => !frozen.value && configReady.value && canViewAlarms.value })
 let searchTimer: number | undefined
 watch([filterDevice, qualityFilter, sortOrder, deviceState, page], () => {
   if (!frozen.value && configReady.value) void refresh()
@@ -688,6 +733,8 @@ watch(search, () => {
 
 onMounted(() => {
   narrowQuery.addEventListener('change', onNarrowChange)
+  // 首屏一次取目录、快照和报警；之后各周期分别按职责刷新
+  void refresh()
   // 重连后补拉快照，补齐断线期间缺失的值（重新订阅由共享连接模块负责）
   disposeReconnected = onHubReconnected(() => {
     void refresh()

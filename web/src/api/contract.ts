@@ -4192,6 +4192,7 @@ export interface paths {
                     order?: string;
                     skip?: number | string;
                     take?: number | string;
+                    includeAbnormal?: boolean;
                 };
                 header?: never;
                 path?: never;

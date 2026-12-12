@@ -14,7 +14,7 @@ using Scada.Data.Infrastructure;
 
 namespace Scada.Engine.History;
 
-public partial class SqliteHistoryBackend : IHistoryBackend
+public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateStreamReader
 {
     // 单条 INSERT 携带的行数：每行 4 个参数，200 行 800 个参数，低于 SQLite 的绑定上限，
     // 同时避免一个采集周期上千点时的往返次数（原先每点一次 ExecuteNonQuery）。
@@ -104,6 +104,34 @@ public partial class SqliteHistoryBackend : IHistoryBackend
                     if (ToHistoryValue(row.TagId, row.Ts, row.Avg, row.Count, row.BadCount, row.SimulatedCount) is { } value)
                         yield return value;
             }
+        }
+    }
+
+    public async IAsyncEnumerable<AggregatePoint> ReadAggregatePointsAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, HistoryResolution resolution,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (tagIds.Count == 0 || to < from) yield break;
+        if (resolution is not (HistoryResolution.FiveMinute or HistoryResolution.Hour))
+            throw new ArgumentOutOfRangeException(nameof(resolution));
+        foreach (var year in YearsBetween(from, to))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(_factory.GetAggregatePath(year))) continue;
+            await using var db = _factory.CreateAggregate(year);
+            var rows = resolution == HistoryResolution.FiveMinute
+                ? db.Agg5Min.AsNoTracking()
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
+                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
+                    .AsAsyncEnumerable()
+                : db.AggHour.AsNoTracking()
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                    .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
+                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
+                    .AsAsyncEnumerable();
+            await foreach (var row in rows.WithCancellation(cancellationToken))
+                yield return row;
         }
     }
 

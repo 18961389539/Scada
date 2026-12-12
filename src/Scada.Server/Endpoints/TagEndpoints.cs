@@ -80,13 +80,15 @@ public static class TagEndpoints
             string? order,
             int? skip,
             int? take,
+            bool? includeAbnormal,
             HttpContext http,
             TagQueryService tags,
             CancellationToken cancellationToken) =>
         {
             var access = await http.GetAccessAsync();
             var result = await tags.QueryAsync(new TagQueryRequest(
-                deviceId, search, ParseIds(ids), ParseIds(deviceIds), quality, sort, order, skip, take), access, cancellationToken);
+                deviceId, search, ParseIds(ids), ParseIds(deviceIds), quality, sort, order, skip, take,
+                includeAbnormal ?? true), access, cancellationToken);
             if (result.Paged)
             {
                 http.Response.Headers["X-Total-Count"] = result.Total.ToString();

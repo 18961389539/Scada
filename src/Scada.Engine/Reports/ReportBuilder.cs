@@ -241,6 +241,8 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         var rows = ReportPeriods.Rows(template.Period, from, to, zone, ReportCultures.Display(settings?.Value.ReportLocale));
         var tagIds = columns.Where(c => c.TagId is int && c.Kind <= ReportColumnKind.TagSum).Select(c => c.TagId!.Value).Distinct().ToArray();
         var hourly = tagIds.Length == 0 ? [] : await history.HourlyAsync(tagIds, from, to, ct);
+        var hourlyByTag = hourly.GroupBy(point => point.TagId)
+            .ToDictionary(group => group.Key, group => group.OrderBy(point => point.Ts).ToList());
 
         // 差值与累计都基于原始样本（只取好质量、有限值），一次取整期 ±1 小时。
         var rawTags = columns.Where(c => c.Kind is ReportColumnKind.TagDiff or ReportColumnKind.TagSum).Select(c => c.TagId!.Value).Distinct().ToArray();
@@ -258,12 +260,15 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         var jobIds = columns.Where(c => c.Kind == ReportColumnKind.CalcSnapshot).Select(c => c.JobId!.Value).Distinct().ToArray();
         var snapshots = jobIds.Length == 0 ? [] : (await runtime.CalcJobSnapshots.AsNoTracking().Where(x => jobIds.Contains(x.JobId) && x.PeriodStartTs >= from && x.PeriodStartTs < to).ToListAsync(ct))
             .Select(x => (x.JobId, x.PeriodStartTs, x.IncludesSimulation, Values: JsonSerializer.Deserialize<Dictionary<string, double>>(x.ValuesJson) ?? new())).ToList();
+        var snapshotsByJob = snapshots.GroupBy(snapshot => snapshot.JobId)
+            .ToDictionary(group => group.Key, group => group.OrderBy(snapshot => snapshot.PeriodStartTs).ToList());
         List<(long StartTs, AlarmLevel Level, int? TagId, int? DeviceId, bool Simulated)> alarms = [];
         if (columns.Any(c => c.Kind == ReportColumnKind.AlarmCount))
         {
             alarms = (await runtime.AlarmEvents.AsNoTracking().Where(x => x.StartTs >= from && x.StartTs < to).Select(x => new { x.StartTs, x.Level, x.TagId, x.DeviceId, x.Simulated }).ToListAsync(ct))
                 .Select(x => (x.StartTs, x.Level, x.TagId, x.DeviceId, x.Simulated)).ToList();
         }
+        var alarmsOrdered = alarms.OrderBy(alarm => alarm.StartTs).ToList();
         var model = await access.GetAsync(ct);
         bool InArea(int? tagId, int? deviceId) =>
             tagId is int t ? model.AreasOfTag(t).Contains(template.AreaId)
@@ -314,19 +319,21 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
                 case ReportColumnKind.TagSum:
                     return ReportMath.Integrate(raw.GetValueOrDefault(c.TagId!.Value) ?? [], rf, rt) * c.Factor;
                 case ReportColumnKind.CalcSnapshot:
-                    var matched = snapshots.Where(s => s.JobId == c.JobId && s.PeriodStartTs >= rf && s.PeriodStartTs < rt && s.Values.ContainsKey(c.Output!)
-                        && (c.IncludeSimulated || !s.IncludesSimulation)).ToList();
+                    var matched = Slice(snapshotsByJob.GetValueOrDefault(c.JobId!.Value), s => s.PeriodStartTs, rf, rt)
+                        .Where(s => s.Values.ContainsKey(c.Output!) && (c.IncludeSimulated || !s.IncludesSimulation)).ToList();
                     return matched.Count == 0 ? null : matched.Sum(s => s.Values[c.Output!]) * c.Factor;
                 case ReportColumnKind.AlarmCount:
-                    return alarms.Count(a => a.StartTs >= rf && a.StartTs < rt && (int)a.Level >= (c.MinLevel ?? 0) && InArea(a.TagId, a.DeviceId)
-                        && (c.IncludeSimulated || !a.Simulated));
+                    return Slice(alarmsOrdered, a => a.StartTs, rf, rt)
+                        .Count(a => (int)a.Level >= (c.MinLevel ?? 0) && InArea(a.TagId, a.DeviceId)
+                            && (c.IncludeSimulated || !a.Simulated));
                 case ReportColumnKind.AlarmKpi:
                     return Kpi(c.Output!, rf, rt) * c.Factor;
                 case ReportColumnKind.OeeKpi:
                     return OeeKpi(c.Output!, rf, rt) * c.Factor;
                 case ReportColumnKind.Formula: return null; // 稍后按行求值
             }
-            var points = hourly.Where(p => p.TagId == c.TagId && p.Ts >= rf && p.Ts < rt && p.Count > 0).ToList();
+            var points = Slice(hourlyByTag.GetValueOrDefault(c.TagId!.Value), p => p.Ts, rf, rt)
+                .Where(p => p.Count > 0).ToList();
             if (points.Count == 0) return null;
             return c.Kind switch
             {
@@ -379,7 +386,7 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         }).ToArray();
         ApplyFormulas(summary);
         var headers = columns.Select(c => new ReportColumnHeader(c.Key, c.Title, c.Unit, c.Decimals, c.Kind)).ToList();
-        var coverage = MeasureCoverage(columns, result, from, to, zone, hourly, raw);
+        var coverage = MeasureCoverage(columns, result, from, to, zone, hourlyByTag, raw);
         var rawTagIds = gapSeries.Select(s => s.TagId).ToHashSet();
         var averageTags = columns.Where(c => c.TagId is int && c.Kind is ReportColumnKind.TagAvg or ReportColumnKind.TagMax or ReportColumnKind.TagMin)
             .Select(c => c.TagId!.Value).ToHashSet();
@@ -392,7 +399,7 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
     // 有样本小时数 / 周期小时数。缺测不改均值或积分公式，只把覆盖情况写入结果。
     internal static ReportCoverage MeasureCoverage(
         IReadOnlyList<ReportColumn> columns, IReadOnlyList<ReportRow> rows, long from, long to, TimeZoneInfo zone,
-        IReadOnlyList<AggregatePoint> hourly, IReadOnlyDictionary<int, List<HistoryPoint>> raw)
+        IReadOnlyDictionary<int, List<AggregatePoint>> hourlyByTag, IReadOnlyDictionary<int, List<HistoryPoint>> raw)
     {
         var tagColumns = columns.Where(c => c.TagId is not null && c.Kind is (ReportColumnKind.TagAvg or ReportColumnKind.TagMax or ReportColumnKind.TagMin or ReportColumnKind.TagDiff or ReportColumnKind.TagSum)).ToList();
         if (tagColumns.Count == 0 || to <= from) return ReportCoverage.None;
@@ -404,8 +411,9 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         {
             var tagId = column.TagId!.Value;
             if (column.Kind is ReportColumnKind.TagDiff or ReportColumnKind.TagSum)
-                return (raw.GetValueOrDefault(tagId) ?? []).Any(p => p.Ts >= rf && p.Ts < rt && p.Quality == TagQuality.Good && !p.Simulated && double.IsFinite(p.Value));
-            return hourly.Any(p => p.TagId == tagId && p.Ts >= rf && p.Ts < rt && p.Count > 0);
+                return Slice(raw.GetValueOrDefault(tagId), p => p.Ts, rf, rt)
+                    .Any(p => p.Quality == TagQuality.Good && !p.Simulated && double.IsFinite(p.Value));
+            return Slice(hourlyByTag.GetValueOrDefault(tagId), p => p.Ts, rf, rt).Any(p => p.Count > 0);
         }
 
         var columnCover = tagColumns.Select(c =>
@@ -431,4 +439,24 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         return new ReportCoverage(ratio, coveredHours < expectedHours, expectedHours, coveredHours, columnCover, rowCover);
     }
 
+    private static List<T> Slice<T>(List<T>? items, Func<T, long> timestamp, long from, long to)
+    {
+        if (items is null || items.Count == 0 || to <= from) return [];
+        var start = LowerBound(items, timestamp, from);
+        var end = LowerBound(items, timestamp, to);
+        return start >= end ? [] : items.GetRange(start, end - start);
+    }
+
+    private static int LowerBound<T>(List<T> items, Func<T, long> timestamp, long value)
+    {
+        var low = 0;
+        var high = items.Count;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (timestamp(items[middle]) < value) low = middle + 1;
+            else high = middle;
+        }
+        return low;
+    }
 }
