@@ -35,3 +35,4 @@ logs/
 .trae/
 .trae-html-share-packages/
 .screenshots/
+.security/

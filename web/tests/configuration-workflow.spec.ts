@@ -52,7 +52,6 @@ async function prepare(page: Page, request: APIRequestContext, configureOnly = f
   })
   await page.route(url => url.pathname === '/api/alarm-rules', route => route.fulfill({ json: [rule] }))
   await page.route(url => url.pathname === '/api/screens', route => route.fulfill({ json: [{ id: 701, name: 'Setup Screen', revision: 1, publishedRevision: 1 }] }))
-
   await page.route(url => url.pathname === `/api/devices/${device.id}/diagnostics`, route => route.fulfill({ json: { diagnostics: diagnostic(), total: 1, page: 1, pageSize: 1 } }))
 }
 async function openGuide(page: Page): Promise<void> {
