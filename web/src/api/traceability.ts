@@ -26,7 +26,7 @@ export interface TraceabilityRecord {
   outcome: TraceabilityOutcome
   values: { name: string; tagId: number; value: number; unit: string | null; outcome?: TraceabilityOutcome | null }[]
 }
-export interface TraceabilityQuery { sn?: string; jobId?: number; from?: number; to?: number; outcome?: TraceabilityOutcome; page: number; pageSize: number }
+export interface TraceabilityQuery { sn?: string; jobId?: number; from?: number; to?: number; outcome?: TraceabilityOutcome; duplicateOnly?: boolean; page: number; pageSize: number }
 export const traceabilityApi = {
   jobs: async () => (await http.get<TraceabilityJob[]>('/traceability/jobs')).data,
   save: async (id: number | undefined, input: TraceabilityJobInput) =>

@@ -71,6 +71,20 @@ const fresh = computed(() => {
   const value = snapshot.value
   return !!value && value.capturedTs <= now.value + 1000 && now.value - value.capturedTs <= value.staleAfterMs && !value.configurationPending
 })
+const recentSamples = computed(() => (snapshot.value?.samples ?? []).slice(-5))
+const continuousGood = computed(() => {
+  const samples = recentSamples.value
+  if (!samples.length) return true
+  return samples.every(sample => sample.success && sample.bad === 0)
+})
+const rangeIssueCount = computed(() => {
+  const points = new Map((snapshot.value?.points ?? []).map(point => [point.tagId, point]))
+  return tags.value.filter(tag => {
+    const point = points.get(tag.id)
+    if (!point || point.value == null) return false
+    return (tag.minValue != null && point.value < tag.minValue) || (tag.maxValue != null && point.value > tag.maxValue)
+  }).length
+})
 type StepState = 'done' | 'pending' | 'unknown'
 interface Step { id: string; title: string; state: StepState; hint: string; path?: RouteLocationRaw }
 function bindingStorageKey(deviceId: number | undefined): string {
@@ -112,7 +126,8 @@ const steps = computed<Step[]>(() => {
   const connected = ready && !!diagnostic && ['Online', 'Degraded'].includes(diagnostic.state)
   const good = connected && tags.value.length > 0 && diagnostic?.pointCount === tags.value.length &&
     diagnostic.quality.good === tags.value.length && diagnostic.quality.stale === 0 && diagnostic.quality.unknown === 0 &&
-    diagnostic.quality.bad === 0 && diagnostic.quality.uncertain === 0 && diagnostic.quality.commFailure === 0
+    diagnostic.quality.bad === 0 && diagnostic.quality.uncertain === 0 && diagnostic.quality.commFailure === 0 &&
+    continuousGood.value && rangeIssueCount.value === 0
   const tagIds = new Set(tags.value.map(tag => tag.id))
   const enabledRules = rules.value.filter(rule => tagIds.has(rule.tagId) && rule.enabled)
   const canViewScreens = can(auth.user, 'View')
@@ -135,10 +150,10 @@ const steps = computed<Step[]>(() => {
     { id: 'tags', title: tr('configurationUx.tagsSaved'), state: deviceError.value || tagError.value ? 'unknown' : tags.value.length ? 'done' : 'pending',
       hint: tagError.value || tr('configurationUx.tagsSavedHint', [tags.value.length]), path: device ? tagsPath : '/config/devices' },
     { id: 'connected', title: tr('configurationUx.connected'), state: deviceError.value || diagnosticsUnknown ? 'unknown' : connected ? 'done' : 'pending',
-      hint: diagnosticError.value || (!fresh.value && diagnostic ? tr('configurationUx.expired') : diagnostic?.currentError || tr('configurationUx.connectedHint')),
+      hint: diagnosticError.value || (!fresh.value && diagnostic ? tr('configurationUx.expired') : diagnostic?.configurationPending ? tr('configurationUx.configurationPendingHint') : diagnostic?.currentError || tr('configurationUx.connectedHint')),
       path: device ? (!tags.value.length ? tagsPath : { path: '/config/devices', query: { diagnoseId: String(device.id) } }) : '/config/devices' },
     { id: 'values', title: tr('configurationUx.values'), state: deviceError.value || tagError.value || diagnosticsUnknown ? 'unknown' : good ? 'done' : 'pending',
-      hint: diagnosticError.value || tagError.value || tr('configurationUx.valuesHint', [diagnostic?.quality.good ?? 0, tags.value.length]),
+      hint: diagnosticError.value || tagError.value || tr('configurationUx.valuesHintDetailed', [diagnostic?.quality.good ?? 0, tags.value.length, recentSamples.value.filter(sample => sample.success && sample.bad === 0).length, recentSamples.value.length, rangeIssueCount.value]),
       path: can(auth.user, 'View') ? { path: '/realtime', query: { deviceId: device ? String(device.id) : undefined } } : tagsPath },
     { id: 'alarms', title: tr('configurationUx.alarmRulesConfigured'), state: deviceError.value || tagError.value || ruleError.value ? 'unknown' : enabledRules.length ? 'done' : 'pending',
       hint: ruleError.value || (enabledRules.length ? tr('configurationUx.alarmRulesHint', [enabledRules.length]) : tr('configurationUx.alarmRulesPendingHint')),

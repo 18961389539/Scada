@@ -1,4 +1,5 @@
 import { revealConsoleControl, test, expect, type APIRequestContext, type Page } from './fixtures'
+import { CONSOLE_ALARM_RECONCILE_MS } from '../src/components/console/alarmPush'
 import type { HmiLayout } from '../src/api/hmiLayouts'
 
 async function login(request: APIRequestContext) {
@@ -122,8 +123,12 @@ test('layout review distinguishes returned alarms from active alarms and include
   state.returnedOnly = true
   await page.goto('/console/900001')
   await expect(page.locator('[data-test="alarm-banner-state"]')).toHaveText('已恢复·待确认')
-  await expect(page.locator('[data-test="alarm-banner-count"]')).toContainText('未确认 1 / 活动 0')
-  await expect(page.locator('[data-test="alarm-returned-count"]')).toHaveText('恢复待确认 1')
+  const activeUnack = page.locator('[data-test="console-unack-link"]')
+  const returned = page.locator('[data-test="alarm-returned-count"]')
+  await expect(activeUnack).toHaveText('活动未确认 0')
+  await expect(activeUnack).toHaveAttribute('href', '/alarms?state=unack')
+  await expect(returned).toHaveText('恢复待确认 1')
+  await expect(returned).toHaveAttribute('href', '/alarms?state=rtnUnack')
   await expect(page.locator('[data-test="alarm-banner"]')).not.toHaveClass(/lvl-Warning/)
   await page.locator('[data-test="console-monitor"]').getByText('副屏', { exact: true }).click()
   await expect(page.locator('[data-test="alarm-list"] .alarm-state')).toHaveText('已恢复·待确认')
@@ -254,12 +259,12 @@ test('layout usability keeps alarm totals unknown on summary failure and recover
   await page.goto('/console/900001')
   await expect(page.locator('[data-test="alarm-banner-count"]')).toContainText('7')
   state.failSummary = true
-  await page.clock.runFor(3500)
+  await page.clock.runFor(CONSOLE_ALARM_RECONCILE_MS + 500)
   await expect(page.locator('[data-test="console-summary-error"]')).toContainText('报警汇总不可用')
   await expect(page.locator('[data-test="alarm-banner-count"]')).toContainText('--')
   await expect(page.locator('[data-test="alarm-banner"]')).toContainText('验收报警')
   state.failSummary = false; state.summaryUnack = 3; state.failAlarms = true
-  await page.clock.runFor(3500)
+  await page.clock.runFor(CONSOLE_ALARM_RECONCILE_MS + 500)
   await expect(page.locator('[data-test="console-summary-error"]')).toHaveCount(0)
   await expect(page.locator('[data-test="alarm-banner-count"]')).toContainText('3')
   await expect(page.locator('[data-test="console-alarm-error"]')).toContainText('报警明细不可用')

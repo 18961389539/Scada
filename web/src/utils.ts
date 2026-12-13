@@ -86,6 +86,11 @@ export function alarmMessage(alarm: { message: string; messageEn?: string | null
   return currentLocale() === 'en-US' ? alarm.messageEn || alarm.message : alarm.message
 }
 
+export function alarmAckFeedback(alarm?: { endTs?: number | null }): string {
+  if (alarm?.endTs === undefined) return tr('alarmsView.confirmed')
+  return tr(alarm.endTs === null ? 'alarmUx.ackStillActive' : 'alarmUx.ackAlreadyReturned')
+}
+
 export function alarmStateLabel(alarm: { endTs?: number | null; ackTs?: number | null }): string {
   if (alarm.endTs != null) return tr('layoutMonitor.returnedUnack')
   return alarm.ackTs == null ? tr('layoutMonitor.activeUnack') : tr('layoutMonitor.activeAcked')

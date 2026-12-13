@@ -29,11 +29,19 @@ public sealed class BackupScheduler(BackupService backups, IOptions<ScadaSetting
     public IReadOnlyList<SystemWarning> Warnings()
     {
         var last = Runs().FirstOrDefault();
-        if (last is null) return [];
         var list = new List<SystemWarning>();
-        if (last.FileName is null) list.Add(new("backup_failed", $"最近一次备份失败：{last.Error}"));
-        else if (last.Drill is { Ok: false } drill) list.Add(new("backup_drill_failed", $"备份 {last.FileName} 恢复演练未通过：{string.Join("；", drill.Problems)}"));
-        foreach (var t in last.Targets.Where(x => !x.Ok)) list.Add(new("backup_offsite_failed", $"异地备份 {t.Target} 失败：{t.Error}"));
+        if (last is not null)
+        {
+            if (last.FileName is null) list.Add(new("backup_failed", $"最近一次备份失败：{last.Error}"));
+            else if (last.Drill is { Ok: false } drill) list.Add(new("backup_drill_failed", $"备份 {last.FileName} 恢复演练未通过：{string.Join("；", drill.Problems)}"));
+            foreach (var t in last.Targets.Where(x => !x.Ok)) list.Add(new("backup_offsite_failed", $"异地备份 {t.Target} 失败：{t.Error}"));
+        }
+        var latest = backups.List().FirstOrDefault();
+        if (latest is not null && _settings.FullBackupIntervalHours > 0
+            && DateTimeOffset.UtcNow - latest.CreatedAt > TimeSpan.FromHours(_settings.FullBackupIntervalHours))
+        {
+            list.Add(new("backup_overdue", $"最近一次完整备份已超过 {_settings.FullBackupIntervalHours} 小时（{latest.CreatedAt:yyyy-MM-dd HH:mm}）。"));
+        }
         return list;
     }
 

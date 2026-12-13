@@ -106,7 +106,7 @@ test('other pages review clears an OEE line outside the selected area and retrie
 
 test('other pages review locks OEE downtime confirmation and exposes failed writes for retry', async ({ page, request }) => {
   await prepareReview(page, request)
-  const event = { id: 101, lineId: 1, lineName: '一号产线', startTs: Date.now() - 60000, endTs: Date.now(), state: 'Fault', source: 'manual', confirmed: false }
+  const event = { id: 101, lineId: 1, lineName: '一号产线', startTs: Date.now() - 60000, endTs: Date.now(), state: 'Fault', source: 'manual', confirmed: false, reasonId: 1 }
   await page.route(url => url.pathname === '/api/oee/reasons', route => route.fulfill({ json: [] }))
   await page.route(url => url.pathname === '/api/oee/downtimes', route => route.fulfill({ json: [event] }))
   const pending = gate()
@@ -137,6 +137,7 @@ for (const kind of ['line', 'product', 'shift', 'reason', 'dt', 'corr', 'th'] as
     const catalogs = await prepareReview(page, request)
     const thresholds = reviewReport(0, 1).thresholds
     await page.route(url => url.pathname === '/api/oee/reasons' || url.pathname === '/api/oee/downtimes', route => route.fulfill({ json: catalogs[new URL(route.request().url()).pathname] ?? [] }))
+    if (kind === 'dt') await page.route(url => url.pathname === '/api/oee/reasons', route => route.fulfill({ json: [{ id: 1, name: '测试原因' }] }))
     await page.route(url => url.pathname === '/api/oee/thresholds', route => route.fulfill({ json: { thresholds, revision: 1, defaults: thresholds } }))
     const operational = kind === 'dt' || kind === 'corr'
     await page.goto(operational ? '/production/events' : '/config/oee')
@@ -162,6 +163,10 @@ for (const kind of ['line', 'product', 'shift', 'reason', 'dt', 'corr', 'th'] as
     const field = kind === 'th' ? dialog.getByRole('spinbutton').first() : kind === 'dt' ? dialog.getByRole('textbox', { name: '备注', exact: true }) : page.locator(`[data-test="oee-${kind}-${kind === 'corr' ? 'reason' : 'name'}"]`)
     const draft = kind === 'th' ? '0.82' : '核对草稿'
     await field.fill(draft); await field.blur()
+    if (kind === 'dt') {
+      await dialog.locator('.el-form-item').filter({ hasText: '原因' }).locator('.el-select').click()
+      await page.getByRole('option', { name: /测试原因/ }).click()
+    }
     if (kind === 'reason') await page.locator('[data-test="oee-reason-code"]').fill('REVIEW')
     const submit = page.locator(`[data-test="oee-${kind}-save"]`)
     await submit.evaluate(element => { element.dispatchEvent(new MouseEvent('click', { bubbles: true })); element.dispatchEvent(new MouseEvent('click', { bubbles: true })) })

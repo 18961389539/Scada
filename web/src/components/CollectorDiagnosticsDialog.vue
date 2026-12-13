@@ -16,7 +16,7 @@
       <template v-if="snapshot">
         <el-alert v-if="snapshot.configurationPending" :title="$t('collectorDiagnosticsDialog.configChangedWaitingCollectionTask')" type="info" :closable="false" />
         <el-alert v-if="snapshot.currentError" :title="snapshot.currentError" :type="snapshot.state === 'Offline' || snapshot.state === 'Faulted' ? 'error' : 'warning'" :closable="false" />
-        <ConnectionGuidance v-if="snapshot.currentError" :message="snapshot.currentError" :protocol="device.protocol" />
+        <ConnectionGuidance v-if="snapshot.currentError || snapshot.configurationPending || snapshot.quality.good === 0" :message="snapshot.currentError ?? undefined" :protocol="device.protocol" :connected="snapshot.state !== 'Offline' && snapshot.state !== 'Faulted'" :configuration-pending="snapshot.configurationPending" :stale="snapshot.quality.stale > 0" :sample-count="snapshot.quality.good" />
         <div class="metrics">
           <div><small>{{ $t('collectorDiagnosticsDialog.successfulReadsAttempts') }}</small><strong>{{ snapshot.metrics.pollSuccesses }} / {{ snapshot.metrics.pollAttempts }}</strong><small>{{ $t('collectorDiagnosticsDialog.badQualityBatches', [snapshot.metrics.degradedPolls]) }}</small></div>
           <div>

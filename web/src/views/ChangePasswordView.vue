@@ -56,6 +56,7 @@ import { errorMessage } from '../api/http'
 import { tr } from '../i18n'
 import { startPath } from '../router'
 import { safeRedirect } from '../nav/query'
+import { updateRememberedLoginPassword } from '../utils/rememberedLogin'
 
 const auth = useAuthStore()
 const forced = computed(() => !!auth.mustChangePassword)
@@ -90,6 +91,7 @@ async function submit(): Promise<void> {
   error.value = ''
   try {
     const localeChanged = await auth.changePassword(form.currentPassword, form.newPassword)
+    if (auth.user) await updateRememberedLoginPassword(auth.user.userName, form.newPassword)
     ElMessage.success(tr('passwordChange.done'))
     // 与登录页共用同源校验：localeChanged 时也会走 location.href，不能让 //host 之类跳到外域。
     const redirect = safeRedirect(route.query.redirect, await startPath(auth.user))

@@ -96,7 +96,7 @@
               :max="99"
               :data-test="alarmCountError ? 'alarm-count-error' : undefined"
             >
-              <el-button circle :type="alarmFlood ? 'danger' : undefined" data-test="alarm-bell" :aria-label="alarmCountTooltip" @click="router.push('/alarms')"><el-icon><Bell /></el-icon></el-button>
+              <el-button circle :type="alarmFlood ? 'danger' : undefined" data-test="alarm-bell" :aria-label="alarmCountTooltip" @click="router.push({ name: 'alarms', query: { state: 'unack' } })"><el-icon><Bell /></el-icon></el-button>
             </el-badge>
           </el-tooltip>
           <el-dropdown trigger="click" @command="onCommand">

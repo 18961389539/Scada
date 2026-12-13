@@ -39,6 +39,7 @@
           </template>
         </div>
         <el-alert v-if="limitsHint" :title="limitsHint" type="warning" :closable="false" show-icon data-test="spc-limits-hint" />
+        <el-alert v-if="selectedChart.autoLimits && samples.length < selectedChart.baselineSubgroups" :title="$t('spc.sampleInsufficient', [samples.length, selectedChart.baselineSubgroups])" type="warning" :closable="false" show-icon data-test="spc-sample-insufficient" />
         <el-alert v-if="selectedChart.activeRules.length" :title="$t('spc.activeRulesHint')" type="error" :closable="false" show-icon data-test="spc-active-hint" />
 
         <div ref="meanChartRef" class="spc-chart" data-test="spc-mean-chart" />

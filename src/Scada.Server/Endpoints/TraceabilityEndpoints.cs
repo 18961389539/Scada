@@ -69,7 +69,7 @@ public static class TraceabilityEndpoints
             await runtime.SaveChangesAsync(ct);
             return TypedResults.NoContent();
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
-        group.MapGet("/records", async Task<IResult> (string? sn, int? jobId, long? from, long? to, int? page, int? pageSize, TraceabilityOutcome? outcome, bool? includeSimulated,
+        group.MapGet("/records", async Task<IResult> (string? sn, int? jobId, long? from, long? to, int? page, int? pageSize, TraceabilityOutcome? outcome, bool? includeSimulated, bool? duplicateOnly,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
@@ -85,6 +85,11 @@ public static class TraceabilityEndpoints
             if (to is long end) query = query.Where(record => record.Ts <= end);
             if (outcome is { } inspectionOutcome) query = query.Where(record => record.Outcome == inspectionOutcome);
             if (includeSimulated != true) query = query.Where(record => !record.Simulated);
+            if (duplicateOnly == true)
+            {
+                var duplicateSns = await query.GroupBy(record => record.Sn).Where(group => group.Count() > 1).Select(group => group.Key).ToListAsync(ct);
+                query = query.Where(record => duplicateSns.Contains(record.Sn));
+            }
             var currentPage = Math.Clamp(page ?? 1, 1, 100000);
             var size = Math.Clamp(pageSize ?? 50, 1, 200);
             var total = await query.CountAsync(ct);

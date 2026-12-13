@@ -72,7 +72,7 @@ async function select(page: Page, selector: string, name: string) {
   const control = page.locator(`[data-test="${selector}"]`)
   await control.click()
   const listId = await control.getByRole('combobox').getAttribute('aria-controls')
-  const option = page.locator(`[id="${listId}"]`).getByRole('option', { name, exact: true })
+  const option = page.locator(`[id="${listId}"]`).getByRole('option', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })
   await option.click()
   await expect(option).not.toBeVisible()
 }

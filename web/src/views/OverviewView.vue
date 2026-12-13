@@ -1,5 +1,5 @@
 <template>
-  <div class="page">
+  <div class="page overview-page">
     <div class="overview-refresh" data-test="overview-freshness" :class="{ 'tag-bad': dataStale }">
       <el-tooltip placement="bottom-start">
         <template #content>
@@ -899,5 +899,262 @@ onBeforeUnmount(() => {
   .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .quick-card { padding: 12px 8px; }
   .quick-link { flex-direction: column; align-items: flex-start; }
+}
+
+.overview-page {
+  --ov-card-bg: linear-gradient(145deg, #0e1a2b 0%, #14243a 58%, #172b45 100%);
+  --ov-card-border: color-mix(in srgb, var(--scada-accent) 26%, transparent);
+  --ov-card-ink: #f2f8ff;
+  --ov-card-muted: #9cb0ca;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--scada-border) 15%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--scada-border) 15%, transparent) 1px, transparent 1px),
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--scada-primary) 8%, transparent), transparent 48%);
+  background-size: 44px 44px, 44px 44px, auto;
+  background-attachment: local, local, local;
+}
+
+.overview-refresh {
+  min-height: 34px;
+  padding: 6px 10px 6px 13px;
+  border: 1px solid var(--scada-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--scada-panel) 86%, transparent);
+  box-shadow: var(--scada-shadow-sm);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.overview-refresh::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--scada-success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--scada-success) 14%, transparent);
+}
+
+.overview-refresh.tag-bad::before {
+  background: var(--scada-warning);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--scada-warning) 14%, transparent);
+}
+
+.operational-grid {
+  gap: var(--scada-space-3);
+}
+
+.operational-grid :deep(.stat-card) {
+  position: relative;
+  overflow: hidden;
+  min-height: 124px;
+  padding: 17px 19px 16px;
+  border: 1px solid var(--ov-card-border);
+  border-radius: var(--scada-radius-lg);
+  background: var(--ov-card-bg);
+  box-shadow: 0 16px 34px -24px rgba(4, 15, 30, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: var(--ov-card-ink);
+}
+
+.operational-grid :deep(.stat-card)::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--scada-accent), color-mix(in srgb, var(--scada-primary) 25%, transparent));
+}
+
+.operational-grid :deep(.stat-card)::after {
+  content: '';
+  position: absolute;
+  right: -34px;
+  top: -48px;
+  width: 132px;
+  height: 132px;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--scada-accent) 15%, transparent), transparent 68%);
+  pointer-events: none;
+}
+
+.operational-grid :deep(.stat-card .label) {
+  color: var(--ov-card-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.operational-grid :deep(.stat-card .value) {
+  color: var(--ov-card-ink);
+  font-size: 31px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  text-shadow: 0 0 22px color-mix(in srgb, var(--scada-accent) 16%, transparent);
+}
+
+.operational-grid :deep(.stat-card .sub) {
+  color: var(--ov-card-muted);
+}
+
+.operational-grid :deep(.stat-card .kpi-spark) {
+  opacity: 0.9;
+}
+
+.operational-grid :deep(.stat-card .kpi-spark polyline) {
+  stroke: var(--scada-accent);
+}
+
+.operational-grid :deep(.stat-card .kpi-spark circle) {
+  fill: var(--scada-accent);
+}
+
+.operational-grid :deep(.stat-card .kpi-target) {
+  stroke: rgba(255, 255, 255, 0.24);
+}
+
+.operational-grid :deep(.stat-card.is-warn)::before {
+  background: linear-gradient(180deg, #ffd166, transparent);
+}
+
+.operational-grid :deep(.stat-card.is-alarm)::before {
+  background: linear-gradient(180deg, #ff8d7a, transparent);
+}
+
+.operational-grid :deep(.stat-card.is-warn .value) {
+  color: #ffe0a1;
+  text-shadow: none;
+}
+
+.operational-grid :deep(.stat-card.is-alarm .value) {
+  color: #ffd0c8;
+  text-shadow: none;
+}
+
+.operational-grid :deep(.stat-card .card-links .el-button) {
+  color: #b9d8ff;
+}
+
+.operational-grid :deep(.stat-card.clickable:hover),
+.operational-grid :deep(.stat-card.clickable:focus-visible) {
+  border-color: var(--scada-accent);
+  box-shadow: 0 18px 38px -22px rgba(4, 15, 30, 0.9), 0 0 0 1px color-mix(in srgb, var(--scada-accent) 28%, transparent);
+}
+
+.overview-section {
+  margin: 0 0 var(--scada-space-4);
+  padding: 15px 18px;
+  border: 1px solid var(--scada-border);
+  border-radius: var(--scada-radius-lg);
+  background: color-mix(in srgb, var(--scada-panel) 94%, transparent);
+  box-shadow: var(--scada-shadow-sm);
+}
+
+.overview-section[open],
+.overview-section:hover {
+  border-color: color-mix(in srgb, var(--scada-border-strong) 78%, var(--scada-accent-ink));
+}
+
+.overview-section > summary {
+  list-style: none;
+}
+
+.overview-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.overview-section > summary::after {
+  content: '+';
+  float: right;
+  font: 16px/1 var(--scada-font-mono);
+  color: var(--scada-text-muted);
+}
+
+.overview-section[open] > summary::after {
+  content: '−';
+}
+
+.overview-section .toolbar {
+  margin-bottom: 12px;
+}
+
+.overview-section .toolbar > strong {
+  position: relative;
+  padding-left: 11px;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.overview-section .toolbar > strong::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--scada-accent-ink);
+}
+
+.overview-section :deep(.el-table) {
+  --el-table-header-bg-color: var(--scada-panel-muted);
+  --el-table-row-hover-bg-color: var(--scada-panel-hover);
+  border-radius: var(--scada-radius-sm);
+}
+
+.overview-section :deep(.el-table th.el-table__cell) {
+  color: var(--scada-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.overview-section :deep(.el-table td.el-table__cell) {
+  border-bottom-color: color-mix(in srgb, var(--scada-border) 72%, transparent);
+}
+
+.quick-panel {
+  background:
+    radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--scada-primary) 7%, transparent), transparent 44%),
+    color-mix(in srgb, var(--scada-panel) 94%, transparent);
+}
+
+.quick-card {
+  background: linear-gradient(160deg, var(--scada-panel), var(--scada-panel-muted));
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.quick-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px -16px color-mix(in srgb, var(--scada-primary) 42%, transparent);
+}
+
+@media (max-width: 767px) {
+  .overview-section {
+    padding: 13px 12px;
+  }
+
+  .overview-refresh {
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--scada-radius);
+  }
+
+  .overview-refresh > span:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .overview-refresh::before {
+    box-shadow: none;
+  }
+}
+
+html.dark .overview-page {
+  --ov-card-bg: linear-gradient(145deg, #101a29 0%, #17263a 58%, #1a304d 100%);
+  --ov-card-border: color-mix(in srgb, var(--scada-accent) 32%, transparent);
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--scada-border) 34%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--scada-border) 34%, transparent) 1px, transparent 1px),
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--scada-primary) 12%, transparent), transparent 48%);
 }
 </style>

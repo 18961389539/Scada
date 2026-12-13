@@ -75,7 +75,8 @@ test('console banner ranks Warning above a newer Info and uses the real level na
   await page.goto('/console')
   await expect(page.locator('[data-test="alarm-banner-level"]')).toHaveText('警告')
   await expect(page.locator('[data-test="alarm-banner"]')).toContainText('警告报警-旧')
-  await expect(page.locator('[data-test="alarm-banner-count"]')).toContainText('未确认 7 / 活动 9')
+  await expect(page.locator('[data-test="console-unack-link"]')).toHaveText('活动未确认 7')
+  await expect(page.locator('[data-test="alarm-banner-count"]')).toContainText('全部活动 9')
   expect(priorityFirst).toBe(true)
 })
 

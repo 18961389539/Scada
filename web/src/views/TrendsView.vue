@@ -59,7 +59,10 @@
       <div class="chart-wrap">
         <div ref="chartRef" class="chart-box" :style="{ height: `${chartModel.height}px` }" role="img" :aria-describedby="displayedQuery ? 'trend-result-context' : undefined" :aria-label="chartDescription" data-test="trend-chart" />
         <div v-if="emptyHint" class="chart-empty" data-test="chart-empty">
-          <el-empty :description="emptyHint" :image-size="80" />
+          <el-empty :description="emptyHint" :image-size="80">
+            <el-button v-if="queryError && totalPoints === 0" data-test="trend-empty-retry" @click="query()">{{ $t('common.retry') }}</el-button>
+            <el-button v-if="queried && totalPoints === 0 && unarchivedSelected.length" data-test="trend-empty-archive" @click="router.push('/config/tags')">{{ $t('trendsView.viewArchiveStatus') }}</el-button>
+          </el-empty>
         </div>
       </div>
 
@@ -241,18 +244,20 @@ const unarchivedSelected = computed(() => selectedTagRows.value.filter(tag => ta
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
   if (catalogError.value) issues.push({ id: 'catalog', test: 'trend-catalog-error', level: 'error', message: catalogError.value, action: tr('common.retry'), actionTest: 'trend-catalog-retry' })
-  if (queryError.value) issues.push({ id: 'query', test: 'trend-query-error', level: 'error', message: queryError.value })
+  if (queryError.value) issues.push({ id: 'query', test: 'trend-query-error', level: 'error', message: queryError.value, action: tr('common.retry'), actionTest: 'trend-query-retry' })
   if (contextError.value) issues.push({ id: 'context', test: 'trend-context-error', level: 'warning', message: contextError.value })
   if (pendingConditions.value) issues.push({ id: 'pending', test: 'trend-pending-conditions', level: 'warning', message: tr('trendsView.conditionsChanged') })
   if (hasAggregatedBooleans.value) issues.push({ id: 'boolean', test: 'trend-boolean-aggregate', level: 'warning', message: tr('trendsView.aggregateBooleanHint') })
   else if (hasBooleanTraces.value && downsampled.value) issues.push({ id: 'sampled', test: 'trend-boolean-sampled', level: 'warning', message: tr('trendsView.sampledBooleanHint') })
-  if (unarchivedSelected.value.length) issues.push({ id: 'unarchived', test: 'trend-unarchived', level: 'warning', message: tr('trendsView.unarchivedSelected', [unarchivedSelected.value.map(tag => tag.name).join('、')]) })
+  if (unarchivedSelected.value.length) issues.push({ id: 'unarchived', test: 'trend-unarchived', level: 'warning', message: tr('trendsView.unarchivedSelected', [unarchivedSelected.value.map(tag => tag.name).join('、')]), action: tr('trendsView.viewArchiveStatus'), actionTest: 'trend-unarchived-action' })
   if (alarmMarksCapped.value) issues.push({ id: 'marks-capped', test: 'trend-alarm-marks-capped', level: 'warning', message: tr('trendsUx.alarmMarksCapped', [alarmMarkLimit]) })
   if (alarmMarksError.value) issues.push({ id: 'marks-error', test: 'trend-alarm-marks-error', level: 'warning', message: alarmMarksError.value })
   return issues
 })
 function onStatusAction(id: string): void {
   if (id === 'catalog') void loadCatalog()
+  if (id === 'query') void query()
+  if (id === 'unarchived') void router.push('/config/tags')
 }
 const chartDescription = computed(() => [tr('model.lineChart'), ...chartModel.value.tracks.map(track => track.label)].join(' · '))
 

@@ -168,6 +168,22 @@ public static class ReportSigningEndpoints
             }
             // 只能对完好的归档签名：文件存在、哈希一致、归档签名有效。
             if (run.PurgedTs is not null) return Results.Problem("归档文件已删除，不能签名", statusCode: 409);
+            try
+            {
+                using var snapshot = JsonDocument.Parse(run.DataJson);
+                if (snapshot.RootElement.TryGetProperty("coverage", out var coverage)
+                    && coverage.TryGetProperty("incomplete", out var incomplete)
+                    && incomplete.ValueKind == JsonValueKind.True)
+                {
+                    await Audit.FailedAsync(runtimeFactory, http, action, "报表数据完整性未达标", ct, "ReportRun", id);
+                    return Results.Problem("报表数据完整性未达标，不能签署", statusCode: 409);
+                }
+            }
+            catch (JsonException)
+            {
+                await Audit.FailedAsync(runtimeFactory, http, action, "报表数据快照损坏", ct, "ReportRun", id);
+                return Results.Problem("报表数据快照损坏，不能签署", statusCode: 409);
+            }
             foreach (var format in new[] { "xlsx", "pdf" })
             {
                 var r = await archive.ReadCheckedAsync(run, format, ct);

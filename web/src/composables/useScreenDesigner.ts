@@ -751,11 +751,15 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
       return false
     }
     const layouts = usage.layouts.filter(item => item.inPublished)
-    if (!layouts.length && !usage.workstations.length) return true
+    const referencedBy = usage.referencedBy ?? []
+    const objectInstances = usage.objectInstances ?? []
+    if (!layouts.length && !usage.workstations.length && !referencedBy.length && !objectInstances.length) return true
     const layoutNames = layouts.map(item => item.publishedName || item.name).join(', ')
     const stationNames = usage.workstations.map(item => item.name).join(', ')
+    const referencedNames = referencedBy.map(item => item.name).join(', ')
+    const objectNames = objectInstances.map(item => item.name).join(', ')
     try {
-      await ElMessageBox.confirm(tr('screenDesignerView.publishImpactMessage', [layoutNames || '-', stationNames || '-']), tr('screenDesignerView.publishImpactTitle'),
+      await ElMessageBox.confirm(tr('screenDesignerView.publishImpactMessage', [layoutNames || '-', stationNames || '-', referencedNames || '-', objectNames || '-']), tr('screenDesignerView.publishImpactTitle'),
         { type: 'warning', confirmButtonText: tr('screenDesignerView.publishImpactConfirm'), cancelButtonText: tr('screenDesignerView.cancel') })
       return true
     } catch { return false }

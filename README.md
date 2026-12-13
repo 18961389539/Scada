@@ -40,6 +40,7 @@ Never rebuild/publish over a running instance or an output folder with site data
 - Optional same-machine isolation: disable in-process collection and route devices through `Gateway.Host` on loopback. See [docs/local-collection.md](docs/local-collection.md). The default remains the combined in-process collector.
 
 - [Unified publishing and release verification](docs/publishing.md)
+- [Site delivery evidence pack](docs/delivery/README.md): release baseline, site acceptance, recovery drills and handover records
 - [History storage, query budgets and capacity baseline](docs/history-capacity.md)
 - [Software licensing and activation](docs/licensing.md)
 - [C# advanced scripts](docs/csharp-scripts.md)

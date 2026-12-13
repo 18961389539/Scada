@@ -32,6 +32,15 @@
         <p><router-link data-test="handover-rtn-link" to="/alarms?state=rtnUnack">{{ $t('dutyHandover.rtnUnack') }}：{{ rtnUnack }}</router-link></p>
       </section>
 
+      <section v-if="longRunningAlarms.length" data-test="handover-long-running-section">
+        <h2>{{ $t('dutyHandover.longRunningAlarms') }}</h2>
+        <ul data-test="handover-long-running-alarms">
+          <li v-for="alarm in longRunningAlarms" :key="alarm.id">
+            <router-link :to="{ path: '/alarms', query: { state: 'unack', focus: String(alarm.id) } }">{{ alarmMessage(alarm) }} · {{ formatTime(alarm.startTs) }}</router-link>
+          </li>
+        </ul>
+      </section>
+
       <section>
         <h2>{{ $t('dutyHandover.shelved') }} / {{ $t('dutyHandover.suppressed') }} / {{ $t('dutyHandover.outOfService') }}</h2>
         <p>
@@ -180,7 +189,7 @@ import { useAlarmSound } from '../composables/useAlarmSound'
 import { useServiceStatus } from '../composables/useServiceStatus'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
-import { formatTime, levelLabel } from '../utils'
+import { alarmMessage, formatTime, levelLabel } from '../utils'
 import { tr } from '../i18n'
 import RoleTaskCards from '../components/RoleTaskCards.vue'
 import type { AlarmEvent, AlarmLevel, AlarmRule, MaintenanceWorkOrder } from '../types'
@@ -228,6 +237,7 @@ async function readSection<T>(key: SectionKey, promise: Promise<T>): Promise<T |
 const generatedAt = ref('--')
 const operator = computed(() => auth.user?.displayName || auth.user?.userName || '--')
 const unackedByLevel = ref<{ level: string; label: string; count: number }[]>([])
+const longRunningAlarms = ref<AlarmEvent[]>([])
 const simulatedUnacked = ref(0)
 const rtnUnack = ref(0)
 const shelved = ref(0)
@@ -352,6 +362,10 @@ async function load(): Promise<void> {
       counts[level] = (counts[level] ?? 0) + 1
     }
     simulatedUnacked.value = summary?.simulatedUnack ?? simulated
+    longRunningAlarms.value = (events as AlarmEvent[])
+      .filter(alarm => !alarm.endTs && !alarm.simulated && Date.now() - alarm.startTs >= 30 * 60_000)
+      .sort((a, b) => a.startTs - b.startTs)
+      .slice(0, 20)
     unackedByLevel.value = (['Critical', 'Warning', 'Info'] as AlarmLevel[]).map(level => ({
       level,
       label: levelLabel(level),

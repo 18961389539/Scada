@@ -1,7 +1,7 @@
 <template>
   <el-alert class="command-receipt" :type="status?.result?.outcome === 'Unknown' ? 'warning' : status?.result?.outcome === 'Confirmed' ? 'success' : 'info'" :closable="false" :title="$t('commandReceipt.remoteCommandReceipt')" show-icon>
     <p>{{ $t('commandReceipt.commandId') }}<code>{{ id }}</code></p>
-    <p v-if="status">{{ labels[status.result?.outcome ?? status.state] ?? status.state }} · {{ status.result?.message ?? $t('commandReceipt.waitingGatewayReceipt') }}</p>
+    <p v-if="status"><el-tag size="small" data-test="command-outcome">{{ $t(`commandUx.${outcomeKey}`) }}</el-tag> {{ labels[status.result?.outcome ?? status.state] ?? status.state }} · {{ status.result?.message ?? $t('commandReceipt.waitingGatewayReceipt') }}</p>
     <p v-if="status?.result?.readBack != null">{{ $t('commandReceipt.readBack', [status.result.readBack]) }}</p>
     <p v-if="error">{{ error }}</p>
     <p v-if="pathChanged">{{ $t('commandReceipt.pathChanged') }}</p>
@@ -18,6 +18,15 @@ import { tr } from '../i18n'
 const props = defineProps<{ id: string }>()
 const status = ref<GatewayCommandStatus | null>(null), error = ref(''), loading = ref(false)
 const labels: Record<string, string> = { Confirmed: tr('commandReceipt.writeReadBackConfirmed'), Failed: tr('commandReceipt.executionFailed'), NotSent: tr('commandReceipt.notSent'), Unknown: tr('commandReceipt.executionResultUnknown'), Queued: tr('commandReceipt.awaitingPickup'), Reserved: tr('commandReceipt.awaitingExecutionAuthorization'), Authorized: tr('commandReceipt.authorizedAwaitingReceipt') }
+const outcomeKey = computed(() => {
+  const raw = status.value?.result?.outcome ?? status.value?.state
+  if (raw === 'Confirmed') return 'stateConfirmed'
+  if (raw === 'Unknown') return 'stateUnknown'
+  if (raw === 'NotSent') return 'stateNotSent'
+  if (raw === 'Failed') return 'stateRejected'
+  if (raw === 'Queued' || raw === 'Reserved' || raw === 'Authorized') return 'stateAccepted'
+  return 'stateNotSent'
+})
 const pathChanged = computed(() => (status.value?.result?.message ?? '').includes('采集路径已变更') || /acquisition path (changed|change)/i.test(status.value?.result?.message ?? '')) // i18n-ignore: server settle message
 let controller: AbortController | undefined
 async function load(): Promise<void> {

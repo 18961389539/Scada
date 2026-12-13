@@ -115,6 +115,8 @@
     <template v-if="verification">
       <el-alert :type="verification.ok ? 'success' : 'error'" :closable="false" data-test="report-verify-result"
         :title="verification.ok ? $t('reportCenterView.verifiedFileIntactSignatureValid') : verification.signed ? $t('reportCenterView.verificationFailedFileSignatureRecord') : $t('reportCenterView.reportUnsignedGeneratedBeforeSigning')" />
+      <el-alert v-if="signBlockReason && !verifyLoading" :title="signBlockReason" type="warning" :closable="false" show-icon data-test="report-sign-blocked" style="margin-top: 8px" />
+      <div v-if="verifyCoverage && !verifyLoading" class="tiny muted" data-test="report-sign-coverage" style="margin-top: 6px">{{ coverageCaption(verifyCoverage) }}</div>
       <div class="tiny muted" style="margin: 8px 0">{{ $t('reportCenterView.signingCertificateFingerprint', [verification.signerSubject ?? '—']) }} <span class="mono">{{ verification.signerThumbprint ?? '—' }}</span>
         <span v-if="verification.signedTs"> {{ $t('reportCenterView.signed', [formatTime(verification.signedTs)]) }}</span>
         <span v-if="verification.signerThumbprint && verification.currentThumbprint !== verification.signerThumbprint"> {{ $t('reportCenterView.notCurrentCertificateCertificateReplaced') }}</span></div>
@@ -248,7 +250,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled, Loading } from '@element-plus/icons-vue'
-import { reportCenterApi, type ApprovalStatus, type ReportVerification, type ReportColumn, type ReportColumnKind, type ReportPeriod, type ReportRun, type ReportTableData, type ReportTemplate, type ReportTemplateInput } from '../api/reports'
+import { reportCenterApi, type ApprovalStatus, type ReportCoverageData, type ReportVerification, type ReportColumn, type ReportColumnKind, type ReportPeriod, type ReportRun, type ReportTableData, type ReportTemplate, type ReportTemplateInput } from '../api/reports'
 import { oeeKpiMetrics } from '../api/oee'
 import { calcJobApi, type CalcJobInfo } from '../api/calcJobs'
 import { areaApi, notificationApi, tagApi } from '../api'
@@ -297,12 +299,22 @@ let previewSeq = 0, verifySeq = 0, uploadSeq = 0, refreshSeq = 0, disposed = fal
 const statusLabels: Record<ApprovalStatus, string> = { none: tr('reportCenterView.pendingReview'), reviewed: tr('reportCenterView.reviewedAwaitingApproval'), approved: tr('reportCenterView.approved'), rejected: tr('reportCenterView.rejected2') }
 const statusTypes: Record<ApprovalStatus, 'info' | 'warning' | 'danger' | undefined> = { none: 'info', reviewed: 'warning', approved: undefined, rejected: 'danger' }
 const verifier = ref(false), verifyRun = ref<ReportRun | null>(null), verification = ref<ReportVerification | null>(null), verifyError = ref('')
+const verifyCoverage = ref<ReportTableData['coverage'] | null>(null), coverageError = ref('')
 const uploadResult = ref<{ ok: boolean; matched: string | null } | null>(null), fileError = ref('')
 const fileChecking = ref(false)
 const signForm = reactive({ decision: 'approved' as 'approved' | 'rejected', reason: '', password: '' }), signing = ref(false), signError = ref('')
+const signBlockReason = computed(() => {
+  const v = verification.value
+  if (!v?.ok) return ''
+  if (coverageError.value) return coverageError.value
+  if (!verifyCoverage.value) return tr('reportCenterView.coverageUnavailable')
+  if (verifyCoverage.value.incomplete) return tr('reportCenterView.coverageIncompleteBlock')
+  if (v.status === 'reviewed' && (!verifyRun.value || !canEditArea(verifyRun.value.areaId))) return tr('reportCenterView.approvePermissionRequired')
+  return ''
+})
 const nextStep = computed<'review' | 'approve' | null>(() => {
   const v = verification.value
-  if (!v || !v.ok) return null
+  if (!v || !v.ok || signBlockReason.value) return null
   return v.status === 'none' ? 'review' : v.status === 'reviewed' ? 'approve' : null
 })
 const empty = (): ReportTemplateInput => ({ name: '', period: 'Day', areaId: configurableAreas.value[0]?.id ?? areas.value[0]?.id ?? 1, shiftStarts: '08:00,20:00', columns: [], scheduleEnabled: false, scheduleDelayMin: 10, emailChannelId: null, emailRecipients: '', revision: 0 })
@@ -318,8 +330,9 @@ function gapKindLabel(kind: string): string {
   const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated' } as Record<string, string>)[kind]
   return key ? tr(key) : kind
 }
-function coverageCaption(current: ReportTableData): string {
-  const ratio = current.coverage?.ratio ?? 0
+function coverageCaption(current: ReportTableData | ReportCoverageData): string {
+  const coverage: ReportCoverageData | null = 'ratio' in current ? current : current.coverage ?? null
+  const ratio = coverage?.ratio ?? 0
   const percent = `${(ratio * 100).toFixed(1)}%`
   return `${tr('reportCenterView.coverage', [percent])} · ${tr('reportCenterView.dataIncomplete')}`
 }
@@ -482,11 +495,20 @@ async function openVerify(run: ReportRun): Promise<void> {
   if (disposed || signing.value) return
   const seq = ++verifySeq
   uploadSeq++; fileChecking.value = false
-  verification.value = null; verifyLoading.value = true; verifier.value = true
+  verification.value = null; verifyCoverage.value = null; coverageError.value = ''; verifyLoading.value = true; verifier.value = true
   verifyRun.value = run; uploadResult.value = null; signError.value = ''; verifyError.value = ''; fileError.value = ''; Object.assign(signForm, { decision: 'approved', reason: '', password: '' })
   try {
-    const result = await reportCenterApi.verify(run.id)
-    if (!disposed && seq === verifySeq) verification.value = result
+    const [result, data] = await Promise.all([
+      reportCenterApi.verify(run.id),
+      reportCenterApi.run(run.id).then(value => value.table).catch((reason) => {
+        if (!disposed && seq === verifySeq) coverageError.value = errorMessage(reason, tr('reportCenterView.coverageUnavailable'))
+        return null
+      })
+    ])
+    if (!disposed && seq === verifySeq) {
+      verification.value = result
+      verifyCoverage.value = data?.coverage ?? null
+    }
   } catch (e) { if (!disposed && seq === verifySeq) verifyError.value = errorMessage(e, tr('reportCenterView.verificationFailed')) }
   finally { if (!disposed && seq === verifySeq) verifyLoading.value = false }
 }

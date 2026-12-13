@@ -153,18 +153,25 @@ test('alarm limit is informational and the full workbench remains keyboard reach
 })
 
 test('alarm failures stay explicit and stale records cannot be acknowledged', async ({ page, request }) => {
+  await page.clock.install()
   const state = await fixture(page, request)
   await page.goto(`/console/${screenId}`)
   const rows = page.locator('[data-test="alarm-list"] .alarm-row')
   // 第一行是严重报警：确认前必须填写处理说明
   await rows.first().getByRole('button', { name: /确认报警/ }).click()
-  const noteBox = page.locator('.el-message-box')
+  const noteBox = page.getByRole('dialog')
+  await expect(noteBox.locator('[data-test="ack-dialog-state"]')).toHaveText('已恢复·待确认')
+  await noteBox.getByRole('button', { name: '确认', exact: true }).click()
+  await expect(noteBox.locator('[data-test="console-ack-error"]')).toContainText('必须填写处理说明')
+  expect(state.acknowledgements).toEqual([])
   await noteBox.locator('textarea').fill('现场已复位')
   await noteBox.getByRole('button', { name: '确认', exact: true }).click()
   await expect(page.locator('[data-test="console-ack-error"]')).toContainText('确认服务不可用')
   expect(state.acknowledgements).toEqual([1])
+  await noteBox.getByRole('button', { name: '取消', exact: true }).click()
   await expect(rows.first().locator('.alarm-state')).toHaveText('已恢复·待确认')
   state.alarmFailure = true
+  await page.clock.fastForward(3000)
   await (await revealConsoleControl(page, 'console-refresh')).click()
   await expect(page.locator('[data-test="alarm-list"] [data-test="console-alarm-error"]')).toContainText('报警明细不可用')
   await expect(rows).toHaveCount(4)

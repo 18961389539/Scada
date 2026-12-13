@@ -208,3 +208,32 @@ test('daily production filters and entry dialogs remain usable at narrow mobile 
     await expect(dialog).toBeHidden()
   }
 })
+
+test('login remembers account and password only when opted in', async ({ page }) => {
+  await page.goto('/login')
+  await page.locator('[data-test="login-user-name"]').fill('admin')
+  await page.locator('[data-test="login-password"]').fill('admin123')
+  await page.locator('[data-test="login-remember"]').check()
+  await page.locator('[data-test="login-password"]').press('Enter')
+  await expect(page).toHaveURL('/overview')
+
+  await page.evaluate(() => {
+    for (const key of ['scada_token', 'scada_user', 'scada_token_expires']) localStorage.removeItem(key)
+  })
+  await page.goto('/login')
+  await expect(page.locator('[data-test="login-user-name"]')).toHaveValue('admin')
+  await expect(page.locator('[data-test="login-password"]')).toHaveValue('admin123')
+  await expect(page.locator('[data-test="login-remember"]')).toBeChecked()
+
+  await page.locator('[data-test="login-remember"]').uncheck()
+  await page.locator('[data-test="login-password"]').press('Enter')
+  await expect(page).toHaveURL('/overview')
+
+  await page.evaluate(() => {
+    for (const key of ['scada_token', 'scada_user', 'scada_token_expires']) localStorage.removeItem(key)
+  })
+  await page.goto('/login')
+  await expect(page.locator('[data-test="login-user-name"]')).toHaveValue('')
+  await expect(page.locator('[data-test="login-password"]')).toHaveValue('')
+  await expect(page.locator('[data-test="login-remember"]')).not.toBeChecked()
+})

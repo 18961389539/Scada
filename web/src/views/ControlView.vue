@@ -726,6 +726,16 @@ async function startSequence(row: ControlSequence): Promise<void> {
   if (actionBusy.has(key)) return
   actionBusy.add(key)
   try {
+    try {
+      const preflight = await controlApi.checkStart(row.id)
+      if (preflight.ok === false || (preflight.refusals?.length ?? 0) > 0) {
+        actionError.value = preflight.refusals?.join('；') || tr('controlView.startPreflightFailed')
+        return
+      }
+    } catch (e) {
+      actionError.value = errorMessage(e, tr('controlView.startPreflightFailed'))
+      return
+    }
     const text = row.steps.map(s => `${s.id}. ${s.name}：${describeStep(s)}`).join('；')
     try { await ElMessageBox.confirm(text, tr('controlView.runSequence', [row.name, row.dualApproval ? tr('controlView.dualApprovalRequired') : '']), { type: 'warning', confirmButtonText: row.dualApproval ? tr('controlView.submitApproval') : tr('controlView.confirmExecution') }) } catch { return }
     await guardCommand(async () => {

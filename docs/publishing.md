@@ -448,7 +448,7 @@ Prerequisites: a stopped or isolated copy of the site, a verified encrypted bund
    - On the copy, force the upgrade to fail (read-only data directory or a deliberately missing table).
    - Confirm the process exits non-zero and writes the reason to `startup.log`; then restore the pre-upgrade bundle and compare device/tag/alarm counts with the backup manifest.
 
-Pass criteria: every step completes inside the window, counts match, and no control command is duplicated. Keep the drill report with the backup register. These drills do not replace CI and are not part of the merge gate.
+Pass criteria: every step completes inside the window, counts match, and no control command is duplicated. Keep the drill report with the backup register. Use [the drill record template](delivery/drill-record.md) to record the agreed and measured RTO/RPO, the backup identifier and integrity result, the data reconciliation, the rollback version, and signatures from both the drill operator and an independent reviewer. RTO is measured from the failure to the agreed core-business availability, not from process start; RPO is calculated from the recoverable records and gaps, with configuration, history and runtime records listed separately. Single-node restore and HA takeover are measured separately. These drills do not replace CI and are not part of the merge gate.
 
 ## Release Gates and Package Verification
 

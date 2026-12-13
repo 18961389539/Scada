@@ -12,7 +12,7 @@ async function auth(request: APIRequestContext) {
 
 async function controlFixture(page: Page, request: APIRequestContext) {
   const session = await auth(request)
-  await page.addInitScript(token => { localStorage.setItem('scada_token', token); localStorage.removeItem('scada_user'); localStorage.setItem('scada_sound', 'off') }, session.token)
+  await page.addInitScript(token => { localStorage.setItem('scada_token', token); localStorage.removeItem('scada_user'); localStorage.setItem('scada_sound', 'off'); localStorage.setItem('scada_locale', 'zh-CN') }, session.token)
   const approval = { request: { id: 'review-request', kind: 'command', tagId: 900001, value: 42, requestedBy: 'operator-a', requestedTs: Date.now(), expiresTs: Date.now() + 60000, status: 'Pending', source: 'UI' }, mine: false }
   const state = { failModes: true, requests: [approval], modes: [{ deviceId: 900001, mode: 'Local', changedTs: Date.now(), changedBy: 'admin', reason: '维护' }] }
   await page.route(url => url.pathname === '/api/devices', route => route.fulfill({ json: [{ id: 900001, name: '复核测试设备', areaId: 1 }] }))
@@ -54,7 +54,7 @@ test('other pages review keeps unavailable modes unknown and retries without los
   await page.locator('[data-test="mode-900001"]').click()
   const prompt = page.locator('.el-message-box')
   await prompt.getByRole('textbox').fill('检修结束')
-  await prompt.getByRole('button', { name: '确定', exact: true }).click()
+  await prompt.getByRole('button', { name: /^(确定|OK)$/ }).click()
   try {
     await expect.poll(() => writes).toBe(1)
     await page.locator('[data-test="mode-900001"]').dispatchEvent('click')
@@ -127,7 +127,7 @@ test('other pages review allows a cancelled approval retry but submits only once
   const approve = page.locator('[data-test="approve-review-request"]')
   const prompt = page.locator('.el-message-box')
   await approve.click()
-  await prompt.getByRole('button', { name: '取消', exact: true }).click()
+  await prompt.getByRole('button', { name: /^(取消|Cancel)$/ }).click()
   await approve.click()
   await prompt.getByRole('button', { name: '批准', exact: true }).click()
   try {
@@ -256,7 +256,7 @@ test('control usability: request expiry, approval summary and auto refresh', asy
 
 test('approving a request focuses the next pending one and cancel leaves focus alone', async ({ page, request }) => {
   const session = await auth(request)
-  await page.addInitScript(token => { localStorage.setItem('scada_token', token); localStorage.removeItem('scada_user'); localStorage.setItem('scada_sound', 'off') }, session.token)
+  await page.addInitScript(token => { localStorage.setItem('scada_token', token); localStorage.removeItem('scada_user'); localStorage.setItem('scada_sound', 'off'); localStorage.setItem('scada_locale', 'zh-CN') }, session.token)
   const requestRow = (id: string, tagId: number, expiresIn: number) => ({
     request: { id, kind: 'command', tagId, value: 1, requestedBy: 'operator-a', requestedTs: Date.now(), expiresTs: Date.now() + expiresIn, status: 'Pending', source: 'UI' },
     mine: false

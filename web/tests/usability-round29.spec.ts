@@ -21,14 +21,13 @@ async function mockAlarmDesk(page: Page, live: AlarmEvent[]): Promise<{ acked: n
     return route.fulfill({ json: { items, total: items.length, offset: 0, limit: 100, capped: false } })
   })
   await page.route(url => /\/api\/alarms\/\d+\/ack$/.test(url.pathname), async route => {
-    const id = Number(url.pathname.split('/')[3])
+    const id = Number(new URL(route.request().url()).pathname.split('/')[3])
     const row = state.live.find(item => item.id === id)
-    if (row) {
-      row.ackTs = Date.now()
-      row.ackUser = 'admin'
-      state.acked.push(id)
-    }
-    await route.fulfill({ json: { ok: true } })
+    if (!row) return route.fulfill({ status: 404, json: { message: `Unknown alarm ${id}` } })
+    row.ackTs = Date.now()
+    row.ackUser = 'admin'
+    state.acked.push(id)
+    await route.fulfill({ json: { success: true, alarm: row } })
   })
   return state
 }
@@ -39,13 +38,20 @@ test('acknowledge and next keeps the dialog on the following unacked alarm', asy
   const first = alarm(501, '第一条待确认', 'Warning')
   const second = alarm(502, '第二条待确认', 'Info')
   await mockAlarmDesk(page, [first, second])
-  await page.goto('/alarms?state=unack')
+  await page.goto('/overview')
+  await page.locator('[data-test="alarm-bell"]').click()
+  await expect(page).toHaveURL(/\/alarms\?state=unack$/)
+  await page.goto('/alarms?tab=history')
+  await page.locator('[data-test="alarm-bell"]').click()
+  await expect(page).toHaveURL(/\/alarms\?state=unack$/)
+  await expect(page.locator('[data-test="filter-unack"]')).toHaveAttribute('aria-pressed', 'true')
   const row = page.getByRole('row').filter({ hasText: '第一条待确认' })
   await row.locator('[data-test="ack"]').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   await expect(page.locator('[data-test="ack-and-next"]')).toBeVisible()
   await page.locator('[data-test="ack-and-next"]').click()
+  await expect(page.getByText('已确认，报警仍活动', { exact: true })).toBeVisible()
   await expect(dialog).toContainText('第二条待确认')
   await expect(page.locator('[data-test="ack-shortcut-hint"]')).toBeVisible()
 })

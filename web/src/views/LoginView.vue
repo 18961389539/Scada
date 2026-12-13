@@ -25,6 +25,7 @@
           />
         </el-form-item>
         <p v-if="capsLock" class="login-caps" role="status" data-test="login-caps-lock">{{ $t('loginUx.capsLockOn') }}</p>
+        <el-checkbox v-model="rememberMe" class="login-remember" data-test="login-remember">{{ $t('loginView.rememberAccountPassword') }}</el-checkbox>
         <el-button type="primary" size="large" style="width: 100%" :loading="loading" @click="submit">
           {{ $t('loginView.sign') }}
         </el-button>
@@ -41,7 +42,7 @@
 import { applyLocale, currentLocale, locales, type AppLocale } from '../i18n'
 const locale = currentLocale()
 const switchLocale = (value: AppLocale) => applyLocale(value)
-import { reactive, ref, watch } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
@@ -51,6 +52,7 @@ import { tr } from '../i18n'
 import { startPath } from '../router'
 import { safeRedirect } from '../nav/query'
 import { useSiteInfo } from '../composables/useSiteInfo'
+import { clearRememberedLogin, loadRememberedLogin, saveRememberedLogin } from '../utils/rememberedLogin'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -60,7 +62,17 @@ const sessionExpired = route.query.expired === '1'
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 const loginError = ref('')
+const rememberMe = ref(false)
 const form = reactive({ userName: '', password: '' })
+
+onMounted(async () => {
+  const remembered = await loadRememberedLogin()
+  if (!remembered) return
+  form.userName = remembered.userName
+  form.password = remembered.password
+  rememberMe.value = true
+  formRef.value?.clearValidate()
+})
 // 大写锁定是登录失败最常见的原因之一，只在密码框内检测
 const capsLock = ref(false)
 function onPasswordKeydown(event: KeyboardEvent): void {
@@ -82,10 +94,12 @@ async function submit(): Promise<void> {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
 
+  if (!rememberMe.value) clearRememberedLogin()
   loading.value = true
   loginError.value = ''
   try {
     const changed = await auth.login(form.userName, form.password)
+    if (rememberMe.value) await saveRememberedLogin(auth.user?.userName ?? form.userName, form.password)
     // 无显式回跳地址时回到该用户上次停留的页面；首次登录仍是角色默认首页。
     const redirect = safeRedirect(route.query.redirect, await startPath(auth.user))
     // 出厂口令还没换过：先改密，改完由改密页回到 redirect。
@@ -112,6 +126,9 @@ async function submit(): Promise<void> {
   font-size: var(--scada-fs-caption);
   color: var(--scada-warning);
   text-align: left;
+}
+.login-remember {
+  margin: -4px 0 var(--scada-space-3);
 }
 .login-tip {
   margin-top: var(--scada-space-5);

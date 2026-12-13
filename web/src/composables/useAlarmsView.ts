@@ -8,7 +8,7 @@ import { useAlarmScreenLocator } from './useAlarmScreenLocator'
 import { errorMessage } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import type { AlarmCategory, AlarmEvent, AlarmLevel, AlarmListState, AlarmPageQuery, AlarmShelve, AlarmSummary, AlarmTimeline } from '../types'
-import { alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, alarmTrendQuery, formatTime, levelLabel, levelType, localizedText } from '../utils'
+import { alarmAckFeedback, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, alarmTrendQuery, formatTime, levelLabel, levelType, localizedText } from '../utils'
 import { runBatch, summarizeBatch, type BatchReport } from '../composables/batchRunner'
 import { useAlarmSourceCatalog } from '../composables/useAlarmSourceCatalog'
 import { can } from '../access/policies'
@@ -94,9 +94,22 @@ export function useAlarmsView() {
     else if (id === 'summary') void loadSummary()
     else if (id === 'source') void loadSourceCatalog()
   }
-  watch(() => route.query.state, value => {
+  watch(() => route.query, (query, previous) => {
     const states = ['active', 'live', 'unack', 'rtnUnack', 'acked', 'shelved', 'suppressed'] as const
-    stateFilter.value = states.find(state => state === value) ?? 'active'
+    if (previous && route.name === 'alarms' && Object.keys(query).length === 1 &&
+        (query.state === 'unack' || query.state === 'rtnUnack')) {
+      // Switch tabs before the filter watcher can write the history query back.
+      const needsLiveTab = tab.value !== 'live'
+      tab.value = 'live'
+      stateFilter.value = query.state
+      keyword.value = ''
+      levelFilter.value = ''
+      categoryFilter.value = ''
+      liveSort.value = 'priority'
+      if (needsLiveTab) void onTabChange()
+    } else if (!previous || previous.state !== query.state) {
+      stateFilter.value = states.find(state => state === query.state) ?? 'active'
+    }
   }, { immediate: true })
   const historyFromQuery = Number(route.query.from)
   const historyToQuery = Number(route.query.to)
@@ -180,7 +193,6 @@ export function useAlarmsView() {
   const pendingNotice = ref<'' | 'critical' | 'update'>('')
   const silenceUntil = ref<number | null>(null)
   const { screenPicker, screenMatches, pickedScreenId, ensureScreenIndex, openAlarmScreen, goScreen } = useAlarmScreenLocator(actionError)
-  const ackModKey = /Mac|iPhone|iPod|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl'
   let pushedCritical = false
   let pendingLocateId: number | null = null
   let appliedFocus: number | null = null
@@ -789,29 +801,23 @@ export function useAlarmsView() {
     }
     ackDialog.saving = true
     try {
-      if (mode === 'ack') await alarmApi.ack(alarm.id, note)
-      else await alarmApi.note(alarm.id, note)
+      const result = mode === 'ack' ? await alarmApi.ack(alarm.id, note) : await alarmApi.note(alarm.id, note).then(() => null)
       if (disposed) return
-      ElMessage.success(mode === 'ack' ? tr('alarmsView.confirmed') : tr('alarmsView.noteSaved'))
-      ackDialog.visible = false
+      ElMessage.success(mode === 'ack' ? alarmAckFeedback(result?.alarm) : tr('alarmsView.noteSaved'))
       await reload()
-      if (disposed || mode !== 'ack' || !continueNext) return
-      const next = nextAckableAfter(alarm.id, startIndex < 0 ? 0 : startIndex)
+      if (!disposed && loadError.value) ElMessage.warning(tr('alarmsView.ackRefreshPending'))
+      const next = !disposed && mode === 'ack' && continueNext
+        ? nextAckableAfter(alarm.id, startIndex < 0 ? 0 : startIndex)
+        : null
+      ackDialog.visible = !!next
       if (!next) return
       focusedId.value = next.id
-      openAck(next)
+      Object.assign(ackDialog, { alarm: next, note: '' })
     } catch (error) {
       if (!disposed) ackError.value = errorMessage(error, tr('alarmsView.operationFailed'))
     } finally {
       ackDialog.saving = false
     }
-  }
-
-  function onAckDialogKey(event: KeyboardEvent): void {
-    if (!ackDialog.visible || ackDialog.saving || event.isComposing || event.keyCode === 229) return
-    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.altKey) return
-    event.preventDefault()
-    void submitAck(ackDialog.mode === 'ack')
   }
 
   function openShelve(alarm: AlarmEvent): void {
@@ -947,6 +953,15 @@ export function useAlarmsView() {
     disposeReconnect?.()
   })
   return {
-    auth, canAck, deviceAreas, sourceDevices, sourceTags, sourceCatalogLoading, sourceCatalogError, alarmSource, trendQuery, alarmValueText, loadSourceCatalog, canAckAlarm, canSilencePanel, tab, alarms, HISTORY_PAGE_SIZE, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, historyCapped, shelves, summary, summaryError, loading, loadError, actionError, ackError, keyword, stateFilter, liveSort, route, router, clearTagFilter, pageIssues, onStatusAction, historyFromQuery, historyToQuery, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, selected, batchRunning, batchProgress, tableRef, keywordInputRef, focusedId, focusedIndex, focusedAlarm, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, initialQuery, initialLevel, initialCategory, initialKeyword, initialPage, now, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, ackModKey, selectedAckable, retryRows, clearSelection, resetFilters, syncUrl, onSelectionChange, isTypingTarget, editingOpen, overlayOpen, onInteractiveElement, focusRow, moveFocus, toggleSelection, onKeyboard, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, collectScreenTags, ensureScreenIndex, openAlarmScreen, goScreen, focusAlarm, locateFirstOut, duration, loadSummary, queryFilters, load, backgroundRefresh, schedulePushRefresh, applyPendingPush, loadHistory, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, onAckDialogKey, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, registerAlarmHandler, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp
+    trendQuery,
+    auth, canAck, deviceAreas, sourceDevices, sourceTags, sourceCatalogLoading, sourceCatalogError, alarmSource, alarmValueText, loadSourceCatalog, canAckAlarm, canSilencePanel,
+    tab, alarms, HISTORY_PAGE_SIZE, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, historyCapped, shelves, summary, summaryError, loading, loadError, actionError, ackError,
+    keyword, stateFilter, liveSort, route, router, clearTagFilter, pageIssues, onStatusAction, historyFromQuery, historyToQuery, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError,
+    selected, batchRunning, batchProgress, tableRef, keywordInputRef, focusedId, focusedIndex, focusedAlarm, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel,
+    initialQuery, initialLevel, initialCategory, initialKeyword, initialPage, now, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId,
+    selectedAckable, retryRows, clearSelection, resetFilters, syncUrl, onSelectionChange, isTypingTarget, editingOpen, overlayOpen, onInteractiveElement, focusRow, moveFocus, toggleSelection, onKeyboard, batchAck, confirmAndAck, applyRangePreset,
+    rowClass, chooseRowAction, shelfSource, shelfRemaining, collectScreenTags, ensureScreenIndex, openAlarmScreen, goScreen, focusAlarm, locateFirstOut, duration, loadSummary, queryFilters, load, backgroundRefresh, schedulePushRefresh, applyPendingPush, loadHistory, searchHistory,
+    onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, registerAlarmHandler,
+    ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp
   }
 }

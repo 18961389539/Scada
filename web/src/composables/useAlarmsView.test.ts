@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, h, nextTick } from 'vue'
+import { createApp, h, nextTick, reactive } from 'vue'
 import type { AlarmEvent, AuthUser, Tag } from '../types'
 import { useAlarmsView } from './useAlarmsView'
 
 const mocks = vi.hoisted(() => ({
   auth: { user: null as AuthUser | null },
-  route: { query: {} as Record<string, unknown> },
+  route: { name: 'alarms', query: {} as Record<string, unknown> },
   router: { replace: vi.fn(async () => {}) },
   queryPage: vi.fn(),
   summary: vi.fn(),
@@ -61,7 +61,7 @@ vi.mock('../ui/overlay', () => ({ modalOpen: () => false }))
 vi.mock('./usePolling', () => ({ usePolling: vi.fn() }))
 vi.mock('./useNowTicker', () => ({ useNowTicker: () => ({ now: { value: Date.now() } }) }))
 vi.mock('vue-router', () => ({
-  useRoute: () => mocks.route,
+  useRoute: () => reactive(mocks.route),
   useRouter: () => mocks.router
 }))
 vi.mock('element-plus', () => ({
@@ -117,7 +117,7 @@ async function mountView() {
 beforeEach(() => {
   localStorage.clear()
   mocks.auth.user = { id: 2, userName: 'operator', displayName: 'Operator', role: 'Operator' }
-  mocks.route.query = {}
+  reactive(mocks.route).query = {}
   mocks.queryPage.mockReset().mockResolvedValue({ items: [], total: 0, capped: false })
   mocks.summary.mockReset().mockResolvedValue({
     active: 0, unack: 0, critical: 0, warning: 0, info: 0, shelved: 0, suppressed: 0
@@ -160,6 +160,36 @@ describe('useAlarmsView', () => {
       offset: 0,
       limit: 100
     }))
+    unmount()
+  })
+
+  it('returns from history to the live unacknowledged list when opening the bell link', async () => {
+    const route = reactive(mocks.route)
+    route.query = { tab: 'history', level: 'Critical' }
+    const { view, unmount } = await mountView()
+    expect(view.tab.value).toBe('history')
+    mocks.queryPage.mockClear()
+    mocks.router.replace.mockClear()
+
+    route.query = { state: 'unack' }
+    await flush()
+
+    expect(view.tab.value).toBe('live')
+    expect(view.levelFilter.value).toBe('')
+    expect(view.stateFilter.value).toBe('unack')
+    expect(mocks.queryPage).toHaveBeenLastCalledWith(expect.objectContaining({ live: true, state: 'unack' }))
+    expect(mocks.router.replace).not.toHaveBeenCalled()
+    unmount()
+  })
+
+  it('uses the server result when an alarm recovers before acknowledgement', async () => {
+    const { view, unmount } = await mountView()
+    mocks.ack.mockResolvedValue({ success: true, alarm: alarm(1, { endTs: 2000 }) })
+
+    view.openAck(alarm(1))
+    await view.submitAck()
+
+    expect(mocks.success).toHaveBeenCalledWith('已确认，报警已恢复')
     unmount()
   })
 

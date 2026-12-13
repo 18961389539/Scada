@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -47,7 +48,7 @@ public sealed class ReportSigningTests : IClassFixture<AuthorizationTests.Site>
         var body = new
         {
             name = "签名" + Guid.NewGuid().ToString("N")[..6], period = "Day", areaId = _site.AreaA, scheduleEnabled = false,
-            columns = new object[] { new { key = "avg", title = "平均", kind = "TagAvg", tagId = _site.TagA, decimals = 2 } }
+            columns = new object[] { new { key = "alarms", title = "报警数", kind = "AlarmCount", decimals = 0 } }
         };
         var template = await Json(await cfg.PostAsJsonAsync("/api/report-templates", body));
         var run = await Json(await cfg.PostAsJsonAsync($"/api/report-templates/{template.GetProperty("id").GetInt32()}/generate", new { }));
@@ -209,5 +210,29 @@ public sealed class ReportSigningTests : IClassFixture<AuthorizationTests.Site>
             Assert.False(auto.Verify([1, 2, 3], sig, "00").Valid);
         }
         finally { TestSqlite.TryDeleteDirectory(dir); }
+    }
+
+    [Fact]
+    public async Task IncompleteCoverageBlocksSignature()
+    {
+        var runId = await GenerateAsync();
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+        {
+            var run = await runtime.ReportRuns.SingleAsync(x => x.Id == runId);
+            var data = JsonNode.Parse(run.DataJson) as JsonObject ?? new JsonObject();
+            data["coverage"] = new JsonObject
+            {
+                ["ratio"] = 0.5,
+                ["incomplete"] = true,
+                ["expectedHours"] = 2,
+                ["coveredHours"] = 1
+            };
+            run.DataJson = data.ToJsonString();
+            await runtime.SaveChangesAsync();
+        }
+        var op = await _site.ClientAsync("opA");
+        var response = await op.PostAsJsonAsync($"/api/report-runs/{runId}/approvals", Sign("review"));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("数据完整性", await response.Content.ReadAsStringAsync());
     }
 }

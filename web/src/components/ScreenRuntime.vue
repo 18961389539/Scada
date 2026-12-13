@@ -11,6 +11,7 @@
       <span v-else-if="connected" class="runtime-live">{{ $t('screenRuntime.live') }}</span>
       <el-tag v-else type="warning" size="small">{{ $t('screenRuntime.reconnectingSnapshotRefresh') }}</el-tag>
       <el-tag v-if="!isPreview && detail?.publishedRevision != null" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-version">{{ $t('screenRuntime.runtimeVersion', [detail.publishedRevision]) }}</el-tag>
+      <DataTrustBadge v-if="boundIds.length && !replayMode" :state="dataTrustState" :last-success-at="lastSuccessAt" :count="missingCount" />
       <span class="spacer" />
       <el-button v-if="previewTargetId && previewDocument" @click="previewHome">{{ $t('screenRuntime.backToPreviewHome') }}</el-button>
       <slot name="toolbar" />
@@ -108,6 +109,8 @@ const confirmDialog = ref<InstanceType<typeof ControlConfirmDialog> | null>(null
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ScreenCanvas from './ScreenCanvas.vue'
+import DataTrustBadge from './DataTrustBadge.vue'
+import { deriveDataTrustState } from './dataTrust'
 import ScreenTrendDialog from './ScreenTrendDialog.vue'
 import RecipeDownloadDialog from './RecipeDownloadDialog.vue'
 import { screenApi } from '../api/screens'
@@ -281,6 +284,22 @@ const unverifiedCount = computed(() => {
   }
   return count
 })
+const missingCount = computed(() => boundIds.value.filter(id => values[id] == null).length)
+const anyBadQuality = computed(() => boundIds.value.some(id => values[id] && values[id]!.quality !== 'Good'))
+const anyStale = computed(() => boundIds.value.some(id => {
+  const sample = values[id]
+  if (!sample) return false
+  const maxAge = sampleMaxAge.value[id] ?? 15000
+  return referenceNow.value - sample.ts >= maxAge
+}))
+const lastSuccessAt = computed(() => boundIds.value.reduce((max, id) => Math.max(max, values[id]?.ts ?? 0), 0) || null)
+const dataTrustState = computed(() => deriveDataTrustState({
+  hasValue: boundIds.value.some(id => values[id] != null),
+  quality: anyBadQuality.value ? 'Bad' : 'Good',
+  stale: anyStale.value,
+  connected: connected.value,
+  unreadCount: missingCount.value
+}))
 const acquisitionByDevice = ref<Record<number, DeviceAcquisitionInfo>>({})
 const acquisitionError = ref('')
 let lastAcquisitionLoad = 0

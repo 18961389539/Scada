@@ -344,7 +344,7 @@ export const alarmApi = {
   },
   queryPage: async (params: AlarmPageQuery) =>
     (await http.get<AlarmPage>('/alarms/page', { params })).data,
-  ack: async (id: number, note?: string) => (await http.post(`/alarms/${id}/ack`, { note: note || null })).data,
+  ack: async (id: number, note?: string) => (await http.post<{ success: boolean; alarm: AlarmEvent }>(`/alarms/${id}/ack`, { note: note || null })).data,
   note: async (id: number, note: string) => (await http.post(`/alarms/${id}/notes`, { note })).data,
   timeline: async (id: number) => (await http.get<AlarmTimeline>(`/alarms/${id}/timeline`)).data,
   summary: async () => (await http.get<AlarmSummary>('/alarms/summary')).data,

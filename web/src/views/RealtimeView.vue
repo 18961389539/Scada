@@ -21,6 +21,7 @@
         <el-tag :class="{ 'tag-quiet': hubState === 'connected' }" :type="hubState === 'connected' ? undefined : 'warning'" size="small" data-test="realtime-connection">
           {{ connectionLabel }}
         </el-tag>
+        <DataTrustBadge :state="realtimeTrustState" :last-success-at="lastDataAt" :count="missingCount" />
         <el-button size="small" :icon="frozen ? VideoPlay : VideoPause" :type="frozen ? 'warning' : 'default'" data-test="freeze-toggle" @click="toggleFreeze">
           {{ frozen ? $t('realtimeView.resume') : $t('realtimeView.pause') }}
         </el-button>
@@ -157,6 +158,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import CommandReceipt from '../components/CommandReceipt.vue'
+import DataTrustBadge from '../components/DataTrustBadge.vue'
+import type { DataTrustState } from '../components/dataTrust'
 import PageState from '../components/PageState.vue'
 import { createCommandId } from '../api/commandTypes'
 import { Close, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
@@ -299,6 +302,16 @@ watch(totalCount, total => {
 // 快照整体失败时所有测点都会显示“未读取”，此时异常计数没有参考意义，直接隐藏。
 const abnormalCount = computed(() => snapshotError.value ? 0 : abnormalTotal.value)
 const staleCount = computed(() => tags.value.filter(sampleStale).length)
+const missingCount = computed(() => tags.value.filter(tag => !values[tag.id]).length)
+const lastDataAt = computed(() => Object.values(values).reduce((max, value) => Math.max(max, value.ts), 0) || lastSnapshotAt.value || null)
+const realtimeTrustState = computed<DataTrustState>(() => {
+  if (hubState.value !== 'connected') return 'disconnected'
+  if (!tags.value.length || missingCount.value === tags.value.length) return 'waiting'
+  if (tags.value.some(tag => values[tag.id] && values[tag.id]!.quality !== 'Good')) return 'bad-quality'
+  if (staleCount.value > 0) return 'stale'
+  if (missingCount.value > 0) return 'partial'
+  return 'live'
+})
 // 实时页同时可能出现配置、快照、报警、画面索引和过期数据五类提示：统一交给状态条折叠展示。
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []

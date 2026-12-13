@@ -3,6 +3,12 @@
     <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="ops-load-error" />
     <el-alert v-if="statusError && statusError !== readError" :title="statusError" type="error" :closable="false" show-icon data-test="ops-status-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="ops-action-error" />
+    <div v-if="impactItems.length" class="panel" data-test="ops-impact-summary">
+      <div class="toolbar"><h3>{{ $t('opsView.impactSummary') }}</h3></div>
+      <div class="toolbar">
+        <el-tag v-for="item in impactItems" :key="item.key" :type="item.type" size="small" data-test="ops-impact-item">{{ $t(item.key, [item.count]) }}</el-tag>
+      </div>
+    </div>
     <div class="panel" data-test="ha-panel">
       <div class="toolbar">
         <h3>{{ $t('opsView.redundancyStatus') }}</h3>
@@ -208,6 +214,18 @@ const diagnosticsBusy = ref(false)
 const haBusy = ref(false)
 const drilling = ref('')
 const readError = ref(''), statusError = ref(''), actionError = ref('')
+const impactItems = computed(() => {
+  const items: { key: string; type: 'danger' | 'warning'; count: number }[] = []
+  if (readError.value || statusError.value) items.push({ key: 'opsView.impactService', type: 'danger', count: 1 })
+  const lag = haLagCounts()
+  const lagCount = lag.history + lag.runtime + lag.spool
+  if (lagCount > 0 || lag.spoolBytes > 0) items.push({ key: 'opsView.impactHa', type: 'warning', count: Math.max(1, lagCount) })
+  const historyCount = healthWarnings.value.filter(warning => /history|spool|bus/i.test(warning.code)).length
+  if (historyCount > 0) items.push({ key: 'opsView.impactHistory', type: 'warning', count: historyCount })
+  const backupCount = healthWarnings.value.filter(warning => /backup/i.test(warning.code)).length
+  if (backupCount > 0) items.push({ key: 'opsView.impactBackup', type: 'warning', count: backupCount })
+  return items
+})
 
 const roleText = (role: string) => ({ Primary: tr('opsView.primary'), Standby: tr('opsView.standby'), Standalone: tr('opsView.standalone') } as Record<string, string>)[role] ?? role
 const eventKinds: Record<string, string> = { start: tr('opsView.eventStart'), stop: tr('opsView.eventStop'), promote: tr('opsView.eventPromote'), 'sessions-trusted': tr('haOps.eventSessionsTrusted'), 'sessions-untrusted': tr('haOps.eventSessionsUntrusted'), demote: tr('opsView.eventDemote'), handover: tr('opsView.eventHandover') }

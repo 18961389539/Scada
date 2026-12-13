@@ -36,6 +36,8 @@
           <el-alert v-if="pendingConditions" type="warning" :closable="false" show-icon class="note" data-test="oee-pending-conditions" :title="$t('oeeReview.conditionsChanged')" />
           <p v-if="lastFilter" class="tiny muted" role="status" data-test="oee-result-context">{{ $t('oeeReview.resultContext', [formatTime(lastFilter.from), formatTime(lastFilter.to), areas.find(area => area.id === lastFilter?.areaId)?.name ?? (lastFilter.areaId == null ? $t('oee.allAreas') : `#${lastFilter.areaId}`), lines.find(line => line.id === lastFilter?.lineId)?.name ?? (lastFilter.lineId == null ? $t('oee.allLines') : `#${lastFilter.lineId}`)]) }}</p>
           <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" data-test="oee-rollup-note" :title="$t(report.faultCountsStored ? 'oee.rollupCountNote' : 'oee.rollupNote', [formatTime(report.detailFrom)])" />
+          <p class="tiny muted" data-test="oee-caliber">{{ $t('oee.caliberHint') }}</p>
+          <el-alert v-if="plannedDowntimeCount" type="info" :closable="false" show-icon class="note" data-test="oee-planned-excluded" :title="$t('oee.plannedExcluded', [plannedDowntimeCount])" />
           <!-- 没有任何计划生产时间与产量时，A/P/Q/OEE 全是「—」。不解释的话会被当成系统故障。 -->
           <el-alert v-if="kpi && !kpi.plannedMs && !kpi.total" type="warning" :closable="false" show-icon class="note" data-test="oee-empty" :title="$t('oee.noData')" />
           <el-alert v-if="selectedLine?.freezeReason" type="warning" :closable="false" show-icon class="note" data-test="oee-freeze" :title="$t('oeeFreeze.reason', [selectedLine.freezeReason])" />
@@ -163,6 +165,7 @@ const report = ref<OeeReport | null>(null)
 const metaError = ref('')
 const queryError = ref('')
 const kpi = computed(() => report.value?.kpi ?? null)
+const plannedDowntimeCount = computed(() => kpi.value?.downtimePareto?.filter(row => row.isPlanned).length ?? 0)
 const th = computed(() => report.value?.thresholds ?? { targetOee: 0.85, targetAvailability: 0.9, targetPerformance: 0.95, targetQuality: 0.99, clampPerformance: true, topN: 10 })
 const filteredLines = computed(() => areaId.value ? lines.value.filter(l => l.areaId === areaId.value) : lines.value)
 watch(filteredLines, available => { if (lineId.value != null && !available.some(line => line.id === lineId.value)) lineId.value = undefined }, { flush: 'sync' })

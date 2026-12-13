@@ -17,6 +17,7 @@
             <el-option v-for="outcome in outcomes" :key="outcome" :value="outcome" :label="outcomeLabel(outcome)" />
           </el-select>
           <el-date-picker v-model="range" type="datetimerange" :start-placeholder="$t('traceability.from')" :end-placeholder="$t('traceability.to')" :aria-label="$t('common.timeRange')" data-test="trace-range" />
+          <el-checkbox v-model="duplicateOnly" data-test="trace-duplicate-filter">{{ $t('traceability.duplicateOnly') }}</el-checkbox>
           <el-button native-type="submit" type="primary" :icon="Search" :loading="queryLoading" data-test="trace-query">{{ $t('traceability.query') }}</el-button>
         </form>
         <el-alert v-if="pendingConditions" :title="$t('traceQueryReview.conditionsChanged')" type="warning" :closable="false" show-icon data-test="trace-pending-conditions" />
@@ -211,6 +212,7 @@ const metaError = ref(''), actionError = ref(''), queryError = ref(''), formErro
 const metaLoading = ref(false), queryLoading = ref(false), saving = ref(false), scanning = ref(false)
 const snQuery = ref(''), queryJobId = ref<number>(), range = ref<[Date, Date] | null>(null)
 const queryOutcome = ref<TraceabilityOutcome | ''>('')
+const duplicateOnly = ref(false)
 const outcomes: TraceabilityOutcome[] = ['Passed', 'Failed', 'Unknown', 'NotEvaluated']
 const outcomeFieldIndex = ref<number>()
 const outcomePassValue = ref<number | undefined>(1), outcomeFailValue = ref<number | undefined>(2)
@@ -221,7 +223,8 @@ type RecordConditions = Omit<TraceabilityQuery, 'page' | 'pageSize'>
 interface DisplayedQuery { conditions: RecordConditions; key: string; jobName: string; generatedAt: number }
 const currentConditions = computed<RecordConditions>(() => ({
   sn: snQuery.value.trim() || undefined, jobId: queryJobId.value,
-  from: range.value?.[0]?.getTime(), to: range.value?.[1]?.getTime(), outcome: queryOutcome.value || undefined
+  from: range.value?.[0]?.getTime(), to: range.value?.[1]?.getTime(), outcome: queryOutcome.value || undefined,
+  duplicateOnly: duplicateOnly.value || undefined
 }))
 const conditionKey = computed(() => JSON.stringify(currentConditions.value))
 const displayedQuery = ref<DisplayedQuery | null>(null)

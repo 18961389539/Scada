@@ -93,8 +93,13 @@
           <span v-if="silenceUntil > now" class="banner-silence" data-test="console-silence-until">{{ $t('consoleUx.silenceUntil', [formatTime(silenceUntil)]) }}</span>
           <el-button v-if="fullscreen" size="small" link data-test="console-exit-fullscreen" @click="toggleFullscreen">{{ $t('consoleUx.exitFullscreen') }}</el-button>
           <el-button v-if="!previewLayout" size="small" link :disabled="mobileBlocked" data-test="console-silence" @click="silenceBanner">{{ $t('consoleUx.silence') }}</el-button>
-          <span data-test="alarm-banner-count">{{ $t('consoleView.unacknowledgedActive', [unackShown, activeShown]) }}</span>
-          <span data-test="alarm-returned-count">{{ $t('layoutMonitor.returnedCount', [returnedShown]) }}</span>
+          <span class="banner-counts" data-test="alarm-banner-count">
+            <RouterLink v-if="!previewLayout" class="banner-count-link" :to="{ name: 'alarms', query: { state: 'unack' } }" data-test="console-unack-link">{{ $t('alarmUx.activeUnackCount', [unackShown]) }}</RouterLink>
+            <span v-else>{{ $t('alarmUx.activeUnackCount', [unackShown]) }}</span>
+            <span>{{ $t('alarmUx.activeCount', [activeShown]) }}</span>
+          </span>
+          <RouterLink v-if="!previewLayout" class="banner-count-link" :to="{ name: 'alarms', query: { state: 'rtnUnack' } }" data-test="alarm-returned-count">{{ $t('layoutMonitor.returnedCount', [returnedShown]) }}</RouterLink>
+          <span v-else data-test="alarm-returned-count">{{ $t('layoutMonitor.returnedCount', [returnedShown]) }}</span>
           <span v-if="truncated" data-test="alarm-truncated">{{ $t('consoleView.truncated', [ALARM_LIMIT]) }}</span>
           <span v-if="layout" class="banner-fresh" data-test="console-freshness">{{ $t('consoleUx.freshness', [alarmListAt ? formatTime(alarmListAt) : '--']) }}</span>
         </div>
@@ -152,6 +157,12 @@
         <el-button type="primary" data-test="console-screen-open" :disabled="pickedScreenId == null" @click="pickedScreenId != null && showAlarmScreen(pickedScreenId)">{{ $t('alarmUx.openScreen') }}</el-button>
       </template>
     </el-dialog>
+    <AlarmAckDialog
+      v-if="!previewLayout" v-model:visible="singleAck.visible" v-model:note="singleAck.note"
+      :alarm="singleAck.alarm" :saving="singleAck.saving" :error="singleAck.error"
+      :source="devices.find(device => device.id === singleAck.alarm?.deviceId)?.name"
+      error-test-id="console-ack-error" @submit="submitSingleAck"
+    />
     <el-drawer v-model="timelineVisible" :title="$t('alarmsView.alarmHandlingRecords')" size="min(440px, 100%)" append-to-body data-test="alarm-timeline">
       <div v-if="timelineAlarm" class="alarm-dialog-context"><strong>{{ alarmMessage(timelineAlarm) }}</strong></div>
       <div v-if="timelineLoading" v-loading="true" style="min-height: 80px" data-test="alarm-timeline-loading" />
@@ -183,9 +194,10 @@ import LicenseGuard from '../components/LicenseGuard.vue'
 import WorkbenchTooltip from '../components/console/WorkbenchTooltip.vue'
 import PageHelpButton from '../components/PageHelpButton.vue'
 import ServiceStatusChips from '../components/ServiceStatusChips.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import AlarmAckDialog from '../components/AlarmAckDialog.vue'
 import RegionScreen from '../components/console/RegionScreen.vue'
 import FaceplateWorkspace from '../components/console/FaceplateWorkspace.vue'
 import ScreenDirectory from '../components/console/ScreenDirectory.vue'
@@ -208,7 +220,7 @@ import { onCriticalAlarmRaise, useAlarmSession } from '../composables/useAlarmSe
 import { useServiceStatus } from '../composables/useServiceStatus'
 import { onHubEvent, onHubReconnected } from '../realtime/hub'
 import { pendingApprovalsPath, usePendingApprovals } from '../composables/pendingApprovals'
-import { alarmMessage, alarmStateLabel, canAckAlarmEvent, formatTime, levelLabel } from '../utils'
+import { alarmAckFeedback, alarmMessage, alarmStateLabel, canAckAlarmEvent, formatTime, levelLabel } from '../utils'
 import type { AlarmEvent, AlarmSummary, AlarmTimeline, Area, Device } from '../types'
 import type { ScreenSummary } from '../screens/model'
 import { tr } from '../i18n'
@@ -573,7 +585,7 @@ watch(monitor, current => {
 }, { immediate: true })
 const unacked = computed(() => alarms.value.filter(a => !a.ackTs))
 const topAlarm = computed(() => rankConsoleAlarms(unacked.value.length ? unacked.value : alarms.value)[0] ?? null)
-const unackShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack + summary.value.rtnUnack : '--')
+const unackShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack : '--')
 const activeShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.unack + summary.value.acked : '--')
 const returnedShown = computed(() => !summaryError.value && !summaryStale.value && summary.value ? summary.value.rtnUnack : '--')
 let alarmListReady = false
@@ -623,21 +635,36 @@ async function refreshAlarms(): Promise<void> {
     if (!disposed && alarmListReady) flushQueuedAlarmPushes()
   }
 }
-async function ack(alarm: AlarmEvent): Promise<void> {
-  ackError.value = ''
-  let note: string | undefined
-  if (alarm.level === 'Critical') {
-    try {
-      const result = await ElMessageBox.prompt(tr('alarmsView.criticalAlarmsRequireHandlingNote'), tr('alarmsView.acknowledgeAlarm'), {
-        inputType: 'textarea',
-        inputValidator: (value: string) => (value && value.trim() ? true : tr('alarmsView.criticalAlarmsRequireHandlingNote')),
-        confirmButtonText: tr('alarmsView.confirm'),
-        cancelButtonText: tr('alarmsView.cancel')
-      })
-      note = result.value.trim()
-    } catch { return }
+const singleAck = reactive({ visible: false, alarm: null as AlarmEvent | null, note: '', saving: false, error: '' })
+function ack(alarm: AlarmEvent): void {
+  if (disposed || alarmsUnavailable.value || ackBusy.value || singleAck.visible || singleAck.saving || alarm.ackTs || !canAckAlarm(alarm)) return
+  Object.assign(singleAck, { visible: true, alarm, note: '', error: '' })
+}
+async function submitSingleAck(): Promise<void> {
+  const { alarm, visible, saving } = singleAck
+  if (disposed || !visible || saving || !alarm || ackBusy.value) return
+  if (alarmsUnavailable.value || !canAckAlarm(alarm)) {
+    singleAck.error = tr(alarmsUnavailable.value ? 'layoutMonitor.alarmsStale' : 'layoutMonitor.ackUnavailable')
+    return
   }
-  try { await alarmApi.ack(alarm.id, note); await refreshAlarms() } catch (e) { ackError.value = errorMessage(e, tr('consoleView.confirmationFailed')) }
+  const note = singleAck.note.trim()
+  if (alarm.level === 'Critical' && !note) {
+    singleAck.error = tr('alarmsView.criticalAlarmsRequireHandlingNote')
+    return
+  }
+  singleAck.saving = true
+  singleAck.error = ''
+  try {
+    const result = await alarmApi.ack(alarm.id, note)
+    if (disposed) return
+    ElMessage.success(alarmAckFeedback(result?.alarm))
+    singleAck.visible = false
+    await refreshAlarms()
+  } catch (error) {
+    if (!disposed) singleAck.error = errorMessage(error, tr('consoleView.confirmationFailed'))
+  } finally {
+    singleAck.saving = false
+  }
 }
 function focusAlarmRow(alarm: AlarmEvent | undefined): void {
   if (!alarm) return
@@ -678,7 +705,7 @@ function onBannerKey(event: KeyboardEvent): void {
 const ackBusy = ref(false)
 async function ackVisible(region: HmiRegion): Promise<void> {
   const rows = ackableFor(region)
-  if (!rows.length || alarmsUnavailable.value || ackBusy.value) return
+  if (!rows.length || alarmsUnavailable.value || ackBusy.value || singleAck.visible || singleAck.saving) return
   try { await ElMessageBox.confirm(tr('consoleUx.ackVisibleConfirm', [rows.length]), tr('consoleUx.ackVisible'), { type: 'warning' }) }
   catch { return }
   ackBusy.value = true
@@ -736,7 +763,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 function alarmKeysBlocked(): boolean {
   // Element Plus 把 .el-overlay 常驻 DOM（关闭时只是 display:none），按「元素存在」判断会恒为真，
   // 整页报警快捷键会被自己屏蔽。统一走 ui/overlay 的可见性判断。
-  return timelineVisible.value || screenPicker.value || modalOpen()
+  return singleAck.visible || timelineVisible.value || screenPicker.value || modalOpen()
 }
 async function ensureScreenIndex(): Promise<void> {
   if (screenIndex) return
@@ -912,6 +939,9 @@ onBeforeUnmount(() => {
 .grid { height: 100%; display: grid; gap: 4px; padding: 4px; min-height: 0; }
 .region { background: var(--console-panel); border: 1px solid var(--console-border); border-radius: 4px; overflow: hidden; min-height: 0; min-width: 0; }
 .banner { height: 100%; display: flex; align-items: center; align-content: center; flex-wrap: wrap; gap: 4px 10px; padding: 4px 8px; overflow: auto; font-size: 14px; background: var(--console-banner); }
+.banner-counts { display: inline-flex; align-items: baseline; gap: 6px; }
+.banner-count-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.banner-count-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .banner-jump { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 180px; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .banner-fresh, .banner-silence { font-size: 12px; color: #e6edf5; white-space: nowrap; }
 .global-banner { height: auto; min-height: 48px; max-height: 112px; border-bottom: 1px solid var(--console-border-strong); }

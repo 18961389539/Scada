@@ -104,11 +104,25 @@ test('console ack failure stays on the console', async ({ page, request }) => {
   const publication = await request.post(`/api/hmi/layouts/${layoutId}/publish`, { headers: session.headers, data: { revision: createdLayout.revision, note: '报警确认验收' } })
   expect(publication.ok(), await publication.text()).toBeTruthy()
   await applySession(page, session)
-  await page.route((url) => url.pathname === `/api/alarms/${raised.alarmId}/ack`, (route) =>
-    route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '确认不可用' }) }))
+  let ackRequests = 0
+  await page.route((url) => url.pathname === `/api/alarms/${raised.alarmId}/ack`, (route) => {
+    ackRequests++
+    return ackRequests === 1
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '确认不可用' }) })
+      : route.continue()
+  })
   await page.goto(`/console/${layoutId}`)
   const row = page.locator('[data-test="alarm-list"] .alarm-row').filter({ hasText: message })
   await row.getByRole('button', { name: `确认报警：${message}` }).click()
-  await expect(page.locator('[data-test="console-ack-error"]')).toContainText('确认不可用')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(message)
+  await expect(dialog.locator('[data-test="ack-dialog-state"]')).toHaveText('活动·未确认')
+  expect(ackRequests).toBe(0)
+  await dialog.locator('[data-test="note-submit"]').click()
+  await expect(dialog.locator('[data-test="console-ack-error"]')).toContainText('确认不可用')
   await expect(row).toBeVisible()
+  await dialog.locator('[data-test="note-submit"]').click()
+  await expect(page.getByText('已确认，报警仍活动', { exact: true })).toBeVisible()
+  await expect(dialog).not.toBeVisible()
+  expect(ackRequests).toBe(2)
 })

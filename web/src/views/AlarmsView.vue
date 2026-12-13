@@ -202,6 +202,7 @@
               <span v-if="row.category" class="alarm-category" data-test="alarm-category">{{ alarmCategoryLabels[row.category] ?? row.category }}</span>
               <span>{{ $t('alarmListReview.source') }}：{{ alarmSource(row) }}</span>
               <router-link v-if="row.tagId && can(auth.user, 'View')" :to="trendQuery(row)" class="alarm-trend-link" data-test="alarm-trend">{{ $t('overviewStatus.trend') }}</router-link>
+              <router-link v-if="can(auth.user, 'View')" :to="{ path: '/handover', query: { alarmId: String(row.id) } }" class="alarm-trend-link" data-test="alarm-handover">{{ $t('alarmsView.handover') }}</router-link>
             </div>
           </template>
         </el-table-column>
@@ -268,6 +269,7 @@
             <span v-if="row.ackTs">{{ row.ackUser }} · {{ formatTime(row.ackTs) }}</span>
             <span v-else class="alarm-card-unack">{{ $t('alarmsView.unacknowledged') }}</span>
             <router-link v-if="row.tagId && can(auth.user, 'View')" :to="trendQuery(row)" class="alarm-trend-link">{{ $t('overviewStatus.trend') }}</router-link>
+            <router-link v-if="can(auth.user, 'View')" :to="{ path: '/handover', query: { alarmId: String(row.id) } }" class="alarm-trend-link" data-test="alarm-handover">{{ $t('alarmsView.handover') }}</router-link>
           </div>
           <div class="alarm-card-actions">
             <el-button v-if="!row.ackTs && canAckAlarm(row)" size="small" type="primary" :disabled="batchRunning" :data-test="`alarm-card-ack-${row.id}`" @click="openAck(row)">{{ $t('alarmsView.confirm') }}</el-button>
@@ -324,26 +326,12 @@
       </div>
     </div>
 
-    <el-dialog v-model="ackDialog.visible" :title="ackDialog.mode === 'ack' ? $t('alarmsView.acknowledgeAlarm') : $t('alarmsView.addNote')" width="460px" :close-on-click-modal="!ackDialog.saving" :close-on-press-escape="!ackDialog.saving" :show-close="!ackDialog.saving" @keydown="onAckDialogKey">
-      <el-alert v-if="ackError" :title="ackError" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="ack-error" />
-      <div v-if="ackDialog.alarm" class="alarm-dialog-context">
-        <el-tag class="alarm-level-tag" :data-level="ackDialog.alarm.level" :type="levelType(ackDialog.alarm.level)" size="small">{{ levelLabel(ackDialog.alarm.level) }}</el-tag>
-        <strong>{{ alarmMessage(ackDialog.alarm) }}</strong>
-        <span class="tiny muted">{{ $t('alarmListReview.source') }}：{{ alarmSource(ackDialog.alarm) }}</span>
-        <span class="tiny muted" data-test="ack-dialog-value">{{ $t('alarmsView.value') }}：{{ alarmValueText(ackDialog.alarm) }}</span>
-      </div>
-      <el-input
-        v-model="ackDialog.note" :disabled="ackDialog.saving" type="textarea" :rows="3" maxlength="1000" show-word-limit
-        :aria-label="ackDialog.mode === 'ack' ? $t('alarmsView.handlingNoteOptional') : $t('alarmsView.note')"
-        :placeholder="ackDialog.mode === 'ack' ? $t('alarmsView.handlingNoteOptional') : $t('alarmsView.note')" data-test="note-input" @keydown="onAckDialogKey" />
-      <p v-if="ackDialog.mode === 'ack'" class="tiny muted ack-shortcut-hint" data-test="ack-shortcut-hint">{{ $t('alarmUx.ackShortcutHint', [ackModKey]) }}</p>
-      <template #footer>
-        <el-button :disabled="ackDialog.saving" @click="ackDialog.visible = false">{{ $t('alarmsView.cancel') }}</el-button>
-        <el-button v-if="ackDialog.mode === 'ack'" :loading="ackDialog.saving" data-test="note-submit" @click="submitAck(false)">{{ $t('alarmsView.confirm') }}</el-button>
-        <el-button v-if="ackDialog.mode === 'ack'" type="primary" :loading="ackDialog.saving" data-test="ack-and-next" @click="submitAck(true)">{{ $t('alarmUx.ackAndNext') }}</el-button>
-        <el-button v-else type="primary" :loading="ackDialog.saving" data-test="note-submit" @click="submitAck(false)">{{ $t('alarmsView.save') }}</el-button>
-      </template>
-    </el-dialog>
+    <AlarmAckDialog
+      v-model:visible="ackDialog.visible" v-model:note="ackDialog.note" :mode="ackDialog.mode" :alarm="ackDialog.alarm"
+      :source="ackDialog.alarm ? alarmSource(ackDialog.alarm) : undefined"
+      :value-text="ackDialog.alarm ? alarmValueText(ackDialog.alarm) : undefined"
+      :saving="ackDialog.saving" :error="ackError" :notice="pendingNotice" allow-next @submit="submitAck"
+    />
 
     <el-dialog v-model="shelveDialog.visible" :title="$t('alarmsView.shelveAlarm')" width="460px" :close-on-click-modal="!shelveDialog.saving" :close-on-press-escape="!shelveDialog.saving" :show-close="!shelveDialog.saving">
       <el-form :disabled="shelveDialog.saving" label-width="80px" @submit.prevent>
@@ -410,8 +398,9 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
 import PageState from '../components/PageState.vue'
 import PageStatusBar from '../components/PageStatusBar.vue'
+import AlarmAckDialog from '../components/AlarmAckDialog.vue'
 import { useAlarmsView } from '../composables/useAlarmsView'
-const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, liveSort, route, clearTagFilter, pageIssues, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, ackModKey, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, onAckDialogKey, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
+const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, liveSort, route, clearTagFilter, pageIssues, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
 // 窄屏筛选展开状态只影响显示，不进入地址栏；选完状态后自动收起
 const statesExpanded = ref(false)
 </script>
@@ -520,7 +509,6 @@ const statesExpanded = ref(false)
 .alarm-pending { flex: none; margin-bottom: var(--scada-space-3); }
 .alarm-silence-until { margin: 0; align-self: center; }
 .alarm-screen-picker { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.ack-shortcut-hint { margin: 8px 0 0; }
 .alarm-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
 .alarm-row-menu { display: flex; flex-direction: column; align-items: flex-start; }
 .alarm-row-actions .el-button { min-height: 28px; padding: 2px 0; margin-left: 0; }
