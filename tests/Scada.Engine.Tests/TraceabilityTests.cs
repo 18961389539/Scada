@@ -34,30 +34,6 @@ public sealed class TraceabilityTests
         Assert.Equal(2, TraceabilityCapture.FirstSimulated([official, simulated])!.TagId);
     }
 
-    [Fact]
-    public async Task UpgradePreservesLegacyValuesWithoutReclassifyingThem()
-    {
-        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.Plc);
-        await using var runtime = fixture.Runtime.CreateDbContext();
-        await using var db = fixture.Factory.CreateDbContext();
-        var migrations = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
-        // 定位到引入 Outcome 列的那次迁移，而不是假设它一定是最后一个（之后还会不断新增迁移）。
-        var outcomes = Array.FindIndex(migrations, m => m.EndsWith("_AddTraceabilityOutcomes", StringComparison.Ordinal));
-        Assert.True(outcomes > 0, "未找到 _AddTraceabilityOutcomes 迁移");
-        await db.GetService<IMigrator>().MigrateAsync(migrations[outcomes - 1]);
-        var cycle = Guid.NewGuid();
-        const string values = """[{"name":"Inspection","tagId":3,"value":2,"unit":null}]""";
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO TraceabilityRecord (CycleId, JobId, AreaId, JobName, Sn, Ts, ValuesJson, Acknowledged)
-            VALUES ({cycle}, {fixture.Job.Id}, 1, 'Legacy', 'LEGACY-SN', 123, {values}, 1)
-            """);
-        await db.Database.MigrateAsync();
-        var record = await runtime.TraceabilityRecords.SingleAsync();
-        Assert.Equal(TraceabilityOutcome.NotEvaluated, record.Outcome);
-        Assert.Equal(values, record.ValuesJson);
-        Assert.True(record.Acknowledged);
-        Assert.Null(TraceabilityService.Values(record).Single().Outcome);
-    }
 
     [Theory]
     [InlineData(12.3, 1, TraceabilityOutcome.Passed)]

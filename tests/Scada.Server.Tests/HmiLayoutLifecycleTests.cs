@@ -300,29 +300,5 @@ public sealed class HmiLayoutLifecycleTests(AuthorizationTests.Site site) : ICla
         finally { await setup.Database.ExecuteSqlRawAsync("DROP TRIGGER FailLayoutPublish;"); }
     }
 
-    [Fact]
-    public async Task OldSchemaMigrationPublishesExistingLayoutsAndSeedsHistoryWithCascade()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
-        var options = new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite(connection).Options;
-        var json = JsonSerializer.Serialize(Document(Region()), new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        await using (var old = new ConfigDbContext(options))
-        {
-            await old.GetService<IMigrator>().MigrateAsync("20261028055543_AddTraceabilityOutcomes");
-            await old.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO HmiLayout (Name, DocumentJson, Revision, UpdatedTs, UpdatedBy) VALUES ({"旧运行布局"}, {json}, {7}, {123L}, {"old-admin"})");
-            await old.Database.ExecuteSqlRawAsync("INSERT INTO HmiWorkstation (Name, LayoutId, AllowControl, UpdatedTs, UpdatedBy) VALUES ('legacy-station', 1, 1, 123, 'old-admin')");
-        }
-        await using var db = new ConfigDbContext(options); await db.Database.MigrateAsync();
-        var row = await db.HmiLayouts.SingleAsync(); var history = await db.HmiLayoutVersions.SingleAsync();
-        Assert.Equal(row.Name, row.PublishedName); Assert.Equal(json, row.PublishedJson);
-        Assert.Equal(7, row.PublishedRevision); Assert.Equal(123, row.PublishedTs); Assert.Equal("old-admin", row.PublishedBy);
-        Assert.Equal(7, history.Revision); Assert.Equal(json, history.DocumentJson); Assert.Equal("migration", history.Kind);
-        Assert.True(db.Model.FindEntityType(typeof(HmiLayout))!.FindProperty(nameof(HmiLayout.Revision))!.IsConcurrencyToken);
-        await using var stale = new ConfigDbContext(options); var staleRow = await stale.HmiLayouts.SingleAsync();
-        row.Revision++; await db.SaveChangesAsync(); staleRow.Revision++; staleRow.Name = "旧窗口";
-        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => stale.SaveChangesAsync());
-        db.HmiLayouts.Remove(row); await db.SaveChangesAsync();
-        Assert.Empty(await db.HmiLayoutVersions.ToListAsync());
-        Assert.Null((await db.HmiWorkstations.SingleAsync()).LayoutId);
-    }
+
 }

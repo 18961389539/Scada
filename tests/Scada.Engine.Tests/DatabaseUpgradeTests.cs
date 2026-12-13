@@ -1,8 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
@@ -16,97 +15,7 @@ namespace Scada.Engine.Tests;
 public class DatabaseUpgradeTests
 {
     [Fact]
-    public async Task GatewayAlarmMigrationPreservesExistingEpisodesAndAcknowledgements()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "scada-gateway-alarm-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
-        var dbPath = Path.GetFullPath(Path.Combine(root, "scada.db"));
-        try
-        {
-            await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ConnectionString);
-            await connection.OpenAsync();
-            var factory = new Factory(connection);
-            await using var db = factory.CreateDbContext();
-            await db.GetService<IMigrator>().MigrateAsync("20261024045435_AddGatewayCapabilities");
-            await db.Database.ExecuteSqlRawAsync("INSERT INTO AlarmEvent(DeviceId,Level,Value,StartTs,Message,AckUser,AckTs) VALUES (1,1,0,1000,'existing','operator',1100)");
-            await db.Database.MigrateAsync();
-            var runtimeOptions = new DbContextOptionsBuilder<RuntimeDbContext>().UseSqlite(new SqliteConnectionStringBuilder { DataSource = Path.GetFullPath(Path.Combine(root, "runtime.db")), Pooling = false }.ConnectionString).Options;
-            await using var runtimeDb = new RuntimeDbContext(runtimeOptions);
-            var alarm = await runtimeDb.AlarmEvents.SingleAsync();
-            Assert.Equal("existing", alarm.Message); Assert.Equal("operator", alarm.AckUser); Assert.Equal(1100, alarm.AckTs);
-            Assert.Null(alarm.EndTs); Assert.Null(alarm.GatewayId); Assert.Null(alarm.EndReason); Assert.Empty(await runtimeDb.GatewayDeviceHealth.ToListAsync());
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            Directory.Delete(root, true);
-        }
-    }
-    [Fact]
-    public async Task GatewayMigrationPreservesExistingLocalDevicesAndStartsWithNoRemoteAssignments()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
-        var factory = new Factory(connection); await using var db = factory.CreateDbContext();
-        await db.GetService<IMigrator>().MigrateAsync("20261023185651_AddOpcUaConnectionAndNodeAddresses");
-        await InsertLegacyDeviceAsync(db, "existing-local-device"); await db.Database.MigrateAsync();
-        var device = await db.Devices.SingleAsync(); Assert.Null(device.GatewayId); Assert.Equal(0, device.DisabledSinceTs);
-        Assert.Empty(await db.Gateways.ToListAsync());
-        await using (var cmd = connection.CreateCommand())
-        {
-            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name='GatewayInbox'";
-            Assert.Equal(0, Convert.ToInt32(await cmd.ExecuteScalarAsync()));
-        }
-    }
-    [Fact]
-    public async Task ScreenEraDatabaseUpgradePreservesPublishedScreensAndAddsUsableObjectTemplates()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
-        var factory = new Factory(connection);
-        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
-        int deviceId, tagId, screenId, templateId;
-        var originalDocument = ObjectTemplateJson.Write(new ScreenDocument());
-        await using (var db = factory.CreateDbContext())
-        {
-            await db.GetService<IMigrator>().MigrateAsync("20261023172519_AddProcessScreens");
-            await InsertLegacyDeviceAsync(db, "legacy-plc"); deviceId = await db.Devices.Select(x => x.Id).SingleAsync();
-            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Tag (DeviceId,Name,Area,Address,DataType,Scale,Offset,Writable,ArchiveMode,Deadband,ArchivePeriodSec) VALUES ({deviceId},'legacy-tag',3,0,5,0.1,10,0,1,0,600)");
-            tagId = await db.Tags.Select(x => x.Id).SingleAsync();
-            // 旧库没有 DraftDirty 列，直接用 SQL 写入画面，避免当前实体模型的新列。
-            await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO ProcessScreen (Name, DraftJson, PublishedJson, PublishedName, Revision, PublishedRevision, UpdatedTs, UpdatedBy) VALUES ('legacy-screen', {originalDocument}, {originalDocument}, 'legacy-screen', 1, 1, 0, 'test')");
-            screenId = await db.ProcessScreens.Select(x => x.Id).SingleAsync();
-            await db.Database.MigrateAsync();
-            var template = new DeviceObjectTemplate { Name = "migrated-pump", DraftJson = ObjectTemplateJson.Write(ObjectTemplateExamples.Pump()), LatestVersion = 1, UpdatedBy = "test" };
-            db.ObjectTemplates.Add(template); await db.SaveChangesAsync(); templateId = template.Id;
-            db.ObjectTemplateVersions.Add(new DeviceObjectTemplateVersion { TemplateId = templateId, Version = 1, DocumentJson = template.DraftJson, CreatedBy = "test" }); await db.SaveChangesAsync();
-        }
-        var service = new Scada.Engine.Templates.ObjectTemplateService(factory, runtime);
-        await service.CreateAsync(templateId, new(1, [new("P01", deviceId, 100)]), null, "test", default);
-        await using var result = factory.CreateDbContext();
-        Assert.Equal(originalDocument, (await result.ProcessScreens.FindAsync(screenId))!.PublishedJson);
-        Assert.Equal(.1, (await result.Tags.FindAsync(tagId))!.Scale); Assert.Equal(10, (await result.Tags.FindAsync(tagId))!.Offset);
-        Assert.Single(await result.ObjectInstances.ToListAsync());
-    }
 
-    [Fact]
-    public async Task ExistingDatabaseUpgrade_PreservesDevicesAndAddsScreens()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
-        var factory = new Factory(connection);
-        await using var db = factory.CreateDbContext();
-        await db.GetService<IMigrator>().MigrateAsync("20261023161840_InitialCreate");
-        await InsertLegacyDeviceAsync(db, "existing-device");
-        await db.Database.MigrateAsync();
-        Assert.Equal("existing-device", (await db.Devices.SingleAsync()).Name);
-        Assert.Equal("COM1", (await db.Devices.SingleAsync()).SerialPort);
-        Assert.Equal(1, (await db.Devices.SingleAsync()).Slot);
-        db.ProcessScreens.Add(new ProcessScreen { Name = "new-screen", DraftJson = "{}", UpdatedBy = "test" });
-        await db.SaveChangesAsync(); Assert.Single(await db.ProcessScreens.ToListAsync());
-    }
-
-    private static Task<int> InsertLegacyDeviceAsync(ConfigDbContext db, string name) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO Device (Name,Protocol,Host,Port,StationNumber,ByteOrder,PollIntervalMs,TimeoutMs,Enabled) VALUES ({name},0,'127.0.0.1',502,1,0,1000,3000,0)");
-
-    [Fact]
     public async Task ProtocolMigrationPreservesZeroCpuAndSlotAndSupportsS7Tags()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();

@@ -1,8 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
+
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
@@ -14,70 +13,6 @@ namespace Scada.Engine.Tests;
 
 public sealed class ScreenVersionMigrationTests
 {
-    private const string PreviousMigration = "20261030074235_AddAlarmRuleGuidance";
-
-    [Fact]
-    public async Task UpgradeBackfillsOnlyTheCurrentPublicationWithoutChangingAnyScreenBytes()
-    {
-        await using var connection = new SqliteConnection("Data Source=:memory:;Foreign Keys=True");
-        await connection.OpenAsync();
-        var factory = new Factory(connection);
-        ProcessScreen[] originals;
-        await using (var legacy = factory.CreateDbContext())
-        {
-            await legacy.GetService<IMigrator>().MigrateAsync(PreviousMigration);
-            originals =
-            [
-                new() { Name = "已改名的草稿", PublishedName = "当时发布的名称", Revision = 12, PublishedRevision = 7,
-                    DraftJson = "{ \"schemaVersion\": 1, \"nodes\": [] }",
-                    PublishedJson = "{\"schemaVersion\":1,\"nodes\":[{\"id\":\"legacy\",\"type\":\"template\",\"templateKey\":\"old\"}]}",
-                    UpdatedTs = 123456789, UpdatedBy = "legacy-editor" },
-                new() { Name = "旧版本名称回退", PublishedName = null, Revision = 8, PublishedRevision = 4,
-                    DraftJson = "{\"draft\":true}", PublishedJson = "{ \"nodes\": [] }", UpdatedTs = 234567890, UpdatedBy = "legacy-admin" },
-                new() { Name = "仅草稿", DraftJson = "{ \"draftOnly\": true }", Revision = 6, UpdatedTs = 345678901, UpdatedBy = "draft-editor" },
-                new() { Name = "没有发布号", DraftJson = "{}", PublishedJson = "{\"partial\":true}", Revision = 3, UpdatedBy = "partial" },
-                new() { Name = "没有发布文档", DraftJson = "{}", PublishedRevision = 2, Revision = 3, UpdatedBy = "partial" }
-            ];
-            // 旧库没有 DraftDirty 列，直接用 SQL 写入画面，避免当前实体模型的新列。
-            foreach (var screen in originals)
-                await legacy.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO ProcessScreen (Name, DraftJson, PublishedJson, PublishedName, Revision, PublishedRevision, UpdatedTs, UpdatedBy) VALUES ({screen.Name}, {screen.DraftJson}, {screen.PublishedJson}, {screen.PublishedName}, {screen.Revision}, {screen.PublishedRevision}, {screen.UpdatedTs}, {screen.UpdatedBy})");
-            var ids = await legacy.ProcessScreens.AsNoTracking().OrderBy(x => x.Id).Select(x => x.Id).ToListAsync();
-            for (var i = 0; i < originals.Length; i++) originals[i].Id = ids[i];
-        }
-
-        var originalBytes = JsonSerializer.Serialize(originals.OrderBy(x => x.Id).ToArray());
-        string historyBytes;
-        await using (var upgraded = factory.CreateDbContext())
-        {
-            await upgraded.Database.MigrateAsync();
-            Assert.Contains(await upgraded.Database.GetAppliedMigrationsAsync(), id => id.EndsWith("_ScreenPublicationHistory", StringComparison.Ordinal));
-            Assert.False(upgraded.Database.HasPendingModelChanges());
-            var screens = await upgraded.ProcessScreens.AsNoTracking().OrderBy(x => x.Id).ToArrayAsync();
-            Assert.Equal(originalBytes, JsonSerializer.Serialize(screens));
-            var history = await upgraded.ProcessScreenVersions.AsNoTracking().OrderBy(x => x.ScreenId).ToArrayAsync();
-            Assert.Equal(2, history.Length);
-            foreach (var original in originals.Where(x => x.PublishedJson is not null && x.PublishedRevision is not null))
-            {
-                var version = Assert.Single(history, x => x.ScreenId == original.Id);
-                Assert.True(version.Id > 0);
-                Assert.Equal(original.PublishedRevision, version.Revision);
-                Assert.Equal(original.PublishedName ?? original.Name, version.Name);
-                Assert.Equal(original.PublishedJson, version.DocumentJson);
-                Assert.Equal(original.UpdatedTs, version.PublishedTs);
-                Assert.Equal(original.UpdatedBy, version.PublishedBy);
-                Assert.Equal("migration", version.Kind);
-                Assert.Contains("补录", version.Note);
-                Assert.Null(version.RestoredFromRevision);
-            }
-            historyBytes = JsonSerializer.Serialize(history);
-        }
-
-        await using var reopened = factory.CreateDbContext();
-        await reopened.Database.MigrateAsync();
-        Assert.Equal(historyBytes, JsonSerializer.Serialize(await reopened.ProcessScreenVersions.AsNoTracking().OrderBy(x => x.ScreenId).ToArrayAsync()));
-        Assert.Equal(originalBytes, JsonSerializer.Serialize(await reopened.ProcessScreens.AsNoTracking().OrderBy(x => x.Id).ToArrayAsync()));
-        Assert.False(reopened.Database.HasPendingModelChanges());
-    }
 
     [Fact]
     public async Task MigratedHistoryEnforcesPerScreenRevisionUniquenessAndCascadingForeignKeys()

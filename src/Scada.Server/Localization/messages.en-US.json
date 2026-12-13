@@ -1900,5 +1900,10 @@
   "上位链路应答个数不符：期望 {0}，实际 {1}": "Upper-link reply count mismatch: expected {0}, got {1}",
   "写入值必须是有限数值": "The value to write must be a finite number",
   "演示操作站，默认打开全厂控制室": "Demo workstation; opens the plant control room by default",
-  "已发布画面都无法解析": "None of the published screens could be parsed"
+  "已发布画面都无法解析": "None of the published screens could be parsed",
+  "报表数据快照损坏": "Report data snapshot is corrupted",
+  "报表数据快照损坏，不能签署": "Report data snapshot is corrupted; signing is not allowed",
+  "报表数据完整性未达标": "Report data integrity is below the requirement",
+  "报表数据完整性未达标，不能签署": "Report data integrity is below the requirement; signing is not allowed",
+  "最近一次完整备份已超过 {0} 小时（{1}）。": "The last full backup is more than {0} hours old ({1})."
 }

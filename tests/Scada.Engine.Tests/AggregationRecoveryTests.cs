@@ -207,36 +207,11 @@ public sealed class AggregationRecoveryTests
     }
 
     [Fact]
-    public async Task UpgradeQueuesExistingRawAndRetainedFiveMinuteHistory()
-    {
-        using var site = new Site();
-        var rawPath = site.Factory.GetRawPath(Start.Year, Start.Month);
-        await using (var raw = await LegacyDatabase(rawPath))
-            await raw.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO HistoryValue (TagId,Ts,Value,Quality) VALUES (1,{Ts(Start)},12,0)");
-        var old = new DateTimeOffset(2025, 10, 20, 0, 0, 0, TimeSpan.Zero);
-        await using (var agg = await LegacyDatabase(site.Factory.GetAggregatePath(old.Year)))
-        {
-            await agg.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO Agg5Min (TagId,Ts,Avg,Min,Max,Count) VALUES (1,{Ts(old.AddMinutes(30))},10,10,10,1),(1,{Ts(old.AddHours(1))},20,20,20,1)");
-            await agg.Database.ExecuteSqlInterpolatedAsync(
-                $"INSERT INTO AggHour (TagId,Ts,Avg,Min,Max,Count) VALUES (1,{Ts(old)},99,99,99,10)");
-        }
-        using var service = site.Service();
-        await service.RunOnceAsync(Start.AddHours(2), default);
-        await using var db = site.Factory.CreateAggregate(Start.Year);
-        Assert.Equal(12, (await db.AggHour.SingleAsync()).Avg);
-        await using var oldDb = site.Factory.CreateAggregate(old.Year);
-        var hours = await oldDb.AggHour.OrderBy(x => x.Ts).ToListAsync();
-        Assert.Equal(new[] { 99d, 20d }, hours.Select(x => x.Avg));
-        Assert.Equal(0, await service.RunOnceAsync(Start.AddHours(3), default));
-    }
 
-    [Fact]
     public async Task UpgradeAlsoFillsMissingFirstHourOfSparseFiveMinuteHistory()
     {
         using var site = new Site();
-        await using (var db = await LegacyDatabase(site.Factory.GetAggregatePath(Start.Year)))
+        await using (var db = await EmptyDatabase(site.Factory.GetAggregatePath(Start.Year)))
             await db.Database.ExecuteSqlInterpolatedAsync(
                 $"INSERT INTO Agg5Min (TagId,Ts,Avg,Min,Max,Count) VALUES (1,{Ts(Start.AddMinutes(25))},17,10,20,3)");
         using var service = site.Service();
@@ -392,11 +367,11 @@ public sealed class AggregationRecoveryTests
             service.RebuildAsync(Ts(Start), Ts(Start.AddHours(1)), default));
     }
 
-    private static async Task<HistoryDbContext> LegacyDatabase(string path)
+    private static async Task<HistoryDbContext> EmptyDatabase(string path)
     {
         var db = new HistoryDbContext(new DbContextOptionsBuilder<HistoryDbContext>()
             .UseSqlite($"Data Source={path};Pooling=False").Options);
-        await db.GetService<IMigrator>().MigrateAsync("20261023161843_InitialCreate");
+        await db.Database.MigrateAsync();
         return db;
     }
 

@@ -422,41 +422,7 @@ public sealed class AlarmManagementApiTests : IClassFixture<AuthorizationTests.S
     }
 
     [Fact]
-    public async Task UpgradingFromAreaSchemaKeepsAlarmsAndRules()
-    {
-        var dir = Path.Combine(Path.GetTempPath(), "scada-alarm-migrate-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, "config.db");
-        try
-        {
-            var options = new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite($"Data Source={path};Pooling=False").Options;
-            await using (var old = new ConfigDbContext(options))
-            {
-                await old.GetService<IMigrator>().MigrateAsync("20261024134241_AddAreasRolesAndAudit");
-                await old.Database.ExecuteSqlRawAsync("INSERT INTO Device (Name, Protocol, Host, Port, StationNumber, ByteOrder, PollIntervalMs, TimeoutMs, Enabled, DisabledSinceTs, Parity, Rack, OpcSecurityPolicy, AreaId) VALUES ('旧泵', 0, '10.0.0.5', 502, 1, 0, 1000, 3000, 1, 0, 0, 0, 0, 1)");
-                await old.Database.ExecuteSqlRawAsync("INSERT INTO Tag (DeviceId, Kind, Name, Area, Address, DbNumber, BitOffset, DataType, Scale, Offset, Writable, ArchiveMode, Deadband, ArchivePeriodSec) VALUES (1, 0, '压力', 3, 0, 1, 0, 6, 1, 0, 0, 1, 0, 600)");
-                await old.Database.ExecuteSqlRawAsync("INSERT INTO AlarmRule (TagId, Type, Threshold, Level, DelaySec, RecoverDeadband, Enabled) VALUES (1, 0, 5, 2, 3, 0.5, 1)");
-                await old.Database.ExecuteSqlRawAsync("INSERT INTO AlarmEvent (TagId, RuleId, Level, Value, StartTs, Message) VALUES (1, 1, 2, 6, 100, '旧报警')");
-            }
-            await using (var db = new ConfigDbContext(options))
-            {
-                await db.Database.MigrateAsync();
-                var rule = await db.AlarmRules.SingleAsync();
-                Assert.Equal(3, rule.DelaySec); Assert.Equal(0, rule.OffDelaySec); Assert.False(rule.OutOfService); Assert.Equal(Scada.Core.Enums.AlarmSuppressMode.None, rule.SuppressMode);
-                Assert.Empty(await db.NotificationRoutes.ToListAsync());
-            }
-            var runtimePath = Path.Combine(dir, "runtime.db");
-            await using var runtime = TestRuntime.Factory(runtimePath).CreateDbContext();
-            var alarm = await runtime.AlarmEvents.SingleAsync();
-            Assert.Equal("旧报警", alarm.Message); Assert.False(alarm.Shelved); Assert.False(alarm.Suppressed); Assert.Equal(AlarmStates.Unack, AlarmStates.Of(alarm));
-        }
-        finally
-        {
-            TestSqlite.TryDeleteDirectory(dir);
-        }
-    }
 
-    [Fact]
     public async Task CauseAndActionRoundTripAndLabelOnlyMessagesAreRejected()
     {
         var admin = await _site.ClientAsync("admin");

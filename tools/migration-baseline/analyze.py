@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""配置库/运行库迁移链体检（只读，绝不改动迁移文件）。
+"""配置库/运行库/历史库迁移链体检（只读，绝不改动迁移文件）。
 
 用法：
     python tools/migration-baseline/analyze.py                # 人读报告
@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / "src" / "Scada.Data" / "Migrations"
-CONTEXTS = ("Config", "Runtime")
+CONTEXTS = ("Config", "Runtime", "History")
 MIGRATION_FILE = re.compile(r"^(\d{14})_(.+)\.cs$")
 
 
@@ -96,7 +96,7 @@ def report(data: list[dict]) -> None:
             print("  最大的迁移      : " + ", ".join(f"{x['name']}({x['lines']}行)" for x in item["largest"]))
     total = sum(x["count"] for x in data)
     print("\n" + "=" * 68)
-    print(f"合计 {total} 个迁移。--warn 按每个库单独比较，不把配置库和运行库加在一起。")
+    print(f"合计 {total} 个迁移。--warn 按每个库单独比较，不把各库加在一起。")
     print("判断要不要 squash，看三个信号，缺一不可：")
     print("  1) /metrics 的 scada_migrations_duration_seconds：新装/升级实测启动耗时；")
     print("  2) scada_migrations_total：条数是否还在稳定增长；")
@@ -119,7 +119,7 @@ def main() -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
         report(data)
-    # 运行库明确不参与折叠。把两个库的条数相加，会在配置库还没到阈值时先把 CI 打红。
+    # 各库分别计数。把多个库的条数相加，会在配置库还没到阈值时先把 CI 打红。
     over = [item for item in data if args.warn and item["count"] > args.warn]
     for item in over:
         print(
