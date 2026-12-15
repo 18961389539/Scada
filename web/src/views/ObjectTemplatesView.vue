@@ -67,6 +67,7 @@
         <el-form-item :label="$t('objectTemplatesView.objectCount')"><el-input-number v-model="batch.count" :min="1" :max="100" :aria-label="$t('objectTemplatesView.objectCount')" /></el-form-item>
         <el-form-item :label="$t('objectTemplatesView.startAddress')"><el-input v-model="batch.startAddress" data-test="tpl-start-address" :placeholder="textAddresses ? 'D1000' : '0'" :aria-label="$t('objectTemplatesView.startAddress')" style="width: 140px" /></el-form-item>
         <el-form-item :label="$t('objectTemplatesView.addressSpacing')"><el-input-number v-model="batch.stride" :min="0" :max="65535" :aria-label="$t('objectTemplatesView.addressSpacing')" /></el-form-item>
+        <el-form-item :label="$t('objectTemplatesView.reuseExistingTags')"><el-switch v-model="reuseExistingTags" data-test="tpl-reuse-tags" /><span class="muted tiny">{{ $t('objectTemplatesView.reuseExistingTagsHint') }}</span></el-form-item>
       </el-form>
       <el-alert :title="$t('objectTemplatesView.tagsAlarmsDeviceFaceplateCreated')" type="info" :closable="false" />
       <el-alert v-if="createDocumentError" data-test="object-document-error" :title="createDocumentError" type="error" :closable="false" />
@@ -167,6 +168,7 @@ function conflictLabel(conflict: Conflict): string {
 }
 const createVisible = ref(false), creatingTemplate = ref<TemplateSummary>(), createVersion = ref(0), createVersions = ref<TemplateDetail['versions']>([]), createDocument = ref<ObjectTemplateDocument>()
 const batch = reactive({ deviceId: 0, prefix: tr('objectTemplatesView.device'), first: 1, count: 1, startAddress: '0', stride: 10 })
+const reuseExistingTags = ref(false)
 // 批量实例化要调前缀、起始号、数量、地址和步长，有时还要先在表格里核对预览。
 // 误点遮罩或 Esc 就把这些丢掉，代价是重新算一遍地址，所以关之前问一句。
 const createGuard = useEditDialog({ visible: createVisible, saving: busy, snapshot: () => JSON.stringify({ version: createVersion.value, batch }) })
@@ -201,7 +203,7 @@ const createBlockReason = computed(() => {
 })
 function createRowClass({ row }: { row: InstanceParameters }): string { return addressOverflow(row.startAddress || '') || nameInvalid(row.name) ? 'address-bad' : '' }
 const createPlan = ref<BatchPlan>(), reviewedCreate = ref<InstanceParameters[]>([]), createError = ref(''), createDocumentError = ref('')
-watch([createParameters, createVersion], () => { createPlan.value = undefined; createError.value = '' })
+watch([createParameters, createVersion, reuseExistingTags], () => { createPlan.value = undefined; createError.value = '' })
 const upgradeVisible = ref(false), upgrading = ref<ObjectInstance[]>([]), upgradeVersion = ref(0), upgradeVersions = ref<TemplateDetail['versions']>([])
 const upgradePlans = ref<ObjectPlan[]>([]), resolutions = reactive<Record<number, Record<string, string>>>({}), upgradeVerified = ref(false), upgradeError = ref('')
 watch(upgradeVersion, () => { upgradePlans.value = []; upgradeVerified.value = false; upgradeError.value = ''; for (const row of upgrading.value) resolutions[row.id] = {} })
@@ -280,13 +282,13 @@ async function loadCreateDocument(): Promise<void> {
 async function previewCreate(): Promise<void> {
   if (!creatingTemplate.value || busy.value || createBlockReason.value || createDocumentError.value) return
   busy.value = true; createError.value = ''; const parameters = JSON.parse(JSON.stringify(createParameters.value)), version = createVersion.value
-  try { const result = await objectTemplateApi.previewCreate(creatingTemplate.value.id, version, parameters); createPlan.value = result; reviewedCreate.value = parameters; createError.value = '' }
+  try { const result = await objectTemplateApi.previewCreate(creatingTemplate.value.id, version, parameters, reuseExistingTags.value); createPlan.value = result; reviewedCreate.value = parameters; createError.value = '' }
   catch (e) { createError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')); createPlan.value = undefined } finally { busy.value = false }
 }
 async function applyCreate(): Promise<void> {
   if (!creatingTemplate.value || !createPlan.value?.canApply || busy.value) return
   busy.value = true; createError.value = ''
-  try { const result = await objectTemplateApi.instantiate(creatingTemplate.value.id, createVersion.value, reviewedCreate.value); ElMessage.success(tr('objectTemplatesView.generatedObjectsDeviceFaceplatesAwait', [result.length])); createVisible.value = false; tab.value = 'instances'; await load() }
+  try { const result = await objectTemplateApi.instantiate(creatingTemplate.value.id, createVersion.value, reviewedCreate.value, reuseExistingTags.value); ElMessage.success(tr('objectTemplatesView.generatedObjectsDeviceFaceplatesAwait', [result.length])); createVisible.value = false; tab.value = 'instances'; await load() }
   catch (e) { createError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')) } finally { busy.value = false }
 }
 async function openUpgrade(rows: ObjectInstance[]): Promise<void> {

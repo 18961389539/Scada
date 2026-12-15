@@ -9,7 +9,12 @@ using Scada.Data;
 namespace Scada.Server.Tests;
 
 // 文本地址协议：设备参数 JSON 与地址校验经 API 生效，并完整进入工程包导出/导入。
-public sealed class ProtocolDeviceApiTests : IClassFixture<AuthorizationTests.Site>
+// 该类的用例共享一个工程库并做导出/导入往返；与其它测试类并行时会争用同名临时模板和端口，固定为串行集合。
+[CollectionDefinition("ProtocolDeviceApi", DisableParallelization = true)]
+public sealed class ProtocolDeviceApiCollection : ICollectionFixture<AuthorizationTests.Site> { }
+
+[Collection("ProtocolDeviceApi")]
+public sealed class ProtocolDeviceApiTests
 {
     private readonly AuthorizationTests.Site _site;
     public ProtocolDeviceApiTests(AuthorizationTests.Site site) => _site = site;

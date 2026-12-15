@@ -9,7 +9,7 @@ using Scada.Data;
 
 namespace Scada.Engine.Templates;
 
-public sealed record ObjectBatchRequest(int Version, List<ObjectInstanceParameters> Instances);
+public sealed record ObjectBatchRequest(int Version, List<ObjectInstanceParameters> Instances, bool ReuseExistingTags = false);
 public sealed record ObjectUpgradeRequest(int Version, int Revision, string? ExpectedState, Dictionary<string, string>? Resolutions);
 public sealed record ObjectUpgradeItem(int Id, int Version, int Revision, string ExpectedState, Dictionary<string, string>? Resolutions);
 public sealed record ObjectUpgradeBatchRequest(List<ObjectUpgradeItem> Items);
@@ -62,6 +62,31 @@ public sealed class ObjectTemplateService(IDbContextFactory<ConfigDbContext> fac
         return (await BuildUpgradeAsync(db, id, request, ct)).Preview();
     }
 
+    public async Task<object> PreviewBindDeviceAsync(int templateId, int version, ObjectInstanceParameters parameters, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var definition = await DefinitionAsync(db, templateId, version, ct);
+        var plan = new Plan(templateId, version, parameters, definition);
+        await CheckParametersAsync(db, plan, ct);
+        GenerateTags(plan);
+        await MatchExistingTagsAsync(db, plan, definition, ct);
+        GenerateAlarmsAndPanel(plan);
+        plan.Tags = ObjectTemplateJson.Copy(plan.DesiredTags);
+        await ValidatePlanAsync(db, plan, ct);
+        var signals = definition.Tags.Select(item =>
+        {
+            var tag = plan.DesiredTags.GetValueOrDefault(item.Key);
+            var matched = tag is not null && plan.ExistingTags.ContainsKey(tag.Id);
+            return new
+            {
+                key = item.Key, name = item.Properties.Name, direction = ObjectTemplateValidator.EffectiveDirection(item), required = item.Required,
+                status = tag is null ? "missing" : matched ? "reuse" : "create",
+                tagId = tag is { Id: > 0 } ? tag.Id : (int?)null, tagName = tag?.Name, DataType = tag?.DataType, Writable = tag?.Writable
+            };
+        }).ToList();
+        return new { signals, errors = plan.Errors, canApply = plan.Errors.Count == 0 };
+    }
+
     public async Task<IReadOnlyList<object>> UpgradeAsync(ObjectUpgradeBatchRequest request, int? userId, string userName, CancellationToken ct)
     {
         if (request.Items is null || request.Items.Count is < 1 or > 100 || request.Items.Any(x => x is null) || request.Items.Select(x => x.Id).Distinct().Count() != request.Items.Count)
@@ -98,6 +123,7 @@ public sealed class ObjectTemplateService(IDbContextFactory<ConfigDbContext> fac
             var plan = new Plan(templateId, request.Version, parameters, definition);
             await CheckParametersAsync(db, plan, ct);
             GenerateTags(plan);
+            if (request.ReuseExistingTags) await MatchExistingTagsAsync(db, plan, definition, ct);
             GenerateAlarmsAndPanel(plan);
             plan.Tags = ObjectTemplateJson.Copy(plan.DesiredTags);
             plan.Alarms = ObjectTemplateJson.Copy(plan.DesiredAlarms);
@@ -213,6 +239,34 @@ public sealed class ObjectTemplateService(IDbContextFactory<ConfigDbContext> fac
             if (address > 65535 || address < 0) plan.Errors.Add($"{item.Key} 起点加偏移超出地址范围");
             ObjectTemplateValidator.BindTemplateAddress(tag, plan.Origin, item.AddressOffset, plan.Parameters.Name);
             plan.DesiredTags[item.Key] = tag;
+        }
+    }
+
+    // 按设备复用已有测点：先按完整名称精确匹配，再按模板声明的别名匹配；地址相同但名称不同时也视为同一信号。
+    private static async Task MatchExistingTagsAsync(ConfigDbContext db, Plan plan, ObjectTemplateDocument definition, CancellationToken ct)
+    {
+        var deviceId = plan.Parameters.DeviceId;
+        var existing = await db.Tags.AsNoTracking().Where(x => x.DeviceId == deviceId).ToListAsync(ct);
+        foreach (var item in definition.Tags)
+        {
+            if (!plan.DesiredTags.TryGetValue(item.Key, out var desired)) continue;
+            var byName = existing.FirstOrDefault(x => x.Name.Equals(desired.Name, StringComparison.OrdinalIgnoreCase));
+            var byAlias = byName ?? existing.FirstOrDefault(x => item.Aliases.Any(alias => x.Name.Equals(alias, StringComparison.OrdinalIgnoreCase)));
+            var match = byAlias ?? existing.FirstOrDefault(x => x.Area == desired.Area && x.Address == desired.Address && x.BitOffset == desired.BitOffset
+                && x.NodeId.Equals(desired.NodeId, StringComparison.OrdinalIgnoreCase));
+            var direction = ObjectTemplateValidator.EffectiveDirection(item);
+            if (match is null)
+            {
+                if (item.Required && direction == "read")
+                    plan.Errors.Add($"{item.Key} 为必需反馈信号，但设备上未找到匹配测点");
+                continue;
+            }
+            if (match.DataType != desired.DataType) { plan.Errors.Add($"{item.Key} 匹配到测点「{match.Name}」类型为 {match.DataType}，模板要求 {desired.DataType}"); continue; }
+            if (direction is "write" or "readwrite" && !match.Writable) { plan.Errors.Add($"{item.Key} 匹配到只读测点「{match.Name}」，不能作为写信号"); continue; }
+            var reused = ObjectTemplateJson.Copy(match);
+            plan.DesiredTags[item.Key] = reused;
+            plan.ExistingTags[reused.Id] = match;
+            plan.Changes.Add(new($"tag.{item.Key}", "reuse", $"复用设备已有测点 {match.Name}"));
         }
     }
 

@@ -111,6 +111,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import ScreenCanvas from './ScreenCanvas.vue'
 import DataTrustBadge from './DataTrustBadge.vue'
 import { deriveDataTrustState } from './dataTrust'
+import { isSampleStale } from './sampleFreshness'
+import { commandFeedbackKey, feedbackForCommandError, feedbackForCommandResult, type CommandFeedbackState } from './commandFeedback'
 import ScreenTrendDialog from './ScreenTrendDialog.vue'
 import RecipeDownloadDialog from './RecipeDownloadDialog.vue'
 import { screenApi } from '../api/screens'
@@ -207,18 +209,24 @@ watch(stage, el => {
   updateViewport(el)
 })
 const values = reactive<Record<number, TagValue>>({}), popupId = ref<number>(), popupVisible = ref(false)
-const popupTitle = ref(''), popupPos = reactive({ x: 48, y: 64 }), samplesReady = ref(false)
+const popupTitle = ref(''), popupPos = reactive({ x: 48, y: 64 }), samplesReady = ref(false), receivedSinceReconnect = ref(true)
 const { now } = useNowTicker()
 const popupLabelId = `runtime-popup-title-${props.depth}`
 const busyNodeIds = ref<string[]>([])
-const commandFeedback = ref<Record<string, { state: 'pending' | 'rejected' | 'ok'; text: string }>>({})
+const commandFeedback = ref<Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>>({})
 const anyBusy = computed(() => busyNodeIds.value.length > 0)
 function nodeIsBusy(id: string): boolean { return busyNodeIds.value.includes(id) }
 function setNodeBusy(id: string, on: boolean): void {
   busyNodeIds.value = on ? [...new Set([...busyNodeIds.value, id])] : busyNodeIds.value.filter(item => item !== id)
 }
-function setFeedback(id: string, state: 'pending' | 'rejected' | 'ok', text: string): void {
+function setFeedback(id: string, state: CommandFeedbackState | 'pending' | 'ok', text: string): void {
   commandFeedback.value = { ...commandFeedback.value, [id]: { state, text } }
+}
+function feedbackText(state: CommandFeedbackState | 'pending' | 'ok', mode: 'write' | 'momentary', readBack?: number | null): string {
+  if (state === 'pending') return tr('screenRuntime.dualApprovalPending')
+  if (state === 'ok') return tr('screenUx.readBack', [readBack ?? ''])
+  if (state === 'rejected' && mode === 'momentary') return tr('screenUx.rejected')
+  return tr(commandFeedbackKey(state))
 }
 function clearFeedback(id: string): void {
   if (!commandFeedback.value[id]) return
@@ -264,7 +272,7 @@ const runtimeLibrary = computed(() => draftPreview.value ? library.items : [])
 const runtimeNodes = computed(() => expandNodes(document.value?.nodes ?? [], runtimeLibrary.value))
 const usesLibrary = computed(() => draftPreview.value && (document.value?.nodes ?? []).some(n => n.type === 'template' || !!n.symbol?.startsWith('user:')))
 const catalogs = useScreenCatalogs({ isDisposed: () => disposed, monitorMode: () => props.monitorMode, runtimeNodes })
-const { deviceError, tagsById, tagError, canControlBoundTag, needsDeviceCatalog, tagMeta, sampleMaxAge, loadTags, loadDevices, deviceCatalogBlocks } = catalogs
+const { devices, deviceError, tagsById, tagError, freshnessError, canControlBoundTag, needsDeviceCatalog, tagMeta, sampleMaxAge, loadTags, loadDevices, deviceCatalogBlocks } = catalogs
 const usesAlarms = computed(() => runtimeNodes.value.some(node => ['alarm-banner', 'alarm-list', 'alarm-stats'].includes(node.type)))
 const boundIds = computed(() => [...new Set(runtimeNodes.value.flatMap(n => [n.tagId, n.alarmTagId, n.animation?.tagId, n.action.type === 'command' ? n.action.tagId : null, ...(n.commands ?? []).map(command => command.tagId), ...(n.tags ?? [])].filter((x): x is number => !!x)))])
 // 画面与绑定测点一起上抛：多页面宿主用 tagIds 把全局未确认报警归到对应标签；
@@ -280,7 +288,7 @@ const unverifiedCount = computed(() => {
     const sample = values[id]
     if (!sample) { if (samplesReady.value) count++; continue }
     const maxAge = sampleMaxAge.value[id] ?? 15000
-    if (sample.quality !== 'Good' || !Number.isFinite(sample.value) || referenceNow.value - sample.ts >= maxAge) count++
+    if (sample.quality !== 'Good' || !Number.isFinite(sample.value) || isSampleStale(sample.ts, referenceNow.value, maxAge)) count++
   }
   return count
 })
@@ -290,7 +298,7 @@ const anyStale = computed(() => boundIds.value.some(id => {
   const sample = values[id]
   if (!sample) return false
   const maxAge = sampleMaxAge.value[id] ?? 15000
-  return referenceNow.value - sample.ts >= maxAge
+  return isSampleStale(sample.ts, referenceNow.value, maxAge)
 }))
 const lastSuccessAt = computed(() => boundIds.value.reduce((max, id) => Math.max(max, values[id]?.ts ?? 0), 0) || null)
 const dataTrustState = computed(() => deriveDataTrustState({
@@ -298,7 +306,9 @@ const dataTrustState = computed(() => deriveDataTrustState({
   quality: anyBadQuality.value ? 'Bad' : 'Good',
   stale: anyStale.value,
   connected: connected.value,
-  unreadCount: missingCount.value
+  unreadCount: missingCount.value,
+  unverified: !!freshnessError.value,
+  receivedSinceReconnect: receivedSinceReconnect.value
 }))
 const acquisitionByDevice = ref<Record<number, DeviceAcquisitionInfo>>({})
 const acquisitionError = ref('')
@@ -381,7 +391,10 @@ watch(() => props.replayAt, async (at, previous) => {
 })
 
 function applyValue(value: TagValue): void {
-  if (!disposed && (!values[value.tagId] || value.ts >= values[value.tagId]!.ts)) values[value.tagId] = value
+  if (!disposed && (!values[value.tagId] || value.ts >= values[value.tagId]!.ts)) {
+    values[value.tagId] = value
+    receivedSinceReconnect.value = true
+  }
 }
 
 // 共享连接按 tagId 只回传本画面订阅的测点；订阅走引用计数，
@@ -582,6 +595,7 @@ async function poll(): Promise<void> {
     const incoming = await realtimeApi.get(ids)
     if (generation === currentGeneration && !disposed) {
       for (const value of incoming) applyValue(value)
+      if (incoming.length) receivedSinceReconnect.value = true
       lastSnapshot = Date.now()
       valueError.value = ''
       samplesReady.value = true
@@ -767,7 +781,7 @@ async function pressJog(node: ScreenNode): Promise<void> {
   const requestId = createCommandId()
   const state: JogState = { requestId, pressing: true, released: false }
   jogStates[node.id] = state
-  const attempt = await activateCommand(node, node.action.value, undefined, 'press', requestId)
+  const attempt = await activateCommand(node, node.action.value, undefined, 'press', requestId, 'momentary')
   state.pressing = false
   if (!attempt.ok) { if (jogStates[node.id] === state) delete jogStates[node.id]; return }
   if (state.released) { if (jogStates[node.id] === state) delete jogStates[node.id]; await releaseJog(node, state) }
@@ -797,7 +811,7 @@ function releaseAllJogs(): void {
 function onVisibilityChange(): void { if (window.document.visibilityState === 'hidden') releaseAllJogs() }
 // 写交互控件（开关/滑块/步进）下发运行期取值；与固定值按钮共用同一控制闭环。
 // 默认静默预检查后直接下发，结果用非阻塞通知呈现；仅控制点显式要求“操作确认”时才弹确认框。
-async function activateCommand(node: ScreenNode, value: number, operation?: string, phase?: string, fixedRequestId?: string): Promise<{ ok: boolean; requestId?: string }> {
+async function activateCommand(node: ScreenNode, value: number, operation?: string, phase?: string, fixedRequestId?: string, mode: 'write' | 'momentary' = 'write'): Promise<{ ok: boolean; requestId?: string }> {
   if (blockStale()) return { ok: false }
   if (replayMode.value) { commandError.value = tr('screenReplay.readOnly'); return { ok: false } }
   if (isPreview.value) { commandError.value = tr('screenRuntime.previewModeHint'); return { ok: false } }
@@ -807,6 +821,7 @@ async function activateCommand(node: ScreenNode, value: number, operation?: stri
   if (nodeIsBusy(node.id) || !detail.value || tagId == null || !Number.isFinite(value)) return { ok: false }
   if (controlBlockedOnMobile()) { commandError.value = tr('screenRuntime.mobileControlBlocked'); setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
   const tag = tagsById.value.get(tagId)
+  const device = tag?.deviceId != null ? devices.value.find(item => item.id === tag.deviceId) : undefined
   if (tag && deviceCatalogBlocks(tag)) { commandError.value = deviceError.value; setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
   if (!canControlBoundTag(tagId)) { commandError.value = tr('screenRuntime.currentUserHasNoControlPermission'); setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
   setNodeBusy(node.id, true)
@@ -846,14 +861,29 @@ async function activateCommand(node: ScreenNode, value: number, operation?: stri
   try {
     requestId = fixedRequestId ?? createCommandId()
     const result = await screenApi.command(detail.value.id, node.id, detail.value.publishedRevision!, requestId, confirmed, value, operation, phase)
-    receiptId.value = result.commandId ?? null
+    if (device?.gatewayId != null) receiptId.value = result.commandId ?? requestId ?? null
     ok = result.success
-    if (result.pending) { setFeedback(node.id, 'pending', tr('screenRuntime.dualApprovalPending')); notifySubmittedForApproval(tr('screenRuntime.dualApprovalPending'), router) }
-    else if (result.success) { setFeedback(node.id, 'ok', tr('screenUx.readBack', [result.readBack ?? ''])); ElMessage.success(tr('screenRuntime.executedReadBack', [result.readBack])) }
-    else { commandError.value = result.message || tr('screenRuntime.controlFailed'); setFeedback(node.id, 'rejected', tr('screenUx.rejected')) }
+    if (result.pending) {
+      const state = feedbackForCommandResult(result, mode)
+      setFeedback(node.id, state, feedbackText(state, mode, result.readBack))
+      notifySubmittedForApproval(tr('screenRuntime.dualApprovalPending'), router)
+    } else if (result.success) {
+      const state = feedbackForCommandResult(result, mode)
+      setFeedback(node.id, state, feedbackText(state, mode, result.readBack))
+      ElMessage.success(tr('screenRuntime.executedReadBack', [result.readBack]))
+    } else {
+      const state = feedbackForCommandResult(result, mode)
+      commandError.value = result.message || tr('screenRuntime.controlFailed')
+      setFeedback(node.id, state, feedbackText(state, mode, result.readBack))
+    }
     await poll()
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') { receiptId.value = requestId ?? null; commandError.value = commandErrorMessage(e, tr('screenRuntime.controlFailed')); setFeedback(node.id, 'rejected', tr('screenUx.rejected')) }
+    if (e !== 'cancel' && e !== 'close') {
+      if (device?.gatewayId != null) receiptId.value = requestId ?? null
+      commandError.value = commandErrorMessage(e, tr('screenRuntime.controlFailed'))
+      const state = feedbackForCommandError(e, mode)
+      setFeedback(node.id, state, feedbackText(state, mode))
+    }
   }
   finally { setNodeBusy(node.id, false) }
   return { ok, requestId }
@@ -936,7 +966,11 @@ onMounted(async () => {
     startRevisionPolling()
   }
   // 重连后共享模块已恢复订阅，这里只补快照，避免断线期间的值缺口
-  disposeReconnected = onHubReconnected(() => { if (!disposed && !props.suspended) void poll() })
+  disposeReconnected = onHubReconnected(() => {
+    if (disposed || props.suspended) return
+    receivedSinceReconnect.value = false
+    void poll()
+  })
   window.addEventListener('blur', releaseAllJogs)
   window.addEventListener('pagehide', releaseAllJogs)
   window.document.addEventListener('visibilitychange', onVisibilityChange)

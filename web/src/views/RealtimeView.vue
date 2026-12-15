@@ -159,7 +159,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import CommandReceipt from '../components/CommandReceipt.vue'
 import DataTrustBadge from '../components/DataTrustBadge.vue'
-import type { DataTrustState } from '../components/dataTrust'
+import { deriveDataTrustState } from '../components/dataTrust'
+import { isSampleStale } from '../components/sampleFreshness'
 import PageState from '../components/PageState.vue'
 import { createCommandId } from '../api/commandTypes'
 import { Close, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
@@ -228,6 +229,8 @@ function tagPathSwitching(tag: Tag): boolean {
 const loadError = ref('')
 const configError = ref('')
 const snapshotError = ref('')
+const freshnessAfterMs = ref<Record<number, number>>({})
+const freshnessError = ref(''), freshnessReady = ref(false), receivedSinceReconnect = ref(true)
 const configReady = ref(false), configLoading = ref(false), lastSnapshotAt = ref(0), lastConfigAt = ref(0)
 const { now } = useNowTicker()
 function canControlTag(tag: Tag): boolean {
@@ -304,20 +307,22 @@ const abnormalCount = computed(() => snapshotError.value ? 0 : abnormalTotal.val
 const staleCount = computed(() => tags.value.filter(sampleStale).length)
 const missingCount = computed(() => tags.value.filter(tag => !values[tag.id]).length)
 const lastDataAt = computed(() => Object.values(values).reduce((max, value) => Math.max(max, value.ts), 0) || lastSnapshotAt.value || null)
-const realtimeTrustState = computed<DataTrustState>(() => {
-  if (hubState.value !== 'connected') return 'disconnected'
-  if (!tags.value.length || missingCount.value === tags.value.length) return 'waiting'
-  if (tags.value.some(tag => values[tag.id] && values[tag.id]!.quality !== 'Good')) return 'bad-quality'
-  if (staleCount.value > 0) return 'stale'
-  if (missingCount.value > 0) return 'partial'
-  return 'live'
-})
+const realtimeTrustState = computed(() => deriveDataTrustState({
+  hasValue: tags.value.length > 0 && missingCount.value < tags.value.length,
+  quality: tags.value.some(tag => values[tag.id] && values[tag.id]!.quality !== 'Good') ? 'Bad' : 'Good',
+  stale: staleCount.value > 0,
+  unverified: !freshnessReady.value || !!snapshotError.value || !!freshnessError.value,
+  connected: hubState.value === 'connected',
+  unreadCount: missingCount.value,
+  receivedSinceReconnect: receivedSinceReconnect.value
+}))
 // 实时页同时可能出现配置、快照、报警、画面索引和过期数据五类提示：统一交给状态条折叠展示。
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
   if (loadError.value) issues.push({ id: 'load', test: 'realtime-load-error', level: 'error', message: loadError.value, action: tr('realtimeMonitor.retry'), actionTest: 'realtime-load-retry' })
   if (configError.value) issues.push({ id: 'config', test: 'realtime-config-error', level: 'warning', message: configError.value, action: tr('realtimeMonitor.retry'), actionTest: 'realtime-config-retry' })
   if (snapshotError.value) issues.push({ id: 'snapshot', test: 'realtime-snapshot-error', level: 'error', message: snapshotError.value, action: tr('realtimeMonitor.retry'), actionTest: 'realtime-snapshot-retry' })
+  if (freshnessError.value) issues.push({ id: 'freshness', test: 'realtime-freshness-error', level: 'warning', message: freshnessError.value, action: tr('realtimeMonitor.retry'), actionTest: 'realtime-freshness-retry' })
   if (alarmError.value) issues.push({ id: 'alarms', test: 'realtime-alarm-error', level: 'warning', message: alarmError.value })
   if (alarmsCapped.value && !alarmError.value) issues.push({ id: 'capped', test: 'realtime-alarm-capped', level: 'warning', message: tr('realtimeMonitor.alarmsLimited') })
   if (screenError.value) issues.push({ id: 'screen', test: 'realtime-screen-error', level: 'warning', message: screenError.value })
@@ -353,9 +358,7 @@ function displayTag(tag: Tag): string {
 function sampleStale(tag: Tag): boolean {
   const value = values[tag.id]
   if (!value) return false
-  if (snapshotError.value || lastSnapshotAt.value && now.value - lastSnapshotAt.value > 30_000) return true
-  const interval = tag.kind === 'Calculated' ? tag.calculationIntervalMs : deviceIndex.value.get(tag.deviceId ?? 0)?.pollIntervalMs
-  return !!interval && now.value - value.ts > Math.max(30_000, interval * 3)
+  return isSampleStale(value.ts, now.value, freshnessAfterMs.value[tag.id])
 }
 function qualityText(tag: Tag): string {
   if (qualityOf(tag.id) !== 'Good' && tagPathSwitching(tag)) return tr('realtimeMonitor.pathSwitching')
@@ -469,6 +472,7 @@ async function loadSnapshotCore(): Promise<void> {
     for (const item of snapshot) {
       if (!values[item.tagId] || item.ts >= values[item.tagId].ts) values[item.tagId] = item
     }
+    if (snapshot.length) receivedSinceReconnect.value = true
     snapshotError.value = ''
     lastSnapshotAt.value = Date.now()
 
@@ -496,6 +500,7 @@ function applyValue(value: TagValue): void {
   if (frozen.value || disposed) return
   if (values[value.tagId] && value.ts < values[value.tagId].ts) return
   values[value.tagId] = value
+  receivedSinceReconnect.value = true
 }
 
 // 共享连接按 tagId 只回传本页订阅的测点，无需再自行过滤；
@@ -666,6 +671,28 @@ function handleConfigFailure(error: unknown, first: boolean, fallback: string): 
 
 const sensitiveCatalog = computed(() => qualityFilter.value !== 'all' || sortOrder.value === 'abnormal' || deviceState.value === 'offline')
 
+async function loadFreshness(tags: Tag[]): Promise<void> {
+
+  if (!tags.length) {
+    freshnessAfterMs.value = {}
+    freshnessError.value = ''
+    freshnessReady.value = true
+    return
+  }
+  try {
+    const rows = await realtimeApi.freshness(tags.map(tag => tag.id))
+    if (disposed) return
+    freshnessAfterMs.value = Object.fromEntries(rows.map(row => [row.tagId, row.staleAfterMs]))
+    freshnessError.value = ''
+  } catch (error) {
+    if (disposed) return
+    freshnessAfterMs.value = {}
+    freshnessError.value = errorMessage(error, tr('realtimeMonitor.freshnessFailed'))
+  } finally {
+    if (!disposed) freshnessReady.value = true
+  }
+}
+
 async function refreshCatalog(): Promise<{ ok: boolean; changed: boolean }> {
   if (disposed || frozen.value) return { ok: false, changed: false }
   const first = !configReady.value
@@ -691,6 +718,8 @@ async function refreshCatalog(): Promise<{ ok: boolean; changed: boolean }> {
     tags.value = result.items
     totalCount.value = result.total
     abnormalTotal.value = result.abnormal
+    await loadFreshness(result.items)
+    if (disposed || frozen.value) return { ok: false, changed: false }
     configReady.value = true
     lastConfigAt.value = Date.now()
     configError.value = ''
@@ -750,6 +779,7 @@ onMounted(() => {
   void refresh()
   // 重连后补拉快照，补齐断线期间缺失的值（重新订阅由共享连接模块负责）
   disposeReconnected = onHubReconnected(() => {
+    receivedSinceReconnect.value = false
     void refresh()
   })
 })

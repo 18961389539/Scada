@@ -1,0 +1,56 @@
+import type { CommandSubmissionResult, GatewayCommandStatus } from '../api/commandTypes'
+
+export type CommandFeedbackState = 'rejected' | 'not-sent' | 'accepted' | 'confirmed' | 'unknown'
+
+export interface CommandSubmissionLike extends CommandSubmissionResult {
+  pending?: boolean
+  refusals?: string[] | null
+}
+
+export function classifyCommandResult(result: CommandSubmissionLike): CommandFeedbackState {
+  if (result.pending) return 'accepted'
+  if (result.outcome === 'Unknown') return 'unknown'
+  if (result.outcome === 'Failed') return 'rejected'
+  if (result.outcome === 'NotSent') return result.refusals?.length ? 'rejected' : 'not-sent'
+  if (result.outcome === 'Confirmed' || result.success) return 'confirmed'
+  return 'rejected'
+}
+
+export function classifyCommandError(error: unknown): CommandFeedbackState {
+  return (error as { response?: unknown })?.response ? 'rejected' : 'unknown'
+}
+
+export function feedbackForCommandResult(result: CommandSubmissionLike, mode: 'write' | 'momentary' = 'write'): CommandFeedbackState | 'pending' | 'ok' {
+  if (mode === 'momentary') {
+    if (result.pending) return 'pending'
+    return result.success ? 'ok' : 'rejected'
+  }
+  return classifyCommandResult(result)
+}
+
+export function feedbackForCommandError(error: unknown, mode: 'write' | 'momentary' = 'write'): CommandFeedbackState | 'pending' | 'ok' {
+  return mode === 'momentary' ? 'rejected' : classifyCommandError(error)
+}
+
+export function classifyCommandStatus(status: GatewayCommandStatus | null): CommandFeedbackState | null {
+  if (!status) return null
+  const raw = status.result?.outcome ?? status.state
+  if (raw === 'Confirmed') return 'confirmed'
+  if (raw === 'Unknown') return 'unknown'
+  if (raw === 'NotSent') return 'not-sent'
+  if (raw === 'Failed') return 'rejected'
+  if (raw === 'Queued' || raw === 'Reserved' || raw === 'Authorized') return 'accepted'
+  return 'unknown'
+}
+
+const keys: Record<CommandFeedbackState, string> = {
+  rejected: 'commandUx.stateRejected',
+  'not-sent': 'commandUx.stateNotSent',
+  accepted: 'commandUx.stateAccepted',
+  confirmed: 'commandUx.stateConfirmed',
+  unknown: 'commandUx.stateUnknown'
+}
+
+export function commandFeedbackKey(state: CommandFeedbackState): string {
+  return keys[state]
+}

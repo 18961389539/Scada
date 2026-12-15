@@ -15,6 +15,9 @@ public sealed class HmiLibraryItem
     public double Width { get; set; } = 140;
     public double Height { get; set; } = 112;
     public int Revision { get; set; } = 1;
+    // 已发布版本号；0 表示从未发布，仍按旧行为作为“当前图库”被草稿引用。
+    public int LatestVersion { get; set; }
+    public int PublishedVersion { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
 }

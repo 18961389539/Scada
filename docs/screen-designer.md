@@ -294,3 +294,38 @@ The editor provides **Return to runtime** when opened from a running screen, or
 region and current screen. Unsaved edits still require confirmation before leaving;
 opening runtime does not save or publish them. Unpublished screens must be published
 before their runtime can be opened.
+## Library Versions
+
+Library symbols and templates now keep immutable published versions separate from the
+editable library row. Open **Versions** on a library row to publish the current draft,
+review history and restore an older version as a draft. A screen template instance can
+follow the latest version or pin a specific version; publishing records the actual
+version in `sourceVersions`, so a later library change never alters an existing
+publication. Screen publication remains the only point that adopts a new library
+version.
+
+## Device Interfaces
+
+An object template can declare a device interface. Each tag definition may specify
+`direction` (read, write or readwrite), `required` and field aliases. The batch create
+dialog can **reuse existing device tags**, matching the whole signal group by exact
+name, alias or address before creating missing tags. The preview reports every signal
+as reuse/create/missing and blocks type or read/write mismatches before anything is
+written.
+
+## Shared Styles and Breakpoints
+
+Screens can define shared style classes (`styleClasses`) and nodes reference them by
+`styleClass`; the canvas resolves colors and font size from the class, so changing a
+class updates every user in the screen. Each node can also list `hideOn` breakpoints
+(`desktop`, `tablet`, `mobile`); the runtime filters nodes by viewport width. Existing
+fixed-coordinate screens keep their current behavior.
+
+## Industry Packs
+
+`packs/pump-station` is an example industry pack containing a symbol and a sample
+screen. Build it with `python tools/industry-pack/build.py packs/pump-station`, then
+preview and install through `/api/industry-packs/preview` and `/install`. Packs carry a
+manifest with version, dependencies and checksum; installation reuses the project
+package transaction and never overwrites local changes by default. See
+`docs/quality/screen-reuse/evidence.md` for evidence IDs and limits.

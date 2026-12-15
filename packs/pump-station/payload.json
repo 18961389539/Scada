@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "product": "Scada",
+  "partial": false,
+  "sections": {
+    "hmiLibrary": [
+      {
+        "key": "pump-station-pump",
+        "areas": [],
+        "data": {
+          "key": "pump-station-pump",
+          "name": "泵站离心泵",
+          "category": "泵站",
+          "kind": "symbol",
+          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"8\" y=\"58\" width=\"104\" height=\"10\" rx=\"4\" fill=\"#8fa6b8\"/><circle cx=\"48\" cy=\"42\" r=\"26\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"7\"/><path d=\"M74 42h30v20H74z\" fill=\"currentColor\"/></svg>",
+          "width": 120,
+          "height": 100,
+          "placeholders": []
+        }
+      }
+    ],
+    "screens": [
+      {
+        "key": "泵站示例画面",
+        "areas": [],
+        "data": {
+          "name": "泵站示例画面",
+          "areaRef": null,
+          "folderRef": null,
+          "draft": {
+            "schemaVersion": 1,
+            "width": 1200,
+            "height": 720,
+            "background": "#101b2d",
+            "nodes": [
+              {
+                "id": "pump-1",
+                "type": "symbol",
+                "x": 80,
+                "y": 120,
+                "width": 240,
+                "height": 200,
+                "rotation": 0,
+                "text": "1# 泵",
+                "color": "#7394b8",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "tagId": null,
+                "symbol": "user:pump-station-pump",
+                "action": { "type": "none", "screenId": null, "tagId": null, "value": 0 }
+              }
+            ]
+          },
+          "published": null,
+          "publishedName": null
+        }
+      }
+    ]
+  }
+}

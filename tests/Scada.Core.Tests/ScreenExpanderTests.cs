@@ -18,7 +18,7 @@ public class ScreenExpanderTests
         nameof(ScreenNode.Source), nameof(ScreenNode.Target)
     };
 
-    private static HmiTemplateDefinition Template(ScreenNode inner) => new("tpl", 100, 100, [inner], []);
+    private static HmiTemplateDefinition Template(ScreenNode inner) => new("tpl", 1, 100, 100, [inner], []);
 
     private static ScreenDocument Document(ScreenNode node) => new() { Width = 800, Height = 600, Nodes = [node] };
 
@@ -27,7 +27,7 @@ public class ScreenExpanderTests
     {
         var instance = new ScreenNode { Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100, Hidden = true };
 
-        var expanded = ScreenExpander.Expand(Document(instance), _ => Template(new ScreenNode { Id = "inner", Type = "value" }));
+        var expanded = ScreenExpander.Expand(Document(instance), (_, _) => Template(new ScreenNode { Id = "inner", Type = "value" }));
 
         // 运行时按 hidden 过滤（ScreenCanvas）；展开后实例节点本身消失，
         // 若继续展开内部图元，组态时隐藏的模板会在发布后整块显示出来。
@@ -40,7 +40,7 @@ public class ScreenExpanderTests
         var instance = new ScreenNode { Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100 };
         var inner = new ScreenNode { Id = "inner", Type = "value", Hidden = true };
 
-        var expanded = ScreenExpander.Expand(Document(instance), _ => Template(inner));
+        var expanded = ScreenExpander.Expand(Document(instance), (_, _) => Template(inner));
 
         Assert.True(Assert.Single(expanded.Nodes).Hidden);
     }
@@ -56,7 +56,7 @@ public class ScreenExpanderTests
             Bindings = [new ScreenBinding { Key = "cmd", TagId = 9 }, new ScreenBinding { Key = "act", TagId = 12 }]
         };
 
-        var expanded = ScreenExpander.Expand(Document(instance), _ => Template(inner));
+        var expanded = ScreenExpander.Expand(Document(instance), (_, _) => Template(inner));
         var node = Assert.Single(expanded.Nodes);
 
         foreach (var property in typeof(ScreenNode).GetProperties().Where(p => p.CanRead && !NotCopiedVerbatim.Contains(p.Name)))
@@ -79,7 +79,7 @@ public class ScreenExpanderTests
         var inner = new ScreenNode { Id = "inner", Type = "polyline", Points = [new(0, 0), new(10, 10)] };
         var instance = new ScreenNode { Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100 };
 
-        var expanded = ScreenExpander.Expand(Document(instance), _ => Template(inner));
+        var expanded = ScreenExpander.Expand(Document(instance), (_, _) => Template(inner));
         expanded.Nodes[0].Points!.Add(new(5, 5));
 
         // 发布物与图库模板共享 List 时，后续对模板的编辑会“隔着引用”改掉已发布的画面。
@@ -101,7 +101,7 @@ public class ScreenExpanderTests
         };
         var instance = new ScreenNode { Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100 };
 
-        var node = Assert.Single(ScreenExpander.Expand(Document(instance), _ => Template(inner)).Nodes);
+        var node = Assert.Single(ScreenExpander.Expand(Document(instance), (_, _) => Template(inner)).Nodes);
         node.Texts!["en-US"] = "changed";
         node.States!.Add(new(1, "运行", "#222222"));
         node.GaugeBands!.Clear();
@@ -132,7 +132,7 @@ public class ScreenExpanderTests
             Bindings = [new ScreenBinding { Key = "act", TagId = 12 }]
         };
 
-        var node = Assert.Single(ScreenExpander.Expand(Document(instance), _ => Template(inner)).Nodes);
+        var node = Assert.Single(ScreenExpander.Expand(Document(instance), (_, _) => Template(inner)).Nodes);
 
         Assert.Null(node.Locked);
         Assert.Null(node.GroupId);
@@ -154,7 +154,7 @@ public class ScreenExpanderTests
         var inner = new ScreenNode { Id = "inner", Type = "value", Action = null! };
         var instance = new ScreenNode { Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100 };
 
-        var node = Assert.Single(ScreenExpander.Expand(Document(instance), _ => Template(inner)).Nodes);
+        var node = Assert.Single(ScreenExpander.Expand(Document(instance), (_, _) => Template(inner)).Nodes);
 
         Assert.NotNull(node.Action);
         Assert.Equal("none", node.Action.Type);

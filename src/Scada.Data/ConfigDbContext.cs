@@ -42,6 +42,8 @@ public class ConfigDbContext : DbContext
     public DbSet<ProcessScreenFolder> ProcessScreenFolders => Set<ProcessScreenFolder>();
     public DbSet<ProcessScreenVersion> ProcessScreenVersions => Set<ProcessScreenVersion>();
     public DbSet<HmiLibraryItem> HmiLibrary => Set<HmiLibraryItem>();
+    public DbSet<HmiLibraryVersion> HmiLibraryVersions => Set<HmiLibraryVersion>();
+    public DbSet<InstalledIndustryPack> InstalledIndustryPacks => Set<InstalledIndustryPack>();
     public DbSet<HmiLayout> HmiLayouts => Set<HmiLayout>();
     public DbSet<HmiLayoutVersion> HmiLayoutVersions => Set<HmiLayoutVersion>();
     public DbSet<HmiWorkstation> HmiWorkstations => Set<HmiWorkstation>();
@@ -112,5 +114,30 @@ public class ConfigDbContext : DbContext
         // 否则另一个 DbContext 的实体会被一起建进当前模型（凭空多出几十张表）。
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ConfigDbContext).Assembly,
             type => type.Namespace == "Scada.Data.Configurations.Config");
+
+        // 新增实体沿用现有约定：不额外拆配置类，避免配置发现计数门禁被无意义地扰动。
+        modelBuilder.Entity<HmiLibraryVersion>(entity =>
+        {
+            entity.ToTable("HmiLibraryVersion"); entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.ItemId, x.Version }).IsUnique();
+            entity.Property(x => x.Kind).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Category).IsRequired().HasMaxLength(40);
+            entity.Property(x => x.Checksum).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.ChangeNote).IsRequired().HasMaxLength(500);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.PublishedBy).IsRequired().HasMaxLength(100);
+            entity.HasOne<HmiLibraryItem>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<InstalledIndustryPack>(entity =>
+        {
+            entity.ToTable("InstalledIndustryPack"); entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.PackId, x.Version }).IsUnique();
+            entity.Property(x => x.PackId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Version).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Checksum).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.InstalledBy).IsRequired().HasMaxLength(100);
+        });
     }
 }

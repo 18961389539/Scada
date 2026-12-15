@@ -18,6 +18,19 @@
           <el-table :data="definition.tags" border size="small">
             <el-table-column :label="$t('objectTemplateEditorView.logicalKey')" width="145"><template #default="{ row }"><el-input v-model="row.key" :aria-label="$t('objectTemplateEditorView.tagLogicalKey')" /></template></el-table-column>
             <el-table-column :label="$t('objectTemplateEditorView.name')" width="140"><template #default="{ row }"><el-input v-model="row.properties.name" :aria-label="$t('objectTemplateEditorView.templateTagName')" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.direction')" width="120">
+              <template #default="{ row }">
+                <el-select v-model="row.direction" clearable :placeholder="$t('objectTemplateEditorView.auto')">
+                  <el-option :label="$t('objectTemplateEditorView.directionRead')" value="read" />
+                  <el-option :label="$t('objectTemplateEditorView.directionWrite')" value="write" />
+                  <el-option :label="$t('objectTemplateEditorView.directionReadWrite')" value="readwrite" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.required')" width="80"><template #default="{ row }"><el-switch v-model="row.required" /></template></el-table-column>
+            <el-table-column :label="$t('objectTemplateEditorView.aliases')" width="190">
+              <template #default="{ row }"><el-select v-model="row.aliases" multiple filterable allow-create default-first-option style="width: 100%"><el-option v-for="alias in row.aliases ?? []" :key="alias" :label="alias" :value="alias" /></el-select></template>
+            </el-table-column>
             <el-table-column :label="$t('objectTemplateEditorView.area')" width="155">
               <template #default="{ row }">
                 <el-select v-model="row.properties.area" @change="areaChanged(row)">
@@ -293,7 +306,7 @@ function acceptPanel(doc: ScreenDocument): void {
   }
   definition.value!.panel = doc; definition.value!.bindings = bindings; definition.value!.actionBindings = actions
 }
-function addTag(): void { definition.value!.tags.push({ key: `tag${definition.value!.tags.length + 1}`, addressOffset: 0, properties: { id: 0, deviceId: 1, kind: 'Physical', expression: '', calculationEnabled: true, calculationIntervalMs: 1000, inputMaxAgeMs: 15000, calculationRevision: 1, name: tr('objectTemplateEditorView.newTag'), area: 'HoldingRegister', address: 0, dbNumber: 1, bitOffset: 0, nodeId: '', dataType: 'Float', textLength: 0, scale: 1, offset: 0, unit: '', writable: false, archiveMode: 'OnChange', deadband: 0, archivePeriodSec: 600, minValue: 0, maxValue: 100 } }) }
+function addTag(): void { definition.value!.tags.push({ key: `tag${definition.value!.tags.length + 1}`, addressOffset: 0, direction: '', required: true, aliases: [], properties: { id: 0, deviceId: 1, kind: 'Physical', expression: '', calculationEnabled: true, calculationIntervalMs: 1000, inputMaxAgeMs: 15000, calculationRevision: 1, name: tr('objectTemplateEditorView.newTag'), area: 'HoldingRegister', address: 0, dbNumber: 1, bitOffset: 0, nodeId: '', dataType: 'Float', textLength: 0, scale: 1, offset: 0, unit: '', writable: false, archiveMode: 'OnChange', deadband: 0, archivePeriodSec: 600, minValue: 0, maxValue: 100 } }) }
 function addAlarm(): void { definition.value!.alarms.push({ key: `alarm${definition.value!.alarms.length + 1}`, tagKey: definition.value!.tags[0]?.key ?? '', properties: { id: 0, tagId: 1, type: 'High', activeWhen: 'On', threshold: 100, level: 'Warning', category: 'Process', consequence: 'Major', responseTimeSec: 600, autoPriority: false, delaySec: 0, recoverDeadband: 1, enabled: true, message: '' } }) }
 function structuredErrors(e: unknown): string[] | null {
   const errors = (e as { response?: { data?: { errors?: string[] } } }).response?.data?.errors

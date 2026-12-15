@@ -22,7 +22,8 @@ export interface ScreenNode {
   text: string; color: string; activeColor: string; unit: string; decimals: number; min: number; max: number
   activeThreshold: number; tagId: number | null; action: ScreenAction
   // 可选扩展（为空不保存）：图库符号、报警状态测点、模板实例及绑定、模板内占位符、多语言文字、多测点（图表/表格）、统计窗口秒数、OEE 产线。
-  symbol?: string | null; alarmTagId?: number | null; templateKey?: string | null; bindings?: ScreenBinding[] | null
+  symbol?: string | null; alarmTagId?: number | null; templateKey?: string | null; templateVersion?: number | null
+  styleClass?: string | null; hideOn?: string[] | null; bindings?: ScreenBinding[] | null
   bind?: string | null; alarmBind?: string | null; texts?: Record<string, string> | null
   tags?: number[] | null; windowSec?: number | null; lineId?: number | null; animation?: ScreenAnimation | null
   points?: ScreenPoint[] | null; states?: ScreenState[] | null; source?: ScreenPort | null; target?: ScreenPort | null; commands?: ScreenPanelCommand[] | null
@@ -69,7 +70,8 @@ export interface ScreenAnimation {
 export interface ScreenBinding { key: string; tagId: number | null }
 export interface LibraryItem {
   id: number; key: string; name: string; category: string; kind: 'symbol' | 'template'; svg: string | null; width: number; height: number
-  revision: number; updatedTs: number; updatedBy: string; document: ScreenDocument | null; placeholders: string[]; usedBy?: string[]
+  revision: number; latestVersion?: number; publishedVersion?: number; updatedTs: number; updatedBy: string
+  document: ScreenDocument | null; placeholders: string[]; usedBy?: string[]
 }
 export const SEPARATOR = '--'
 // 图表类图元（在画面内以 ECharts SVG 输出）。
@@ -119,7 +121,8 @@ export function cleanNode(node: ScreenNode): ScreenNode {
   if (copy.action.jobId == null) delete copy.action.jobId
   return copy
 }
-export interface ScreenDocument { schemaVersion: number; width: number; height: number; background: string; nodes: ScreenNode[]; symbolAssets?: Record<string, string> | null; allowExternalImages?: boolean | null }
+export interface ScreenStyleClass { color?: string | null; activeColor?: string | null; fontSize?: number | null; borderWidth?: number | null; radius?: number | null }
+export interface ScreenDocument { schemaVersion: number; width: number; height: number; background: string; nodes: ScreenNode[]; sourceVersions?: Record<string, number> | null; symbolAssets?: Record<string, string> | null; styleClasses?: Record<string, ScreenStyleClass> | null; allowExternalImages?: boolean | null }
 export interface ScreenRect { x: number; y: number; width: number; height: number }
 export interface ScreenSummary { id: number; name: string; areaId?: number | null; folderId?: number | null; revision: number; publishedRevision: number | null; updatedTs: number; updatedBy: string; hasDraftChanges: boolean; layoutCount?: number; layoutNames?: string[] }
 export interface ScreenDetail extends ScreenSummary { document: ScreenDocument; requiresRepublish?: boolean; message?: string | null }

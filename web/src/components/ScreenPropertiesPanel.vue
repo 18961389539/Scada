@@ -24,6 +24,14 @@
           <el-switch :model-value="document.allowExternalImages === true" data-test="canvas-allow-external-images" @update:model-value="setAllowExternalImages" />
           <p class="field-hint">{{ $t('screenImageUx.allowExternalHint') }}</p>
         </el-form-item>
+        <el-divider>{{ $t('screenDesignerView.styleClasses') }}</el-divider>
+        <div v-for="(style, name) in document.styleClasses ?? {}" :key="name" class="hmi-command-row" data-test="style-class-row">
+          <el-input :model-value="name" disabled style="width: 120px" />
+          <ColorField compact :model-value="style.color ?? '#7394b8'" :aria-label="$t('screenDesignerView.defaultColor')" @update:model-value="(v: string) => setStyleClassValue(name, 'color', v)" />
+          <el-input-number :model-value="style.fontSize ?? undefined" :min="8" :max="96" :controls="false" style="width: 80px" :aria-label="$t('screenDesignerView.fontSize')" @update:model-value="(v: number | undefined) => setStyleClassValue(name, 'fontSize', v)" />
+          <el-button link type="danger" @click="removeStyleClass(name)">{{ $t('screenDesignerView.deleteStyleClass') }}</el-button>
+        </div>
+        <el-button size="small" data-test="style-class-add" @click="addStyleClass">{{ $t('screenDesignerView.addStyleClass') }}</el-button>
       </details>
       <template v-if="selectedNodes.length > 1">
         <p class="muted tiny">{{ $t('screenDesignerView.multiHint') }}</p>
@@ -171,6 +179,18 @@
             <el-checkbox :model-value="!!selected.autoFit" data-test="text-autofit" @update:model-value="(v: string | number | boolean) => setStyleFlag('autoFit', v)">{{ $t('screenDesignerView.textAutoFit') }}</el-checkbox>
             <el-checkbox :model-value="!!selected.bold" data-test="text-bold" @update:model-value="(v: string | number | boolean) => setStyleFlag('bold', v)">{{ $t('screenDesignerView.textBold') }}</el-checkbox>
           </div>
+          <el-form-item :label="$t('screenDesignerView.styleClass')">
+            <el-select :model-value="selected.styleClass ?? ''" clearable data-test="style-class" @update:model-value="(v: string) => { if (selected) { selected.styleClass = v || null; commitField('styleClass') } }">
+              <el-option v-for="(_, name) in document.styleClasses ?? {}" :key="name" :label="name" :value="name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$t('screenDesignerView.hideOn')">
+            <el-checkbox-group :model-value="selected.hideOn ?? []" @update:model-value="(v: (string | number | boolean)[]) => { if (selected) { selected.hideOn = v.map(String); commitField('hideOn') } }">
+              <el-checkbox value="desktop">{{ $t('screenDesignerView.hideOnDesktop') }}</el-checkbox>
+              <el-checkbox value="tablet">{{ $t('screenDesignerView.hideOnTablet') }}</el-checkbox>
+              <el-checkbox value="mobile">{{ $t('screenDesignerView.hideOnMobile') }}</el-checkbox>
+            </el-checkbox-group>
+          </el-form-item>
           <el-form-item v-if="showShapeStyle" :label="$t('screenDesignerView.shapeOpacity')" data-test="shape-opacity">
             <el-slider :model-value="selected.opacity ?? 1" :min="0" :max="1" :step="0.05" @update:model-value="(v: number) => setStyleNumber('opacity', v)" />
           </el-form-item>
@@ -188,6 +208,13 @@
         <template v-if="selected.type === 'template'">
           <el-divider data-field="bindings">{{ $t('screenDesignerView.templateBindings') }}</el-divider>
           <p class="muted tiny">{{ $t('screenDesignerView.templateBindingTitle', [selected.templateKey]) }}</p>
+          <el-form-item :label="$t('screenDesignerView.templateVersion')" data-field="templateVersion">
+            <el-select :model-value="selected.templateVersion ?? 0" :aria-label="$t('screenDesignerView.templateVersion')" data-test="template-version" @update:model-value="(v: number) => { if (selected) { selected.templateVersion = v > 0 ? v : null; commitField('templateVersion') } }">
+              <el-option :label="$t('screenDesignerView.templateVersionLatest')" :value="0" />
+              <el-option v-for="v in templateVersionOptions" :key="v" :label="`v${v}`" :value="v" />
+            </el-select>
+            <p class="field-hint">{{ $t('screenDesignerView.templateVersionHint') }}</p>
+          </el-form-item>
           <el-form-item v-for="b in selected.bindings ?? []" :key="b.key" :label="b.key">
             <TagSelect v-model="b.tagId" :tags="tags" :devices="devices" :values="tagValues" :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="b.key" :data-test="`binding-${b.key}`" @change="commit" />
             <p v-if="tagLiveText(b.tagId)" class="tag-live-row" :class="tagLiveClass(b.tagId)" :title="tagLiveTitle(b.tagId)">{{ $t('screenDesignerView.currentValue') }} · {{ tagLiveText(b.tagId) }}</p>
@@ -559,6 +586,11 @@ import { controlApi } from '../api/control'
 import { shouldWarnMomentaryConfirm } from '../screens/momentaryConfirm'
 
 const props = defineProps<{ api: DesignerPanelApi }>()
+const templateVersionOptions = computed(() => {
+  const item = templates.value.find(template => template.key === selected.value?.templateKey)
+  const latest = item?.latestVersion ?? 0
+  return Array.from({ length: latest }, (_, index) => latest - index)
+})
 const {
   selected, selectedNodes, selectedIds, document, embedded,
   tags, devices, tagValues, tagValuesError, screens, sequences, calcJobs, recipes, recipeTemplates,
@@ -568,7 +600,7 @@ const {
   setBatchActionType, setActionType, syncBindings, batchActionType, batchShowsTarget, batchShowsCommand, batchShowFontSize,
   arrangeOperations, arrange,
   resetAppearance, resetData, resetAction, resetAnimation,
-  showEnglishText, englishText, builtinSymbols, userSymbols, symbolName,
+  showEnglishText, englishText, builtinSymbols, userSymbols, templates, symbolName,
   showFontSize, defaultFontSizes, commit, commitField,
   showStyleSection, showTextStyle, setAlign, setStyleFlag, showShapeStyle, setStyleNumber,
   hasTypeSection, hasDataSection, hasActionSection, isControlSelected,
@@ -578,6 +610,28 @@ const {
   multiTagTypes, animationSummary, setAnimType, setAnimField,
   controlRangeTypes, fieldLabel, setControlTag, syncControlTag, bindingChanged, resizeCanvas
 } = props.api
+
+function addStyleClass(): void {
+  const classes = document.value.styleClasses ?? (document.value.styleClasses = {})
+  let index = 1
+  while (classes[`style${index}`]) index++
+  classes[`style${index}`] = { color: '#7394b8', activeColor: '#34d399', fontSize: 16 }
+  commitField('styleClasses')
+}
+function setStyleClassValue(name: string, key: 'color' | 'fontSize', value: string | number | undefined): void {
+  const style = document.value.styleClasses?.[name]
+  if (!style) return
+  if (key === 'color' && typeof value === 'string') style.color = value
+  if (key === 'fontSize' && typeof value === 'number') style.fontSize = value
+  commitField('styleClasses')
+}
+function removeStyleClass(name: string): void {
+  const classes = document.value.styleClasses
+  if (!classes) return
+  delete classes[name]
+  if (selected.value?.styleClass === name) selected.value.styleClass = null
+  commitField('styleClasses')
+}
 
 const confirmTagIds = ref(new Set<number>())
 const jogConfirmWarning = computed(() => shouldWarnMomentaryConfirm(selected.value?.type, selected.value?.action.tagId, confirmTagIds.value))

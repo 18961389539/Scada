@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Scada.Core.Entities;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Server.Services;
@@ -65,6 +66,49 @@ public sealed class TagUsageTests : IClassFixture<ControlTests.ControlSite>
         // 草稿已经指向目标测点，原 revision 仍在乐观锁范围内。
         var detail = await Ok(await admin.GetAsync($"/api/screens/{screenId}?draft=true"));
         Assert.True(detail.GetProperty("revision").GetInt32() > revision);
+    }
+
+    [Fact]
+    public async Task ScreenUsageListsComponentReferencesAcrossDraftsAndPublications()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var tag = await CreateTagAsync(admin, "组件反查");
+        var (publishedId, publishedRevision) = await CreateScreenAsync(admin, Document(Node("pub-node", "value", tag)), "组件发布");
+        await Ok(await admin.PostAsJsonAsync($"/api/screens/{publishedId}/publish", new { revision = publishedRevision }));
+        var (published2Id, published2Revision) = await CreateScreenAsync(admin, Document(Node("pub-node-2", "value", tag)), "组件发布二");
+        await Ok(await admin.PostAsJsonAsync($"/api/screens/{published2Id}/publish", new { revision = published2Revision }));
+        var (draftId, _) = await CreateScreenAsync(admin, Document(Node("draft-node", "button", tag)), "组件草稿");
+        var layoutName = "组件布局" + U();
+        var layoutJson = JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            monitors = new[] { new { name = "M", columns = 12, rows = 12, regions = new[] { new { id = "r", kind = "screen", screenId = publishedId, row = 1, column = 1, rowSpan = 1, columnSpan = 1 } } } }
+        });
+        await using (var config = await _site.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>().CreateDbContextAsync())
+        {
+            config.HmiLayouts.Add(new HmiLayout
+            {
+                Name = layoutName, DocumentJson = layoutJson, PublishedJson = layoutJson, PublishedName = layoutName,
+                PublishedRevision = 1, Revision = 1, UpdatedTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), UpdatedBy = "test"
+            });
+            await config.SaveChangesAsync();
+        }
+
+        var usage = await Ok(await admin.GetAsync($"/api/tags/{tag}/usage"));
+        var references = usage.GetProperty("references").EnumerateArray().ToList();
+        var publishedRefs = references.Where(item => item.GetProperty("category").GetString() == "screenPublished").ToList();
+        var published = publishedRefs.Single(item => item.GetProperty("id").GetInt32() == publishedId);
+        var published2 = publishedRefs.Single(item => item.GetProperty("id").GetInt32() == published2Id);
+        var draft = references.Single(item => item.GetProperty("category").GetString() == "screenDraft" && item.GetProperty("id").GetInt32() == draftId);
+        Assert.Equal(2, publishedRefs.Count);
+        Assert.Equal("pub-node", published.GetProperty("components")[0].GetProperty("nodeId").GetString());
+        Assert.Equal("pub-node-2", published2.GetProperty("components")[0].GetProperty("nodeId").GetString());
+        Assert.Equal("tagId", published.GetProperty("components")[0].GetProperty("field").GetString());
+        Assert.Equal("draft-node", draft.GetProperty("components")[0].GetProperty("nodeId").GetString());
+        Assert.True(published.GetProperty("requiresRepublish").GetBoolean());
+        var layout = usage.GetProperty("layouts").EnumerateArray().Single(item => item.GetProperty("name").GetString() == layoutName);
+        Assert.True(layout.GetProperty("inPublished").GetBoolean());
+        Assert.Contains(publishedId, layout.GetProperty("screenIds").EnumerateArray().Select(item => item.GetInt32()));
     }
 
     [Fact]

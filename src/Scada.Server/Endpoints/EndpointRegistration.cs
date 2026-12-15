@@ -36,6 +36,7 @@ public static class EndpointRegistration
         root.MapSerialProfileEndpoints();
         root.MapReportTemplateEndpoints();
         root.MapProjectEndpoints();
+        root.MapIndustryPackEndpoints();
         root.MapAlarmRuleEndpoints();
         root.MapRealtimeEndpoints();
         root.MapHistoryEndpoints();

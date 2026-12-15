@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "packId": "pump-station",
+  "name": "泵站标准资源包",
+  "version": "1.0.0",
+  "schemaVersion": 1,
+  "minProductVersion": "2026.12",
+  "dependencies": [],
+  "checksum": ""
+}

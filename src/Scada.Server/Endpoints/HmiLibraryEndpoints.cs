@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -10,6 +12,7 @@ using Scada.Server.Auth;
 namespace Scada.Server.Endpoints;
 
 public sealed record HmiLibraryRequest(string Key, string Name, string? Category, string Kind, string? Svg, ScreenDocument? Document, List<string>? Placeholders, double Width, double Height, int Revision = 0);
+public sealed record HmiLibraryPublishRequest(int Revision, string? ChangeNote);
 
 // 图库：用户符号（SVG）与参数化模板。草稿按键引用，发布版本固化所需图元和符号。
 public static partial class HmiLibraryEndpoints
@@ -65,6 +68,75 @@ public static partial class HmiLibraryEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        group.MapGet("/{id:int}/versions", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            if (!await db.HmiLibrary.AnyAsync(x => x.Id == id, ct)) return Results.NotFound();
+            var versions = await db.HmiLibraryVersions.AsNoTracking().Where(x => x.ItemId == id).OrderByDescending(x => x.Version).ToListAsync(ct);
+            return Results.Ok(versions.Select(VersionView));
+        }).Produces<object>(200);
+        group.MapGet("/{id:int}/versions/{version:int}", async (int id, int version, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiLibraryVersions.AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id && x.Version == version, ct);
+            return row is null ? Results.NotFound() : Results.Ok(VersionView(row));
+        }).Produces<object>(200);
+        group.MapPost("/{id:int}/publish", async (int id, HmiLibraryPublishRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiLibrary.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound();
+            if (row.Revision != request.Revision) return Results.Conflict(new { message = "图库项已被他人修改，请刷新" });
+            if ((request.ChangeNote ?? "").Length > 500) return EndpointHelpers.BadRequest("变更说明最多 500 个字符");
+            var checksum = Checksum(row);
+            var latest = await db.HmiLibraryVersions.Where(x => x.ItemId == id).OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct);
+            if (latest?.Checksum == checksum)
+                return Results.Ok(new { item = View(row), version = VersionView(latest), unchanged = true });
+            var version = (latest?.Version ?? 0) + 1;
+            var now = ScadaTime.NowMs();
+            var user = http.User.GetUserName();
+            var snapshot = new HmiLibraryVersion
+            {
+                ItemId = row.Id, Version = version, Name = row.Name, Category = row.Category, Kind = row.Kind,
+                Svg = row.Svg, DocumentJson = row.DocumentJson, PlaceholdersJson = row.PlaceholdersJson,
+                Width = row.Width, Height = row.Height, Checksum = checksum, ChangeNote = (request.ChangeNote ?? "").Trim(),
+                CreatedTs = now, CreatedBy = user, PublishedTs = now, PublishedBy = user
+            };
+            db.HmiLibraryVersions.Add(snapshot);
+            row.LatestVersion = version; row.PublishedVersion = version;
+            Audit.Enqueue(db, http, $"发布图库项 {row.Key} v{version}", "HmiLibrary", row.Id, null, VersionView(snapshot));
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { item = View(row), version = VersionView(snapshot), unchanged = false });
+        }).Produces<object>(200).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        group.MapPost("/{id:int}/versions/{version:int}/restore", async (int id, int version, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiLibrary.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound();
+            var snapshot = await db.HmiLibraryVersions.AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id && x.Version == version, ct);
+            if (snapshot is null) return Results.NotFound();
+            var before = View(row);
+            row.Name = snapshot.Name; row.Category = snapshot.Category; row.Kind = snapshot.Kind; row.Svg = snapshot.Svg;
+            row.DocumentJson = snapshot.DocumentJson; row.PlaceholdersJson = snapshot.PlaceholdersJson;
+            row.Width = snapshot.Width; row.Height = snapshot.Height; row.Revision++; row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
+            Audit.Enqueue(db, http, $"恢复图库项 {row.Key} 到 v{version}", "HmiLibrary", row.Id, before, View(row));
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { item = View(row), restoredVersion = version });
+        }).Produces<object>(200).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+    }
+
+    private static object VersionView(HmiLibraryVersion x) => new
+    {
+        x.Id, x.ItemId, x.Version, x.Name, x.Category, x.Kind, x.Svg, x.Width, x.Height, x.Checksum, x.ChangeNote,
+        x.CreatedTs, x.CreatedBy, x.PublishedTs, x.PublishedBy,
+        document = x.DocumentJson is null ? null : JsonSerializer.Deserialize<ScreenDocument>(x.DocumentJson, Json),
+        placeholders = JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? []
+    };
+
+    private static string Checksum(HmiLibraryItem x)
+    {
+        var payload = string.Join('\u001f', x.Key, x.Name, x.Category, x.Kind, x.Svg, x.DocumentJson, x.PlaceholdersJson, x.Width, x.Height);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
     }
 
     private static async Task<IResult> SaveAsync(int? id, HmiLibraryRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct)
@@ -140,7 +212,8 @@ public static partial class HmiLibraryEndpoints
 
     public static object View(HmiLibraryItem x, IReadOnlyList<string>? usedBy = null) => new
     {
-        x.Id, x.Key, x.Name, x.Category, x.Kind, x.Svg, x.Width, x.Height, x.Revision, x.UpdatedTs, x.UpdatedBy,
+        x.Id, x.Key, x.Name, x.Category, x.Kind, x.Svg, x.Width, x.Height, x.Revision, x.LatestVersion, x.PublishedVersion,
+        x.UpdatedTs, x.UpdatedBy,
         document = x.DocumentJson is null ? null : JsonSerializer.Deserialize<ScreenDocument>(x.DocumentJson, Json),
         placeholders = JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? [],
         usedBy = usedBy ?? []
@@ -191,14 +264,35 @@ public static partial class HmiLibraryEndpoints
         try { return JsonSerializer.Deserialize<ScreenDocument>(json, Json); } catch (JsonException) { return null; }
     }
 
-    public static async Task<Func<string, HmiTemplateDefinition?>> LookupAsync(ConfigDbContext db, CancellationToken ct)
+    public static async Task<Func<string, int?, HmiTemplateDefinition?>> LookupAsync(ConfigDbContext db, CancellationToken ct)
     {
-        var templates = (await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct)).ToDictionary(x => x.Key, x =>
+        var templates = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct);
+        var versions = await db.HmiLibraryVersions.AsNoTracking().ToListAsync(ct);
+        var byKeyVersion = new Dictionary<(string Key, int Version), HmiTemplateDefinition>();
+        var latest = new Dictionary<string, HmiTemplateDefinition>(StringComparer.Ordinal);
+        static HmiTemplateDefinition Define(string key, int version, double width, double height, string? documentJson, string? placeholdersJson)
         {
-            var doc = JsonSerializer.Deserialize<ScreenDocument>(x.DocumentJson ?? "{}", Json) ?? new ScreenDocument();
-            return new HmiTemplateDefinition(x.Key, x.Width, x.Height, doc.Nodes ?? [], JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? []);
-        });
-        return key => templates.GetValueOrDefault(key);
+            var doc = JsonSerializer.Deserialize<ScreenDocument>(documentJson ?? "{}", Json) ?? new ScreenDocument();
+            return new HmiTemplateDefinition(key, version, width, height, doc.Nodes ?? [],
+                JsonSerializer.Deserialize<List<string>>(placeholdersJson ?? "[]", Json) ?? []);
+        }
+        foreach (var item in templates)
+        {
+            var own = versions.Where(x => x.ItemId == item.Id).OrderBy(x => x.Version).ToList();
+            foreach (var version in own)
+                byKeyVersion[(item.Key, version.Version)] = Define(item.Key, version.Version, version.Width, version.Height, version.DocumentJson, version.PlaceholdersJson);
+            var published = own.FirstOrDefault(x => x.Version == item.PublishedVersion) ?? own.LastOrDefault();
+            latest[item.Key] = published is null
+                ? Define(item.Key, 0, item.Width, item.Height, item.DocumentJson, item.PlaceholdersJson)
+                : Define(item.Key, published.Version, published.Width, published.Height, published.DocumentJson, published.PlaceholdersJson);
+        }
+        return (key, version) =>
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            if (version is int pinned && byKeyVersion.TryGetValue((key, pinned), out var definition)) return definition;
+            if (version is > 0) return null;
+            return latest.GetValueOrDefault(key);
+        };
     }
 
     public static async Task<HashSet<string>> SymbolKeysAsync(ConfigDbContext db, CancellationToken ct) =>

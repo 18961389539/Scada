@@ -1905,5 +1905,17 @@
   "报表数据快照损坏，不能签署": "Report data snapshot is corrupted; signing is not allowed",
   "报表数据完整性未达标": "Report data integrity is below the requirement",
   "报表数据完整性未达标，不能签署": "Report data integrity is below the requirement; signing is not allowed",
-  "最近一次完整备份已超过 {0} 小时（{1}）。": "The last full backup is more than {0} hours old ({1})."
+  "最近一次完整备份已超过 {0} 小时（{1}）。": "The last full backup is more than {0} hours old ({1}).",
+  "{0} 别名须为 0～20 个不超过 50 字符的非空字符串": "{0} aliases must contain 0 to 20 non-empty strings of at most 50 characters",
+  "{0} 匹配到测点「{1}」类型为 {2}，模板要求 {3}": "{0} matched tag \"{1}\" of type {2}; the template requires {3}",
+  "{0} 匹配到只读测点「{1}」，不能作为写信号": "{0} matched read-only tag \"{1}\" and cannot be used as a write signal",
+  "{0} 为{1}": "{0} is {1}",
+  "{0} 为必需反馈信号，但设备上未找到匹配测点": "{0} is a required feedback signal, but no matching tag was found on the device",
+  "{0} 信号方向须为 read、write 或 readwrite": "{0} signal direction must be read, write or readwrite",
+  "安装资源包 {0} {1}": "Install industry pack {0} {1}",
+  "变更说明最多 500 个字符": "The change note must be at most 500 characters",
+  "复用设备已有测点 {0}": "Reuse existing device tag {0}",
+  "请先预览再安装（缺少 baseSha）": "Preview before installing (missing baseSha)",
+  "预览资源包 {0} {1}": "Preview industry pack {0} {1}",
+  "资源包校验和不匹配，文件可能已损坏": "The pack checksum does not match; the file may be corrupted"
 }

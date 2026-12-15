@@ -195,4 +195,52 @@ public sealed class HmiLibraryTests : IClassFixture<ControlTests.ControlSite>
         Assert.Equal(2, item.GetProperty("revision").GetInt32());
         Assert.Contains("id=\"b\"", item.GetProperty("svg").GetString());
     }
+
+    [Fact]
+    public async Task LibraryVersionsAreImmutableAndScreenPublicationRecordsPinnedVersion()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var run = (await Ok(await admin.PostAsJsonAsync("/api/tags", _site.TagBody(_site.DeviceA, "版本运行" + U())))).GetProperty("id").GetInt32();
+        var cmd = (await Ok(await admin.PostAsJsonAsync("/api/tags", _site.TagBody(_site.DeviceA, "版本启停" + U())))).GetProperty("id").GetInt32();
+        var key = "ver" + U();
+        var created = (await Ok(await admin.PostAsJsonAsync("/api/hmi/library", Template(key, 1, ["run", "cmd"])))).GetProperty("item");
+        var id = created.GetProperty("id").GetInt32();
+        var first = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/publish", new { revision = created.GetProperty("revision").GetInt32(), changeNote = "v1" }));
+        Assert.Equal(1, first.GetProperty("version").GetProperty("version").GetInt32());
+        Assert.Equal(1, first.GetProperty("item").GetProperty("publishedVersion").GetInt32());
+        Assert.Equal(1, (await Ok(await admin.GetAsync($"/api/hmi/library/{id}/versions"))).GetArrayLength());
+
+        var updated = await Ok(await admin.PutAsJsonAsync($"/api/hmi/library/{id}", new
+        {
+            key, name = "泵面板", category = "泵", kind = "template", width = 200, height = 120,
+            placeholders = new[] { "run", "cmd" }, document = ((dynamic)Template(key, 2, ["run", "cmd"])).document,
+            revision = first.GetProperty("item").GetProperty("revision").GetInt32()
+        }));
+        var second = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/publish", new { revision = updated.GetProperty("item").GetProperty("revision").GetInt32(), changeNote = "v2" }));
+        Assert.Equal(2, second.GetProperty("version").GetProperty("version").GetInt32());
+
+        var screen = (await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = "版本画面" + U() }))).GetProperty("id").GetInt32();
+        object Document(int? templateVersion) => new
+        {
+            schemaVersion = 1, width = 1200, height = 720, background = "#101b2d",
+            nodes = new object[] { new
+            {
+                id = "p1", type = "template", x = 10, y = 10, width = 400, height = 240, rotation = 0, text = "P1",
+                color = "#8c96a0", activeColor = "#e9ecef", unit = "", decimals = 1, min = 0, max = 100,
+                activeThreshold = 0.5, tagId = (int?)null, templateKey = key, templateVersion,
+                bindings = new object[] { new { key = "run", tagId = run }, new { key = "cmd", tagId = cmd } },
+                action = new { type = "none", screenId = (int?)null, tagId = (int?)null, value = 0 }
+            } }
+        };
+        var revision = (await Ok(await admin.PutAsJsonAsync($"/api/screens/{screen}", new { name = "版本画面", revision = 1, document = Document(1) }))).GetProperty("revision").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/screens/{screen}/publish", new { revision }));
+        var frozen = (await Ok(await admin.GetAsync($"/api/screens/{screen}"))).GetProperty("document");
+        Assert.Equal(1, frozen.GetProperty("sourceVersions").GetProperty(key).GetInt32());
+
+        var restored = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/versions/1/restore", new { }));
+        Assert.Equal("泵面板 " + key, restored.GetProperty("item").GetProperty("name").GetString());
+        Assert.Equal(1, restored.GetProperty("item").GetProperty("document").GetProperty("nodes")[1].GetProperty("action").GetProperty("value").GetInt32());
+        Assert.Equal(2, restored.GetProperty("item").GetProperty("publishedVersion").GetInt32());
+        Assert.Equal(3, restored.GetProperty("item").GetProperty("revision").GetInt32());
+    }
 }

@@ -1,4 +1,4 @@
-export type DataTrustState = 'live' | 'waiting' | 'partial' | 'stale' | 'bad-quality' | 'disconnected'
+export type DataTrustState = 'live' | 'waiting' | 'partial' | 'stale' | 'bad-quality' | 'disconnected' | 'unverified'
 
 export interface DataTrustFacts {
   hasValue: boolean
@@ -6,13 +6,17 @@ export interface DataTrustFacts {
   stale?: boolean
   connected?: boolean
   unreadCount?: number
+  unverified?: boolean
+  receivedSinceReconnect?: boolean
 }
 
 export function deriveDataTrustState(facts: DataTrustFacts): DataTrustState {
   if (facts.connected === false) return 'disconnected'
   if (!facts.hasValue) return 'waiting'
+  if (facts.receivedSinceReconnect === false) return 'waiting'
   if (facts.quality && facts.quality !== 'Good') return 'bad-quality'
   if (facts.stale) return 'stale'
+  if (facts.unverified) return 'unverified'
   if ((facts.unreadCount ?? 0) > 0) return 'partial'
   return 'live'
 }
@@ -23,5 +27,6 @@ export const dataTrustLabelKeys: Record<DataTrustState, string> = {
   partial: 'dataTrust.partial',
   stale: 'dataTrust.stale',
   'bad-quality': 'dataTrust.badQuality',
-  disconnected: 'dataTrust.disconnected'
+  disconnected: 'dataTrust.disconnected',
+  unverified: 'dataTrust.unverified'
 }

@@ -239,6 +239,20 @@ export default {
     missingDocument: 'The template has no screen document and cannot be edited.',
     savedAffected: 'Template saved. Republish these screens to update their runtime versions: {0}'
   },
+  commissioningCheck: {
+    title: 'First tag commissioning check',
+    tag: 'Check tag',
+    saved: 'Configuration saved',
+    gateway: 'Gateway applied the matching version',
+    sample: 'Fresh good-quality sample received',
+    binding: 'Published screen binds this tag',
+    notApplicable: 'Not applicable',
+    allDone: 'All steps passed',
+    gatewayUnknown: 'Gateway status unverified. Refresh the gateways page and retry.',
+    sampleMissing: 'No valid sample has been received for this tag.',
+    sampleUnknown: 'Diagnostics unavailable; sample freshness is unverified.',
+    bindingUnknown: 'Screen binding unverified.'
+  },
   configurationUx: {
     query: 'Query', pendingQuery: 'Conditions changed. Previous results remain visible; click Query or press Enter to apply.',
     resultScope: 'Results: {0} · Page {1} · {2} records', all: 'All', loadHelp: 'Previous results are retained on failure. Reload; if the failure persists, check the service connection and account permissions.',
@@ -439,6 +453,7 @@ export default {
   screenMonitor: {
     unavailable: 'Data unavailable', alarmsUnavailable: 'Alarm data unavailable', historyUnavailable: 'History unavailable', oeeUnavailable: 'OEE data unavailable',
     alarmsFailed: 'Could not load alarms', historyFailed: 'Could not load history', oeeFailed: 'Could not load OEE', tagsFailed: 'Could not load the point catalog. Refresh to retry; controls are unavailable.',
+    freshnessFailed: 'Could not load the freshness threshold; data is shown as unverified.',
     systemAlarms: 'System active alarms', alarmCount: 'System active alarms: {0}', partialAlarmCount: 'System active alarms: at least {0}',
     alarmsLimited: 'The system alarm list reached its query limit. Only part of the list is shown; check the alarms page.',
     publishedVersion: 'Running V{0}', draftVersion: 'Draft V{0}', draftName: 'Draft name', runVersion: 'Run published V{0}', more: 'More actions', moreFor: 'Screen actions: {0}'
@@ -447,6 +462,7 @@ export default {
     retry: 'Reload', verified: 'Snapshot verified: {0}', quality: 'Data quality', good: 'Good', sampleTime: 'Latest sample',
     stale: 'Unverified', staleCount: '{0} points have stale or unverified samples', loading: 'Loading', noMatch: 'No points match the filters',
     configRefreshFailed: 'Live configuration refresh failed: {0}. Showing the last successful result from {1}; later filter or configuration changes have not been applied.',
+    freshnessFailed: 'Could not load the freshness threshold; data is shown as unverified.',
     bitOne: 'Set (1)', bitZero: 'Clear (0)', sort: 'Sort', configurationOrder: 'Configuration order', abnormalFirst: 'Attention first', clearFilters: 'Clear filters',
     activeAlarm: 'Linked active alarms', alarmCount: 'Active alarms: {0}', alarmUnavailable: 'Not authorized', alarmUnknown: 'Unverified', noAlarmObserved: 'No active alarms observed', tagFilter: 'Linked point #{0}',
     protectedAlarm: 'Includes suppressed/shelved', alarmsLimited: 'Linked alarm list is truncated. Check the alarms page.', alarmsFailed: 'Could not load linked alarms',
@@ -1046,6 +1062,9 @@ export default {
   },
   tagUsage: {
     title: 'Tag references',
+    layouts: 'Affected layouts',
+    layoutDraft: 'Draft reference',
+    layoutPublished: 'Runtime reference',
     hint: 'Review these references before deleting or replacing the tag.',
     loadFailed: 'Could not check references: {0}',
     empty: 'No screen, template, alarm rule, sequence or recipe references this tag. It can be deleted.',
@@ -1382,11 +1401,12 @@ export default {
   },
   dataTrust: {
     live: 'Live data',
-    waiting: 'Waiting for first value',
+    waiting: 'Waiting for data',
     partial: '{0} tags not ready',
     stale: 'Data stale',
     badQuality: 'Bad quality',
     disconnected: 'Connection lost',
+    unverified: 'Unverified',
     lastSuccess: 'last success {0}'
   },
 }

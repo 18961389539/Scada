@@ -12,8 +12,10 @@ using Scada.Server.Screens;
 
 namespace Scada.Server.Services;
 
-public sealed record TagUsageRef(string Category, int Id, string Name, string? Detail, bool Editable, bool RequiresRepublish = false);
-public sealed record TagUsageView(int TagId, string TagName, IReadOnlyList<TagUsageRef> References, bool Unreadable);
+public sealed record TagUsageComponent(string NodeId, string NodeType, string? NodeText, string Field);
+public sealed record TagUsageRef(string Category, int Id, string Name, string? Detail, bool Editable, bool RequiresRepublish = false, IReadOnlyList<TagUsageComponent>? Components = null);
+public sealed record TagUsageLayoutRef(int Id, string Name, string? PublishedName, bool InDraft, bool InPublished, IReadOnlyList<int> ScreenIds);
+public sealed record TagUsageView(int TagId, string TagName, IReadOnlyList<TagUsageRef> References, bool Unreadable, IReadOnlyList<TagUsageLayoutRef>? Layouts = null);
 public sealed record TagRebindResult(int Screens, int Templates, int AlarmRules, int Sequences, int Recipes, IReadOnlyList<TagUsageRef> PublishedScreens)
 {
     public int Replaced => Screens + Templates + AlarmRules + Sequences + Recipes;
@@ -42,23 +44,30 @@ public sealed class TagUsageService
         {
             var draft = TryParse(screen.DraftJson);
             if (draft is null) unreadable = true;
-            else if (ScreenReferenceCount(draft, tag.Id) is int draftCount && draftCount > 0)
-                references.Add(new("screenDraft", screen.Id, screen.Name, draftCount.ToString(), access is null || ScreenAreaRules.CanEdit(access, screen.AreaId)));
+            else
+            {
+                var draftRefs = ScreenReferences(draft, tag.Id);
+                if (draftRefs.Count > 0)
+                    references.Add(new("screenDraft", screen.Id, screen.Name, draftRefs.Count.ToString(),
+                        access is null || ScreenAreaRules.CanEdit(access, screen.AreaId), Components: draftRefs));
+            }
 
             if (screen.PublishedJson is null) continue;
             var published = TryParse(screen.PublishedJson);
             if (published is null) { unreadable = true; continue; }
-            if (ScreenReferenceCount(published, tag.Id) is int publishedCount && publishedCount > 0)
-                references.Add(new("screenPublished", screen.Id, screen.PublishedName ?? screen.Name, publishedCount.ToString(),
-                    access is null || ScreenAreaRules.CanEdit(access, screen.AreaId), true));
+            var publishedRefs = ScreenReferences(published, tag.Id);
+            if (publishedRefs.Count > 0)
+                references.Add(new("screenPublished", screen.Id, screen.PublishedName ?? screen.Name, publishedRefs.Count.ToString(),
+                    access is null || ScreenAreaRules.CanEdit(access, screen.AreaId), true, publishedRefs));
         }
 
         foreach (var item in await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct))
         {
             var document = TryParse(item.DocumentJson);
             if (document is null) { unreadable = true; continue; }
-            if (ScreenReferenceCount(document, tag.Id) > 0)
-                references.Add(new("template", item.Id, item.Name, item.Key, access is null || access.HasGlobal(Permission.Configure)));
+            var templateRefs = ScreenReferences(document, tag.Id);
+            if (templateRefs.Count > 0)
+                references.Add(new("template", item.Id, item.Name, item.Key, access is null || access.HasGlobal(Permission.Configure), Components: templateRefs));
         }
 
         foreach (var rule in await db.AlarmRules.AsNoTracking().ToListAsync(ct))
@@ -94,10 +103,27 @@ public sealed class TagUsageService
                 references.Add(new("calculatedTag", item.Id, item.Name, null, access is null || access.CanTag(Permission.Configure, item.Id)));
         }
 
+        var affectedScreens = references
+            .Where(reference => reference.Category is "screenDraft" or "screenPublished")
+            .Select(reference => reference.Id)
+            .ToHashSet();
+        var layouts = new List<TagUsageLayoutRef>();
+        if (affectedScreens.Count > 0)
+        {
+            foreach (var layout in await db.HmiLayouts.AsNoTracking().ToListAsync(ct))
+            {
+                var draftIds = HmiLayoutDocument.ReferencedScreenIds(TryParseLayout(layout.DocumentJson)).Where(affectedScreens.Contains).Distinct().ToList();
+                var publishedIds = HmiLayoutDocument.ReferencedScreenIds(TryParseLayout(layout.PublishedJson)).Where(affectedScreens.Contains).Distinct().ToList();
+                if (draftIds.Count == 0 && publishedIds.Count == 0) continue;
+                layouts.Add(new(layout.Id, layout.Name, layout.PublishedName, draftIds.Count > 0, publishedIds.Count > 0,
+                    draftIds.Concat(publishedIds).Distinct().ToArray()));
+            }
+        }
+
         return new(tag.Id, tag.Name, references
             .OrderBy(reference => CategoryOrder(reference.Category))
             .ThenBy(reference => reference.Name)
-            .ToList(), unreadable);
+            .ToList(), unreadable, layouts);
     }
 
     /// <summary>对一台设备下的全部测点做与单点删除相同的引用扫描，只遍历一次画面与规则。</summary>
@@ -311,21 +337,35 @@ public sealed class TagUsageService
         return new(screens, templates, alarmRules, sequences, recipes, published);
     }
 
-    private static int ScreenReferenceCount(ScreenDocument document, int tagId)
+    private static HmiLayoutDocument? TryParseLayout(string? json)
     {
-        var count = 0;
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<HmiLayoutDocument>(json, Json); }
+        catch (JsonException) { return null; }
+    }
+
+    private static int ScreenReferenceCount(ScreenDocument document, int tagId) => ScreenReferences(document, tagId).Count;
+
+    private static List<TagUsageComponent> ScreenReferences(ScreenDocument document, int tagId)
+    {
+        var components = new List<TagUsageComponent>();
         foreach (var node in document.Nodes ?? [])
         {
             if (node is null) continue;
-            if (node.TagId == tagId) count++;
-            if (node.AlarmTagId == tagId) count++;
-            if (node.Tags?.Contains(tagId) == true) count++;
-            if (node.Action?.TagId == tagId) count++;
-            if (node.Animation?.TagId == tagId) count++;
-            if (node.Commands is not null) count += node.Commands.Count(command => command?.TagId == tagId);
-            if (node.Bindings is not null) count += node.Bindings.Count(binding => binding?.TagId == tagId);
+            void Add(string field) => components.Add(new(node.Id ?? "", node.Type ?? "", node.Text, field));
+            if (node.TagId == tagId) Add("tagId");
+            if (node.AlarmTagId == tagId) Add("alarmTagId");
+            if (node.Tags?.Contains(tagId) == true) Add("tags");
+            if (node.Action?.TagId == tagId) Add("action.tagId");
+            if (node.Animation?.TagId == tagId) Add("animation.tagId");
+            if (node.Commands is not null)
+                foreach (var command in node.Commands.Where(command => command?.TagId == tagId))
+                    components.Add(new(node.Id ?? "", node.Type ?? "", node.Text, "commands.tagId"));
+            if (node.Bindings is not null)
+                foreach (var binding in node.Bindings.Where(binding => binding?.TagId == tagId))
+                    components.Add(new(node.Id ?? "", node.Type ?? "", node.Text, "bindings.tagId"));
         }
-        return count;
+        return components;
     }
 
     // 返回替换数量，并标记是否涉及控制/写入引用：目标测点不可写时不能替换这些引用。

@@ -239,6 +239,20 @@ export default {
     missingDocument: '模板缺少画面文档，无法编辑。',
     savedAffected: '模板已保存。以下画面需重新发布后才会更新运行版本：{0}'
   },
+  commissioningCheck: {
+    title: '首个测点接入检查',
+    tag: '检查测点',
+    saved: '组态已保存',
+    gateway: '网关已应用对应版本',
+    sample: '收到新鲜且质量良好的样本',
+    binding: '已发布画面绑定此点',
+    notApplicable: '不适用',
+    allDone: '全部步骤已完成',
+    gatewayUnknown: '网关状态未核实，请刷新网关页后重试。',
+    sampleMissing: '还没有收到该测点的有效样本。',
+    sampleUnknown: '诊断不可用，样本时效未核实。',
+    bindingUnknown: '画面绑定未核实。'
+  },
   configurationUx: {
     query: '查询', pendingQuery: '条件已修改，下方仍为上次结果；点击查询或按 Enter 应用。',
     resultScope: '当前结果：{0} · 第 {1} 页 · {2} 条', all: '全部', loadHelp: '读取失败时保留上次结果。请重新加载；若持续失败，请检查服务连接和当前账号权限。',
@@ -439,6 +453,7 @@ export default {
   screenMonitor: {
     unavailable: '数据不可用', alarmsUnavailable: '报警数据不可用', historyUnavailable: '历史数据不可用', oeeUnavailable: 'OEE 数据不可用',
     alarmsFailed: '报警读取失败', historyFailed: '历史读取失败', oeeFailed: 'OEE 读取失败', tagsFailed: '测点目录读取失败，请刷新重试；控制暂不可用。',
+    freshnessFailed: '测点时效阈值读取失败，当前显示未核实。',
     systemAlarms: '系统活动报警', alarmCount: '系统活动报警：{0} 条', partialAlarmCount: '系统活动报警：至少 {0} 条',
     alarmsLimited: '系统报警列表已达查询上限，仅显示部分记录，请到报警页核对。',
     publishedVersion: '运行版本 V{0}', draftVersion: '草稿版本 V{0}', draftName: '草稿名称', runVersion: '运行已发布版本 V{0}', more: '更多操作', moreFor: '画面操作：{0}'
@@ -447,6 +462,7 @@ export default {
     retry: '重新加载', verified: '快照校验：{0}', quality: '数据质量', good: '良好', sampleTime: '最近采样',
     stale: '待校验', staleCount: '{0} 个测点采样过期或尚未完成校验', loading: '正在加载', noMatch: '没有符合筛选条件的测点',
     configRefreshFailed: '实时配置更新失败：{0}。当前显示 {1} 的上次成功结果，之后的条件或配置变化尚未应用。',
+    freshnessFailed: '测点时效阈值读取失败，当前显示未核实。',
     bitOne: '置位 (1)', bitZero: '未置位 (0)', sort: '排序', configurationOrder: '配置顺序', abnormalFirst: '异常优先', clearFilters: '清空筛选',
     activeAlarm: '关联活动报警', alarmCount: '活动报警 {0}', alarmUnavailable: '无权查看', alarmUnknown: '待确认', noAlarmObserved: '未见活动报警', tagFilter: '关联测点 #{0}',
     protectedAlarm: '含抑制/暂挂', alarmsLimited: '关联报警列表已截断，请到报警页核对', alarmsFailed: '关联报警加载失败',
@@ -1046,6 +1062,9 @@ export default {
   },
   tagUsage: {
     title: '测点引用',
+    layouts: '受影响布局',
+    layoutDraft: '草稿引用',
+    layoutPublished: '运行中引用',
     hint: '删除或被替换前，先确认以下配置。',
     loadFailed: '引用检查失败：{0}',
     empty: '没有被画面、模板、报警规则、顺控或配方引用，可以直接删除。',
@@ -1382,11 +1401,12 @@ export default {
   },
   dataTrust: {
     live: '数据实时',
-    waiting: '等待首个数据',
+    waiting: '等待数据',
     partial: '{0} 个测点未就绪',
     stale: '数据已过期',
     badQuality: '质量不良',
     disconnected: '连接中断',
+    unverified: '未核实',
     lastSuccess: '最后成功 {0}'
   },
 }

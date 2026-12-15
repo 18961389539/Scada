@@ -27,6 +27,18 @@
         <el-button type="primary" data-test="library-import-confirm" @click="acceptCompare()">{{ $t('designReview2.libraryCompareConfirm') }}</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="versionsVisible" :title="$t('hmiLibraryView.versionHistory', [versionItem?.name ?? ''])" width="760px" data-test="library-versions">
+      <div class="toolbar">
+        <el-input v-model="publishNote" maxlength="500" :placeholder="$t('hmiLibraryView.changeNote')" style="width: 280px" data-test="library-publish-note" />
+        <el-button type="primary" :loading="versionSaving" data-test="library-publish" @click="publishVersion()">{{ $t('hmiLibraryView.publishVersion') }}</el-button>
+      </div>
+      <el-table :data="versions" size="small" data-test="library-version-rows">
+        <el-table-column prop="version" :label="$t('hmiLibraryView.version')" width="80" />
+        <el-table-column prop="changeNote" :label="$t('hmiLibraryView.changeNote')" min-width="180" show-overflow-tooltip />
+        <el-table-column :label="$t('hmiLibraryView.publishedBy')" min-width="160"><template #default="{ row }">{{ row.publishedBy }} · {{ new Date(row.publishedTs).toLocaleString() }}</template></el-table-column>
+        <el-table-column :label="$t('hmiLibraryView.actions')" width="110"><template #default="{ row }"><el-button size="small" data-test="library-restore" @click="restoreVersion(row)">{{ $t('hmiLibraryView.restore') }}</el-button></template></el-table-column>
+      </el-table>
+    </el-dialog>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="library-load-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="library-action-error" />
     <p class="page-desc">{{ $t('hmiTemplateEditing.description') }}</p>
@@ -65,6 +77,7 @@
             </template>
           </el-table-column>
           <el-table-column :label="$t('hmiLibraryView.actions')" width="160"><template #default="{ row }">
+            <el-button size="small" :data-test="`library-versions-${row.key}`" @click="openVersions(row)">{{ $t('hmiLibraryView.versions') }}</el-button>
             <el-button v-if="row.kind === 'template'" size="small" :data-test="`library-edit-${row.key}`" @click="editTemplate(row)">{{ $t('hmiLibraryView.edit') }}</el-button>
             <el-button size="small" type="danger" :data-test="`library-delete-${row.key}`" @click="remove(row)">{{ $t('hmiLibraryView.delete') }}</el-button>
           </template></el-table-column>
@@ -92,7 +105,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ScreenDesignerView from './ScreenDesignerView.vue'
-import { hmiLibraryApi, type LibraryInput } from '../api/hmiLibrary'
+import { hmiLibraryApi, type LibraryInput, type LibraryVersion } from '../api/hmiLibrary'
 import { errorMessage } from '../api/http'
 import { useLibraryStore } from '../stores/library'
 import { builtinSymbols, isaColors, sanitizeSvg, sanitizeSvgForRender } from '../screens/symbols'
@@ -181,6 +194,42 @@ function cancelCompare(): void {
 function exportLibrary(): void {
   const blob = new Blob([JSON.stringify({ format: 1, items: library.items.map(item => ({ ...toInput(item), revision: item.revision })) }, null, 2)], { type: 'application/json' })
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'scada-hmi-library.json'; a.click(); URL.revokeObjectURL(a.href)
+}
+const versionsVisible = ref(false), versions = ref<LibraryVersion[]>([]), versionItem = ref<LibraryItem | null>(null)
+const publishNote = ref(''), versionSaving = ref(false)
+async function openVersions(row: LibraryItem): Promise<void> {
+  versionItem.value = row; publishNote.value = ''; versionsVisible.value = true
+  await loadVersions()
+}
+async function loadVersions(): Promise<void> {
+  if (!versionItem.value) return
+  try { versions.value = await hmiLibraryApi.versions(versionItem.value.id) }
+  catch (e) { actionError.value = errorMessage(e, tr('hmiLibraryView.listFailed')) }
+}
+async function publishVersion(): Promise<void> {
+  if (!versionItem.value || versionSaving.value) return
+  versionSaving.value = true
+  try {
+    const result = await hmiLibraryApi.publish(versionItem.value.id, versionItem.value.revision, publishNote.value)
+    versionItem.value = result.item
+    ElMessage.success(result.unchanged ? tr('hmiLibraryView.versionUnchanged') : tr('hmiLibraryView.versionPublished', [result.version.version]))
+    publishNote.value = ''
+    await library.reload()
+    await loadVersions()
+  } catch (e) { actionError.value = errorMessage(e, tr('hmiLibraryView.saveFailed')) }
+  finally { versionSaving.value = false }
+}
+async function restoreVersion(row: LibraryVersion): Promise<void> {
+  if (!versionItem.value || versionSaving.value) return
+  versionSaving.value = true
+  try {
+    const result = await hmiLibraryApi.restore(versionItem.value.id, row.version)
+    versionItem.value = result.item
+    ElMessage.success(tr('hmiLibraryView.restoredVersion', [row.version]))
+    await library.reload()
+    await loadVersions()
+  } catch (e) { actionError.value = errorMessage(e, tr('hmiLibraryView.saveFailed')) }
+  finally { versionSaving.value = false }
 }
 async function remove(row: LibraryItem): Promise<void> {
   try { await ElMessageBox.confirm(tr('hmiLibraryView.deleteRefusedIfReferencedBy', [row.name]), tr('hmiLibraryView.delete'), { type: 'warning' }) } catch { return }

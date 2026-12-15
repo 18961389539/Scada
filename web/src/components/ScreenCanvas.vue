@@ -17,7 +17,7 @@
       :data-control-unavailable="!preview && feedbackTypes.includes(node.type) && !controlReferenceGood(node) ? 'true' : undefined"
       :transform="`translate(${node.x} ${node.y}) rotate(${node.rotation} ${node.width / 2} ${node.height / 2})`"
       :data-node-busy="!preview && nodeIsBusy(node) ? 'true' : undefined"
-      :class="{ actionable: !editing && isActionable(node), selected: selectedIds.includes(node.id), invalid: node.tagId && !isGood(node), alarm: alarmed(node), 'alarm-highlight': highlighted(node), frame: node.type === 'template', inner: !!node.ownerId, locked: !!node.locked, 'command-pending': feedbackOf(node)?.state === 'pending', 'command-rejected': feedbackOf(node)?.state === 'rejected', 'command-ok': feedbackOf(node)?.state === 'ok' }" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
+      :class="{ actionable: !editing && isActionable(node), selected: selectedIds.includes(node.id), invalid: node.tagId && !isGood(node), alarm: alarmed(node), 'alarm-highlight': highlighted(node), frame: node.type === 'template', inner: !!node.ownerId, locked: !!node.locked, 'command-pending': feedbackOf(node)?.state === 'pending', 'command-rejected': feedbackOf(node)?.state === 'rejected' || feedbackOf(node)?.state === 'not-sent', 'command-unknown': feedbackOf(node)?.state === 'unknown', 'command-accepted': feedbackOf(node)?.state === 'accepted', 'command-ok': feedbackOf(node)?.state === 'ok' || feedbackOf(node)?.state === 'confirmed' }" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
       :tabindex="rovingTabindex.get(node.id)" :role="!editing && isActionable(node) ? 'button' : (node.tagId || node.alarmTagId ? 'img' : undefined)"
       :aria-label="nodeAriaLabel(node)" :aria-pressed="node.type === 'switch' ? state(node) === 'running' : undefined"
       :aria-disabled="!editing && feedbackTypes.includes(node.type) ? !commandEnabled(node.action.tagId, node) || (node.type !== 'slider' && !controlReferenceGood(node)) : undefined" @pointerdown.stop="!editing && $emit('nodePointerDown', owner(node), $event)"
@@ -26,7 +26,7 @@
       <title>{{ label(node) }}{{ node.tagId ? $t('screenCanvas.titleWithValue', [isGood(node) ? formatted(node) : $t('screenCanvas.dataQualityInvalidOrStale')]) : '' }}</title>
       <rect :width="node.width" :height="node.height" fill="transparent" />
       <g v-if="feedbackOf(node)" data-test="node-command-feedback" :data-feedback-state="feedbackOf(node)!.state" pointer-events="none">
-        <rect :y="Math.max(0, node.height - 18)" :width="node.width" height="18" :fill="feedbackOf(node)!.state === 'rejected' ? '#e03131' : feedbackOf(node)!.state === 'ok' ? '#2f9e44' : '#f59f00'" opacity="0.92" />
+        <rect :y="Math.max(0, node.height - 18)" :width="node.width" height="18" :fill="feedbackOf(node)!.state === 'rejected' || feedbackOf(node)!.state === 'not-sent' ? '#e03131' : feedbackOf(node)!.state === 'ok' || feedbackOf(node)!.state === 'confirmed' ? '#2f9e44' : feedbackOf(node)!.state === 'unknown' ? '#f08c00' : '#f59f00'" opacity="0.92" />
         <text :x="6" :y="Math.max(13, node.height - 5)" fill="#fff" font-size="11">{{ feedbackOf(node)!.text }}</text>
       </g>
       <svg v-if="node.type === 'symbol'" :width="node.width" :height="node.height" :style="{ color: color(node), ...animationStyle(node) }" :class="animationClass(node)" :data-symbol="node.symbol" :data-state="state(node)" overflow="visible">
@@ -334,12 +334,16 @@ import { createChartRenderer } from '../screens/chartRenderer'
 import { builtinSymbols, isaColors, sanitizeSvgForRender } from '../screens/symbols'
 import { tr } from '../i18n'
 import { alarmMessage } from '../utils'
-const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: 'pending' | 'rejected' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[] }>(),
+import { isSampleStale } from './sampleFreshness'
+import type { CommandFeedbackState } from './commandFeedback'
+const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[] }>(),
   { values: () => ({}), sampleMaxAge: () => ({}), history: () => ({}), alarmEvents: () => [], alarmUnavailable: false, alarmLimited: false, historyUnavailable: false, oeeUnavailable: false, tagMeta: () => ({}), oee: () => ({}), editing: false, zoom: 1, viewport: null, selectedIds: () => [], library: () => [], libraryFailed: false, busyNodeIds: () => [], highlightTagIds: () => [], commandFeedback: () => ({}), recipeTemplates: () => [], recipes: () => [], replayAt: null, preview: false })
 const { locale } = useI18n()
 const nodes = computed(() => {
   const expanded = expandNodes(props.document.nodes, props.library)
-  const drawn = expanded.filter(node => !node.hidden).map(node => pipeGeometry(node, expanded))
+  const width = props.viewport?.width ?? props.document.width * props.zoom
+  const breakpoint = width < 768 ? 'mobile' : width < 1280 ? 'tablet' : 'desktop'
+  const drawn = expanded.filter(node => !node.hidden && (props.editing || !node.hideOn?.includes(breakpoint))).map(node => pipeGeometry(node, expanded))
   // 编辑态也按视口裁剪，避免大画面一次渲染上千个图元；选中图元始终保留，
   // 否则 Moveable 找不到目标元素，拖拽和缩放会失效。
   return cullNodes(drawn, props.viewport, props.editing ? 480 : 160, props.editing ? props.selectedIds : [])
@@ -372,7 +376,7 @@ const a11ySummary = computed(() => {
 const textStyleTypes: NodeType[] = ['text', 'value', 'button', 'rectangle', 'ellipse']
 function textAnchor(node: ScreenNode): string { return node.align === 'left' ? 'start' : node.align === 'right' ? 'end' : 'middle' }
 function textX(node: ScreenNode): number { const pad = 8; return node.align === 'left' ? pad : node.align === 'right' ? node.width - pad : node.width / 2 }
-function baseTextSize(node: ScreenNode): number { return nodeFontSize(node, node.type === 'value' ? 24 : 16) }
+function baseTextSize(node: ScreenNode): number { return styleClassOf(node)?.fontSize ?? nodeFontSize(node, node.type === 'value' ? 24 : 16) }
 function wrapText(text: string, size: number, width: number): string[] {
   const max = Math.max(1, Math.floor((width - 12) / Math.max(1, size * 0.6)))
   if (text.length <= max) return [text]
@@ -436,7 +440,7 @@ function tagUnit(id: number): string { return props.tagMeta[id]?.unit ?? '' }
 function tagGood(id: number): boolean {
   const sample = props.values[id]
   // 复盘值的时间以回放时刻为准；否则历史时刻越久，画面会误判为“数据过期”。
-  return !!sample && sample.quality === 'Good' && Number.isFinite(sample.value) && referenceNow.value - sample.ts < (props.sampleMaxAge[id] ?? 15000)
+  return !!sample && sample.quality === 'Good' && Number.isFinite(sample.value) && !isSampleStale(sample.ts, referenceNow.value, props.sampleMaxAge[id] ?? 15000)
 }
 function tagValue(node: ScreenNode, id: number): string { return tagGood(id) ? (props.values[id]!.value).toFixed(node.decimals) : '--' }
 type TableSortState = { key: string; dir: 1 | -1 }
@@ -708,7 +712,7 @@ function highlighted(node: ScreenNode): boolean {
   const set = new Set(ids)
   return !!(node.tagId && set.has(node.tagId) || node.alarmTagId && set.has(node.alarmTagId) || node.animation?.tagId && set.has(node.animation.tagId) || node.action.type === 'command' && node.action.tagId && set.has(node.action.tagId))
 }
-function feedbackOf(node: ScreenNode): { state: 'pending' | 'rejected' | 'ok'; text: string } | undefined { return props.commandFeedback?.[node.ownerId ?? node.id] }
+function feedbackOf(node: ScreenNode): { state: CommandFeedbackState | 'pending' | 'ok'; text: string } | undefined { return props.commandFeedback?.[node.ownerId ?? node.id] }
 function commandEnabled(tagId: number | null, node?: ScreenNode): boolean { return !props.editing && !props.controlBusy && !(node && nodeIsBusy(node)) && !!props.canCommand?.(tagId) }
 // 配方选择/下发控件：运行态按模板选择配方，权限由运行态预判、服务端在下发时再次校验。
 const recipeDrafts = reactive<Record<string, number | undefined>>({})
@@ -881,11 +885,13 @@ function isGood(node: ScreenNode): boolean {
   return tagGood(node.tagId)
 }
 function active(node: ScreenNode): boolean { return !!node.tagId && isGood(node) && (props.values[node.tagId]?.value ?? 0) >= node.activeThreshold }
+function styleClassOf(node: ScreenNode) { return node.styleClass ? props.document.styleClasses?.[node.styleClass] : undefined }
 function color(node: ScreenNode): string {
   if (node.tagId && !isGood(node)) return node.type === 'symbol' ? isaColors.unknown : '#64748b'
   if (alarmed(node)) return isaColors.alarm
   if (node.states?.length) return mappedState(node)?.color ?? isaColors.unknown
-  return active(node) ? node.activeColor : node.color
+  const style = styleClassOf(node)
+  return active(node) ? style?.activeColor ?? node.activeColor : style?.color ?? node.color
 }
 function ratio(node: ScreenNode): number { return !isGood(node) ? 0 : Math.max(0, Math.min(1, ((props.values[node.tagId ?? 0]?.value ?? node.min) - node.min) / (node.max - node.min))) }
 function formatted(node: ScreenNode): string {

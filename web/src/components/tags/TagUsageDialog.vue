@@ -19,6 +19,21 @@
             <span>{{ item.name }}<small v-if="item.detail"> · {{ item.detail }}</small></span>
             <el-tag v-if="!item.editable" size="small" type="info">{{ $t('tagUsage.noPermission') }}</el-tag>
             <el-tag v-else-if="item.requiresRepublish" size="small" type="warning">{{ $t('tagUsage.republish') }}</el-tag>
+            <ul v-if="item.components?.length" class="usage-components">
+              <li v-for="component in item.components" :key="`${item.id}-${component.nodeId}-${component.field}`" :data-test="`tag-usage-component-${component.nodeId}`">
+                {{ component.nodeId }} · {{ component.nodeType }}<span v-if="component.nodeText"> · {{ component.nodeText }}</span> · {{ component.field }}
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </section>
+      <section v-if="usage?.layouts?.length" class="usage-group" data-test="tag-usage-layouts">
+        <h4>{{ $t('tagUsage.layouts') }} <small>{{ usage.layouts.length }}</small></h4>
+        <ul>
+          <li v-for="layout in usage.layouts" :key="layout.id">
+            <span>{{ layout.publishedName || layout.name }}</span>
+            <el-tag v-if="layout.inPublished" size="small" type="warning">{{ $t('tagUsage.layoutPublished') }}</el-tag>
+            <el-tag v-if="layout.inDraft" size="small" type="info">{{ $t('tagUsage.layoutDraft') }}</el-tag>
           </li>
         </ul>
       </section>
@@ -156,6 +171,7 @@ defineExpose({ open })
 
 <style scoped>
 .usage-head { display: flex; align-items: center; gap: 8px; }
+.usage-components { margin: 6px 0 0 16px; padding: 0; color: var(--scada-text-secondary); font-size: 12px; }
 .usage-head .spacer { flex: 1; }
 .usage-body { min-height: 80px; max-height: 320px; overflow: auto; margin: 10px 0; }
 .usage-group h4 { margin: 12px 0 4px; font-size: 13px; }

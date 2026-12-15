@@ -27,6 +27,9 @@ internal static class ScreenPublication
         issues.AddRange(ScreenExpander.InstanceIssues(document, lookup));
         if (issues.Count > 0) return new(null, issues, []);
         var expanded = ScreenExpander.Expand(document, lookup);
+        expanded.SourceVersions = (document.Nodes ?? []).Where(node => node?.Type == "template" && node.TemplateKey is not null)
+            .GroupBy(node => node.TemplateKey!)
+            .ToDictionary(group => group.Key, group => lookup(group.Key, group.First().TemplateVersion)?.Version ?? 0);
         FreezeTemplateConnections(document, expanded);
         foreach (var issue in ScreenValidator.Validate(expanded, tags, ids, expandedDocument: true))
         {

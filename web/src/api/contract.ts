@@ -356,6 +356,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/realtime/freshness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    tagIds?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RealtimeFreshness"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/history": {
         parameters: {
             query?: never;
@@ -6302,6 +6339,119 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndustryPackRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndustryPackRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
                 };
             };
         };
@@ -12288,6 +12438,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/hmi/library/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/library/{id}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/library/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HmiLibraryPublishRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/library/{id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/hmi/layouts": {
         parameters: {
             query?: never;
@@ -13383,6 +13687,88 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/object-templates/{id}/bind-device/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObjectBindDeviceRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/object-templates/{id}/bind-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ObjectBindDeviceRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
                 };
             };
         };
@@ -16570,6 +16956,11 @@ export interface components {
             targetRevision: number | string;
             note: string;
         };
+        HmiLibraryPublishRequest: {
+            /** Format: int32 */
+            revision: number | string;
+            changeNote: null | string;
+        };
         HmiLibraryRequest: {
             key: string;
             name: string;
@@ -16664,6 +17055,27 @@ export interface components {
              * @default 0
              */
             conflicts: number | string;
+        };
+        IndustryPackDependency: {
+            packId?: string;
+            version?: string;
+        };
+        IndustryPackManifest: {
+            /** Format: int32 */
+            format?: number | string;
+            packId?: string;
+            name?: string;
+            version?: string;
+            /** Format: int32 */
+            schemaVersion?: number | string;
+            minProductVersion?: string;
+            dependencies?: components["schemas"]["IndustryPackDependency"][];
+            checksum?: string;
+            payload?: null | components["schemas"]["ProjectPackage"];
+        };
+        IndustryPackRequest: {
+            manifest: components["schemas"]["IndustryPackManifest"];
+            baseSha: null | string;
         };
         JsonElement: unknown;
         JsonObject: Record<string, never>;
@@ -16815,6 +17227,18 @@ export interface components {
             /** Format: int32 */
             version: number | string;
             instances: components["schemas"]["ObjectInstanceParameters"][];
+            /** @default false */
+            reuseExistingTags: boolean;
+        };
+        ObjectBindDeviceRequest: {
+            /** Format: int32 */
+            version: number | string;
+            name: string;
+            /** Format: int32 */
+            deviceId: number | string;
+            /** Format: int32 */
+            baseAddress: number | string;
+            startAddress: null | string;
         };
         ObjectInstanceParameters: {
             name: string;
@@ -16828,6 +17252,9 @@ export interface components {
             key?: string;
             /** Format: int32 */
             addressOffset?: number | string;
+            direction?: string;
+            required?: boolean;
+            aliases?: string[];
             properties?: components["schemas"]["Tag"];
         };
         ObjectTemplateDocument: {
@@ -17125,6 +17552,12 @@ export interface components {
         RealtimeBatchRequest: {
             tagIds: (number | string)[];
         };
+        RealtimeFreshness: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: int64 */
+            staleAfterMs: number | string;
+        };
         ReasonRequest: {
             reason: null | string;
         };
@@ -17314,8 +17747,14 @@ export interface components {
             height?: number | string;
             background?: string;
             nodes?: components["schemas"]["ScreenNode"][];
+            sourceVersions?: null | {
+                [key: string]: number | string;
+            };
             symbolAssets?: null | {
                 [key: string]: string;
+            };
+            styleClasses?: null | {
+                [key: string]: components["schemas"]["ScreenStyleClass"];
             };
             allowExternalImages?: null | boolean;
         };
@@ -17389,6 +17828,10 @@ export interface components {
             /** Format: int32 */
             alarmTagId?: null | number | string;
             templateKey?: null | string;
+            /** Format: int32 */
+            templateVersion?: null | number | string;
+            styleClass?: null | string;
+            hideOn?: null | string[];
             bindings?: null | components["schemas"]["ScreenBinding"][];
             bind?: null | string;
             alarmBind?: null | string;
@@ -17496,6 +17939,16 @@ export interface components {
             value: number | string;
             label: string;
             color: string;
+        };
+        ScreenStyleClass: {
+            color?: null | string;
+            activeColor?: null | string;
+            /** Format: double */
+            fontSize?: null | number | string;
+            /** Format: double */
+            borderWidth?: null | number | string;
+            /** Format: double */
+            radius?: null | number | string;
         };
         ScreenTagIndexEntry: {
             /** Format: int32 */
@@ -17993,6 +18446,21 @@ export interface components {
             /** Format: int64 */
             revision?: null | number | string;
         };
+        TagUsageComponent: {
+            nodeId: string;
+            nodeType: string;
+            nodeText: null | string;
+            field: string;
+        };
+        TagUsageLayoutRef: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            publishedName: null | string;
+            inDraft: boolean;
+            inPublished: boolean;
+            screenIds: (number | string)[];
+        };
         TagUsageRef: {
             category: string;
             /** Format: int32 */
@@ -18002,6 +18470,7 @@ export interface components {
             editable: boolean;
             /** @default false */
             requiresRepublish: boolean;
+            components?: null | components["schemas"]["TagUsageComponent"][];
         };
         TagUsageView: {
             /** Format: int32 */
@@ -18009,6 +18478,7 @@ export interface components {
             tagName: string;
             references: components["schemas"]["TagUsageRef"][];
             unreadable: boolean;
+            layouts?: null | components["schemas"]["TagUsageLayoutRef"][];
         };
         TraceabilityField: {
             name: string;
@@ -18507,6 +18977,7 @@ export interface operations {
                 pageSize?: number | string;
                 outcome?: components["schemas"]["TraceabilityOutcome"];
                 includeSimulated?: boolean;
+                duplicateOnly?: boolean;
             };
             header?: never;
             path?: never;

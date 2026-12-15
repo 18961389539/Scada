@@ -159,8 +159,10 @@ export const simulationApi = {
   reset: async (deviceId: number) => (await http.post(`/simulation/${deviceId}/reset`)).data
 }
 
-export interface TagUsageRef { category: string; id: number; name: string; detail?: string | null; editable: boolean; requiresRepublish?: boolean }
-export interface TagUsage { tagId: number; tagName: string; references: TagUsageRef[]; unreadable: boolean }
+export interface TagUsageComponent { nodeId: string; nodeType: string; nodeText?: string | null; field: string }
+export interface TagUsageRef { category: string; id: number; name: string; detail?: string | null; editable: boolean; requiresRepublish?: boolean; components?: TagUsageComponent[] | null }
+export interface TagUsageLayoutRef { id: number; name: string; publishedName?: string | null; inDraft: boolean; inPublished: boolean; screenIds: number[] }
+export interface TagUsage { tagId: number; tagName: string; references: TagUsageRef[]; unreadable: boolean; layouts?: TagUsageLayoutRef[] | null }
 export interface TagRebindResult { screens: number; templates: number; alarmRules: number; sequences: number; recipes: number; publishedScreens: TagUsageRef[] }
 
 export const tagApi = {
@@ -300,11 +302,22 @@ export const ruleApi = {
   shelves: async (history = false) => (await http.get<AlarmShelve[]>('/alarm-shelves', { params: { history } })).data
 }
 
+export interface RealtimeFreshness {
+  tagId: number
+  staleAfterMs: number
+}
+
 export const realtimeApi = {
   get: async (tagIds?: number[]) =>
     (
       await http.get<TagValue[]>('/realtime', {
         params: tagIds?.length ? { tagIds: tagIds.join(',') } : undefined
+      })
+    ).data,
+  freshness: async (tagIds: number[]) =>
+    (
+      await http.get<RealtimeFreshness[]>('/realtime/freshness', {
+        params: tagIds.length ? { tagIds: tagIds.join(',') } : undefined
       })
     ).data
 }

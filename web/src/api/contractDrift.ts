@@ -7,12 +7,12 @@ import type { components } from './contract'
 import type { AnnunciatorPanelInput } from './annunciators'
 import type { ScriptPreviewSample } from './calcJobs'
 import type { HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
-import type { SiteInfo, TagRebindResult, TagUsageRef } from './index'
+import type { RealtimeFreshness, SiteInfo, TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef } from './index'
 import type { KioskPlaylistRequest } from './kioskPlaylists'
 import type { ScreenTagIndexRow } from './screens'
 import type {
   ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
-  ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenTargetLine
+  ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenStyleClass, ScreenTargetLine
 } from '../screens/model'
 import type { SerialProfileInfo, SerialProfileInput, SerialProfileList } from './serialProfiles'
 import type { ObjectTemplateDocument } from './objectTemplates'
@@ -103,12 +103,16 @@ export type ContractDrift = [
   NoDrift<Drift<TraceabilityField, Schema['TraceabilityField']>>,
   NoDrift<Drift<TraceabilityScannerOptions, Schema['TraceabilityScannerOptions']>>,
   NoDrift<Drift<TraceabilityStatus, Schema['TraceabilityStatus']>>,
+  NoDrift<Drift<RealtimeFreshness, Schema['RealtimeFreshness']>>,
+  NoDrift<Drift<TagUsageComponent, Schema['TagUsageComponent']>>,
+  NoDrift<Drift<TagUsageLayoutRef, Schema['TagUsageLayoutRef']>>,
   NoDrift<Drift<SiteInfo, Schema['SiteInfoResponse']>>,
   NoDrift<Drift<SerialProfileInfo, Schema['SerialProfileResponse']>>,
   NoDrift<Drift<SerialProfileList, Schema['SerialProfileListResponse']>>,
   NoDrift<Drift<DeviceAcquisitionPathDraft, Schema['DevicePathDraft']>>,
   NoDrift<Drift<ScreenTagIndexRow, Schema['ScreenTagIndexEntry']>>,
   NoDrift<Drift<ScreenDocument, Schema['ScreenDocument']>>,
+  NoDrift<Drift<ScreenStyleClass, Schema['ScreenStyleClass']>>,
   // ownerId 是面板模板展开后前端用来关联内部节点的临时字段，保存前会被剥离，不属于传输契约。
   NoDrift<Drift<Omit<ScreenNode, 'ownerId'>, Schema['ScreenNode']>>,
   NoDrift<Drift<ScreenAction, Schema['ScreenAction']>>,

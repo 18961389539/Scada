@@ -13,6 +13,7 @@
       </div>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" data-test="diagnostics-action-error" />
+      <CommissioningCheck :device="device" :snapshot="snapshot ?? null" :diagnostics-error="error" />
       <template v-if="snapshot">
         <el-alert v-if="snapshot.configurationPending" :title="$t('collectorDiagnosticsDialog.configChangedWaitingCollectionTask')" type="info" :closable="false" />
         <el-alert v-if="snapshot.currentError" :title="snapshot.currentError" :type="snapshot.state === 'Offline' || snapshot.state === 'Faulted' ? 'error' : 'warning'" :closable="false" />
@@ -135,6 +136,7 @@ import { areaLabels, formatTime, formatValue, qualityLabels, qualityType } from 
 import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
 import ConnectionGuidance from './ConnectionGuidance.vue'
+import CommissioningCheck from './CommissioningCheck.vue'
 
 const props = defineProps<{ device: Device }>(), visible = defineModel<boolean>({ required: true })
 const result = ref<DiagnosticsPage | null>(null), snapshot = computed(() => result.value?.diagnostics)

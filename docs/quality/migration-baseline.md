@@ -1,19 +1,21 @@
 # 迁移链基线（squash）决策与操作说明
 
-> 状态：**2026-12-13 已完成基线重置**。Config / Runtime / History 三个上下文各保留 1 条基线迁移。
+> 状态：**2026-12-13 已完成基线重置**。Config / Runtime / History 三个上下文各保留 1 条基线迁移；Config 另有 2 条功能迁移（图库版本、行业包安装记录）。
 > 适用：`src/Scada.Data/Migrations/Config`、`Migrations/Runtime`、`Migrations/History`。
 
 ## 1. 当前基线
 
 | 库 | 条数 | 基线迁移 | 空库业务表数 |
 |---|---:|---|---:|
-| Config | 1 | `20261213121031_InitialCreate` | 58 |
+| Config | 3 | `20261213121031_InitialCreate` → `20261213132231_AddHmiLibraryVersions` → `20261213135205_AddInstalledIndustryPacks` | 60 |
 | Runtime | 1 | `20261213121035_InitialRuntime` | 40 |
 | History | 1 | `20261213121037_InitialHistory` | 4（另有 2 个触发器） |
 
+> 2026-12-13 在基线之上新增两个功能迁移：图库发布版本表、行业资源包安装记录。二者都不改变旧表语义。
+
 > 空库业务表数不含 EF 自带的 `__EFMigrationsHistory` 与 `__EFMigrationsLock`。
 
-迁移文件从 104 条（Config 78 + Runtime 20 + History 6）压缩为 3 条，Designer + 快照约 1.6 万行。
+迁移文件从 104 条（Config 78 + Runtime 20 + History 6）压缩为 3 条基线（Designer + 快照约 1.6 万行），随后新增 2 条功能迁移。
 
 ## 2. 重置依据
 

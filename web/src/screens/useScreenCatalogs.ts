@@ -1,5 +1,5 @@
 import { computed, ref, type ComputedRef } from 'vue'
-import { deviceApi, tagApi } from '../api'
+import { deviceApi, realtimeApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
 import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -30,6 +30,8 @@ export function useScreenCatalogs(ctx: { isDisposed: () => boolean; monitorMode:
   const tagsById = ref(new Map<number, Tag>())
   const tagCatalog = ref<'pending' | 'ready' | 'failed'>('pending')
   const tagError = ref('')
+  const freshnessById = ref(new Map<number, number>())
+  const freshnessError = ref('')
 
   function canControlBoundTag(tagId?: number | null): boolean {
     if (ctx.monitorMode()) return false
@@ -53,9 +55,11 @@ export function useScreenCatalogs(ctx: { isDisposed: () => boolean; monitorMode:
     return meta
   })
   const sampleMaxAge = computed(() => {
-    const intervals = new Map(devices.value.map(device => [device.id, device.pollIntervalMs]))
     const ages: Record<number, number> = {}
-    for (const tag of tagsById.value.values()) ages[tag.id] = Math.max(15000, (tag.kind === 'Calculated' ? tag.calculationIntervalMs ?? 0 : intervals.get(tag.deviceId ?? 0) ?? 0) * 3)
+    for (const tag of tagsById.value.values()) {
+      const staleAfterMs = freshnessById.value.get(tag.id)
+      if (staleAfterMs != null) ages[tag.id] = staleAfterMs
+    }
     return ages
   })
 
@@ -71,6 +75,23 @@ export function useScreenCatalogs(ctx: { isDisposed: () => boolean; monitorMode:
     return [...ids]
   }
 
+  async function loadFreshness(tags: Tag[]): Promise<void> {
+    if (!tags.length) { freshnessById.value = new Map(); freshnessError.value = ''; return }
+    try {
+      const rows = []
+      for (let offset = 0; offset < tags.length; offset += 200) {
+        rows.push(...await realtimeApi.freshness(tags.slice(offset, offset + 200).map(tag => tag.id)))
+      }
+      if (ctx.isDisposed()) return
+      freshnessById.value = new Map(rows.map(row => [row.tagId, row.staleAfterMs]))
+      freshnessError.value = ''
+    } catch (e) {
+      if (ctx.isDisposed()) return
+      freshnessById.value = new Map()
+      freshnessError.value = errorMessage(e, tr('screenMonitor.freshnessFailed'))
+    }
+  }
+
   async function loadTags(): Promise<void> {
     try {
       const ids = catalogTagIds()
@@ -79,6 +100,7 @@ export function useScreenCatalogs(ctx: { isDisposed: () => boolean; monitorMode:
       if (ctx.isDisposed()) return
       tagsById.value = new Map(tags.map(tag => [tag.id, tag]))
       tagCatalog.value = 'ready'; tagError.value = ''
+      await loadFreshness(tags)
     } catch (e) {
       if (ctx.isDisposed()) return
       tagsById.value = new Map()
@@ -96,5 +118,5 @@ export function useScreenCatalogs(ctx: { isDisposed: () => boolean; monitorMode:
     return devices.value.find(d => d.id === tag.deviceId)?.areaId == null
   }
 
-  return { auth, devices, deviceError, tagsById, tagCatalog, tagError, canControlBoundTag, needsDeviceCatalog, tagMeta, sampleMaxAge, loadTags, loadDevices, deviceCatalogBlocks }
+  return { auth, devices, deviceError, tagsById, tagCatalog, tagError, freshnessError, canControlBoundTag, needsDeviceCatalog, tagMeta, sampleMaxAge, loadTags, loadDevices, deviceCatalogBlocks }
 }

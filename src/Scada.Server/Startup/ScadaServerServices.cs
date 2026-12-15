@@ -132,6 +132,7 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Engine.Calculations.CalcJobConfiguration>();
         builder.Services.AddSingleton<Scada.Engine.Reports.ReportBuilder>();
         builder.Services.AddSingleton<Scada.Server.Projects.ProjectService>();
+        builder.Services.AddSingleton<Scada.Server.Projects.IndustryPackService>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportSigner>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportArchiveService>();
         // Prometheus 指标渲染：依赖走构造函数注入，端点只负责鉴权与内容类型。

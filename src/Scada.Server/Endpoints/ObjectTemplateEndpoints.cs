@@ -10,6 +10,7 @@ namespace Scada.Server.Endpoints;
 
 public sealed record ObjectTemplateSaveRequest(string Name, int Revision, ObjectTemplateDocument Document);
 public sealed record ObjectTemplatePublishRequest(int Revision);
+public sealed record ObjectBindDeviceRequest(int Version, string Name, int DeviceId, int BaseAddress, string? StartAddress);
 
 public static class ObjectTemplateEndpoints
 {
@@ -77,6 +78,17 @@ public static class ObjectTemplateEndpoints
             Run(async () => await service.PreviewCreateAsync(id, request, ct))).MarkReadOnlyQuery();
         templates.MapPost("/{id:int}/instantiate", (int id, ObjectBatchRequest request, HttpContext http, ObjectTemplateService service, ConfigReloader reloader, CancellationToken ct) =>
             Run(async () => { var result = await service.CreateAsync(id, request, http.User.GetUserId(), http.User.GetUserName(), ct); await reloader.ReloadAsync(ct); return result; })).MarkConfigurationWrite();
+        templates.MapPost("/{id:int}/bind-device/preview", (int id, ObjectBindDeviceRequest request, ObjectTemplateService service, CancellationToken ct) =>
+            Run(async () => await service.PreviewBindDeviceAsync(id, request.Version, new(request.Name, request.DeviceId, request.BaseAddress, request.StartAddress), ct))).Produces<object>(200).MarkReadOnlyQuery();
+        templates.MapPost("/{id:int}/bind-device", (int id, ObjectBindDeviceRequest request, HttpContext http, ObjectTemplateService service, ConfigReloader reloader, CancellationToken ct) =>
+            Run(async () =>
+            {
+                var result = await service.CreateAsync(id, new ObjectBatchRequest(request.Version,
+                    [new(request.Name, request.DeviceId, request.BaseAddress, request.StartAddress)], ReuseExistingTags: true),
+                    http.User.GetUserId(), http.User.GetUserName(), ct);
+                await reloader.ReloadAsync(ct);
+                return result;
+            })).Produces<object>(200).MarkConfigurationWrite();
 
         var instances = app.MapGroup("/api/object-instances").RequireAuthorization(AccessPolicies.GlobalConfigure);
         instances.MapGet("", async (int? templateId, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>

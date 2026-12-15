@@ -1,6 +1,8 @@
+import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
+  plugins: [vue()],
   test: {
     // 画面模型会经 i18n 读取 localStorage/document，用 jsdom 保持与浏览器一致的初始化环境。
     environment: 'jsdom',

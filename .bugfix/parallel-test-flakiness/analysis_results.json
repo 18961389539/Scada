@@ -1,0 +1,34 @@
+{
+  "preconditions": {
+    "inputs": {
+      "dataset_or_case": "Scada.Server.Tests 完整测试套件（795 个测试），多个测试类并行执行",
+      "size_or_boundary": "tests/Scada.Server.Tests/xunit.runner.json 使用原始并行配置 maxParallelThreads=8 且不串行化（parallelizeTestCollections=true）；当前被临时规避为 maxParallelThreads=1 / parallelizeTestCollections=false",
+      "other": "多个测试类/测试并发运行并访问共享静态状态、临时目录、临时数据库模板、监听端口或时间窗口"
+    },
+    "environments": {
+      "version": ".NET 10 SDK（global.json 固定 10.0.401），xUnit 2.9.3，Microsoft.NET.Test.Sdk 17.14.1",
+      "other": "Windows (win32)，Release 构建，dotnet test --no-build"
+    }
+  },
+  "expected_behavior": {
+    "description": "在 maxParallelThreads=8 且不串行化的并行配置下，连续多轮运行 Scada.Server.Tests 完整套件，795 个测试全部稳定通过（795/795 全绿），不应出现任何间歇性失败，也无需通过降低并行度或串行化来规避。"
+  },
+  "actual_behavior": {
+    "description": "并行执行完整套件时，ProtocolDeviceApiTests（OmronFins、Iec61850）、AnnunciatorApiTests.ConfigRequiresAreaConfigure_SilenceNeedsAck_AreaIsolation、LicenseTests.Service_Activates_Valid_License 出现间歇性失败；而单独运行对应测试类时均通过。此前将 xunit.runner.json 临时改为 maxParallelThreads=1 / parallelizeTestCollections=false 以规避该问题。"
+  },
+  "possible_root_cause": "报告指向测试并行下的共享状态竞争：tests/shared/TempCleanup.cs、TestDatabaseTemplate.cs、AuthorizationTests.Site、LicenseTests、AnnunciatorApiTests 等涉及的共享静态状态、临时目录、临时数据库模板、端口或时间窗口在并行执行时相互干扰（此为报告给出的诊断线索，尚无确认结论）。",
+  "reproduction_seed_snippet": "tests/Scada.Server.Tests/xunit.runner.json 关键并行配置（需恢复原始值）:\n  \"maxParallelThreads\": 8\n  \"parallelizeTestCollections\": true   （不串行化；当前被临时改为 false）\n\n间歇失败的测试用例锚点:\n  ProtocolDeviceApiTests —— OmronFins、Iec61850\n  AnnunciatorApiTests.ConfigRequiresAreaConfigure_SilenceNeedsAck_AreaIsolation\n  LicenseTests.Service_Activates_Valid_License",
+  "minimal_reproduction_steps": "1. 将 tests/Scada.Server.Tests/xunit.runner.json 恢复为 maxParallelThreads=8、parallelizeTestCollections=true。\n2. 在仓库根执行 dotnet build Scada.sln -c Release。\n3. 连续多轮执行 dotnet test tests/Scada.Server.Tests/Scada.Server.Tests.csproj -c Release --no-build。\n4. 观察 ProtocolDeviceApiTests（OmronFins、Iec61850）、AnnunciatorApiTests.ConfigRequiresAreaConfigure_SilenceNeedsAck_AreaIsolation、LicenseTests.Service_Activates_Valid_License 是否间歇失败；并对上述类单独 --filter 运行，确认单类通过以对比出并行相关的失败。",
+  "log_excerpt": "",
+  "log_evidence": {
+    "log_path": "",
+    "start_line": "",
+    "end_line": "",
+    "summary": "",
+    "content": ""
+  },
+  "workflow_readiness": {
+    "decision": "PASS",
+    "missing_or_insufficient_information": ""
+  }
+}

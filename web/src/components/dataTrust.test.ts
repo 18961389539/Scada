@@ -22,4 +22,16 @@ describe('deriveDataTrustState', () => {
   it('全部正常时为实时状态', () => {
     expect(deriveDataTrustState({ hasValue: true, quality: 'Good', stale: false, unreadCount: 0, connected: true })).toBe('live')
   })
+
+  it('快照无法核实与坏值、过期分开', () => {
+    expect(deriveDataTrustState({ hasValue: true, quality: 'Good', unverified: true, connected: true })).toBe('unverified')
+  })
+
+  it('重连后还没收到新值时不显示实时', () => {
+    expect(deriveDataTrustState({ hasValue: true, quality: 'Good', receivedSinceReconnect: false, connected: true })).toBe('waiting')
+  })
+
+  it('坏质量优先于快照未核实', () => {
+    expect(deriveDataTrustState({ hasValue: true, quality: 'Bad', unverified: true, connected: true })).toBe('bad-quality')
+  })
 })

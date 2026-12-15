@@ -3,7 +3,7 @@ import type { AlarmRule, Tag } from '../types'
 import type { ScreenDocument } from '../screens/model'
 export interface ObjectTemplateDocument {
   schemaVersion: number
-  tags: { key: string; addressOffset: number; properties: Tag }[]
+  tags: { key: string; addressOffset: number; direction?: string; required?: boolean; aliases?: string[]; properties: Tag }[]
   alarms: { key: string; tagKey: string; properties: AlarmRule }[]
   panel: ScreenDocument; bindings: Record<string, string>; actionBindings: Record<string, string>
 }
@@ -25,8 +25,10 @@ export const objectTemplateApi = {
   validate: async (document: ObjectTemplateDocument) => (await http.post<{ errors: string[] }>('/object-templates/validate', document)).data.errors,
   publish: async (id: number, revision: number) => (await http.post<{ revision: number; latestVersion: number }>(`/object-templates/${id}/publish`, { revision })).data,
   remove: async (id: number, revision: number) => http.delete(`/object-templates/${id}`, { params: { revision } }),
-  previewCreate: async (id: number, version: number, instances: InstanceParameters[]) => (await http.post<BatchPlan>(`/object-templates/${id}/instantiate/preview`, { version, instances })).data,
-  instantiate: async (id: number, version: number, instances: InstanceParameters[]) => (await http.post<{ id: number; name: string; screenId: number }[]>(`/object-templates/${id}/instantiate`, { version, instances })).data,
+  previewCreate: async (id: number, version: number, instances: InstanceParameters[], reuseExistingTags = false) => (await http.post<BatchPlan>(`/object-templates/${id}/instantiate/preview`, { version, instances, reuseExistingTags })).data,
+  instantiate: async (id: number, version: number, instances: InstanceParameters[], reuseExistingTags = false) => (await http.post<{ id: number; name: string; screenId: number }[]>(`/object-templates/${id}/instantiate`, { version, instances, reuseExistingTags })).data,
+  previewBindDevice: async (id: number, version: number, parameters: InstanceParameters) => (await http.post<{ signals: { key: string; name: string; direction: string; required: boolean; status: string; tagId: number | null; tagName: string | null; dataType: string; writable: boolean }[]; errors: string[]; canApply: boolean }>(`/object-templates/${id}/bind-device/preview`, { version, ...parameters })).data,
+  bindDevice: async (id: number, version: number, parameters: InstanceParameters) => (await http.post(`/object-templates/${id}/bind-device`, { version, ...parameters })).data,
   instances: async () => (await http.get<ObjectInstance[]>('/object-instances')).data,
   previewUpgrade: async (instance: ObjectInstance, version: number, resolutions: Record<string, string>) => (await http.post<ObjectPlan>(`/object-instances/${instance.id}/upgrade/preview`, { version, revision: instance.revision, resolutions })).data,
   upgrade: async (items: UpgradeInput[]) => (await http.post('/object-instances/upgrade', { items })).data,

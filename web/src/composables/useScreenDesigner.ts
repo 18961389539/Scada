@@ -670,7 +670,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     setBatchActionType, setActionType, syncBindings, batchActionType, batchShowsTarget, batchShowsCommand, batchShowFontSize,
     arrangeOperations, arrange,
     resetAppearance, resetData, resetAction, resetAnimation,
-    showEnglishText, englishText, builtinSymbols, userSymbols, symbolName,
+    showEnglishText, englishText, builtinSymbols, userSymbols, templates, symbolName,
     showFontSize, defaultFontSizes, commit, commitField,
     showStyleSection, showTextStyle, setAlign, setStyleFlag, showShapeStyle, setStyleNumber,
     hasTypeSection, hasDataSection, hasActionSection, isControlSelected,

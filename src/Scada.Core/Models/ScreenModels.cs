@@ -12,9 +12,22 @@ public sealed class ScreenDocument
     public double Height { get; set; } = 720;
     public string Background { get; set; } = "#101b2d";
     public List<ScreenNode> Nodes { get; set; } = [];
+    // 发布时记录实际采用的图库版本（模板键 → 版本号），供审计与升级影响面使用。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, int>? SourceVersions { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? SymbolAssets { get; set; }
+    // 共享样式类：节点按名称引用，颜色/字号/圆角等在运行时统一解析。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, ScreenStyleClass>? StyleClasses { get; set; }
     // 默认只允许站内图片或本地上传图片；启用后允许 http(s) 外链（离线大屏或不希望外发请求时保持关闭）。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? AllowExternalImages { get; set; }
+}
+
+public sealed class ScreenStyleClass
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Color { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ActiveColor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? FontSize { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? BorderWidth { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? Radius { get; set; }
 }
 
 public sealed class ScreenNode
@@ -43,6 +56,11 @@ public sealed class ScreenNode
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? AlarmTagId { get; set; }
     // template：引用图库模板（按键），Bindings 把模板占位符绑定到本实例的测点。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? TemplateKey { get; set; }
+    // 为空表示草稿跟随最新发布版本；发布时把实际版本写入 SourceVersions。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? TemplateVersion { get; set; }
+    // 共享样式类名称与多终端隐藏档位（desktop/tablet/mobile）。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? StyleClass { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? HideOn { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ScreenBinding>? Bindings { get; set; }
     // 仅模板内部图元：输入测点占位符（实例化时由 Bindings 解析为 TagId）。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Bind { get; set; }
@@ -139,7 +157,7 @@ public sealed class ScreenBinding
 }
 
 // 图库模板定义（运行时展开用）。
-public sealed record HmiTemplateDefinition(string Key, double Width, double Height, IReadOnlyList<ScreenNode> Nodes, IReadOnlyList<string> Placeholders);
+public sealed record HmiTemplateDefinition(string Key, int Version, double Width, double Height, IReadOnlyList<ScreenNode> Nodes, IReadOnlyList<string> Placeholders);
 
 // 模板实例展开：模板内部图元按实例框缩放平移，编号为 “实例--内部”，占位符按实例绑定解析为测点。
 // 草稿使用当前图库，发布时将展开结果固化，运行与控制均不再读取可变模板。
@@ -152,16 +170,16 @@ public static class ScreenExpander
     private static ScreenNode CloneRuntimeFields(ScreenNode inner) =>
         JsonSerializer.Deserialize<ScreenNode>(JsonSerializer.Serialize(inner, CloneOptions), CloneOptions) ?? new ScreenNode();
 
-    public static ScreenDocument Expand(ScreenDocument document, Func<string, HmiTemplateDefinition?> lookup)
+    public static ScreenDocument Expand(ScreenDocument document, Func<string, int?, HmiTemplateDefinition?> lookup)
     {
-        var result = new ScreenDocument { SchemaVersion = document.SchemaVersion, Width = document.Width, Height = document.Height, Background = document.Background, Nodes = [], AllowExternalImages = document.AllowExternalImages };
+        var result = new ScreenDocument { SchemaVersion = document.SchemaVersion, Width = document.Width, Height = document.Height, Background = document.Background, Nodes = [], AllowExternalImages = document.AllowExternalImages, SourceVersions = document.SourceVersions };
         foreach (var node in document.Nodes ?? [])
         {
             if (node?.Type != "template") { if (node is not null) result.Nodes.Add(node); continue; }
             // 隐藏的模板实例整棵不展开：运行时按 node.Hidden 过滤（ScreenCanvas），
             // 展开后实例节点本身消失，若继续展开内部图元，组态时隐藏的模板会在发布后整块显示出来。
             if (node.Hidden == true) continue;
-            var template = node.TemplateKey is null ? null : lookup(node.TemplateKey);
+            var template = node.TemplateKey is null ? null : lookup(node.TemplateKey, node.TemplateVersion);
             if (template is null) continue;
             var sx = node.Width / template.Width; var sy = node.Height / template.Height;
             var bindings = (node.Bindings ?? []).Where(x => x.Key is not null).GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.First().TagId);
@@ -179,6 +197,7 @@ public static class ScreenExpander
                 copy.Locked = null;
                 copy.GroupId = null;
                 copy.TemplateKey = null;
+                copy.TemplateVersion = null;
                 copy.Bindings = null;
                 copy.Bind = null;
                 copy.AlarmBind = null;
@@ -210,12 +229,12 @@ public static class ScreenExpander
     }
 
     // 模板实例自身的校验：模板存在、每个占位符都已绑定。
-    public static IEnumerable<ScreenIssue> InstanceIssues(ScreenDocument document, Func<string, HmiTemplateDefinition?> lookup)
+    public static IEnumerable<ScreenIssue> InstanceIssues(ScreenDocument document, Func<string, int?, HmiTemplateDefinition?> lookup)
     {
         foreach (var node in document.Nodes ?? [])
         {
             if (node?.Type != "template") continue;
-            var template = node.TemplateKey is null ? null : lookup(node.TemplateKey);
+            var template = node.TemplateKey is null ? null : lookup(node.TemplateKey, node.TemplateVersion);
             if (template is null) { yield return new(node.Id, $"模板 {node.TemplateKey} 不存在"); continue; }
             var bound = (node.Bindings ?? []).Where(x => x.TagId is not null).Select(x => x.Key).ToHashSet();
             var missing = template.Placeholders.Where(p => !bound.Contains(p)).ToList();

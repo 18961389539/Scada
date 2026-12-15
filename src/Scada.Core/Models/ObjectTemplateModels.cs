@@ -20,6 +20,11 @@ public sealed class ObjectTagDefinition
 {
     public string Key { get; set; } = string.Empty;
     public int AddressOffset { get; set; }
+    // 设备接口语义：read=只读反馈、write=只写控制、readwrite=读写；Required 缺省为必须有反馈/控制信号。
+    public string Direction { get; set; } = "";
+    public bool Required { get; set; } = true;
+    // 现场已有测点的别名，用于按设备一次匹配整组信号（不区分大小写）。
+    public List<string> Aliases { get; set; } = [];
     public Tag Properties { get; set; } = new() { DeviceId = 1 };
 }
 
@@ -78,6 +83,11 @@ public static partial class ObjectTemplateValidator
         {
             if (item is null || !ValidKey(item.Key) || !keys.Add(item.Key)) { errors.Add("测点逻辑键无效或重复"); continue; }
             if (item.Properties is null) { errors.Add($"{item.Key} 测点定义不能为空"); continue; }
+            var direction = EffectiveDirection(item);
+            if (direction is not ("read" or "write" or "readwrite")) errors.Add($"{item.Key} 信号方向须为 read、write 或 readwrite");
+            if (direction is "write" or "readwrite" && !item.Properties.Writable) errors.Add($"{item.Key} 为{(direction == "write" ? "只写" : "读写")}信号，测点必须允许写入");
+            if (item.Aliases is null || item.Aliases.Count > 20 || item.Aliases.Any(alias => string.IsNullOrWhiteSpace(alias) || alias.Length > 50))
+                errors.Add($"{item.Key} 别名须为 0～20 个不超过 50 字符的非空字符串");
             var tag = ObjectTemplateJson.Copy(item.Properties);
             tag.Id = tags.Count + 1; tag.DeviceId = 1;
             BindTemplateAddress(tag, item.AddressOffset, "example");
@@ -251,6 +261,9 @@ public static partial class ObjectTemplateValidator
         if (!string.IsNullOrWhiteSpace(bind)) return bind;
         return id is not null && map.TryGetValue(id, out var key) && !string.IsNullOrWhiteSpace(key) ? key : null;
     }
+
+    public static string EffectiveDirection(ObjectTagDefinition item) =>
+        string.IsNullOrWhiteSpace(item.Direction) ? (item.Properties.Writable ? "readwrite" : "read") : item.Direction;
 
     public static bool ValidKey(string? key) => key is not null && KeyPattern().IsMatch(key);
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9_-]{0,63}$")]

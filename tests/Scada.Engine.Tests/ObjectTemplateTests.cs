@@ -320,6 +320,44 @@ public class ObjectTemplateTests
         Assert.Single(await check.ObjectInstances.ToListAsync());
     }
 
+    [Fact]
+    public void SignalContractRejectsWriteOnReadonlyAndMissingRequiredFeedback()
+    {
+        var doc = ObjectTemplateExamples.Pump();
+        doc.Tags.Single(x => x.Key == "frequency").Direction = "write";
+        doc.Tags.Single(x => x.Key == "frequency").Properties.Writable = false;
+        Assert.Contains(ObjectTemplateValidator.Validate(doc), x => x.Contains("必须允许写入"));
+        doc = ObjectTemplateExamples.Pump();
+        doc.Tags.Single(x => x.Key == "fault").Required = true;
+        doc.Tags.Single(x => x.Key == "fault").Direction = "read";
+        Assert.DoesNotContain(ObjectTemplateValidator.Validate(doc), x => x.Contains("必须允许写入"));
+    }
+
+    [Fact]
+    public async Task BindDeviceReusesExistingTagsInsteadOfCreatingDuplicates()
+    {
+        await using var rig = await Rig.CreateAsync();
+        await using (var db = rig.Factory.CreateDbContext())
+        {
+            db.Devices.Add(new Device { Id = 2, Name = "PumpPLC", Enabled = false });
+            db.Tags.AddRange(
+                new Tag { DeviceId = 2, Name = "P01.运行", Area = TagArea.Coil, DataType = TagDataType.Bool, Writable = true, Address = 0 },
+                new Tag { DeviceId = 2, Name = "P01.频率", Area = TagArea.HoldingRegister, DataType = TagDataType.Float, Writable = true, Address = 100 },
+                new Tag { DeviceId = 2, Name = "P01.故障代码", Area = TagArea.HoldingRegister, DataType = TagDataType.UInt16, Writable = false, Address = 102 });
+            await db.SaveChangesAsync();
+        }
+        var preview = await rig.Service.PreviewBindDeviceAsync(rig.TemplateId, 1, new("P01", 2, 100), default);
+        var previewJson = ObjectTemplateJson.Write(preview);
+        Assert.DoesNotContain("\"status\":\"create\"", previewJson);
+        Assert.Contains("\"status\":\"reuse\"", previewJson);
+        Assert.Contains("\"canApply\":true", previewJson);
+        await rig.Service.CreateAsync(rig.TemplateId, new ObjectBatchRequest(1, [new("P01", 2, 100)], ReuseExistingTags: true), null, "test", default);
+        await using var check = rig.Factory.CreateDbContext();
+        Assert.Equal(3, await check.Tags.CountAsync());
+        Assert.Single(await check.ObjectInstances.ToListAsync());
+        Assert.Equal(2, (await check.ObjectInstances.SingleAsync()).DeviceId);
+    }
+
     private static Tag RateTag(int rate) => new()
     {
         DeviceId = 1, Name = "r" + rate, Area = TagArea.HoldingRegister, Address = rate,

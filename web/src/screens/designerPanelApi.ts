@@ -60,6 +60,7 @@ export interface DesignerPanelApi {
   englishText: WritableComputedRef<string>
   builtinSymbols: BuiltinSymbol[]
   userSymbols: ComputedRef<LibraryItem[]>
+  templates: ComputedRef<LibraryItem[]>
   symbolName: (symbol: BuiltinSymbol) => string
   showFontSize: ComputedRef<boolean>
   defaultFontSizes: Partial<Record<NodeType, number>>

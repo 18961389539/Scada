@@ -102,22 +102,22 @@ export function typesWith(feature: NodeFeature): NodeType[] {
 
 // cleanNode 字段分组：保存前删除空扩展字段，保持与旧格式逐字一致。
 export type NullableNodeField =
-  | 'symbol' | 'alarmTagId' | 'templateKey' | 'bindings' | 'bind' | 'alarmBind' | 'texts' | 'tags'
+  | 'symbol' | 'alarmTagId' | 'templateKey' | 'templateVersion' | 'styleClass' | 'hideOn' | 'bindings' | 'bind' | 'alarmBind' | 'texts' | 'tags'
   | 'tagBinds' | 'animationBind' | 'windowSec' | 'lineId' | 'animation' | 'ownerId' | 'points' | 'states'
   | 'source' | 'target' | 'commands' | 'releaseValue' | 'pulseMs' | 'maxHoldMs' | 'resetMode'
   | 'silenceMinutes' | 'recipeTemplateId' | 'fontSize' | 'align' | 'opacity' | 'borderWidth' | 'radius'
   | 'groupId' | 'gaugeBands' | 'setpoint' | 'tableColumns' | 'chartOptions'
-export type EmptyCollectionField = 'bindings' | 'tags' | 'tagBinds' | 'gaugeBands' | 'tableColumns'
+export type EmptyCollectionField = 'bindings' | 'tags' | 'tagBinds' | 'gaugeBands' | 'tableColumns' | 'hideOn'
 export type EmptyObjectField = 'texts' | 'chartOptions'
 export type FalseyNodeFlag = 'wrap' | 'autoFit' | 'bold' | 'locked' | 'hidden'
 
 export const NULLABLE_NODE_FIELDS: readonly NullableNodeField[] = [
-  'symbol', 'alarmTagId', 'templateKey', 'bindings', 'bind', 'alarmBind', 'texts', 'tags', 'tagBinds',
+  'symbol', 'alarmTagId', 'templateKey', 'templateVersion', 'styleClass', 'hideOn', 'bindings', 'bind', 'alarmBind', 'texts', 'tags', 'tagBinds',
   'animationBind', 'windowSec', 'lineId', 'animation', 'ownerId', 'points', 'states', 'source', 'target',
   'commands', 'releaseValue', 'pulseMs', 'maxHoldMs', 'resetMode', 'silenceMinutes', 'recipeTemplateId',
   'fontSize', 'align', 'opacity', 'borderWidth', 'radius', 'groupId', 'gaugeBands', 'setpoint',
   'tableColumns', 'chartOptions'
 ]
-export const EMPTY_COLLECTION_FIELDS: readonly EmptyCollectionField[] = ['bindings', 'tags', 'tagBinds', 'gaugeBands', 'tableColumns']
+export const EMPTY_COLLECTION_FIELDS: readonly EmptyCollectionField[] = ['bindings', 'tags', 'tagBinds', 'gaugeBands', 'tableColumns', 'hideOn']
 export const EMPTY_OBJECT_FIELDS: readonly EmptyObjectField[] = ['texts', 'chartOptions']
 export const FALSEY_NODE_FLAGS: readonly FalseyNodeFlag[] = ['wrap', 'autoFit', 'bold', 'locked', 'hidden']
