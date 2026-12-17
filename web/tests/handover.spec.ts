@@ -56,4 +56,6 @@ test('handover keeps sections independent and shows long-running active alarms',
   await expect(page.locator('[data-test="handover-lockouts-error"]')).toContainText('挂牌读取失败')
   await expect(page.locator('[data-test="handover-section-errors"]')).toBeVisible()
   await expect(page.locator('[data-test="handover-unacked"]')).toBeVisible()
+  await expect(page.locator('[data-test="handover-capture-exceptions-section"]')).toBeVisible()
+  await expect(page.locator('[data-test="handover-quality-section"]')).toBeVisible()
 })

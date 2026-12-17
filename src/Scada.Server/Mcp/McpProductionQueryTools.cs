@@ -123,7 +123,7 @@ public sealed class McpProductionQueryTools(
             if (values.Count > 100 || values.Any(value => value is null || !double.IsFinite(value.Value)))
                 throw new McpException("Traceability values exceed 100 fields or contain invalid data.");
             return new TraceabilityRecordResponse(x.Id, x.JobId, x.JobName, x.Sn,
-                DateTimeOffset.FromUnixTimeMilliseconds(x.Ts), x.Acknowledged, x.Outcome, values, x.Simulated);
+                DateTimeOffset.FromUnixTimeMilliseconds(x.Ts), null, x.Acknowledged, x.Outcome, values, x.Simulated);
         }).ToArray();
         return new(items, rows.Count > limit ? rows[limit - 1].Id : null);
     }

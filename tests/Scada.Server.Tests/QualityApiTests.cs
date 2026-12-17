@@ -77,7 +77,8 @@ public sealed class QualityApiTests : IClassFixture<AuthorizationTests.Site>
                 result = "Failed", defectCodeId = codeId, inspector = "cfgA", ts = now, note = "复核" })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await cfgA.PutAsJsonAsync($"/api/quality/inspections/{failedId}",
             new { sn = "X", batchNo = "B1", product = "P1", areaId = _site.AreaA, deviceId = (int?)null, tagId = (int?)null,
-                result = "Failed", defectCodeId = codeId, inspector = "cfgA", ts = now, note = "复核", amendmentReason = "复核结果" })).StatusCode);
+                result = "Failed", defectCodeId = codeId, inspector = "cfgA", ts = now, note = "复核", amendmentReason = "复核结果",
+                expectedVersion = failed.GetProperty("version").GetInt64() })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await cfgA.DeleteAsync($"/api/quality/defect-codes/{codeId}")).StatusCode);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await cfgA.DeleteAsync($"/api/quality/inspections/{failedId}")).StatusCode);
@@ -191,7 +192,8 @@ public sealed class QualityApiTests : IClassFixture<AuthorizationTests.Site>
         await Task.Delay(20);
         var updated = await Json(await cfgA.PutAsJsonAsync($"/api/quality/inspections/{id}",
             new { sn = created.GetProperty("sn").GetString(), batchNo = "RB", product, areaId = _site.AreaA, deviceId = (int?)null, tagId = (int?)null,
-                result = "Failed", defectCodeId = codeId, inspector = "cfgA", ts = created.GetProperty("ts").GetInt64(), note = "已复核", amendmentReason = "批次号更正" }));
+                result = "Failed", defectCodeId = codeId, inspector = "cfgA", ts = created.GetProperty("ts").GetInt64(), note = "已复核", amendmentReason = "批次号更正",
+                expectedVersion = created.GetProperty("version").GetInt64() }));
         Assert.Equal("cfgA", updated.GetProperty("updatedBy").GetString());
         Assert.Equal("批次号更正", updated.GetProperty("amendmentReason").GetString());
         Assert.True(updated.GetProperty("updatedTs").GetInt64() > updated.GetProperty("createdTs").GetInt64());

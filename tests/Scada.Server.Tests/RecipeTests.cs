@@ -70,7 +70,9 @@ public sealed class RecipeTests : IClassFixture<ControlTests.ControlSite>
         {
             templateId = tid, name = "产品A", values = new[] { new { key = "temp", value = v[0] }, new { key = "press", value = v[1] }, new { key = "time", value = v[2] } }, note = "初版"
         }));
-        return (tid, recipe.GetProperty("recipe").GetProperty("id").GetInt32(), tags, name);
+        var rid = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/publish", new { }));
+        return (tid, rid, tags, name);
     }
 
     private async Task<JsonElement> WaitDownloadAsync(HttpClient c, int id)
@@ -290,5 +292,223 @@ public sealed class RecipeTests : IClassFixture<ControlTests.ControlSite>
         Assert.Equal("upload", confirmed.GetProperty("recipe").GetProperty("source").GetString());
         Assert.Contains("仿真", confirmed.GetProperty("recipe").GetProperty("note").GetString());
         _ = rid;
+    }
+
+    [Fact]
+    public async Task ConfirmationAcceptsFieldDriftWithinParameterTolerance()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (_, rid, tags, _) = await SetupAsync(admin);
+        var check = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/check", new { version = 0 }));
+        Set(tags[0], 1.2);
+        var started = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/download",
+            new { version = 0, confirmed = true, challenge = check.GetProperty("confirmationChallenge").GetString() }));
+        var d = await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32());
+        Assert.Equal("Completed", d.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task DownloadsAttentionFilterReturnsOnlyPartialOrFailedWrites()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (tid, rid, _, _) = await SetupAsync(admin);
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        Assert.Equal("Completed", (await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32())).GetProperty("status").GetString());
+        await using (var runtime = await Runtime.CreateDbContextAsync())
+        {
+            runtime.RecipeDownloads.Add(new RecipeDownload
+            {
+                RecipeId = rid, RecipeName = "产品A", Version = 1, TemplateId = tid, AreaId = _site.AreaA,
+                Status = RecipeDownloadStatus.PartiallyApplied, RequestedBy = "admin", CreatedTs = ScadaTime.NowMs(), Written = 1,
+                ResultsJson = JsonSerializer.Serialize(new List<RecipeParameterResult>
+                {
+                    new() { Key = "temp", Name = "温度", TagId = _site.TagA, Target = 120, Status = "unknown", Message = "结果未知" }
+                }, RecipeService.Json)
+            });
+            await runtime.SaveChangesAsync();
+        }
+        var attention = await Ok(await admin.GetAsync($"/api/recipes/downloads?attentionOnly=true&recipeId={rid}"));
+        Assert.Single(attention.EnumerateArray());
+        Assert.Equal("PartiallyApplied", attention[0].GetProperty("status").GetString());
+        Assert.Equal(1, attention[0].GetProperty("unknownCount").GetInt32());
+        var all = await Ok(await admin.GetAsync($"/api/recipes/downloads?recipeId={rid}"));
+        Assert.Equal(2, all.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task NeverPublishedRecipeIsBadRequestAndRetiredRecipeIsConflict()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var tag = await TagAsync(admin, "未发布配方");
+        var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "未发布模板" + U(), areaId = _site.AreaA, dualApproval = false,
+            parameters = new[] { new { key = "temp", name = "温度", tagId = tag, unit = "℃", min = 0, max = 200 } }
+        }));
+        var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+        {
+            templateId = template.GetProperty("id").GetInt32(), name = "未发布配方" + U(),
+            values = new[] { new { key = "temp", value = 100 } }, note = ""
+        }));
+        var rid = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await admin.PostAsJsonAsync($"/api/recipes/{rid}/download", new { version = 0, confirmed = true })).StatusCode);
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/publish", new { }));
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        Assert.Equal("Completed", (await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32())).GetProperty("status").GetString());
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/retire", new { }));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DownloadRecipeAsync(rid, 0)).StatusCode);
+    }
+
+    [Fact]
+    public async Task CheckExposesToleranceLastDownloadAndStructuredRefusals()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (_, rid, tags, _) = await SetupAsync(admin);
+        var initial = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/check", new { version = 0 }));
+        Assert.Equal(JsonValueKind.Null, initial.GetProperty("lastDownload").ValueKind);
+        var initialTemp = initial.GetProperty("parameters").EnumerateArray().Single(x => x.GetProperty("key").GetString() == "temp");
+        Assert.Equal(JsonValueKind.Null, initialTemp.GetProperty("lastValue").ValueKind);
+        Assert.Equal(0, initialTemp.GetProperty("refusalItems").GetArrayLength());
+        Assert.True(initialTemp.GetProperty("currentTolerance").GetDouble() > 0);
+
+        var lockout = await Ok(await admin.PostAsJsonAsync("/api/control/lockouts", new { tagId = tags[1], kind = "NoOperate", reason = "检修" }));
+        var blocked = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/check", new { version = 0 }));
+        Assert.False(blocked.GetProperty("ok").GetBoolean());
+        var blockedPress = blocked.GetProperty("parameters").EnumerateArray().Single(x => x.GetProperty("key").GetString() == "press");
+        Assert.Contains(blockedPress.GetProperty("refusalItems").EnumerateArray(), item => item.GetProperty("code").GetString() == "lockout.noOperate");
+        await Ok(await admin.PostAsJsonAsync($"/api/control/lockouts/{lockout.GetProperty("id").GetInt32()}/remove", new { reason = "完成" }));
+
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        Assert.Equal("Completed", (await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32())).GetProperty("status").GetString());
+        var after = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/check", new { version = 0 }));
+        Assert.NotEqual(JsonValueKind.Null, after.GetProperty("lastDownload").ValueKind);
+        Assert.Equal(started.GetProperty("id").GetInt32(), after.GetProperty("lastDownload").GetProperty("id").GetInt32());
+        var afterTemp = after.GetProperty("parameters").EnumerateArray().Single(x => x.GetProperty("key").GetString() == "temp");
+        Assert.Equal(120, afterTemp.GetProperty("lastValue").GetDouble());
+    }
+
+    [Fact]
+    public async Task DownloadRejectsWhenFieldValueChangedBeyondToleranceAfterConfirmation()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (_, rid, tags, _) = await SetupAsync(admin);
+        var check = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/check", new { version = 0 }));
+        Set(tags[0], 100);
+        var d = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/download",
+            new { version = 0, confirmed = true, challenge = check.GetProperty("confirmationChallenge").GetString() }));
+        Assert.Equal("Rejected", d.GetProperty("status").GetString());
+        Assert.Contains("核对结果已变化", d.GetProperty("message").GetString());
+        Assert.Equal(0, Collector.Count(tags[0]));
+    }
+
+    [Fact]
+    public async Task PartialDownloadCanBeVerifiedOnceWithCountsAndCheckedTime()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (_, rid, tags, _) = await SetupAsync(admin);
+        lock (Collector.Writes) Collector.Fail.Add(tags[1]);
+        try
+        {
+            var started = await Ok(await op.DownloadRecipeAsync(rid, 0));
+            var d = await WaitDownloadAsync(op, started.GetProperty("id").GetInt32());
+            Assert.Equal("PartiallyApplied", d.GetProperty("status").GetString());
+            Assert.Equal(1, d.GetProperty("doneCount").GetInt32());
+            Assert.Equal(1, d.GetProperty("failedCount").GetInt32());
+            Assert.True(d.GetProperty("needsFieldCheck").GetBoolean());
+            Assert.NotEqual(JsonValueKind.Null, d.GetProperty("results")[0].GetProperty("checkedTs").ValueKind);
+            var id = d.GetProperty("id").GetInt32();
+            var missingNote = await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 2, note = "" });
+            Assert.Equal(HttpStatusCode.BadRequest, missingNote.StatusCode);
+            var verified = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 2, note = "已按现场恢复压力" }));
+            Assert.Equal("Adjusted", verified.GetProperty("verifyResult").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(verified.GetProperty("verifiedBy").GetString()));
+            Assert.NotEqual(JsonValueKind.Null, verified.GetProperty("verifiedTs").ValueKind);
+            var again = await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 1 });
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+        }
+        finally { lock (Collector.Writes) Collector.Fail.Remove(tags[1]); }
+    }
+
+    [Fact]
+    public async Task CompletedDownloadRejectsFieldVerification()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (_, rid, _, _) = await SetupAsync(admin);
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        var d = await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32());
+        Assert.Equal("Completed", d.GetProperty("status").GetString());
+        Assert.False(d.GetProperty("needsFieldCheck").GetBoolean());
+        var verify = await admin.PostAsJsonAsync($"/api/recipes/downloads/{d.GetProperty("id").GetInt32()}/verify", new { result = 1 });
+        Assert.Equal(HttpStatusCode.Conflict, verify.StatusCode);
+    }
+
+    [Fact]
+    public async Task DraftVersionCannotBeDownloadedUntilPublished()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (tid, rid, _, _) = await SetupAsync(admin);
+        var v2 = await Ok(await admin.PutAsJsonAsync($"/api/recipes/{rid}", new
+        {
+            templateId = tid, name = "产品A", version = 1, note = "草稿",
+            values = new[] { new { key = "temp", value = 130 }, new { key = "press", value = 50 }, new { key = "time", value = 300 } }
+        }));
+        Assert.Equal(2, v2.GetProperty("recipe").GetProperty("version").GetInt32());
+        Assert.Equal(1, v2.GetProperty("recipe").GetProperty("publishedVersion").GetInt32());
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DownloadRecipeAsync(rid, 2)).StatusCode);
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        var done = await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32());
+        Assert.Equal("Completed", done.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task PublishRetireRestoreLifecycle()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (tid, rid, _, _) = await SetupAsync(admin);
+        await Ok(await admin.PutAsJsonAsync($"/api/recipes/{rid}", new
+        {
+            templateId = tid, name = "产品A", version = 1, note = "v2",
+            values = new[] { new { key = "temp", value = 130 }, new { key = "press", value = 50 }, new { key = "time", value = 300 } }
+        }));
+        var published = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/2/publish", new { }));
+        Assert.Equal(2, published.GetProperty("publishedVersion").GetInt32());
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        Assert.Equal("Completed", (await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32())).GetProperty("status").GetString());
+        var retired = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/retire", new { }));
+        Assert.Equal(JsonValueKind.Null, retired.GetProperty("publishedVersion").ValueKind);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DownloadRecipeAsync(rid, 0)).StatusCode);
+        var restored = await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/restore", new { }));
+        Assert.Equal(3, restored.GetProperty("version").GetInt32());
+        Assert.Equal("Draft", restored.GetProperty("versionStatus").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DownloadRecipeAsync(rid, 0)).StatusCode);
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/3/publish", new { }));
+        var again = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        Assert.Equal("Completed", (await WaitDownloadAsync(admin, again.GetProperty("id").GetInt32())).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task PublishedVersionKeepsFrozenTagBindingWhenTemplateChanges()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (tid, rid, tags, name) = await SetupAsync(admin);
+        var newTag = await TagAsync(admin, "新温度测点");
+        var templates = await Ok(await admin.GetAsync("/api/recipes/templates"));
+        var revision = templates.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == tid).GetProperty("revision").GetInt64();
+        var updated = await Ok(await admin.PutAsJsonAsync($"/api/recipes/templates/{tid}", new
+        {
+            name, areaId = _site.AreaA, description = (string?)null, dualApproval = false, revision, unitId = (int?)null,
+            parameters = new object[]
+            {
+                new { key = "temp", name = "温度", tagId = newTag, unit = "℃", min = 0, max = 200 },
+                new { key = "press", name = "压力", tagId = tags[1], unit = "kPa", min = 0, max = 100 },
+                new { key = "time", name = "时间", tagId = tags[2], unit = "s", min = 0, max = 1000 }
+            }
+        }));
+        Assert.Equal(revision + 1, updated.GetProperty("revision").GetInt64());
+        var started = await Ok(await admin.DownloadRecipeAsync(rid, 0));
+        Assert.Equal("Completed", (await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32())).GetProperty("status").GetString());
+        Assert.Equal(1, Collector.Count(tags[0]));
+        Assert.Equal(0, Collector.Count(newTag));
     }
 }

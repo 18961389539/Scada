@@ -6,6 +6,7 @@
 import type { components } from './contract'
 import type { AnnunciatorPanelInput } from './annunciators'
 import type { ScriptPreviewSample } from './calcJobs'
+import type { AlarmIncidentEvent, AlarmIncidentGroup, AlarmIncidentReport, AlarmRootCauseHint } from './alarmAnalytics'
 import type { HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
 import type { RealtimeFreshness, SiteInfo, TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef } from './index'
 import type { KioskPlaylistRequest } from './kioskPlaylists'
@@ -20,7 +21,11 @@ import type { OeeThresholds } from './oee'
 import type { ProjectPackage } from './project'
 import type { RecipeParameter, RecipeValue } from './recipes'
 import type { ReportColumn } from './reports'
-import type { TraceabilityField, TraceabilityScannerOptions, TraceabilityStatus } from './traceability'
+import type {
+  TraceabilityDiagnosis, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch, TraceabilityHistoryBinding,
+  TraceabilityHistoryEvent, TraceabilityHistoryResponse, TraceabilityPendingScan, TraceabilityRunKind,
+  TraceabilityScannerOptions, TraceabilityStatus
+} from './traceability'
 import type {
   AlarmRule,
   AlarmRuleInput,
@@ -47,6 +52,12 @@ import type {
   SpcChartInput,
   Tag,
   TagInput,
+  TrendAdvisory,
+  TrendBaselineBatch,
+  TrendDriftReport,
+  TrendDriftTag,
+  TrendDriftValidationReport,
+  TrendDriftValidationWindow,
   WorkOrderInput
 } from '../types'
 
@@ -77,6 +88,10 @@ export type ContractDrift = [
   NoDrift<Drift<NotificationRoute, Schema['NotificationRoute']>>,
   NoDrift<Drift<Tag, Schema['Tag']>>,
   NoDrift<Drift<AlarmRule, Schema['AlarmRule']>>,
+  NoDrift<Drift<AlarmIncidentEvent, Schema['AlarmIncidentEvent']>>,
+  NoDrift<Drift<AlarmRootCauseHint, Schema['AlarmRootCauseHint']>>,
+  NoDrift<Drift<AlarmIncidentGroup, Schema['AlarmIncidentGroup']>>,
+  NoDrift<Drift<AlarmIncidentReport, Schema['AlarmIncidentReport']>>,
   NoDrift<Drift<NotificationChannel, Schema['NotificationChannelView']>>,
   NoDrift<Drift<NotificationChannelSettings, Schema['NotificationChannelSettings']>>,
   NoDrift<Drift<HistoryPoint, Schema['HistoryPoint']>>,
@@ -103,6 +118,20 @@ export type ContractDrift = [
   NoDrift<Drift<TraceabilityField, Schema['TraceabilityField']>>,
   NoDrift<Drift<TraceabilityScannerOptions, Schema['TraceabilityScannerOptions']>>,
   NoDrift<Drift<TraceabilityStatus, Schema['TraceabilityStatus']>>,
+  NoDrift<Drift<TraceabilityRunKind, Schema['TraceabilityRunKind']>>,
+  NoDrift<Drift<TraceabilityFailureKind, Schema['TraceabilityFailureKind']>>,
+  NoDrift<Drift<TraceabilityHistoryBinding, Schema['TraceabilityHistoryBinding']>>,
+  NoDrift<Drift<TraceabilityHistoryBatch, Schema['TraceabilityHistoryBatch']>>,
+  NoDrift<Drift<TraceabilityHistoryEvent, Schema['TraceabilityHistoryEvent']>>,
+  NoDrift<Drift<TraceabilityDiagnosis, Schema['TraceabilityDiagnosis']>>,
+  NoDrift<Drift<TraceabilityHistoryResponse, Schema['TraceabilityHistoryResponse']>>,
+  NoDrift<Drift<TraceabilityPendingScan, Schema['TraceabilityPendingScanResponse']>>,
+  NoDrift<Drift<TrendBaselineBatch, Schema['TrendBaselineBatch']>>,
+  NoDrift<Drift<TrendDriftTag, Schema['TrendDriftTag']>>,
+  NoDrift<Drift<TrendAdvisory, Schema['TrendAdvisory']>>,
+  NoDrift<Drift<TrendDriftReport, Schema['TrendDriftReport']>>,
+  NoDrift<Drift<TrendDriftValidationWindow, Schema['TrendDriftValidationWindow']>>,
+  NoDrift<Drift<TrendDriftValidationReport, Schema['TrendDriftValidationReport']>>,
   NoDrift<Drift<RealtimeFreshness, Schema['RealtimeFreshness']>>,
   NoDrift<Drift<TagUsageComponent, Schema['TagUsageComponent']>>,
   NoDrift<Drift<TagUsageLayoutRef, Schema['TagUsageLayoutRef']>>,
@@ -136,6 +165,7 @@ export type ContractDrift = [
   NoDrift<Drift<SpcChartInput, Schema['SpcChartRequest']>>,
   NoDrift<Drift<QualityDefectCodeInput, Schema['QualityDefectCodeRequest']>>,
   NoDrift<Drift<QualityInspectionInput, Schema['QualityInspectionRequest']>>,
+
   NoDrift<Drift<Omit<DutyShift, 'id'>, Schema['DutyShiftRequest']>>,
   NoDrift<Drift<AnnunciatorPanelInput, Schema['AnnunciatorPanelInput']>>,
   NoDrift<Drift<SerialProfileInput, Schema['SerialProfileRequest']>>

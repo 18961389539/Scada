@@ -423,8 +423,14 @@
                 :model-value="selected.animation.outFrom" :controls="false" :step="1"
                 @update:model-value="(v: number | undefined) => setAnimField('outFrom', v ?? 0)" />
             </el-form-item>
-            <el-form-item :label="$t('screenDesignerView.outputMax')"><el-input-number :model-value="selected.animation.outTo" :controls="false" :step="1" @update:model-value="(v: number | undefined) => setAnimField('outTo', v ?? 360)" /></el-form-item></div>
-          <p v-if="selected.animation" class="animation-summary" data-test="animation-preview">{{ animationSummary(selected.animation) }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetAnimationHelp')" data-test="property-reset-animation" @click.stop.prevent="resetAnimation">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
+            <el-form-item :label="$t('screenDesignerView.outputMax')">
+              <el-input-number :model-value="selected.animation.outTo" :controls="false" :step="1"
+                @update:model-value="(v: number | undefined) => setAnimField('outTo', v ?? 360)" />
+            </el-form-item></div>
+          <p v-if="selected.animation" class="animation-summary" data-test="animation-preview">
+            {{ animationSummary(selected.animation) }}<el-button class="group-reset" link size="small"
+              :title="$t('screenDesignerView.resetAnimationHelp')" data-test="property-reset-animation"
+              @click.stop.prevent="resetAnimation">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
           </p>
           <p v-if="fieldError('animation')" class="field-error">{{ fieldError('animation') }}</p>
         </template>
@@ -435,7 +441,9 @@
         </template>
         </details>
         <details v-if="hasDataSection" class="prop-group" open data-test="property-group-data">
-          <summary>{{ isControlSelected ? $t('screenDesignerView.controlConfig') : $t('screenDesignerView.groupData') }}<el-button class="group-reset" link size="small" :title="$t('screenDesignerView.resetDataHelp')" data-test="property-reset-data" @click.stop.prevent="resetData">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
+          <summary>{{ isControlSelected ? $t('screenDesignerView.controlConfig') : $t('screenDesignerView.groupData') }}<el-button
+              class="group-reset" link size="small" :title="$t('screenDesignerView.resetDataHelp')"
+              data-test="property-reset-data" @click.stop.prevent="resetData">{{ $t('screenDesignerView.restoreDefaults') }}</el-button>
           </summary>
           <template v-if="isControlSelected">
           <el-form-item :label="$t('screenDesignerView.controlTag')" :error="fieldError('control')" data-field="control">

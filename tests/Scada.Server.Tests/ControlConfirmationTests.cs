@@ -186,6 +186,9 @@ public sealed class ControlConfirmationTests : IClassFixture<ControlConfirmation
             values = new[] { new { key = "value", value = 1.0 } }, note = (string?)null
         }));
         var id = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+
+        // 配方必须先发布才能检查与下装；本用例验证确认凭据本身，不重复验证发布流程。
+        await Body(await admin.PostAsJsonAsync($"/api/recipes/{id}/versions/1/publish", new { }));
         var bare = await op.PostAsJsonAsync($"/api/recipes/{id}/download", new { version = 0, confirmed = true });
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, bare.StatusCode);
         var grant = await Body(await op.PostAsJsonAsync($"/api/recipes/{id}/check", new { version = 0 }));

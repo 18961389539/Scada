@@ -41,6 +41,32 @@
         </ul>
       </section>
 
+      <section data-test="handover-capture-exceptions-section">
+        <h2>{{ $t('dutyHandover.captureExceptions') }}</h2>
+        <p v-if="sectionErrors.captureExceptions" class="danger" data-test="handover-capture-exceptions-error">{{ sectionErrors.captureExceptions }}</p>
+        <p v-else-if="!captureExceptions.length" data-test="handover-capture-exceptions-empty">{{ $t('dutyHandover.noCaptureExceptions') }}</p>
+        <ul v-else data-test="handover-capture-exceptions">
+          <li v-for="attempt in captureExceptions" :key="attempt.id">
+            <router-link data-test="handover-capture-exception-link" :to="{ path: '/traceability', query: { tab: 'attempts', attemptSn: attempt.sn ?? '' } }">
+              {{ attempt.jobName }} · {{ attempt.sn || $t('traceability.unlinkedSn') }} · {{ attempt.error || attempt.failureKind }} · {{ formatTime(Date.parse(attempt.startedAt)) }}
+            </router-link>
+          </li>
+        </ul>
+      </section>
+
+      <section data-test="handover-quality-section">
+        <h2>{{ $t('dutyHandover.pendingQuality') }}</h2>
+        <p v-if="sectionErrors.quality" class="danger" data-test="handover-quality-error">{{ sectionErrors.quality }}</p>
+        <p v-else-if="!pendingQuality.length" data-test="handover-quality-empty">{{ $t('dutyHandover.noPendingQuality') }}</p>
+        <ul v-else data-test="handover-quality">
+          <li v-for="item in pendingQuality" :key="item.id">
+            <router-link data-test="handover-quality-link" :to="{ path: '/quality', query: { tab: 'records', sn: item.sn } }">
+              {{ item.sn }} · {{ item.product || item.batchNo }} · {{ item.owner }}<span v-if="item.dueTs && item.dueTs < Date.now()"> · {{ $t('dutyHandover.overdue') }}</span>
+            </router-link>
+          </li>
+        </ul>
+      </section>
+
       <section>
         <h2>{{ $t('dutyHandover.shelved') }} / {{ $t('dutyHandover.suppressed') }} / {{ $t('dutyHandover.outOfService') }}</h2>
         <p>
@@ -180,7 +206,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import RuntimeBanners from '../components/RuntimeBanners.vue'
-import { alarmApi, ruleApi, workOrderApi } from '../api'
+import { alarmApi, qualityApi, ruleApi, workOrderApi } from '../api'
 import { opsApi, type DesktopClient } from '../api/ops'
 import { controlApi, type ControlLockout, type ControlRun, type DeviceControlState, type ExternalWrite, type MomentaryLease } from '../api/control'
 import { recipeApi, type RecipeDownload } from '../api/recipes'
@@ -192,14 +218,15 @@ import { errorMessage } from '../api/http'
 import { alarmMessage, formatTime, levelLabel } from '../utils'
 import { tr } from '../i18n'
 import RoleTaskCards from '../components/RoleTaskCards.vue'
-import type { AlarmEvent, AlarmLevel, AlarmRule, MaintenanceWorkOrder } from '../types'
+import { traceabilityApi, type TraceabilityAttempt } from '../api/traceability'
+import type { AlarmEvent, AlarmLevel, AlarmRule, MaintenanceWorkOrder, QualityDispositionSummary } from '../types'
 
 const auth = useAuthStore()
 const { soundEnabled } = useAlarmSound()
 const { health, healthError, isStandby, primaryUrl, refreshHealth } = useServiceStatus()
 const loading = ref(false)
 const error = ref('')
-type SectionKey = 'summary' | 'shelves' | 'outOfService' | 'pending' | 'runs' | 'downloads' | 'lockouts' | 'modes' | 'workOrders' | 'externalWrites' | 'desktops' | 'leases'
+type SectionKey = 'summary' | 'shelves' | 'outOfService' | 'pending' | 'runs' | 'downloads' | 'downloadsAttention' | 'lockouts' | 'modes' | 'workOrders' | 'externalWrites' | 'desktops' | 'leases' | 'captureExceptions' | 'quality'
 const sectionLabels: Record<SectionKey, string> = {
   summary: tr('dutyHandover.unacked'),
   shelves: tr('dutyHandover.shelved'),
@@ -207,6 +234,9 @@ const sectionLabels: Record<SectionKey, string> = {
   pending: tr('dutyHandover.pendingReview'),
   runs: tr('dutyHandover.runningSequences'),
   downloads: tr('dutyHandover.runningRecipes'),
+  downloadsAttention: tr('dutyHandover.partialRecipe'),
+  captureExceptions: tr('dutyHandover.captureExceptions'),
+  quality: tr('dutyHandover.pendingQuality'),
   lockouts: tr('dutyHandover.activeLockout'),
   modes: tr('dutyHandover.localDevice'),
   workOrders: tr('dutyHandover.workOrders'),
@@ -255,6 +285,8 @@ const lockouts = ref<ControlLockout[]>([])
 const localDevices = ref<DeviceControlState[]>([])
 const interruptedSequences = ref<ControlRun[]>([])
 const partialRecipes = ref<RecipeDownload[]>([])
+const captureExceptions = ref<TraceabilityAttempt[]>([])
+const pendingQuality = ref<QualityDispositionSummary[]>([])
 
 function kindLabel(kind: string): string {
   if (kind === 'command') return tr('dutyHandover.kindCommand')
@@ -289,10 +321,7 @@ function isInterruptedSequence(run: ControlRun): boolean {
 }
 
 function isAttentionRecipe(download: RecipeDownload): boolean {
-  if (download.status === 'PartiallyApplied') return true
-  if (download.status !== 'Failed' && download.status !== 'Aborted') return false
-  const message = `${download.statusLabel || ''} ${download.message || ''}`
-  return message.includes('结果未知') || message.includes('配方下发中断') // i18n-ignore: server download message
+  return download.status === 'PartiallyApplied' || download.unknownCount > 0
 }
 
 const attentionItems = computed(() => {
@@ -309,7 +338,7 @@ const attentionItems = computed(() => {
     items.push({ key: `seq-${run.id}`, to: { path: '/control', query: { tab: 'sequences' } }, label: `${tr('dutyHandover.interruptedSequence')}：${run.sequenceName} · ${runStatusLabel(run.status)}`, test: 'handover-interrupted-sequence-link' })
   }
   for (const download of partialRecipes.value) {
-    items.push({ key: `recipe-${download.id}`, to: '/recipes#downloads', label: `${tr('dutyHandover.partialRecipe')}：${download.recipeName || download.id} · ${download.statusLabel || runStatusLabel(download.status)}`, test: 'handover-partial-recipe-link' })
+    items.push({ key: `recipe-${download.id}`, to: { path: '/recipes', query: { downloadId: String(download.id) }, hash: '#downloads' }, label: `${tr('dutyHandover.partialRecipe')}：${download.recipeName || download.id} · ${download.statusLabel || runStatusLabel(download.status)}`, test: 'handover-partial-recipe-link' })
   }
   return items
 })
@@ -334,7 +363,7 @@ async function load(): Promise<void> {
   error.value = ''
   sectionErrors.value = {}
   try {
-    const [events, summary, shelves, oosPage, requests, runs, downloads, lockoutPage, modes, , orderRows, writeRows, desktopList, leaseRows] = await Promise.all([
+    const [events, summary, shelves, oosPage, requests, runs, downloads, downloadsAttention, lockoutPage, modes, , orderRows, writeRows, desktopList, leaseRows, capturePage, qualityPage] = await Promise.all([
       alarmApi.query({ live: true, unackedOnly: true, includeShelved: true, priorityFirst: true, limit: 2000 }),
       readSection('summary', alarmApi.summary()),
       readSection('shelves', ruleApi.shelves()),
@@ -342,13 +371,16 @@ async function load(): Promise<void> {
       readSection('pending', controlApi.requests()),
       readSection('runs', controlApi.runs()),
       readSection('downloads', recipeApi.downloads()),
+      readSection('downloadsAttention', recipeApi.downloads(undefined, undefined, true)),
       readSection('lockouts', controlApi.lockouts()),
       readSection('modes', controlApi.modes()),
       refreshHealth(),
       readSection('workOrders', workOrderApi.list({ take: 100 })),
       readSection('externalWrites', controlApi.externalWrites(20)),
       readSection('desktops', opsApi.desktopClients()),
-      readSection('leases', controlApi.momentaryLeases())
+      readSection('leases', controlApi.momentaryLeases()),
+      readSection('captureExceptions', traceabilityApi.attempts({ pendingOnly: true, page: 1, pageSize: 100 })),
+      readSection('quality', qualityApi.dispositions({ status: 'Pending', page: 1, pageSize: 100 }))
     ])
     const counts: Record<string, number> = { Critical: 0, Warning: 0, Info: 0 }
     let simulated = 0
@@ -390,7 +422,10 @@ async function load(): Promise<void> {
 
     interruptedSequences.value = runItems.filter(isInterruptedSequence)
     runningRecipes.value = downloadItems.filter(download => download.status === 'Pending' || download.status === 'Running')
-    partialRecipes.value = downloadItems.filter(isAttentionRecipe)
+    const attentionDownloads = Array.isArray(downloadsAttention) ? downloadsAttention : (downloadsAttention as { items?: RecipeDownload[] } | undefined)?.items ?? []
+    partialRecipes.value = attentionDownloads.filter(isAttentionRecipe)
+    captureExceptions.value = (capturePage as { items?: TraceabilityAttempt[] } | undefined)?.items ?? []
+    pendingQuality.value = (qualityPage as { items?: QualityDispositionSummary[] } | undefined)?.items ?? []
     const lockoutItems = Array.isArray(lockoutPage) ? lockoutPage : (lockoutPage as { items?: ControlLockout[] } | undefined)?.items ?? []
     lockouts.value = lockoutItems.filter(row => !row.removedTs)
     localDevices.value = (modes ?? []).filter(row => row.mode === 'Local')

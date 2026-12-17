@@ -9,6 +9,18 @@ public enum TraceabilityTcpMode { Client = 0, Server = 1 }
 public enum TraceabilityScanTerminator { CrLf = 0, Lf = 1, Cr = 2 }
 public enum TraceabilityScanEncoding { Utf8 = 0, Ascii = 1 }
 public enum TraceabilityOutcome { NotEvaluated = 0, Passed = 1, Failed = 2, Unknown = 3 }
+public enum TraceabilityRunKind { Normal = 0, Rework = 1, Retest = 2 }
+public enum TraceabilityFailureKind
+{
+    None = 0,
+    MissingSn = 1,
+    Duplicate = 2,
+    ReadFailed = 3,
+    AwaitingPlc = 4,
+    PersistenceFailed = 5,
+    Interrupted = 6,
+    Other = 99
+}
 
 public sealed record TraceabilityScannerOptions
 {
@@ -60,7 +72,8 @@ public sealed record TraceabilityOutcomeMapping(double PassValue, double FailVal
 public sealed record TraceabilityField(string Name, int TagId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TraceabilityOutcomeMapping? OutcomeMapping = null);
 public sealed record TraceabilityValue(string Name, int TagId, double Value, string? Unit,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TraceabilityOutcome? Outcome = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TraceabilityOutcome? Outcome = null,
+    long? Ts = null, long? SourceTs = null, TagQuality? Quality = null, bool? Simulated = null);
 
 public sealed class TraceabilityRecord
 {
@@ -71,22 +84,35 @@ public sealed class TraceabilityRecord
     public string JobName { get; set; } = "";
     public string Sn { get; set; } = "";
     public long Ts { get; set; }
+    public long? SampledTs { get; set; }
     public string ValuesJson { get; set; } = "[]";
     public TraceabilityOutcome Outcome { get; set; }
     public bool Acknowledged { get; set; }
     public bool Simulated { get; set; }
+    public long JobRevision { get; set; }
+    public TraceabilitySnSource? SnSource { get; set; }
+    public TraceabilityRunKind RunKind { get; set; }
+    public long? OriginalRecordId { get; set; }
 }
 
 public sealed class TraceabilityAttempt
 {
     public Guid Id { get; set; }
     public int JobId { get; set; }
+    public string JobName { get; set; } = "";
+    public int AreaId { get; set; }
+    public int? DeviceId { get; set; }
+    public string? Sn { get; set; }
     public long StartedTs { get; set; }
     public long? ClosedTs { get; set; }
     public int Reply { get; set; }
     public bool Acknowledged { get; set; }
+    public TraceabilityFailureKind FailureKind { get; set; }
+    public long? DuplicateOfRecordId { get; set; }
+    public int? WindowDays { get; set; }
     public string? Error { get; set; }
 }
+
 // 待用 SN：扫码后到 PLC 触发前的绑定。写入运行库，进程重启后可恢复，避免只存在内存里丢失。
 public sealed class TraceabilityPendingScan
 {
@@ -94,4 +120,50 @@ public sealed class TraceabilityPendingScan
     public string Sn { get; set; } = "";
     public long ExpiresTs { get; set; }
     public long Revision { get; set; }
+    public TraceabilityRunKind RunKind { get; set; }
+    public long? OriginalRecordId { get; set; }
+}
+
+public enum TraceabilityScanEventKind { Received = 0, Triggered = 1, Expired = 2, Cleared = 3, Rejected = 4 }
+
+// 扫码接收流水：记录每次扫码的到达、触发、过期与清除，供「查不到记录」诊断长期追溯。
+public sealed class TraceabilityScanEvent
+{
+    public long Id { get; set; }
+    public int JobId { get; set; }
+    public string JobName { get; set; } = "";
+    public int AreaId { get; set; }
+    public string Sn { get; set; } = "";
+    public TraceabilityScanEventKind Kind { get; set; }
+    public TraceabilityRunKind RunKind { get; set; }
+    public long Ts { get; set; }
+    public string? Detail { get; set; }
+}
+
+public sealed class TraceabilityJobVersion
+{
+    public int JobId { get; set; }
+    public long Revision { get; set; }
+    public string SnapshotJson { get; set; } = "{}";
+    public long CreatedTs { get; set; }
+    public string CreatedBy { get; set; } = "";
+}
+
+public sealed class TraceabilityManualRecord
+{
+    public long Id { get; set; }
+    public long? OriginalRecordId { get; set; }
+    public Guid? AttemptId { get; set; }
+    public int JobId { get; set; }
+    public int AreaId { get; set; }
+    public string JobName { get; set; } = "";
+    public string Sn { get; set; } = "";
+    public long Ts { get; set; }
+    public string ValuesJson { get; set; } = "[]";
+    public TraceabilityOutcome Outcome { get; set; }
+    public string Source { get; set; } = "Manual";
+    public string Reason { get; set; } = "";
+    public string OperatorUserId { get; set; } = "";
+    public string Operator { get; set; } = "";
+    public long CreatedTs { get; set; }
 }

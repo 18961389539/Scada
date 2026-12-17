@@ -1,24 +1,26 @@
 import { test, expect, type APIRequestContext, type Page } from './fixtures'
-import type { Recipe, RecipeCheck, RecipeDownload, RecipeTemplate } from '../src/api/recipes'
+import type { Recipe, RecipeCheck, RecipeDownload, RecipeTemplate, RecipeVersion } from '../src/api/recipes'
+import type { ProductionBatch } from '../src/api/productionBatches'
 
 const templates: RecipeTemplate[] = [
   { id: 901, name: 'Pump A', areaId: 1, description: '一车间泵站', dualApproval: false, revision: 1, updatedTs: 1, updatedBy: 'admin', parameters: [{ key: 'pressure', name: '出口压力', tagId: 921, unit: 'MPa', min: 0, max: 50, defaultValue: 10 }] },
   { id: 902, name: 'Boiler B', areaId: 2, description: '二车间锅炉', dualApproval: true, revision: 1, updatedTs: 1, updatedBy: 'admin', parameters: [{ key: 'temp', name: '温度', tagId: 922, unit: '℃', min: 0, max: 300, defaultValue: 100 }] }
 ]
 const recipes: Recipe[] = [
-  { id: 911, templateId: 901, templateName: 'Pump A', areaId: 1, name: 'Batch A', description: '夏季生产', version: 2, updatedTs: 2, updatedBy: 'admin', values: [{ key: 'pressure', value: 12 }], note: '降低压力', source: 'manual' },
-  { id: 912, templateId: 902, templateName: 'Boiler B', areaId: 2, name: 'Batch B', description: '冬季生产', version: 3, updatedTs: 3, updatedBy: 'operator', values: [{ key: 'temp', value: 180 }], note: '高温', source: 'upload' },
-  { id: 913, templateId: 901, templateName: 'Pump A', areaId: 1, name: 'Batch C', description: '试生产', version: 1, updatedTs: 1, updatedBy: 'admin', values: [{ key: 'pressure', value: 20 }], note: '验证', source: 'manual' }
+  { id: 911, templateId: 901, templateName: 'Pump A', areaId: 1, name: 'Batch A', description: '夏季生产', version: 2, publishedVersion: 2, versionStatus: 'Published', hasDraft: false, parameters: templates[0].parameters, updatedTs: 2, updatedBy: 'admin', values: [{ key: 'pressure', value: 12 }], note: '降低压力', source: 'manual' },
+  { id: 912, templateId: 902, templateName: 'Boiler B', areaId: 2, name: 'Batch B', description: '冬季生产', version: 3, publishedVersion: 3, versionStatus: 'Published', hasDraft: false, parameters: templates[1].parameters, updatedTs: 3, updatedBy: 'operator', values: [{ key: 'temp', value: 180 }], note: '高温', source: 'upload' },
+  { id: 913, templateId: 901, templateName: 'Pump A', areaId: 1, name: 'Batch C', description: '试生产', version: 1, publishedVersion: 1, versionStatus: 'Published', hasDraft: false, parameters: templates[0].parameters, updatedTs: 1, updatedBy: 'admin', values: [{ key: 'pressure', value: 20 }], note: '验证', source: 'manual' }
 ]
 const labels: Record<string, string> = { Completed: '完成', PartiallyApplied: '部分下发', Pending: '待复核', Running: '下发中', Rejected: '已拒绝' }
 function record(recipe: Recipe, id: number, status: string): RecipeDownload {
   return { id, recipeId: recipe.id, recipeName: recipe.name, version: recipe.version, templateId: recipe.templateId, areaId: recipe.areaId, status, statusLabel: labels[status] ?? status,
-    requestedBy: 'operator-a', approvedBy: null, approvalId: null, createdTs: Date.now(), startedTs: null, endedTs: null, written: 0, message: null, results: [] }
+    requestedBy: 'operator-a', approvedBy: null, approvalId: null, createdTs: Date.now(), startedTs: null, endedTs: null, written: 0, message: null, results: [],
+    doneCount: 0, unknownCount: 0, failedCount: 0, skippedCount: 0, needsFieldCheck: status === 'PartiallyApplied', verifiedBy: null, verifiedTs: null, verifyResult: 'None', verifyNote: null }
 }
 function check(recipe: Recipe): RecipeCheck {
   const template = templates.find(t => t.id === recipe.templateId)!
   return { recipeId: recipe.id, version: recipe.version, dualApproval: template.dualApproval, ok: true, refusals: [], confirmationChallenge: `e2e-${recipe.id}`, confirmationExpiresTs: Date.now() + 60_000, parameters: template.parameters.map(p => ({
-    key: p.key, name: p.name, tagId: p.tagId, tagName: p.name, unit: p.unit, target: recipe.values.find(v => v.key === p.key)!.value, current: 0, refusals: [], dualApproval: template.dualApproval
+    key: p.key, name: p.name, tagId: p.tagId, tagName: p.name, unit: p.unit, target: recipe.values.find(v => v.key === p.key)!.value, current: 0, currentTolerance: 0.5, checkedTs: Date.now(), refusals: [], dualApproval: template.dualApproval
   })) }
 }
 function gate() {
@@ -305,4 +307,107 @@ test('a progress load failure does not prevent loading or searching recipes', as
   await expect(page.locator('[data-test="recipes"] .el-table__row')).toHaveCount(1)
   await expect(page.locator('[data-test="recipes"]')).toContainText('Batch B')
   await expect(page.locator('[data-test="recipe-downloads"] .el-table__row')).toHaveCount(2)
+})
+test('确认后现场值变化先展示差异，重新确认后才下发', async ({ page, request }) => {
+  const fixture = await prepare(page, request)
+  let checks = 0
+  await page.route(/\/api\/recipes\/911\/check$/, route => {
+    checks++
+    const base = check(fixture.recipes.find(recipe => recipe.id === 911)!)
+    return route.fulfill({ json: { ...base, parameters: base.parameters.map(parameter => ({ ...parameter, current: checks === 1 ? 0 : 5 })) } })
+  })
+  let downloads = 0
+  await page.route('**/api/recipes/911/download', route => {
+    downloads++
+    return route.fulfill({ json: record(fixture.recipes[0], 2001, 'Completed') })
+  })
+  await page.locator('[data-test="recipe-download-911"]').click()
+  const submit = confirm(page)
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect(dialog(page).locator('[data-test="recipe-confirmation-changed"]')).toBeVisible()
+  await expect(dialog(page).locator('[data-test="recipe-confirmation-differences"]')).toContainText('现场值')
+  expect(downloads).toBe(0)
+  await expect(submit).toContainText('重新确认')
+  await submit.click()
+  await expect.poll(() => downloads).toBe(1)
+})
+test('新建配方不隐式回填下限或零，未配置默认值必须手工填写', async ({ page, request }) => {
+  await prepare(page, request)
+  await page.route(url => url.pathname === '/api/recipes/templates', route => route.fulfill({ json: [{
+    ...templates[0],
+    parameters: [{ ...templates[0].parameters[0], min: 0, max: 50, defaultValue: null }]
+  }] }))
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.locator('[data-test="recipe-new"]').click()
+  await expect(page.locator('[data-test="recipe-value-pressure"] input')).toHaveValue('')
+  await page.locator('[data-test="recipe-save"]').click()
+  await expect(page.locator('[data-test="recipe-save-error"]')).toContainText('未填写值')
+})
+
+test('新增模板参数不预选测点，未选择时保存被拦', async ({ page, request }) => {
+  await prepare(page, request)
+  let saves = 0
+  await page.route(url => url.pathname === '/api/recipes/templates' && url.method === 'POST', route => {
+    saves++
+    return route.fulfill({ status: 400, json: { message: '不应保存' } })
+  })
+  await page.getByRole('tab', { name: '模板', exact: true }).click()
+  await page.locator('[data-test="template-new"]').click()
+  await page.locator('[data-test="template-add-param"]').click()
+  await page.locator('[data-test="template-save"]').click()
+  await expect(page.locator('[data-test="recipe-template-error"]')).toContainText('未选择测点')
+  expect(saves).toBe(0)
+})
+test('部分下发先显示摘要，详情异常优先并提供人工核对', async ({ page, request }) => {
+  await prepare(page, request)
+  const pending: RecipeDownload = {
+    ...record(recipes[0], 1002, 'PartiallyApplied'),
+    message: '部分下发：压力失败',
+    doneCount: 1, unknownCount: 1, failedCount: 0, skippedCount: 1, needsFieldCheck: true,
+    results: [
+      { key: 'pressure', name: '出口压力', tagId: 921, target: 12, before: 10, readBack: null, status: 'done', message: null, checkedTs: 1000 },
+      { key: 'temp', name: '温度', tagId: 922, target: 180, before: 170, readBack: null, status: 'unknown', message: '结果未知', checkedTs: 1001 },
+      { key: 'time', name: '时间', tagId: 923, target: 30, before: 30, readBack: null, status: 'skipped', message: null, checkedTs: null }
+    ]
+  }
+  await page.route(url => url.pathname === '/api/recipes/downloads', route => route.fulfill({ json: [pending] }))
+  await page.route(url => url.pathname === '/api/recipes/downloads/1002', route => route.fulfill({ json: pending }))
+  let verified = 0
+  await page.route(url => url.pathname === '/api/recipes/downloads/1002/verify', route => {
+    verified++
+    return route.fulfill({ json: { ...pending, verifiedBy: 'admin', verifiedTs: Date.now(), verifyResult: 'Adjusted', verifyNote: '已按现场处理' } })
+  })
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.locator('[data-test="recipe-downloads"]')).toContainText('已写入 1')
+  await page.locator('[data-test="download-detail-1002"]').click()
+  const drawer = page.locator('[data-test="download-detail"]')
+  await expect(drawer).toBeVisible()
+  await expect(drawer.locator('[data-test="recipe-result-unknown"]')).toBeVisible()
+  await expect(drawer.locator('[data-test="recipe-download-results"] .el-table__row').first()).toContainText('温度')
+  await drawer.locator('.el-radio-button', { hasText: '已按现场处理' }).click()
+  await drawer.locator('[data-test="download-verify-note"]').fill('已按现场处理')
+  await drawer.locator('[data-test="download-verify-submit"]').click()
+  await expect.poll(() => verified).toBe(1)
+  await expect(drawer.locator('[data-test="download-verified"]')).toContainText('已按现场处理')
+})
+test('配方版本可以反查使用该版本的生产批次', async ({ page, request }) => {
+  await prepare(page, request)
+  const version: RecipeVersion = {
+    version: 2, note: '降低压力', source: 'manual', status: 'Published', parameters: templates[0].parameters,
+    publishedTs: Date.now(), publishedBy: 'admin', retiredTs: null, retiredBy: null,
+    createdTs: Date.now(), createdBy: 'admin', values: recipes[0].values, batchCount: 1
+  }
+  const batch: ProductionBatch = {
+    id: 3001, batchNumber: 'B-3001', areaId: 1, unitId: 1, unitName: '单元A', recipeId: 911, recipeName: 'Batch A',
+    recipeVersion: 2, sequenceId: null, sequenceName: null, recipeDownloadId: 1001, controlSequenceRunId: null,
+    sequenceRequestId: null, status: 'Completed', statusLabel: '完成', startedTs: Date.now(), endedTs: Date.now(),
+    startedBy: 'operator-a', message: '配方下发与顺控均已完成'
+  }
+  await page.route(url => url.pathname === '/api/recipes/911/versions', route => route.fulfill({ json: [version] }))
+  await page.route(url => url.pathname === '/api/production-batches', route => route.fulfill({ json: [batch] }))
+  await page.locator('[data-test="recipe-more-911"]').click()
+  await page.locator('[data-test="recipe-versions-911"]:visible').click()
+  await page.locator('[data-test="recipe-version-batches-2"]').click()
+  await expect(page.locator('[data-test="recipe-batch-usage"]')).toContainText('B-3001')
 })

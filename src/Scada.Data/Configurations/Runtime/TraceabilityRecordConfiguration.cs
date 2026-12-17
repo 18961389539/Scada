@@ -19,6 +19,10 @@ public sealed class TraceabilityRecordConfiguration : IEntityTypeConfiguration<T
         entity.HasIndex(x => new { x.Sn, x.Ts });
         entity.HasIndex(x => new { x.AreaId, x.Ts });
         entity.HasIndex(x => new { x.AreaId, x.Outcome, x.Ts });
+        entity.HasIndex(x => new { x.JobId, x.Sn, x.Simulated, x.Ts });
         entity.HasIndex(x => x.JobId);
+        entity.HasIndex(x => x.JobRevision);
+        entity.HasIndex(x => x.OriginalRecordId);
+        entity.HasIndex(x => x.RunKind);
     }
 }

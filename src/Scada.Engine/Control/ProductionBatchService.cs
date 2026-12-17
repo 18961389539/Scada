@@ -87,12 +87,12 @@ public sealed class ProductionBatchService(
         }
     }
 
-    public async Task<ProductionBatch> StartAsync(string batchNumber, int recipeId, int versionNo, int? sequenceId, int unitId, ControlActor actor, CancellationToken ct)
+    public async Task<ProductionBatch> StartAsync(string batchNumber, int recipeId, int versionNo, int? sequenceId, int unitId, ControlActor actor, CancellationToken ct, string? confirmedObservation = null)
     {
         var number = batchNumber.Trim();
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-        var (template, recipe, version) = await RecipeService.LoadAsync(db, recipeId, versionNo, ct);
+        var (template, recipe, version) = await RecipeService.LoadAsync(db, recipeId, versionNo, ct, requirePublished: true);
         ControlSequence? sequence = null;
         if (sequenceId is int sid)
         {
@@ -149,7 +149,7 @@ public sealed class ProductionBatchService(
 
         try
         {
-            var download = await recipes.RequestAsync(recipe.Id, version.Version, actor, ct);
+            var download = await recipes.RequestAsync(recipe.Id, version.Version, actor, ct, confirmedObservation);
             batch.RecipeDownloadId = download.Id;
             if (download.Status is RecipeDownloadStatus.Rejected or RecipeDownloadStatus.Failed)
             {

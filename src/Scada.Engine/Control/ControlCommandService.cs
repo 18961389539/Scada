@@ -32,10 +32,15 @@ public sealed record ControlSubmissionResult(bool Success, string Message, doubl
     public CommandExecutionResult ToCommand() => new(Success, Message, ReadBack, Outcome, CommandId, ReadBackText: ReadBackText);
 }
 
+public sealed record ControlRefusal(string Code, string Message);
+
 // 控制前检查结果（供界面确认框展示，也是下发前的强制检查）。
 public sealed record ControlCheck(int TagId, string TagName, double? Current, IReadOnlyList<string> Refusals, bool RequireConfirm, bool DualApproval,
     double? LimitMin, double? LimitMax, double? MaxStep, string? Feedback, DeviceControlMode Mode, IReadOnlyList<string> Lockouts,
-    TagQuality? CurrentQuality = null, string? QualityReason = null);
+    TagQuality? CurrentQuality = null, string? QualityReason = null)
+{
+    public IReadOnlyList<ControlRefusal> RefusalItems { get; init; } = [];
+}
 
 
 /// <summary>点动按下时记下的现场目标。释放必须写回这些字段，不能跟随后改过的组态走。</summary>
@@ -246,46 +251,49 @@ public sealed class ControlCommandService
         await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
         var point = await db.ControlPoints.AsNoTracking().SingleOrDefaultAsync(x => x.TagId == tagId, ct);
         var refusals = new List<string>();
-        if (!_role.IsActive) refusals.Add(_role.StandbyMessage);
+        var refusalItems = new List<ControlRefusal>();
+        void Refuse(string code, string message) { refusalItems.Add(new(code, message)); refusals.Add(message); }
+        if (!_role.IsActive) Refuse("node.standby", _role.StandbyMessage);
         var mode = DeviceControlMode.Remote; var lockoutTexts = new List<string>();
         var cached = _cache.Get(tag.Id);
         Device? targetDevice = tag.DeviceId is int currentDeviceId && _config.TryGetDevice(currentDeviceId, out var foundDevice) ? foundDevice : null;
         var current = UsableCurrentValue(cached, targetDevice);
         var (currentQuality, qualityReason) = DescribeQuality(cached, targetDevice);
-        if (tag.Kind != TagKind.Physical) refusals.Add("计算测点只读，不能下发现场控制");
-        else if (tag.DeviceId is not int deviceId || targetDevice is null || !targetDevice.Enabled) refusals.Add("设备不存在或未启用");
+        if (tag.Kind != TagKind.Physical) Refuse("tag.readonly", "计算测点只读，不能下发现场控制");
+        else if (tag.DeviceId is not int deviceId || targetDevice is null || !targetDevice.Enabled) Refuse("device.disabled", "设备不存在或未启用");
         else
         {
             var device = targetDevice;
-            if (QualityRefusal(cached) is string qualityRefusal) refusals.Add(qualityRefusal);
-            if (SimulationWriteRefusal(device, origin) is string simulationRefusal) refusals.Add(simulationRefusal);
-            if (!tag.Writable) refusals.Add("测点不可写");
+            if (QualityRefusal(cached) is string qualityRefusal) Refuse("quality.unavailable", qualityRefusal);
+            if (SimulationWriteRefusal(device, origin) is string simulationRefusal) Refuse("quality.simulated", simulationRefusal);
+            if (!tag.Writable) Refuse("tag.notWritable", "测点不可写");
             mode = (await runtime.DeviceControlStates.AsNoTracking().SingleOrDefaultAsync(x => x.DeviceId == deviceId, ct))?.Mode ?? DeviceControlMode.Remote;
-            if (mode == DeviceControlMode.Local) refusals.Add($"设备 {device.Name} 处于就地控制，中心不能下发");
+            if (mode == DeviceControlMode.Local) Refuse("device.local", $"设备 {device.Name} 处于就地控制，中心不能下发");
             var lockouts = await runtime.ControlLockouts.AsNoTracking().Where(x => x.RemovedTs == null && (x.DeviceId == deviceId || x.TagId == tag.Id)).ToListAsync(ct);
             foreach (var l in lockouts)
             {
                 var label = $"{(l.Kind == ControlLockoutKind.NoOperate ? "禁止操作" : "检修中")}（{l.PlacedBy}：{l.Reason}）";
                 lockoutTexts.Add(label);
-                if (l.Kind == ControlLockoutKind.NoOperate) refusals.Add($"已挂牌{label}");
-                else if (actor.UserId is null || l.PlacedByUserId != actor.UserId) refusals.Add($"已挂牌{label}，仅挂牌人可操作");
+                if (l.Kind == ControlLockoutKind.NoOperate) Refuse("lockout.noOperate", $"已挂牌{label}");
+                else if (actor.UserId is null || l.PlacedByUserId != actor.UserId) Refuse("lockout.maintenance", $"已挂牌{label}，仅挂牌人可操作");
             }
         }
-        if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) refusals.Add(error);
+        if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) Refuse("value.invalid", error);
         if (point is not null)
         {
             if (point.LimitMin is double min && value < min || point.LimitMax is double max && value > max)
-                refusals.Add($"超出操作限幅 [{Fmt(point.LimitMin)}, {Fmt(point.LimitMax)}]");
+                Refuse("limit.range", $"超出操作限幅 [{Fmt(point.LimitMin)}, {Fmt(point.LimitMax)}]");
             if (point.MaxStep is double step)
             {
-                if (current is not double now) refusals.Add("当前值无效，无法校验变化率");
-                else if (Math.Abs(value - now) > step + 1e-9) refusals.Add($"单次变化 {Fmt(Math.Abs(value - now))} 超过限制 {Fmt(step)}（当前 {Fmt(now)}）");
+                if (current is not double now) Refuse("limit.step", "当前值无效，无法校验变化率");
+                else if (Math.Abs(value - now) > step + 1e-9) Refuse("limit.step", $"单次变化 {Fmt(Math.Abs(value - now))} 超过限制 {Fmt(step)}（当前 {Fmt(now)}）");
             }
             if (!string.IsNullOrWhiteSpace(point.PermitExpression) && Evaluate(point.PermitExpression, AllowsSimulatedConditions(tag.DeviceId)) is var (ok, why) && !ok)
-                refusals.Add(string.IsNullOrWhiteSpace(point.PermitMessage) ? $"许可条件不满足：{why}" : $"{point.PermitMessage}（{why}）");
+                Refuse("permit.condition", string.IsNullOrWhiteSpace(point.PermitMessage) ? $"许可条件不满足：{why}" : $"{point.PermitMessage}（{why}）");
         }
         return new ControlCheck(tag.Id, tag.Name, current, refusals, point?.RequireConfirm ?? _confirmByDefault, point?.DualApproval ?? false,
-            point?.LimitMin, point?.LimitMax, point?.MaxStep, point?.FeedbackExpression, mode, lockoutTexts, currentQuality, qualityReason);
+            point?.LimitMin, point?.LimitMax, point?.MaxStep, point?.FeedbackExpression, mode, lockoutTexts, currentQuality, qualityReason)
+        { RefusalItems = refusalItems };
     }
 
     public async Task<ControlCheck?> CheckAndGrantAsync(int tagId, double value, ControlActor actor, CancellationToken ct)

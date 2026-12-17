@@ -38,6 +38,7 @@ public class Recipe
     public string Name { get; set; } = "";
     public string? Description { get; set; }
     public int CurrentVersion { get; set; } = 1;
+    public int? PublishedVersion { get; set; }
     public long UpdatedTs { get; set; }
     public string? UpdatedBy { get; set; }
 }
@@ -48,19 +49,30 @@ public sealed class RecipeValue
     public double Value { get; set; }
 }
 
+public enum RecipeVersionStatus { Draft = 0, Published = 1, Retired = 2 }
+
 public class RecipeVersion
 {
     public int Id { get; set; }
     public int RecipeId { get; set; }
     public int Version { get; set; }
     public string ValuesJson { get; set; } = "[]"; // RecipeValue 数组
+    public string ParametersJson { get; set; } = "[]"; // 保存/发布时冻结的模板参数快照
+    public long TemplateRevision { get; set; }
+    public RecipeVersionStatus Status { get; set; }
+    public long? PublishedTs { get; set; }
+    public string? PublishedBy { get; set; }
+    public long? RetiredTs { get; set; }
+    public string? RetiredBy { get; set; }
     public string? Note { get; set; }
-    public string Source { get; set; } = "manual"; // manual | upload | project
+    public string Source { get; set; } = "manual"; // manual | upload | project | restore
     public long CreatedTs { get; set; }
     public string CreatedBy { get; set; } = "";
 }
 
 public enum RecipeDownloadStatus { Pending = 0, Running = 1, Completed = 2, Failed = 3, PartiallyApplied = 4, Aborted = 5, Rejected = 6 }
+
+public enum RecipeVerifyResult { None = 0, Matched = 1, Adjusted = 2, Unresolved = 3 }
 
 // 一次配方下发的完整记录（逐参数结果）。
 public class RecipeDownload
@@ -82,6 +94,11 @@ public class RecipeDownload
     public int Written { get; set; }
     public string ResultsJson { get; set; } = "[]"; // RecipeParameterResult 数组
     public string? Message { get; set; }
+    public int? VerifiedByUserId { get; set; }
+    public string? VerifiedBy { get; set; }
+    public long? VerifiedTs { get; set; }
+    public RecipeVerifyResult VerifyResult { get; set; }
+    public string? VerifyNote { get; set; }
 }
 
 public sealed class RecipeParameterResult
@@ -95,4 +112,5 @@ public sealed class RecipeParameterResult
     // pending | done | failed | unknown | skipped
     public string Status { get; set; } = "pending";
     public string? Message { get; set; }
+    public long? CheckedTs { get; set; }
 }

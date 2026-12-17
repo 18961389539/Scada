@@ -17,6 +17,8 @@ public class Device : IAuditedEntity
     public int PollIntervalMs { get; set; } = 1000;
     public int TimeoutMs { get; set; } = 3000;
     public bool Enabled { get; set; } = true;
+    // 关键设备：离线时在总览优先展示并升级严重度；不影响采集本身。
+    public bool Critical { get; set; }
     public int? GatewayId { get; set; }
     // 绑定的物理通道。设置后端点（Host/Port 或串口参数）由通道下发，多台设备共用一条连接。
     public int? ChannelId { get; set; }
@@ -74,6 +76,7 @@ public class Device : IAuditedEntity
         PollIntervalMs = source.PollIntervalMs;
         TimeoutMs = source.TimeoutMs;
         Enabled = source.Enabled;
+        Critical = source.Critical;
         ChannelId = source.ChannelId;
         AreaId = source.AreaId;
         SerialPort = source.SerialPort;

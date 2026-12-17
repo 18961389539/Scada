@@ -153,8 +153,10 @@
           <el-button size="small" :disabled="!selectedIds.length" @click="reorder(true)">{{ $t('screenDesignerView.moveUp') }}</el-button><el-button size="small" type="danger" :disabled="!selectedIds.length" @click="remove">{{ $t('screenDesignerView.delete') }}</el-button>
         </div>
         <div ref="stage" class="stage" tabindex="0" role="region" :aria-label="$t('screenDesignerView.canvas')" data-testid="designer-stage">
-          <ScreenCanvas :document="document" editing :zoom="zoom" :viewport="canvasViewport" :library="library.items" :library-failed="!!library.error" :recipe-templates="recipeTemplates" :selected-ids="selectedIds" :selection-box="selectionBox" :guides="guides" @background="beginSelection" @drop="drop"
-            @node-pointer-down="beginDrag" @waypoint="beginWaypoint" />
+          <ScreenCanvas :document="document" editing :zoom="zoom" :viewport="canvasViewport"
+            :library="library.items" :library-failed="!!library.error" :recipe-templates="recipeTemplates"
+            :selected-ids="selectedIds" :selection-box="selectionBox" :guides="guides"
+            @background="beginSelection" @drop="drop" @node-pointer-down="beginDrag" @waypoint="beginWaypoint" />
         </div>
         <div class="status-line">
           <button type="button" class="status-link" data-test="canvas-size" @click="openCanvasSettings">{{ document.width }} × {{ document.height }}</button>

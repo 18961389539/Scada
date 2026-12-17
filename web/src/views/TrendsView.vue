@@ -43,6 +43,7 @@
         <span class="spacer" />
         <el-switch v-model="autoRefresh" :active-text="$t('trendsView.autoRefresh')" data-test="auto-refresh" />
         <el-button :icon="Download" :disabled="!hasData || pendingConditions || loading" data-test="trend-export" @click="exportData">{{ $t('trendsView.exportCsv') }}</el-button>
+        <el-button :disabled="!selectedTags.length" data-test="trend-drift-open" @click="driftOpen = true">{{ $t('trendDrift.title') }}</el-button>
       </div>
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
       <p v-if="showBackToAlarms" class="tiny" data-test="trend-back-alarms">
@@ -113,6 +114,12 @@
         :display-to="displayTo"
         :gaps="analysisGaps"
       />
+      <TrendDriftPanel
+        v-model="driftOpen"
+        :tags="selectedTagRows.map(tag => ({ id: tag.id, name: tag.name }))"
+        :from="displayedQuery?.from ?? Date.now() - 24 * 3600_000"
+        :to="displayedQuery?.to ?? Date.now()"
+      />
     </div>
   </div>
 </template>
@@ -137,6 +144,7 @@ import { readLastNumber, readLastText, rememberNumber, rememberText } from '../c
 import { createQuerySync } from '../composables/routeQuery'
 import TrendPlaybackBar from '../components/TrendPlaybackBar.vue'
 import TrendAnalysisPanel from '../components/TrendAnalysisPanel.vue'
+import TrendDriftPanel from '../components/TrendDriftPanel.vue'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import { buildTrendChart, formatTrendValue, type TrendAlarmMark, type TrendChartLabels, type TrendTrace } from '../components/trendChart'
 
@@ -150,6 +158,7 @@ const PRESET_HOURS = [1, 6, 24, 168, 720]
 const rememberedPreset = readLastNumber('trends-preset')
 const initialPreset = rememberedPreset != null && PRESET_HOURS.includes(rememberedPreset) ? rememberedPreset : 1
 const customRange = ref<[Date, Date] | null>(null)
+const driftOpen = ref(false)
 const from = ref(Date.now() - initialPreset * 3600_000)
 const to = ref(Date.now())
 const loading = ref(false)
@@ -358,6 +367,9 @@ interface AnalysisRow {
   goodSamples: number
   samples: number
   simulatedMs: number
+  stdDev: number | null
+  slopePerHour: number | null
+  maxRatePerMinute: number | null
   quality: HistoryQualityInterval[]
   qualityTruncated: boolean
 }
@@ -376,6 +388,9 @@ const analysisRows = computed<AnalysisRow[]>(() => {
     goodSamples: item.goodSamples,
     samples: item.samples,
     simulatedMs: item.simulatedMs ?? 0,
+    stdDev: item.stdDev ?? null,
+    slopePerHour: item.slopePerHour ?? null,
+    maxRatePerMinute: item.maxRatePerMinute ?? null,
     quality: item.quality,
     qualityTruncated: item.qualityTruncated
   }))

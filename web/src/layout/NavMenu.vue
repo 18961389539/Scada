@@ -344,6 +344,8 @@ watch(() => route.fullPath, () => {
     persistOpenKeys()
     if (!collapsed.value) void nextTick(() => menuRef.value?.open(groupId))
   }
+  // 折叠态分组是 hover 浮出菜单；路由选中后主动收起，避免浮层遮住顶部的展开按钮。
+  if (collapsed.value) for (const groupId of Object.keys(NAV_GROUPS)) menuRef.value?.close(groupId)
   revealActive()
 })
 

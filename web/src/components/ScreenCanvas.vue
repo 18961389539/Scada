@@ -122,7 +122,7 @@
             <div class="recipe-pick">
               <select :value="recipeDrafts[node.id] ?? ''" :aria-label="label(node) || recipeTemplate(node)?.name || $t('hmi.recipe')" :disabled="!recipeOptions(node).length" data-test="recipe-select" @change="updateRecipeDraft(node, $event)">
                 <option value="" disabled>{{ recipeOptions(node).length ? $t('hmi.recipePick') : $t('hmi.recipeEmpty') }}</option>
-                <option v-for="recipe in recipeOptions(node)" :key="recipe.id" :value="recipe.id">{{ recipe.name }} · v{{ recipe.version }}</option>
+                <option v-for="recipe in recipeOptions(node)" :key="recipe.id" :value="recipe.id">{{ recipe.name }} · v{{ recipe.publishedVersion ?? recipe.version }}</option>
               </select>
               <button type="button" :disabled="!recipeDrafts[node.id]" data-test="recipe-download" @click="emitRecipe(node)">{{ $t('hmi.recipeDownload') }}</button>
             </div>
@@ -717,7 +717,7 @@ function commandEnabled(tagId: number | null, node?: ScreenNode): boolean { retu
 // 配方选择/下发控件：运行态按模板选择配方，权限由运行态预判、服务端在下发时再次校验。
 const recipeDrafts = reactive<Record<string, number | undefined>>({})
 function recipeTemplate(node: ScreenNode): RecipeTemplate | undefined { return props.recipeTemplates.find(template => template.id === node.recipeTemplateId) }
-function recipeOptions(node: ScreenNode): Recipe[] { return props.recipes.filter(recipe => recipe.templateId === node.recipeTemplateId) }
+function recipeOptions(node: ScreenNode): Recipe[] { return props.recipes.filter(recipe => recipe.templateId === node.recipeTemplateId && recipe.publishedVersion !== null) }
 function canRecipeUse(node: ScreenNode): boolean { return !props.editing && !props.controlBusy && !nodeIsBusy(node) && !!node.recipeTemplateId && !!props.canRecipe?.(node.recipeTemplateId) }
 function updateRecipeDraft(node: ScreenNode, event: Event): void {
   const value = Number((event.target as HTMLSelectElement).value)

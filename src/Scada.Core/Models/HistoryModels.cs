@@ -33,7 +33,10 @@ public sealed record HistoryTagAnalysis(
     double IntegralHours,
     IReadOnlyList<HistoryQualityInterval> Quality,
     bool QualityTruncated,
-    long SimulatedMs = 0);
+    long SimulatedMs = 0,
+    double? StdDev = null,
+    double? SlopePerHour = null,
+    double? MaxRatePerMinute = null);
 
 public sealed record HistoryAnalysisResult(
     long From,

@@ -15,16 +15,14 @@
     </div>
     <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
     <AlarmFloodBanner :summary="alarmSummary" compact :review="canGo('/alarms')" data-test="overview-flood" @review="go('/alarms')" />
-    <RoleTaskCards />
-    <SetupGuide v-if="can(auth.user, 'Configure') && (!setupComplete || route.query.setup === '1')" @status="onSetupStatus" />
-    <div class="card-grid operational-grid">
+    <div class="card-grid operational-grid overview-status-strip">
       <KpiCard
         :class="{ clickable: canGo('/realtime') }"
         v-bind="clickableAttrs('/realtime')"
         data-test="stat-devices"
         :label="$t('overviewView.devicesOnline')"
         :value="`${health?.onlineDevices ?? '--'} / ${health?.totalDevices ?? '--'}`"
-        :sub="!health ? $t('overviewStatus.unknown') : loadError ? $t('overviewStatus.stale') : offlineCount > 0 ? $t('overviewView.offlineCount', [offlineCount]) : $t('overviewView.collectionTaskStatus')"
+        :sub="deviceCardSub"
         :tone="devAlarm ? 'alarm' : devWarn ? 'warn' : undefined"
         :series="series.online"
         :target="health?.totalDevices"
@@ -37,7 +35,7 @@
         data-test="stat-alarms"
         :label="$t('overviewStatus.activeUnack')"
         :value="`${unackCount ?? '--'}`"
-        :sub="$t('overviewView.activeAlarms', [activeAlarmTotal ?? '--']) + (summaryError ? ` · ${$t('overviewStatus.loadedOnly')}` : '')"
+        :sub="alarmCardSub"
         :tone="(unackCount ?? 0) > 0 ? 'alarm' : undefined"
         :series="series.unack"
         @click="openUnackAlarms"
@@ -49,7 +47,7 @@
         data-test="stat-returned"
         :label="$t('overviewStatus.returned')"
         :value="`${alarmSummary?.rtnUnack ?? '--'}`"
-        :sub="$t('overviewUx.returnedHint')"
+        :sub="returnedCardSub"
         :tone="(alarmSummary?.rtnUnack ?? 0) > 0 ? 'warn' : undefined"
         :series="series.returned"
         @click="openReturned"
@@ -62,6 +60,7 @@
         data-test="stat-protection"
         :label="$t('overviewStatus.protection')"
         :value="protectionValue"
+        :sub="protectionCardSub"
         :tone="floodActive || (alarmSummary?.suppressed ?? 0) > 0 || (alarmSummary?.shelved ?? 0) > 0 || (alarmSummary?.outOfServiceRules ?? 0) > 0 ? 'warn' : undefined"
         :series="series.protection"
         @click="openSuppressed"
@@ -87,6 +86,7 @@
           <el-icon class="scope-info" tabindex="0" :aria-label="$t('overviewStatus.alarmScope')" data-test="overview-alarm-scope"><InfoFilled /></el-icon>
         </el-tooltip>
         <span class="muted tiny">{{ $t('overviewStatus.listed', [attentionAlarms.length, attentionTotal ?? '--']) }}</span>
+        <span class="muted tiny" data-test="overview-alarms-freshness">{{ sourceStamp(alarmsUpdatedAt, !!(alarmListError || returnedError)) }}</span>
         <span class="spacer" />
         <el-button v-if="canGo('/console')" size="small" data-test="overview-open-console" @click="openConsole">{{ $t('overviewUx.openConsole') }}</el-button>
         <el-button v-if="canGo('/alarms')" size="small" :icon="ArrowRight" @click="go('/alarms')">{{ $t('overviewView.viewAll') }}</el-button>
@@ -112,8 +112,8 @@
           <template #default="{ row }">
             <div class="alarm-actions">
               <el-button
-                v-if="!row.ackTs && canAckRow(row)" link :type="confirmAckId === row.id ? 'danger' : 'primary'"
-                :loading="ackingIds.has(row.id)" data-test="overview-ack" @click.stop="requestAck(row)">{{ $t(confirmAckId === row.id ? 'overviewUx.ackConfirm' : 'overviewUx.ackAlarm') }}</el-button>
+                v-if="!row.ackTs && canAckRow(row)" link type="primary"
+                data-test="overview-ack" @click.stop="openAckDialog(row)">{{ $t('overviewUx.ackAlarm') }}</el-button>
               <el-button v-if="row.tagId && canGo('/screens')" link type="primary" data-test="overview-open-screen" @click="openScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
               <el-button v-else-if="canGo('/alarms')" link type="primary" data-test="overview-open-alarm" @click="openAlarm(row)">{{ $t('overviewUx.openAlarm') }}</el-button>
               <el-dropdown v-if="!isMobile && overviewOverflow(row)" trigger="click">
@@ -137,8 +137,8 @@
             <span>{{ formatTime(alarm.startTs) }}</span>
             <el-tag :type="alarmStateType(alarm)" size="small">{{ $t(alarmStateKey(alarm)) }}</el-tag>
             <el-button
-              v-if="!alarm.ackTs && canAckRow(alarm)" link :type="confirmAckId === alarm.id ? 'danger' : 'primary'"
-              :loading="ackingIds.has(alarm.id)" data-test="overview-ack" @click="requestAck(alarm)">{{ $t(confirmAckId === alarm.id ? 'overviewUx.ackConfirm' : 'overviewUx.ackAlarm') }}</el-button>
+              v-if="!alarm.ackTs && canAckRow(alarm)" link type="primary"
+              data-test="overview-ack" @click="openAckDialog(alarm)">{{ $t('overviewUx.ackAlarm') }}</el-button>
             <el-button v-if="alarm.tagId && canGo('/screens')" link type="primary" data-test="overview-open-screen" @click="openScreen(alarm)">{{ $t('alarmUx.openScreen') }}</el-button>
             <el-button v-else-if="canGo('/alarms')" link type="primary" data-test="overview-open-alarm" @click="openAlarm(alarm)">{{ $t('overviewUx.openAlarm') }}</el-button>
             <el-dropdown v-if="isMobile && overviewOverflow(alarm)" trigger="click">
@@ -159,7 +159,7 @@
     <section class="overview-section" data-test="overview-device-section">
       <div class="toolbar">
         <strong>{{ $t('overviewView.deviceCommunicationStatus') }}</strong>
-        <span class="muted tiny">{{ healthUpdatedAt ? formatTime(healthUpdatedAt) : $t('overviewStatus.unknown') }}</span>
+        <span class="muted tiny" data-test="overview-devices-freshness">{{ sourceStamp(healthUpdatedAt, !!loadError) }}</span>
         <span class="spacer" />
         <el-switch v-model="abnormalOnly" :active-text="$t('overviewStatus.abnormalOnly')" data-test="overview-device-filter" />
       </div>
@@ -167,9 +167,19 @@
         <el-table-column :label="$t('overviewView.device')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }"><el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(row.deviceId)">{{ row.name }}</el-button><span v-else>{{ row.name }}</span></template>
         </el-table-column>
-        <el-table-column :label="$t('overviewView.status')" width="110" show-overflow-tooltip>
+        <el-table-column :label="$t('devicesView.area')" width="100" show-overflow-tooltip>
+          <template #default="{ row }"><span data-test="overview-device-area">{{ deviceAreaName(row.deviceId) }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.collectionSite')" width="120" show-overflow-tooltip>
+          <template #default="{ row }"><span data-test="overview-device-gateway">{{ deviceGatewayText(row.deviceId) }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('overviewView.status')" width="150" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
+            <div class="status-cell">
+              <el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
+              <el-tag v-if="!loadError && criticalOfflineOf(row.deviceId)" type="danger" effect="dark" size="small" data-test="overview-device-critical">{{ $t('overviewUx.criticalDevice') }}</el-tag>
+              <el-tag v-if="!loadError && gatewayOfflineOf(row.deviceId) >= 2 && (!row.online || row.error)" type="warning" size="small" data-test="overview-device-gateway-offline">{{ $t('overviewUx.gatewayOffline', [gatewayOfflineOf(row.deviceId)]) }}</el-tag>
+            </div>
           </template>
         </el-table-column>
         <el-table-column :label="$t('overviewView.lastCollected')" min-width="165">
@@ -190,14 +200,23 @@
             <el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(device.deviceId)">{{ device.name }}</el-button>
             <strong v-else>{{ device.name }}</strong>
             <el-tag :class="{ 'tag-quiet': !loadError && device.online }" :type="loadError ? 'info' : device.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(device.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
+            <el-tag v-if="!loadError && criticalOfflineOf(device.deviceId)" type="danger" effect="dark" size="small" data-test="overview-device-critical">{{ $t('overviewUx.criticalDevice') }}</el-tag>
+            <el-tag v-if="!loadError && gatewayOfflineOf(device.deviceId) >= 2 && (!device.online || device.error)" type="warning" size="small" data-test="overview-device-gateway-offline">{{ $t('overviewUx.gatewayOffline', [gatewayOfflineOf(device.deviceId)]) }}</el-tag>
           </div>
           <p v-if="device.error" class="tiny tag-fail">{{ device.error }}</p>
+          <div class="muted tiny" data-test="overview-device-area">{{ deviceAreaName(device.deviceId) }} · {{ deviceGatewayText(device.deviceId) }}</div>
           <div class="muted tiny">{{ $t('overviewView.lastCollected') }} {{ devicePollText(device) }}</div>
         </div>
         <p v-if="!visibleDevices.length" class="muted tiny">{{ deviceEmptyText }}</p>
       </div>
     </section>
 
+    <OverviewRoleDigest
+      :health="health" :summary="alarmSummary" :alarms="alarms"
+      :health-failed="!!loadError" :summary-failed="!!summaryError"
+    />
+    <RoleTaskCards :default-collapsed="(attentionTotal ?? 0) > 0 || offlineCount > 0 || !!summaryError || !!loadError" />
+    <SetupGuide v-if="can(auth.user, 'Configure') && (!setupComplete || route.query.setup === '1')" @status="onSetupStatus" />
     <details class="overview-section" data-test="overview-maintenance">
       <summary>{{ $t('overviewStatus.maintenance') }}</summary>
       <SetupGuide v-if="can(auth.user, 'Configure') && setupComplete && route.query.setup !== '1'" @status="onSetupStatus" />
@@ -281,6 +300,13 @@
         </div>
       </div>
     </details>
+    <AlarmAckDialog
+      v-model:visible="ackDialog.visible" v-model:note="ackDialog.note"
+      :alarm="ackDialog.alarm" :source="ackDialog.alarm ? alarmSource(ackDialog.alarm) : undefined"
+      :value-text="ackDialog.alarm ? alarmValue(ackDialog.alarm) : undefined"
+      :saving="ackDialog.saving" :error="ackDialog.error" error-test-id="overview-ack-error"
+      @submit="submitAck"
+    />
     <el-dialog v-model="screenPicker" :title="$t('alarmUx.pickScreen')" width="420px" data-test="overview-screen-picker">
       <div class="screen-picker">
         <el-button v-for="screen in screenMatches" :key="screen.id" data-test="overview-screen-choice" @click="goScreen(screen.id)">{{ screen.name }}</el-button>
@@ -293,12 +319,15 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, InfoFilled, Refresh, Search, Star, StarFilled } from '@element-plus/icons-vue'
-import { alarmApi, deviceApi, healthApi, ruleApi, tagApi } from '../api'
+import { alarmApi, areaApi, deviceApi, healthApi, ruleApi, tagApi } from '../api'
 import { hmiLayoutApi } from '../api/hmiLayouts'
 import { errorMessage } from '../api/http'
 import type { AlarmEvent, AlarmListState, AlarmRule, AlarmSummary, Health, Tag } from '../types'
 import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
-import { alarmMessage, alarmTrendQuery, canAckAlarmEvent, formatBytes, formatTime, formatValue, healthWarningSummary, levelLabel, levelType } from '../utils'
+import {
+  alarmAckFeedback, alarmMessage, alarmTrendQuery, canAckAlarmEvent, formatBytes, formatTime, formatValue,
+  healthWarningSummary, levelLabel, levelType
+} from '../utils'
 import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 import { findNavByPath, visibleNavItems, type NavItemDef } from '../nav/catalog'
@@ -310,8 +339,10 @@ import { CONSOLE_ALARM_RECONCILE_MS, CONSOLE_ALARM_STALE_MS } from '../component
 import { applyOverviewAlarmPush, OVERVIEW_STATUS_POLL_MS } from './overviewAlarmPush'
 import { can } from '../access/policies'
 import { isMobile } from '../mobile'
+import AlarmAckDialog from '../components/AlarmAckDialog.vue'
 import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
 import KpiCard from '../components/KpiCard.vue'
+import OverviewRoleDigest from '../components/OverviewRoleDigest.vue'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import RoleTaskCards from '../components/RoleTaskCards.vue'
 import SetupGuide from '../components/SetupGuide.vue'
@@ -406,7 +437,9 @@ const outOfServiceRules = ref<AlarmRule[]>([])
 const protectionValue = computed(() => {
   const summary = alarmSummary.value
   if (!summary) return '--'
-  return `${summary.suppressed ?? 0} / ${summary.shelved ?? 0} / ${summary.outOfServiceRules ?? 0}`
+  const base = `${summary.suppressed ?? 0} / ${summary.shelved ?? 0}`
+  const outOfService = summary.outOfServiceRules ?? 0
+  return outOfService > 0 ? `${base} / ${outOfService}` : base
 })
 async function loadOutOfServiceRules(): Promise<void> {
   try {
@@ -506,12 +539,26 @@ const lastSuccess = computed(() => {
   const times = [healthUpdatedAt.value, alarmsUpdatedAt.value, summaryUpdatedAt.value].filter(at => at > 0)
   return times.length ? Math.min(...times) : 0
 })
-const dataStale = computed(() => !!(loadError.value || tagError.value || alarmListError.value || returnedError.value || summaryError.value) || !!lastSuccess.value && now.value - lastSuccess.value > CONSOLE_ALARM_STALE_MS)
+const dataStale = computed(() => {
+  const stamp = now.value
+  return document.hidden ||
+    !!(loadError.value || tagError.value || alarmListError.value || returnedError.value || summaryError.value) ||
+    (!!lastSuccess.value && stamp - lastSuccess.value > CONSOLE_ALARM_STALE_MS)
+})
 const alarmEmptyText = computed(() => alarmListError.value || loadError.value || (!alarmsUpdatedAt.value ? tr('overviewStatus.unknown') : tr('overviewUx.listEmpty')))
 const deviceEmptyText = computed(() => loadError.value || (!health.value ? tr('overviewStatus.unknown') : tr(abnormalOnly.value ? 'overviewStatus.noDeviceIssues' : 'overviewView.noDevices')))
+function deviceSortRank(device: { deviceId: number; online: boolean; error: string | null }): number {
+  const h = health.value
+  if (h && h.totalDevices > 0 && h.onlineDevices === 0) return 0
+  if (criticalOfflineOf(device.deviceId)) return 1
+  if (gatewayOfflineOf(device.deviceId) >= 2 && (!device.online || device.error)) return 2
+  return device.online ? 4 : 3
+}
 const visibleDevices = computed(() => [...(health.value?.devices ?? [])]
   .filter(device => !abnormalOnly.value || !device.online || !!device.error)
-  .sort((left, right) => Number(left.online) - Number(right.online) || Number(!!right.error) - Number(!!left.error) || left.name.localeCompare(right.name)))
+  .sort((left, right) => deviceSortRank(left) - deviceSortRank(right) ||
+    Number(left.online) - Number(right.online) || Number(!!right.error) - Number(!!left.error) ||
+    left.name.localeCompare(right.name)))
 function alarmSource(alarm: AlarmEvent): string {
   const tag = alarm.tagId ? tagIndex.value.get(alarm.tagId) : undefined
   const deviceId = alarm.deviceId ?? tag?.deviceId
@@ -539,20 +586,35 @@ function overviewOverflow(alarm: AlarmEvent): boolean {
   if (screen) return canGo('/alarms') || trend
   return trend
 }
-const deviceAreas = ref<Map<number, number>>(new Map())
-const ackingIds = reactive(new Set<number>())
-const confirmAckId = ref(0)
+interface OverviewDeviceMeta { areaId: number; areaName: string; gatewayId: number | null; critical: boolean }
+const deviceMeta = ref<Map<number, OverviewDeviceMeta>>(new Map())
+const deviceAreas = computed(() => new Map([...deviceMeta.value].map(([id, meta]) => [id, meta.areaId])))
+const ackDialog = reactive<{ visible: boolean; alarm: AlarmEvent | null; note: string; saving: boolean; error: string }>({
+  visible: false, alarm: null, note: '', saving: false, error: ''
+})
 const ackNotice = ref<{ type: 'ok' | 'fail'; text: string } | null>(null)
-let confirmTimer: number | undefined
 function canAckRow(alarm: AlarmEvent): boolean {
   return canAckAlarmEvent(auth.user, alarm, deviceAreas.value)
 }
+function deviceAreaName(deviceId: number): string {
+  return deviceMeta.value.get(deviceId)?.areaName ?? '-'
+}
+function deviceGatewayText(deviceId: number): string {
+  const gatewayId = deviceMeta.value.get(deviceId)?.gatewayId
+  return gatewayId == null ? tr('devicesView.centerLocal') : tr('devicesView.gateway', [gatewayId])
+}
 // 设备所属区域用于按区域判断确认权限；目录读取失败时保留上次结果并提示，最终以服务端校验为准。
 async function loadDeviceAreas(force = false): Promise<void> {
-  if (!force && deviceAreas.value.size && !devicesError.value) return
+  if (!force && deviceMeta.value.size && !devicesError.value) return
   try {
-    const devices = await deviceApi.list()
-    deviceAreas.value = new Map(devices.map(device => [device.id, device.areaId ?? 0]))
+    const [devices, areas] = await Promise.all([deviceApi.list(), areaApi.list().catch(() => [])])
+    const areaNames = new Map(areas.map(area => [area.id, area.name]))
+    deviceMeta.value = new Map(devices.map(device => [device.id, {
+      areaId: device.areaId ?? 0,
+      areaName: areaNames.get(device.areaId ?? 0) ?? (device.areaId ? `#${device.areaId}` : '-'),
+      gatewayId: device.activeGatewayId ?? device.gatewayId ?? null,
+      critical: !!device.critical || !!device.configuredStandby || (device.acquisitionPaths?.length ?? 0) > 1
+    }]))
     devicesError.value = ''
   } catch (error) {
     devicesError.value = errorMessage(error, tr('overviewView.devicesFailed'))
@@ -562,31 +624,32 @@ function onStatusAction(id: string): void {
   if (id === 'devices') void loadDeviceAreas(true)
   else if (id === 'health-warnings' && canGo('/system')) void router.push({ path: '/system', query: { tab: 'health' } })
 }
-// 两步确认代替弹窗：第一次点击亮出报警内容，5 秒内再点一次才真正确认。
-function requestAck(alarm: AlarmEvent): void {
-  if (confirmAckId.value === alarm.id) {
-    void ackAlarm(alarm)
+function openAckDialog(alarm: AlarmEvent): void {
+  if (!canAckRow(alarm)) return
+  ackDialog.alarm = alarm
+  ackDialog.note = ''
+  ackDialog.error = ''
+  ackDialog.visible = true
+}
+async function submitAck(): Promise<void> {
+  const alarm = ackDialog.alarm
+  if (!alarm || ackDialog.saving) return
+  const note = ackDialog.note.trim()
+  ackDialog.error = ''
+  if (alarm.level === 'Critical' && !note) {
+    ackDialog.error = tr('alarmsView.criticalAlarmsRequireHandlingNote')
     return
   }
-  confirmAckId.value = alarm.id
-  ackNotice.value = { type: 'ok', text: tr('overviewUx.ackConfirmHint', [alarmMessage(alarm)]) }
-  window.clearTimeout(confirmTimer)
-  confirmTimer = window.setTimeout(() => {
-    if (confirmAckId.value === alarm.id) confirmAckId.value = 0
-  }, 5000)
-}
-async function ackAlarm(alarm: AlarmEvent): Promise<void> {
-  confirmAckId.value = 0
-  window.clearTimeout(confirmTimer)
-  ackingIds.add(alarm.id)
+  ackDialog.saving = true
   try {
-    await alarmApi.ack(alarm.id)
-    ackNotice.value = { type: 'ok', text: tr('overviewUx.ackOkDetail', [alarmMessage(alarm)]) }
+    const result = await alarmApi.ack(alarm.id, note)
+    ackDialog.visible = false
+    ackNotice.value = { type: 'ok', text: `${alarmMessage(alarm)} · ${alarmAckFeedback(result?.alarm)}` }
     await refresh()
   } catch (error) {
-    ackNotice.value = { type: 'fail', text: errorMessage(error, tr('overviewUx.ackFailed')) }
+    ackDialog.error = errorMessage(error, tr('overviewUx.ackFailed'))
   } finally {
-    ackingIds.delete(alarm.id)
+    ackDialog.saving = false
   }
 }
 function relativeDuration(at: number): string {
@@ -645,12 +708,58 @@ const offlineCount = computed(() => {
   if (!h) return 0
   return Math.max(0, h.totalDevices - h.onlineDevices)
 })
-// 单台离线在现场很常见，只有全部设备离线才算严重
+const gatewayOffline = computed(() => {
+  const result = new Map<number, number>()
+  for (const device of health.value?.devices ?? []) {
+    const gatewayId = deviceMeta.value.get(device.deviceId)?.gatewayId
+    if (gatewayId == null || (device.online && !device.error)) continue
+    result.set(gatewayId, (result.get(gatewayId) ?? 0) + 1)
+  }
+  return result
+})
+function gatewayOfflineOf(deviceId: number): number {
+  const gatewayId = deviceMeta.value.get(deviceId)?.gatewayId
+  return gatewayId == null ? 0 : gatewayOffline.value.get(gatewayId) ?? 0
+}
+function isCriticalDevice(deviceId: number): boolean {
+  return !!deviceMeta.value.get(deviceId)?.critical
+}
+function criticalOfflineOf(deviceId: number): boolean {
+  const device = health.value?.devices.find(item => item.deviceId === deviceId)
+  return !!device && (!device.online || !!device.error) && isCriticalDevice(deviceId)
+}
+const criticalOfflineCount = computed(() =>
+  (health.value?.devices ?? []).filter(device => criticalOfflineOf(device.deviceId)).length)
+const gatewayAlarm = computed(() => [...gatewayOffline.value.values()].some(count => count >= 2))
+// 单台离线在现场很常见；全站离线、关键设备离线或同一网关多台离线才升级为严重。
 const devWarn = computed(() => offlineCount.value > 0)
 const devAlarm = computed(() => {
   const h = health.value
-  return !!h && h.totalDevices > 0 && h.onlineDevices === 0
+  return !!h && ((h.totalDevices > 0 && h.onlineDevices === 0) || criticalOfflineCount.value > 0 || gatewayAlarm.value)
 })
+function fetchFailedText(at: number): string {
+  return at ? `${tr('overviewUx.fetchFailed')} · ${tr('overviewUx.lastSuccess', [formatTime(at)])}` : tr('overviewUx.fetchFailed')
+}
+const deviceCardSub = computed(() => {
+  if (!health.value) return tr('overviewStatus.unknown')
+  if (loadError.value) {
+    return healthUpdatedAt.value
+      ? `${tr('overviewStatus.stale')} · ${tr('overviewUx.lastSuccess', [formatTime(healthUpdatedAt.value)])}`
+      : tr('overviewStatus.stale')
+  }
+  if (!offlineCount.value) return tr('overviewView.collectionTaskStatus')
+  const parts = [tr('overviewView.offlineCount', [offlineCount.value])]
+  if (criticalOfflineCount.value > 0) parts.push(tr('overviewUx.criticalDeviceOffline'))
+  if (gatewayAlarm.value) parts.push(tr('overviewUx.gatewayMultiOffline'))
+  return parts.join(' · ')
+})
+const alarmCardSub = computed(() => {
+  const base = tr('overviewView.activeAlarms', [activeAlarmTotal.value ?? '--'])
+  return summaryError.value ? `${base} · ${tr('overviewStatus.loadedOnly')} · ${fetchFailedText(summaryUpdatedAt.value)}` : base
+})
+const returnedCardSub = computed(() =>
+  summaryError.value ? fetchFailedText(summaryUpdatedAt.value) : tr('overviewUx.returnedHint'))
+const protectionCardSub = computed(() => summaryError.value ? fetchFailedText(summaryUpdatedAt.value) : '')
 const backlogWarn = computed(() => (health.value?.busBacklog ?? 0) > 0)
 const diskWarn = computed(() => {
   const free = health.value?.disk?.freeGb
@@ -741,12 +850,14 @@ async function loadAlarms(): Promise<void> {
     if (liveResult.status === 'fulfilled') {
       const merged = new Map<number, AlarmEvent>()
       if (returnedResult.status === 'fulfilled') {
-        for (const alarm of returnedResult.value.items) merged.set(alarm.id, alarm)
+        const returnedItems = Array.isArray(returnedResult.value?.items) ? returnedResult.value.items : []
+        for (const alarm of returnedItems) merged.set(alarm.id, alarm)
         returnedError.value = ''
       } else {
         returnedError.value = errorMessage(returnedResult.reason, tr('overviewUx.returnedFailed'))
       }
-      for (const alarm of liveResult.value) merged.set(alarm.id, alarm)
+      const liveItems = Array.isArray(liveResult.value) ? liveResult.value : []
+      for (const alarm of liveItems) merged.set(alarm.id, alarm)
       alarms.value = [...merged.values()]
       alarmsUpdatedAt.value = Date.now()
       alarmListError.value = ''
@@ -787,7 +898,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposeAlarmPush()
   disposeAlarmReconnect()
-  window.clearTimeout(confirmTimer)
+
   window.removeEventListener('scada-nav-lists-changed', refreshNavLists)
 })
 </script>
@@ -810,6 +921,7 @@ onBeforeUnmount(() => {
 .stat-card > .el-button { margin-top: 5px; }
 .toolbar { flex-wrap: wrap; }
 .row-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.status-cell { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .row-heading strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .row-detail { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 12px; }
 .row-detail > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -940,15 +1052,19 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--scada-warning) 14%, transparent);
 }
 
+.overview-status-strip {
+  margin-bottom: var(--scada-space-4);
+}
+
 .operational-grid {
-  gap: var(--scada-space-3);
+  gap: var(--scada-space-2);
 }
 
 .operational-grid :deep(.stat-card) {
   position: relative;
   overflow: hidden;
-  min-height: 124px;
-  padding: 17px 19px 16px;
+  min-height: 84px;
+  padding: 10px 14px 9px;
   border: 1px solid var(--ov-card-border);
   border-radius: var(--scada-radius-lg);
   background: var(--ov-card-bg);
@@ -978,15 +1094,15 @@ onBeforeUnmount(() => {
 
 .operational-grid :deep(.stat-card .label) {
   color: var(--ov-card-muted);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .operational-grid :deep(.stat-card .value) {
   color: var(--ov-card-ink);
-  font-size: 31px;
+  font-size: 24px;
   font-weight: 650;
   letter-spacing: -0.035em;
   text-shadow: 0 0 22px color-mix(in srgb, var(--scada-accent) 16%, transparent);
@@ -997,7 +1113,7 @@ onBeforeUnmount(() => {
 }
 
 .operational-grid :deep(.stat-card .kpi-spark) {
-  opacity: 0.9;
+  display: none;
 }
 
 .operational-grid :deep(.stat-card .kpi-spark polyline) {

@@ -32,11 +32,19 @@ public sealed class QualityInspection
     public int? DeviceId { get; set; }
     // 可选的过程测点：用于从缺陷记录直接下钻到检验时刻附近的趋势曲线。
     public int? TagId { get; set; }
-    public QualityResult Result { get; set; } = QualityResult.Passed;
+    public QualityResult Result { get; set; }
     public int? DefectCodeId { get; set; }
     public string Inspector { get; set; } = "";
     public long Ts { get; set; }
     public string Note { get; set; } = "";
+    public int? RecheckOfId { get; set; }
+    public int? ProductId { get; set; }
+    public int? ProcessUnitId { get; set; }
+    public int? StandardId { get; set; }
+    public int? StandardVersion { get; set; }
+    public QualityMatchSource MatchSource { get; set; } = QualityMatchSource.Manual;
+    public int? SnBindingId { get; set; }
+    public long Version { get; set; } = 1;
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
     public string CreatedBy { get; set; } = "";

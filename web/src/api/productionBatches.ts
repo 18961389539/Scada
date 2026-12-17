@@ -72,8 +72,8 @@ export interface ProductionBatchCheck {
 }
 
 export const productionBatchApi = {
-  list: async (batchNumber?: string, before?: number) =>
-    readPage(await http.get<ProductionBatch[]>('/production-batches', { params: { batchNumber, before } })),
+  list: async (batchNumber?: string, before?: number, recipeId?: number, recipeVersion?: number) =>
+    readPage(await http.get<ProductionBatch[]>('/production-batches', { params: { batchNumber, before, recipeId, recipeVersion } })),
   get: async (id: number) => (await http.get<ProductionBatchDetail>(`/production-batches/${id}`)).data,
   check: async (recipeId: number, version: number, sequenceId: number | null | undefined, unitId: number) =>
     (await http.post<ProductionBatchCheck>('/production-batches/check', { recipeId, version, sequenceId: sequenceId ?? null, unitId })).data,

@@ -40,6 +40,8 @@ public class RuntimeDbContext : DbContext
     public DbSet<TraceabilityRecord> TraceabilityRecords => Set<TraceabilityRecord>();
     public DbSet<TraceabilityAttempt> TraceabilityAttempts => Set<TraceabilityAttempt>();
     public DbSet<TraceabilityPendingScan> TraceabilityPendingScans => Set<TraceabilityPendingScan>();
+    public DbSet<TraceabilityScanEvent> TraceabilityScanEvents => Set<TraceabilityScanEvent>();
+    public DbSet<TraceabilityManualRecord> TraceabilityManualRecords => Set<TraceabilityManualRecord>();
     public DbSet<RecipeDownload> RecipeDownloads => Set<RecipeDownload>();
     public DbSet<ReportRun> ReportRuns => Set<ReportRun>();
     public DbSet<ReportApproval> ReportApprovals => Set<ReportApproval>();
@@ -48,6 +50,10 @@ public class RuntimeDbContext : DbContext
     public DbSet<OperationLog> OperationLogs => Set<OperationLog>();
     public DbSet<QualityInspection> QualityInspections => Set<QualityInspection>();
     public DbSet<QualityInspectionRevision> QualityInspectionRevisions => Set<QualityInspectionRevision>();
+    public DbSet<QualityInspectionItem> QualityInspectionItems => Set<QualityInspectionItem>();
+    public DbSet<QualitySnBinding> QualitySnBindings => Set<QualitySnBinding>();
+    public DbSet<QualityDisposition> QualityDispositions => Set<QualityDisposition>();
+    public DbSet<QualityDispositionEvent> QualityDispositionEvents => Set<QualityDispositionEvent>();
     public DbSet<DowntimeEvent> DowntimeEvents => Set<DowntimeEvent>();
     public DbSet<ProductionCountCorrection> ProductionCountCorrections => Set<ProductionCountCorrection>();
     public DbSet<ControlSequenceRun> ControlSequenceRuns => Set<ControlSequenceRun>();

@@ -35,6 +35,7 @@ public static class HistoryAnalysis
         var simulatedMs = 0L;
         double? min = null;
         double? max = null;
+        var goodPoints = new List<HistoryPoint>();
 
         for (var i = 0; i < points.Count; i++)
         {
@@ -61,8 +62,27 @@ public static class HistoryAnalysis
             weighted += point.Value * duration;
             goodMs += duration;
             goodSamples++;
+            goodPoints.Add(point);
             min = min is double lo ? Math.Min(lo, point.Value) : point.Value;
             max = max is double hi ? Math.Max(hi, point.Value) : point.Value;
+        }
+
+        double? stdDev = null, slopePerHour = null, maxRatePerMinute = null;
+        if (goodPoints.Count > 1)
+        {
+            var mean = goodPoints.Average(point => point.Value);
+            stdDev = Math.Sqrt(goodPoints.Sum(point => (point.Value - mean) * (point.Value - mean)) / goodPoints.Count);
+            var averageTs = goodPoints.Average(point => (double)point.Ts);
+            var denominator = goodPoints.Sum(point => (point.Ts - averageTs) * (point.Ts - averageTs));
+            if (denominator > 0)
+                slopePerHour = goodPoints.Sum(point => (point.Ts - averageTs) * (point.Value - mean)) / denominator * 3_600_000;
+            for (var i = 1; i < goodPoints.Count; i++)
+            {
+                var minutes = (goodPoints[i].Ts - goodPoints[i - 1].Ts) / 60_000d;
+                if (minutes <= 0) continue;
+                var rate = Math.Abs(goodPoints[i].Value - goodPoints[i - 1].Value) / minutes;
+                maxRatePerMinute = maxRatePerMinute is double rateMax ? Math.Max(rateMax, rate) : rate;
+            }
         }
 
         var truncated = intervals.Count > maxIntervals;
@@ -81,7 +101,10 @@ public static class HistoryAnalysis
             Math.Round(weighted / 3_600_000d, 4),
             intervals,
             truncated,
-            simulatedMs);
+            simulatedMs,
+            stdDev is double sd ? Math.Round(sd, 4) : null,
+            slopePerHour is double slope ? Math.Round(slope, 4) : null,
+            maxRatePerMinute is double rateValue ? Math.Round(rateValue, 4) : null);
     }
     // 官方越限时长：只统计非仿真 Good 保持段，口径与均值/可用时间一致。
     public static (long BelowMs, long AboveMs) OfficialLimitDurations(IReadOnlyList<HistoryPoint> points, long to, double? lowerLimit, double? upperLimit)

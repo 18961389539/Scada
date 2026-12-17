@@ -340,6 +340,7 @@ test('manual sidebar folding clears hidden filters, retains groups, and keeps fl
   await expect(aside).toHaveCSS('width', '64px')
   await expect(page.locator('[data-test="nav-monitoring-group"]')).toHaveClass(/is-current-group/)
 
+
   await toggle.click()
   await expect(aside).toHaveCSS('width', '220px')
   await expect(toggle).toHaveAccessibleName('收起导航栏')

@@ -39,6 +39,17 @@
         <p><strong>{{ $t('productionBatches.batchNumber') }}</strong> {{ detail.batch.batchNumber }} · {{ detail.batch.statusLabel }}</p>
         <p>{{ $t('productionBatches.unit') }}：{{ detail.batch.unitName || (detail.batch.unitId ? `#${detail.batch.unitId}` : '—') }}</p>
         <p class="muted">{{ detail.batch.message }}</p>
+        <div v-if="detail.download" class="download-receipt" data-test="batch-download-receipt">
+          <p class="tiny">
+            <strong>{{ $t('productionBatches.downloadReceipt') }}</strong>
+            #{{ detail.download.id }}
+            <el-tag size="small" :type="downloadStatusType(detail.download.status)">{{ detail.download.statusLabel }}</el-tag>
+            · {{ $t('recipesView.downloadSummary', [detail.download.doneCount, detail.download.unknownCount, detail.download.skippedCount]) }}
+          </p>
+          <p class="tiny">{{ $t('recipesView.requestedAt', [detail.download.requestedBy, formatTime(detail.download.createdTs)]) }}<span v-if="detail.download.approvedBy"> · {{ $t('recipesView.approval', [detail.download.approvedBy]) }}</span></p>
+          <p v-if="detail.download.verifiedBy" class="tiny">{{ $t('recipesView.verifiedByAt', [detail.download.verifiedBy, formatTime(detail.download.verifiedTs)]) }} · {{ verifyResultLabels[detail.download.verifyResult] ?? detail.download.verifyResult }}</p>
+          <p v-if="detail.download.message" class="tiny muted">{{ detail.download.message }}</p>
+        </div>
         <h4>{{ $t('productionBatches.recipeResults') }}</h4>
         <el-table v-if="detail.download" :data="detail.download.results" size="small" data-test="batch-recipe-results">
           <el-table-column prop="name" :label="$t('productionBatches.parameter')" min-width="100" />
@@ -72,7 +83,7 @@
         </el-form-item>
         <el-form-item :label="$t('productionBatches.recipe')" required>
           <el-select v-model="form.recipeId" filterable :placeholder="$t('productionBatches.pickRecipe')" data-test="batch-recipe" @change="onRecipeChange">
-            <el-option v-for="r in recipes" :key="r.id" :label="`${r.name} v${r.version}`" :value="r.id" />
+            <el-option v-for="r in publishedRecipes" :key="r.id" :label="`${r.name} v${r.publishedVersion}`" :value="r.id" />
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('productionBatches.unit')" required>
@@ -149,6 +160,15 @@ function canAbort(row: ProductionBatch): boolean {
 
 const statusType: Record<string, 'warning' | 'danger' | 'info' | 'success' | undefined> = {
   Starting: 'warning', Running: 'warning', Completed: 'success', Failed: 'danger', Aborted: 'info', NeedsConfirmation: 'warning'
+}
+function downloadStatusType(status: string): 'success' | 'danger' | 'warning' {
+  return status === 'Completed' ? 'success' : status === 'PartiallyApplied' || status === 'Failed' ? 'danger' : 'warning'
+}
+const verifyResultLabels: Record<string, string> = {
+  Matched: tr('recipesView.verifyMatched'),
+  Adjusted: tr('recipesView.verifyAdjusted'),
+  Unresolved: tr('recipesView.verifyUnresolved'),
+  None: tr('recipesView.notVerified')
 }
 
 const search = ref('')
@@ -265,6 +285,7 @@ const startError = ref('')
 const check = ref<ProductionBatchCheck | null>(null)
 const form = reactive({ batchNumber: '', recipeId: null as number | null, sequenceId: null as number | null, unitId: null as number | null })
 const selectedRecipe = computed(() => recipes.value.find(item => item.id === form.recipeId))
+const publishedRecipes = computed(() => recipes.value.filter(recipe => recipe.publishedVersion != null))
 const unitsForRecipe = computed(() => {
   const recipe = selectedRecipe.value
   if (!recipe) return units.value
@@ -320,7 +341,8 @@ async function prepare(): Promise<void> {
   try {
     const recipe = recipes.value.find(r => r.id === form.recipeId)
     if (form.unitId == null) { startError.value = tr('productionBatches.needUnit'); checking.value = false; return }
-    check.value = await productionBatchApi.check(form.recipeId, recipe?.version ?? 0, form.sequenceId, form.unitId)
+    if (!recipe?.publishedVersion) { startError.value = tr('recipesView.noPublished'); checking.value = false; return }
+    check.value = await productionBatchApi.check(form.recipeId, recipe.publishedVersion, form.sequenceId, form.unitId)
     if (!check.value.ok) startError.value = check.value.refusals.join('；') || tr('productionBatches.checkFailed')
   } catch (e) {
     check.value = null
@@ -337,9 +359,9 @@ async function confirm(): Promise<void> {
   submitting.value = true
   startError.value = ''
   try {
-    const recipe = recipes.value.find(r => r.id === form.recipeId)
+
     if (form.unitId == null) { startError.value = tr('productionBatches.needUnit'); return }
-    const created = await productionBatchApi.start(form.batchNumber.trim(), form.recipeId, check.value.version || recipe?.version || 0, form.sequenceId, form.unitId, check.value.confirmationChallenge)
+    const created = await productionBatchApi.start(form.batchNumber.trim(), form.recipeId, check.value.version, form.sequenceId, form.unitId, check.value.confirmationChallenge)
     startOpen.value = false
     await reload()
     await openDetail(created)

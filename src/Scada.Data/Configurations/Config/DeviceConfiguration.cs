@@ -16,6 +16,7 @@ public sealed class DeviceConfiguration : IEntityTypeConfiguration<Device>
         entity.HasKey(x => x.Id);
         entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
         entity.HasIndex(x => x.Name).IsUnique();
+        entity.Property(x => x.Critical).HasDefaultValue(false);
         entity.Property(x => x.SerialPort).HasMaxLength(128).HasDefaultValue("COM1");
         entity.HasOne<AcquisitionGateway>().WithMany().HasForeignKey(x => x.GatewayId).OnDelete(DeleteBehavior.Restrict);
         // 区域引用不建数据库外键：旧库升级只需追加列、不重建设备表；删除区域前由接口检查无设备引用。

@@ -9,12 +9,12 @@ const template: RecipeTemplate = {
   parameters: [{ key: 'pressure', name: '出口压力', tagId: 921, unit: 'MPa', min: 0, max: 50, defaultValue: 10 }]
 }
 const recipe: Recipe = {
-  id: 911, templateId: 901, templateName: 'Pump A', areaId: 1, name: 'Batch A', description: null, version: 2,
+  id: 911, templateId: 901, templateName: 'Pump A', areaId: 1, name: 'Batch A', description: null, version: 2, publishedVersion: 2, versionStatus: 'Published', hasDraft: false, parameters: template.parameters,
   updatedTs: 2, updatedBy: 'admin', values: [{ key: 'pressure', value: 12 }], note: null, source: 'manual'
 }
 const recipeCheck: RecipeCheck = {
   recipeId: 911, version: 2, dualApproval: false, ok: true, refusals: [], confirmationChallenge: 'e2e-recipe-challenge', confirmationExpiresTs: Date.now() + 60_000,
-  parameters: [{ key: 'pressure', name: '出口压力', tagId: 921, tagName: '出口压力', unit: 'MPa', target: 12, current: 0, refusals: [], dualApproval: false }]
+  parameters: [{ key: 'pressure', name: '出口压力', tagId: 921, tagName: '出口压力', unit: 'MPa', target: 12, current: 0, currentTolerance: 0.5, checkedTs: Date.now(), refusals: [], dualApproval: false }]
 }
 
 test('配方下发超时：提示结果未知、作废预检查，并刷新下发记录供核对', async ({ page, request }) => {

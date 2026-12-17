@@ -1,5 +1,5 @@
 import { http } from './http'
-import type { AlarmLevel } from '../types'
+import type { AlarmCategory, AlarmLevel } from '../types'
 
 export interface AlarmAnalyticsFilter { from: number; to: number; areaId?: number | null; levels?: number[]; rules?: number[]; categories?: number[]; top?: number }
 export interface AlarmRef { id: number; source: string; ruleId: number | null; tagId: number | null; deviceId: number | null; message: string; level: AlarmLevel; startTs: number }
@@ -35,6 +35,17 @@ export interface AlarmThresholds {
 export interface AlarmAnalyticsReport { kpi: AlarmAnalyticsKpi; detailFrom: number; usedRollups: boolean; truncated: boolean; rate10: AlarmRateBucket[]; suggestions: AlarmSuggestion[]; thresholds: AlarmThresholds }
 export interface AlarmTrendPoint { ts: number; total: number; annunciated: number; info: number; warning: number; critical: number }
 export interface AlarmDrillEvent { id: number; ruleId: number | null; tagId: number | null; level: AlarmLevel; category?: string; startTs: number; endTs: number | null; ackTs: number | null; ackUser: string | null; shelved: boolean; suppressed: boolean; chattering: boolean; message: string; source: string }
+export interface AlarmIncidentEvent {
+  id: number; tagId: number | null; deviceId: number | null; gatewayId: number | null; ruleId: number | null; message: string
+  level: AlarmLevel; category: AlarmCategory; startTs: number; endTs: number | null; state: string; acknowledged: boolean
+  recovered: boolean; firstUp: boolean; firstOut: boolean; shelved: boolean; suppressed: boolean; simulated: boolean
+}
+export interface AlarmRootCauseHint { code: string; evidenceEventIds: number[] }
+export interface AlarmIncidentGroup {
+  deviceId: number | null; deviceName: string; startTs: number; endTs: number; events: AlarmIncidentEvent[]
+  firstEvent: AlarmIncidentEvent; rootCause: AlarmRootCauseHint | null
+}
+export interface AlarmIncidentReport { from: number; to: number; windowMinutes: number; groups: AlarmIncidentGroup[] }
 
 function params(f: AlarmAnalyticsFilter): Record<string, unknown> {
   return { from: f.from, to: f.to, areaId: f.areaId ?? undefined, levels: f.levels?.length ? f.levels.join(',') : undefined, rules: f.rules?.length ? f.rules.join(',') : undefined, categories: f.categories?.length ? f.categories.join(',') : undefined, top: f.top }
@@ -49,5 +60,7 @@ export const alarmAnalyticsApi = {
     (await http.get('/alarm-analytics/export', { params: { ...params(f), format }, responseType: 'blob', timeout: 180000 })).data as Blob,
   thresholds: async () => (await http.get<{ thresholds: AlarmThresholds; revision: number; defaults: AlarmThresholds }>('/alarm-analytics/thresholds')).data,
   saveThresholds: async (thresholds: AlarmThresholds, revision: number) =>
-    (await http.put<{ thresholds: AlarmThresholds; revision: number }>('/alarm-analytics/thresholds', { thresholds, revision })).data
+    (await http.put<{ thresholds: AlarmThresholds; revision: number }>('/alarm-analytics/thresholds', { thresholds, revision })).data,
+  incidents: async (params: { from: number; to: number; windowMinutes: number }) =>
+    (await http.get<AlarmIncidentReport>('/alarms/incidents', { params })).data
 }

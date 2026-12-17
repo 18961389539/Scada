@@ -277,6 +277,18 @@ public static class AlarmEndpoints
             });
         }).RequireAuthorization(AccessPolicies.View);
 
+        group.MapGet("/incidents", async (string? from, string? to, int? windowMinutes, HttpContext http, [Microsoft.AspNetCore.Mvc.FromServices] AlarmIncidentService incidents, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var toMs = EndpointHelpers.ParseTime(to, now);
+            var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromDays(1).TotalMilliseconds);
+            if (toMs - fromMs > (long)TimeSpan.FromDays(92).TotalMilliseconds) return EndpointHelpers.BadRequest("分组排查区间不能超过 92 天");
+            var filter = VisibilityFilter(access, Permission.View);
+            return Results.Ok(await incidents.GetAsync(fromMs, toMs, windowMinutes ?? 10, filter.VisibleTagIds,
+                filter.VisibleDeviceIds, filter.IncludeSystemAlarms, ct));
+        }).RequireAuthorization(AccessPolicies.View).Produces<AlarmIncidentReport>();
+
         group.MapGet("/kpi", async (string? from, string? to, int? top, double? standingHours, HttpContext http, AlarmKpiService kpi, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();

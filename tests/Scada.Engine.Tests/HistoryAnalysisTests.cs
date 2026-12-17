@@ -33,6 +33,17 @@ public class HistoryAnalysisTests
     }
 
     [Fact]
+    public void AddsStandardDeviationSlopeAndMaximumRate()
+    {
+        var series = Series(1, (0, 100, TagQuality.Good), (3_600_000, 110, TagQuality.Good), (7_200_000, 120, TagQuality.Good));
+        var result = Assert.Single(HistoryAnalysis.Analyze([series], 0, 7_200_000));
+
+        Assert.Equal(5, result.StdDev!.Value, 3);
+        Assert.Equal(10, result.SlopePerHour!.Value, 3);
+        Assert.Equal(10d / 60d, result.MaxRatePerMinute!.Value, 4);
+    }
+
+    [Fact]
     public void NoGoodSamplesLeavesStatisticsEmptyButKeepsQuality()
     {
         var series = Series(2, (0, 7, TagQuality.Bad), (10_000, 8, TagQuality.CommFailure));

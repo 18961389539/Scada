@@ -139,6 +139,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as echarts from '../charts'
 import { areaApi, deviceApi, spcApi, tagApi } from '../api'
@@ -152,6 +153,7 @@ import { chartPalette, onThemeChanged } from '../theme'
 import type { Area, Device, SpcChart, SpcChartInput, SpcChartType, SpcSample, SpcViolation, SpcViolationRule, Tag } from '../types'
 
 const auth = useAuthStore()
+const route = useRoute()
 const charts = ref<SpcChart[]>([])
 const areas = ref<Area[]>([])
 const devices = ref<Device[]>([])
@@ -246,7 +248,10 @@ async function loadCatalogs() {
 async function loadCharts() {
   try {
     charts.value = await spcApi.charts()
-    if (!selectedId.value || !charts.value.some(chart => chart.id === selectedId.value)) {
+    const tagId = Number(route.query.tagId)
+    const matched = Number.isInteger(tagId) && tagId > 0 ? charts.value.find(chart => chart.tagId === tagId) : undefined
+    if (matched) selectedId.value = matched.id
+    else if (!selectedId.value || !charts.value.some(chart => chart.id === selectedId.value)) {
       selectedId.value = charts.value[0]?.id
     }
     loadError.value = ''

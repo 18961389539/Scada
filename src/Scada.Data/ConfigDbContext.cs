@@ -60,6 +60,8 @@ public class ConfigDbContext : DbContext
     public DbSet<SparePartMovement> SparePartMovements => Set<SparePartMovement>();
     public DbSet<SpcChart> SpcCharts => Set<SpcChart>();
     public DbSet<QualityDefectCode> QualityDefectCodes => Set<QualityDefectCode>();
+    public DbSet<QualityStandard> QualityStandards => Set<QualityStandard>();
+    public DbSet<QualityStandardItem> QualityStandardItems => Set<QualityStandardItem>();
     public DbSet<ControlSequence> ControlSequences => Set<ControlSequence>();
     public DbSet<ProcessUnit> ProcessUnits => Set<ProcessUnit>();
     public DbSet<RecipeTemplate> RecipeTemplates => Set<RecipeTemplate>();
@@ -82,6 +84,7 @@ public class ConfigDbContext : DbContext
     public DbSet<AuditOutboxEntry> AuditOutbox => Set<AuditOutboxEntry>();
 
     public DbSet<TraceabilityJob> TraceabilityJobs => Set<TraceabilityJob>();
+    public DbSet<TraceabilityJobVersion> TraceabilityJobVersions => Set<TraceabilityJobVersion>();
 
     public DbSet<SerialProfileConfig> SerialProfiles => Set<SerialProfileConfig>();
 

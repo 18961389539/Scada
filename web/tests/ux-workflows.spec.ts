@@ -144,6 +144,7 @@ for (const touch of [false, true]) {
         const table = page.locator(`[data-test="${kind === 'device' ? 'devices' : 'tags'}-table"]`)
         const row = table.locator('.el-table__body-wrapper .el-table__row').filter({ hasText: kind === 'device' ? name : `${name}-tag` })
         await expect(row).toBeVisible()
+
         await expect.poll(() => table.evaluate(element => {
           const body = element.querySelector<HTMLElement>('.el-table__body')!
           const viewport = element.querySelector<HTMLElement>('.el-table__body-wrapper')!

@@ -16,6 +16,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddSingleton<MomentaryControlService>();
         services.AddSingleton<RecipeService>();
         services.AddSingleton<TraceabilityService>();
+        services.AddSingleton<TraceabilityHistoryService>();
         services.AddSingleton<TraceabilityScannerHost>();
         services.AddSingleton<ControlWorkflowService>();
         services.AddSingleton<ProductionBatchService>();

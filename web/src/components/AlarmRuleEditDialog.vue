@@ -112,7 +112,9 @@
           <el-input v-model="form.messageEn" maxlength="500" :placeholder="$t('alarmRulesView.messageEnHint')" data-test="rule-message-en" />
         </el-form-item>
         <el-form-item :label="$t('alarmRulesView.cause')" prop="cause">
-          <el-input v-model="form.cause" :placeholder="$t('alarmRulesView.causePlaceholder')" maxlength="200" data-test="rule-cause" />
+          <div data-test="rule-cause" style="width: 100%">
+            <el-input v-model="form.cause" :placeholder="$t('alarmRulesView.causePlaceholder')" maxlength="200" />
+          </div>
         </el-form-item>
         <el-form-item :label="$t('alarmRulesView.causeEn')" prop="causeEn">
           <el-input v-model="form.causeEn" maxlength="200" :placeholder="$t('alarmRulesView.causeEnHint')" data-test="rule-cause-en" />

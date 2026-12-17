@@ -115,6 +115,10 @@
         <el-switch v-model="form.enabled" :disabled="form.protocol === 'Iec61850'" data-test="device-enabled" />
         <p v-if="form.protocol === 'Iec61850'" class="tiny" data-test="device-enable-locked">{{ currentDef?.notice }}</p>
       </el-form-item>
+      <el-form-item :label="$t('devicesView.criticalDevice')">
+        <el-switch v-model="form.critical" data-test="device-critical" />
+        <p class="tiny muted">{{ $t('devicesView.criticalDeviceHint') }}</p>
+      </el-form-item>
       <el-form-item :label="$t('simulation.switchLabel')">
         <el-switch v-model="form.simulationEnabled" :disabled="simulationLocked" data-test="device-simulation" @change="onSimulationToggle" />
         <p class="tiny muted">{{ $t('simulation.switchHint') }}</p>
@@ -299,6 +303,7 @@ const emptyForm = (): DeviceInput => ({
   pollIntervalMs: 1000,
   timeoutMs: 3000,
   enabled: true,
+  critical: false,
   areaId: 1,
   channelId: null,
   acquisitionPaths: [],
@@ -454,6 +459,7 @@ function openEdit(device: Device): void {
     pollIntervalMs: device.pollIntervalMs,
     timeoutMs: device.timeoutMs,
     enabled: device.enabled,
+    critical: device.critical ?? false,
     areaId: device.areaId ?? 1,
     channelId: device.channelId ?? null,
     acquisitionPaths: pathsFromDevice(device),
@@ -481,6 +487,7 @@ function fillFromDevice(device: Device, nameOverride?: string): void {
     pollIntervalMs: device.pollIntervalMs,
     timeoutMs: device.timeoutMs,
     enabled: device.enabled,
+    critical: device.critical ?? false,
     areaId: device.areaId ?? 1,
     channelId: device.channelId ?? null,
     acquisitionPaths: pathsFromDevice(device),

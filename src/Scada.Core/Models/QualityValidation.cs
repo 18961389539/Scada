@@ -26,6 +26,10 @@ public static class QualityValidation
             return "非合格记录必须选择缺陷代码";
         if (inspection.Inspector.Length > 100) return "检验员过长（最多 100 个字符）";
         if (inspection.Note.Length > 500) return "备注过长（最多 500 个字符）";
+        if (inspection.StandardId is not null && inspection.StandardVersion is null)
+            return "检验标准缺少版本号";
+        if (inspection.StandardVersion is not null && inspection.StandardId is null)
+            return "检验标准版本缺少标准编号";
         if (inspection.Ts <= 0) return "检验时间无效";
         if (inspection.Ts > ScadaTime.NowMs() + 5 * 60_000) return "检验时间不能晚于当前时间";
         return null;

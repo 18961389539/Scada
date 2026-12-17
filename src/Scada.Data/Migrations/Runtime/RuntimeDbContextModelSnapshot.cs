@@ -1468,6 +1468,8 @@ namespace Scada.Data.Migrations.Runtime
                         .HasDatabaseName("IX_ProductionBatches_UnitId_InFlight")
                         .HasFilter("Status IN (0, 1)");
 
+                    b.HasIndex("RecipeId", "RecipeVersion");
+
                     b.HasIndex("UnitId", "Status");
 
                     b.ToTable("ProductionBatches", (string)null);
@@ -1518,6 +1520,145 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("LineId", "PeriodFrom");
 
                     b.ToTable("ProductionCountCorrection", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.QualityDisposition", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("CloseNote")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("ClosedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long?>("ClosedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecidedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long?>("DecidedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DueTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("InspectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Method")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("OpenedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("OpenedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Owner")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int?>("RecheckInspectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Round")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Owner");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("InspectionId", "Round")
+                        .IsUnique();
+
+                    b.ToTable("QualityDisposition", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.QualityDispositionEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Basis")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("DispositionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FromStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("ToStatus")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Ts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("User")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DispositionId", "Ts");
+
+                    b.ToTable("QualityDispositionEvent", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.QualityInspection", b =>
@@ -1577,6 +1718,9 @@ namespace Scada.Data.Migrations.Runtime
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
 
+                    b.Property<int>("MatchSource")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Note")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -1584,12 +1728,21 @@ namespace Scada.Data.Migrations.Runtime
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
 
+                    b.Property<int?>("ProcessUnitId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Product")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("RecheckOfId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Result")
                         .HasColumnType("INTEGER");
@@ -1600,6 +1753,15 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(200)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
+
+                    b.Property<int?>("SnBindingId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("StandardId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("StandardVersion")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("TagId")
                         .HasColumnType("INTEGER");
@@ -1617,11 +1779,23 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<long>("UpdatedTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DefectCodeId");
 
                     b.HasIndex("DeviceId");
+
+                    b.HasIndex("ProcessUnitId");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("RecheckOfId");
+
+                    b.HasIndex("StandardId");
 
                     b.HasIndex("TagId");
 
@@ -1634,6 +1808,62 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("Sn", "Ts");
 
                     b.ToTable("QualityInspection", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.QualityInspectionItem", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("InspectionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("LowerTolerance")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("MeasuredValue")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("Nominal")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<bool>("Passed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Seq")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("StandardItemId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<double?>("UpperTolerance")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InspectionId", "Seq");
+
+                    b.ToTable("QualityInspectionItem", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.QualityInspectionRevision", b =>
@@ -1674,6 +1904,78 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("InspectionId", "Ts");
 
                     b.ToTable("QualityInspectionRevision", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.QualitySnBinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BatchNo")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("ProcessUnitId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Product")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sn")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Manual");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AreaId");
+
+                    b.HasIndex("BatchNo");
+
+                    b.HasIndex("Sn")
+                        .IsUnique();
+
+                    b.ToTable("QualitySnBinding", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.RecipeDownload", b =>
@@ -1729,6 +2031,23 @@ namespace Scada.Data.Migrations.Runtime
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("TemplateId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("VerifiedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("VerifiedByUserId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("VerifiedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("VerifyNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("VerifyResult")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("Version")
@@ -2033,28 +2352,151 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<bool>("Acknowledged")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("AreaId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long?>("ClosedTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("DuplicateOfRecordId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Error")
+                        .HasMaxLength(1000)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("FailureKind")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("JobId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("JobName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
                     b.Property<int>("Reply")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sn")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
 
                     b.Property<long>("StartedTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("WindowDays")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("DuplicateOfRecordId");
 
                     b.HasIndex("JobId")
                         .IsUnique()
                         .HasFilter("\"ClosedTs\" IS NULL");
 
+                    b.HasIndex("AreaId", "StartedTs");
+
+                    b.HasIndex("FailureKind", "StartedTs");
+
+                    b.HasIndex("JobId", "StartedTs");
+
+                    b.HasIndex("Sn", "StartedTs");
+
                     b.ToTable("TraceabilityAttempt", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.TraceabilityManualRecord", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("AttemptId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("JobId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("JobName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("Operator")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("OperatorUserId")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long?>("OriginalRecordId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Outcome")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Sn")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("Manual");
+
+                    b.Property<long>("Ts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ValuesJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId");
+
+                    b.HasIndex("OriginalRecordId");
+
+                    b.HasIndex("AreaId", "Ts");
+
+                    b.HasIndex("JobId", "Ts");
+
+                    b.HasIndex("Sn", "Ts");
+
+                    b.ToTable("TraceabilityManualRecord", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.TraceabilityPendingScan", b =>
@@ -2066,7 +2508,13 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<long>("ExpiresTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("OriginalRecordId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RunKind")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Sn")
@@ -2102,7 +2550,19 @@ namespace Scada.Data.Migrations.Runtime
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("JobRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("OriginalRecordId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Outcome")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RunKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("SampledTs")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("Simulated")
@@ -2112,6 +2572,9 @@ namespace Scada.Data.Migrations.Runtime
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("SnSource")
+                        .HasColumnType("INTEGER");
 
                     b.Property<long>("Ts")
                         .HasColumnType("INTEGER");
@@ -2127,13 +2590,69 @@ namespace Scada.Data.Migrations.Runtime
 
                     b.HasIndex("JobId");
 
+                    b.HasIndex("JobRevision");
+
+                    b.HasIndex("OriginalRecordId");
+
+                    b.HasIndex("RunKind");
+
                     b.HasIndex("AreaId", "Ts");
 
                     b.HasIndex("Sn", "Ts");
 
                     b.HasIndex("AreaId", "Outcome", "Ts");
 
+                    b.HasIndex("JobId", "Sn", "Simulated", "Ts");
+
                     b.ToTable("TraceabilityRecord", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.TraceabilityScanEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Detail")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("JobId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("JobName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RunKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Sn")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Ts")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AreaId", "Ts");
+
+                    b.HasIndex("JobId", "Ts");
+
+                    b.HasIndex("Sn", "Ts");
+
+                    b.ToTable("TraceabilityScanEvent", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.AlarmActivity", b =>

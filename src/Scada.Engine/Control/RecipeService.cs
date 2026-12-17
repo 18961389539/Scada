@@ -12,8 +12,10 @@ using Scada.Data;
 
 namespace Scada.Engine.Control;
 
-public sealed record RecipeParameterCheck(string Key, string Name, int TagId, string TagName, string? Unit, double Target, double? Current, IReadOnlyList<string> Refusals, bool DualApproval);
-public sealed record RecipeCheck(int RecipeId, int Version, bool DualApproval, IReadOnlyList<RecipeParameterCheck> Parameters)
+public sealed record RecipeCheckRefusal(string Code, string Message);
+public sealed record RecipeLastDownload(int Id, int Version, long Ts);
+public sealed record RecipeParameterCheck(string Key, string Name, int TagId, string TagName, string? Unit, double Target, double? Current, double CurrentTolerance, long CheckedTs, IReadOnlyList<string> Refusals, bool DualApproval, IReadOnlyList<RecipeCheckRefusal>? RefusalItems = null, double? LastValue = null);
+public sealed record RecipeCheck(int RecipeId, int Version, bool DualApproval, IReadOnlyList<RecipeParameterCheck> Parameters, RecipeLastDownload? LastDownload = null)
 {
     public IEnumerable<string> Refusals => Parameters.SelectMany(p => p.Refusals.Select(r => $"{p.Name}：{r}"));
     public bool Ok => Parameters.All(p => p.Refusals.Count == 0);
@@ -34,6 +36,11 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public static List<RecipeParameter> Parameters(RecipeTemplate t) => JsonSerializer.Deserialize<List<RecipeParameter>>(t.ParametersJson, Json) ?? [];
+    public static List<RecipeParameter> Parameters(RecipeVersion v, RecipeTemplate? fallback = null)
+    {
+        var snapshot = JsonSerializer.Deserialize<List<RecipeParameter>>(v.ParametersJson, Json);
+        return snapshot is { Count: > 0 } ? snapshot : fallback is null ? [] : Parameters(fallback);
+    }
     public static List<RecipeValue> Values(RecipeVersion v) => JsonSerializer.Deserialize<List<RecipeValue>>(v.ValuesJson, Json) ?? [];
     public static List<RecipeParameterResult> Results(RecipeDownload d) => JsonSerializer.Deserialize<List<RecipeParameterResult>>(d.ResultsJson, Json) ?? [];
 
@@ -104,30 +111,56 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
     public async Task<RecipeCheck> CheckAsync(RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlActor actor, CancellationToken ct)
     {
         var values = Values(version).ToDictionary(x => x.Key, x => x.Value);
+        var last = await LastDownloadAsync(recipe.Id, ct);
+        var lastValues = new Dictionary<string, double>();
+        if (last is not null)
+            foreach (var result in Results(last))
+                if (result.Status is "done" or "unknown" && (result.ReadBack ?? result.Before) is double value)
+                    lastValues[result.Key] = value;
         var list = new List<RecipeParameterCheck>();
-        foreach (var p in Parameters(template))
+        var checkedTs = ScadaTime.NowMs();
+        foreach (var p in Parameters(version, template))
         {
             var refusals = new List<string>();
+            var items = new List<RecipeCheckRefusal>();
+            void Refuse(string code, string message) { items.Add(new(code, message)); refusals.Add(message); }
             var has = values.TryGetValue(p.Key, out var target);
-            if (!has) refusals.Add("配方中缺少该参数的值");
-            if (has && (p.Min is double min && target < min || p.Max is double max && target > max)) refusals.Add($"超出配方范围 [{Fmt(p.Min)}, {Fmt(p.Max)}]");
+            if (!has) Refuse("recipe.valueMissing", "配方中缺少该参数的值");
+            if (has && (p.Min is double min && target < min || p.Max is double max && target > max))
+                Refuse("recipe.outOfRange", $"超出配方范围 [{Fmt(p.Min)}, {Fmt(p.Max)}]");
             var check = has ? await commands.CheckAsync(p.TagId, target, actor, ct) : null;
-            if (has && check is null) refusals.Add($"测点 #{p.TagId} 不存在");
-            if (check is not null) refusals.AddRange(check.Refusals);
-            list.Add(new(p.Key, p.Name, p.TagId, check?.TagName ?? (config.TryGetTag(p.TagId, out var t) ? t.Name : $"#{p.TagId}"), p.Unit, target, check?.Current, refusals, check?.DualApproval ?? false));
+            if (has && check is null) Refuse("tag.notFound", $"测点 #{p.TagId} 不存在");
+            if (check is not null)
+            {
+                refusals.AddRange(check.Refusals);
+                items.AddRange(check.RefusalItems.Select(x => new RecipeCheckRefusal(x.Code, x.Message)));
+            }
+            var tolerance = CurrentTolerance(p.TagId);
+            list.Add(new(p.Key, p.Name, p.TagId, check?.TagName ?? (config.TryGetTag(p.TagId, out var t) ? t.Name : $"#{p.TagId}"),
+                p.Unit, target, check?.Current, tolerance, checkedTs, refusals, check?.DualApproval ?? false, items,
+                lastValues.TryGetValue(p.Key, out var lastValue) ? lastValue : null));
         }
-        return new(recipe.Id, version.Version, template.DualApproval || list.Any(x => x.DualApproval), list);
+        return new(recipe.Id, version.Version, template.DualApproval || list.Any(x => x.DualApproval), list,
+            last is null ? null : new RecipeLastDownload(last.Id, last.Version, last.CreatedTs));
+    }
+
+    private async Task<RecipeDownload?> LastDownloadAsync(int recipeId, CancellationToken ct)
+    {
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        return await runtime.RecipeDownloads.AsNoTracking()
+            .Where(x => x.RecipeId == recipeId && (x.Status == RecipeDownloadStatus.Completed || x.Status == RecipeDownloadStatus.PartiallyApplied))
+            .OrderByDescending(x => x.Id).FirstOrDefaultAsync(ct);
     }
 
     // 发起下发：预检查不通过直接拒绝（不写任何参数）；需要复核时生成整批复核请求，否则立即开始。
-    public async Task<RecipeDownload> RequestAsync(int recipeId, int versionNo, ControlActor actor, CancellationToken ct)
+    public async Task<RecipeDownload> RequestAsync(int recipeId, int versionNo, ControlActor actor, CancellationToken ct, string? confirmedObservation = null)
     {
         await _gate.WaitAsync(ct);
-        try { return await RequestCoreAsync(recipeId, versionNo, actor, ct); }
+        try { return await RequestCoreAsync(recipeId, versionNo, actor, ct, confirmedObservation); }
         finally { _gate.Release(); }
     }
 
-    private async Task<RecipeDownload> RequestCoreAsync(int recipeId, int versionNo, ControlActor actor, CancellationToken ct)
+    private async Task<RecipeDownload> RequestCoreAsync(int recipeId, int versionNo, ControlActor actor, CancellationToken ct, string? confirmedObservation)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -142,6 +175,19 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
             download.Message = Trim("预检查未通过，未下发任何参数：" + string.Join("；", check.Refusals));
             runtime.RecipeDownloads.Add(download);
             runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"配方下发被拒绝 {recipe.Name} v{version.Version}", download.Message, null));
+            await runtime.SaveChangesAsync(ct);
+            return download;
+        }
+        var observedChanges = ObservationDifferences(confirmedObservation, check);
+        if (observedChanges.Count > 0)
+        {
+            var stale = Results(download);
+            foreach (var r in stale) { r.Status = "skipped"; r.Message = "确认后核对结果已变化，未下发"; }
+            download.ResultsJson = JsonSerializer.Serialize(stale, Json);
+            download.Status = RecipeDownloadStatus.Rejected; download.EndedTs = ScadaTime.NowMs();
+            download.Message = Trim("核对结果已变化，未下发任何参数：" + string.Join("；", observedChanges) + "；请重新检查并确认");
+            runtime.RecipeDownloads.Add(download);
+            runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"配方下发确认过期 {recipe.Name} v{version.Version}", download.Message, null));
             await runtime.SaveChangesAsync(ct);
             return download;
         }
@@ -252,6 +298,7 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
                     r.Before = cache.Get(r.TagId) is { Quality: TagQuality.Good } v ? v.Value : null;
                     var result = await commands.SubmitAsync(new ControlSubmission(r.TagId, r.Target, actor, ControlOrigin.Recipe, $"配方 {download.RecipeName} v{download.Version} 参数 {r.Name}",
                         Confirmed: true, PreApproved: approvedBy is not null, ApprovedBy: approvedBy), CancellationToken.None);
+                    r.CheckedTs = ScadaTime.NowMs();
                     r.ReadBack = result.ReadBack;
                     if (result.Success && !ReadBackMatches(r.TagId, r.Target, result.ReadBack))
                         result = result with { Success = false, Outcome = GatewayCommandOutcome.Unknown, Message = $"回读值 {Fmt(result.ReadBack)} 与目标 {Fmt(r.Target)} 不一致" };
@@ -291,6 +338,47 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
         return Math.Abs(rb - target) <= Math.Max(tolerance, 1e-9 * Math.Abs(target));
     }
 
+    private double CurrentTolerance(int tagId) =>
+        config.TryGetTag(tagId, out var tag) && tag.Scale != 0 ? Math.Abs(tag.Scale) * 0.5 + 1e-9 : 1e-6;
+
+    public static string Observation(RecipeCheck check) =>
+        string.Join('\u001e', check.Parameters.Select(p => string.Join('\u001f',
+            p.Key, p.TagId.ToString(CultureInfo.InvariantCulture),
+            p.Target.ToString("R", CultureInfo.InvariantCulture),
+            p.Current?.ToString("R", CultureInfo.InvariantCulture) ?? "")));
+
+    public static List<string> ObservationDifferences(string? confirmed, RecipeCheck fresh)
+    {
+        var differences = new List<string>();
+        if (string.IsNullOrEmpty(confirmed)) return differences;
+        var before = new Dictionary<string, string[]>();
+        foreach (var row in confirmed.Split('\u001e'))
+        {
+            var parts = row.Split('\u001f');
+            if (parts.Length >= 4) before[parts[0]] = parts;
+        }
+        foreach (var p in fresh.Parameters)
+        {
+            if (!before.TryGetValue(p.Key, out var parts))
+            {
+                differences.Add($"{p.Name}：核对参数已变化");
+                continue;
+            }
+            if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var tagId) || tagId != p.TagId)
+                differences.Add($"{p.Name}：绑定测点已变化");
+            if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var target) || Math.Abs(target - p.Target) > 1e-9)
+                differences.Add($"{p.Name}：目标值已变化");
+            var prior = double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : (double?)null;
+            if (prior is double a && p.Current is double b)
+            {
+                var tolerance = Math.Max(p.CurrentTolerance, 1e-9 * Math.Max(Math.Abs(a), Math.Abs(b)));
+                if (Math.Abs(a - b) > tolerance) differences.Add($"{p.Name}：现场值 {Fmt(a)} → {Fmt(b)}");
+            }
+            else if ((prior is null) != (p.Current is null)) differences.Add($"{p.Name}：现场值可用性已变化");
+        }
+        return differences;
+    }
+
     // 上载：把参数测点的当前实时值存为配方的新版本（或新配方）。任一参数无有效值则拒绝。
     public List<RecipeValue> ReadLive(RecipeTemplate template, out List<string> missing, out List<string> simulated)
     {
@@ -309,12 +397,25 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
         return values;
     }
 
-    public static async Task<(RecipeTemplate, Recipe, RecipeVersion)> LoadAsync(ConfigDbContext db, int recipeId, int versionNo, CancellationToken ct)
+    public static async Task<(RecipeTemplate, Recipe, RecipeVersion)> LoadAsync(ConfigDbContext db, int recipeId, int versionNo, CancellationToken ct, bool requirePublished = false)
     {
         var recipe = await db.Recipes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == recipeId, ct) ?? throw new ControlWorkflowException("配方不存在", 404);
         var template = await db.RecipeTemplates.AsNoTracking().SingleAsync(x => x.Id == recipe.TemplateId, ct);
-        var version = await db.RecipeVersions.AsNoTracking().SingleOrDefaultAsync(x => x.RecipeId == recipeId && x.Version == (versionNo > 0 ? versionNo : recipe.CurrentVersion), ct)
+        int effective;
+        if (versionNo > 0) effective = versionNo;
+        else if (!requirePublished) effective = recipe.CurrentVersion;
+        else if (recipe.PublishedVersion is int published) effective = published;
+        else
+        {
+            var everPublished = await db.RecipeVersions.AsNoTracking()
+                .AnyAsync(x => x.RecipeId == recipeId && x.Status != RecipeVersionStatus.Draft, ct);
+            throw new ControlWorkflowException(everPublished ? "配方当前没有已发布版本，不能下装或开批" : "配方尚未发布，不能下装或开批",
+                everPublished ? 409 : 400);
+        }
+        var version = await db.RecipeVersions.AsNoTracking().SingleOrDefaultAsync(x => x.RecipeId == recipeId && x.Version == effective, ct)
             ?? throw new ControlWorkflowException("配方版本不存在", 404);
+        if (requirePublished && version.Status != RecipeVersionStatus.Published)
+            throw new ControlWorkflowException($"配方 v{version.Version} 未发布或已停用，不能下装或开批", 409);
         return (template, recipe, version);
     }
 

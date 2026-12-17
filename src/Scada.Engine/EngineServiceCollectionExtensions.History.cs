@@ -31,6 +31,7 @@ public static partial class EngineServiceCollectionExtensions
             return new HistoryLossLog(path, () => DateTimeOffset.UtcNow.AddMonths(-Math.Max(s.HistoryRetentionMonths, 1)).ToUnixTimeMilliseconds());
         });
         services.AddSingleton<HistoryQueryService>();
+        services.AddSingleton<TrendDriftService>();
         services.AddSingleton(sp =>
         {
             var s = sp.GetRequiredService<IOptions<ScadaSettings>>().Value;

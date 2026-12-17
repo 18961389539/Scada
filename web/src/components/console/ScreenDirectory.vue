@@ -10,7 +10,11 @@
       <template v-if="treeNodes.length">
         <DirectoryTree :nodes="treeNodes" :active-screen-id="activeScreenId" :favorite-ids="favoriteIds" @navigate="navigate" @toggle-favorite="toggleFavorite" />
       </template>
-      <p v-if="!treeNodes.length" class="directory-empty" data-test="directory-empty">{{ $t(search ? 'runtimeImprovements.noMatchingScreens' : filter === 'favorites' ? 'runtimeImprovements.noFavoriteScreens' : filter === 'recent' ? 'runtimeImprovements.noRecentScreens' : 'runtimeImprovements.noScreens') }}</p>
+      <p v-if="!treeNodes.length" class="directory-empty" data-test="directory-empty">
+        {{ $t(search ? 'runtimeImprovements.noMatchingScreens'
+          : filter === 'favorites' ? 'runtimeImprovements.noFavoriteScreens'
+            : filter === 'recent' ? 'runtimeImprovements.noRecentScreens' : 'runtimeImprovements.noScreens') }}
+      </p>
     </div>
   </nav>
 </template>

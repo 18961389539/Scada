@@ -3,6 +3,8 @@ import { http } from './http'
 
 export type SnSource = 'Plc' | 'WebScan' | 'Tcp' | 'Serial'
 export type SnFormat = 'Numeric' | 'AsciiLowByteFirst' | 'AsciiHighByteFirst'
+export type TraceabilityRunKind = 'Normal' | 'Rework' | 'Retest'
+export type TraceabilityFailureKind = 'None' | 'MissingSn' | 'Duplicate' | 'ReadFailed' | 'AwaitingPlc' | 'PersistenceFailed' | 'Interrupted' | 'Other'
 export interface TraceabilityScannerOptions {
   tcpMode: 'Client' | 'Server'; host: string; port: number; serialPort: string; baudRate: number
   dataBits: number; parity: 'None' | 'Odd' | 'Even'; stopBits: 'One' | 'Two'
@@ -12,6 +14,7 @@ export type TraceabilityOutcome = NonNullable<components['schemas']['Traceabilit
 export interface TraceabilityField { name: string; tagId: number; outcomeMapping?: { passValue: number; failValue: number } | null }
 export interface TraceabilityStatus {
   jobId: number; state: string; pendingSn: string | null; scanExpiresTs: number | null; reply: number | null; error: string | null
+  runKind?: TraceabilityRunKind; originalRecordId?: number | null
 }
 export interface TraceabilityJobInput {
   name: string; enabled: boolean; triggerTagId: number; snSource: SnSource; snFormat: SnFormat
@@ -22,17 +25,76 @@ export interface TraceabilityJob extends TraceabilityJobInput {
   id: number; canConfigure: boolean; canScan: boolean; status: TraceabilityStatus; scannerStatus: { state: string; error: string | null }; warning?: string | null
 }
 export interface TraceabilityRecord {
-  id: number; jobId: number; jobName: string; sn: string; capturedAt: string; acknowledged: boolean
+  id: number; jobId: number; jobName: string; sn: string; capturedAt: string; sampledAt: number | null; acknowledged: boolean
   outcome: TraceabilityOutcome
-  values: { name: string; tagId: number; value: number; unit: string | null; outcome?: TraceabilityOutcome | null }[]
+  values: { name: string; tagId: number; value: number; unit: string | null; outcome?: TraceabilityOutcome | null; ts?: number | null; sourceTs?: number | null; quality?: string | null; simulated?: boolean | null }[]
+  simulated?: boolean; jobRevision?: number; snSource?: SnSource | null; runKind?: TraceabilityRunKind; originalRecordId?: number | null
+  occurrenceCount?: number
 }
-export interface TraceabilityQuery { sn?: string; jobId?: number; from?: number; to?: number; outcome?: TraceabilityOutcome; duplicateOnly?: boolean; page: number; pageSize: number }
+export interface TraceabilityQuery {
+  sn?: string; jobId?: number; from?: number; to?: number; outcome?: TraceabilityOutcome
+  duplicateOnly?: boolean; repeatedOnly?: boolean; page: number; pageSize: number
+}
+export interface TraceabilityAttempt {
+  id: string; jobId: number; jobName: string; areaId: number; deviceId: number | null; sn: string | null
+  startedAt: string; closedAt: string | null; reply: number; acknowledged: boolean
+  failureKind: TraceabilityFailureKind; awaitingPlc: boolean; duplicateOfRecordId: number | null; windowDays: number | null; error: string | null
+}
+export interface TraceabilityAttemptQuery {
+  sn?: string; jobId?: number; deviceId?: number; from?: number; to?: number; kind?: TraceabilityFailureKind
+  pendingOnly?: boolean; page: number; pageSize: number
+}
+export interface TraceabilityHistoryBinding { sn: string; batchNo: string; product: string; active: boolean; source: string; areaId: number }
+export interface TraceabilityHistoryBatch {
+  state: 'Bound' | 'Unbound' | 'NotFound' | 'Ambiguous'; reason: string; batchNumber: string | null; unitName: string | null
+  recipeName: string | null; recipeVersion: number | null; status: string | null; startedTs: number | null; endedTs: number | null
+}
+export interface TraceabilityHistoryEvent {
+  type: string; ts: number; title: string; detail: string | null; recordId: number | null; attemptId: string | null
+  inspectionId: number | null; dispositionId: number | null; jobId: number; jobName: string
+  outcome: TraceabilityOutcome | null; runKind: string | null; failureKind: string | null; status: string | null; source: string | null
+}
+export interface TraceabilityDiagnosis {
+  state: string; reason: string; lastEventTs: number | null; lastEventTitle: string | null; lastEventDetail: string | null
+  jobId: number | null; jobName: string | null; suggestedArea: string | null; suggestedSignal: string | null
+}
+export interface TraceabilityHistoryResponse {
+  sn: string; binding: TraceabilityHistoryBinding | null; batch: TraceabilityHistoryBatch
+  events: TraceabilityHistoryEvent[]; truncated: boolean; diagnosis: TraceabilityDiagnosis
+}
+export interface TraceabilityPendingScan {
+  jobId: number; jobName: string; areaId: number; sn: string; expiresAt: string
+  runKind: TraceabilityRunKind; originalRecordId: number | null; triggerTagName: string
+}
+export interface TraceabilityJobVersion {
+  jobId: number; revision: number; createdAt: string; createdBy: string; snapshot: Record<string, unknown>
+}
+export interface TraceabilityManualRecord {
+  id: number; originalRecordId: number | null; attemptId: string | null; jobId: number; jobName: string; sn: string
+  capturedAt: string; outcome: TraceabilityOutcome; values: TraceabilityRecord['values']; source: string; reason: string
+  operatorUserId: string; operator: string; createdAt: string
+}
+export interface TraceabilityManualRecordInput {
+  sn: string; jobId: number; ts: number; values: TraceabilityRecord['values']; outcome?: TraceabilityOutcome
+  source?: string; reason: string; originalRecordId?: number | null; attemptId?: string | null
+}
 export const traceabilityApi = {
   jobs: async () => (await http.get<TraceabilityJob[]>('/traceability/jobs')).data,
   save: async (id: number | undefined, input: TraceabilityJobInput) =>
     (id ? await http.put<TraceabilityJob>(`/traceability/jobs/${id}`, input) : await http.post<TraceabilityJob>('/traceability/jobs', input)).data,
-  scan: async (id: number, sn: string) => (await http.post<TraceabilityStatus>(`/traceability/jobs/${id}/scan`, { sn })).data,
+  scan: async (id: number, sn: string, runKind?: TraceabilityRunKind, originalRecordId?: number | null) =>
+    (await http.post<TraceabilityStatus>(`/traceability/jobs/${id}/scan`, { sn, runKind, originalRecordId })).data,
   clear: async (id: number) => { await http.delete(`/traceability/jobs/${id}/scan`) },
   records: async (params: TraceabilityQuery) =>
-    (await http.get<{ total: number; items: TraceabilityRecord[] }>('/traceability/records', { params })).data
+    (await http.get<{ total: number; items: TraceabilityRecord[] }>('/traceability/records', { params })).data,
+  attempts: async (params: TraceabilityAttemptQuery) =>
+    (await http.get<{ total: number; items: TraceabilityAttempt[] }>('/traceability/attempts', { params })).data,
+  history: async (sn: string, params?: { from?: number; to?: number }) =>
+    (await http.get<TraceabilityHistoryResponse>(`/traceability/sn/${encodeURIComponent(sn)}/history`, { params })).data,
+  pendingScans: async () => (await http.get<TraceabilityPendingScan[]>('/traceability/pending-scans')).data,
+  versions: async (id: number) => (await http.get<TraceabilityJobVersion[]>(`/traceability/jobs/${id}/versions`)).data,
+  manualRecords: async (params: { sn?: string; jobId?: number; from?: number; to?: number; page: number; pageSize: number }) =>
+    (await http.get<{ total: number; items: TraceabilityManualRecord[] }>('/traceability/manual-records', { params })).data,
+  createManualRecord: async (input: TraceabilityManualRecordInput) =>
+    (await http.post<TraceabilityManualRecord>('/traceability/manual-records', input)).data
 }

@@ -19,7 +19,7 @@ public static class ProductionBatchEndpoints
     {
         var group = app.MapGroup("/api/production-batches").RequireAuthorization().AddEndpointFilter<AuditFailuresFilter>();
 
-        group.MapGet("/", async (string? batchNumber, int? before, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapGet("/", async (string? batchNumber, int? recipeId, int? recipeVersion, int? before, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -29,6 +29,8 @@ public static class ProductionBatchEndpoints
                 var key = batchNumber.Trim();
                 query = query.Where(x => x.BatchNumber.Contains(key));
             }
+            if (recipeId is int recipe) query = query.Where(x => x.RecipeId == recipe);
+            if (recipeVersion is int version) query = query.Where(x => x.RecipeVersion == version);
             if (access.AreasWith(Permission.View) is { } areas) { var allowed = areas.ToArray(); query = query.Where(x => allowed.Contains(x.AreaId)); }
             if (before is int cursor) query = query.Where(x => x.Id < cursor);
             var rows = await query.OrderByDescending(x => x.Id).Take(201).ToListAsync(ct);
@@ -90,7 +92,7 @@ public static class ProductionBatchEndpoints
                     if (!preflight.Ok) refusals.AddRange(preflight.Refusals);
                     dual = dual || sequence.DualApproval;
                 }
-                var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId));
+                var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), RecipeService.Observation(check));
                 return Results.Ok(new
                 {
                     recipeId = recipe.Id, version = version.Version, sequenceId = sequence?.Id, sequenceName = sequence?.Name,
@@ -115,9 +117,10 @@ public static class ProductionBatchEndpoints
                 var (template, recipe, version, sequence, denied) = await LoadAndAuthorizeAsync(http, db, request.RecipeId, request.Version, request.SequenceId, ct);
                 if (denied is not null) return await Audit.ForbidAsync(http, $"开始批次 {number}", denied, "Recipe", recipe.Id);
                 if (!request.Confirmed) return EndpointHelpers.BadRequest("开始批次前须确认");
-                if (!confirmations.TryConsume(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), request.Challenge))
+                var consumed = confirmations.Consume(ControlEndpoints.Actor(http).UserId, "production-batch", recipe.Id, Fingerprint(template, recipe, version, sequence, request.UnitId), request.Challenge);
+                if (!consumed.Ok)
                     return EndpointHelpers.BadRequest("开始批次前须先调用检查接口并在确认框中确认");
-                var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, request.UnitId, ControlEndpoints.Actor(http), ct);
+                var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, request.UnitId, ControlEndpoints.Actor(http), ct, consumed.Observation);
                 return Results.Ok(ListView(batch));
             }
             catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
@@ -137,7 +140,7 @@ public static class ProductionBatchEndpoints
     private static async Task<(RecipeTemplate Template, Recipe Recipe, RecipeVersion Version, ControlSequence? Sequence, string? Denied)> LoadAndAuthorizeAsync(
         HttpContext http, ConfigDbContext db, int recipeId, int version, int? sequenceId, CancellationToken ct)
     {
-        var (template, recipe, ver) = await RecipeService.LoadAsync(db, recipeId, version, ct);
+        var (template, recipe, ver) = await RecipeService.LoadAsync(db, recipeId, version, ct, requirePublished: true);
         var denied = await RecipeEndpoints.CanDownloadAsync(http, template);
         ControlSequence? sequence = null;
         if (denied is null && sequenceId is int sid)
@@ -153,7 +156,7 @@ public static class ProductionBatchEndpoints
         BatchConfirmationStore.Fingerprint(
             recipe.Id.ToString(CultureInfo.InvariantCulture),
             version.Version.ToString(CultureInfo.InvariantCulture),
-            template.Revision.ToString(CultureInfo.InvariantCulture),
+            version.TemplateRevision.ToString(CultureInfo.InvariantCulture),
             (sequence?.Id ?? 0).ToString(CultureInfo.InvariantCulture),
             (sequence?.Revision ?? 0).ToString(CultureInfo.InvariantCulture),
             unitId.ToString(CultureInfo.InvariantCulture));

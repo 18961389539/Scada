@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, loginApi, applySession } from './fixtures'
 
-// 第二十二轮：设计不合理之处（见 docs/quality/usability-audit.md 第 23 节）
+// 第二十二轮：设计不合理之处。
 
 async function writableTag(request: APIRequestContext, headers: Record<string, string>, address: number) {
   const suffix = `${Date.now()}-${address}`

@@ -237,6 +237,11 @@ test('trends usability: empty hints, preset highlight, selected count and auto r
   await auto.click()
   await expect(auto).toHaveClass(/is-checked/)
 
+  await page.locator('[data-test="trend-drift-open"]').click()
+  await expect(page.locator('[data-test="trend-drift"]')).toBeVisible()
+  await expect(page.locator('[data-test="trend-drift-observation-note"]')).toContainText('观察提示')
+  await page.keyboard.press('Escape')
+
   await page.route((url) => url.pathname === '/api/history', (route) => route.fulfill({
     status: 500, contentType: 'application/json', body: JSON.stringify({ message: '历史库不可用' })
   }))

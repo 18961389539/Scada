@@ -13,7 +13,9 @@ public sealed class RecipeVersionConfiguration : IEntityTypeConfiguration<Recipe
     public void Configure(EntityTypeBuilder<RecipeVersion> entity)
     {
         entity.HasIndex(x => new { x.RecipeId, x.Version }).IsUnique();
+        entity.HasIndex(x => new { x.RecipeId, x.Status });
         entity.Property(x => x.Note).HasMaxLength(200); entity.Property(x => x.Source).HasMaxLength(16); entity.Property(x => x.CreatedBy).HasMaxLength(100);
+        entity.Property(x => x.PublishedBy).HasMaxLength(100); entity.Property(x => x.RetiredBy).HasMaxLength(100);
         entity.HasOne<Recipe>().WithMany().HasForeignKey(x => x.RecipeId).OnDelete(DeleteBehavior.Cascade);
     }
 }

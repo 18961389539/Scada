@@ -59,6 +59,12 @@ test('alarm usability: confirm guards, batch ack, level filter and history prese
   await box.getByRole('button', { name: '取消' }).click()
   await expect(rowC.locator('[data-test="alarm-state"]')).toHaveText('未确认')
 
+  // 分组排查：同设备的报警聚在一起，根因提示与正式报警分开
+  await page.locator('[data-test="alarm-incidents-open"]').click()
+  await expect(page.locator('[data-test="alarm-incidents"]')).toBeVisible()
+  await expect(page.locator('[data-test="alarm-incidents"]')).toContainText('系统')
+  await page.keyboard.press('Escape')
+
   // 勾选两条：按钮可用且显示数量；确认后两条都变已确认
   await rowC.locator('.el-checkbox').click()
   await rowW.locator('.el-checkbox').click()

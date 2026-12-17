@@ -89,6 +89,7 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
+          <el-button v-if="tab === 'live'" data-test="alarm-incidents-open" @click="incidentOpen = true">{{ $t('alarmsView.incidentView') }}</el-button>
           <el-button :icon="Refresh" :loading="loading" data-test="alarms-refresh" @click="reload">{{ $t('alarmsView.refresh') }}</el-button>
         </div>
       </div>
@@ -97,7 +98,8 @@
         <el-tag v-if="route.query.tagIds || route.query.tagId" closable type="info" data-test="alarm-tag-filter" @close="clearTagFilter">{{ $t('realtimeMonitor.tagFilter', [route.query.tagIds || route.query.tagId]) }}</el-tag>
         <span class="tiny muted" role="status" data-test="alarm-result-count">
           <template v-if="loading">{{ $t('alarmsView.loadingResults') }}</template>
-          <template v-else>{{ $t('alarmsView.pageCount', [tab === 'live' ? stateLabel : $t('alarmsView.alarmHistory'), alarms.length, (tab === 'live' ? liveTotal : historyTotal) ?? '--']) }}<template v-if="tab === 'live'"> · {{ $t('alarmsView.selectionCount', [selectableAlarms.length, selectedAckable.length]) }}</template>
+          <template v-else>
+            {{ $t('alarmsView.pageCount', [tab === 'live' ? stateLabel : $t('alarmsView.alarmHistory'), alarms.length, (tab === 'live' ? liveTotal : historyTotal) ?? '--']) }}<template v-if="tab === 'live'"> · {{ $t('alarmsView.selectionCount', [selectableAlarms.length, selectedAckable.length]) }}</template>
           </template>
         </span>
         <el-button v-if="hasFilters" link type="primary" data-test="alarm-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
@@ -390,6 +392,7 @@
         <el-button type="primary" data-test="alarm-screen-open" :disabled="pickedScreenId == null" @click="pickedScreenId != null && goScreen(pickedScreenId)">{{ $t('alarmUx.openScreen') }}</el-button>
       </template>
     </el-dialog>
+    <AlarmIncidentDrawer v-model="incidentOpen" />
   </div>
 </template>
 
@@ -399,10 +402,12 @@ import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
 import PageState from '../components/PageState.vue'
 import PageStatusBar from '../components/PageStatusBar.vue'
 import AlarmAckDialog from '../components/AlarmAckDialog.vue'
+import AlarmIncidentDrawer from '../components/AlarmIncidentDrawer.vue'
 import { useAlarmsView } from '../composables/useAlarmsView'
 const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, liveSort, route, clearTagFilter, pageIssues, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
 // 窄屏筛选展开状态只影响显示，不进入地址栏；选完状态后自动收起
 const statesExpanded = ref(false)
+const incidentOpen = ref(false)
 </script>
 
 <style scoped>

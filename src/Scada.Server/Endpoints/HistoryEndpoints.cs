@@ -132,5 +132,61 @@ public static class HistoryEndpoints
             var gaps = HistoryGapFinder.FromSeries(raw, fromMs, toMs, HistoryResolution.Raw);
             return Results.Ok(new HistoryAnalysisResult(fromMs, toMs, nameof(HistoryResolution.Raw), tags, gaps));
         });
+
+        app.MapGet("/api/history/drift", async (
+            string? tagIds,
+            string? from,
+            string? to,
+            int? baselineHours,
+            int? recentHours,
+            int? minSamples,
+            HttpContext http,
+            [Microsoft.AspNetCore.Mvc.FromServices] TrendDriftService drift,
+            IDbContextFactory<ConfigDbContext> factory,
+            CancellationToken cancellationToken) =>
+        {
+            var ids = EndpointHelpers.ParseIds(tagIds);
+            if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
+            if (ids.Length > 20) return EndpointHelpers.BadRequest("单次最多分析 20 个测点");
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "查询趋势漂移") is { } denied) return denied;
+            await using (var db = await factory.CreateDbContextAsync(cancellationToken))
+            {
+                if (await db.Tags.AsNoTracking().AnyAsync(x => ids.Contains(x.Id) && x.DataType == TagDataType.String, cancellationToken))
+                    return EndpointHelpers.BadRequest("字符串测点不支持趋势漂移分析");
+            }
+            var toMs = EndpointHelpers.ParseTime(to, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromHours(24).TotalMilliseconds);
+            if (toMs < fromMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
+            if (toMs - fromMs > (long)TimeSpan.FromDays(31).TotalMilliseconds) return EndpointHelpers.BadRequest("趋势漂移区间不能超过 31 天");
+            return Results.Ok(await drift.AnalyzeAsync(ids, fromMs, toMs, baselineHours ?? 72, recentHours ?? 24, minSamples ?? 20, cancellationToken));
+        }).RequireAuthorization(AccessPolicies.View).Produces<TrendDriftReport>();
+
+        app.MapGet("/api/history/drift/validation", async (
+            string? tagIds,
+            string? from,
+            string? to,
+            int? baselineHours,
+            int? recentHours,
+            int? minSamples,
+            HttpContext http,
+            [Microsoft.AspNetCore.Mvc.FromServices] TrendDriftService drift,
+            IDbContextFactory<ConfigDbContext> factory,
+            CancellationToken cancellationToken) =>
+        {
+            var ids = EndpointHelpers.ParseIds(tagIds);
+            if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
+            if (ids.Length > 20) return EndpointHelpers.BadRequest("单次最多分析 20 个测点");
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "校验趋势漂移") is { } denied) return denied;
+            await using (var db = await factory.CreateDbContextAsync(cancellationToken))
+            {
+                if (await db.Tags.AsNoTracking().AnyAsync(x => ids.Contains(x.Id) && x.DataType == TagDataType.String, cancellationToken))
+                    return EndpointHelpers.BadRequest("字符串测点不支持趋势漂移分析");
+            }
+            var toMs = EndpointHelpers.ParseTime(to, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromDays(7).TotalMilliseconds);
+            if (toMs < fromMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
+            if (toMs - fromMs > (long)TimeSpan.FromDays(31).TotalMilliseconds) return EndpointHelpers.BadRequest("趋势漂移校验区间不能超过 31 天");
+            return Results.Ok(await drift.ValidateAsync(ids, fromMs, toMs, baselineHours ?? 72, recentHours ?? 24, minSamples ?? 20, cancellationToken));
+        }).RequireAuthorization(AccessPolicies.View).Produces<TrendDriftValidationReport>();
     }
 }

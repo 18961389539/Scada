@@ -123,10 +123,14 @@ public class ProductionBatchLifecycleTests
             db.RecipeTemplates.Add(template);
             await db.SaveChangesAsync();
             template.UnitId = unit.Id;
-            var recipe = new Recipe { TemplateId = template.Id, Name = "产品", CurrentVersion = 1, UpdatedBy = "t" };
+            var recipe = new Recipe { TemplateId = template.Id, Name = "产品", CurrentVersion = 1, PublishedVersion = 1, UpdatedBy = "t" };
             db.Recipes.Add(recipe);
             await db.SaveChangesAsync();
-            db.RecipeVersions.Add(new RecipeVersion { RecipeId = recipe.Id, Version = 1, ValuesJson = "[]", CreatedBy = "t" });
+            db.RecipeVersions.Add(new RecipeVersion
+            {
+                RecipeId = recipe.Id, Version = 1, ValuesJson = "[]", CreatedBy = "t",
+                Status = RecipeVersionStatus.Published, PublishedTs = ScadaTime.NowMs()
+            });
             await db.SaveChangesAsync();
             recipeId = recipe.Id;
             unitId = unit.Id;

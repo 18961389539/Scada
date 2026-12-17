@@ -86,6 +86,8 @@ try {
       `--Scada:ConfigDbPath=${join(root, 'config.db')}`,
       `--Scada:HistoryRoot=${join(root, 'history')}`, `--Scada:BackupRoot=${join(root, 'backups')}`,
       `--Scada:ReportsRoot=${join(root, 'reports')}`, '--Scada:SeedDemoData=false',
+      // 既有 E2E 与外部探针以匿名方式读取健康快照；生产默认仍要求登录（见 appsettings.json）。
+      '--Scada:HealthAnonymous=true',
       // E2E 用 admin/admin123 直接建数据；强制改密会挡住所有用例的准备工作（策略本身由 PasswordChangeTests 覆盖）。
       '--Scada:RequirePasswordChangeOnFirstLogin=false',
       '--Gateway:AllowLoopbackHttp=true', '--Gateway:CommandTimeoutMs=3000',

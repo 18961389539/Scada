@@ -19,6 +19,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddSingleton(sp => new AlarmFloodGuard(sp.GetRequiredService<IOptions<ScadaSettings>>().Value));
         services.AddSingleton<AlarmKpiService>();
         services.AddSingleton<AlarmAnalyticsService>();
+        services.AddSingleton<AlarmIncidentService>();
         services.AddSingleton<AlarmRollupService>();
         services.AddSingleton<AnnunciatorService>();
         services.AddSingleton<IAlarmSink, AlarmSink>();

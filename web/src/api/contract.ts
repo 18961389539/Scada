@@ -504,6 +504,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/history/drift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    tagIds?: string;
+                    from?: string;
+                    to?: string;
+                    baselineHours?: number | string;
+                    recentHours?: number | string;
+                    minSamples?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TrendDriftReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/drift/validation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    tagIds?: string;
+                    from?: string;
+                    to?: string;
+                    baselineHours?: number | string;
+                    recentHours?: number | string;
+                    minSamples?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TrendDriftValidationReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarm-shelves": {
         parameters: {
             query?: never;
@@ -2627,6 +2711,9 @@ export interface paths {
                     defectCodeId?: number | string;
                     areaId?: number | string;
                     deviceId?: number | string;
+                    productId?: number | string;
+                    processUnitId?: number | string;
+                    dispositionStatus?: components["schemas"]["QualityDispositionStatus"];
                     from?: number | string;
                     to?: number | string;
                     page?: number | string;
@@ -2677,6 +2764,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quality/inspections/{id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityInspectionContextView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quality/inspections/{id}": {
         parameters: {
             query?: never;
@@ -2714,6 +2838,7 @@ export interface paths {
             parameters: {
                 query?: {
                     reason?: string;
+                    expectedVersion?: number | string;
                 };
                 header?: never;
                 path: {
@@ -2825,6 +2950,8 @@ export interface paths {
                     deviceId?: number | string;
                     product?: string;
                     batchNo?: string;
+                    productId?: number | string;
+                    processUnitId?: number | string;
                     from?: number | string;
                     to?: number | string;
                 };
@@ -2870,6 +2997,8 @@ export interface paths {
                     defectCodeId?: number | string;
                     areaId?: number | string;
                     deviceId?: number | string;
+                    productId?: number | string;
+                    processUnitId?: number | string;
                     from?: number | string;
                     to?: number | string;
                 };
@@ -2890,6 +3019,685 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/sn-match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    sn?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnMatchView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/inspections/{inspectionId}/disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    inspectionId: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityDispositionOpenRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityDispositionView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/sn-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    search?: string;
+                    areaId?: number | string;
+                    active?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnBindingView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualitySnBindingRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnBindingView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/sn-bindings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualitySnBindingRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnBindingView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/sn-bindings/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualitySnImportRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnImportResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/dispositions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    status?: components["schemas"]["QualityDispositionStatus"];
+                    areaId?: number | string;
+                    owner?: string;
+                    inspectionId?: number | string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityDispositionPageView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/dispositions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityDispositionView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/dispositions/{id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityDispositionDecideRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityDispositionView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/dispositions/{id}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityRecheckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityDispositionView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/dispositions/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityDispositionCloseRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityDispositionView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/standards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    productId?: number | string;
+                    processUnitId?: number | string;
+                    status?: components["schemas"]["QualityStandardStatus"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityStandardRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/standards/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    productId: number | string;
+                    processUnitId: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/standards/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"];
+                    };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["QualityStandardRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/standards/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/standards/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualityStandardView"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -7139,6 +7947,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alarms/incidents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    windowMinutes?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmIncidentReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarms/kpi": {
         parameters: {
             query?: never;
@@ -10505,6 +11352,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipes/{id}/versions/{version}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipes/{id}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipes/{id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    version: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recipes/compare": {
         parameters: {
             query?: never;
@@ -10670,6 +11630,7 @@ export interface paths {
                 query?: {
                     recipeId?: number | string;
                     before?: number | string;
+                    attentionOnly?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -10717,12 +11678,55 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
                 };
             };
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recipes/downloads/{id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RecipeVerifyRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -10754,7 +11758,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
                 };
             };
         };
@@ -10775,6 +11781,8 @@ export interface paths {
             parameters: {
                 query?: {
                     batchNumber?: string;
+                    recipeId?: number | string;
+                    recipeVersion?: number | string;
                     before?: number | string;
                 };
                 header?: never;
@@ -10984,6 +11992,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/traceability/pending-scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TraceabilityPendingScanResponse"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/traceability/jobs/{id}": {
         parameters: {
             query?: never;
@@ -11092,6 +12135,117 @@ export interface paths {
         get: operations["GetTraceabilityRecords"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Query failed capture attempts and PLC-pending attempts without a stored record. */
+        get: operations["GetTraceabilityAttempts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/jobs/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TraceabilityJobVersionResponse"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/sn/{sn}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Build a product history for one SN from captures, failures, inspections and dispositions. */
+        get: operations["GetTraceabilityHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/manual-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Query manual traceability records, which never overwrite automatic captures. */
+        get: operations["GetTraceabilityManualRecords"];
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TraceabilityManualRecordRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TraceabilityManualRecordResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -15768,10 +16922,55 @@ export interface components {
         AlarmCategory: "Process" | "Equipment" | "Safety" | "Diagnostic";
         /** @enum {unknown} */
         AlarmConsequence: "Minor" | "Major" | "Severe" | "Safety";
-        /**
-         * @default Info
-         * @enum {unknown}
-         */
+        AlarmIncidentEvent: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            gatewayId: null | number | string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            message: string;
+            level: components["schemas"]["AlarmLevel"];
+            category: components["schemas"]["AlarmCategory"];
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            state: string;
+            acknowledged: boolean;
+            recovered: boolean;
+            firstUp: boolean;
+            firstOut: boolean;
+            shelved: boolean;
+            suppressed: boolean;
+            simulated: boolean;
+        };
+        AlarmIncidentGroup: {
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: number | string;
+            events: components["schemas"]["AlarmIncidentEvent"][];
+            firstEvent: components["schemas"]["AlarmIncidentEvent"];
+            rootCause: null | components["schemas"]["AlarmRootCauseHint"];
+        };
+        AlarmIncidentReport: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            windowMinutes: number | string;
+            groups: components["schemas"]["AlarmIncidentGroup"][];
+        };
+        /** @enum {unknown} */
         AlarmLevel: "Info" | "Warning" | "Critical";
         AlarmNoteRequest: {
             note: null | string;
@@ -15793,6 +16992,10 @@ export interface components {
         AlarmRollupRebuildRequest: {
             /** Format: int32 */
             days: number | string;
+        };
+        AlarmRootCauseHint: {
+            code: string;
+            evidenceEventIds: (number | string)[];
         };
         AlarmRule: {
             /** Format: int32 */
@@ -16487,6 +17690,7 @@ export interface components {
             /** Format: int32 */
             timeoutMs?: number | string;
             enabled?: boolean;
+            critical?: boolean;
             /** Format: int32 */
             gatewayId?: null | number | string;
             /** Format: int32 */
@@ -16702,6 +17906,8 @@ export interface components {
             acquisitionPaths?: null | components["schemas"]["DevicePathDraft"][];
             /** Format: int64 */
             revision?: null | number | string;
+            /** @default false */
+            critical: boolean;
         };
         DowntimeConfirmRequest: {
             /** Format: int32 */
@@ -17517,6 +18723,18 @@ export interface components {
         };
         /** @enum {unknown} */
         ProtocolType: "ModbusTcp" | "ModbusRtu" | "SiemensS7" | "OpcUa" | "Mqtt" | "SparkplugB" | "MitsubishiMc" | "OmronFins" | "Iec104" | "BacnetIp" | "OpcDa" | "Iec61850" | "ModbusAscii" | "ModbusRtuOverTcp" | "EtherNetIp" | "Inovance" | "Xinje" | "Delta" | "Dnp3" | "Keyence";
+        QualityAlarmContextView: {
+            /** Format: int64 */
+            id: number | string;
+            message: string;
+            level: components["schemas"]["AlarmLevel"];
+            category: string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            state: string;
+        };
         QualityDefectCodeRequest: {
             code: string;
             name: string;
@@ -17527,6 +18745,139 @@ export interface components {
         };
         QualityDeleteRequest: {
             reason: null | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+        };
+        QualityDispositionCloseRequest: {
+            note: null | string;
+        };
+        QualityDispositionDecideRequest: {
+            method: null | string;
+            owner: null | string;
+            basis: null | string;
+            /** Format: int64 */
+            dueTs: null | number | string;
+        };
+        QualityDispositionEventView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            user: string;
+            action: string;
+            fromStatus: components["schemas"]["QualityDispositionStatus"];
+            toStatus: components["schemas"]["QualityDispositionStatus"];
+            basis: string;
+            note: string;
+        };
+        QualityDispositionListItem: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            inspectionId: number | string;
+            /** Format: int32 */
+            round: number | string;
+            sn: string;
+            batchNo: string;
+            product: string;
+            /** Format: int32 */
+            areaId: number | string;
+            inspectionResult: components["schemas"]["QualityResult"];
+            status: components["schemas"]["QualityDispositionStatus"];
+            method: components["schemas"]["QualityDispositionMethod"];
+            owner: string;
+            basis: string;
+            /** Format: int64 */
+            openedTs: number | string;
+            /** Format: int64 */
+            dueTs: null | number | string;
+            /** Format: int64 */
+            closedTs: null | number | string;
+        };
+        /** @enum {unknown} */
+        QualityDispositionMethod: "None" | "Rework" | "Scrap";
+        QualityDispositionOpenRequest: {
+            owner: null | string;
+            basis: null | string;
+            /** Format: int64 */
+            dueTs: null | number | string;
+        };
+        QualityDispositionPageView: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["QualityDispositionListItem"][];
+        };
+        /** @enum {unknown} */
+        QualityDispositionStatus: "Pending" | "Rework" | "Scrap" | "Recheck" | "Closed" | null;
+        QualityDispositionView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            inspectionId: number | string;
+            /** Format: int32 */
+            round: number | string;
+            status: components["schemas"]["QualityDispositionStatus"];
+            method: components["schemas"]["QualityDispositionMethod"];
+            owner: string;
+            basis: string;
+            /** Format: int64 */
+            openedTs: number | string;
+            openedBy: string;
+            /** Format: int64 */
+            dueTs: null | number | string;
+            /** Format: int64 */
+            decidedTs: null | number | string;
+            decidedBy: string;
+            /** Format: int64 */
+            closedTs: null | number | string;
+            closedBy: string;
+            closeNote: string;
+            /** Format: int32 */
+            recheckInspectionId: null | number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            events: components["schemas"]["QualityDispositionEventView"][];
+        };
+        QualityInspectionContextView: {
+            /** Format: int32 */
+            inspectionId: number | string;
+            sn: string;
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int32 */
+            processUnitId: null | number | string;
+            processUnitName: null | string;
+            defectCode: null | string;
+            defectName: null | string;
+            recipe: null | components["schemas"]["QualityRecipeContextView"];
+            alarms: components["schemas"]["QualityAlarmContextView"][];
+            /** Format: int32 */
+            trendTagId: null | number | string;
+            /** Format: int64 */
+            trendFrom: number | string;
+            /** Format: int64 */
+            trendTo: number | string;
+        };
+        QualityInspectionItemRequest: {
+            /** Format: int32 */
+            standardItemId: null | number | string;
+            name: null | string;
+            unit: null | string;
+            /** Format: double */
+            nominal: null | number | string;
+            /** Format: double */
+            lowerTolerance: null | number | string;
+            /** Format: double */
+            upperTolerance: null | number | string;
+            /** Format: double */
+            measuredValue: null | number | string;
+            note: null | string;
+            /** Format: int32 */
+            seq?: null | number | string;
         };
         QualityInspectionRequest: {
             sn: null | string;
@@ -17538,7 +18889,7 @@ export interface components {
             deviceId: null | number | string;
             /** Format: int32 */
             tagId: null | number | string;
-            result: components["schemas"]["QualityResult"];
+            result: null | components["schemas"]["QualityResult"];
             /** Format: int32 */
             defectCodeId: null | number | string;
             inspector: null | string;
@@ -17546,9 +18897,194 @@ export interface components {
             ts: null | number | string;
             note: null | string;
             amendmentReason?: null | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int32 */
+            productId?: null | number | string;
+            /** Format: int32 */
+            processUnitId?: null | number | string;
+            /** Format: int32 */
+            standardId?: null | number | string;
+            /** Format: int32 */
+            standardVersion?: null | number | string;
+            matchSource?: null | string;
+            /** Format: int32 */
+            snBindingId?: null | number | string;
+            /** Format: int32 */
+            recheckOfId?: null | number | string;
+            items?: null | components["schemas"]["QualityInspectionItemRequest"][];
+        };
+        QualityRecheckRequest: {
+            result: null | components["schemas"]["QualityResult"];
+            /** Format: int32 */
+            defectCodeId: null | number | string;
+            inspector: null | string;
+            /** Format: int64 */
+            ts: null | number | string;
+            note: null | string;
+            items: null | components["schemas"]["QualityInspectionItemRequest"][];
+        };
+        QualityRecipeContextView: {
+            batchNo: string;
+            recipeName: string;
+            /** Format: int32 */
+            recipeVersion: number | string;
+            status: string;
+            /** Format: int64 */
+            startedTs: null | number | string;
+            /** Format: int64 */
+            endedTs: null | number | string;
         };
         /** @enum {unknown} */
         QualityResult: "Passed" | "Failed" | "Rework" | "Scrap" | null;
+        QualitySnBindingRequest: {
+            sn: null | string;
+            batchNo: null | string;
+            product: null | string;
+            /** Format: int32 */
+            areaId: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            processUnitId: null | number | string;
+            /** @default true */
+            active: boolean;
+            source?: null | string;
+            /** Format: int32 */
+            productId?: null | number | string;
+        };
+        QualitySnBindingView: {
+            /** Format: int32 */
+            id: number | string;
+            sn: string;
+            batchNo: string;
+            product: string;
+            /** Format: int32 */
+            productId: null | number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            processUnitId: null | number | string;
+            active: boolean;
+            source: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+        };
+        QualitySnCandidateView: {
+            source: string;
+            /** Format: int32 */
+            bindingId: null | number | string;
+            sn: string;
+            batchNo: string;
+            product: string;
+            /** Format: int32 */
+            productId: null | number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            processUnitId: null | number | string;
+            /** Format: int64 */
+            ts: number | string;
+        };
+        QualitySnImportRequest: {
+            csv: null | string;
+        };
+        QualitySnImportResult: {
+            /** Format: int32 */
+            imported: number | string;
+            /** Format: int32 */
+            updated: number | string;
+            /** Format: int32 */
+            skipped: number | string;
+            errors: string[];
+        };
+        QualitySnMatchView: {
+            status: string;
+            candidates: components["schemas"]["QualitySnCandidateView"][];
+        };
+        QualityStandardItemRequest: {
+            /** Format: int32 */
+            id: null | number | string;
+            /** Format: int32 */
+            seq: number | string;
+            name: null | string;
+            unit: null | string;
+            /** Format: double */
+            nominal: null | number | string;
+            /** Format: double */
+            lowerTolerance: null | number | string;
+            /** Format: double */
+            upperTolerance: null | number | string;
+            required: boolean;
+            method: null | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            description: null | string;
+        };
+        QualityStandardItemView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            seq: number | string;
+            name: string;
+            unit: string;
+            /** Format: double */
+            nominal: null | number | string;
+            /** Format: double */
+            lowerTolerance: null | number | string;
+            /** Format: double */
+            upperTolerance: null | number | string;
+            required: boolean;
+            method: null | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            description: null | string;
+        };
+        QualityStandardRequest: {
+            name: null | string;
+            /** Format: int32 */
+            productId: number | string;
+            /** Format: int32 */
+            processUnitId: number | string;
+            description: null | string;
+            /** Format: int64 */
+            revision: null | number | string;
+            items: null | components["schemas"]["QualityStandardItemRequest"][];
+        };
+        /** @enum {unknown} */
+        QualityStandardStatus: "Draft" | "Active" | "Retired" | null;
+        QualityStandardView: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            /** Format: int32 */
+            productId: number | string;
+            productName: null | string;
+            /** Format: int32 */
+            processUnitId: number | string;
+            processUnitName: null | string;
+            /** Format: int32 */
+            version: number | string;
+            status: string;
+            /** Format: int64 */
+            effectiveFrom: null | number | string;
+            /** Format: int64 */
+            effectiveTo: null | number | string;
+            description: string;
+            /** Format: int64 */
+            revision: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
+            items: components["schemas"]["QualityStandardItemView"][];
+        };
         RealtimeBatchRequest: {
             tagIds: (number | string)[];
         };
@@ -17623,6 +19159,12 @@ export interface components {
             /** Format: double */
             value?: number | string;
         };
+        RecipeVerifyRequest: {
+            result: components["schemas"]["RecipeVerifyResult"];
+            note: null | string;
+        };
+        /** @enum {unknown} */
+        RecipeVerifyResult: "None" | "Matched" | "Adjusted" | "Unresolved";
         ReportColumn: {
             key?: string;
             title?: string;
@@ -18480,11 +20022,115 @@ export interface components {
             unreadable: boolean;
             layouts?: null | components["schemas"]["TagUsageLayoutRef"][];
         };
+        TraceabilityAttemptPageResponse: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["TraceabilityAttemptResponse"][];
+        };
+        TraceabilityAttemptResponse: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            sn: null | string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            closedAt: null | string;
+            /** Format: int32 */
+            reply: number | string;
+            acknowledged: boolean;
+            failureKind: components["schemas"]["TraceabilityFailureKind"];
+            awaitingPlc: boolean;
+            /** Format: int64 */
+            duplicateOfRecordId: null | number | string;
+            /** Format: int32 */
+            windowDays: null | number | string;
+            error: null | string;
+        };
+        TraceabilityDiagnosis: {
+            state: string;
+            reason: string;
+            /** Format: int64 */
+            lastEventTs: null | number | string;
+            lastEventTitle: null | string;
+            lastEventDetail: null | string;
+            /** Format: int32 */
+            jobId: null | number | string;
+            jobName: null | string;
+            suggestedArea: null | string;
+            suggestedSignal: null | string;
+        };
+        /** @enum {unknown} */
+        TraceabilityFailureKind: "None" | "MissingSn" | "Duplicate" | "ReadFailed" | "AwaitingPlc" | "PersistenceFailed" | "Interrupted" | "Other";
         TraceabilityField: {
             name: string;
             /** Format: int32 */
             tagId: number | string;
             outcomeMapping?: null | components["schemas"]["TraceabilityOutcomeMapping"];
+        };
+        TraceabilityHistoryBatch: {
+            state: string;
+            reason: string;
+            batchNumber: null | string;
+            unitName: null | string;
+            recipeName: null | string;
+            /** Format: int32 */
+            recipeVersion: null | number | string;
+            status: null | string;
+            /** Format: int64 */
+            startedTs: null | number | string;
+            /** Format: int64 */
+            endedTs: null | number | string;
+        };
+        TraceabilityHistoryBinding: {
+            sn: string;
+            batchNo: string;
+            product: string;
+            active: boolean;
+            source: string;
+            /** Format: int32 */
+            areaId: number | string;
+        };
+        TraceabilityHistoryEvent: {
+            type: string;
+            /** Format: int64 */
+            ts: number | string;
+            title: string;
+            detail: null | string;
+            /** Format: int64 */
+            recordId: null | number | string;
+            /** Format: uuid */
+            attemptId: null | string;
+            /** Format: int32 */
+            inspectionId: null | number | string;
+            /** Format: int32 */
+            dispositionId: null | number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            outcome: null | components["schemas"]["TraceabilityOutcome"];
+            runKind: null | string;
+            failureKind: null | string;
+            status: null | string;
+            source: null | string;
+        };
+        TraceabilityHistoryResponse: {
+            sn: string;
+            binding: null | components["schemas"]["TraceabilityHistoryBinding"];
+            batch: components["schemas"]["TraceabilityHistoryBatch"];
+            events: components["schemas"]["TraceabilityHistoryEvent"][];
+            truncated: boolean;
+            diagnosis: components["schemas"]["TraceabilityDiagnosis"];
         };
         TraceabilityJobRequest: {
             name: string;
@@ -18543,6 +20189,64 @@ export interface components {
             /** @default false */
             allowSimulated: boolean;
         };
+        TraceabilityJobVersionResponse: {
+            /** Format: int32 */
+            jobId: number | string;
+            /** Format: int64 */
+            revision: number | string;
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: string;
+            snapshot: components["schemas"]["JsonElement"];
+        };
+        TraceabilityManualRecordPageResponse: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["TraceabilityManualRecordResponse"][];
+        };
+        TraceabilityManualRecordRequest: {
+            sn: string;
+            /** Format: int32 */
+            jobId: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            values: null | components["schemas"]["TraceabilityValue"][];
+            outcome?: components["schemas"]["TraceabilityOutcome"];
+            /** @default Manual */
+            source: string;
+            /** @default  */
+            reason: string;
+            /** Format: int64 */
+            originalRecordId?: null | number | string;
+            /** Format: uuid */
+            attemptId?: null | string;
+        };
+        TraceabilityManualRecordResponse: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            originalRecordId: null | number | string;
+            /** Format: uuid */
+            attemptId: null | string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            sn: string;
+            /** Format: date-time */
+            capturedAt: string;
+            outcome: components["schemas"]["TraceabilityOutcome"];
+            values: components["schemas"]["TraceabilityValue"][];
+            source: string;
+            reason: string;
+            operatorUserId: string;
+            operator: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
         /** @enum {unknown} */
         TraceabilityOutcome: "NotEvaluated" | "Passed" | "Failed" | "Unknown" | null;
         TraceabilityOutcomeMapping: {
@@ -18551,6 +20255,25 @@ export interface components {
             /** Format: double */
             failValue: number | string;
         };
+        TraceabilityPendingScanResponse: {
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            sn: string;
+            /** Format: date-time */
+            expiresAt: string;
+            runKind: components["schemas"]["TraceabilityRunKind"];
+            /** Format: int64 */
+            originalRecordId: null | number | string;
+            triggerTagName: string;
+        };
+        /**
+         * @default Normal
+         * @enum {unknown}
+         */
+        TraceabilityRunKind: "Normal" | "Rework" | "Retest";
         /** @enum {unknown} */
         TraceabilityScanEncoding: "Utf8" | "Ascii";
         TraceabilityScannerOptions: {
@@ -18575,6 +20298,9 @@ export interface components {
         };
         TraceabilityScanRequest: {
             sn: string;
+            runKind?: components["schemas"]["TraceabilityRunKind"];
+            /** Format: int64 */
+            originalRecordId?: null | number | string;
         };
         /** @enum {unknown} */
         TraceabilityScanTerminator: "CrLf" | "Lf" | "Cr";
@@ -18592,9 +20318,115 @@ export interface components {
             /** Format: int32 */
             reply: null | number | string;
             error: null | string;
+            runKind?: components["schemas"]["TraceabilityRunKind"];
+            /** Format: int64 */
+            originalRecordId?: null | number | string;
         };
         /** @enum {unknown} */
         TraceabilityTcpMode: "Client" | "Server";
+        TraceabilityValue: {
+            name: string;
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: double */
+            value: number | string;
+            unit: null | string;
+            outcome?: null | components["schemas"]["TraceabilityOutcome"];
+            /** Format: int64 */
+            ts?: null | number | string;
+            /** Format: int64 */
+            sourceTs?: null | number | string;
+            quality?: null | components["schemas"]["TagQuality"];
+            simulated?: null | boolean;
+        };
+        TrendAdvisory: {
+            /** Format: int32 */
+            tagId: number | string;
+            code: string;
+            level: string;
+            summary: string;
+            evidence: {
+                [key: string]: number | string;
+            };
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+        };
+        TrendBaselineBatch: {
+            batchNumber: string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: double */
+            mean: number | string;
+            /** Format: double */
+            stdDev: number | string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+        };
+        TrendDriftReport: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            baselineHours: number | string;
+            /** Format: int32 */
+            recentHours: number | string;
+            tags: components["schemas"]["TrendDriftTag"][];
+            advisories: components["schemas"]["TrendAdvisory"][];
+        };
+        TrendDriftTag: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: int32 */
+            baselineSamples: number | string;
+            /** Format: double */
+            baselineMean: null | number | string;
+            /** Format: double */
+            baselineStdDev: null | number | string;
+            /** Format: int32 */
+            baselineBatches: number | string;
+            /** Format: double */
+            recentMean: null | number | string;
+            /** Format: double */
+            recentSlopePerHour: null | number | string;
+            /** Format: double */
+            recentMaxRatePerMinute: null | number | string;
+            /** Format: double */
+            zScore: null | number | string;
+            /** Format: int64 */
+            sustainedOutMs: number | string;
+            batches: components["schemas"]["TrendBaselineBatch"][];
+        };
+        TrendDriftValidationReport: {
+            /** Format: int32 */
+            windows: number | string;
+            /** Format: int32 */
+            advisories: number | string;
+            /** Format: int32 */
+            confirmedByAlarm: number | string;
+            /** Format: int32 */
+            unconfirmed: number | string;
+            /** Format: double */
+            potentialFalsePositiveRate: null | number | string;
+            note: string;
+            items: components["schemas"]["TrendDriftValidationWindow"][];
+        };
+        TrendDriftValidationWindow: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            advisories: number | string;
+            /** Format: int32 */
+            confirmedByAlarm: number | string;
+            /** Format: int32 */
+            unconfirmed: number | string;
+        };
         UserCreateRequest: {
             userName: string;
             password: string;
@@ -18978,6 +20810,7 @@ export interface operations {
                 outcome?: components["schemas"]["TraceabilityOutcome"];
                 includeSimulated?: boolean;
                 duplicateOnly?: boolean;
+                repeatedOnly?: boolean;
             };
             header?: never;
             path?: never;
@@ -18991,6 +20824,88 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    GetTraceabilityAttempts: {
+        parameters: {
+            query?: {
+                sn?: string;
+                jobId?: number | string;
+                deviceId?: number | string;
+                from?: number | string;
+                to?: number | string;
+                kind?: components["schemas"]["TraceabilityFailureKind"];
+                pendingOnly?: boolean;
+                page?: number | string;
+                pageSize?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceabilityAttemptPageResponse"];
+                };
+            };
+        };
+    };
+    GetTraceabilityHistory: {
+        parameters: {
+            query?: {
+                from?: number | string;
+                to?: number | string;
+            };
+            header?: never;
+            path: {
+                sn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceabilityHistoryResponse"];
+                };
+            };
+        };
+    };
+    GetTraceabilityManualRecords: {
+        parameters: {
+            query?: {
+                sn?: string;
+                jobId?: number | string;
+                from?: number | string;
+                to?: number | string;
+                page?: number | string;
+                pageSize?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceabilityManualRecordPageResponse"];
+                };
             };
         };
     };

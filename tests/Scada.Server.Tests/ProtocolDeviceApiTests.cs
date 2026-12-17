@@ -212,4 +212,29 @@ public sealed class ProtocolDeviceApiTests
         // 插件化改造后这句话已经改过一次，手抄的副本没跟着改，用例就一直红着。
         Assert.Contains(Scada.Core.Protocols.Iec61850Spec.NotInstalledMessage, await enabled.Content.ReadAsStringAsync());
     }
+
+    [Fact]
+    public async Task CriticalDeviceFlagRoundTripsThroughApi()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var name = "critical-" + Guid.NewGuid().ToString("N")[..8];
+        var created = await Ok(await admin.PostAsJsonAsync("/api/devices", new
+        {
+            name, protocol = "ModbusTcp", host = "127.0.0.1", port = 1502, stationNumber = 1, byteOrder = "ABCD",
+            pollIntervalMs = 1000, timeoutMs = 500, enabled = false, critical = true, areaId = _site.AreaA
+        }));
+        Assert.True(created.GetProperty("critical").GetBoolean());
+        var id = created.GetProperty("id").GetInt32();
+        var devices = await admin.GetFromJsonAsync<JsonElement[]>("/api/devices");
+        Assert.NotNull(devices);
+        var listed = devices!.Single(x => x.GetProperty("id").GetInt32() == id);
+        Assert.True(listed.GetProperty("critical").GetBoolean());
+        var updated = await Ok(await admin.PutAsJsonAsync($"/api/devices/{id}", new
+        {
+            name, protocol = "ModbusTcp", host = "127.0.0.1", port = 1502, stationNumber = 1, byteOrder = "ABCD",
+            pollIntervalMs = 1000, timeoutMs = 500, enabled = false, critical = false, areaId = _site.AreaA,
+            revision = created.GetProperty("revision").GetInt64()
+        }));
+        Assert.False(updated.GetProperty("critical").GetBoolean());
+    }
 }

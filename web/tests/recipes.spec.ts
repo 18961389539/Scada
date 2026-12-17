@@ -57,6 +57,9 @@ test('recipe management: edit creates a version, pre-check, download through con
     await expect(row).toContainText('v2')
     await expect(row.locator('[data-test="recipe-parameter-temp"]')).toContainText('温度')
     await expect(row.locator('[data-test="recipe-parameter-temp"]')).toContainText('200')
+    const publish = await request.post(`/api/recipes/${recipeId}/versions/2/publish`, { headers })
+    expect(publish.ok(), await publish.text()).toBeTruthy()
+    await page.reload()
 
     // 2. 预检查拒绝：挂“禁止操作”牌后确认按钮不可用，现场寄存器不变
     const lock = await (await request.post('/api/control/lockouts', { headers, data: { tagId: speed, kind: 'NoOperate', reason: '换模' } })).json()
@@ -74,6 +77,12 @@ test('recipe management: edit creates a version, pre-check, download through con
     await expect(page.locator('[data-test="recipe-downloads"]')).toContainText('完成', { timeout: 20000 })
     expect(registers[0]).toBe(200); expect(registers[1]).toBe(900)
     await page.screenshot({ path: test.info().outputPath('recipe-download.png'), animations: 'disabled' })
+
+    // 再次打开确认页：显示偏差/容差列和上次下装基线
+    await page.locator(`[data-test="recipe-download-${recipeId}"]`).click()
+    await expect(page.locator('[data-test="recipe-check"]')).toContainText('偏差 / 容差')
+    await expect(page.locator('[data-test="recipe-last-download"]')).toContainText('上次下装')
+    await page.getByRole('dialog', { name: '下发配方确认' }).getByRole('button', { name: '取消' }).click()
 
     // 4. 与现场对比：一致
     await expect.poll(async () => (await (await request.get(`/api/realtime?tagIds=${speed}`, { headers })).json())[0]?.value, { timeout: 10000 }).toBe(900)

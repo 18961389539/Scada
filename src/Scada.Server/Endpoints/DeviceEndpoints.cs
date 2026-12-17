@@ -25,6 +25,7 @@ public sealed record DeviceRequest(
     int PollIntervalMs,
     int TimeoutMs,
     bool Enabled,
+
     string SerialPort = "COM1", int BaudRate = 9600, int DataBits = 8,
     SerialParity Parity = SerialParity.None, SerialStopBits StopBits = SerialStopBits.One,
     S7Cpu Cpu = S7Cpu.S71200, short Rack = 0, short Slot = 1,
@@ -32,7 +33,7 @@ public sealed record DeviceRequest(
     OpcSecurityPolicy OpcSecurityPolicy = OpcSecurityPolicy.Basic256Sha256, string OpcUserName = "", string? OpcPassword = null, bool ClearOpcPassword = false, int? AreaId = null, string? ProtocolOptions = null,
     bool SimulationEnabled = false, string? SimulationOptions = null, int? ChannelId = null,
     int FailoverHoldMs = 10_000, int SwitchbackHoldMs = 30_000,
-    IReadOnlyList<DevicePathDraft>? AcquisitionPaths = null, long? Revision = null);
+    IReadOnlyList<DevicePathDraft>? AcquisitionPaths = null, long? Revision = null, bool Critical = false);
 
 // 未保存设备的试连：沿用保存时的设备校验，但不落库；网关设备必须保存后由网关执行。
 public sealed record DeviceDraftTestRequest(int? Id, DeviceRequest Device, DeviceProbeRequest? Probe = null);
@@ -271,6 +272,7 @@ public static class DeviceEndpoints
                 PollIntervalMs = request.PollIntervalMs,
                 TimeoutMs = request.TimeoutMs,
                 Enabled = request.Enabled,
+                Critical = request.Critical,
                 DisabledSinceTs = request.Enabled ? 0 : ScadaTime.NowMs(),
                 SerialPort = request.SerialPort?.Trim() ?? "", BaudRate = request.BaudRate, DataBits = request.DataBits,
                 Parity = request.Parity, StopBits = request.StopBits, Cpu = request.Cpu, Rack = request.Rack, Slot = request.Slot
@@ -325,9 +327,10 @@ public static class DeviceEndpoints
             device.StationNumber = request.StationNumber;
             device.ByteOrder = request.ByteOrder;
             device.PollIntervalMs = request.PollIntervalMs;
-            device.TimeoutMs = request.TimeoutMs;
+            device.            TimeoutMs = request.TimeoutMs;
             if (device.Enabled && !request.Enabled) device.DisabledSinceTs = ScadaTime.NowMs();
             device.Enabled = request.Enabled;
+            device.Critical = request.Critical;
             device.SerialPort = request.SerialPort?.Trim() ?? ""; device.BaudRate = request.BaudRate; device.DataBits = request.DataBits;
             device.Parity = request.Parity; device.StopBits = request.StopBits; device.Cpu = request.Cpu; device.Rack = request.Rack; device.Slot = request.Slot;
             ApplyStandbySettings(device, request);
@@ -447,6 +450,7 @@ public static class DeviceEndpoints
                 PollIntervalMs = request.Device.PollIntervalMs,
                 TimeoutMs = request.Device.TimeoutMs,
                 Enabled = request.Device.Enabled,
+                Critical = request.Device.Critical,
                 DisabledSinceTs = 0,
                 SerialPort = request.Device.SerialPort?.Trim() ?? "", BaudRate = request.Device.BaudRate, DataBits = request.Device.DataBits,
                 Parity = request.Device.Parity, StopBits = request.Device.StopBits, Cpu = request.Device.Cpu, Rack = request.Device.Rack, Slot = request.Device.Slot,

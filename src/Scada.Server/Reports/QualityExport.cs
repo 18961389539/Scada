@@ -27,6 +27,21 @@ public static class QualityExport
             QualityResult.Scrap => L("报废"),
             _ => result.ToString()
         };
+        string MatchSource(string source) => source switch
+        {
+            "Scan" => L("扫码匹配"),
+            "ScanFallback" => L("扫码未匹配人工核对"),
+            _ => L("手工录入")
+        };
+        string Disposition(QualityDispositionStatus? status) => status switch
+        {
+            QualityDispositionStatus.Pending => L("待处置"),
+            QualityDispositionStatus.Rework => L("返工中"),
+            QualityDispositionStatus.Scrap => L("已报废"),
+            QualityDispositionStatus.Recheck => L("待结案"),
+            QualityDispositionStatus.Closed => L("已结案"),
+            _ => ""
+        };
 
         return
         [
@@ -41,6 +56,8 @@ public static class QualityExport
                 [L("不良率 %"), Pct(summary.DefectRate)],
                 [L("报废率 %"), Pct(summary.ScrapRate)],
                 [L("返工率 %"), Pct(summary.ReworkRate)],
+                [L("待处置数"), summary.PendingDispositions],
+                [L("超期未处置数"), summary.OverdueDispositions],
                 truncated ? [L("记录截断"), L($"仅导出前 {MaxRecords} 条检验记录")] : [L("记录数"), records.Count]
             ]),
             new(L("按日"), [L("日期"), L("检验数"), L("合格"), L("不合格"), L("返工"), L("报废"), L("良率 %")],
@@ -53,13 +70,16 @@ public static class QualityExport
                 summary.ByDevice.Select(d => (IReadOnlyList<object?>)[d.DeviceName, d.Total, d.Passed, d.Failed, Pct(d.Yield)]).ToList()),
             new(L("检验记录"),
                 [L("检验时间"), L("SN"), L("批次号"), L("产品"), L("区域编号"), L("结果"), L("缺陷代码"), L("缺陷名称"),
-                    L("设备"), L("测点"), L("检验员"), L("备注"), L("创建人"), L("创建时间"), L("更新人"), L("更新时间"), L("已修订")],
+                    L("设备"), L("测点"), L("检验员"), L("检验标准版本"), L("匹配来源"), L("处置状态"), L("复检原记录"),
+                    L("备注"), L("创建人"), L("创建时间"), L("更新人"), L("更新时间"), L("已修订")],
                 records.Select(r =>
                 {
                     var revised = r.UpdatedTs > r.CreatedTs;
                     return (IReadOnlyList<object?>)[Ts(r.Ts), r.Sn, r.BatchNo, r.Product, r.AreaId, Result(r.Result),
                         r.DefectCode ?? "", r.DefectName ?? "", r.DeviceName ?? "", r.TagName ?? "",
-                        r.Inspector, r.Note, r.CreatedBy, Ts(r.CreatedTs), r.UpdatedBy, Ts(r.UpdatedTs),
+                        r.Inspector, r.StandardVersion?.ToString() ?? "", MatchSource(r.MatchSource),
+                        Disposition(r.DispositionStatus), r.RecheckOfId?.ToString() ?? "",
+                        r.Note, r.CreatedBy, Ts(r.CreatedTs), r.UpdatedBy, Ts(r.UpdatedTs),
                         revised ? L("是") : L("否")];
                 }).ToList())
         ];

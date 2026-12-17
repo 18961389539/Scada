@@ -246,6 +246,9 @@ async function overviewFixture(page: Page, request: APIRequestContext) {
     body: JSON.stringify(state.tagFails ? { message: '测点目录暂不可用' } : [{ id: 501, deviceId: 101, name: '出口温度', unit: '°C', dataType: 'Float', kind: 'Physical' }])
   }))
   await page.route('**/api/devices', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(devices) }))
+  await page.route('**/api/areas', route => route.fulfill({
+    contentType: 'application/json', body: JSON.stringify([{ id: 1, name: '动力区' }])
+  }))
   return state
 }
 
@@ -303,6 +306,36 @@ test('overview refresh failures keep prior device data while alarm counts contin
   state.listFails = false
   await page.locator('[data-test="overview-refresh"]').click()
   await expect(page.locator('[data-test="overview-stale"]')).toHaveCount(0)
+})
+
+test('overview marks each affected card and list with its data source failure and last success time', async ({ page, request }) => {
+  const state = await overviewFixture(page, request)
+  await page.goto('/overview')
+  await expect(page.locator('[data-test="stat-alarms"]')).toContainText('当前活动报警')
+  await expect(page.locator('[data-test="overview-alarms-freshness"]')).not.toContainText('失败')
+
+  state.summaryFails = true
+  state.unack = 3
+  await page.locator('[data-test="overview-refresh"]').click()
+  for (const id of ['stat-alarms', 'stat-returned', 'stat-protection']) {
+    const card = page.locator(`[data-test="${id}"]`)
+    await expect(card).toContainText('获取失败')
+    await expect(card).toContainText('最后成功')
+  }
+  await expect(page.locator('[data-test="stat-alarms"]')).toContainText('仅已加载部分')
+
+  state.summaryFails = false
+  state.healthFails = true
+  await page.locator('[data-test="overview-refresh"]').click()
+  await expect(page.locator('[data-test="stat-devices"]')).toContainText('数据已过期')
+  await expect(page.locator('[data-test="stat-devices"]')).toContainText('最后成功')
+  await expect(page.locator('[data-test="overview-devices-freshness"]')).toContainText('失败')
+
+  state.healthFails = false
+  state.listFails = true
+  await page.locator('[data-test="overview-refresh"]').click()
+  await expect(page.locator('[data-test="overview-alarms-freshness"]')).toContainText('失败')
+  await expect(page.locator('[data-test="overview-alarms"]')).toContainText('出口温度高限')
 })
 
 test('overview retries a failed tag catalog and restores alarm names and units', async ({ page, request }) => {
@@ -386,6 +419,88 @@ test('overview drilldowns preserve device, tag and alarm state context', async (
   await expect(page).toHaveURL(/\/console/)
 })
 
+test('overview role digest shows duty, shift leader and maintenance summaries', async ({ page, request }) => {
+  await overviewFixture(page, request)
+  await page.route('**/api/oee/shifts', route => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify([{ id: 1, name: '白班', areaId: 1, startMinute: 0, endMinute: 1439, days: 127, enabled: true, revision: 1 }])
+  }))
+  await page.route('**/api/oee/analytics**', route => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({ kpi: { good: 80, total: 100, quality: 0.95 } })
+  }))
+
+  await page.goto('/overview')
+  await expect(page.locator('[data-test="role-digest"]')).toBeVisible()
+  await expect(page.locator('[data-test="digest-ops-backlog"]')).toContainText('0')
+  await expect(page.locator('[data-test="digest-ops-disk"]')).toContainText('30 GB')
+
+  await page.locator('[data-test="role-digest-picker"]').click()
+  await page.getByRole('option', { name: '值班员' }).click()
+  await expect(page.locator('[data-test="digest-duty-handover"]')).toContainText('8')
+  await page.locator('[data-test="digest-duty-handover"]').click()
+  await expect(page).toHaveURL(/\/handover/)
+
+  await page.goto('/overview')
+  await page.locator('[data-test="role-digest-picker"]').click()
+  await page.getByRole('option', { name: '班组长' }).click()
+  await expect(page.locator('[data-test="digest-leader-output"]')).toContainText('80 / 100')
+  await expect(page.locator('[data-test="digest-leader-quality"]')).toContainText('95.0%')
+  await page.locator('[data-test="digest-leader-output"]').click()
+  await expect(page).toHaveURL(/\/oee$/)
+})
+
+test('overview shows device area and gateway and escalates multiple offline devices on one gateway', async ({ page, request }) => {
+  test.setTimeout(60000)
+  const login = await request.post('/api/auth/login', { data: { userName: 'admin', password: 'admin123' } })
+  expect(login.ok()).toBeTruthy()
+  await page.addInitScript(({ token, user }) => {
+    localStorage.setItem('scada_token', token)
+    localStorage.setItem('scada_user', JSON.stringify(user))
+    localStorage.setItem('scada_sound', 'off')
+  }, await login.json())
+
+  const devices = [
+    { id: 201, name: '一号泵', online: false, error: '连接超时', lastPollTs: 1_000, lastCycleMs: 0, tagCount: 1, commFailures: 2, areaId: 1, gatewayId: 1, critical: true },
+    { id: 202, name: '二号泵', online: false, error: '连接超时', lastPollTs: 1_100, lastCycleMs: 0, tagCount: 1, commFailures: 2, areaId: 1, gatewayId: 1 },
+    { id: 203, name: '三号泵', online: false, error: '连接超时', lastPollTs: 1_200, lastCycleMs: 0, tagCount: 1, commFailures: 1, areaId: 2, gatewayId: 3 },
+    { id: 204, name: '运行泵', online: true, error: null, lastPollTs: 2_000, lastCycleMs: 0, tagCount: 1, commFailures: 0, areaId: 2, gatewayId: 2 }
+  ]
+  await page.route('**/api/health', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      status: 'degraded', environment: 'Development', uptimeSeconds: 300, serverTime: new Date().toISOString(),
+      devices: devices.map(({ areaId: _areaId, gatewayId: _gatewayId, ...device }) => ({ ...device, deviceId: device.id })),
+      onlineDevices: 1, totalDevices: 4, configuredTags: 1, busBacklog: 0,
+      disk: { freeGb: 30, totalGb: 100 }, storage: { historyBytes: 1024 }, warnings: []
+    })
+  }))
+  await page.route('**/api/devices', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(devices) }))
+  await page.route('**/api/areas', route => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify([{ id: 1, name: '动力区' }, { id: 2, name: '辅助区' }])
+  }))
+  await page.route('**/api/alarms/summary', route => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({ unack: 0, acked: 0, rtnUnack: 0, shelved: 0, suppressed: 0, chattering: 0, shelvedRules: 0, outOfServiceRules: 0 })
+  }))
+  await page.route('**/api/alarms/page**', route => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({ items: [], total: 0, offset: 0, limit: 50, capped: false })
+  }))
+  await page.route(url => url.pathname === '/api/alarms', route => route.fulfill({ contentType: 'application/json', body: '[]' }))
+  await page.route('**/api/tags', route => route.fulfill({ contentType: 'application/json', body: '[]' }))
+
+  await page.goto('/overview')
+  const table = page.locator('[data-test="overview-devices"]')
+  await expect(table).toContainText('动力区')
+  await expect(table).toContainText('网关 #1')
+  await expect(table.locator('[data-test="overview-device-gateway-offline"]').first()).toContainText('同网关 2 台离线')
+  await expect(table.locator('[data-test="overview-device-critical"]').first()).toContainText('关键设备')
+  await expect(table.locator('.el-table__body tr').first()).toContainText('一号泵')
+  await expect(page.locator('[data-test="stat-devices"]')).toHaveClass(/is-alarm/)
+})
+
 test('overview distinguishes zero active unacknowledged alarms from returned backlog and recent flood arrivals', async ({ page, request }) => {
   const state = await overviewFixture(page, request)
   state.unack = 0
@@ -408,4 +523,74 @@ test('overview distinguishes zero active unacknowledged alarms from returned bac
   await expect(details).toContainText('辅助区')
   await expect(details).toContainText('首出 #902')
   await expect(details).not.toContainText('NaN')
+})
+test('overview acknowledgement uses the shared dialog and reports active or returned state', async ({ page, request }) => {
+  test.setTimeout(90000)
+  const login = await request.post('/api/auth/login', { data: { userName: 'admin', password: 'admin123' } })
+  expect(login.ok()).toBeTruthy()
+  await page.addInitScript(({ token, user }) => {
+    localStorage.setItem('scada_token', token)
+    localStorage.setItem('scada_user', JSON.stringify(user))
+    localStorage.setItem('scada_sound', 'off')
+  }, await login.json())
+
+  const active = { id: 901, tagId: 501, deviceId: 101, ruleId: null, level: 'Critical', value: 95, startTs: 1_000, endTs: null, ackTs: null, message: '出口温度高限' }
+  const returned = { ...active, id: 902, level: 'Warning', startTs: 2_000, endTs: 2_500, message: '出口温度恢复' }
+  let mode: 'active' | 'returned' = 'active'
+  const ackBodies: Array<Record<string, unknown>> = []
+
+  await page.route('**/api/health', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      status: 'ok', environment: 'Development', uptimeSeconds: 300, serverTime: new Date().toISOString(),
+      devices: [{ deviceId: 101, name: '异常泵', online: false, error: '连接超时', lastPollTs: 1_000, lastCycleMs: 0, tagCount: 1, reconnectAttempts: 0, commFailures: 3 }],
+      onlineDevices: 0, totalDevices: 1, configuredTags: 1, busBacklog: 0,
+      disk: { freeGb: 30, totalGb: 100 }, storage: { historyBytes: 1024 }, warnings: []
+    })
+  }))
+  await page.route('**/api/alarms/summary', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ unack: 1, acked: 0, rtnUnack: 0, shelved: 0, suppressed: 0, chattering: 0, shelvedRules: 0, outOfServiceRules: 0 })
+  }))
+  await page.route('**/api/alarms/page**', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ items: [], total: 0, offset: 0, limit: 50, capped: false })
+  }))
+  await page.route(url => url.pathname === '/api/alarms', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify([mode === 'active' ? active : returned])
+  }))
+  await page.route('**/api/tags', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify([{ id: 501, deviceId: 101, name: '出口温度', unit: '°C', dataType: 'Float', kind: 'Physical' }])
+  }))
+  await page.route('**/api/devices', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify([{ id: 101, name: '异常泵', areaId: 1, gatewayId: 1, protocol: 'ModbusTcp', enabled: true }])
+  }))
+  await page.route(url => /^\/api\/alarms\/\d+\/ack$/.test(url.pathname), route => {
+    ackBodies.push(JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>)
+    const alarm = mode === 'active'
+      ? { ...active, ackTs: 3_000, ackUser: 'admin' }
+      : { ...returned, ackTs: 3_000, ackUser: 'admin' }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, alarm }) })
+  })
+
+  await page.goto('/overview')
+  await page.locator('[data-test="overview-alarms"] [data-test="overview-ack"]').click()
+  await expect(page.locator('[data-test="note-input"]')).toBeVisible()
+  await page.locator('[data-test="note-submit"]').click()
+  await expect(page.locator('[data-test="overview-ack-error"]')).toContainText('严重报警确认必须填写处理说明')
+  await page.locator('[data-test="note-input"]').fill('现场已确认，待复位')
+  await page.locator('[data-test="note-submit"]').click()
+  await expect(page.locator('[data-test="overview-ack-notice"]')).toContainText('已确认，报警仍活动')
+  expect(ackBodies[ackBodies.length - 1]).toEqual({ note: '现场已确认，待复位' })
+
+  mode = 'returned'
+  await page.locator('[data-test="overview-refresh"]').click()
+  await expect(page.locator('[data-test="overview-alarms"]')).toContainText('出口温度恢复')
+  await page.locator('[data-test="overview-alarms"] [data-test="overview-ack"]').click()
+  await page.locator('[data-test="note-submit"]').click()
+  await expect(page.locator('[data-test="overview-ack-notice"]')).toContainText('已确认，报警已恢复')
+  expect(ackBodies[ackBodies.length - 1]).toEqual({ note: null })
 })

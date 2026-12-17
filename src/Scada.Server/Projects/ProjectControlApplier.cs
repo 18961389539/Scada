@@ -110,7 +110,13 @@ internal sealed class ProjectControlApplier(ProjectApplyContext context) : Proje
                 else { recipe = Db.Recipes.Add(new Recipe { TemplateId = template.Id, Name = item.Name, Description = item.Description, CurrentVersion = 0 }).Entity; }
                 recipe.CurrentVersion++; recipe.UpdatedTs = Now; recipe.UpdatedBy = UserName;
                 await SaveAsync(ct);
-                Db.RecipeVersions.Add(new RecipeVersion { RecipeId = recipe.Id, Version = recipe.CurrentVersion, ValuesJson = json, Note = "工程导入/回滚", Source = "project", CreatedTs = Now, CreatedBy = UserName });
+                Db.RecipeVersions.Add(new RecipeVersion
+                {
+                    RecipeId = recipe.Id, Version = recipe.CurrentVersion, ValuesJson = json,
+                    ParametersJson = JsonSerializer.Serialize(parameters, Scada.Engine.Control.RecipeService.Json),
+                    TemplateRevision = template.Revision, Status = RecipeVersionStatus.Draft,
+                    Note = "工程导入/回滚", Source = "project", CreatedTs = Now, CreatedBy = UserName
+                });
             }
         }
         await SaveAsync(ct);

@@ -86,6 +86,7 @@ export interface Device {
   pollIntervalMs: number
   timeoutMs: number
   enabled: boolean
+  critical?: boolean
   serialPort: string
   baudRate: number
   dataBits: number
@@ -563,6 +564,9 @@ export interface HistoryTagAnalysis {
   quality: HistoryQualityInterval[]
   qualityTruncated: boolean
   simulatedMs?: number
+  stdDev?: number | null
+  slopePerHour?: number | null
+  maxRatePerMinute?: number | null
 }
 
 export interface HistoryAnalysisResult {
@@ -571,6 +575,66 @@ export interface HistoryAnalysisResult {
   resolution: string
   tags: HistoryTagAnalysis[]
   gaps?: HistoryGap[]
+}
+
+export interface TrendBaselineBatch {
+  batchNumber: string
+  samples: number
+  mean: number
+  stdDev: number
+  from: number
+  to: number
+}
+
+export interface TrendDriftTag {
+  tagId: number
+  baselineSamples: number
+  baselineMean: number | null
+  baselineStdDev: number | null
+  baselineBatches: number
+  recentMean: number | null
+  recentSlopePerHour: number | null
+  recentMaxRatePerMinute: number | null
+  zScore: number | null
+  sustainedOutMs: number
+  batches: TrendBaselineBatch[]
+}
+
+export interface TrendAdvisory {
+  tagId: number
+  code: string
+  level: 'Observation'
+  summary: string
+  evidence: Record<string, number>
+  from: number
+  to: number
+}
+
+export interface TrendDriftReport {
+  from: number
+  to: number
+  baselineHours: number
+  recentHours: number
+  tags: TrendDriftTag[]
+  advisories: TrendAdvisory[]
+}
+
+export interface TrendDriftValidationWindow {
+  from: number
+  to: number
+  advisories: number
+  confirmedByAlarm: number
+  unconfirmed: number
+}
+
+export interface TrendDriftValidationReport {
+  windows: number
+  advisories: number
+  confirmedByAlarm: number
+  unconfirmed: number
+  potentialFalsePositiveRate: number | null
+  note: string
+  items: TrendDriftValidationWindow[]
 }
 
 export interface ReportPoint {
@@ -921,6 +985,208 @@ export interface SpcViolation {
 
 export type QualityResult = NonNullable<ApiSchema['QualityResult']>
 
+export type QualityMatchStatus = 'None' | 'Unique' | 'Ambiguous'
+export type QualityMatchSource = 'Manual' | 'Scan' | 'ScanFallback'
+export type QualityDispositionState = 'Pending' | 'Rework' | 'Scrap' | 'Recheck' | 'Closed'
+export type QualityDispositionAction = 'None' | 'Rework' | 'Scrap'
+export type QualityStandardState = 'Draft' | 'Active' | 'Retired'
+
+export interface ProductionProductItem {
+  id: number
+  name: string
+  code: string | null
+  areaId: number | null
+  idealCycleSec: number
+  ratedUnitsPerHour: number | null
+  description: string | null
+}
+
+export interface ProcessUnitItem {
+  id: number
+  areaId: number
+  name: string
+  description: string | null
+  equipmentModules: string[]
+}
+
+export interface QualitySnCandidate {
+  source: string
+  bindingId: number | null
+  sn: string
+  batchNo: string
+  product: string
+  productId: number | null
+  areaId: number
+  deviceId: number | null
+  processUnitId: number | null
+  ts: number
+}
+
+export interface QualitySnMatch {
+  status: QualityMatchStatus
+  candidates: QualitySnCandidate[]
+}
+
+export interface QualitySnBinding {
+  id: number
+  sn: string
+  batchNo: string
+  product: string
+  productId: number | null
+  areaId: number
+  deviceId: number | null
+  processUnitId: number | null
+  active: boolean
+  source: string
+  createdBy: string
+  createdTs: number
+  updatedTs: number
+}
+
+export interface QualitySnBindingInput {
+  sn: string
+  batchNo: string
+  product: string
+  productId: number | null
+  areaId: number
+  deviceId: number | null
+  processUnitId: number | null
+  active: boolean
+  source: string
+}
+
+export interface QualityInspectionItem {
+  id: number
+  standardItemId: number | null
+  tagId: number | null
+  seq: number
+  name: string
+  unit: string
+  nominal: number | null
+  lowerTolerance: number | null
+  upperTolerance: number | null
+  measuredValue: number | null
+  passed: boolean
+  note: string
+}
+
+export interface QualityInspectionItemInput {
+  standardItemId: number | null
+  name?: string
+  unit?: string
+  nominal?: number | null
+  lowerTolerance?: number | null
+  upperTolerance?: number | null
+  measuredValue: number | null
+  note?: string
+  seq?: number
+}
+
+export interface QualityDispositionEvent {
+  id: number
+  ts: number
+  user: string
+  action: string
+  fromStatus: QualityDispositionState
+  toStatus: QualityDispositionState
+  basis: string
+  note: string
+}
+
+export interface QualityDisposition {
+  id: number
+  inspectionId: number
+  round: number
+  status: QualityDispositionState
+  method: QualityDispositionAction
+  owner: string
+  basis: string
+  openedTs: number
+  openedBy: string
+  dueTs: number | null
+  decidedTs: number | null
+  decidedBy: string
+  closedTs: number | null
+  closedBy: string
+  closeNote: string
+  recheckInspectionId: number | null
+  updatedTs: number
+  events: QualityDispositionEvent[]
+}
+
+export interface QualityDispositionSummary {
+  id: number
+  inspectionId: number
+  round: number
+  sn: string
+  batchNo: string
+  product: string
+  areaId: number
+  inspectionResult: QualityResult
+  status: QualityDispositionState
+  method: QualityDispositionAction
+  owner: string
+  basis: string
+  openedTs: number
+  dueTs: number | null
+  closedTs: number | null
+}
+
+export interface QualityStandardItem {
+  id: number
+  seq: number
+  name: string
+  unit: string
+  nominal: number | null
+  lowerTolerance: number | null
+  upperTolerance: number | null
+  required: boolean
+  method: string | null
+  tagId: number | null
+  description: string | null
+}
+
+export interface QualityStandard {
+  id: number
+  name: string
+  productId: number
+  productName: string | null
+  processUnitId: number
+  processUnitName: string | null
+  version: number
+  status: QualityStandardState
+  effectiveFrom: number | null
+  effectiveTo: number | null
+  description: string
+  revision: number
+  updatedTs: number
+  updatedBy: string
+  items: QualityStandardItem[]
+}
+
+export interface QualityStandardItemInput {
+  id: number | null
+  seq: number
+  name: string
+  unit: string
+  nominal: number | null
+  lowerTolerance: number | null
+  upperTolerance: number | null
+  required: boolean
+  method: string
+  tagId: number | null
+  description: string
+}
+
+export interface QualityStandardInput {
+  name: string
+  productId: number
+  processUnitId: number
+  description: string
+  revision: number | null
+  items: QualityStandardItemInput[]
+}
+
 export interface QualityDefectCode {
   id: number
   code: string
@@ -958,6 +1224,19 @@ export interface QualityInspection {
   deletedTs?: number | null
   deletedBy?: string | null
   deleteReason?: string | null
+  version: number
+  recheckOfId: number | null
+  productId: number | null
+  productName: string | null
+  processUnitId: number | null
+  processUnitName: string | null
+  standardId: number | null
+  standardVersion: number | null
+  matchSource: QualityMatchSource
+  snBindingId: number | null
+  dispositionStatus: QualityDispositionState | null
+  dispositionId: number | null
+  items: QualityInspectionItem[]
 }
 
 export interface QualityRevision {
@@ -984,6 +1263,15 @@ export interface QualityInspectionInput {
   ts: number | null
   note: string
   amendmentReason?: string
+  expectedVersion?: number
+  productId?: number | null
+  processUnitId?: number | null
+  standardId?: number | null
+  standardVersion?: number | null
+  matchSource?: QualityMatchSource
+  snBindingId?: number | null
+  recheckOfId?: number | null
+  items?: QualityInspectionItemInput[]
 }
 
 export interface QualityInspectionPage {
@@ -1029,6 +1317,15 @@ export interface QualityDevicePoint {
   yield: number | null
 }
 
+export interface QualityProcessUnitPoint {
+  processUnitId: number
+  processUnitName: string
+  total: number
+  passed: number
+  failed: number
+  yield: number | null
+}
+
 export interface QualitySummary {
   total: number
   passed: number
@@ -1036,11 +1333,50 @@ export interface QualitySummary {
   rework: number
   scrap: number
   yield: number | null
+  firstPassYield: number | null
+  finalYield: number | null
   scrapRate: number | null
   reworkRate: number | null
   defectRate: number | null
+  pendingDispositions: number
+  overdueDispositions: number
   byDay: QualityDayPoint[]
   byDefect: QualityDefectPoint[]
   byArea: QualityAreaPoint[]
   byDevice: QualityDevicePoint[]
+  byProcessUnit: QualityProcessUnitPoint[]
+}
+
+export interface QualityRecipeContext {
+  batchNo: string
+  recipeName: string
+  recipeVersion: number
+  status: string
+  startedTs: number | null
+  endedTs: number | null
+}
+
+export interface QualityAlarmContext {
+  id: number
+  message: string
+  level: AlarmLevel
+  category: string
+  startTs: number
+  endTs: number | null
+  state: string
+}
+
+export interface QualityInspectionContext {
+  inspectionId: number
+  sn: string
+  ts: number
+  processUnitId: number | null
+  processUnitName: string | null
+  defectCode: string | null
+  defectName: string | null
+  recipe: QualityRecipeContext | null
+  alarms: QualityAlarmContext[]
+  trendTagId: number | null
+  trendFrom: number
+  trendTo: number
 }

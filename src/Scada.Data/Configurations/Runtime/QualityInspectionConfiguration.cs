@@ -24,6 +24,7 @@ public sealed class QualityInspectionConfiguration : IEntityTypeConfiguration<Qu
         entity.Property(x => x.AmendmentReason).HasMaxLength(500).HasDefaultValue("");
         entity.Property(x => x.DeletedBy).HasMaxLength(100);
         entity.Property(x => x.DeleteReason).HasMaxLength(500);
+        entity.Property(x => x.Version).IsConcurrencyToken();
         entity.HasQueryFilter(x => x.DeletedTs == null);
         entity.HasIndex(x => new { x.AreaId, x.Ts });
         entity.HasIndex(x => new { x.Sn, x.Ts });
@@ -32,5 +33,9 @@ public sealed class QualityInspectionConfiguration : IEntityTypeConfiguration<Qu
         entity.HasIndex(x => x.DefectCodeId);
         entity.HasIndex(x => x.DeviceId);
         entity.HasIndex(x => x.TagId);
+        entity.HasIndex(x => x.RecheckOfId);
+        entity.HasIndex(x => x.ProductId);
+        entity.HasIndex(x => x.ProcessUnitId);
+        entity.HasIndex(x => x.StandardId);
     }
 }

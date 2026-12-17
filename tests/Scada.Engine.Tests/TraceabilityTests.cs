@@ -66,6 +66,22 @@ public sealed class TraceabilityTests
     }
 
     [Fact]
+    public async Task ScanLifecycleIsWrittenToDurableScanEventLog()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.WebScan);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        await fixture.Service.ScanAsync(fixture.Job.Id, "SCAN-LOG-1", default);
+        var received = await runtime.TraceabilityScanEvents.SingleAsync();
+        Assert.Equal(TraceabilityScanEventKind.Received, received.Kind);
+        Assert.Equal("SCAN-LOG-1", received.Sn);
+        await fixture.Service.ClearScanAsync(fixture.Job.Id, default);
+        runtime.ChangeTracker.Clear();
+        var events = await runtime.TraceabilityScanEvents.OrderBy(row => row.Id).ToListAsync();
+        Assert.Equal(2, events.Count);
+        Assert.Equal(TraceabilityScanEventKind.Cleared, events[1].Kind);
+    }
+
+    [Fact]
     public async Task GatewayModbusCompletesHandshakeAndOtherProtocolsStayCollectibleOnly()
     {
         await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.Plc);
@@ -107,6 +123,26 @@ public sealed class TraceabilityTests
         Assert.Equal(TraceabilityOutcome.NotEvaluated, record.Outcome);
         Assert.All(TraceabilityService.Values(record), value => Assert.Null(value.Outcome));
         Assert.Equal([2], fixture.Collector.Replies);
+    }
+
+    [Fact]
+    public async Task ExpiredPendingScanIsWrittenToScanEventLog()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.WebScan);
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var job = await db.TraceabilityJobs.SingleAsync();
+            job.ScanExpirySeconds = 1;
+            await db.SaveChangesAsync();
+        }
+        fixture.Collector.Trigger(0);
+        await fixture.Service.ScanAsync(fixture.Job.Id, "EXPIRE-1", default);
+        await Task.Delay(1200);
+        await fixture.Service.ProcessOnceAsync(default);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        var events = await runtime.TraceabilityScanEvents.Where(row => row.Sn == "EXPIRE-1").OrderBy(row => row.Id).ToListAsync();
+        Assert.Equal([TraceabilityScanEventKind.Received, TraceabilityScanEventKind.Expired], events.Select(row => row.Kind));
+        Assert.Empty(await runtime.TraceabilityPendingScans.ToListAsync());
     }
 
     [Fact]
@@ -537,6 +573,89 @@ public sealed class TraceabilityTests
         Assert.Contains("挂牌", status.Error);
         await using var logs = fixture.Runtime.CreateDbContext();
         Assert.True(await logs.OperationLogs.AnyAsync(log => log.Action.StartsWith("控制被拒绝") && log.UserName == "traceability"));
+    }
+
+    [Fact]
+    public async Task MissingSnAttemptIsClassifiedAndKeepsJobSnapshot()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.WebScan);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        await fixture.Service.ProcessOnceAsync(default);
+        var attempt = await runtime.TraceabilityAttempts.SingleAsync();
+        Assert.Equal(TraceabilityFailureKind.MissingSn, attempt.FailureKind);
+        Assert.Equal(3, attempt.Reply);
+        Assert.Null(attempt.Sn);
+        Assert.Equal("station", attempt.JobName);
+        Assert.Equal(Area.DefaultId, attempt.AreaId);
+        Assert.NotNull(attempt.DeviceId);
+    }
+
+    [Fact]
+    public async Task DuplicateAttemptKeepsOriginalRecordReferenceAndWindow()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.Plc);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var job = await db.TraceabilityJobs.SingleAsync();
+            job.DuplicateCheckEnabled = true;
+            await db.SaveChangesAsync();
+        }
+        await fixture.Service.ProcessOnceAsync(default);
+        var first = await runtime.TraceabilityRecords.SingleAsync();
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ProcessOnceAsync(default);
+        var failed = await runtime.TraceabilityAttempts.SingleAsync(attempt => attempt.FailureKind == TraceabilityFailureKind.Duplicate);
+        Assert.Equal(first.Id, failed.DuplicateOfRecordId);
+        Assert.Equal(TraceabilityService.DefaultDuplicateCheckWindowDays, failed.WindowDays);
+        Assert.Equal("12345", failed.Sn);
+    }
+
+    [Fact]
+    public async Task ReworkRequiresMatchingOriginalAndBypassesDuplicateCheck()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.WebScan);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var job = await db.TraceabilityJobs.SingleAsync();
+            job.DuplicateCheckEnabled = true;
+            await db.SaveChangesAsync();
+        }
+        await fixture.Service.ScanAsync(fixture.Job.Id, "REWORK-1", default);
+        await fixture.Service.ProcessOnceAsync(default);
+        var first = await runtime.TraceabilityRecords.SingleAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Service.ScanAsync(fixture.Job.Id, "REWORK-1", TraceabilityRunKind.Rework, null, default));
+        await fixture.Service.ScanAsync(fixture.Job.Id, "REWORK-1", default);
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ProcessOnceAsync(default);
+        Assert.Equal(3, (await runtime.TraceabilityAttempts.OrderByDescending(attempt => attempt.StartedTs).FirstAsync()).Reply);
+        await fixture.Service.ScanAsync(fixture.Job.Id, "REWORK-1", TraceabilityRunKind.Rework, first.Id, default);
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ProcessOnceAsync(default);
+        var records = await runtime.TraceabilityRecords.OrderBy(record => record.Id).ToListAsync();
+        Assert.Equal(2, records.Count);
+        Assert.Equal(TraceabilityRunKind.Rework, records[1].RunKind);
+        Assert.Equal(first.Id, records[1].OriginalRecordId);
+    }
+
+    [Fact]
+    public async Task CaptureCarriesRevisionSourceSamplingTimeAndPointQuality()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.Plc);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        await fixture.Service.ProcessOnceAsync(default);
+        var record = await runtime.TraceabilityRecords.SingleAsync();
+        Assert.Equal(1, record.JobRevision);
+        Assert.Equal(TraceabilitySnSource.Plc, record.SnSource);
+        Assert.NotNull(record.SampledTs);
+        Assert.All(TraceabilityService.Values(record), value =>
+        {
+            Assert.NotNull(value.Ts);
+            Assert.Equal(TagQuality.Good, value.Quality);
+            Assert.False(value.Simulated);
+        });
     }
 
         private sealed class CommitFailure : SaveChangesInterceptor

@@ -31,11 +31,22 @@ import type {
   QualityDefectCode,
   QualityDefectCodeInput,
   QualityInspection,
+  QualityInspectionContext,
   QualityInspectionInput,
   QualityInspectionPage,
   QualityRevision,
   QualityResult,
   QualitySummary,
+  QualitySnBinding,
+  QualitySnBindingInput,
+  QualitySnMatch,
+  QualityDisposition,
+  QualityDispositionSummary,
+  QualityDispositionState,
+  QualityStandard,
+  QualityStandardInput,
+  ProductionProductItem,
+  ProcessUnitItem,
   SimulationView,
   SparePart,
   SparePartInput,
@@ -51,6 +62,8 @@ import type {
   WorkOrderType,
   Health,
   HistoryAnalysisResult,
+  TrendDriftReport,
+  TrendDriftValidationReport,
   HistoryResult,
   HistorySnapshotResult,
   ImportResult,
@@ -335,6 +348,18 @@ export const historyApi = {
         params: { tagIds: tagIds.join(','), from, to }
       })
     ).data,
+  drift: async (tagIds: number[], from: number, to: number, baselineHours = 72, recentHours = 24, minSamples = 20) =>
+    (
+      await http.get<TrendDriftReport>('/history/drift', {
+        params: { tagIds: tagIds.join(','), from, to, baselineHours, recentHours, minSamples }
+      })
+    ).data,
+  driftValidation: async (tagIds: number[], from: number, to: number, baselineHours = 72, recentHours = 24, minSamples = 20) =>
+    (
+      await http.get<TrendDriftValidationReport>('/history/drift/validation', {
+        params: { tagIds: tagIds.join(','), from, to, baselineHours, recentHours, minSamples }
+      })
+    ).data,
   // 历史复盘：一次最多 300 个测点；大画面按 200 个分块，避免服务端拒绝。
   snapshot: async (tagIds: number[], ts: number): Promise<HistorySnapshotResult> => {
     const unique = [...new Set(tagIds.filter(id => Number.isInteger(id) && id > 0))]
@@ -469,24 +494,70 @@ export const qualityApi = {
   removeDefectCode: async (id: number) => http.delete(`/quality/defect-codes/${id}`),
   inspections: async (params: {
     search?: string; sn?: string; batchNo?: string; product?: string; result?: QualityResult
-    defectCodeId?: number; areaId?: number; deviceId?: number; from?: number; to?: number
+    defectCodeId?: number; areaId?: number; deviceId?: number; productId?: number; processUnitId?: number
+    dispositionStatus?: QualityDispositionState; from?: number; to?: number
     page?: number; pageSize?: number; includeDeleted?: boolean
   }) => (await http.get<QualityInspectionPage>('/quality/inspections', { params })).data,
   createInspection: async (input: QualityInspectionInput) =>
     (await http.post<QualityInspection>('/quality/inspections', input)).data,
   updateInspection: async (id: number, input: QualityInspectionInput) =>
     (await http.put<QualityInspection>(`/quality/inspections/${id}`, input)).data,
-  removeInspection: async (id: number, reason: string) =>
-    http.post(`/quality/inspections/${id}/delete`, { reason }),
+  removeInspection: async (id: number, reason: string, expectedVersion?: number) =>
+    http.post(`/quality/inspections/${id}/delete`, { reason, expectedVersion }),
   revisions: async (id: number) =>
     (await http.get<QualityRevision[]>(`/quality/inspections/${id}/revisions`)).data,
-  summary: async (params: { from?: number; to?: number; areaId?: number; deviceId?: number; product?: string; batchNo?: string }) =>
+  context: async (id: number) =>
+    (await http.get<QualityInspectionContext>(`/quality/inspections/${id}/context`)).data,
+  summary: async (params: { from?: number; to?: number; areaId?: number; deviceId?: number; product?: string; batchNo?: string; productId?: number; processUnitId?: number }) =>
     (await http.get<QualitySummary>('/quality/summary', { params })).data,
+  snMatch: async (sn: string) =>
+    (await http.get<QualitySnMatch>('/quality/sn-match', { params: { sn } })).data,
+  snBindings: async (params?: { search?: string; areaId?: number; active?: boolean }) =>
+    (await http.get<QualitySnBinding[]>('/quality/sn-bindings', { params })).data,
+  createSnBinding: async (input: QualitySnBindingInput) =>
+    (await http.post<QualitySnBinding>('/quality/sn-bindings', input)).data,
+  updateSnBinding: async (id: number, input: QualitySnBindingInput) =>
+    (await http.put<QualitySnBinding>(`/quality/sn-bindings/${id}`, input)).data,
+  removeSnBinding: async (id: number) => http.delete(`/quality/sn-bindings/${id}`),
+  importSnBindings: async (csv: string) =>
+    (await http.post<{ imported: number; updated: number; skipped: number; errors: string[] }>('/quality/sn-bindings/import', { csv })).data,
+  dispositions: async (params?: { status?: QualityDispositionState; areaId?: number; owner?: string; inspectionId?: number; page?: number; pageSize?: number }) =>
+    (await http.get<{ total: number; page: number; pageSize: number; items: QualityDispositionSummary[] }>('/quality/dispositions', { params })).data,
+  disposition: async (id: number) =>
+    (await http.get<QualityDisposition>(`/quality/dispositions/${id}`)).data,
+  openDisposition: async (inspectionId: number, input: { owner: string; basis: string; dueTs?: number | null }) =>
+    (await http.post<QualityDisposition>(`/quality/inspections/${inspectionId}/disposition`, input)).data,
+  decideDisposition: async (id: number, input: { method: 'Rework' | 'Scrap'; owner: string; basis: string; dueTs?: number | null }) =>
+    (await http.post<QualityDisposition>(`/quality/dispositions/${id}/decide`, input)).data,
+  recheckDisposition: async (id: number, input: { result: QualityResult; defectCodeId: number | null; inspector: string; ts: number | null; note: string; items?: QualityInspectionInput['items'] }) =>
+    (await http.post<QualityDisposition>(`/quality/dispositions/${id}/recheck`, input)).data,
+  closeDisposition: async (id: number, note: string) =>
+    (await http.post<QualityDisposition>(`/quality/dispositions/${id}/close`, { note })).data,
+  standards: async (params?: { productId?: number; processUnitId?: number; status?: string }) =>
+    (await http.get<QualityStandard[]>('/quality/standards', { params })).data,
+  activeStandard: async (productId: number, processUnitId: number) =>
+    (await http.get<QualityStandard>('/quality/standards/active', { params: { productId, processUnitId } })).data,
+  createStandard: async (input: QualityStandardInput) =>
+    (await http.post<QualityStandard>('/quality/standards', input)).data,
+  updateStandard: async (id: number, input: QualityStandardInput) =>
+    (await http.put<QualityStandard>(`/quality/standards/${id}`, input)).data,
+  publishStandard: async (id: number) =>
+    (await http.post<QualityStandard>(`/quality/standards/${id}/publish`, {})).data,
+  retireStandard: async (id: number) =>
+    (await http.post<QualityStandard>(`/quality/standards/${id}/retire`, {})).data,
   exportUrl: (params: Record<string, unknown>) => {
     const q = new URLSearchParams()
     Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') q.set(k, String(v)) })
     return `/api/quality/export?${q}`
   }
+}
+
+export const productionProductApi = {
+  list: async () => (await http.get<ProductionProductItem[]>('/oee/products')).data
+}
+
+export const processUnitApi = {
+  list: async (params?: { areaId?: number }) => (await http.get<ProcessUnitItem[]>('/process-units', { params })).data
 }
 
 export const userApi = {

@@ -198,4 +198,174 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         Assert.Contains("序列号或时间范围无效", body);
         Assert.DoesNotContain("Invalid SN", body, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task AttemptsFilterByKindAndRespectAreaPermissions()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var operatorA = await site.ClientAsync("opA");
+        var now = ScadaTime.NowMs();
+        runtime.TraceabilityAttempts.AddRange(
+            new TraceabilityAttempt { Id = Guid.NewGuid(), JobId = 1, JobName = "A工位", AreaId = site.AreaA, Sn = "DUP-1", StartedTs = now - 1000, ClosedTs = now - 500, Reply = 3, FailureKind = TraceabilityFailureKind.Duplicate },
+            new TraceabilityAttempt { Id = Guid.NewGuid(), JobId = 2, JobName = "B工位", AreaId = site.AreaB, Sn = "DUP-2", StartedTs = now - 2000, ClosedTs = now - 1500, Reply = 3, FailureKind = TraceabilityFailureKind.Duplicate },
+            new TraceabilityAttempt { Id = Guid.NewGuid(), JobId = 3, JobName = "A工位", AreaId = site.AreaA, Sn = null, StartedTs = now - 3000, ClosedTs = now - 2500, Reply = 3, FailureKind = TraceabilityFailureKind.MissingSn });
+        await runtime.SaveChangesAsync();
+        var duplicate = await operatorA.GetFromJsonAsync<JsonElement>("/api/traceability/attempts?kind=Duplicate");
+        Assert.Equal(1, duplicate.GetProperty("total").GetInt32());
+        Assert.Equal("DUP-1", duplicate.GetProperty("items")[0].GetProperty("sn").GetString());
+        var missing = await operatorA.GetFromJsonAsync<JsonElement>("/api/traceability/attempts?kind=MissingSn");
+        Assert.Equal(1, missing.GetProperty("total").GetInt32());
+        Assert.Equal("MissingSn", missing.GetProperty("items")[0].GetProperty("failureKind").GetString());
+        Assert.Equal("未关联", missing.GetProperty("items")[0].GetProperty("sn").ValueKind == JsonValueKind.Null ? "未关联" : "有值");
+    }
+
+    [Fact]
+    public async Task RepeatedOnlyStaysWithinJobAndReturnsOccurrenceCount()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var admin = await site.ClientAsync("admin");
+        var now = ScadaTime.NowMs();
+        runtime.TraceabilityRecords.AddRange(
+            new TraceabilityRecord { JobId = 11, JobName = "A工位", AreaId = site.AreaA, CycleId = Guid.NewGuid(), Sn = "SAME", Ts = now - 1000, Outcome = TraceabilityOutcome.Passed },
+            new TraceabilityRecord { JobId = 11, JobName = "A工位", AreaId = site.AreaA, CycleId = Guid.NewGuid(), Sn = "SAME", Ts = now - 2000, Outcome = TraceabilityOutcome.Passed },
+            new TraceabilityRecord { JobId = 12, JobName = "B工位", AreaId = site.AreaB, CycleId = Guid.NewGuid(), Sn = "SAME", Ts = now - 500, Outcome = TraceabilityOutcome.Passed });
+        await runtime.SaveChangesAsync();
+        var result = await admin.GetFromJsonAsync<JsonElement>("/api/traceability/records?sn=SAME&repeatedOnly=true");
+        Assert.Equal(2, result.GetProperty("total").GetInt32());
+        Assert.All(result.GetProperty("items").EnumerateArray(), item =>
+        {
+            Assert.Equal(11, item.GetProperty("jobId").GetInt32());
+            Assert.Equal(2, item.GetProperty("occurrenceCount").GetInt32());
+        });
+        var legacy = await admin.GetFromJsonAsync<JsonElement>("/api/traceability/records?sn=SAME&duplicateOnly=true");
+        Assert.Equal(2, legacy.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task ManualRecordNeverOverwritesOriginalAndIsAudited()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var operatorA = await site.ClientAsync("opA");
+        int jobId;
+        await using (var db = await site.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>().CreateDbContextAsync())
+        {
+            var job = new TraceabilityJob { Name = "补录工位", Enabled = true, TriggerTagId = site.TagA, SnSource = TraceabilitySnSource.WebScan };
+            db.TraceabilityJobs.Add(job);
+            await db.SaveChangesAsync();
+            jobId = job.Id;
+        }
+        var original = new TraceabilityRecord { JobId = jobId, JobName = "补录工位", AreaId = site.AreaA, CycleId = Guid.NewGuid(), Sn = "MANUAL-SN", Ts = ScadaTime.NowMs() - 1000, ValuesJson = "[]", Outcome = TraceabilityOutcome.Passed };
+        runtime.TraceabilityRecords.Add(original);
+        await runtime.SaveChangesAsync();
+        var response = await operatorA.PostAsJsonAsync("/api/traceability/manual-records", new
+        {
+            sn = "MANUAL-SN", jobId, ts = ScadaTime.NowMs(), values = new[] { new { name = "Current", tagId = site.TagA, value = 12.3, unit = "A", outcome = "Passed" } },
+            outcome = "Passed", source = "Manual", reason = "现场仪表故障后补录", originalRecordId = original.Id
+        });
+        Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var unchanged = await runtime.TraceabilityRecords.SingleAsync(row => row.Id == original.Id);
+        Assert.Equal("[]", unchanged.ValuesJson);
+        var manual = await runtime.TraceabilityManualRecords.SingleAsync();
+        Assert.Equal("MANUAL-SN", manual.Sn);
+        Assert.Equal("现场仪表故障后补录", manual.Reason);
+        Assert.Equal(original.Id, manual.OriginalRecordId);
+        Assert.Contains("Current", manual.ValuesJson);
+        Assert.True(await runtime.OperationLogs.AnyAsync(log => log.Action == "人工补录追溯记录"));
+    }
+
+    [Fact]
+    public async Task JobVersionsAreWrittenOnEverySave()
+    {
+        using var admin = await site.ClientAsync("admin");
+        var triggerResponse = await admin.PostAsJsonAsync("/api/tags", new
+        {
+            deviceId = site.DeviceA, name = "version-trigger-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister",
+            address = site.NextTagAddress(), dataType = "UInt16", scale = 1, offset = 0, writable = true,
+            archiveMode = "None", deadband = 0, archivePeriodSec = 600
+        });
+        Assert.True(triggerResponse.IsSuccessStatusCode, await triggerResponse.Content.ReadAsStringAsync());
+        var triggerId = (await triggerResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        object Input(string name, long revision) => new
+        {
+            name, enabled = false, triggerTagId = triggerId, snSource = "WebScan", snFormat = "Numeric",
+            snTagIds = Array.Empty<int>(), fields = new[] { new { name = "Current", tagId = site.TagA } }, revision
+        };
+        var created = await admin.PostAsJsonAsync("/api/traceability/jobs", Input("版本工位", 0));
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var job = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var id = job.GetProperty("id").GetInt32();
+        var first = await admin.GetFromJsonAsync<JsonElement>($"/api/traceability/jobs/{id}/versions");
+        Assert.Single(first.EnumerateArray());
+        Assert.Equal(1, first[0].GetProperty("revision").GetInt64());
+        Assert.Equal("版本工位", first[0].GetProperty("snapshot").GetProperty("name").GetString());
+        var updated = await admin.PutAsJsonAsync($"/api/traceability/jobs/{id}", Input("版本工位2", job.GetProperty("revision").GetInt64()));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        var second = await admin.GetFromJsonAsync<JsonElement>($"/api/traceability/jobs/{id}/versions");
+        Assert.Equal(2, second.GetArrayLength());
+        Assert.Equal(2, second[0].GetProperty("revision").GetInt64());
+        Assert.Equal("版本工位2", second[0].GetProperty("snapshot").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task SnHistoryLinksOnlyUniqueBatchAndNeverGuessesByTime()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var operatorA = await site.ClientAsync("opA");
+        var now = ScadaTime.NowMs();
+        runtime.QualitySnBindings.Add(new QualitySnBinding
+        {
+            Sn = "HIS-1", BatchNo = "B-HIS", Product = "P", AreaId = site.AreaA, Active = true, Source = "Manual", CreatedBy = "admin"
+        });
+        runtime.ProductionBatches.Add(new ProductionBatch
+        {
+            BatchNumber = "B-HIS", AreaId = site.AreaA, UnitId = 1, UnitName = "线1", RecipeId = 1, RecipeName = "配方",
+            RecipeVersion = 3, Status = ProductionBatchStatus.Completed, StartedTs = now - 5000, EndedTs = now
+        });
+        runtime.TraceabilityRecords.Add(new TraceabilityRecord
+        {
+            JobId = 1, JobName = "A工位", AreaId = site.AreaA, CycleId = Guid.NewGuid(), Sn = "HIS-1", Ts = now - 1000,
+            Outcome = TraceabilityOutcome.Passed
+        });
+        runtime.TraceabilityAttempts.Add(new TraceabilityAttempt
+        {
+            Id = Guid.NewGuid(), JobId = 1, JobName = "A工位", AreaId = site.AreaA, Sn = "HIS-1", StartedTs = now - 2000,
+            ClosedTs = now - 1500, Reply = 3, FailureKind = TraceabilityFailureKind.ReadFailed, Error = "读取失败"
+        });
+        runtime.QualityInspections.Add(new QualityInspection
+        {
+            Sn = "HIS-1", BatchNo = "B-HIS", Product = "P", AreaId = site.AreaA, Result = QualityResult.Passed,
+            Inspector = "qc", Ts = now - 500
+        });
+        await runtime.SaveChangesAsync();
+        var history = await operatorA.GetFromJsonAsync<JsonElement>("/api/traceability/sn/HIS-1/history");
+        Assert.Equal("Bound", history.GetProperty("batch").GetProperty("state").GetString());
+        Assert.Equal("B-HIS", history.GetProperty("batch").GetProperty("batchNumber").GetString());
+        Assert.Equal(3, history.GetProperty("events").GetArrayLength());
+        var eventTypes = history.GetProperty("events").EnumerateArray().Select(item => item.GetProperty("type").GetString()).ToList();
+        Assert.Equal(["captureFailure", "capture", "inspection"], eventTypes);
+        runtime.QualitySnBindings.Add(new QualitySnBinding
+        {
+            Sn = "HIS-2", BatchNo = "", Product = "P", AreaId = site.AreaA, Active = true, Source = "Manual", CreatedBy = "admin"
+        });
+        runtime.ProductionBatches.Add(new ProductionBatch
+        {
+            BatchNumber = "B-OVERLAP", AreaId = site.AreaA, UnitId = 1, UnitName = "线1", RecipeId = 1, RecipeName = "配方",
+            RecipeVersion = 1, Status = ProductionBatchStatus.Running, StartedTs = now - 5000, EndedTs = now
+        });
+        await runtime.SaveChangesAsync();
+        var unbound = await operatorA.GetFromJsonAsync<JsonElement>("/api/traceability/sn/HIS-2/history");
+        Assert.Equal("Unbound", unbound.GetProperty("batch").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task SnHistoryDiagnosisDistinguishesNoScanFromInsufficientVisibility()
+    {
+        using var admin = await site.ClientAsync("admin");
+        using var operatorA = await site.ClientAsync("opA");
+        var sn = "NO-SCAN-" + Guid.NewGuid().ToString("N");
+        var adminView = await admin.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{sn}/history");
+        Assert.Equal("NoScanReceived", adminView.GetProperty("diagnosis").GetProperty("state").GetString());
+        var limitedView = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{sn}/history");
+        Assert.Equal("UnableToDetermine", limitedView.GetProperty("diagnosis").GetProperty("state").GetString());
+    }
 }

@@ -25,6 +25,7 @@ import { useRouter } from 'vue-router'
 import { taskCardsFor, type TaskDef } from '../tasks/catalog'
 import { useAuthStore } from '../stores/auth'
 
+const props = withDefaults(defineProps<{ defaultCollapsed?: boolean }>(), { defaultCollapsed: false })
 const router = useRouter()
 const auth = useAuthStore()
 const tasks = computed(() => taskCardsFor(auth.user))
@@ -48,14 +49,16 @@ function writeFlag(name: string, value: boolean): void {
   }
 }
 
-watch(tasks, () => {
-  collapsed.value = readFlag('task_cards_collapsed')
+watch([tasks, () => props.defaultCollapsed], () => {
+  collapsed.value = readFlag('task_cards_collapsed') ||
+    (props.defaultCollapsed && !readFlag('task_cards_expanded'))
   dismissed.value = readFlag('task_cards_dismissed')
 }, { immediate: true })
 
 function toggle(): void {
   collapsed.value = !collapsed.value
   writeFlag('task_cards_collapsed', collapsed.value)
+  writeFlag('task_cards_expanded', !collapsed.value)
 }
 
 function dismiss(): void {

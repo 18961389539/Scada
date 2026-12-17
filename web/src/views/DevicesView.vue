@@ -64,7 +64,7 @@
         </template>
         <el-table-column type="selection" width="48" :selectable="canConfigureDevice" />
         <el-table-column v-if="showEngineering" prop="id" label="ID" width="60" sortable="custom" show-overflow-tooltip />
-        <el-table-column prop="name" :label="$t('devicesView.name')" min-width="180" sortable="custom" show-overflow-tooltip>
+        <el-table-column prop="name" :label="$t('devicesView.name')" min-width="150" sortable="custom" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.name }} <el-tag v-if="row.simulationEnabled" type="warning" size="small" data-test="device-simulation-badge">{{ $t('simulation.badge') }}</el-tag>
               <el-tag v-if="row.channelId != null" type="info" size="small" data-test="device-channel-badge">{{ channelName(row.channelId) }}</el-tag>
@@ -72,15 +72,15 @@
             <router-link v-if="canConfigureDevice(row)" :to="{ path: '/config/tags', query: { deviceId: String(row.id) } }" class="tiny" data-test="device-tags">{{ $t('devicesView.viewTags') }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.area')" width="110" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
-        <el-table-column :label="$t('devicesView.protocol')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ protocolLabel(row.protocol) }}</template></el-table-column>
-        <el-table-column :label="$t('devicesView.collectionSite')" width="180" show-overflow-tooltip data-test="device-active-gateway"><template #default="{ row }">
+        <el-table-column :label="$t('devicesView.area')" width="90" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
+        <el-table-column :label="$t('devicesView.protocol')" min-width="100" show-overflow-tooltip><template #default="{ row }">{{ protocolLabel(row.protocol) }}</template></el-table-column>
+        <el-table-column :label="$t('devicesView.collectionSite')" width="130" show-overflow-tooltip data-test="device-active-gateway"><template #default="{ row }">
           <router-link v-if="displayGatewayId(row) !== null && globalConfigure" :to="{ path: '/config/gateways', query: { gatewayId: String(displayGatewayId(row)) } }">{{ $t('devicesView.gateway', [displayGatewayId(row)]) }}</router-link>
           <span v-else-if="displayGatewayId(row) !== null">{{ $t('devicesView.gateway', [displayGatewayId(row)]) }}</span>
           <span v-else>{{ $t('devicesView.centerLocal') }}</span>
           <el-tag v-if="row.configuredStandby || isConfiguredStandby(row)" size="small" type="warning" style="margin-left: 4px">{{ $t('devicesView.configuredStandby') }}</el-tag>
         </template></el-table-column>
-        <el-table-column :label="$t('devicesView.address')" min-width="190" show-overflow-tooltip>
+        <el-table-column :label="$t('devicesView.address')" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ activeEndpointText(row) }}</template>
         </el-table-column>
         <el-table-column v-if="showEngineering" prop="stationNumber" :label="$t('devicesView.stationNumber')" width="70" sortable="custom" show-overflow-tooltip />

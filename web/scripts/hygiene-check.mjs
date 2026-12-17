@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 轻量卫生检查：不引入 lint 依赖，只守住几条“只会单向变坏”的指标。
 // 阈值是棘轮：可以往下调，往上调必须在 PR 里说明原因。
-// 等 ESLint 依赖可以正常安装后，这个脚本由 eslint 接管（规则见 docs/quality/full-review-2026-11.md）。
+// ESLint 可用后由 ESLint 接管；阈值变更需在 PR 中说明。
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'

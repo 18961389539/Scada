@@ -17,7 +17,7 @@ async function prepare(page: Page, request: APIRequestContext, readOnly = false)
     { key: 'hold', name: '保压时间', unit: 's', tagId: 824 }
   ].map(parameter => ({ ...parameter, min: null, max: null, defaultValue: null }))
   const template = { id: 811, name: '泵站模板', areaId: 1, parameters, revision: 1, dualApproval: false }
-  const recipe = { id: 812, name: '夏季配方', templateId: 811, templateName: '泵站模板', areaId: 1, version: 2, updatedTs: 1, updatedBy: 'admin', description: null, note: null,
+  const recipe = { id: 812, name: '夏季配方', templateId: 811, templateName: '泵站模板', areaId: 1, version: 2, publishedVersion: 2, versionStatus: 'Published', hasDraft: false, parameters, updatedTs: 1, updatedBy: 'admin', description: null, note: null,
     values: [{ key: 'pressure', value: 12.123456 }, { key: 'speed', value: 900 }, { key: 'temp', value: 180 }, { key: 'hold', value: 15 }] }
   const data: Record<string, unknown> = {
     '/api/areas': [{ id: 1, name: '一车间' }], '/api/devices': [{ id: 831, name: '泵站', areaId: 1 }],

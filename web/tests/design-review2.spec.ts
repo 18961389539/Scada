@@ -1,6 +1,6 @@
 import { test, expect, loginApi, applySession } from './fixtures'
 
-// 第二十三轮：上一轮后续项（见 docs/quality/usability-audit.md 第 24 节）
+// 第二十三轮：上一轮后续项。
 
 test('授权激活先对照新旧差异，取消不提交激活', async ({ page, request }) => {
   const session = await loginApi(request)

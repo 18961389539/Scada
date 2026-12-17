@@ -43,6 +43,15 @@
         <el-table-column :label="$t('trendsView.samples')" width="110" align="right" show-overflow-tooltip>
           <template #default="{ row }">{{ row.goodSamples }} / {{ row.samples }}</template>
         </el-table-column>
+        <el-table-column :label="$t('trendsView.stdDev')" width="110" align="right" show-overflow-tooltip>
+          <template #default="{ row }"><span class="mono">{{ row.stdDev === null ? '-' : formatValue(row.stdDev, 4) }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('trendsView.slopePerHour')" width="120" align="right" show-overflow-tooltip>
+          <template #default="{ row }"><span class="mono">{{ row.slopePerHour === null ? '-' : formatValue(row.slopePerHour, 4) }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('trendsView.maxRatePerMinute')" width="140" align="right" show-overflow-tooltip>
+          <template #default="{ row }"><span class="mono">{{ row.maxRatePerMinute === null ? '-' : formatValue(row.maxRatePerMinute, 4) }}</span></template>
+        </el-table-column>
       </el-table>
 
       <div v-if="gaps.length" class="analysis-gaps" data-test="analysis-gaps">
@@ -101,6 +110,9 @@ export interface TrendAnalysisRow {
   goodSamples: number
   samples: number
   simulatedMs: number
+  stdDev: number | null
+  slopePerHour: number | null
+  maxRatePerMinute: number | null
   quality: HistoryQualityInterval[]
   qualityTruncated: boolean
 }
