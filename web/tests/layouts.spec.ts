@@ -282,10 +282,10 @@ test('layout usability preserves the chosen navigation target and applies versio
   state.layouts[0].revision = 2
   await page.clock.runFor(11000)
   await expect(page.locator('[data-test="console-update"]')).toContainText('V2')
-  await expect(page.locator('[data-test="console-version"]')).toHaveText('V1')
+  await expect(page.locator('[data-test="console-version"]')).toHaveText('运行版本 V1')
   await page.getByRole('button', { name: '应用新版本', exact: true }).click()
   await page.locator('.el-message-box').getByRole('button', { name: '确定', exact: true }).click()
-  await expect(page.locator('[data-test="console-version"]')).toHaveText('V2')
+  await expect(page.locator('[data-test="console-version"]')).toHaveText('运行版本 V2')
   await expect(page.locator('[data-test="region-aux"] strong').first()).toHaveText('画面 900002')
   await expect(page.locator('[data-test="region-main"] strong').first()).toHaveText('画面 900001')
 })

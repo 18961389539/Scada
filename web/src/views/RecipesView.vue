@@ -27,6 +27,10 @@
             </template>
           </el-table-column>
           <el-table-column :label="$t('recipesView.parameters')" min-width="240" show-overflow-tooltip><template #default="{ row }">
+            <div class="recipe-parameter-head">
+              <el-tag size="small" :type="row.versionStatus === 'Draft' ? 'warning' : 'success'" :class="{ 'tag-quiet': row.versionStatus !== 'Draft' }" :data-test="`recipe-parameter-version-${row.id}`">{{ parameterVersionLabel(row) }}</el-tag>
+              <el-button v-if="row.hasDraft && row.publishedVersion" link size="small" :data-test="`recipe-version-diff-${row.id}`" @click="compare(row, row.version, String(row.id), row.publishedVersion)">{{ $t('recipesView.viewVersionDiff') }}</el-button>
+            </div>
             <dl class="recipe-parameters" data-test="recipe-parameters">
               <div v-for="parameter in recipeParameters(row).slice(0, 3)" :key="parameter.key" :data-test="`recipe-parameter-${parameter.key}`">
                 <dt>{{ parameter.name }}</dt>
@@ -58,7 +62,7 @@
             </template>
           </el-table-column>
           <el-table-column :label="$t('recipesView.actions')" width="220"><template #default="{ row }"><div class="recipe-actions">
-            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :loading="checking && downloadRecipe?.id === row.id" :disabled="mobileBlocked || submitting || !row.publishedVersion" :title="row.publishedVersion ? undefined : $t('recipesView.noPublished')" :data-test="`recipe-download-${row.id}`" @click="prepareDownload(row)">{{ $t('recipesView.download') }}</el-button>
+            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :loading="checking && downloadRecipe?.id === row.id" :disabled="mobileBlocked || submitting || !row.publishedVersion" :title="row.publishedVersion ? undefined : $t('recipesView.noPublished')" :data-test="`recipe-download-${row.id}`" @click="prepareDownload(row)">{{ downloadVersionLabel(row) }}</el-button>
             <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editRecipe(row)">{{ $t('recipesView.edit') }}</el-button>
             <el-dropdown trigger="click" :disabled="submitting">
               <el-button size="small" :disabled="submitting" :data-test="`recipe-more-${row.id}`">{{ $t('ux.tables.more') }}</el-button>
@@ -111,8 +115,8 @@
           </el-table-column>
           <el-table-column :label="$t('recipesView.parameters')" min-width="300" show-overflow-tooltip><template #default="{ row }">
             <div class="tiny">{{ $t('recipesView.downloadSummary', [row.doneCount, row.unknownCount, row.skippedCount]) }}</div>
-            <div v-if="row.needsFieldCheck && !row.verifiedTs" class="tiny danger">{{ $t('recipesView.notVerified') }}</div>
-            <div v-else-if="row.verifiedTs" class="tiny">{{ $t('recipesView.verifiedByAt', [row.verifiedBy, formatTime(row.verifiedTs)]) }}</div>
+            <div v-if="needsVerification(row)" class="tiny danger">{{ $t('recipesView.notVerified') }}</div>
+            <div v-else-if="row.verifiedTs" class="tiny">{{ $t('recipesView.verifiedByAt', [row.verifiedBy, formatTime(row.verifiedTs)]) }} · {{ verifyResultLabels[row.verifyResult] ?? row.verifyResult }}</div>
             <div class="tiny muted">{{ $t('recipesView.downloadLastChecked', [formatTime(row.verifiedTs ?? row.endedTs)]) }}</div>
           </template></el-table-column>
           <el-table-column :label="$t('recipesView.execute')" min-width="220" show-overflow-tooltip>
@@ -239,59 +243,47 @@
       <p v-if="downloadDetail.message" class="tiny" :class="downloadDetail.status === 'PartiallyApplied' ? 'danger' : 'muted'">{{ downloadDetail.message }}</p>
       <p class="tiny muted">{{ downloadDetail.requestedBy }}{{ downloadDetail.approvedBy ? $t('recipesView.approval', [downloadDetail.approvedBy]) : '' }} · {{ formatTime(downloadDetail.createdTs) }}</p>
       <RecipeDownloadResult :download="downloadDetail" />
-      <div v-if="downloadDetail.needsFieldCheck && !downloadDetail.verifiedTs && canControlArea(downloadDetail.areaId)" class="verify-box" data-test="download-verify">
+      <div v-if="needsVerification(downloadDetail) && canControlArea(downloadDetail.areaId)" class="verify-box" data-test="download-verify">
         <h4>{{ $t('recipesView.verify') }}</h4>
+        <p class="tiny muted">{{ $t('recipesView.verifyEvidenceHint') }}</p>
+        <el-table v-if="verifyEvidence.length" :data="verifyEvidence" size="small" data-test="recipe-verify-evidence">
+          <el-table-column prop="name" :label="$t('recipesView.parameters')" min-width="110" show-overflow-tooltip />
+          <el-table-column :label="$t('recipesView.targetValue')" width="100"><template #default="{ row }">{{ formatRecipeNumber(row.target) }}</template></el-table-column>
+          <el-table-column :label="$t('recipesView.verifyLastReadBack')" width="120"><template #default="{ row }">{{ formatRecipeNumber(row.readBack) }}</template></el-table-column>
+          <el-table-column :label="$t('recipesView.verifyReadBackTime')" width="160"><template #default="{ row }">{{ row.checkedTs ? formatTime(row.checkedTs) : '—' }}</template></el-table-column>
+        </el-table>
         <el-radio-group v-model="verifyForm.result">
           <el-radio-button value="Matched">{{ $t('recipesView.verifyMatched') }}</el-radio-button>
           <el-radio-button value="Adjusted">{{ $t('recipesView.verifyAdjusted') }}</el-radio-button>
+          <el-radio-button value="Pending">{{ $t('recipesView.verifyPending') }}</el-radio-button>
           <el-radio-button value="Unresolved">{{ $t('recipesView.verifyUnresolved') }}</el-radio-button>
         </el-radio-group>
         <el-input v-model="verifyForm.note" type="textarea" :rows="2" maxlength="500" :placeholder="$t('recipesView.verifyNote')" style="margin-top: 8px" data-test="download-verify-note" />
-        <el-button type="primary" :loading="verifying" style="margin-top: 8px" data-test="download-verify-submit" @click="submitVerify()">{{ $t('recipesView.submitVerify') }}</el-button>
+        <el-button type="primary" :loading="verifying" :disabled="!verifyForm.result" style="margin-top: 8px" data-test="download-verify-submit" @click="submitVerify()">{{ $t('recipesView.submitVerify') }}</el-button>
       </div>
-      <div v-else-if="downloadDetail.verifiedTs" class="verify-summary" data-test="download-verified">
+      <div v-else-if="downloadDetail.needsFieldCheck && downloadDetail.verifiedTs" class="verify-summary" data-test="download-verified">
+        <p class="tiny">{{ downloadDetail.verifyResolvedTs ? $t('recipesView.verifyResolved') : $t('recipesView.verifyOpen') }}</p>
         <p class="tiny">{{ $t('recipesView.verifiedByAt', [downloadDetail.verifiedBy, formatTime(downloadDetail.verifiedTs)]) }} · {{ verifyResultLabels[downloadDetail.verifyResult] ?? downloadDetail.verifyResult }}</p>
         <p v-if="downloadDetail.verifyNote" class="tiny muted">{{ downloadDetail.verifyNote }}</p>
+      </div>
+      <div v-if="downloadDetail.verifications?.length" class="verify-history" data-test="recipe-verify-history">
+        <h4>{{ $t('recipesView.verifyHistory') }}</h4>
+        <ul>
+          <li v-for="record in downloadDetail.verifications" :key="record.id">
+            {{ formatTime(record.ts) }} · {{ record.userName }} · {{ verifyResultLabels[record.result] ?? record.result }}
+            <span v-if="record.note"> · {{ record.note }}</span>
+          </li>
+        </ul>
       </div>
     </template>
   </el-drawer>
 
   <el-dialog v-model="downloadDialog" :title="$t('recipesView.confirmRecipeDownload')" width="980px" :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting" :before-close="closeDownload" data-test="recipe-download-dialog">
     <el-alert v-if="downloadError" :title="downloadError" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="recipe-download-error" />
-    <el-alert v-if="differences.length" :title="confirmationMessage" type="warning" :closable="false" show-icon style="margin-bottom: 8px" data-test="recipe-confirmation-changed" />
-    <ul v-if="differences.length" class="confirmation-differences" data-test="recipe-confirmation-differences">
-      <li v-for="difference in differences" :key="`${difference.key}-${difference.field}`" class="tiny danger">{{ difference.message }}</li>
-    </ul>
     <p v-if="downloadRecipe">{{ $t('recipesView.recipes') }} <strong>{{ downloadRecipe.name }}</strong> v{{ downloadRecipe.version }}</p>
     <p v-if="checking" role="status" data-test="recipe-checking">{{ $t('recipesView.checking') }}</p>
     <el-button v-else-if="downloadError" data-test="recipe-check-retry" :disabled="submitting" @click="prepareDownload(downloadRecipe!)">{{ $t('recipesView.retryCheck') }}</el-button>
-    <template v-if="checkResult">
-      <el-tag v-if="checkResult.dualApproval" size="small" type="warning">{{ $t('recipesView.dualApprovalRequired') }}</el-tag>
-      <p v-if="checkResult.lastDownload" class="tiny muted" data-test="recipe-last-download">{{ $t('recipesView.lastDownloadMeta', [checkResult.lastDownload.id, checkResult.lastDownload.version, formatTime(checkResult.lastDownload.ts)]) }}</p>
-      <p v-else class="tiny muted" data-test="recipe-last-download">{{ $t('recipesView.lastDownloadNone') }}</p>
-      <div v-if="checkRefusalGroups.length" class="check-refusal-groups" data-test="recipe-check-refusals">
-        <div v-for="group in checkRefusalGroups" :key="group.code" class="tiny">
-          <span class="muted">{{ group.label }}</span> <span class="danger">{{ group.messages.join('；') }}</span>
-        </div>
-      </div>
-      <el-table :data="checkResult.parameters" size="small" data-test="recipe-check" :row-class-name="checkRowClass">
-        <el-table-column prop="name" :label="$t('recipesView.parameters')" width="110" show-overflow-tooltip />
-        <el-table-column prop="tagName" :label="$t('recipesView.tags')" min-width="140" show-overflow-tooltip />
-        <el-table-column :label="$t('recipesView.currentTarget')" width="150" show-overflow-tooltip><template #default="{ row }">{{ fmt(row.current) }} → <strong>{{ row.target }}</strong> {{ row.unit }}</template></el-table-column>
-        <el-table-column :label="$t('recipesView.tolerance')" width="150" show-overflow-tooltip>
-          <template #default="{ row }"><span :class="exceedsTolerance(row) ? 'danger' : 'muted'">{{ deviationText(row) }}</span> <el-tag v-if="exceedsTolerance(row)" size="small" type="warning">{{ $t('recipesView.overTolerance') }}</el-tag></template>
-        </el-table-column>
-        <el-table-column :label="$t('recipesView.lastActual')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.lastValue == null ? '—' : fmt(row.lastValue) }}</template></el-table-column>
-        <el-table-column :label="$t('recipesView.check')" min-width="200" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span v-if="row.refusals.length" class="tiny danger">{{ row.refusals.join('；') }}</span>
-            <el-tag v-else class="tag-quiet" :type="undefined" size="small">{{ $t('recipesView.passed') }}</el-tag>
-          </template>
-        </el-table-column>
-      </el-table>
-      <p v-if="!checkResult.ok" class="danger tiny">{{ $t('recipesView.someParametersFailedChecksBatch') }}</p>
-      <p v-for="reason in checkResult.refusals" :key="reason" class="danger tiny">{{ reason }}</p>
-    </template>
+    <RecipeCheckSummary v-if="checkResult" :check="checkResult" :differences="differences" :confirmation-message="confirmationMessage" />
     <template #footer>
       <el-button :disabled="submitting" @click="downloadDialog = false">{{ $t('recipesView.cancel') }}</el-button>
       <el-button type="primary" :loading="submitting" :disabled="mobileBlocked || !canConfirmDownload" data-test="recipe-download-confirm" @click="confirmDownload()">
@@ -337,11 +329,40 @@
     <template v-if="compareResult">
       <p class="tiny">{{ $t('recipesView.differences', [compareResult.leftLabel, compareResult.rightLabel, compareResult.differences]) }}</p>
       <el-table :data="compareResult.rows" size="small" data-test="recipe-compare" :row-class-name="diffClass">
-        <el-table-column prop="name" :label="$t('recipesView.parameters')" width="140" show-overflow-tooltip />
-        <el-table-column :label="$t('recipesView.left')" width="140" show-overflow-tooltip><template #default="{ row }">{{ fmt(row.left) }} {{ row.unit }}</template></el-table-column>
-        <el-table-column :label="$t('recipesView.right')" width="140" show-overflow-tooltip><template #default="{ row }">{{ fmt(row.right) }} {{ row.unit }}</template></el-table-column>
+        <el-table-column prop="name" :label="$t('recipesView.parameters')" width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div>{{ row.name }}</div>
+            <div v-if="row.leftTagId !== row.rightTagId" class="tiny muted">{{ compareTagText(row) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('recipesView.left')" width="140" show-overflow-tooltip><template #default="{ row }">{{ fmt(row.left) }} {{ row.leftUnit ?? row.unit }}</template></el-table-column>
+        <el-table-column :label="$t('recipesView.right')" width="140" show-overflow-tooltip><template #default="{ row }">{{ fmt(row.right) }} {{ row.rightUnit ?? row.unit }}</template></el-table-column>
         <el-table-column label="" width="80" show-overflow-tooltip><template #default="{ row }"><el-tag v-if="row.different" size="small" type="warning">{{ $t('recipesView.different') }}</el-tag></template></el-table-column>
       </el-table>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="publishDialog" :title="$t('recipesView.publishReviewTitle')" width="680px" :close-on-click-modal="!publishing" :close-on-press-escape="!publishing" :show-close="!publishing" data-test="recipe-publish-dialog">
+    <template v-if="publishTarget">
+      <p><strong>{{ publishTarget.recipe.name }}</strong> v{{ publishTarget.version }}</p>
+      <el-alert v-if="publishError" :title="publishError" type="error" :closable="false" show-icon data-test="recipe-publish-error" />
+      <el-alert v-if="publishCompareError" :title="publishCompareError" type="error" :closable="false" show-icon data-test="recipe-publish-compare-error" />
+      <p v-if="publishLoading" class="tiny muted" role="status" data-test="recipe-publish-loading">{{ $t('recipesView.publishDiffLoading') }}</p>
+      <p v-else-if="publishFirstRelease" class="tiny muted" data-test="recipe-publish-first">{{ $t('recipesView.noPreviousPublished') }}</p>
+      <template v-else-if="publishCompare">
+        <p class="tiny" data-test="recipe-publish-summary">{{ $t('recipesView.publishChanges', [publishCompare.differences]) }}</p>
+        <p class="tiny muted">{{ $t('recipesView.publishChangesHint') }}</p>
+        <ul v-if="publishChangedRows.length" class="publish-changes" data-test="recipe-publish-changes">
+          <li v-for="row in publishChangedRows" :key="row.key">
+            <strong>{{ row.name }}</strong>：{{ publishChangeText(row) }}
+          </li>
+        </ul>
+        <p v-else class="tiny muted" data-test="recipe-publish-nochanges">{{ $t('recipesView.publishNoChanges') }}</p>
+      </template>
+    </template>
+    <template #footer>
+      <el-button :disabled="publishing" @click="publishDialog = false">{{ $t('recipesView.cancel') }}</el-button>
+      <el-button type="primary" :loading="publishing" :disabled="publishLoading || !!publishCompareError" data-test="recipe-publish-confirm" @click="confirmPublish()">{{ $t('recipesView.publish') }}</el-button>
     </template>
   </el-dialog>
 </div>
@@ -353,9 +374,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { notifySubmittedForApproval } from '../composables/pendingApprovalToast'
 import { areaApi, deviceApi, realtimeApi, tagApi } from '../api'
-import { recipeApi, type Recipe, type RecipeCompare, type RecipeDownload, type RecipeParameter, type RecipeParamCheck, type RecipeTemplate, type RecipeValue, type RecipeVersion } from '../api/recipes'
+import { recipeApi, type Recipe, type RecipeCompare, type RecipeCompareRow, type RecipeDownload, type RecipeParameter, type RecipeTemplate, type RecipeValue, type RecipeVersion } from '../api/recipes'
 import { useRecipeDownloadConfirmation } from '../composables/useRecipeDownloadConfirmation'
+import RecipeCheckSummary from '../components/RecipeCheckSummary.vue'
 import RecipeDownloadResult from '../components/RecipeDownloadResult.vue'
+import { formatRecipeNumber } from '../utils/recipeFormat'
 import { productionBatchApi, type ProductionBatch } from '../api/productionBatches'
 import { processUnitApi, type ProcessUnit } from '../api/processUnits'
 import { continueFrom, errorMessage } from '../api/http'
@@ -416,18 +439,25 @@ const downloadRecipeOptions = computed(() => {
 })
 const latestDownload = computed(() => lastSubmitted.value ? downloads.value.find(d => d.id === lastSubmitted.value!.id) ?? lastSubmitted.value : null)
 const downloadDetail = ref<RecipeDownload | null>(null), downloadDetailOpen = ref(false), verifying = ref(false)
-const verifyForm = reactive<{ result: 'Matched' | 'Adjusted' | 'Unresolved'; note: string }>({ result: 'Matched', note: '' })
-const verifyResultCode: Record<'Matched' | 'Adjusted' | 'Unresolved', 1 | 2 | 3> = { Matched: 1, Adjusted: 2, Unresolved: 3 }
+type VerifyChoice = 'Matched' | 'Adjusted' | 'Unresolved' | 'Pending' | ''
+const verifyForm = reactive<{ result: VerifyChoice; note: string }>({ result: '', note: '' })
+const verifyResultCode: Record<Exclude<VerifyChoice, ''>, 1 | 2 | 3 | 4> = { Matched: 1, Adjusted: 2, Unresolved: 3, Pending: 4 }
 const verifyResultLabels: Record<string, string> = {
   Matched: tr('recipesView.verifyMatched'),
   Adjusted: tr('recipesView.verifyAdjusted'),
   Unresolved: tr('recipesView.verifyUnresolved'),
+  Pending: tr('recipesView.verifyPending'),
   None: tr('recipesView.notVerified')
 }
+function needsVerification(download: RecipeDownload): boolean {
+  return download.needsVerification ?? (download.needsFieldCheck && !download.verifiedTs)
+}
+const verifyEvidence = computed(() => (downloadDetail.value?.results ?? []).filter(result =>
+  result.status === 'unknown' || result.readBack == null && (result.status === 'done' || result.status === 'failed')))
 async function openDownloadDetail(row: RecipeDownload): Promise<void> {
   try {
     downloadDetail.value = await recipeApi.downloadStatus(row.id)
-    verifyForm.result = 'Matched'
+    verifyForm.result = ''
     verifyForm.note = ''
     downloadDetailOpen.value = true
   } catch (e) {
@@ -437,11 +467,14 @@ async function openDownloadDetail(row: RecipeDownload): Promise<void> {
 async function submitVerify(): Promise<void> {
   const detail = downloadDetail.value
   if (!detail || verifying.value) return
+  const result = verifyForm.result
+  if (!result) { ElMessage.warning(tr('recipesView.verifySelectRequired')); return }
   const note = verifyForm.note.trim()
-  if (verifyForm.result !== 'Matched' && !note) { ElMessage.warning(tr('recipesView.verifyNoteRequired')); return }
+  const needsNote = result !== 'Matched' || verifyEvidence.value.length > 0
+  if (needsNote && !note) { ElMessage.warning(tr('recipesView.verifyNoteRequired')); return }
   verifying.value = true
   try {
-    const updated = await recipeApi.verify(detail.id, verifyResultCode[verifyForm.result], note || null)
+    const updated = await recipeApi.verify(detail.id, verifyResultCode[result], note || null)
     downloadDetail.value = updated
     const index = downloads.value.findIndex(row => row.id === updated.id)
     if (index >= 0) downloads.value[index] = updated
@@ -463,7 +496,19 @@ function listedType(map: Record<string, 'warning' | 'danger' | 'info' | undefine
   return Object.hasOwn(map, key) ? map[key] : 'info'
 }
 
-const fmt = (v: number | null | undefined) => v == null ? '-' : Number(v.toFixed(3))
+const fmt = (v: number | null | undefined) => formatRecipeNumber(v)
+function parameterVersionLabel(row: Recipe): string {
+  if (row.versionStatus === 'Draft') return tr('recipesView.draftVersionShort', [row.version])
+  return row.publishedVersion ? tr('recipesView.publishedVersionShort', [row.publishedVersion]) : tr('recipesView.unpublished')
+}
+function downloadVersionLabel(row: Recipe): string {
+  return row.publishedVersion ? tr('recipesView.downloadVersion', [row.publishedVersion]) : tr('recipesView.download')
+}
+function compareTagText(row: RecipeCompareRow): string {
+  const left = row.leftTagId != null ? tagName(row.leftTagId) : '—'
+  const right = row.rightTagId != null ? tagName(row.rightTagId) : '—'
+  return tr('recipesView.publishTagChange', [left, right])
+}
 const areaName = (id: number) => areas.value.find(x => x.id === id)?.name ?? `#${id}`
 function tagName(id: number): string {
   const t = tags.value.find(x => x.id === id); if (!t) return `#${id}`
@@ -704,12 +749,55 @@ const versionStatusType: Record<string, 'warning' | 'success' | 'info'> = { Draf
 function parameterName(row: RecipeVersion, key: string): string {
   return row.parameters.find(parameter => parameter.key === key)?.name ?? key
 }
-async function publishRecipe(row: Recipe): Promise<void> {
-  try { await ElMessageBox.confirm(tr('recipesView.publishConfirm', [row.name, row.version]), tr('recipesView.publish'), { type: 'warning', cancelButtonText: tr('recipesView.cancel') }) } catch { return }
-  if (await guard(() => recipeApi.publish(row.id, row.version), tr('recipesView.publishFailed'), actionError)) {
-    ElMessage.success(tr('recipesView.published')); await refresh(); await loadVersions(row)
+const publishDialog = ref(false), publishing = ref(false), publishLoading = ref(false), publishFirstRelease = ref(false)
+const publishTarget = ref<{ recipe: Recipe; version: number } | null>(null)
+const publishCompare = ref<RecipeCompare | null>(null), publishError = ref(''), publishCompareError = ref('')
+let publishSeq = 0
+const publishChangedRows = computed(() => (publishCompare.value?.rows ?? []).filter(row => row.different))
+function publishChangeText(row: RecipeCompareRow): string {
+  const parts: string[] = []
+  if (row.left !== row.right && (row.left != null || row.right != null))
+    parts.push(tr('recipesView.publishValueChange', [fmt(row.left), fmt(row.right)]))
+  if ((row.leftUnit ?? '') !== (row.rightUnit ?? ''))
+    parts.push(tr('recipesView.publishUnitChange', [row.leftUnit ?? '—', row.rightUnit ?? '—']))
+  if (row.leftTagId !== row.rightTagId)
+    parts.push(tr('recipesView.publishTagChange', [row.leftTagId != null ? tagName(row.leftTagId) : '—', row.rightTagId != null ? tagName(row.rightTagId) : '—']))
+  return parts.join('；')
+}
+async function openPublishReview(recipe: Recipe, version: number): Promise<void> {
+  if (publishing.value) return
+  publishTarget.value = { recipe, version }
+  publishDialog.value = true
+  publishError.value = ''; publishCompareError.value = ''; publishCompare.value = null
+  publishFirstRelease.value = recipe.publishedVersion == null
+  publishLoading.value = !publishFirstRelease.value
+  const seq = ++publishSeq
+  if (publishFirstRelease.value) return
+  try {
+    const result = await recipeApi.compare(recipe.id, version, String(recipe.id), recipe.publishedVersion!)
+    if (seq === publishSeq) publishCompare.value = result
+  } catch (e) {
+    if (seq === publishSeq) publishCompareError.value = errorMessage(e, tr('recipesView.publishDiffFailed'))
+  } finally {
+    if (seq === publishSeq) publishLoading.value = false
   }
 }
+async function confirmPublish(): Promise<void> {
+  const target = publishTarget.value
+  if (!target || publishing.value) return
+  publishing.value = true
+  publishError.value = ''
+  try {
+    await recipeApi.publish(target.recipe.id, target.version)
+    ElMessage.success(tr('recipesView.published'))
+    publishDialog.value = false
+    await refresh()
+    if (versionsDialog.value) await loadVersions(target.recipe)
+  } catch (e) {
+    publishError.value = errorMessage(e, tr('recipesView.publishFailed'))
+  } finally { publishing.value = false }
+}
+function publishRecipe(row: Recipe): void { void openPublishReview(row, row.version) }
 async function retireRecipe(row: Recipe): Promise<void> {
   if (!row.publishedVersion) return
   try { await ElMessageBox.confirm(tr('recipesView.retireConfirm', [row.name, row.publishedVersion]), tr('recipesView.retire'), { type: 'warning', cancelButtonText: tr('recipesView.cancel') }) } catch { return }
@@ -717,13 +805,9 @@ async function retireRecipe(row: Recipe): Promise<void> {
     ElMessage.success(tr('recipesView.retired')); await refresh(); await loadVersions(row)
   }
 }
-async function publishVersion(version: RecipeVersion): Promise<void> {
+function publishVersion(version: RecipeVersion): void {
   const recipe = versionsRecipe.value
-  if (!recipe) return
-  try { await ElMessageBox.confirm(tr('recipesView.publishConfirm', [recipe.name, version.version]), tr('recipesView.publish'), { type: 'warning', cancelButtonText: tr('recipesView.cancel') }) } catch { return }
-  if (await guard(() => recipeApi.publish(recipe.id, version.version), tr('recipesView.publishFailed'), versionsError)) {
-    ElMessage.success(tr('recipesView.published')); await refresh(); await loadVersions(recipe)
-  }
+  if (recipe) void openPublishReview(recipe, version.version)
 }
 async function restoreVersion(version: RecipeVersion): Promise<void> {
   const recipe = versionsRecipe.value
@@ -765,37 +849,7 @@ const {
 } = useRecipeDownloadConfirmation()
 watch(downloadDialog, visible => { if (!visible) invalidateDownload() }, { flush: 'sync' })
 function closeDownload(done: () => void): void { if (!submitting.value) done() }
-const refusalGroupLabels: Record<string, string> = {
-  device: 'recipesView.refusalGroupDevice',
-  lockout: 'recipesView.refusalGroupLockout',
-  quality: 'recipesView.refusalGroupQuality',
-  limit: 'recipesView.refusalGroupLimit',
-  permit: 'recipesView.refusalGroupPermit'
-}
-const checkRefusalGroups = computed(() => {
-  const groups = new Map<string, string[]>()
-  for (const parameter of checkResult.value?.parameters ?? []) {
-    for (const item of parameter.refusalItems ?? []) {
-      const code = item.code.split('.')[0] || 'other'
-      const messages = groups.get(code) ?? []
-      if (!messages.includes(item.message)) messages.push(item.message)
-      groups.set(code, messages)
-    }
-  }
-  return [...groups.entries()].map(([code, messages]) => ({ code, label: tr(refusalGroupLabels[code] ?? 'recipesView.refusalGroupOther'), messages }))
-})
-function exceedsTolerance(row: RecipeParamCheck): boolean {
-  return row.current != null && Math.abs(row.target - row.current) > Math.max(row.currentTolerance ?? 0, 1e-9)
-}
-function deviationText(row: RecipeParamCheck): string {
-  return row.current == null ? '—' : `${fmt(Math.abs(row.target - row.current))} / ±${fmt(row.currentTolerance)}`
-}
-function checkRowClass({ row }: { row: RecipeParamCheck }): string {
-  const classes: string[] = []
-  if (differences.value.some(difference => difference.key === row.key)) classes.push('stale-row')
-  if (exceedsTolerance(row)) classes.push('over-tolerance-row')
-  return classes.join(' ')
-}
+
 async function prepareDownload(r: Recipe): Promise<void> {
   if (controlBlockedOnMobile()) { actionError.value = tr('screenRuntime.mobileControlBlocked'); return }
   if (disposed || submitting.value || (checking.value && downloadRecipe.value?.id === r.id && downloadRecipe.value.version === r.version)) return

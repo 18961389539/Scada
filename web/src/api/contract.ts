@@ -406,6 +406,7 @@ export interface paths {
                     tagIds?: string;
                     from?: string;
                     to?: string;
+                    resolution?: string;
                 };
                 header?: never;
                 path?: never;
@@ -5033,6 +5034,7 @@ export interface paths {
                     ids?: string;
                     deviceIds?: string;
                     quality?: string;
+                    state?: string;
                     sort?: string;
                     order?: string;
                     skip?: number | string;
@@ -5081,6 +5083,49 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/anomaly-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    groupBy?: string;
+                    deviceId?: number | string;
+                    search?: string;
+                    ids?: string;
+                    deviceIds?: string;
+                    quality?: string;
+                    state?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagAnomalySummaryItem"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7774,6 +7819,7 @@ export interface paths {
                     state?: string;
                     level?: components["schemas"]["AlarmLevel"];
                     category?: components["schemas"]["AlarmCategory"];
+                    simulated?: boolean;
                     keyword?: string;
                     tagId?: number | string;
                     tagIds?: string;
@@ -8024,6 +8070,242 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/handover/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverStateView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HandoverDraftRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverRecordView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/{id}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HandoverSubmitRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverRecordView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HandoverAcceptRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverRecordView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HandoverFollowUpRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverFollowUpView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/follow-ups/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HandoverFollowUpCloseRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverFollowUpView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarm-analytics": {
         parameters: {
             query?: never;
@@ -8139,6 +8421,51 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarm-analytics/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    ruleId?: number | string;
+                    beforeFrom?: string;
+                    beforeTo?: string;
+                    afterFrom?: string;
+                    afterTo?: string;
+                    areaId?: number | string;
+                    levels?: string;
+                    rules?: string;
+                    categories?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmVerifyResponse"];
+                    };
                 };
             };
         };
@@ -9125,6 +9452,8 @@ export interface paths {
                     to?: number | string;
                     lineId?: number | string;
                     confirmed?: boolean;
+                    ongoing?: boolean;
+                    unassigned?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -9310,7 +9639,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: {
+            parameters: {
+                query?: {
+                    from?: number | string;
+                    to?: number | string;
+                    lineId?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CountCorrectionView"][];
+                    };
+                };
+            };
+        };
         put?: never;
         post: {
             parameters: {
@@ -10871,6 +11223,49 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/control/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    areaId?: number | string;
+                    category?: string;
+                    keyword?: string;
+                    page?: number | string;
+                    pageSize?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ControlAuditPage"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -12772,6 +13167,7 @@ export interface paths {
             parameters: {
                 query?: {
                     draft?: boolean;
+                    refs?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -12840,6 +13236,43 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ScreenTagIndexEntry"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/screens/search-index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    draft?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ScreenSearchTermRow"][];
                     };
                 };
             };
@@ -17141,6 +17574,47 @@ export interface components {
         AlarmUnshelveRequest: {
             reason: null | string;
         };
+        AlarmVerifyDelta: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            critical: number | string;
+            /** Format: int32 */
+            fleeting: number | string;
+            /** Format: int32 */
+            chatterEpisodes: number | string;
+        };
+        AlarmVerifyRange: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            annunciated: number | string;
+            /** Format: int32 */
+            critical: number | string;
+            /** Format: int32 */
+            fleeting: number | string;
+            /** Format: int32 */
+            chatterEpisodes: number | string;
+        };
+        AlarmVerifyResponse: {
+            /** Format: int32 */
+            ruleId: number | string;
+            /** Format: int64 */
+            beforeFrom: number | string;
+            /** Format: int64 */
+            beforeTo: number | string;
+            /** Format: int64 */
+            afterFrom: number | string;
+            /** Format: int64 */
+            afterTo: number | string;
+            before: components["schemas"]["AlarmVerifyRange"];
+            after: components["schemas"]["AlarmVerifyRange"];
+            delta: components["schemas"]["AlarmVerifyDelta"];
+        };
         /** @enum {unknown} */
         AnnunciatorChannelKind: "Horn" | "Beacon" | "TowerRed" | "TowerYellow" | "TowerBlue" | "TowerGreen";
         /** @enum {unknown} */
@@ -17467,6 +17941,33 @@ export interface components {
          * @enum {unknown}
          */
         ConflictResolution: "Overwrite" | "Skip" | "Rename";
+        ControlAuditItem: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            userName: string;
+            action: string;
+            category: string;
+            result: null | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            areaName: null | string;
+            targetType: null | string;
+            targetId: null | string;
+            oldValue: null | string;
+            newValue: null | string;
+            details: null | string;
+        };
+        ControlAuditPage: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["ControlAuditItem"][];
+        };
         ControlCheckRequest: {
             /** Format: int32 */
             tagId: number | string;
@@ -17477,6 +17978,7 @@ export interface components {
         ControlLockoutKind: "NoOperate" | "Maintenance";
         ControlPointRequest: {
             requireConfirm: boolean;
+            requireFreshReference: boolean;
             dualApproval: boolean;
             /** Format: int32 */
             approvalTimeoutSec: number | string;
@@ -17543,6 +18045,29 @@ export interface components {
             /** Format: double */
             scrapDelta: number | string;
             reason: string;
+        };
+        CountCorrectionView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            lineId: number | string;
+            lineName: null | string;
+            /** Format: int32 */
+            productId: null | number | string;
+            /** Format: int64 */
+            periodFrom: number | string;
+            /** Format: int64 */
+            periodTo: number | string;
+            /** Format: double */
+            goodDelta: number | string;
+            /** Format: double */
+            rejectDelta: number | string;
+            /** Format: double */
+            scrapDelta: number | string;
+            reason: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
         };
         CreateKeyRequest: {
             name: string;
@@ -18113,6 +18638,114 @@ export interface components {
             term: number | string;
             actor: string;
             reason: string;
+        };
+        HandoverAcceptRequest: {
+            /** Format: int64 */
+            version: number | string;
+            note: null | string;
+        };
+        HandoverDraftRequest: {
+            /** Format: int32 */
+            id: null | number | string;
+            /** Format: int64 */
+            version: null | number | string;
+            shiftName: null | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            areaName: null | string;
+            handoverBy: null | string;
+            draftJson: null | string;
+        };
+        HandoverFollowUpCloseRequest: {
+            note: null | string;
+        };
+        HandoverFollowUpRequest: {
+            /** Format: int32 */
+            id: null | number | string;
+            sourceType: null | string;
+            sourceId: null | string;
+            title: null | string;
+            linkPath: null | string;
+            owner: null | string;
+            nextCheck: null | string;
+            /** Format: int64 */
+            reviewDueTs: null | number | string;
+            /** Format: int32 */
+            originHandoverId: null | number | string;
+        };
+        HandoverFollowUpView: {
+            /** Format: int32 */
+            id: number | string;
+            sourceType: string;
+            sourceId: string;
+            title: string;
+            linkPath: string;
+            owner: string;
+            nextCheck: string;
+            /** Format: int64 */
+            reviewDueTs: null | number | string;
+            status: string;
+            /** Format: int32 */
+            originHandoverId: null | number | string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            updatedBy: string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            /** Format: int64 */
+            closedTs: null | number | string;
+            closedBy: null | string;
+            closeNote: null | string;
+        };
+        HandoverRecordView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int64 */
+            version: number | string;
+            status: string;
+            shiftName: string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            areaName: string;
+            handoverBy: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
+            /** Format: int64 */
+            cutoffTs: null | number | string;
+            /** Format: int64 */
+            submittedTs: null | number | string;
+            draftJson: string;
+            snapshotJson: string;
+            /** Format: int64 */
+            acceptedTs: null | number | string;
+            acceptedBy: null | string;
+            /** Format: int64 */
+            acceptedVersion: null | number | string;
+            acceptNote: null | string;
+        };
+        HandoverStateView: {
+            draft: null | components["schemas"]["HandoverRecordView"];
+            latest: null | components["schemas"]["HandoverRecordView"];
+            followUps: components["schemas"]["HandoverFollowUpView"][];
+            /** Format: int64 */
+            serverTs: number | string;
+        };
+        HandoverSubmitRequest: {
+            /** Format: int64 */
+            version: number | string;
+            shiftName: null | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            areaName: null | string;
+            handoverBy: null | string;
+            /** Format: int64 */
+            cutoffTs: null | number | string;
+            snapshotJson: null | string;
         };
         HistoryPoint: {
             /** Format: int64 */
@@ -19164,7 +19797,7 @@ export interface components {
             note: null | string;
         };
         /** @enum {unknown} */
-        RecipeVerifyResult: "None" | "Matched" | "Adjusted" | "Unresolved";
+        RecipeVerifyResult: "None" | "Matched" | "Adjusted" | "Unresolved" | "Pending";
         ReportColumn: {
             key?: string;
             title?: string;
@@ -19475,6 +20108,11 @@ export interface components {
             folderId?: null | number | string;
             /** @default false */
             updateFolder: boolean;
+        };
+        ScreenSearchTermRow: {
+            /** Format: int32 */
+            screenId: number | string;
+            terms: string[];
         };
         ScreenState: {
             /** Format: double */
@@ -19851,6 +20489,20 @@ export interface components {
             /** Format: double */
             maxValue?: null | number | string;
         };
+        TagAnomalySummaryItem: {
+            groupKey: string;
+            name: string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            badQuality: number | string;
+            /** Format: int32 */
+            stale: number | string;
+            /** Format: int32 */
+            missing: number | string;
+            /** Format: int32 */
+            offline: number | string;
+        };
         /** @enum {unknown} */
         TagArea: "Coil" | "DiscreteInput" | "HoldingRegister" | "InputRegister" | "DataBlock" | "Memory" | "Input" | "Output" | "OpcNode" | "Address" | null;
         TagBatchCreated: {
@@ -20069,6 +20721,17 @@ export interface components {
             jobName: null | string;
             suggestedArea: null | string;
             suggestedSignal: null | string;
+            facts: components["schemas"]["TraceabilityDiagnosisFact"][];
+        };
+        TraceabilityDiagnosisFact: {
+            kind: string;
+            state: string;
+            jobName: null | string;
+            /** Format: int64 */
+            ts: number | string;
+            title: null | string;
+            detail: null | string;
+            outcome: null | components["schemas"]["TraceabilityOutcome"];
         };
         /** @enum {unknown} */
         TraceabilityFailureKind: "None" | "MissingSn" | "Duplicate" | "ReadFailed" | "AwaitingPlc" | "PersistenceFailed" | "Interrupted" | "Other";
@@ -20102,6 +20765,7 @@ export interface components {
             areaId: number | string;
         };
         TraceabilityHistoryEvent: {
+            eventKey: string;
             type: string;
             /** Format: int64 */
             ts: number | string;
@@ -20124,12 +20788,25 @@ export interface components {
             status: null | string;
             source: null | string;
         };
+        TraceabilityHistoryPage: {
+            hasMore: boolean;
+            /** Format: int64 */
+            nextBeforeTs: null | number | string;
+            nextBeforeType: null | string;
+            nextBeforeEventKey: null | string;
+            /** Format: int64 */
+            rangeStartTs: null | number | string;
+            /** Format: int64 */
+            rangeEndTs: null | number | string;
+            /** Format: int32 */
+            limit: number | string;
+        };
         TraceabilityHistoryResponse: {
             sn: string;
             binding: null | components["schemas"]["TraceabilityHistoryBinding"];
             batch: components["schemas"]["TraceabilityHistoryBatch"];
             events: components["schemas"]["TraceabilityHistoryEvent"][];
-            truncated: boolean;
+            page: components["schemas"]["TraceabilityHistoryPage"];
             diagnosis: components["schemas"]["TraceabilityDiagnosis"];
         };
         TraceabilityJobRequest: {
@@ -20836,6 +21513,7 @@ export interface operations {
                 from?: number | string;
                 to?: number | string;
                 kind?: components["schemas"]["TraceabilityFailureKind"];
+                attemptId?: string;
                 pendingOnly?: boolean;
                 page?: number | string;
                 pageSize?: number | string;
@@ -20862,6 +21540,10 @@ export interface operations {
             query?: {
                 from?: number | string;
                 to?: number | string;
+                beforeTs?: number | string;
+                beforeType?: string;
+                beforeEventKey?: string;
+                limit?: number | string;
             };
             header?: never;
             path: {

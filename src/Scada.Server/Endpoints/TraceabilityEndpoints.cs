@@ -151,7 +151,7 @@ public static class TraceabilityEndpoints
             .WithSummary("Query permitted captures by SN, time, job and saved inspection outcome.");
 
         group.MapGet("/attempts", async Task<IResult> (string? sn, int? jobId, int? deviceId, long? from, long? to, TraceabilityFailureKind? kind,
-            bool? pendingOnly, int? page, int? pageSize,
+            Guid? attemptId, bool? pendingOnly, int? page, int? pageSize,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
@@ -161,6 +161,7 @@ public static class TraceabilityEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var areas = (await db.Areas.AsNoTracking().ToListAsync(ct)).Where(area => access.Has(Permission.View, area.Id)).Select(area => area.Id).ToArray();
             var query = runtime.TraceabilityAttempts.AsNoTracking().Where(attempt => areas.Contains(attempt.AreaId));
+            if (attemptId is Guid attemptGuid) query = query.Where(attempt => attempt.Id == attemptGuid);
             if (!string.IsNullOrWhiteSpace(sn)) query = query.Where(attempt => attempt.Sn == sn.Trim());
             if (jobId is int id) query = query.Where(attempt => attempt.JobId == id);
             if (deviceId is int device) query = query.Where(attempt => attempt.DeviceId == device);
@@ -199,16 +200,19 @@ public static class TraceabilityEndpoints
                 JsonSerializer.Deserialize<JsonElement>(row.SnapshotJson))).ToList());
         }).RequireAuthorization(AccessPolicies.Configure).Produces<IReadOnlyList<TraceabilityJobVersionResponse>>();
 
-        group.MapGet("/sn/{sn}/history", async Task<IResult> (string sn, long? from, long? to, HttpContext http,
+        group.MapGet("/sn/{sn}/history", async Task<IResult> (string sn, long? from, long? to, long? beforeTs,
+            string? beforeType, string? beforeEventKey, int? limit, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, TraceabilityHistoryService history, CancellationToken ct) =>
         {
             if (sn.Length is < 1 or > 200 || from > to)
                 return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
+            if (beforeType?.Length > 50 || beforeEventKey?.Length > 100 || limit is < 1 or > TraceabilityHistoryService.MaxPageSize)
+                return TypedResults.BadRequest(new { message = "履历分页参数无效。" });
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             var areas = (await db.Areas.AsNoTracking().ToListAsync(ct))
                 .Where(area => access.Has(Permission.View, area.Id)).Select(area => area.Id).ToArray();
-            return TypedResults.Ok(await history.GetAsync(sn, from, to, areas, ct));
+            return TypedResults.Ok(await history.GetAsync(sn, from, to, areas, ct, beforeTs, beforeType, beforeEventKey, limit));
         }).WithName("GetTraceabilityHistory")
             .WithSummary("Build a product history for one SN from captures, failures, inspections and dispositions.")
             .Produces<TraceabilityHistoryResponse>();

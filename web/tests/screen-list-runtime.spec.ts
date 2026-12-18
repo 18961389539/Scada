@@ -67,7 +67,7 @@ test('screen catalog pins favorites, remembers recent screens, and names the pub
   await expect(page.locator('.runtime-toolbar > strong')).toHaveText(newer.name)
   await page.locator('[data-test="screen-back"]').click()
   await page.locator('[data-test="screens-search"]').fill(suffix)
-  await expect(page.locator('[data-test="screens-section-recent"]')).toHaveText('最近打开')
+  await expect(page.locator('[data-test="screens-section-recent"]')).toHaveText('最近运行')
   await expect(page.locator('.screen-card h3')).toHaveText([older.name, newer.name])
 })
 

@@ -8,7 +8,7 @@ export interface ControlCheck {
   currentQuality?: string | null; qualityReason?: string | null
 }
 export interface ControlPoint {
-  id?: number; tagId: number; requireConfirm: boolean; dualApproval: boolean; approvalTimeoutSec: number; permitExpression: string | null; permitMessage: string | null
+  id?: number; tagId: number; requireConfirm: boolean; requireFreshReference: boolean; dualApproval: boolean; approvalTimeoutSec: number; permitExpression: string | null; permitMessage: string | null
   limitMin: number | null; limitMax: number | null; maxStep: number | null; feedbackExpression: string | null; feedbackTimeoutMs: number; updatedTs?: number; updatedBy?: string | null
 }
 export interface DeviceControlState { deviceId: number; mode: 'Remote' | 'Local'; reason: string | null; changedTs: number; changedBy: string | null }
@@ -17,7 +17,7 @@ export interface ControlLockout {
   removedTs: number | null; removedBy: string | null; removeReason: string | null
 }
 export interface ControlRequest {
-  id: string; kind: 'command' | 'sequence' | 'recipe'; tagId: number | null; value: number | null; sequenceId: number | null; source: string; requestedByUserId: number; requestedBy: string
+  id: string; kind: 'command' | 'sequence' | 'recipe'; tagId: number | null; value: number | null; text?: string | null; sequenceId: number | null; source: string; requestedByUserId: number; requestedBy: string
   requestedTs: number; expiresTs: number; status: string; decidedBy: string | null; decidedTs: number | null; comment: string | null; resultMessage: string | null; runId: number | null
 }
 export type ControlStepType = 'write' | 'wait' | 'condition' | 'parallel' | 'join' | 'jump' | 'end'
@@ -69,7 +69,7 @@ export const controlApi = {
   validateSequence: async (s: { name: string; areaId: number; dualApproval: boolean; description: string | null; steps: ControlStep[] }) =>
     (await http.post<{ ok: boolean; message: string | null; stepIds: string[] }>('/control/sequences/validate', s)).data,
   removeSequence: async (id: number) => http.delete(`/control/sequences/${id}`),
-  checkStart: async (id: number) => (await http.post<{ ok?: boolean; refusals?: string[]; challenge?: string | null; expiresTs?: number | null; revision: number }>(`/control/sequences/${id}/check-start`, {})).data,
+  checkStart: async (id: number) => (await http.post<{ ok?: boolean; refusals?: string[]; challenge?: string | null; expiresTs?: number | null; revision: number; runningInArea?: { id: number; sequenceId: number; sequenceName: string; startedBy: string; startedTs: number }[] }>(`/control/sequences/${id}/check-start`, {})).data,
   start: async (id: number) => {
     const grant = await controlApi.checkStart(id)
     if (grant.ok === false || (grant.refusals && grant.refusals.length > 0) || !grant.challenge) {
@@ -81,7 +81,18 @@ export const controlApi = {
   run: async (id: number) => (await http.get<ControlRun>(`/control/runs/${id}`)).data,
   abort: async (id: number) => http.post(`/control/runs/${id}/abort`),
   externalWrites: async (take = 20) => (await http.get<ExternalWrite[]>('/control/external-writes', { params: { take } })).data,
-  momentaryLeases: async () => (await http.get<MomentaryLease[]>('/control/momentary-leases')).data
+  momentaryLeases: async () => (await http.get<MomentaryLease[]>('/control/momentary-leases')).data,
+  audit: async (params: { from?: number; to?: number; areaId?: number | null; category?: string; keyword?: string; page?: number; pageSize?: number }) =>
+    (await http.get<ControlAuditResult>('/control/audit', { params })).data
+}
+
+export interface ControlAuditRow {
+  id: number; ts: number; userName: string; action: string; category: string; result: string | null
+  areaId: number | null; areaName: string | null; targetType: string | null; targetId: string | null
+  oldValue: string | null; newValue: string | null; details: string | null
+}
+export interface ControlAuditResult {
+  total: number; page: number; pageSize: number; items: ControlAuditRow[]
 }
 
 export interface ExternalWrite {

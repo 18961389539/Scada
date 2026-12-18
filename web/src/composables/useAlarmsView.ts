@@ -9,7 +9,8 @@ import { errorMessage } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import type { AlarmCategory, AlarmEvent, AlarmLevel, AlarmListState, AlarmPageQuery, AlarmShelve, AlarmSummary, AlarmTimeline } from '../types'
 import { alarmAckFeedback, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, alarmTrendQuery, formatTime, levelLabel, levelType, localizedText } from '../utils'
-import { runBatch, summarizeBatch, type BatchReport } from '../composables/batchRunner'
+import { runBatch, summarizeBatch } from '../composables/batchRunner'
+import { runAlarmAckBatch, type AlarmBatchOutcome } from '../composables/alarmAckBatch'
 import { useAlarmSourceCatalog } from '../composables/useAlarmSourceCatalog'
 import { can } from '../access/policies'
 import { serverFormErrors } from '../composables/formErrors'
@@ -59,6 +60,8 @@ export function useAlarmsView() {
   // 默认只看「全部活动」（未恢复、未暂挂/抑制）。已恢复未确认的存量最多，
   // 全量默认展示会把首屏刷成几千行；需要时点对应状态筛选即可。
   const stateFilter = ref<AlarmListState | 'live'>('active')
+  // 交接页按等级跳转时必须能排除演练报警；'exclude' 对应地址栏 simulated=false。
+  const simulatedFilter = ref<'' | 'exclude' | 'only'>('')
   const liveSort = ref<'priority' | 'time'>('priority')
   const route = useRoute()
   const router = useRouter()
@@ -105,10 +108,20 @@ export function useAlarmsView() {
       keyword.value = ''
       levelFilter.value = ''
       categoryFilter.value = ''
+      simulatedFilter.value = ''
       liveSort.value = 'priority'
       if (needsLiveTab) void onTabChange()
-    } else if (!previous || previous.state !== query.state) {
-      stateFilter.value = states.find(state => state === query.state) ?? 'active'
+    } else {
+      if (!previous || previous.state !== query.state) {
+        stateFilter.value = states.find(state => state === query.state) ?? 'active'
+      }
+      if (previous) {
+        const nextLevel = typeof query.level === 'string' && levelOptions.some(level => level === query.level)
+          ? query.level as AlarmLevel : ''
+        if (previous.level !== query.level && levelFilter.value !== nextLevel) levelFilter.value = nextLevel
+        const nextSimulated = query.simulated === 'false' ? 'exclude' : query.simulated === 'true' ? 'only' : ''
+        if (previous.simulated !== query.simulated && simulatedFilter.value !== nextSimulated) simulatedFilter.value = nextSimulated
+      }
     }
   }, { immediate: true })
   const historyFromQuery = Number(route.query.from)
@@ -142,10 +155,13 @@ export function useAlarmsView() {
   const loadedHistoryRange = ref<[number, number] | null>(null)
   const historyRangeDirty = computed(() => !!loadedHistoryRange.value &&
     (!historyRange.value || historyRange.value.some((date, index) => date.getTime() !== loadedHistoryRange.value?.[index])))
-  const batchOutcome = ref<(BatchReport & { failedIds: number[]; skipped: number }) | null>(null)
+  const batchOutcome = ref<AlarmBatchOutcome | null>(null)
   // 批量确认是逐条串行的：几十上百条在慢速网络下要跑很久，期间页面所有按钮都被禁用。
   // 给一个「停止」，让操作员能腾出手处理新的严重报警，已确认的照常计成功。
   const batchCancel = ref(false)
+  // 单条确认后列表刷新失败时，连续处理必须暂停：保留上一条回执，等列表刷新成功再继续。
+  const ackPaused = ref<{ alarmId: number; startIndex: number; receipt: string } | null>(null)
+  const ackResuming = ref(false)
 
   // 地址栏是视图状态的唯一来源：刷新、复制链接、交接班描述都依赖它。
   // 这里必须在下面的合并 watch 建立之前完成初始化，否则逐项赋值会各触发一次重查。
@@ -157,6 +173,8 @@ export function useAlarmsView() {
   if (typeof initialKeyword === 'string') keyword.value = initialKeyword
   if (typeof initialLevel === 'string' && levelOptions.some(level => level === initialLevel)) levelFilter.value = initialLevel as AlarmLevel
   if (typeof initialCategory === 'string' && initialCategory in alarmCategoryLabels) categoryFilter.value = initialCategory as AlarmCategory
+  if (initialQuery.simulated === 'false') simulatedFilter.value = 'exclude'
+  else if (initialQuery.simulated === 'true') simulatedFilter.value = 'only'
   if (initialQuery.sort === 'time' || initialQuery.sort === 'priority') liveSort.value = initialQuery.sort
   if (initialPage) livePage.value = initialPage
 
@@ -177,16 +195,17 @@ export function useAlarmsView() {
     active: 'alarmsView.filterActive', live: 'alarmWorkbench.liveScope', unack: 'overviewStatus.activeUnack', rtnUnack: 'overviewStatus.returned',
     acked: 'overviewStatus.acked', shelved: 'alarmsView.shelve', suppressed: 'alarmsView.suppress'
   }[stateFilter.value]))
-  const hasFilters = computed(() => !!queryTagIdsParam() || !!keyword.value || !!levelFilter.value || !!categoryFilter.value || tab.value === 'live' && stateFilter.value !== 'active')
+  const hasFilters = computed(() => !!queryTagIdsParam() || !!keyword.value || !!levelFilter.value || !!categoryFilter.value || !!simulatedFilter.value || tab.value === 'live' && stateFilter.value !== 'active')
   const emptyText = computed(() => {
     if (loadError.value) return loadError.value
     if (loading.value || liveTotal.value === null && tab.value === 'live') return tr('alarmsView.loadingResults')
-    if (keyword.value.trim() || levelFilter.value || categoryFilter.value || queryTagIdsParam()) return tr('alarmsView.noFilteredResults')
+    if (keyword.value.trim() || levelFilter.value || categoryFilter.value || simulatedFilter.value || queryTagIdsParam()) return tr('alarmsView.noFilteredResults')
     return tab.value === 'live' ? tr('alarmsView.noStateResults', [stateLabel.value]) : tr('alarmsView.noHistoryResults')
   })
   function canSelectAlarm(alarm: AlarmEvent): boolean { return !alarm.ackTs && canAckAlarm(alarm) }
   const selectableAlarms = computed(() => alarms.value.filter(canSelectAlarm))
   const visibleAckable = computed(() => selectableAlarms.value.filter(alarm => alarm.level !== 'Critical'))
+  const skippedVisibleCritical = computed(() => selectableAlarms.value.filter(alarm => alarm.level === 'Critical').length)
   // 类别仍放在「筛选」里；URL 带了类别时默认展开，免得结果对不上可见条件
   const filtersOpen = ref(!!categoryFilter.value)
   const rowMenuId = ref<number | null>(null)
@@ -207,7 +226,7 @@ export function useAlarmsView() {
     return selectableAlarms.value.filter(alarm => ids.has(alarm.id))
   })
   function clearSelection(): void { selected.value = []; tableRef.value?.clearSelection() }
-  function resetFilters(): void { keyword.value = ''; levelFilter.value = ''; categoryFilter.value = ''; clearTagFilter(); if (tab.value === 'live') stateFilter.value = 'active' }
+  function resetFilters(): void { keyword.value = ''; levelFilter.value = ''; categoryFilter.value = ''; simulatedFilter.value = ''; clearTagFilter(); if (tab.value === 'live') stateFilter.value = 'active' }
 
   // 把当前筛选/排序/页码写回地址栏。用 replace 保留历史栈，值未变化时不动 URL。
   function syncUrl(): void {
@@ -217,6 +236,8 @@ export function useAlarmsView() {
     if (tagIds) query.tagIds = tagIds
     if (tab.value === 'live' && stateFilter.value !== 'active') query.state = stateFilter.value
     if (levelFilter.value) query.level = levelFilter.value
+    if (simulatedFilter.value === 'exclude') query.simulated = 'false'
+    else if (simulatedFilter.value === 'only') query.simulated = 'true'
     if (categoryFilter.value) query.category = categoryFilter.value
     if (keyword.value.trim()) query.keyword = keyword.value.trim()
     if (tab.value === 'live' && liveSort.value !== 'priority') query.sort = liveSort.value
@@ -238,7 +259,7 @@ export function useAlarmsView() {
     void router.replace({ query })
   }
 
-  watch([keyword, levelFilter, categoryFilter, stateFilter, () => queryTagIdsParam(), liveSort], (values, previous) => {
+  watch([keyword, levelFilter, categoryFilter, stateFilter, simulatedFilter, () => queryTagIdsParam(), liveSort], (values, previous) => {
     listSeq++
     if (filterTimer !== undefined) window.clearTimeout(filterTimer)
     clearSelection()
@@ -365,9 +386,11 @@ export function useAlarmsView() {
     try {
       const needsNote = targets.some(alarm => alarm.level === 'Critical')
       let batchNote = ''
-      // 范围说明（多少条、含不含隐藏项）和「不可撤销」在两种弹窗里都要给：
+      // 范围说明（多少条、含不含隐藏项、跳过多少严重报警）和「不可撤销」在两种弹窗里都要给：
       // 只弹一个要求填说明的输入框，会让操作员在不知道自己要确认几条的情况下签字。
-      const scope = tr(mode === 'visible' ? 'alarmsView.ackVisibleConfirm' : 'alarmsView.batchAckConfirm', [ids.size])
+      const skippedCritical = mode === 'visible' ? skippedVisibleCritical.value : 0
+      const scope = tr(mode === 'visible' ? 'alarmsView.ackVisibleConfirm' : 'alarmsView.batchAckConfirm',
+        mode === 'visible' ? [ids.size, skippedCritical] : [ids.size])
         + (mode === 'visible' ? `\n${tr('alarmUx.ackVisibleCritical')}` : '')
       if (needsNote) {
         // 严重报警确认必须留下处理说明，批量确认时统一填写一次。
@@ -391,22 +414,21 @@ export function useAlarmsView() {
       }
       if (disposed || tab.value !== 'live') return
       const rows = selectableAlarms.value.filter(alarm => ids.has(alarm.id))
-      const failedIds: number[] = []
       actionError.value = ''
       batchOutcome.value = null
-      const report = await runBatch(
-        rows,
-        (a) => `#${a.id} ${alarmMessage(a)}`,
-        async alarm => {
-          try { await alarmApi.ack(alarm.id, batchNote) }
-          catch (error) { failedIds.push(alarm.id); throw error }
-        },
-        (p) => { batchProgress.value = tr('alarmsView.batchAckProgress', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : '']) },
-        () => batchCancel.value
-      )
+      const outcome = await runAlarmAckBatch({
+        targets: rows,
+        note: batchNote,
+        skipped: ids.size - rows.length,
+        onProgress: (p) => { batchProgress.value = tr('alarmsView.batchAckProgress', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : '']) },
+        shouldStop: () => batchCancel.value,
+        isAborted: () => disposed
+      })
       if (disposed) return
-      batchOutcome.value = { ...report, failedIds, skipped: ids.size - rows.length }
-      if (report.failed.length === 0 && !report.canceled) ElMessage.success(tr('alarmsView.batchAckOk', [report.ok, report.total]))
+      batchOutcome.value = outcome
+      if (outcome.failed.length === 0 && outcome.timeouts.length === 0 && !outcome.canceled) {
+        ElMessage.success(tr('alarmsView.batchAckSummary', [outcome.ok, outcome.active, outcome.recovered]))
+      }
       await reload()
     } finally {
       batchRunning.value = false
@@ -519,13 +541,14 @@ export function useAlarmsView() {
     }
   }
 
-  function queryFilters(): Pick<AlarmPageQuery, 'level' | 'category' | 'keyword' | 'tagId' | 'tagIds'> {
+  function queryFilters(): Pick<AlarmPageQuery, 'level' | 'category' | 'keyword' | 'tagId' | 'tagIds' | 'simulated'> {
     const raw = queryTagIdsParam()
     if (raw) {
       const parts = raw.split(',').map(x => x.trim()).filter(Boolean)
       if (parts.some(part => !/^[1-9]\d*$/.test(part))) throw new Error(tr('alarmsView.invalidTag'))
     }
-    return { level: levelFilter.value || undefined, category: categoryFilter.value || undefined, keyword: keyword.value.trim() || undefined, tagIds: raw }
+    const simulated = simulatedFilter.value === 'exclude' ? false : simulatedFilter.value === 'only' ? true : undefined
+    return { level: levelFilter.value || undefined, category: categoryFilter.value || undefined, simulated, keyword: keyword.value.trim() || undefined, tagIds: raw }
   }
 
   // background=true 用于推送与定时刷新：不点亮全表遮罩（遮罩会挡住确认操作）。失败留在页面上，不再额外弹提示。
@@ -757,18 +780,38 @@ export function useAlarmsView() {
     if (report.failed.length === 0) ElMessage.success(tr('alarmsView.silenceAnnOk'))
     else await ElMessageBox.alert(summarizeBatch(report, ''), tr('alarmsView.confirmTitle'), { type: report.ok ? 'warning' : 'error', confirmButtonText: tr('alarmsView.cancel') })
   }
-  function reload(): Promise<void> {
-    return tab.value === 'history' ? loadHistory() : load()
+  function resumePausedAckAfterLoad(): void {
+    if (disposed || !ackPaused.value || loadError.value || ackDialog.visible || ackDialog.saving || batchRunning.value) return
+    const pause = ackPaused.value
+    ackPaused.value = null
+    const next = nextAckableAfter(pause.alarmId, pause.startIndex)
+    if (!next) return
+    focusedId.value = next.id
+    ackError.value = ''
+    Object.assign(ackDialog, { visible: true, mode: 'ack', alarm: next, note: '', saving: false })
+  }
+  async function resumePausedAck(): Promise<void> {
+    if (disposed || !ackPaused.value || loading.value || ackResuming.value) return
+    ackResuming.value = true
+    try { await reload() } finally { ackResuming.value = false }
+  }
+  function dismissAckPaused(): void { ackPaused.value = null }
+  async function reload(): Promise<void> {
+    if (tab.value === 'history') { await loadHistory(); return }
+    await load()
+    if (!disposed && !loadError.value) resumePausedAckAfterLoad()
   }
 
   function openAck(alarm: AlarmEvent): void {
     if (disposed || ackDialog.saving || batchRunning.value) return
+    ackPaused.value = null
     ackError.value = ''
     Object.assign(ackDialog, { visible: true, mode: 'ack', alarm, note: '', saving: false })
   }
 
   function openNote(alarm: AlarmEvent): void {
     if (disposed || ackDialog.saving || batchRunning.value) return
+    ackPaused.value = null
     ackError.value = ''
     Object.assign(ackDialog, { visible: true, mode: 'note', alarm, note: '', saving: false })
   }
@@ -803,10 +846,20 @@ export function useAlarmsView() {
     try {
       const result = mode === 'ack' ? await alarmApi.ack(alarm.id, note) : await alarmApi.note(alarm.id, note).then(() => null)
       if (disposed) return
-      ElMessage.success(mode === 'ack' ? alarmAckFeedback(result?.alarm) : tr('alarmsView.noteSaved'))
+      const feedback = mode === 'ack' ? alarmAckFeedback(result?.alarm) : tr('alarmsView.noteSaved')
+      ElMessage.success(feedback)
       await reload()
-      if (!disposed && loadError.value) ElMessage.warning(tr('alarmsView.ackRefreshPending'))
-      const next = !disposed && mode === 'ack' && continueNext
+      if (!disposed && loadError.value) {
+        ElMessage.warning(tr('alarmsView.ackRefreshPending'))
+        if (mode === 'ack' && continueNext) {
+          ackPaused.value = {
+            alarmId: alarm.id,
+            startIndex: startIndex < 0 ? 0 : startIndex,
+            receipt: `${alarmMessage(alarm)} · ${feedback}`
+          }
+        }
+      }
+      const next = !disposed && mode === 'ack' && continueNext && !loadError.value
         ? nextAckableAfter(alarm.id, startIndex < 0 ? 0 : startIndex)
         : null
       ackDialog.visible = !!next
@@ -956,12 +1009,12 @@ export function useAlarmsView() {
     trendQuery,
     auth, canAck, deviceAreas, sourceDevices, sourceTags, sourceCatalogLoading, sourceCatalogError, alarmSource, alarmValueText, loadSourceCatalog, canAckAlarm, canSilencePanel,
     tab, alarms, HISTORY_PAGE_SIZE, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, historyCapped, shelves, summary, summaryError, loading, loadError, actionError, ackError,
-    keyword, stateFilter, liveSort, route, router, clearTagFilter, pageIssues, onStatusAction, historyFromQuery, historyToQuery, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError,
+    keyword, stateFilter, simulatedFilter, liveSort, route, router, clearTagFilter, pageIssues, onStatusAction, historyFromQuery, historyToQuery, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError,
     selected, batchRunning, batchProgress, tableRef, keywordInputRef, focusedId, focusedIndex, focusedAlarm, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel,
-    initialQuery, initialLevel, initialCategory, initialKeyword, initialPage, now, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId,
+    initialQuery, initialLevel, initialCategory, initialKeyword, initialPage, now, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, skippedVisibleCritical, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId,
     selectedAckable, retryRows, clearSelection, resetFilters, syncUrl, onSelectionChange, isTypingTarget, editingOpen, overlayOpen, onInteractiveElement, focusRow, moveFocus, toggleSelection, onKeyboard, batchAck, confirmAndAck, applyRangePreset,
     rowClass, chooseRowAction, shelfSource, shelfRemaining, collectScreenTags, ensureScreenIndex, openAlarmScreen, goScreen, focusAlarm, locateFirstOut, duration, loadSummary, queryFilters, load, backgroundRefresh, schedulePushRefresh, applyPendingPush, loadHistory, searchHistory,
-    onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, registerAlarmHandler,
+    onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, ackPaused, ackResuming, resumePausedAck, dismissAckPaused, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, registerAlarmHandler,
     ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp
   }
 }

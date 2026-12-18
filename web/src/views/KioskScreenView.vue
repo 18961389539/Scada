@@ -50,7 +50,9 @@ import RuntimeBanners from '../components/RuntimeBanners.vue'
 import LicenseGuard from '../components/LicenseGuard.vue'
 import { openUrl } from '../runtime/openUrl'
 import { useAlarmSession } from '../composables/useAlarmSession'
-import { applyKioskAlarmEvent, emptyKioskAlarmPause, type KioskAlarmPauseState } from '../composables/kioskAlarmPause'
+import { applyKioskAlarmEvent, emptyKioskAlarmPause, replaceKioskAlarms, type KioskAlarmPauseState } from '../composables/kioskAlarmPause'
+import { CONSOLE_ALARM_RECONCILE_MS } from '../components/console/alarmPush'
+import { usePolling } from '../composables/usePolling'
 import { kioskPlaylistApi, type KioskPlaylist } from '../api/kioskPlaylists'
 import { alarmApi } from '../api'
 import { setMonitorOnlyClient } from '../api/http'
@@ -121,6 +123,9 @@ const alarmsHydrateError = ref('')
 let openAlarms = new Map<number, AlarmEvent>()
 let timer: number | undefined
 let disposeAlarm: (() => void) | undefined
+let hydrateSeq = 0
+let hydrateInFlight = false
+let pendingPushLog: { action: string; alarm: AlarmEvent }[] = []
 
 watch(() => route.fullPath, () => { void loadSavedPlaylist() })
 watch(id, value => { if (Number.isFinite(value)) current.value = value })
@@ -151,15 +156,34 @@ function onAlarmEvent(action: string, alarm: AlarmEvent): void {
   const applied = applyKioskAlarmEvent(openAlarms, action, alarm, alarmMessage)
   openAlarms = applied.open
   applyPause(applied.state)
+  // 对账请求在途时到达的推送先记下来，快照返回后按顺序重放，避免旧快照覆盖更新的推送。
+  if (hydrateInFlight) {
+    pendingPushLog.push({ action, alarm })
+    if (pendingPushLog.length > 200) pendingPushLog.splice(0, pendingPushLog.length - 200)
+  }
 }
 async function hydrateActiveAlarms(): Promise<void> {
+  const seq = ++hydrateSeq
+  hydrateInFlight = true
+  pendingPushLog = []
   try {
     const page = await alarmApi.queryPage({ live: true, state: 'unack', offset: 0, limit: 200 })
-    for (const alarm of page.items) onAlarmEvent('raise', alarm)
+    if (seq !== hydrateSeq) return
+    // 用服务器快照整体替换本地暂停集合：漏推、断线或长时间无人值守后，已恢复/已确认的报警不会继续挂在横幅上。
+    let applied = replaceKioskAlarms(page.items, alarmMessage)
+    for (const entry of pendingPushLog) applied = applyKioskAlarmEvent(applied.open, entry.action, entry.alarm, alarmMessage)
+    openAlarms = applied.open
+    applyPause(applied.state)
     alarmsHydrateError.value = ''
   } catch (reason) {
+    if (seq !== hydrateSeq) return
     // 失败时不把当前态势当成没有未确认报警：已收到的推送保留，并给出可重试的非阻断提示。
     alarmsHydrateError.value = errorMessage(reason, tr('kioskUx.alarmsHydrateFailed'))
+  } finally {
+    if (seq === hydrateSeq) {
+      hydrateInFlight = false
+      pendingPushLog = []
+    }
   }
 }
 let disposeStatusReconnect: (() => void) | undefined
@@ -181,13 +205,16 @@ onMounted(() => {
   void loadSavedPlaylist()
   startTimer()
   void refreshHealth()
-  disposeStatusReconnect = onHubReconnected(() => { void refreshHealth() })
+  // 重连后先补健康状态，再按最新快照重置报警集合，防止断线期间的旧报警残留。
+  disposeStatusReconnect = onHubReconnected(() => { void refreshHealth(); void hydrateActiveAlarms() })
   // 无人值守大屏在紧急/警告活动期间停在当前画面并保持横幅，恢复或确认后再继续轮播。
   disposeAlarm = onHubEvent('alarm', (payload: { action?: string; alarm?: AlarmEvent } | null) => {
     if (payload?.action && payload.alarm) onAlarmEvent(payload.action, payload.alarm)
   })
   void hydrateActiveAlarms()
 })
+// 定期按快照对账，补上漏掉的恢复/确认事件；隐藏页签自动暂停，回到前台补一次。
+usePolling(hydrateActiveAlarms, CONSOLE_ALARM_RECONCILE_MS)
 onBeforeUnmount(() => {
   stopTimer()
   disposeStatusReconnect?.()

@@ -72,7 +72,8 @@ public class RecipeVersion
 
 public enum RecipeDownloadStatus { Pending = 0, Running = 1, Completed = 2, Failed = 3, PartiallyApplied = 4, Aborted = 5, Rejected = 6 }
 
-public enum RecipeVerifyResult { None = 0, Matched = 1, Adjusted = 2, Unresolved = 3 }
+// Pending 表示“待核实”：现场暂时无法确认，保持问题开启，下一班可继续追加核对。
+public enum RecipeVerifyResult { None = 0, Matched = 1, Adjusted = 2, Unresolved = 3, Pending = 4 }
 
 // 一次配方下发的完整记录（逐参数结果）。
 public class RecipeDownload
@@ -94,11 +95,26 @@ public class RecipeDownload
     public int Written { get; set; }
     public string ResultsJson { get; set; } = "[]"; // RecipeParameterResult 数组
     public string? Message { get; set; }
+    // 以下字段保留“最近一次核对”的快照；完整历史在 RecipeDownloadVerification 追加表。
     public int? VerifiedByUserId { get; set; }
     public string? VerifiedBy { get; set; }
     public long? VerifiedTs { get; set; }
     public RecipeVerifyResult VerifyResult { get; set; }
     public string? VerifyNote { get; set; }
+    // 问题关闭时间：仅“现场一致/已按现场处理”会设置；未解决或待核实保持为空并继续出现在待办与交接单。
+    public long? VerifyResolvedTs { get; set; }
+}
+
+// 一次人工核对记录：只追加、不覆盖；同一记录可被不同班次连续追加结论。
+public class RecipeDownloadVerification
+{
+    public int Id { get; set; }
+    public int RecipeDownloadId { get; set; }
+    public long Ts { get; set; }
+    public int? UserId { get; set; }
+    public string UserName { get; set; } = "";
+    public RecipeVerifyResult Result { get; set; }
+    public string? Note { get; set; }
 }
 
 public sealed class RecipeParameterResult

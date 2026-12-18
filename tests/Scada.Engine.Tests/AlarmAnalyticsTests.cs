@@ -442,4 +442,90 @@ public class AlarmAnalyticsTests
         Assert.Equal(2, all.Total);
         Assert.Contains(all.Items, x => x.Simulated);
     }
+
+    [Fact]
+    public void PeriodEndSampleCountsExcludeLateAcksAndClears()
+    {
+        var samples = new[]
+        {
+            A(1, T0, end: T0 + 5 * M, ack: T0 + 2 * M),
+            A(2, T0 + M, end: T0 + 30 * M, ack: T0 + 40 * M)
+        };
+        var r = AlarmAnalytics.Analyze(samples, [], T0, T0 + 10 * M, T0 + 10 * M, Th());
+        Assert.Equal(2, r.Annunciated);
+        Assert.Equal(1, r.AckCount); Assert.Equal(120, r.AvgAckSec);
+        Assert.Equal(1, r.ClearCount); Assert.Equal(300, r.AvgClearSec);
+    }
+
+    [Fact]
+    public void CarriedOverCountsAlarmsActiveAtPeriodStart()
+    {
+        var samples = new[]
+        {
+            A(1, T0 - 2 * H),
+            A(2, T0 - H, end: T0 - H + M),
+            A(3, T0 + M)
+        };
+        var r = AlarmAnalytics.Analyze(samples, [], T0, T0 + H, T0 + H, Th());
+        Assert.Equal(1, r.CarriedOver);
+    }
+
+    [Fact]
+    public async Task FilterIsAppliedBeforeRowLimit()
+    {
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        var (connection, factory, analytics, _) = await Setup(runtime, new ScadaSettings { AlarmAnalyticsMaxRows = 1000 });
+        await using var __ = connection;
+        await using (var db = runtime.CreateDbContext())
+        {
+            // 其他测点的新报警先占满读取额度，目标测点只有一条较早报警；筛选必须先于 Take 生效。
+            for (var i = 0; i < 1100; i++)
+                db.AlarmEvents.Add(new AlarmEvent { TagId = 2, DeviceId = 2, Level = AlarmLevel.Warning, Message = "B", StartTs = T0 + i * 1000 });
+            db.AlarmEvents.Add(new AlarmEvent { TagId = 1, DeviceId = 1, Level = AlarmLevel.Warning, Message = "A", StartTs = T0 - M });
+            await db.SaveChangesAsync();
+        }
+        var report = await analytics.AnalyzeAsync(T0 - H, T0 + 2 * H, _ => true, T0 + 2 * H,
+            filter: new AlarmSampleFilter([1], [], false));
+        Assert.Equal(1, report.Kpi.Total);
+        Assert.False(report.Truncated);
+    }
+
+    [Fact]
+    public async Task EventsByIdIncludeAlarmsThatStartedBeforeRange()
+    {
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        var (connection, factory, analytics, _) = await Setup(runtime);
+        await using var __ = connection;
+        int id;
+        await using (var db = runtime.CreateDbContext())
+        {
+            var e = E(1, T0 - H);
+            db.AlarmEvents.Add(e);
+            await db.SaveChangesAsync();
+            id = e.Id;
+        }
+        var page = await analytics.EventsAsync(T0, T0 + H, _ => true, null, null, [id], 100);
+        Assert.Equal(1, page.Total);
+        Assert.Equal(1, page.Returned);
+        Assert.False(page.Partial);
+        Assert.Single(page.Items);
+    }
+
+    [Fact]
+    public async Task VerifyRuleComparesEqualLengthWindows()
+    {
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        var (connection, factory, analytics, _) = await Setup(runtime);
+        await using var __ = connection;
+        await using (var db = runtime.CreateDbContext())
+        {
+            for (var i = 0; i < 4; i++) db.AlarmEvents.Add(E(1, T0 + i * 10 * S));
+            db.AlarmEvents.Add(E(1, T0 + 2 * H + M, level: AlarmLevel.Critical));
+            await db.SaveChangesAsync();
+        }
+        var result = await analytics.VerifyRuleAsync(1, T0, T0 + H, T0 + 2 * H, T0 + 3 * H, _ => true);
+        Assert.Equal(1, result.Before.ChatterEpisodes);
+        Assert.Equal(0, result.After.ChatterEpisodes);
+        Assert.Equal(1, result.After.Critical);
+    }
 }

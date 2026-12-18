@@ -10,7 +10,7 @@ import type { AlarmIncidentEvent, AlarmIncidentGroup, AlarmIncidentReport, Alarm
 import type { HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
 import type { RealtimeFreshness, SiteInfo, TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef } from './index'
 import type { KioskPlaylistRequest } from './kioskPlaylists'
-import type { ScreenTagIndexRow } from './screens'
+import type { ScreenSearchTermRow, ScreenTagIndexRow } from './screens'
 import type {
   ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
   ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenStyleClass, ScreenTargetLine
@@ -22,9 +22,9 @@ import type { ProjectPackage } from './project'
 import type { RecipeParameter, RecipeValue } from './recipes'
 import type { ReportColumn } from './reports'
 import type {
-  TraceabilityDiagnosis, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch, TraceabilityHistoryBinding,
-  TraceabilityHistoryEvent, TraceabilityHistoryResponse, TraceabilityPendingScan, TraceabilityRunKind,
-  TraceabilityScannerOptions, TraceabilityStatus
+  TraceabilityDiagnosis, TraceabilityDiagnosisFact, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch,
+  TraceabilityHistoryBinding, TraceabilityHistoryEvent, TraceabilityHistoryPage, TraceabilityHistoryResponse,
+  TraceabilityPendingScan, TraceabilityRunKind, TraceabilityScannerOptions, TraceabilityStatus
 } from './traceability'
 import type {
   AlarmRule,
@@ -124,6 +124,8 @@ export type ContractDrift = [
   NoDrift<Drift<TraceabilityHistoryBatch, Schema['TraceabilityHistoryBatch']>>,
   NoDrift<Drift<TraceabilityHistoryEvent, Schema['TraceabilityHistoryEvent']>>,
   NoDrift<Drift<TraceabilityDiagnosis, Schema['TraceabilityDiagnosis']>>,
+  NoDrift<Drift<TraceabilityDiagnosisFact, Schema['TraceabilityDiagnosisFact']>>,
+  NoDrift<Drift<TraceabilityHistoryPage, Schema['TraceabilityHistoryPage']>>,
   NoDrift<Drift<TraceabilityHistoryResponse, Schema['TraceabilityHistoryResponse']>>,
   NoDrift<Drift<TraceabilityPendingScan, Schema['TraceabilityPendingScanResponse']>>,
   NoDrift<Drift<TrendBaselineBatch, Schema['TrendBaselineBatch']>>,
@@ -140,6 +142,7 @@ export type ContractDrift = [
   NoDrift<Drift<SerialProfileList, Schema['SerialProfileListResponse']>>,
   NoDrift<Drift<DeviceAcquisitionPathDraft, Schema['DevicePathDraft']>>,
   NoDrift<Drift<ScreenTagIndexRow, Schema['ScreenTagIndexEntry']>>,
+  NoDrift<Drift<ScreenSearchTermRow, Schema['ScreenSearchTermRow']>>,
   NoDrift<Drift<ScreenDocument, Schema['ScreenDocument']>>,
   NoDrift<Drift<ScreenStyleClass, Schema['ScreenStyleClass']>>,
   // ownerId 是面板模板展开后前端用来关联内部节点的临时字段，保存前会被剥离，不属于传输契约。

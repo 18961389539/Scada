@@ -105,7 +105,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'oee-config', path: '/config/oee', titleKey: 'navMenu.oeeConfig', keywordsKey: 'nav.kw.oee', icon: DataBoard, group: 'config', policy: 'any-configure' },
   { id: 'rules', path: '/config/rules', titleKey: 'navMenu.alarmRules', keywordsKey: 'nav.kw.rules', icon: Warning, group: 'config', policy: 'any-configure' },
   { id: 'notifications', path: '/config/notifications', titleKey: 'navMenu.alarmNotifications', keywordsKey: 'nav.kw.notifications', icon: Message, group: 'config', policy: 'any-configure' },
-  { id: 'annunciators', path: '/config/annunciators', titleKey: 'navMenu.annunciator', keywordsKey: 'nav.kw.annunciators', icon: BellFilled, group: 'config', policy: 'any-configure' },
+  { id: 'annunciators', path: '/config/annunciators', titleKey: 'navMenu.annunciator', keywordsKey: 'nav.kw.annunciators', icon: BellFilled, group: 'config', policy: 'annunciator' },
   { id: 'external-api', path: '/config/external-api', titleKey: 'navMenu.externalApi', keywordsKey: 'nav.kw.externalApi', icon: Link, group: 'system', policy: 'global-system' },
 
   { id: 'ops', path: '/ops', titleKey: 'navMenu.operationsHa', keywordsKey: 'nav.kw.ops', icon: Compass, group: 'system', policy: 'global-system' },

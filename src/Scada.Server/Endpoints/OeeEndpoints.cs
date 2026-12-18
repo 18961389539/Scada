@@ -28,6 +28,8 @@ public sealed record DowntimeReasonRequest(string Code, string Name, int? AreaId
 public sealed record DowntimeEventRequest(int LineId, long StartTs, long? EndTs, int? ReasonId, LineState State, string? Note, bool Confirmed = true);
 public sealed record DowntimeConfirmRequest(int ReasonId);
 public sealed record CountCorrectionRequest(int LineId, int? ProductId, long PeriodFrom, long PeriodTo, double GoodDelta, double RejectDelta, double ScrapDelta, string Reason);
+public sealed record CountCorrectionView(long Id, int LineId, string? LineName, int? ProductId, long PeriodFrom, long PeriodTo,
+    double GoodDelta, double RejectDelta, double ScrapDelta, string Reason, string CreatedBy, long CreatedTs);
 
 public static class OeeEndpoints
 {
@@ -129,7 +131,7 @@ public static class OeeEndpoints
         }).MarkConfigurationWrite();
 
         // ---- 停机事件 / 产量修正 ----
-        group.MapGet("/downtimes", async (long? from, long? to, int? lineId, bool? confirmed, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapGet("/downtimes", async (long? from, long? to, int? lineId, bool? confirmed, bool? ongoing, bool? unassigned, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
             var now = ScadaTime.NowMs();
@@ -142,6 +144,9 @@ public static class OeeEndpoints
             var q = runtime.DowntimeEvents.AsNoTracking().Where(x => lineIds.Contains(x.LineId) && x.StartTs < toMs && (x.EndTs == null || x.EndTs > fromMs));
             if (lineId is int l) q = q.Where(x => x.LineId == l);
             if (confirmed is bool c) q = q.Where(x => x.Confirmed == c);
+            // 待办视图：进行中 / 未归类，让操作员不必先拉全量再肉眼筛查。
+            if (ongoing is bool g) q = g ? q.Where(x => x.EndTs == null) : q.Where(x => x.EndTs != null);
+            if (unassigned is bool u) q = u ? q.Where(x => x.ReasonId == null || x.ReasonId <= 0) : q.Where(x => x.ReasonId != null && x.ReasonId > 0);
             var rows = await q.OrderByDescending(x => x.StartTs).ThenByDescending(x => x.Id).Take(2000).ToListAsync(ct);
             return Results.Ok(rows.Select(e => DowntimeView(e, lines.GetValueOrDefault(e.LineId)?.Name)));
         });
@@ -252,6 +257,24 @@ public static class OeeEndpoints
             await rollups.RequestRebuildAsync(r.PeriodFrom, ct);
             return Results.Ok(row);
         }).RequireControlSession();
+
+        // 产量修正留痕：交班时需要能回看某笔修正的产线、修正量、原因、操作人与影响时段。
+        group.MapGet("/corrections", async (long? from, long? to, int? lineId, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var now = ScadaTime.NowMs();
+            var toMs = to ?? now; var fromMs = from ?? toMs - OeeService.DayMs;
+            if (fromMs >= toMs || (double)toMs - fromMs > MaxRangeMs) return EndpointHelpers.BadRequest("请选择有效且不超过 366 天的时间范围");
+            await using var db = await f.CreateDbContextAsync(ct);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var lines = (await db.ProductionLines.AsNoTracking().ToListAsync(ct)).Where(x => access.Has(Permission.View, x.AreaId)).ToDictionary(x => x.Id);
+            var lineIds = lines.Keys.ToArray();
+            var q = runtime.ProductionCountCorrections.AsNoTracking().Where(x => lineIds.Contains(x.LineId) && x.PeriodFrom < toMs && x.PeriodTo > fromMs);
+            if (lineId is int l) q = q.Where(x => x.LineId == l);
+            var rows = await q.OrderByDescending(x => x.CreatedTs).ThenByDescending(x => x.Id).Take(500).ToListAsync(ct);
+            return Results.Ok(rows.Select(x => new CountCorrectionView(x.Id, x.LineId, lines.GetValueOrDefault(x.LineId)?.Name, x.ProductId,
+                x.PeriodFrom, x.PeriodTo, x.GoodDelta, x.RejectDelta, x.ScrapDelta, x.Reason, x.CreatedBy, x.CreatedTs)));
+        }).Produces<List<CountCorrectionView>>();
 
         // ---- 分析 / 导出 / 阈值 / 预聚合 ----
         group.MapGet("/analytics", async (string? from, string? to, int? areaId, int? lineId, int? productId, int? shiftId,

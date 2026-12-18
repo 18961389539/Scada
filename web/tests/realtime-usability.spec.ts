@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from './fixtures'
+import { SERVER_URL } from './ports'
 import type { AlarmEvent } from '../src/types'
 
 test.afterEach(async ({ page }) => {
@@ -7,7 +8,7 @@ test.afterEach(async ({ page }) => {
 })
 
 async function login(request: APIRequestContext) {
-  const r = await request.post('/api/auth/login', { data: { userName: 'admin', password: 'admin123' } })
+  const r = await request.post(`${SERVER_URL}/api/auth/login`, { data: { userName: 'admin', password: 'admin123' } })
   expect(r.ok(), await r.text()).toBeTruthy()
   return (await r.json()) as { token: string }
 }
@@ -82,7 +83,11 @@ async function realtimeFixture(page: Page, request: APIRequestContext) {
   })
   await page.route(url => url.pathname === '/api/realtime', async route => {
     state.snapshotRequests++
-    const sampleTime = state.refreshSamples ? await page.evaluate(() => Date.now()) : null
+    let sampleTime: number | null = null
+    if (state.refreshSamples) {
+      try { sampleTime = await page.evaluate(() => Date.now()) }
+      catch { /* 导航/刷新期间页面上下文可能已被销毁，沿用上次样本时间 */ }
+    }
     return route.fulfill({ status: state.failSnapshot ? 500 : 200, json: state.failSnapshot ? { message: '快照暂不可用' } : state.values.map(value => ({ ...value, ts: sampleTime ?? value.ts })) })
   })
   return state
@@ -261,6 +266,8 @@ test('realtime monitoring verifies unchanged samples and exposes failed verifica
   state.failSnapshot = true
   await page.locator('[data-test="snapshot-refresh"]').click()
   await expect(page.locator('[data-test="realtime-snapshot-error"]')).toContainText('快照暂不可用')
+
+
   await expect(page.locator('[data-test="realtime-stale"]')).toBeVisible()
   await expect(page.locator('[data-test="realtime-table"]')).toContainText('1500123')
   state.failSnapshot = false
@@ -534,4 +541,66 @@ test('large tag catalogs render bounded pages and keep filtering across the full
     await expect(rows.first()).toContainText('Perf-00001')
     await expect(pagination.locator('.btn-prev')).toBeDisabled()
   }
+})
+test('realtime anomaly chips expose zero, clickable filters and unknown on snapshot failure', async ({ page, request }) => {
+  test.setTimeout(60000)
+  const state = await realtimeFixture(page, request)
+  await page.goto('/realtime')
+  await expect(page.locator('[data-test="realtime-table"]')).toBeVisible({ timeout: 15000 })
+  await expect(page.locator('[data-test="realtime-bad-count"]')).toContainText('1')
+  await expect(page.locator('[data-test="realtime-stale-count"]')).toContainText('0')
+  await expect(page.locator('[data-test="realtime-missing-count"]')).toContainText('0')
+  await page.locator('[data-test="realtime-stale-count"]').click()
+  await expect(page).toHaveURL(/state=stale/)
+  state.failSnapshot = true
+  await page.locator('[data-test="snapshot-refresh"]').click()
+  await expect(page.locator('[data-test="realtime-anomaly-unknown"]')).toBeVisible()
+  await expect(page.locator('[data-test="realtime-bad-count"]')).toHaveCount(0)
+})
+
+test('realtime saves and applies common tag filter views', async ({ page, request }) => {
+  test.setTimeout(120000)
+  await realtimeFixture(page, request)
+  await page.goto('/realtime')
+  await expect(page.locator('[data-test="tag-view-select"]')).toBeVisible({ timeout: 30000 })
+  const rows = page.locator('[data-test="realtime-table"] .el-table__row')
+  await page.getByPlaceholder('搜索测点').fill('出口温度')
+  await expect(rows).toHaveCount(1)
+
+  await page.locator('[data-test="tag-view-save"]').click()
+  const prompt = page.locator('.el-message-box')
+  await expect(prompt).toBeVisible()
+  await prompt.locator('input').fill('本班关键点')
+  await prompt.getByRole('button', { name: '确认', exact: true }).click()
+  await expect(page.locator('[data-test="tag-view-select"]')).toContainText('本班关键点')
+
+  await page.locator('[data-test="realtime-reset"]').click()
+  await expect(rows).toHaveCount(4)
+  await page.locator('[data-test="tag-view-select"]').click()
+  await page.getByRole('option', { name: '本班关键点', exact: true }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('出口温度')
+  await expect(page).toHaveURL(/search=/)
+
+  await page.locator('[data-test="tag-view-delete"]').click()
+  await expect(page.locator('[data-test="tag-view-select"]')).not.toContainText('本班关键点')
+})
+
+test('realtime anomaly distribution drills into a device filter', async ({ page, request }) => {
+  test.setTimeout(120000)
+  await realtimeFixture(page, request)
+  await page.route(url => url.pathname === '/api/tags/anomaly-summary', route => route.fulfill({
+    json: [{
+      groupKey: 'device:900001', name: '监视测试设备', total: 4, badQuality: 1, stale: 2, missing: 1, offline: 1
+    }]
+  }))
+  await page.goto('/realtime')
+  await expect(page.locator('[data-test="tag-anomaly-open"]')).toBeVisible({ timeout: 30000 })
+  await page.locator('[data-test="tag-anomaly-open"]').click()
+  const drawer = page.locator('[data-test="tag-anomaly-drawer"]')
+  await expect(drawer).toContainText('监视测试设备')
+  await expect(drawer).toContainText('坏质量 1')
+  await page.locator('[data-test="tag-anomaly-select"]').click()
+  await expect(page).toHaveURL(/deviceId=900001/)
+  await expect(page.locator('[data-test="device-filter"]')).toContainText('监视测试设备')
 })

@@ -281,6 +281,13 @@ public sealed class ControlCommandService
         if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) Refuse("value.invalid", error);
         if (point is not null)
         {
+            if (point.RequireFreshReference)
+            {
+                var staleAfterMs = TagFreshness.StaleAfterMs(tag, targetDevice);
+                var referenceStale = cached is not null && ScadaTime.NowMs() - cached.Ts > staleAfterMs;
+                if (current is null || referenceStale)
+                    Refuse("reference.unavailable", "参考值不可用（无有效读数或已过期），禁止下发");
+            }
             if (point.LimitMin is double min && value < min || point.LimitMax is double max && value > max)
                 Refuse("limit.range", $"超出操作限幅 [{Fmt(point.LimitMin)}, {Fmt(point.LimitMax)}]");
             if (point.MaxStep is double step)

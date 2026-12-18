@@ -88,8 +88,13 @@ test('field control loop: pre-check and confirm, interlock, lockout, dual approv
     expect((await request.post('/api/users', { headers, data: { userName: reviewer, password: 'test-password-123', displayName: '复核员', role: 'Operator', enabled: true } })).status()).toBe(201)
     await signIn(page, await loginApi(request, reviewer, 'test-password-123')); await page.goto('/control')
     await page.locator(`[data-test="approve-${pendingResult.approvalId}"]`).click()
-    await page.locator('.el-message-box input').fill('已与现场核对')
-    await page.locator('.el-message-box').getByRole('button', { name: '批准' }).click()
+    const approvalDialog = page.locator('[data-test="control-approval-dialog"]')
+    await expect(approvalDialog).toContainText('目标测点')
+    await approvalDialog.locator('[data-test="approval-comment"]').fill('已与现场核对')
+    await approvalDialog.locator('[data-test="approval-submit"]').click()
+    // 现场值与请求值不同，先展示差异并要求重新确认
+    await expect(approvalDialog.locator('[data-test="approval-differences"]')).toBeVisible()
+    await approvalDialog.locator('[data-test="approval-submit"]').click()
     await expect(page.getByText('已执行', { exact: false }).first()).toBeVisible({ timeout: 15000 }); expect(registers[0]).toBe(55)
 
     // 4. 顺控：启泵 → 等运行反馈；界面执行并看到完成。

@@ -431,6 +431,98 @@ public sealed class RecipeTests : IClassFixture<ControlTests.ControlSite>
     }
 
     [Fact]
+    public async Task UnresolvedVerificationStaysOpenAndNextShiftCanAppendWithoutOverwriting()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (_, rid, tags, _) = await SetupAsync(admin);
+        lock (Collector.Writes) Collector.Fail.Add(tags[1]);
+        try
+        {
+            var started = await Ok(await op.DownloadRecipeAsync(rid, 0));
+            var d = await WaitDownloadAsync(op, started.GetProperty("id").GetInt32());
+            var id = d.GetProperty("id").GetInt32();
+            Assert.Equal("PartiallyApplied", d.GetProperty("status").GetString());
+
+            var unresolved = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 3, note = "现场仍有偏差" }));
+            Assert.Equal("Unresolved", unresolved.GetProperty("verifyResult").GetString());
+            Assert.Equal(JsonValueKind.Null, unresolved.GetProperty("verifyResolvedTs").ValueKind);
+            Assert.True(unresolved.GetProperty("needsVerification").GetBoolean());
+            Assert.Single(unresolved.GetProperty("verifications").EnumerateArray());
+            var attention = await Ok(await admin.GetAsync($"/api/recipes/downloads?attentionOnly=true&recipeId={rid}"));
+            Assert.Contains(attention.EnumerateArray(), x => x.GetProperty("id").GetInt32() == id);
+
+            var pending = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 4, note = "下一班再核实" }));
+            Assert.Equal("Pending", pending.GetProperty("verifyResult").GetString());
+            Assert.Equal(JsonValueKind.Null, pending.GetProperty("verifyResolvedTs").ValueKind);
+            Assert.Equal(2, pending.GetProperty("verifications").GetArrayLength());
+            Assert.Contains(pending.GetProperty("verifications").EnumerateArray(), x => x.GetProperty("note").GetString() == "现场仍有偏差");
+            Assert.Contains(pending.GetProperty("verifications").EnumerateArray(), x => x.GetProperty("note").GetString() == "下一班再核实");
+
+            var matched = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 1, note = "现场确认一致" }));
+            Assert.NotEqual(JsonValueKind.Null, matched.GetProperty("verifyResolvedTs").ValueKind);
+            Assert.False(matched.GetProperty("needsVerification").GetBoolean());
+            Assert.Equal(3, matched.GetProperty("verifications").GetArrayLength());
+            attention = await Ok(await admin.GetAsync($"/api/recipes/downloads?attentionOnly=true&recipeId={rid}"));
+            Assert.DoesNotContain(attention.EnumerateArray(), x => x.GetProperty("id").GetInt32() == id);
+            Assert.Equal(HttpStatusCode.Conflict, (await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 1 })).StatusCode);
+        }
+        finally { lock (Collector.Writes) Collector.Fail.Remove(tags[1]); }
+    }
+
+    [Fact]
+    public async Task MatchedVerificationRequiresBasisWhenReadBackMissing()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (_, rid, tags, _) = await SetupAsync(admin);
+        lock (Collector.Writes) Collector.Fail.Add(tags[1]);
+        try
+        {
+            var started = await Ok(await op.DownloadRecipeAsync(rid, 0));
+            var id = (await WaitDownloadAsync(op, started.GetProperty("id").GetInt32())).GetProperty("id").GetInt32();
+            var rejected = await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 1 });
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Contains("核对依据", await rejected.Content.ReadAsStringAsync());
+            var accepted = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 1, note = "现场表读数与目标一致" }));
+            Assert.Equal("Matched", accepted.GetProperty("verifyResult").GetString());
+            Assert.NotEqual(JsonValueKind.Null, accepted.GetProperty("verifyResolvedTs").ValueKind);
+        }
+        finally { lock (Collector.Writes) Collector.Fail.Remove(tags[1]); }
+    }
+
+    [Fact]
+    public async Task CompareReportsUnitAndTagBindingChanges()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var (tid, rid, tags, name) = await SetupAsync(admin);
+        var newTag = await TagAsync(admin, "新温度测点");
+        var templates = await Ok(await admin.GetAsync("/api/recipes/templates"));
+        var revision = templates.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == tid).GetProperty("revision").GetInt64();
+        await Ok(await admin.PutAsJsonAsync($"/api/recipes/templates/{tid}", new
+        {
+            name, areaId = _site.AreaA, description = (string?)null, dualApproval = false, revision, unitId = (int?)null,
+            parameters = new object[]
+            {
+                new { key = "temp", name = "温度", tagId = newTag, unit = "K", min = 0, max = 200 },
+                new { key = "press", name = "压力", tagId = tags[1], unit = "kPa", min = 0, max = 100 },
+                new { key = "time", name = "时间", tagId = tags[2], unit = "s", min = 0, max = 1000 }
+            }
+        }));
+        var v2 = await Ok(await admin.PutAsJsonAsync($"/api/recipes/{rid}", new
+        {
+            templateId = tid, name = "产品A", version = 1, note = "模板改为 K 与新的温度测点",
+            values = new[] { new { key = "temp", value = 120 }, new { key = "press", value = 50 }, new { key = "time", value = 300 } }
+        }));
+        Assert.Equal(2, v2.GetProperty("recipe").GetProperty("version").GetInt32());
+        var cmp = await Ok(await admin.GetAsync($"/api/recipes/compare?left={rid}&leftVersion=1&right={rid}&rightVersion=2"));
+        var temp = cmp.GetProperty("rows").EnumerateArray().Single(x => x.GetProperty("key").GetString() == "temp");
+        Assert.Equal("℃", temp.GetProperty("leftUnit").GetString());
+        Assert.Equal("K", temp.GetProperty("rightUnit").GetString());
+        Assert.Equal(tags[0], temp.GetProperty("leftTagId").GetInt32());
+        Assert.Equal(newTag, temp.GetProperty("rightTagId").GetInt32());
+        Assert.True(temp.GetProperty("different").GetBoolean());
+    }
+
+    [Fact]
     public async Task CompletedDownloadRejectsFieldVerification()
     {
         var admin = await _site.ClientAsync("admin");

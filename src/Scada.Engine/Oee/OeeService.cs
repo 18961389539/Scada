@@ -145,7 +145,9 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         var areaIds = lines.Select(l => l.AreaId).Distinct().ToList();
         var shifts = await db.ProductionShifts.AsNoTracking().Where(x => x.Enabled && areaIds.Contains(x.AreaId)).ToListAsync(ct);
         if (shiftId is int sid) shifts = shifts.Where(s => s.Id == sid).ToList();
-        var windows = ExpandShifts(shifts, from, to);
+        // 每条产线只遵循「自己所属区域」的排班。原先把所有区域的班次合并成一套窗口套到所有产线上，
+        // 会让 A 区的线在 B 区的班次里被算作生产时间，跨区域查询时 OEE 凭空变化。
+        var shiftsByArea = shifts.GroupBy(s => s.AreaId).ToDictionary(g => g.Key, g => g.ToList());
 
         var reasons = await db.DowntimeReasons.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var events = await runtime.DowntimeEvents.AsNoTracking()
@@ -186,6 +188,8 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         {
             var lineEvents = events.Where(e => e.LineId == line.Id).ToList();
             var intervals = BuildIntervals(detailFrom, to, lineEvents, reasons);
+            // 本产线所属区域的排班窗口，供该产线的计划时间/班次裁剪使用。
+            var windows = ExpandShifts(shiftsByArea.GetValueOrDefault(line.AreaId) ?? [], from, to);
             var lineCorrections = corrections.Where(c => c.LineId == line.Id).ToList();
             var counts = new List<OeeCountSlice>();
             foreach (var c in lineCorrections)
@@ -300,45 +304,61 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         OeeThresholds th, bool faultCountsKnown)
     {
         if (list.Count == 0) return Empty(from, to, now);
-        if (list.Count == 1) return list[0] with { DowntimePareto = OeeMath.Pareto(list[0].DowntimePareto, th.TopN) };
+        if (list.Count == 1)
+        {
+            var one = list[0];
+            var all = one.DowntimeParetoAll ?? one.DowntimePareto;
+            return one with
+            {
+                DowntimePareto = OeeMath.Pareto(all.Where(x => !x.IsPlanned), th.TopN),
+                DowntimeParetoAll = OeeMath.Pareto(all, th.TopN)
+            };
+        }
         long planned = 0, run = 0, down = 0, pdown = 0, fault = 0, setup = 0, outside = 0;
-        double good = 0, reject = 0, scrap = 0, target = 0, idealW = 0, idealT = 0;
+        double good = 0, reject = 0, scrap = 0, target = 0, idealW = 0, idealT = 0, idealSeconds = 0;
         var pareto = new Dictionary<string, OeeDowntimeItem>();
         var faults = new List<OeeFaultItem>();
+        var dataGaps = new List<OeeDataGap>();
         foreach (var p in list)
         {
             planned += p.PlannedMs; run += p.RunMs; down += p.DownMs; pdown += p.PlannedDownMs; fault += p.FaultMs; setup += p.SetupMs; outside += p.OutsideMs;
             good += p.Good; reject += p.Reject; scrap += p.Scrap; target += p.Target;
+            idealSeconds += p.IdealSeconds;
             if (p.IdealCycleSec is > 0 && p.RunMs > 0) { idealW += p.IdealCycleSec.Value * p.RunMs; idealT += p.RunMs; }
-            foreach (var d in p.DowntimePareto)
+            // 合并必须用「全部停机」这一份，否则计划停机在单线 fullPareto 阶段被保留、却在这里被漏掉。
+            foreach (var d in p.DowntimeParetoAll ?? p.DowntimePareto)
             {
                 var key = d.ReasonId?.ToString(CultureInfo.InvariantCulture) ?? d.Code;
                 if (!pareto.TryGetValue(key, out var cur)) pareto[key] = d;
                 else pareto[key] = d with { Ms = cur.Ms + d.Ms, Hours = cur.Hours + d.Hours, Count = cur.Count + d.Count };
             }
             faults.AddRange(p.Faults);
+            if (p.DataGaps is { Count: > 0 }) dataGaps.AddRange(p.DataGaps);
         }
         var total = good + reject + scrap;
         var ideal = idealT > 0 ? idealW / idealT : (double?)null;
         var avail = planned > 0 ? run / (double)planned : (double?)null;
-        double? perf = null; var over = false; var clamped = false;
-        if (run > 0 && ideal is > 0 && total > 0)
+        double? perf = null, perfRaw = null; var over = false; var clamped = false;
+        if (run > 0 && idealSeconds > 0 && total > 0)
         {
-            perf = (ideal.Value * total) / (run / 1000.0);
+            perfRaw = idealSeconds / (run / 1000.0);
+            perf = perfRaw;
             if (perf > 1) { over = true; if (th.ClampPerformance) { perf = 1; clamped = true; } }
         }
         else if (run > 0 && total == 0) perf = 0;
         var quality = total > 0 ? good / total : (double?)null;
         double? oee = avail is double a && perf is double p0 && quality is double q ? a * p0 * q : null;
-        var paretoList = OeeMath.Pareto(pareto.Values, th.TopN);
+        var allPareto = OeeMath.Pareto(pareto.Values, th.TopN);
+        var paretoList = OeeMath.Pareto(pareto.Values.Where(x => !x.IsPlanned), th.TopN);
         double? mtbf = faults.Count > 0 && run > 0 ? run / (double)faults.Count / OeeMath.HourMs : null;
         double? mttr = faults.Count > 0 ? faults.Average(f => f.Ms) / OeeMath.HourMs : null;
         return new OeeKpiResult(from, to, now, (to - from) / (double)OeeMath.HourMs,
             planned, run, down, pdown, fault, setup, outside, good, reject, scrap, total,
-            avail, perf, quality, oee, ideal, target, target > 0 ? total / target * 100 : 0,
-            total > 0 ? (reject + scrap) / total : 0, mtbf, mttr, faults.Count, over, clamped,
+            avail, perf, quality, oee, ideal, target, target > 0 ? total / target * 100 : null,
+            total > 0 ? (reject + scrap) / total : null, mtbf, mttr, faults.Count, over, clamped,
             paretoList, faults, list.SelectMany(x => x.ByShift).ToList(), list.SelectMany(x => x.ByProduct).ToList(),
-            list.SelectMany(x => x.ByDay).GroupBy(d => d.From).Select(g => SumDay(g.ToList(), th, faultCountsKnown)).ToList());
+            list.SelectMany(x => x.ByDay).GroupBy(d => d.From).Select(g => SumDay(g.ToList(), th, faultCountsKnown)).ToList(),
+            idealSeconds, perfRaw, allPareto, dataGaps);
     }
 
     private static OeeBreakdownRow SumDay(List<OeeBreakdownRow> rows, OeeThresholds t, bool faultCountsKnown)

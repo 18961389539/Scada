@@ -9,6 +9,8 @@ public class ControlPoint
     public int TagId { get; set; }
     // 服务端要求请求携带 confirmed=true（界面一律先弹确认，此项防止绕过界面直接调接口）。
     public bool RequireConfirm { get; set; } = true;
+    // 关键点保护：参考值必须存在、质量良好且未过期，否则拒绝下发。
+    public bool RequireFreshReference { get; set; }
     // 双人复核：发起后进入待复核，由另一位对该测点有控制权限的用户批准后才执行。
     public bool DualApproval { get; set; }
     public int ApprovalTimeoutSec { get; set; } = 300;

@@ -23,6 +23,13 @@ export type WorkspaceLayout = 'single' | 'grid2' | 'grid3'
 
 export const MAX_HISTORY = 20
 
+// 标签上限与最大的 3×3 网格容量对齐：9 格可以填满，不会出现“上限 8 个、第 9 格永远空着”。
+export const MAX_TABS = 9
+
+export function gridCapacity(layout: WorkspaceLayout): number {
+  return layout === 'grid2' ? 4 : layout === 'grid3' ? 9 : 0
+}
+
 export function normalizeHistory(
   history: unknown,
   screenId: number,

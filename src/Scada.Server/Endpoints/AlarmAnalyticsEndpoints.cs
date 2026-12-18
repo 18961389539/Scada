@@ -15,6 +15,10 @@ namespace Scada.Server.Endpoints;
 
 public sealed record AlarmThresholdsRequest(AlarmAnalyticsThresholds Thresholds, long Revision = 0);
 public sealed record AlarmRollupRebuildRequest(int Days);
+public sealed record AlarmVerifyDelta(int Total, int Critical, int Fleeting, int ChatterEpisodes);
+public sealed record AlarmVerifyResponse(
+    int RuleId, long BeforeFrom, long BeforeTo, long AfterFrom, long AfterTo,
+    AlarmVerifyRange Before, AlarmVerifyRange After, AlarmVerifyDelta Delta);
 
 // 报警统计分析：查看需 View（结果只含有权查看区域的报警）；阈值修改、预聚合重算需全局配置权限并记差分审计。
 public static class AlarmAnalyticsEndpoints
@@ -61,16 +65,43 @@ public static class AlarmAnalyticsEndpoints
             .Where(value => value >= 0 && Enum.IsDefined((AlarmCategory)value))
             .ToHashSet();
 
-    private static async Task<(long From, long To, Func<AlarmSample, bool> Include, IResult? Error)> FilterAsync(HttpContext http, string? from, string? to, int? areaId, string? levels, string? rules, string? categories)
+    // 把区域可见性/区域选择收敛成可下推的测点与设备集合：避免先取最近一批再在内存过滤，
+    // 让其他区域的新报警占满读取额度、目标区域较早的报警被漏算。
+    public static AlarmSampleFilter QueryFilter(AccessContext access, int? areaId, IReadOnlySet<int>? levels, IReadOnlySet<int>? rules, IReadOnlySet<int>? categories)
+    {
+        var model = access.Model;
+        var visibleAreas = access.AreasWith(Permission.View);
+        int[]? tagIds = null, deviceIds = null;
+        var includeSystem = access.HasAny(Permission.View);
+        if (visibleAreas is not null || areaId is int)
+        {
+            tagIds = model.TagAreas
+                .Where(p => (visibleAreas is null || p.Value.All(visibleAreas.Contains)) && (areaId is not int a || p.Value.Contains(a)))
+                .Select(p => p.Key).ToArray();
+            deviceIds = model.DeviceAreas
+                .Where(p => (visibleAreas is null || visibleAreas.Contains(p.Value)) && (areaId is not int a || p.Value == a))
+                .Select(p => p.Key).ToArray();
+            includeSystem = access.HasAny(Permission.View) && (areaId is not int a || a == Area.DefaultId);
+        }
+        return new AlarmSampleFilter(tagIds, deviceIds, includeSystem,
+            levels is { Count: > 0 } ? levels.ToArray() : null,
+            rules is { Count: > 0 } ? rules.ToArray() : null,
+            categories is { Count: > 0 } ? categories.ToArray() : null);
+    }
+
+    private static async Task<(long From, long To, Func<AlarmSample, bool> Include, AlarmSampleFilter Query, IResult? Error)> FilterAsync(
+        HttpContext http, string? from, string? to, int? areaId, string? levels, string? rules, string? categories)
     {
         var access = await http.GetAccessAsync();
         var now = ScadaTime.NowMs();
         var toMs = EndpointHelpers.ParseTime(to, now);
         var fromMs = EndpointHelpers.ParseTime(from, toMs - AlarmAnalyticsService.DayMs);
-        if (toMs <= fromMs) return (0, 0, _ => false, EndpointHelpers.BadRequest("结束时间须晚于开始时间"));
-        if (toMs - fromMs > MaxRangeMs) return (0, 0, _ => false, EndpointHelpers.BadRequest("统计区间不能超过 366 天"));
-        if (areaId is int a && !access.Has(Permission.View, a)) return (0, 0, _ => false, Results.NotFound());
-        return (fromMs, toMs, Include(access, areaId, Set(levels), Set(rules), CategorySet(categories)), null);
+        if (toMs <= fromMs) return (0, 0, _ => false, AlarmSampleFilter.All, EndpointHelpers.BadRequest("结束时间须晚于开始时间"));
+        if (toMs - fromMs > MaxRangeMs) return (0, 0, _ => false, AlarmSampleFilter.All, EndpointHelpers.BadRequest("统计区间不能超过 366 天"));
+        if (areaId is int a && !access.Has(Permission.View, a)) return (0, 0, _ => false, AlarmSampleFilter.All, Results.NotFound());
+        var levelSet = Set(levels); var ruleSet = Set(rules); var categorySet = CategorySet(categories);
+        return (fromMs, toMs, Include(access, areaId, levelSet, ruleSet, categorySet),
+            QueryFilter(access, areaId, levelSet, ruleSet, categorySet), null);
     }
 
     public static void MapAlarmAnalyticsEndpoints(this IEndpointRouteBuilder app)
@@ -83,14 +114,14 @@ public static class AlarmAnalyticsEndpoints
             if (f.Error is not null) return f.Error;
             var th = (await analytics.GetThresholdsAsync(ct)).Thresholds;
             if (top is int n) th.TopN = Math.Clamp(n, 1, 100);
-            return Results.Ok(await analytics.AnalyzeAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), th, ct));
+            return Results.Ok(await analytics.AnalyzeAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), th, ct, f.Query));
         });
 
         group.MapGet("/trend", async (string? from, string? to, int? areaId, string? levels, string? rules, string? categories, HttpContext http, AlarmAnalyticsService analytics, CancellationToken ct) =>
         {
             var f = await FilterAsync(http, from, to, areaId, levels, rules, categories);
             if (f.Error is not null) return f.Error;
-            var (granularity, points) = await analytics.TrendAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), ct);
+            var (granularity, points) = await analytics.TrendAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), ct, f.Query);
             return Results.Ok(new { granularity, points });
         });
 
@@ -101,9 +132,39 @@ public static class AlarmAnalyticsEndpoints
             if (f.Error is not null) return f.Error;
             var idSet = Set(ids);
             if (idSet is { Count: > 2000 }) return EndpointHelpers.BadRequest("一次最多查询 2000 条报警");
-            var page = await analytics.EventsAsync(f.From, f.To, f.Include, source, kind, idSet, limit ?? 500, ct, includeSimulated == true);
-            return Results.Ok(new { total = page.Total, items = page.Items.Select(x => new { x.Id, x.RuleId, x.TagId, x.DeviceId, x.GatewayId, x.Level, x.Category, x.StartTs, x.EndTs, x.AckTs, x.AckUser, x.Shelved, x.Suppressed, x.Chattering, x.Message, x.Source, x.Simulated }) });
+            var page = await analytics.EventsAsync(f.From, f.To, f.Include, source, kind, idSet, limit ?? 500, ct, includeSimulated == true, f.Query);
+            return Results.Ok(new { total = page.Total, returned = page.Returned, partial = page.Partial, items = page.Items.Select(x => new { x.Id, x.RuleId, x.TagId, x.DeviceId, x.GatewayId, x.Level, x.Category, x.StartTs, x.EndTs, x.AckTs, x.AckUser, x.Shelved, x.Suppressed, x.Chattering, x.Message, x.Source, x.Simulated }) });
         });
+
+        // 治理效果验证：同一规则、区域与筛选条件下比较两个等长时段（抖动次数是否下降、严重报警是否仍报出）。
+        group.MapGet("/verify", async (int? ruleId, string? beforeFrom, string? beforeTo, string? afterFrom, string? afterTo,
+            int? areaId, string? levels, string? rules, string? categories, HttpContext http, AlarmAnalyticsService analytics, CancellationToken ct) =>
+        {
+            if (ruleId is not int rid || rid <= 0) return EndpointHelpers.BadRequest("请选择要验证的报警规则");
+            var now = ScadaTime.NowMs();
+            var bFrom = EndpointHelpers.ParseTime(beforeFrom, now - AlarmAnalyticsService.DayMs);
+            var bTo = EndpointHelpers.ParseTime(beforeTo, now);
+            var aFrom = EndpointHelpers.ParseTime(afterFrom, now - AlarmAnalyticsService.DayMs);
+            var aTo = EndpointHelpers.ParseTime(afterTo, now);
+            if (bTo <= bFrom || aTo <= aFrom) return EndpointHelpers.BadRequest("治理前后时段无效");
+            if (bTo - bFrom != aTo - aFrom) return EndpointHelpers.BadRequest("治理前后时段长度必须相同");
+            if (bTo - bFrom > 31 * AlarmAnalyticsService.DayMs) return EndpointHelpers.BadRequest("单个比较时段不能超过 31 天");
+            var access = await http.GetAccessAsync();
+            if (areaId is int a && !access.Has(Permission.View, a)) return Results.NotFound();
+            if (!(await analytics.LoadRulesAsync(ct)).ContainsKey(rid)) return Results.NotFound();
+            var levelSet = Set(levels); var ruleSet = Set(rules); var categorySet = CategorySet(categories);
+            var include = Include(access, areaId, levelSet, ruleSet, categorySet);
+            var query = QueryFilter(access, areaId, levelSet, ruleSet, categorySet);
+            var result = await analytics.VerifyRuleAsync(rid, bFrom, bTo, aFrom, aTo, include, ct, query);
+            return Results.Ok(new AlarmVerifyResponse(
+                result.RuleId, result.Before.From, result.Before.To, result.After.From, result.After.To,
+                result.Before, result.After,
+                new AlarmVerifyDelta(
+                    result.After.Total - result.Before.Total,
+                    result.After.Critical - result.Before.Critical,
+                    result.After.Fleeting - result.Before.Fleeting,
+                    result.After.ChatterEpisodes - result.Before.ChatterEpisodes)));
+        }).Produces<AlarmVerifyResponse>();
 
         group.MapGet("/export", async (string? format, string? from, string? to, int? areaId, string? levels, string? rules, string? categories, int? top,
             HttpContext http, AlarmAnalyticsService analytics, IOptions<ScadaSettings> options, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -114,7 +175,7 @@ public static class AlarmAnalyticsEndpoints
             if (f.Error is not null) return f.Error;
             var th = (await analytics.GetThresholdsAsync(ct)).Thresholds;
             if (top is int n) th.TopN = Math.Clamp(n, 1, 100);
-            var report = await analytics.AnalyzeAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), th, ct);
+            var report = await analytics.AnalyzeAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), th, ct, f.Query);
             var locale = Localizer.RequestLocale(http);
             var title = Localizer.T("报警统计分析", locale);
             var sections = AlarmAnalyticsExport.Sections(report, analytics.Zone, locale);

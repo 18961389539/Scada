@@ -2,17 +2,25 @@
   <div class="alarm-list" data-test="alarm-list">
     <div class="region-head alarm-list-head">
       <strong :id="headingId">{{ $t('layoutMonitor.alarmTitle') }}</strong>
+      <span class="alarm-scope" :class="{ 'is-filtered': scopeBound }" data-test="alarm-list-scope" :title="$t(scopeBound ? 'layoutMonitor.scopeFilteredHint' : 'layoutMonitor.scopePlantHint')">{{ $t(scopeBound ? 'layoutMonitor.scopeFiltered' : 'layoutMonitor.scopePlant') }}</span>
       <span v-if="context" class="alarm-context" :title="context">{{ context }}</span>
       <span class="spacer" />
       <span class="alarm-keys" data-test="console-alarm-keys">{{ $t('consoleUx.alarmKeys') }}</span>
       <span v-if="truncated" class="alarm-limit" data-test="alarm-truncated" role="status" :title="$t('consoleView.truncated', [limit])">{{ $t('layoutMonitor.alarmLimit', [limit]) }}</span>
+      <span v-if="ackProgress" class="alarm-batch-progress" role="status" data-test="batch-progress">{{ ackStopping ? $t('alarmsUx.stopping') : ackProgress }}</span>
+      <el-button
+        v-if="!preview && ackProgress" size="small" type="warning" plain :disabled="ackStopping"
+        data-test="batch-stop" @click="emit('stopAck')">{{ $t('alarmsUx.stopBatch') }}</el-button>
       <el-button
         v-if="!preview && ackableCount" size="small" link data-test="alarm-ack-visible"
         :disabled="unavailable || !!scopeProblem || ackBusy" :loading="ackBusy" @click="emit('ackVisible')">{{ $t('consoleUx.ackVisible') }}</el-button>
-      <router-link to="/alarms?state=live" class="alarm-all">{{ $t('layoutMonitor.allAlarms') }}</router-link>
+      <router-link to="/alarms?state=live" class="alarm-all">{{ $t(scopeBound ? 'layoutMonitor.allPlantAlarms' : 'layoutMonitor.allAlarms') }}</router-link>
     </div>
     <p v-if="unavailable" class="alarm-error" data-test="console-alarm-error">{{ error || $t('layoutMonitor.alarmsStale') }}</p>
     <p v-else-if="scopeProblem" class="alarm-error" data-test="console-alarm-scope">{{ scopeProblem }}</p>
+    <div v-if="!preview && ackOutcome" class="console-batch-result" data-test="console-batch-result">
+      <AlarmBatchResult :outcome="ackOutcome" :show-retry="false" @close="emit('dismissAckOutcome')" />
+    </div>
     <div class="alarm-table-scroll" role="region" tabindex="0" :aria-label="$t('layoutMonitor.alarmTable')" @keydown="emit('keydown', $event)">
       <table v-if="alarms.length" class="alarm-table" :aria-labelledby="headingId">
         <colgroup>
@@ -43,7 +51,7 @@
           </tr>
         </tbody>
       </table>
-      <p v-else-if="!unavailable && !scopeProblem" class="alarm-empty">{{ $t('layoutMonitor.emptyAlarms') }}</p>
+      <p v-else-if="!unavailable && !scopeProblem" class="alarm-empty">{{ $t(scopeBound ? 'layoutMonitor.emptyFilteredAlarms' : 'layoutMonitor.emptyAlarms') }}</p>
     </div>
   </div>
 </template>
@@ -51,6 +59,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AlarmEvent } from '../../types'
+import type { AlarmBatchOutcome } from '../../composables/alarmAckBatch'
+import AlarmBatchResult from '../AlarmBatchResult.vue'
 import { alarmMessage, alarmStateLabel, formatTime, levelLabel } from '../../utils'
 import WorkbenchTooltip from './WorkbenchTooltip.vue'
 
@@ -59,6 +69,8 @@ const props = defineProps<{
   regionId: string
   /** 区域绑定的设备/区域/画面名称，没有绑定时用区域标题 */
   context: string
+  /** true 表示列表只显示按区域/设备/画面筛选出的子集；false 表示全厂口径 */
+  scopeBound: boolean
   alarms: AlarmEvent[]
   ackableCount: number
   scopeProblem: string
@@ -67,11 +79,16 @@ const props = defineProps<{
   unavailable: boolean
   error: string
   ackBusy: boolean
+  ackProgress?: string
+  ackStopping?: boolean
+  ackOutcome?: AlarmBatchOutcome | null
   preview: boolean
   canAck: (alarm: AlarmEvent) => boolean
 }>()
 const emit = defineEmits<{
   ackVisible: []
+  stopAck: []
+  dismissAckOutcome: []
   ack: [alarm: AlarmEvent]
   openScreen: [alarm: AlarmEvent]
   keydown: [event: KeyboardEvent]
@@ -87,7 +104,11 @@ const headingId = computed(() => `alarm-heading-${props.regionId}`)
 .alarm-list { height: 100%; display: flex; flex-direction: column; overflow: hidden; font-size: 12px; container-type: inline-size; }
 .alarm-list-head { display: flex; align-items: center; flex-wrap: wrap; flex: 0 0 auto; gap: 4px 12px; min-height: 32px; }
 .alarm-context { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--console-text-secondary); font-weight: 400; }
+.alarm-scope { flex-shrink: 0; padding: 0 5px; border: 1px solid var(--console-border-strong); border-radius: 3px; color: var(--console-text-secondary); font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.alarm-scope.is-filtered { border-color: var(--console-accent); color: var(--console-accent); }
 .alarm-limit { color: var(--console-text-secondary); font-weight: 400; }
+.alarm-batch-progress { color: var(--console-text-secondary); font-weight: 400; }
+.console-batch-result { flex: 0 0 auto; padding: 4px 8px; background: var(--console-panel); }
 .alarm-all { flex-shrink: 0; padding: 2px; color: var(--console-link); text-underline-offset: 3px; }
 .alarm-error { margin: 0; padding: 4px 8px; color: #ffc9c9; background: #5c1a1a; }
 .alarm-table-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-color: #708298 #152238; }

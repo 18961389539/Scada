@@ -111,4 +111,23 @@ describe('usePolling', () => {
     expect(task).toHaveBeenCalledTimes(1)
     unmount()
   })
+
+  it('does not accumulate a catch-up burst after a long hidden period', async () => {
+    const task = vi.fn(async () => undefined)
+    const { unmount } = mountPolling(task, 1000)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(task).toHaveBeenCalledTimes(1)
+
+    hidden = true
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000)
+    expect(task).toHaveBeenCalledTimes(1)
+
+    hidden = false
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(task).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(task).toHaveBeenCalledTimes(3)
+    unmount()
+  })
 })

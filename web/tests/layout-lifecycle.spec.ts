@@ -52,7 +52,7 @@ test('saved drafts publish independently and rollback publishes history while pr
     runtimePage = await page.context().newPage()
     await runtimePage.goto(`/console/${id}`)
     await expect(runtimePage.locator('.console-title')).toHaveText(unique)
-    await expect(runtimePage.locator('[data-test="console-version"]')).toHaveText(`V${firstPublication}`)
+    await expect(runtimePage.locator('[data-test="console-version"]')).toHaveText(`运行版本 V${firstPublication}`)
 
     const savedResponse = await request.put(`/api/hmi/layouts/${id}`, { headers, data: { name: `${unique}-第二版`, document: document('新版导航'), revision: draft.revision } })
     expect(savedResponse.ok()).toBeTruthy()
@@ -84,11 +84,11 @@ test('saved drafts publish independently and rollback publishes history while pr
     await publicationRefresh
     await expect(runtimePage.locator('[data-test="console-update"]')).toBeVisible()
     await expect(runtimePage.locator('.console-title')).toHaveText(unique)
-    await expect(runtimePage.locator('[data-test="console-version"]')).toHaveText(`V${firstPublication}`)
+    await expect(runtimePage.locator('[data-test="console-version"]')).toHaveText(`运行版本 V${firstPublication}`)
     await runtimePage.locator('[data-test="console-update"] button').click()
     await runtimePage.locator('.el-message-box').getByRole('button', { name: /确定|确认/ }).click()
     await expect(runtimePage.locator('.console-title')).toHaveText(`${unique}-第二版`)
-    await expect(runtimePage.locator('[data-test="console-version"]')).toHaveText(`V${secondPublication}`)
+    await expect(runtimePage.locator('[data-test="console-version"]')).toHaveText(`运行版本 V${secondPublication}`)
 
     const preservedName = `${unique}-继续编辑的草稿`
     const preservedDocument = document('当前草稿不能被回退覆盖')

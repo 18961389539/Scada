@@ -271,6 +271,49 @@ describe('useAlarmsView', () => {
     unmount()
   })
 
+  it('reports confirmed counts by active/recovered state and keeps rejected ids retryable', async () => {
+    const { view, unmount } = await mountView()
+    const rows = [alarm(1), alarm(2), alarm(3)]
+    view.alarms.value = rows
+    view.selected.value = rows
+    mocks.queryPage.mockResolvedValue({ items: rows, total: rows.length, capped: false })
+    mocks.ack.mockImplementation(async (id: number) => {
+      if (id === 2) return { success: true, alarm: alarm(2, { ackTs: 10, endTs: 20 }) }
+      if (id === 3) throw new Error('server rejected')
+      return { success: true, alarm: alarm(1, { ackTs: 10 }) }
+    })
+
+    await view.batchAck()
+
+    expect(view.batchOutcome.value?.ok).toBe(2)
+    expect(view.batchOutcome.value?.active).toBe(1)
+    expect(view.batchOutcome.value?.recovered).toBe(1)
+    expect(view.batchOutcome.value?.failedIds).toEqual([3])
+    expect(view.batchOutcome.value?.timeouts).toEqual([])
+    unmount()
+  })
+
+  it('pauses acknowledge-and-next when refresh fails and resumes after the list loads', async () => {
+    const { view, unmount } = await mountView()
+    const rows = [alarm(1), alarm(2)]
+    view.alarms.value = rows
+    mocks.queryPage.mockRejectedValueOnce(new Error('refresh failed'))
+    view.openAck(rows[0])
+    await view.submitAck(true)
+
+    expect(view.ackDialog.visible).toBe(false)
+    expect(view.ackPaused.value).toMatchObject({ alarmId: 1, receipt: expect.stringContaining('已确认') })
+    expect(view.loadError.value).toBeTruthy()
+
+    mocks.queryPage.mockResolvedValue({ items: [rows[1]], total: 1, capped: false })
+    await view.resumePausedAck()
+
+    expect(view.ackPaused.value).toBeNull()
+    expect(view.ackDialog.visible).toBe(true)
+    expect(view.ackDialog.alarm?.id).toBe(2)
+    unmount()
+  })
+
   it('opens the ack dialog with keyboard A only for unacknowledged alarms', async () => {
     const { view, unmount } = await mountView()
     view.alarms.value = [alarm(1), alarm(2, { ackTs: 5 })]

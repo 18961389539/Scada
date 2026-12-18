@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AlarmEvent } from '../../types'
-import { applyConsoleAlarmPush, isConsoleLiveAlarm } from './alarmPush'
+import { applyConsoleAlarmPush, enqueueConsoleAlarmPush, isConsoleLiveAlarm } from './alarmPush'
 
 function alarm(partial: Partial<AlarmEvent> = {}): AlarmEvent {
   return {
@@ -44,5 +44,24 @@ describe('applyConsoleAlarmPush', () => {
     const applied = applyConsoleAlarmPush(rows, alarm({ id: 3, level: 'Info', startTs: 9_000 }), 2)
     expect(applied.truncated).toBe(true)
     expect(applied.alarms.map(item => item.id)).toEqual([1, 2])
+  })
+})
+
+describe('enqueueConsoleAlarmPush', () => {
+  it('bounds queued pushes and keeps only the latest state per alarm', () => {
+    const queue: AlarmEvent[] = []
+    for (let index = 0; index < 10_000; index++) {
+      enqueueConsoleAlarmPush(queue, alarm({ id: index % 350, message: `v${index}` }), 200)
+      expect(queue.length).toBeLessThanOrEqual(200)
+    }
+    expect(queue).toHaveLength(200)
+    expect(new Set(queue.map(item => item.id)).size).toBe(200)
+    expect(queue.find(item => item.id === 0)?.message).toBe(`v${Math.floor(9999 / 350) * 350}`)
+  })
+
+  it('replaces an earlier queued update for the same alarm instead of duplicating it', () => {
+    const queue = [alarm({ id: 1, message: 'first' }), alarm({ id: 2, message: 'other' })]
+    enqueueConsoleAlarmPush(queue, alarm({ id: 1, message: 'second' }), 200)
+    expect(queue.map(item => [item.id, item.message])).toEqual([[2, 'other'], [1, 'second']])
   })
 })

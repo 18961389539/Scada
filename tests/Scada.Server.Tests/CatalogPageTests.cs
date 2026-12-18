@@ -214,6 +214,38 @@ public sealed class CatalogPageTests(AuthorizationTests.Site site) : IClassFixtu
         Assert.Equal(1, int.Parse(Header(included, "X-Abnormal-Count")));
     }
 
+    [Fact]
+    public async Task TagPageSeparatesBadQualityStaleAndMissingCounts()
+    {
+        using var admin = await site.ClientAsync("admin");
+        var prefix = "anomaly-" + Guid.NewGuid().ToString("N")[..8];
+        var goodId = await CreateTag(admin, site.DeviceA, prefix + "-good");
+        var staleId = await CreateTag(admin, site.DeviceA, prefix + "-stale");
+        await CreateTag(admin, site.DeviceA, prefix + "-missing");
+        var cache = site.Services.GetRequiredService<IRealtimeCache>();
+        cache.Set(new TagValue(goodId, 1, TagQuality.Good, ScadaTime.NowMs()));
+        cache.Set(new TagValue(staleId, 2, TagQuality.Good, ScadaTime.NowMs() - 60_000));
+
+        using var all = await admin.GetAsync($"/api/tags?take=10&search={Uri.EscapeDataString(prefix)}");
+        Assert.Equal(1, int.Parse(Header(all, "X-Abnormal-Count")));
+        Assert.Equal(0, int.Parse(Header(all, "X-Bad-Quality-Count")));
+        Assert.Equal(1, int.Parse(Header(all, "X-Stale-Count")));
+        Assert.Equal(1, int.Parse(Header(all, "X-Missing-Count")));
+
+        using var stale = await admin.GetAsync($"/api/tags?take=10&state=stale&search={Uri.EscapeDataString(prefix)}");
+        Assert.Equal(staleId, Assert.Single(await stale.Content.ReadFromJsonAsync<JsonElement[]>() ?? []).GetProperty("id").GetInt32());
+        using var missing = await admin.GetAsync($"/api/tags?take=10&state=missing&search={Uri.EscapeDataString(prefix)}");
+        Assert.Single(await missing.Content.ReadFromJsonAsync<JsonElement[]>() ?? []);
+
+        using var summary = await admin.GetAsync($"/api/tags/anomaly-summary?groupBy=device&search={Uri.EscapeDataString(prefix)}");
+        summary.EnsureSuccessStatusCode();
+        var group = Assert.Single(await summary.Content.ReadFromJsonAsync<JsonElement[]>() ?? []);
+        Assert.Equal(3, group.GetProperty("total").GetInt32());
+        Assert.Equal(0, group.GetProperty("badQuality").GetInt32());
+        Assert.Equal(1, group.GetProperty("stale").GetInt32());
+        Assert.Equal(1, group.GetProperty("missing").GetInt32());
+    }
+
     private static async Task CreateDevice(HttpClient admin, string name, int area)
     {
         using var response = await admin.PostAsJsonAsync("/api/devices", AuthorizationTests.Site.DeviceRequest(name, area));

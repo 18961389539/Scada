@@ -99,8 +99,8 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
     private async Task<int> TagAsync(HttpClient admin, string name, int? device = null) =>
         (await Ok(await admin.PostAsJsonAsync("/api/tags", _site.TagBody(device ?? _site.DeviceA, name + U())))).GetProperty("id").GetInt32();
     private static object Point(bool confirm = false, bool dual = false, string? permit = null, string? permitMessage = null, double? min = null, double? max = null, double? step = null,
-        string? feedback = null, int feedbackMs = 10000) =>
-        new { requireConfirm = confirm, dualApproval = dual, approvalTimeoutSec = 300, permitExpression = permit, permitMessage, limitMin = min, limitMax = max, maxStep = step, feedbackExpression = feedback, feedbackTimeoutMs = feedbackMs };
+        string? feedback = null, int feedbackMs = 10000, bool freshReference = false) =>
+        new { requireConfirm = confirm, requireFreshReference = freshReference, dualApproval = dual, approvalTimeoutSec = 300, permitExpression = permit, permitMessage, limitMin = min, limitMax = max, maxStep = step, feedbackExpression = feedback, feedbackTimeoutMs = feedbackMs };
     private static async Task<JsonElement> WriteAsync(HttpClient c, int tag, double value, bool confirmed = true)
     {
         if (confirmed) await Ok(await c.PostAsJsonAsync("/api/control/check", new { tagId = tag, value }));
@@ -391,5 +391,23 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
             await db.SaveChangesAsync();
             await runtime.SaveChangesAsync();
         }
+    }
+
+    [Fact]
+    public async Task RequireFreshReferenceBlocksMissingAndStaleValues()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var tag = await TagAsync(admin, "参考值");
+        await Ok(await admin.PutAsJsonAsync($"/api/control/points/{tag}", Point(freshReference: true)));
+
+        static List<string> Refusals(JsonElement check) =>
+            check.GetProperty("refusals").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Contains(Refusals(await Ok(await op.PostAsJsonAsync("/api/control/check", new { tagId = tag, value = 1 }))), x => x.Contains("参考值不可用"));
+
+        Set(tag, 5);
+        Assert.Empty(Refusals(await Ok(await op.PostAsJsonAsync("/api/control/check", new { tagId = tag, value = 1 }))));
+
+        _site.Services.GetRequiredService<IRealtimeCache>().Set(new TagValue(tag, 5, TagQuality.Good, ScadaTime.NowMs() - 60_000));
+        Assert.Contains(Refusals(await Ok(await op.PostAsJsonAsync("/api/control/check", new { tagId = tag, value = 1 }))), x => x.Contains("参考值不可用"));
     }
 }

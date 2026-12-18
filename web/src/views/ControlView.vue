@@ -19,21 +19,39 @@
     <el-alert v-if="mobileBlocked" type="warning" :closable="false" show-icon :title="$t('screenRuntime.mobileControlBlocked')" data-test="mobile-control-blocked" style="margin-bottom: 8px" />
     <el-tabs v-model="tab">
       <el-tab-pane :label="$t('controlView.pendingApproval2', [pending.length])" name="requests">
+        <div class="toolbar request-filters" data-test="request-filters">
+          <el-input v-model="requestFilters.search" clearable :placeholder="$t('controlFilters.searchPlaceholder')" style="width: 210px" data-test="request-filter-search" />
+          <el-select v-model="requestFilters.areaId" clearable :placeholder="$t('controlFilters.allAreas')" style="width: 130px" data-test="request-filter-area">
+            <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+          </el-select>
+          <el-select v-model="requestFilters.kind" clearable :placeholder="$t('controlFilters.allKinds')" style="width: 130px" data-test="request-filter-kind">
+            <el-option value="command" :label="$t('controlFilters.kindCommand')" />
+            <el-option value="recipe" :label="$t('controlFilters.kindRecipe')" />
+            <el-option value="sequence" :label="$t('controlFilters.kindSequence')" />
+          </el-select>
+          <el-select v-model="requestFilters.requester" clearable filterable :placeholder="$t('controlFilters.allRequesters')" style="width: 150px" data-test="request-filter-requester">
+            <el-option v-for="name in requesters" :key="name" :label="name" :value="name" />
+          </el-select>
+          <el-button v-if="hasRequestFilters" data-test="request-filter-clear" @click="clearRequestFilters">{{ $t('controlFilters.clearFilters') }}</el-button>
+          <span class="spacer" />
+          <span class="tiny muted" data-test="request-filter-count">{{ $t('controlFilters.filteredCount', [filteredRequests.length, requests.length]) }}</span>
+        </div>
         <p v-if="orderedRequests.length" class="tiny muted control-kbd-hint" data-test="control-kbd-hint">{{ $t('controlUx.kbdRequests') }}</p>
-        <el-table :data="orderedRequests" size="small" row-key="request.id" data-test="control-requests" :row-class-name="requestRowClass" :empty-text="loadError && !requests.length ? loadError : $t('controlView.noApprovalRequests')">
+        <el-table :data="filteredRequests" size="small" row-key="request.id" data-test="control-requests" :row-class-name="requestRowClass" :empty-text="requestEmptyText">
           <el-table-column :label="$t('controlView.content')" min-width="220" show-overflow-tooltip><template #default="{ row }">
-            <span v-if="row.request.kind === 'command'">{{ tagName(row.request.tagId) }} ← <strong>{{ row.request.value }}</strong></span>
+            <span v-if="row.request.kind === 'command'">{{ tagName(row.request.tagId) }} ← <strong>{{ row.request.text ?? row.request.value }}</strong></span>
             <span v-else-if="row.request.kind === 'recipe'">{{ $t('controlView.recipeV', [row.recipe?.recipeName, row.recipe?.version]) }}
               <div v-for="r in row.recipe?.results ?? []" :key="r.key" class="tiny">{{ r.name }} ← <strong>{{ r.target }}</strong></div></span>
             <span v-else>{{ $t('controlView.sequence', [row.sequenceName]) }}</span>
             <div class="tiny muted">{{ row.request.source }}</div>
           </template></el-table-column>
           <el-table-column :label="$t('controlView.request')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.request.requestedBy }} · {{ formatTime(row.request.requestedTs) }}</span></template></el-table-column>
-          <el-table-column :label="$t('controlView.remaining')" width="120" data-test="request-expiry" show-overflow-tooltip><template #default="{ row }">
+          <el-table-column :label="$t('controlView.remaining')" width="160" data-test="request-expiry" show-overflow-tooltip><template #default="{ row }">
             <span v-if="row.request.status === 'Pending'" class="tiny" :class="expiringSoon(row.request.expiresTs) ? 'tag-fail' : 'muted'">
               {{ remaining(row.request.expiresTs) }}
             </span>
-            <span v-else class="muted tiny">-</span>
+            <el-tag v-if="requestStatus(row.request) === 'Pending' && expiringSoon(row.request.expiresTs)" size="small" type="danger" data-test="request-expiring">{{ $t('controlFilters.expiringSoon') }}</el-tag>
+            <span v-if="row.request.status !== 'Pending'" class="muted tiny">-</span>
           </template></el-table-column>
           <el-table-column :label="$t('controlView.status')" width="100" show-overflow-tooltip>
             <template #default="{ row }">
@@ -137,7 +155,13 @@
           </el-table-column>
           <el-table-column :label="$t('controlView.steps')" min-width="320" show-overflow-tooltip><template #default="{ row }">
             <div v-for="s in row.steps" :key="s.index" class="tiny">
-              <el-tag size="small" :class="{ 'tag-quiet': listedType(stepType, s.status) == null }" :type="listedType(stepType, s.status)">{{ stepLabels[s.status] ?? s.status }}</el-tag> {{ s.stepId ?? s.index }}. {{ s.name }}<span v-if="(s.executions ?? 0) > 1" class="muted">{{ $t('controlView.times2', [s.executions]) }}</span> <span class="muted">{{ s.message }}</span>
+              <el-tag
+                  size="small" :class="{ 'tag-quiet': listedType(stepType, s.status) == null }"
+                  :type="listedType(stepType, s.status)"
+                >{{ stepLabels[s.status] ?? s.status }}</el-tag>
+                {{ s.stepId ?? s.index }}. {{ s.name }}
+                <span v-if="(s.executions ?? 0) > 1" class="muted">{{ $t('controlView.times2', [s.executions]) }}</span>
+                <span class="muted">{{ s.message }}</span>
             </div>
           </template></el-table-column>
           <el-table-column :label="$t('controlView.execute')" min-width="170" show-overflow-tooltip>
@@ -172,9 +196,53 @@
           </template></el-table-column>
         </el-table>
       </el-tab-pane>
+
+      <el-tab-pane :label="$t('controlAudit.tab')" name="audit">
+        <div class="toolbar audit-filters">
+          <el-select v-model="auditFilter.areaId" clearable :placeholder="$t('controlFilters.allAreas')" style="width: 130px" data-test="audit-area">
+            <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
+          </el-select>
+          <el-select v-model="auditFilter.category" clearable :placeholder="$t('controlAudit.allCategories')" style="width: 130px" data-test="audit-category">
+            <el-option value="lockout" :label="$t('controlAudit.categoryLockout')" />
+            <el-option value="mode" :label="$t('controlAudit.categoryMode')" />
+            <el-option value="request" :label="$t('controlAudit.categoryRequest')" />
+            <el-option value="sequence" :label="$t('controlAudit.categorySequence')" />
+            <el-option value="control" :label="$t('controlAudit.categoryControl')" />
+          </el-select>
+          <el-date-picker v-model="auditRange" type="datetimerange" :start-placeholder="$t('controlAudit.fromTime')" :end-placeholder="$t('controlAudit.toTime')" style="width: 340px" data-test="audit-range" />
+          <el-input v-model="auditFilter.keyword" clearable :placeholder="$t('controlAudit.keywordPlaceholder')" style="width: 180px" data-test="audit-keyword" @keyup.enter="loadAudit(1)" />
+          <el-button :loading="auditLoading" data-test="audit-refresh" @click="loadAudit(auditPage)">{{ $t('controlView.refresh') }}</el-button>
+          <el-button type="primary" :loading="auditExporting" :disabled="!auditRows.length" data-test="audit-export" @click="exportAudit">{{ $t('controlAudit.exportCsv') }}</el-button>
+        </div>
+        <el-alert v-if="auditError" :title="auditError" type="error" :closable="false" show-icon data-test="audit-error" style="margin-bottom: 8px" />
+        <el-table :data="auditRows" size="small" row-key="id" data-test="audit-table" :empty-text="auditLoading ? $t('controlAudit.loading') : $t('controlAudit.empty')">
+          <el-table-column :label="$t('controlAudit.time')" width="160" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+          <el-table-column :label="$t('controlAudit.area')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.areaName || '—' }}</template></el-table-column>
+          <el-table-column :label="$t('controlAudit.category')" width="100" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag
+                size="small" :class="{ 'tag-quiet': !auditCategoryType[row.category] }"
+                :type="auditCategoryType[row.category]"
+              >{{ auditCategoryLabel(row.category) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="userName" :label="$t('controlAudit.operator')" width="110" show-overflow-tooltip />
+          <el-table-column prop="action" :label="$t('controlAudit.action')" min-width="200" show-overflow-tooltip />
+          <el-table-column :label="$t('controlAudit.result')" min-width="180" show-overflow-tooltip><template #default="{ row }">
+            <div>{{ row.result || '—' }}</div>
+            <div v-if="row.newValue" class="tiny muted">{{ row.newValue }}</div>
+          </template></el-table-column>
+        </el-table>
+        <el-pagination :current-page="auditPage" :page-size="auditPageSize" :total="auditTotal" layout="total, prev, pager, next" hide-on-single-page data-test="audit-pagination" @update:current-page="loadAudit" />
+      </el-tab-pane>
     </el-tabs>
   </div>
 
+  <ControlApprovalDialog
+    v-model:visible="approvalVisible" :row="approvalRow" :mode="approvalMode" :sequence="approvalSequence"
+    :tag-label="approvalMeta.tagLabel" :device-label="approvalMeta.deviceLabel" :area-label="approvalMeta.areaLabel"
+    :tag-name="tagName" :describe-step="describeStep" :saving="approvalSaving" :error="approvalError" @submit="submitDecision"
+  />
   <ControlPointDialog ref="pointDialog" :points="points" :tag-name="tagName" @saved="reloadPoints" />
 
   <SequenceEditorDialog ref="sequenceDialog" :areas="configurableAreas" :tags="configurableTags" :tag-name="tagName" :describe-step="describeStep" @saved="reloadSequences" />
@@ -242,7 +310,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled } from '@element-plus/icons-vue'
 import { areaApi, deviceApi, tagApi } from '../api'
-import { controlApi, type ControlLockout, type ControlPoint, type ControlRequest, type ControlRun, type ControlSequence, type ControlStep, type ControlStepResult, type DeviceControlState } from '../api/control'
+import { controlApi, type ControlAuditRow, type ControlLockout, type ControlPoint, type ControlRequest, type ControlRun, type ControlSequence, type ControlStep, type ControlStepResult, type DeviceControlState } from '../api/control'
 import { isPendingControlRequest, usePendingApprovals } from '../composables/pendingApprovals'
 import { commandErrorMessage, continueFrom, errorMessage } from '../api/http'
 import type { RecipeDownload } from '../api/recipes'
@@ -251,6 +319,7 @@ import { controlBlockedOnMobile, loadClientPolicy } from '../mobile'
 import { can } from '../access/policies'
 import { useAuthStore } from '../stores/auth'
 import ControlPointDialog from '../components/control/ControlPointDialog.vue'
+import ControlApprovalDialog from '../components/control/ControlApprovalDialog.vue'
 import { whenMounted } from '../composables/whenMounted'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import { usePolling } from '../composables/usePolling'
@@ -283,7 +352,7 @@ function canRemoveLock(row: ControlLockout): boolean {
   if (canConfigureArea(area)) return true
   return canControlArea(area) && row.placedByUserId != null && row.placedByUserId === auth.user?.id
 }
-const controlTabs = ['requests', 'lockouts', 'modes', 'sequences', 'points'] as const
+const controlTabs = ['requests', 'lockouts', 'modes', 'sequences', 'points', 'audit'] as const
 type ControlTab = typeof controlTabs[number]
 const route = useRoute()
 const router = useRouter()
@@ -301,6 +370,7 @@ watch(tab, value => {
   const query = { ...route.query }
   if (value === 'requests') delete query.tab
   else query.tab = value
+  if (value === 'audit' && !auditLoaded.value) void loadAudit(1)
   if ((route.query.tab ?? undefined) === (query.tab ?? undefined)) return
   void router.replace({ query })
 })
@@ -342,6 +412,68 @@ const orderedRequests = computed(() => {
   return [...waiting, ...rest]
 })
 const deciding = reactive(new Set<string>())
+const approvalVisible = ref(false), approvalRow = ref<ControlRequestRow | null>(null), approvalMode = ref<'approve' | 'reject'>('approve')
+const approvalSaving = ref(false), approvalError = ref('')
+const approvalSequence = computed(() => {
+  const id = approvalRow.value?.request.sequenceId
+  return id != null ? sequences.value.find(seq => seq.id === id) ?? null : null
+})
+const approvalMeta = computed(() => {
+  const row = approvalRow.value
+  if (!row) return { tagLabel: '', deviceLabel: '', areaLabel: '' }
+  const r = row.request
+  const tagId = r.tagId ?? row.recipe?.results?.[0]?.tagId ?? null
+  const tag = tagId != null ? tags.value.find(item => item.id === tagId) : undefined
+  const device = tag?.deviceId != null ? devices.value.find(item => item.id === tag.deviceId) : undefined
+  const areaId = requestAreaId(row)
+  return {
+    tagLabel: tagId != null ? tagName(tagId) : '',
+    deviceLabel: device?.name ?? (tag?.deviceId != null ? `#${tag.deviceId}` : ''),
+    areaLabel: areaId != null ? areas.value.find(item => item.id === areaId)?.name ?? `#${areaId}` : ''
+  }
+})
+const requestFilters = reactive<{ search: string; areaId: number | null; kind: string; requester: string }>({ search: '', areaId: null, kind: '', requester: '' })
+const requesters = computed(() => [...new Set(requests.value.map(row => row.request.requestedBy).filter(Boolean))].sort((a, b) => a.localeCompare(b)))
+function requestAreaId(row: ControlRequestRow): number | null {
+  const r = row.request
+  if (r.kind === 'command' && r.tagId != null) return tagArea(r.tagId) ?? null
+  if (r.kind === 'recipe') return row.recipe?.areaId ?? (row.recipe?.results?.[0]?.tagId != null ? tagArea(row.recipe.results[0].tagId) ?? null : null)
+  if (r.kind === 'sequence' && r.sequenceId != null) return sequences.value.find(seq => seq.id === r.sequenceId)?.areaId ?? null
+  return null
+}
+const hasRequestFilters = computed(() => !!(requestFilters.search.trim() || requestFilters.areaId != null || requestFilters.kind || requestFilters.requester))
+const filteredRequests = computed(() => {
+  const keyword = requestFilters.search.trim().toLowerCase()
+  return orderedRequests.value.filter(row => {
+    if (requestFilters.areaId != null && requestAreaId(row) !== requestFilters.areaId) return false
+    if (requestFilters.kind && row.request.kind !== requestFilters.kind) return false
+    if (requestFilters.requester && row.request.requestedBy !== requestFilters.requester) return false
+    if (!keyword) return true
+    const haystack = [
+      row.request.id, row.request.source, row.request.requestedBy, row.sequenceName ?? '',
+      row.recipe?.recipeName ?? '', row.request.tagId != null ? tagName(row.request.tagId) : '', describeRequest(row)
+    ].join(' ').toLowerCase()
+    return haystack.includes(keyword)
+  })
+})
+const requestEmptyText = computed(() => loadError.value && !requests.value.length
+  ? loadError.value
+  : hasRequestFilters.value ? tr('controlFilters.noMatches') : tr('controlView.noApprovalRequests'))
+function clearRequestFilters(): void {
+  requestFilters.search = ''; requestFilters.areaId = null; requestFilters.kind = ''; requestFilters.requester = ''
+}
+// 现场值临近过期的待复核请求只提醒一次，避免每秒重复打断。
+const remindedRequests = new Set<string>()
+function checkExpiryReminders(): void {
+  for (const row of requests.value) {
+    const r = row.request
+    if (requestStatus(r) !== 'Pending') continue
+    const ms = r.expiresTs - now.value
+    if (ms <= 0 || ms > 60_000 || remindedRequests.has(r.id)) continue
+    remindedRequests.add(r.id)
+    ElMessage.warning({ message: tr('controlFilters.expiryReminder', [describeRequest(row), remaining(r.expiresTs)]), duration: 8000, showClose: true })
+  }
+}
 
 // 双人复核有有效期（expiresTs），此前前端完全没展示：审批人不知道还剩多久
 const now = ref(Date.now())
@@ -364,7 +496,7 @@ function expiringSoon(expiresTs: number): boolean {
 // 审批弹窗里要能看见「在批什么」，否则模态框遮住表格后只能盲批
 function describeRequest(row: ControlRequestRow): string {
   const r = row.request
-  if (r.kind === 'command') return `${tagName(r.tagId)} ← ${r.value ?? ''}`
+  if (r.kind === 'command') return `${tagName(r.tagId)} ← ${r.text ?? r.value ?? ''}`
   if (r.kind === 'recipe') return `${row.recipe?.recipeName ?? ''} v${row.recipe?.version ?? ''}`
   return row.sequenceName ?? ''
 }
@@ -382,6 +514,7 @@ function listedType(map: Record<string, 'warning' | 'danger' | 'info' | undefine
   return Object.hasOwn(map, key) ? map[key] : 'info'
 }
 const deviceName = (id: number | null) => devices.value.find(x => x.id === id)?.name ?? `#${id}`
+const areaName = (id: number | null | undefined) => id == null ? '' : areas.value.find(x => x.id === id)?.name ?? `#${id}`
 function tagName(id: number | null): string {
   const t = tags.value.find(x => x.id === id); if (!t) return `#${id}`
   return t.deviceId ? `${deviceName(t.deviceId)}/${t.name}` : t.name
@@ -460,34 +593,56 @@ function rejectMobileControl(): boolean {
   return true
 }
 
-async function decide(row: ControlRequestRow, approve: boolean): Promise<void> {
+function decide(row: ControlRequestRow, approve: boolean): void {
   if (rejectMobileControl()) return
   const r = row.request
   if (disposed || deciding.has(r.id) || !requestIsCurrent(r.id) || (approve && row.mine)) return
+  approvalRow.value = row
+  approvalMode.value = approve ? 'approve' : 'reject'
+  approvalError.value = ''
+  approvalVisible.value = true
+}
+
+async function submitDecision(comment: string): Promise<void> {
+  const row = approvalRow.value
+  if (!row || approvalSaving.value) return
+  if (rejectMobileControl()) return
+  const r = row.request
+  const approve = approvalMode.value === 'approve'
+  if (disposed || deciding.has(r.id) || !requestIsCurrent(r.id) || (approve && row.mine)) {
+    approvalVisible.value = false
+    actionError.value = tr('operationsReview.requestChanged')
+    return
+  }
+  if (!approve && !comment.trim()) {
+    approvalError.value = row.mine ? tr('controlApproval.withdrawReasonRequired') : tr('controlApproval.rejectReasonRequired')
+    return
+  }
   deciding.add(r.id)
+  approvalSaving.value = true
+  approvalError.value = ''
+  approvalVisible.value = false
   try {
-    // 弹窗会遮住表格：把请求摘要与剩余有效期带进来，避免看不到详情只能盲批
-    const summary = tr('controlView.requestSummary', [describeRequest(row), r.requestedBy, formatTime(r.requestedTs), remaining(r.expiresTs)])
-    const prompt = approve ? `${summary} — ${tr('controlView.verifyTargetFieldBeforeApproving')}` : `${summary} — ${tr('controlView.note')}`
-    let comment = ''
-    try { comment = (await ElMessageBox.prompt(prompt, approve ? tr('controlView.approveExecution') : tr('controlView.rejectedWithdrawn'), { inputValue: '', confirmButtonText: approve ? tr('controlView.approve') : tr('controlView.ok') })).value ?? '' }
-    catch { return }
-    if (disposed) return
-    if (!requestIsCurrent(r.id)) { actionError.value = tr('operationsReview.requestChanged'); return }
-    // 批准即下发命令，超时同样要知道「可能已经执行了」
+    // 弹窗打开期间列表可能已变化：提交前再按当前待复核顺序计算下一条。
     const queue = orderedRequests.value.filter(item => requestStatus(item.request) === 'Pending').map(item => item.request.id)
     const decided = await guardCommand(async () => {
       if (approve) {
-        const result = await controlApi.approve(r.id, comment)
+        const result = await controlApi.approve(r.id, comment.trim())
         if (result.runId) ElMessage.success(tr('controlView.sequenceStartedRun', [result.runId]))
         else if (r.kind === 'recipe') ElMessage.success(result.request.resultMessage ?? tr('controlView.approvedDownloadingRecipe'))
         else if (result.result?.success) ElMessage.success(tr('controlView.executedReadBack', [result.result.readBack]))
         else actionError.value = result.result?.message ?? result.request.resultMessage ?? tr('controlView.executionFailed')
-      } else await controlApi.reject(r.id, comment)
+      } else await controlApi.reject(r.id, comment.trim())
     }, tr('controlView.operationFailed'), actionError)
+    approvalVisible.value = false
     await refresh()
     if (decided && !disposed) focusAfterDecision(r.id, queue)
-  } finally { deciding.delete(r.id) }
+  } catch (e) {
+    approvalError.value = errorMessage(e, tr('controlView.operationFailed'))
+  } finally {
+    deciding.delete(r.id)
+    approvalSaving.value = false
+  }
 }
 
 function focusAfterDecision(currentId: string, queue: string[]): void {
@@ -720,14 +875,27 @@ function stepsSummary(steps: ControlStep[]): string { return steps.map(s => `${s
 function startAsBatch(row: ControlSequence): void {
   void router.push({ path: '/production/batches', query: { sequenceId: String(row.id) } })
 }
+function overlappingAreaRuns(areaId: number, sequenceId: number, checkStart?: { runningInArea?: { id: number; sequenceId: number; sequenceName: string; startedBy: string }[] } | null): { id: number; sequenceName: string; startedBy: string }[] {
+  const found = new Map<number, { id: number; sequenceName: string; startedBy: string }>()
+  for (const run of checkStart?.runningInArea ?? []) {
+    if (run.sequenceId !== sequenceId) found.set(run.id, { id: run.id, sequenceName: run.sequenceName, startedBy: run.startedBy })
+  }
+  for (const run of runs.value) {
+    if (run.status === 'Running' && run.areaId === areaId && run.sequenceId !== sequenceId) {
+      found.set(run.id, { id: run.id, sequenceName: run.sequenceName, startedBy: run.startedBy })
+    }
+  }
+  return [...found.values()]
+}
 async function startSequence(row: ControlSequence): Promise<void> {
   if (rejectMobileControl()) return
   const key = `start:${row.id}`
   if (actionBusy.has(key)) return
   actionBusy.add(key)
   try {
+    let preflight: Awaited<ReturnType<typeof controlApi.checkStart>>
     try {
-      const preflight = await controlApi.checkStart(row.id)
+      preflight = await controlApi.checkStart(row.id)
       if (preflight.ok === false || (preflight.refusals?.length ?? 0) > 0) {
         actionError.value = preflight.refusals?.join('；') || tr('controlView.startPreflightFailed')
         return
@@ -735,6 +903,16 @@ async function startSequence(row: ControlSequence): Promise<void> {
     } catch (e) {
       actionError.value = errorMessage(e, tr('controlView.startPreflightFailed'))
       return
+    }
+    // 同一区域已有运行中的顺控时，要求操作员确认后才能继续，避免两条序列同时操作同一设备。
+    const overlapping = overlappingAreaRuns(row.areaId, row.id, preflight)
+    if (overlapping.length) {
+      const runningText = overlapping.map(run => `#${run.id} ${run.sequenceName}（${run.startedBy}）`).join('、')
+      try {
+        await ElMessageBox.confirm(tr('controlFilters.areaRunningMessage', [areaName(row.areaId), runningText]), tr('controlFilters.areaRunningTitle'), {
+          type: 'warning', confirmButtonText: tr('controlFilters.continueRun'), cancelButtonText: tr('controlView.cancel')
+        })
+      } catch { return }
     }
     const text = row.steps.map(s => `${s.id}. ${s.name}：${describeStep(s)}`).join('；')
     try { await ElMessageBox.confirm(text, tr('controlView.runSequence', [row.name, row.dualApproval ? tr('controlView.dualApprovalRequired') : '']), { type: 'warning', confirmButtonText: row.dualApproval ? tr('controlView.submitApproval') : tr('controlView.confirmExecution') }) } catch { return }
@@ -763,12 +941,107 @@ async function abort(row: ControlRun): Promise<void> {
   await guardCommand(() => controlApi.abort(row.id), tr('controlView.abortFailed'), actionError); await refresh()
 }
 
+// 操作许可审计：集中查看挂牌/摘牌、控制权切换、复核结果、顺控与写入留痕，可按区域和时间导出。
+const auditFilter = reactive<{ areaId: number | null; category: string; keyword: string }>({ areaId: null, category: '', keyword: '' })
+const auditRange = ref<[Date, Date] | null>([new Date(Date.now() - 7 * 24 * 3600 * 1000), new Date()])
+const auditRows = ref<ControlAuditRow[]>([]), auditTotal = ref(0), auditPage = ref(1), auditPageSize = 50
+const auditLoading = ref(false), auditExporting = ref(false), auditError = ref(''), auditLoaded = ref(false)
+let auditSeq = 0, auditKeywordTimer: ReturnType<typeof setTimeout> | undefined
+const auditCategoryType: Record<string, 'danger' | 'warning' | 'info' | 'success' | undefined> = {
+  lockout: 'danger', mode: 'warning', request: 'info', sequence: undefined, control: undefined
+}
+function auditCategoryLabel(category: string): string {
+  const keys: Record<string, string> = {
+    lockout: 'controlAudit.categoryLockout', mode: 'controlAudit.categoryMode',
+    request: 'controlAudit.categoryRequest', sequence: 'controlAudit.categorySequence', control: 'controlAudit.categoryControl'
+  }
+  return tr(keys[category] ?? 'controlAudit.categoryOther')
+}
+function auditParams() {
+  const from = auditRange.value?.[0]?.getTime(), to = auditRange.value?.[1]?.getTime()
+  return {
+    from: from != null && Number.isFinite(from) ? from : undefined,
+    to: to != null && Number.isFinite(to) ? to : undefined,
+    areaId: auditFilter.areaId ?? undefined,
+    category: auditFilter.category || undefined,
+    keyword: auditFilter.keyword.trim() || undefined
+  }
+}
+async function loadAudit(page = 1): Promise<void> {
+  const seq = ++auditSeq
+  auditPage.value = page
+  auditLoading.value = true
+  auditError.value = ''
+  try {
+    const result = await controlApi.audit({ ...auditParams(), page, pageSize: auditPageSize })
+    if (disposed || seq !== auditSeq) return
+    auditRows.value = Array.isArray(result.items) ? result.items : []
+    auditTotal.value = result.total ?? auditRows.value.length
+    auditLoaded.value = true
+  } catch (e) {
+    if (!disposed && seq === auditSeq) auditError.value = errorMessage(e, tr('controlAudit.loadFailed'))
+  } finally {
+    if (seq === auditSeq) auditLoading.value = false
+  }
+}
+function csvCell(value: unknown): string {
+  const text = value == null ? '' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+async function exportAudit(): Promise<void> {
+  if (auditExporting.value) return
+  auditExporting.value = true
+  auditError.value = ''
+  try {
+    const all: ControlAuditRow[] = []
+    let page = 1, total = 0
+    do {
+      const result = await controlApi.audit({ ...auditParams(), page, pageSize: 1000 })
+      total = result.total ?? 0
+      all.push(...(result.items ?? []))
+      if (!result.items?.length) break
+      page++
+    } while (all.length < total && page <= 20)
+    const header = [
+      tr('controlAudit.time'), tr('controlAudit.area'), tr('controlAudit.category'), tr('controlAudit.operator'),
+      tr('controlAudit.action'), tr('controlAudit.result'), tr('controlAudit.oldValue'), tr('controlAudit.newValue'), tr('controlAudit.details')
+    ]
+    const lines = [header, ...all.map(row => [
+      formatTime(row.ts), row.areaName ?? '', auditCategoryLabel(row.category), row.userName, row.action, row.result ?? '',
+      row.oldValue ?? '', row.newValue ?? '', row.details ?? ''
+    ])].map(cells => cells.map(csvCell).join(','))
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `control-audit-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.csv`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    ElMessage.success(tr('controlAudit.exported', [all.length]))
+  } catch (e) {
+    auditError.value = errorMessage(e, tr('controlAudit.loadFailed'))
+  } finally {
+    auditExporting.value = false
+  }
+}
+watch(() => [auditFilter.areaId, auditFilter.category, auditRange.value?.[0]?.getTime(), auditRange.value?.[1]?.getTime()], () => {
+  if (tab.value === 'audit') void loadAudit(1)
+})
+watch(() => auditFilter.keyword, () => {
+  if (tab.value !== 'audit') return
+  if (auditKeywordTimer) clearTimeout(auditKeywordTimer)
+  auditKeywordTimer = setTimeout(() => { auditKeywordTimer = undefined; void loadAudit(1) }, 400)
+})
+
 // 运行中的流程要秒级进度；没有运行项时只走本地时钟，不发请求。
 // 例外：停在「顺控」页时每 5 秒查一次——运行可能是别人启动的，或在本页打开之后才开始的。
 // 只在「本地已经有 Running」时才轮询，会让这些运行在本页彻底不可见，失败也不会冒出来。
 let lastRunSync = 0
 usePolling(async () => {
   now.value = Date.now()
+  checkExpiryReminders()
   const running = runs.value.some(x => x.status === 'Running')
   // 弹窗打开期间，列表只给摘要；运行中的详情单独刷新，才能看到最近几次执行。
   if (runFlowVisible.value && runFlowId.value != null && (running || runFlow.value?.status === 'Running')) void loadRunDetail(runFlowId.value)
@@ -794,7 +1067,7 @@ function runRowClass({ row }: { row: ControlRun }): string {
   return tab.value === 'sequences' && focusedKey.value === `run:${row.id}` ? 'control-row-focused' : ''
 }
 function focusRows(): { key: string }[] {
-  if (tab.value === 'requests') return orderedRequests.value.map(row => ({ key: row.request.id }))
+  if (tab.value === 'requests') return filteredRequests.value.map(row => ({ key: row.request.id }))
   if (tab.value === 'lockouts') return lockouts.value.map(row => ({ key: String(row.id) }))
   if (tab.value === 'sequences') return runs.value.map(row => ({ key: `run:${row.id}` }))
   return []
@@ -822,8 +1095,8 @@ function onInteractiveElement(): boolean {
 }
 function activateFocusedRow(): void {
   if (tab.value === 'requests') {
-    const row = orderedRequests.value.find(item => item.request.id === focusedKey.value)
-    if (row && requestStatus(row.request) === 'Pending') void decide(row, !row.mine)
+    const row = filteredRequests.value.find(item => item.request.id === focusedKey.value)
+    if (row && requestStatus(row.request) === 'Pending') decide(row, !row.mine)
     return
   }
   if (tab.value === 'lockouts') {
@@ -856,8 +1129,8 @@ function onControlKeyboard(event: KeyboardEvent): void {
     return
   }
   if ((event.key === 'r' || event.key === 'R') && tab.value === 'requests' && !onInteractiveElement()) {
-    const row = orderedRequests.value.find(item => item.request.id === focusedKey.value)
-    if (row && !row.mine && requestStatus(row.request) === 'Pending') { event.preventDefault(); void decide(row, false) }
+    const row = filteredRequests.value.find(item => item.request.id === focusedKey.value)
+    if (row && !row.mine && requestStatus(row.request) === 'Pending') { event.preventDefault(); decide(row, false) }
   }
 }
 let disposeShortcuts: (() => void) | undefined
@@ -877,10 +1150,13 @@ onMounted(async () => {
   })
   window.addEventListener('keydown', onControlKeyboard)
   await refresh()
+  if (tab.value === 'audit' && !auditLoaded.value) void loadAudit(1)
 })
 onBeforeUnmount(() => {
   disposed = true
   modesSeq++
+  auditSeq++
+  if (auditKeywordTimer) clearTimeout(auditKeywordTimer)
   disposeShortcuts?.()
   window.removeEventListener('keydown', onControlKeyboard)
 })
@@ -890,6 +1166,9 @@ onBeforeUnmount(() => {
 .info-icon { color: var(--scada-text-muted); cursor: help; margin-top: -2px; }
 .control-write-hint { margin-bottom: 10px; }
 .control-write-links { display: flex; flex-wrap: wrap; gap: 12px; }
+.request-filters, .audit-filters { flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.request-filters .spacer { flex: 1 1 auto; }
+.audit-filters :deep(.el-date-editor) { max-width: 100%; }
 .control-kbd-hint { margin: 0 0 6px; }
 :deep(.control-row-focused) { --el-table-tr-bg-color: var(--scada-primary-soft); }
 :deep(.control-row-focused td:first-child) { box-shadow: inset 3px 0 0 var(--scada-primary); }

@@ -110,7 +110,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + 300_000, Status = ControlRequestStatus.Pending
         };
         runtime.ControlRequests.Add(request);
-        runtime.OperationLogs.Add(Audit(user, actor.UserName, $"申请执行顺控 {sequence.Name}（待双人复核）", $"待复核，编号 {request.Id}", null));
+        runtime.OperationLogs.Add(Audit(user, actor.UserName, $"申请执行顺控 {sequence.Name}（待双人复核）", $"待复核，编号 {request.Id}", null, targetType: "ControlRequest", targetId: request.Id.ToString("D")));
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
         return request;
@@ -131,6 +131,9 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
 
         var now = ScadaTime.NowMs();
         var note = comment?.Trim();
+        // 驳回与撤回都要留下原因，否则审计只剩「谁处理了」却看不出为什么。
+        if (!approve && string.IsNullOrWhiteSpace(note))
+            throw new ControlWorkflowException(self ? "请填写撤回原因" : "请填写驳回原因");
         var decided = approve ? ControlRequestStatus.Executing : self ? ControlRequestStatus.Cancelled : ControlRequestStatus.Rejected;
         // 抢占用条件更新：并发复核时只有一个人能把 Pending 改掉，另一个人影响 0 行后返回 409。
         // 以前是无条件赋值，两人都能通过上面的状态检查，控制命令因此会下发两次。
@@ -149,14 +152,14 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
 
         if (!approve)
         {
-            runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, self ? "撤回控制申请" : "驳回控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId));
+            runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, self ? "撤回控制申请" : "驳回控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId, "ControlRequest", request.Id.ToString("D")));
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             if (request.RecipeDownloadId is int rejected)
                 await recipes.DecidedAsync(rejected, false, new(request.RequestedByUserId, request.RequestedBy), null, self ? "申请人撤回" : $"复核人 {approver.UserName} 驳回", ct);
             return (request, null, null);
         }
-        runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, "批准控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId));
+        runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, "批准控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId, "ControlRequest", request.Id.ToString("D")));
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
         if (request.Kind == "recipe" && request.RecipeDownloadId is int downloadId)
@@ -214,6 +217,17 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                 refusals.AddRange(check.Refusals.Select(reason => $"{label}：{reason}"));
         }
         return (refusals.Count == 0, refusals);
+    }
+
+    // 同一区域是否有其他运行中的顺控：界面据此提示操作员确认，避免两条序列同时操作同一设备。
+    public async Task<IReadOnlyList<ControlSequenceRun>> RunningInAreaAsync(int areaId, int? excludeSequenceId, CancellationToken ct)
+    {
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        return await runtime.ControlSequenceRuns.AsNoTracking()
+            .Where(x => x.AreaId == areaId && x.Status == ControlRunStatus.Running && (excludeSequenceId == null || x.SequenceId != excludeSequenceId))
+            .OrderByDescending(x => x.StartedTs)
+            .Take(20)
+            .ToListAsync(ct);
     }
 
     public async Task<ControlSequenceRun> StartAsync(ControlSequence sequence, ControlActor actor, string? approvedBy, CancellationToken ct)
@@ -511,9 +525,10 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
 
     private static string Trim(string text) => text.Length > 500 ? text[..500] : text;
 
-    private static OperationLog Audit(int? userId, string userName, string action, string result, int? runId, int? tagId = null) => new()
+    private static OperationLog Audit(int? userId, string userName, string action, string result, int? runId, int? tagId = null,
+        string? targetType = null, string? targetId = null) => new()
     {
         UserId = userId, UserName = userName, Ts = ScadaTime.NowMs(), Action = action, Result = Trim(result), TagId = tagId,
-        TargetType = runId is null ? "Control" : "ControlSequenceRun", TargetId = runId?.ToString()
+        TargetType = targetType ?? (runId is null ? "Control" : "ControlSequenceRun"), TargetId = targetId ?? runId?.ToString()
     };
 }

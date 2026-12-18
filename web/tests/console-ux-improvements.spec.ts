@@ -73,6 +73,11 @@ test('workbench chrome keeps the target, focus, monitor choice and control lock'
   const chooseLayout = async (name: string) => {
     await (await revealConsoleControl(page, 'console-layout')).click()
     await page.getByRole('option', { name, exact: true }).evaluate(element => (element as HTMLElement).click())
+    if (name === '另一工作区') {
+      const box = page.locator('.el-message-box')
+      await expect(box).toContainText('临时切换')
+      await box.getByRole('button', { name: '确认临时切换', exact: true }).click()
+    }
   }
   await page.locator('[data-test="console-monitor"]').getByText('副屏', { exact: true }).click()
   await chooseLayout('另一工作区')
@@ -123,6 +128,11 @@ test('workbench alarms, panels and version apply keep the operator context', asy
     document: { monitors: [{ name: '主屏', columns: 12, rows: 12, regions: revision === 1 ? [kept, closed] : [kept] }, { name: '报警屏', columns: 12, rows: 12, regions: [alarms] }] }
   })
   await page.route(url => url.pathname === '/api/hmi/layouts', route => route.fulfill({ json: [layout(published ? 2 : 1)] }))
+  await page.route(url => url.pathname === '/api/hmi/layouts/published-meta', route => {
+    const item = layout(published ? 2 : 1)
+    return route.fulfill({ json: [{ id: item.id, name: item.name, revision: item.revision, publishedTs: Date.now() }] })
+  })
+  await page.route(/\/api\/hmi\/layouts\/930101$/, route => route.fulfill({ json: layout(published ? 2 : 1) }))
   await page.route(url => url.pathname === '/api/hmi/workstations/resolve', route => route.fulfill({ json: {
     workstation: { id: 7, name: '一号工位', description: null, layoutId: 930101, allowControl: true, updatedTs: 1, updatedBy: 'admin' }, layout: null
   } }))

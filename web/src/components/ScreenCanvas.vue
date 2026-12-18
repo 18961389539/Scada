@@ -17,7 +17,7 @@
       :data-control-unavailable="!preview && feedbackTypes.includes(node.type) && !controlReferenceGood(node) ? 'true' : undefined"
       :transform="`translate(${node.x} ${node.y}) rotate(${node.rotation} ${node.width / 2} ${node.height / 2})`"
       :data-node-busy="!preview && nodeIsBusy(node) ? 'true' : undefined"
-      :class="{ actionable: !editing && isActionable(node), selected: selectedIds.includes(node.id), invalid: node.tagId && !isGood(node), alarm: alarmed(node), 'alarm-highlight': highlighted(node), frame: node.type === 'template', inner: !!node.ownerId, locked: !!node.locked, 'command-pending': feedbackOf(node)?.state === 'pending', 'command-rejected': feedbackOf(node)?.state === 'rejected' || feedbackOf(node)?.state === 'not-sent', 'command-unknown': feedbackOf(node)?.state === 'unknown', 'command-accepted': feedbackOf(node)?.state === 'accepted', 'command-ok': feedbackOf(node)?.state === 'ok' || feedbackOf(node)?.state === 'confirmed' }" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
+      :class="{ actionable: !editing && isActionable(node), selected: selectedIds.includes(node.id), invalid: node.tagId && !isGood(node), alarm: alarmed(node), 'alarm-highlight': highlighted(node), 'tag-locked-out': !!nodeLockout(node), frame: node.type === 'template', inner: !!node.ownerId, locked: !!node.locked, 'command-pending': feedbackOf(node)?.state === 'pending', 'command-rejected': feedbackOf(node)?.state === 'rejected' || feedbackOf(node)?.state === 'not-sent', 'command-unknown': feedbackOf(node)?.state === 'unknown', 'command-accepted': feedbackOf(node)?.state === 'accepted', 'command-ok': feedbackOf(node)?.state === 'ok' || feedbackOf(node)?.state === 'confirmed' }" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
       :tabindex="rovingTabindex.get(node.id)" :role="!editing && isActionable(node) ? 'button' : (node.tagId || node.alarmTagId ? 'img' : undefined)"
       :aria-label="nodeAriaLabel(node)" :aria-pressed="node.type === 'switch' ? state(node) === 'running' : undefined"
       :aria-disabled="!editing && feedbackTypes.includes(node.type) ? !commandEnabled(node.action.tagId, node) || (node.type !== 'slider' && !controlReferenceGood(node)) : undefined" @pointerdown.stop="!editing && $emit('nodePointerDown', owner(node), $event)"
@@ -25,6 +25,11 @@
       @click.stop="!editing && activateNode(node)" @keydown="nodeKeydown(node, $event)" @keyup="nodeKeyup(node, $event)" @focus="!editing && (focusedNodeId = node.id)">
       <title>{{ label(node) }}{{ node.tagId ? $t('screenCanvas.titleWithValue', [isGood(node) ? formatted(node) : $t('screenCanvas.dataQualityInvalidOrStale')]) : '' }}</title>
       <rect :width="node.width" :height="node.height" fill="transparent" />
+      <g v-if="nodeLockout(node)" data-test="screen-lockout-badge" :data-lockout-kind="nodeLockout(node)!.kind" pointer-events="none">
+        <rect :width="node.width" :height="node.height" fill="none" :stroke="nodeLockout(node)!.kind === 'NoOperate' ? '#e03131' : '#f08c00'" stroke-width="3" stroke-dasharray="7 4" rx="4" data-test="screen-lockout-outline" />
+        <rect :x="Math.max(0, node.width - 72)" y="0" width="72" height="18" rx="3" :fill="nodeLockout(node)!.kind === 'NoOperate' ? '#e03131' : '#f08c00'" opacity="0.94" />
+        <text :x="Math.max(0, node.width - 72) + 36" y="13" text-anchor="middle" fill="#fff" font-size="11">{{ nodeLockout(node)!.kind === 'NoOperate' ? tr('controlView.doNotOperate') : tr('controlView.underMaintenance') }}</text>
+      </g>
       <g v-if="feedbackOf(node)" data-test="node-command-feedback" :data-feedback-state="feedbackOf(node)!.state" pointer-events="none">
         <rect :y="Math.max(0, node.height - 18)" :width="node.width" height="18" :fill="feedbackOf(node)!.state === 'rejected' || feedbackOf(node)!.state === 'not-sent' ? '#e03131' : feedbackOf(node)!.state === 'ok' || feedbackOf(node)!.state === 'confirmed' ? '#2f9e44' : feedbackOf(node)!.state === 'unknown' ? '#f08c00' : '#f59f00'" opacity="0.92" />
         <text :x="6" :y="Math.max(13, node.height - 5)" fill="#fff" font-size="11">{{ feedbackOf(node)!.text }}</text>
@@ -336,7 +341,7 @@ import { tr } from '../i18n'
 import { alarmMessage } from '../utils'
 import { isSampleStale } from './sampleFreshness'
 import type { CommandFeedbackState } from './commandFeedback'
-const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[] }>(),
+const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[]; lockouts?: Record<number, { kind: string; reason: string; placedBy?: string }[]> }>(),
   { values: () => ({}), sampleMaxAge: () => ({}), history: () => ({}), alarmEvents: () => [], alarmUnavailable: false, alarmLimited: false, historyUnavailable: false, oeeUnavailable: false, tagMeta: () => ({}), oee: () => ({}), editing: false, zoom: 1, viewport: null, selectedIds: () => [], library: () => [], libraryFailed: false, busyNodeIds: () => [], highlightTagIds: () => [], commandFeedback: () => ({}), recipeTemplates: () => [], recipes: () => [], replayAt: null, preview: false })
 const { locale } = useI18n()
 const nodes = computed(() => {
@@ -713,6 +718,22 @@ function highlighted(node: ScreenNode): boolean {
   return !!(node.tagId && set.has(node.tagId) || node.alarmTagId && set.has(node.alarmTagId) || node.animation?.tagId && set.has(node.animation.tagId) || node.action.type === 'command' && node.action.tagId && set.has(node.action.tagId))
 }
 function feedbackOf(node: ScreenNode): { state: CommandFeedbackState | 'pending' | 'ok'; text: string } | undefined { return props.commandFeedback?.[node.ownerId ?? node.id] }
+// 挂牌测点：节点上叠加虚线与角标，值仍可监视但控制会被运行态拦截。
+function nodeTagIds(node: ScreenNode): number[] {
+  const ids = new Set<number>()
+  if (node.tagId != null) ids.add(node.tagId)
+  if (node.action.type === 'command' && node.action.tagId != null) ids.add(node.action.tagId)
+  for (const command of node.commands ?? []) if (command.tagId != null) ids.add(command.tagId)
+  return [...ids]
+}
+function nodeLockout(node: ScreenNode): { kind: string; reason: string; placedBy?: string } | null {
+  if (props.editing || !props.lockouts) return null
+  for (const tagId of nodeTagIds(node)) {
+    const list = props.lockouts[tagId]
+    if (list?.length) return list.find(item => item.kind === 'NoOperate') ?? list[0]!
+  }
+  return null
+}
 function commandEnabled(tagId: number | null, node?: ScreenNode): boolean { return !props.editing && !props.controlBusy && !(node && nodeIsBusy(node)) && !!props.canCommand?.(tagId) }
 // 配方选择/下发控件：运行态按模板选择配方，权限由运行态预判、服务端在下发时再次校验。
 const recipeDrafts = reactive<Record<string, number | undefined>>({})

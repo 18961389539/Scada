@@ -101,6 +101,7 @@ public static class AlarmEndpoints
             string? state,
             AlarmLevel? level,
             AlarmCategory? category,
+            bool? simulated,
             string? keyword,
             int? tagId,
             string? tagIds,
@@ -154,7 +155,7 @@ public static class AlarmEndpoints
             if (fromMs > toMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
             var pageSize = Math.Clamp(limit ?? 100, 1, 500);
             var skip = Math.Max(offset ?? 0, 0);
-            var filter = VisibilityFilter(access, Permission.View) with { State = listState, Level = level, Category = category, Keyword = keyword, TagIds = markerTags };
+            var filter = VisibilityFilter(access, Permission.View) with { State = listState, Level = level, Category = category, Simulated = simulated, Keyword = keyword, TagIds = markerTags };
             var total = await alarmService.CountAsync(fromMs, toMs, cancellationToken: cancellationToken, liveOnly: live == true, filter: filter);
             var items = await alarmService.QueryAsync(fromMs, toMs, false, pageSize, cancellationToken,
                 liveOnly: live == true, priorityFirst: live == true && priorityFirst != false, skip: skip, filter: filter);

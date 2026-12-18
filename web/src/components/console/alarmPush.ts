@@ -27,3 +27,14 @@ export function applyConsoleAlarmPush(current: readonly AlarmEvent[], alarm: Ala
   const truncated = ranked.length > limit
   return { alarms: truncated ? ranked.slice(0, limit) : ranked, truncated }
 }
+
+/**
+ * 排队等待合并的推送：同一报警只保留最新一条，队列长度不超过上限。
+ * 长时间对账卡住或推送风暴时不会无限占用内存，也不会把过期条目带回刷新后的列表。
+ */
+export function enqueueConsoleAlarmPush(queue: AlarmEvent[], alarm: AlarmEvent, limit: number): void {
+  const existing = queue.findIndex(item => item.id === alarm.id)
+  if (existing >= 0) queue.splice(existing, 1)
+  queue.push(alarm)
+  if (queue.length > limit) queue.splice(0, queue.length - limit)
+}

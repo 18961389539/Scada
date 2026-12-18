@@ -36,18 +36,43 @@ export interface CountCorrectionInput {
   lineId: number; productId?: number | null; periodFrom: number; periodTo: number
   goodDelta: number; rejectDelta: number; scrapDelta: number; reason: string
 }
+export interface CountCorrectionRow {
+  id: number; lineId: number; lineName?: string | null; productId?: number | null
+  periodFrom: number; periodTo: number; goodDelta: number; rejectDelta: number; scrapDelta: number
+  reason: string; createdBy: string; createdTs: number
+}
 export interface OeeThresholds {
   clampPerformance: boolean; targetAvailability: number; targetPerformance: number; targetQuality: number; targetOee: number; topN: number
+}
+// 停机排行行：downtimePareto 默认只含影响 OEE 的损失，downtimeParetoAll 含计划停机的完整排行。
+export interface OeeDowntimeItem {
+  code: string; name: string; category: string; isPlanned: boolean; hours: number; count: number
+  percent: number; cumulativePercent: number; isOther?: boolean
+}
+// 数据完整性提示：哪条线、哪个指标、哪段时间、为什么不可信。reason 为稳定代码，前端按其本地化。
+export interface OeeDataGap {
+  lineId?: number | null; lineName?: string | null; metric: string; from: number; to: number; reason: string
+}
+// 分解行（按班次/产品/日）。performanceRaw 为封顶前的原始表现率；runTimeUnattributed 表示同班多产品、
+// 运行时间无法按产品拆分，该行 OEE 仅供参考。
+export interface OeeBreakdown {
+  label: string; shiftName?: string; productName?: string; from?: number; to?: number
+  availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null
+  performanceRaw?: number | null; good: number; total: number; mtbfHours?: number | null; runTimeUnattributed?: boolean
 }
 export interface OeeKpi {
   from: number; to: number; availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null
   plannedMs: number; runMs: number; downMs: number; faultMs: number; good: number; reject: number; scrap: number; total: number
-  scrapRate: number; mtbfHours?: number | null; mttrHours?: number | null; faultCount: number
-  productionVsTargetPercent: number; target: number; performanceOver100: boolean; performanceClamped: boolean
-  downtimePareto: { code: string; name: string; category: string; isPlanned: boolean; hours: number; count: number; percent: number; cumulativePercent: number; isOther?: boolean }[]
-  byShift: { label: string; shiftName?: string; availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null; good: number; total: number }[]
-  byProduct: { label: string; productName?: string; availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null; good: number; total: number }[]
-  byDay: { label: string; from: number; to: number; availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null; good: number; total: number; mtbfHours?: number | null }[]
+  // scrapRate / productionVsTargetPercent 为 null 表示「无产量/未设目标」，与「确实为 0」要区分展示。
+  scrapRate?: number | null; mtbfHours?: number | null; mttrHours?: number | null; faultCount: number
+  productionVsTargetPercent?: number | null; target: number; performanceOver100: boolean; performanceClamped: boolean
+  performanceRaw?: number | null; idealSeconds?: number
+  downtimePareto: OeeDowntimeItem[]
+  downtimeParetoAll?: OeeDowntimeItem[]
+  dataGaps?: OeeDataGap[]
+  byShift: OeeBreakdown[]
+  byProduct: OeeBreakdown[]
+  byDay: OeeBreakdown[]
 }
 export interface OeeReport { kpi: OeeKpi; detailFrom: number; usedRollups: boolean; faultCountsStored?: boolean; trend: OeeKpi['byDay']; thresholds: OeeThresholds }
 
@@ -65,12 +90,13 @@ export const oeeApi = {
   reasons: async () => (await http.get<DowntimeReason[]>('/oee/reasons')).data,
   saveReason: async (id: number | null, body: Record<string, unknown>) => id ? (await http.put(`/oee/reasons/${id}`, body)).data : (await http.post('/oee/reasons', body)).data,
   removeReason: async (id: number) => http.delete(`/oee/reasons/${id}`),
-  downtimes: async (params: { from: number; to: number; lineId?: number; confirmed?: boolean }) => (await http.get<DowntimeEvent[]>('/oee/downtimes', { params })).data,
+  downtimes: async (params: { from: number; to: number; lineId?: number; confirmed?: boolean; ongoing?: boolean; unassigned?: boolean }) => (await http.get<DowntimeEvent[]>('/oee/downtimes', { params })).data,
   createDowntime: async (body: DowntimeInput) => (await http.post<DowntimeEvent>('/oee/downtimes', body)).data,
   updateDowntime: async (id: number, body: DowntimeInput) => (await http.put<DowntimeEvent>(`/oee/downtimes/${id}`, body)).data,
   confirmDowntime: async (id: number, reasonId: number) => (await http.post(`/oee/downtimes/${id}/confirm`, { reasonId })).data,
   removeDowntime: async (id: number) => http.delete(`/oee/downtimes/${id}`),
   correct: async (body: CountCorrectionInput) => (await http.post('/oee/corrections', body)).data,
+  corrections: async (params: { from: number; to: number; lineId?: number }) => (await http.get<CountCorrectionRow[]>('/oee/corrections', { params })).data,
   analytics: async (params: Record<string, unknown>) => (await http.get<OeeReport>('/oee/analytics', { params })).data,
   exportUrl: (params: Record<string, unknown>) => {
     const q = new URLSearchParams()

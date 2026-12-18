@@ -31,10 +31,17 @@
         <p v-if="displayedQuery" class="trace-result-context" role="status" data-test="trace-result-context">{{ resultContext }}</p>
         <el-alert v-if="diagnosis" :title="diagnosisTitle" :type="diagnosisTone" :closable="false" show-icon class="trace-diagnosis" data-test="trace-diagnosis">
           <p class="tiny">{{ diagnosis.reason }}</p>
+          <ul v-if="diagnosis.facts?.length" class="trace-diagnosis-facts" data-test="trace-diagnosis-facts">
+            <li v-for="(fact, index) in diagnosis.facts" :key="`${fact.kind}:${fact.ts}:${index}`">
+              <el-tag size="small" :type="diagnosisFactType(fact)">{{ diagnosisFactLabel(fact) }}</el-tag>
+              <span>{{ fact.jobName || $t('traceability.unknownStation') }} · {{ formatTime(fact.ts) }}</span>
+              <span v-if="fact.detail" class="tiny muted">{{ fact.detail }}</span>
+            </li>
+          </ul>
           <p v-if="diagnosis.lastEventTitle" class="tiny muted">{{ $t('traceability.lastEvent') }}：{{ diagnosis.lastEventTitle }} · {{ diagnosis.lastEventTs ? formatTime(diagnosis.lastEventTs) : '-' }}<span v-if="diagnosis.lastEventDetail"> · {{ diagnosis.lastEventDetail }}</span></p>
           <p v-if="diagnosis.suggestedSignal" class="tiny">{{ $t('traceability.suggestedSignal') }}：{{ diagnosis.suggestedSignal }}</p>
           <p v-if="diagnosis.suggestedArea" class="tiny muted">{{ diagnosis.suggestedArea }}</p>
-          <p v-if="diagnosis.state === 'NoScanReceived' || diagnosis.state === 'UnableToDetermine'" class="tiny muted">{{ $t('traceability.scanScopeHint') }}</p>
+          <p v-if="diagnosis.state === 'NoScanReceived' || diagnosis.state === 'UnableToDetermine' || diagnosis.state === 'HistoryOnly' || diagnosis.state === 'ScanWithoutCapture'" class="tiny muted">{{ $t('traceability.scanScopeHint') }}</p>
         </el-alert>
         <el-table
           :data="records" v-loading="queryLoading" row-key="id" data-test="trace-records"
@@ -77,6 +84,10 @@
       </el-tab-pane>
       <el-tab-pane :label="$t('traceability.attempts')" name="attempts">
         <p class="tiny muted trace-page-hint" data-test="trace-attempts-hint">{{ $t('traceability.attemptsHint') }}</p>
+        <el-alert v-if="attemptId" :title="$t('traceability.attemptFocus', [shortId(attemptId)])" type="info" :closable="false" show-icon data-test="trace-attempt-focus">
+          <p v-if="focusedAttempt" class="tiny">{{ focusedAttempt.jobName }} · {{ focusedAttempt.sn || $t('traceability.unlinkedSn') }} · {{ formatTime(Date.parse(focusedAttempt.startedAt)) }}</p>
+          <el-button link type="primary" data-test="trace-attempt-show-all" @click="clearAttemptFocus">{{ $t('traceability.showAllAttempts') }}</el-button>
+        </el-alert>
         <form class="toolbar trace-filters" @submit.prevent="loadAttempts(1)">
           <el-input v-model="attemptSn" clearable maxlength="200" :prefix-icon="Search" :placeholder="$t('traceability.snQuery')" data-test="trace-attempt-sn" />
           <el-select v-model="attemptJobId" clearable filterable :placeholder="$t('traceability.allJobs')" data-test="trace-attempt-job">
@@ -205,28 +216,42 @@
         <el-button type="primary" :loading="manualSaving" data-test="trace-manual-save" @click="saveManual">{{ $t('traceability.save') }}</el-button>
       </template>
     </el-dialog>
-    <el-drawer v-model="historyOpen" :title="$t('traceability.historyTitle', [history?.sn ?? ''])" size="min(720px, 100%)" data-test="trace-history-drawer">
+    <el-drawer v-model="historyOpen" :title="$t('traceability.historyTitle', [historySn])" size="min(720px, 100%)" data-test="trace-history-drawer">
       <div v-if="historyLoading" v-loading="true" class="trace-history-loading" />
-      <template v-else-if="history">
-        <p class="tiny muted">{{ $t('traceability.historyHint') }}</p>
-        <el-alert v-if="history.batch.state !== 'Bound'" :title="$t('traceability.batchUnlinked', [history.batch.reason])" type="warning" :closable="false" show-icon />
-        <el-descriptions v-else :column="2" border class="trace-history-batch">
-          <el-descriptions-item :label="$t('traceability.batch')">{{ history.batch.batchNumber }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('traceability.batchStatus')">{{ history.batch.status }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('traceability.recipe')">{{ history.batch.recipeName || '-' }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('traceability.recipeVersion')">{{ history.batch.recipeVersion ?? '-' }}</el-descriptions-item>
-        </el-descriptions>
-        <el-timeline class="trace-history-timeline">
-          <el-timeline-item v-for="(event, index) in history.events" :key="index" :timestamp="formatTime(event.ts)" placement="top">
-            <div class="trace-history-event">
-              <strong>{{ event.title }}</strong>
-              <el-tag size="small" :type="historyEventType(event)">{{ $t(`traceability.eventTypes.${event.type}`) }}</el-tag>
-            </div>
-            <div class="tiny muted">{{ event.detail }}</div>
-          </el-timeline-item>
-        </el-timeline>
-        <el-empty v-if="!history.events.length" :description="$t('traceability.historyEmpty')" />
-        <p v-if="history.truncated" class="tiny muted">{{ $t('traceability.historyTruncated') }}</p>
+      <template v-else>
+        <el-alert v-if="historyError" :title="historyError" type="error" :closable="false" show-icon data-test="trace-history-error" />
+        <template v-else-if="history">
+          <p class="tiny muted">{{ $t('traceability.historyHint') }}</p>
+          <p v-if="historyRange" class="tiny muted" data-test="trace-history-range">{{ $t('traceability.historyRange', [formatTime(historyRange.start), formatTime(historyRange.end), history.events.length]) }}</p>
+          <el-alert v-if="history.batch.state !== 'Bound'" :title="$t('traceability.batchUnlinked', [history.batch.reason])" type="warning" :closable="false" show-icon />
+          <el-descriptions v-else :column="2" border class="trace-history-batch">
+            <el-descriptions-item :label="$t('traceability.batch')">{{ history.batch.batchNumber }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.batchStatus')">{{ history.batch.status }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.recipe')">{{ history.batch.recipeName || '-' }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.recipeVersion')">{{ history.batch.recipeVersion ?? '-' }}</el-descriptions-item>
+          </el-descriptions>
+          <el-timeline class="trace-history-timeline">
+            <el-timeline-item v-for="event in history.events" :key="event.eventKey" :timestamp="formatTime(event.ts)" placement="top">
+              <div class="trace-history-event">
+                <strong>{{ event.title }}</strong>
+                <el-tag size="small" :type="historyEventType(event)">{{ $t(`traceability.eventTypes.${event.type}`) }}</el-tag>
+                <el-tag v-if="event.type === 'capture' && event.status" size="small" :type="event.status === 'Acknowledged' ? 'success' : 'warning'" data-test="trace-history-capture-status">
+                  {{ $t(`traceability.captureStates.${event.status}`) }}
+                </el-tag>
+                <el-tag v-if="event.outcome != null" size="small" :type="outcomeType(event.outcome)" data-test="trace-history-outcome">
+                  {{ outcomeLabel(event.outcome) }}
+                </el-tag>
+              </div>
+              <div class="tiny muted">{{ event.detail }}</div>
+            </el-timeline-item>
+          </el-timeline>
+          <el-empty v-if="!history.events.length" :description="$t('traceability.historyEmpty')" />
+          <p v-if="historyOlderError" class="tiny danger" data-test="trace-history-older-error">{{ historyOlderError }}</p>
+          <div v-if="history.page.hasMore" class="trace-history-older">
+            <el-button :loading="historyLoadingOlder" data-test="trace-history-load-older" @click="loadOlder">{{ $t('traceability.loadOlder') }}</el-button>
+          </div>
+          <p v-else class="tiny muted" data-test="trace-history-complete">{{ $t('traceability.historyComplete') }}</p>
+        </template>
       </template>
     </el-drawer>
     <el-dialog v-model="dialog" :title="$t(editId ? 'traceability.edit' : 'traceability.add')" width="min(680px, calc(100vw - 24px))" :before-close="editGuard.beforeClose" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @keydown="editGuard.onKey">
@@ -333,7 +358,7 @@ import { useEditDialog } from '../composables/useEditDialog'
 import { createQuerySync, queryNumber, queryRange, replaceQuery } from '../composables/routeQuery'
 import {
   traceabilityApi, type SnSource, type TraceabilityAttempt, type TraceabilityAttemptQuery, type TraceabilityDiagnosis,
-  type TraceabilityFailureKind, type TraceabilityHistoryResponse, type TraceabilityJob, type TraceabilityJobInput,
+  type TraceabilityDiagnosisFact, type TraceabilityFailureKind, type TraceabilityHistoryResponse, type TraceabilityJob, type TraceabilityJobInput,
   type TraceabilityPendingScan, type TraceabilityRecord, type TraceabilityRunKind, type TraceabilityScannerOptions,
   type TraceabilityOutcome, type TraceabilityQuery
 } from '../api/traceability'
@@ -358,17 +383,64 @@ const failureKinds: TraceabilityFailureKind[] = ['MissingSn', 'Duplicate', 'Read
 const outcomeFieldIndex = ref<number>()
 const outcomePassValue = ref<number | undefined>(1), outcomeFailValue = ref<number | undefined>(2)
 const outcomeLabel = (outcome: TraceabilityOutcome) => tr(`ux.trace.outcomes.${outcome}`)
-const outcomeType = (outcome: TraceabilityOutcome) => outcome === 'Passed' ? 'success' : outcome === 'Failed' ? 'danger' : outcome === 'Unknown' ? 'warning' : 'info'
+const outcomeType = (outcome?: TraceabilityOutcome | null) => outcome === 'Passed' ? 'success' : outcome === 'Failed' ? 'danger' : outcome === 'Unknown' ? 'warning' : 'info'
 const runKindLabel = (kind: string) => tr(`traceability.runKinds.${kind}`)
 const shortId = (id: string) => id.replace(/-/g, '').slice(0, 8)
 const failureKindLabel = (kind: TraceabilityFailureKind) => tr(`traceability.failureKinds.${kind}`)
 const failureTagType = (row: TraceabilityAttempt) => row.awaitingPlc ? 'warning' : row.failureKind === 'Duplicate' ? 'danger' : row.failureKind === 'MissingSn' ? 'warning' : 'info'
-const historyEventType = (event: { type: string }) => event.type === 'capture' ? 'success' : event.type === 'captureFailure' ? 'danger' : event.type === 'inspection' ? 'warning' : 'info'
+const historyEventType = (event: { type: string }) => event.type === 'captureFailure' ? 'danger' : event.type === 'disposition' ? 'warning' : 'info'
+const diagnosisFactType = (fact: TraceabilityDiagnosisFact): 'success' | 'warning' | 'danger' | 'info' => {
+  if (fact.kind === 'capture') return fact.state === 'Acknowledged' ? 'success' : 'warning'
+  if (fact.kind === 'captureFailure') return fact.state === 'AwaitingPlc' ? 'warning' : 'danger'
+  return fact.outcome === 'Passed' ? 'success' : fact.outcome === 'Failed' ? 'danger' : 'warning'
+}
+const diagnosisFactLabel = (fact: TraceabilityDiagnosisFact): string => {
+  if (fact.kind === 'capture') return tr(`traceability.factStates.capture.${fact.state}`)
+  if (fact.kind === 'captureFailure') return tr(`traceability.factStates.captureFailure.${fact.state}`)
+  if (fact.kind === 'inspection') return tr('traceability.factInspection', [outcomeLabel(fact.outcome ?? 'Unknown')])
+  if (fact.kind === 'manual') return tr('traceability.factManual', [outcomeLabel(fact.outcome ?? 'NotEvaluated')])
+  return fact.title ?? fact.state
+}
 async function openHistory(sn: string): Promise<void> {
-  historyOpen.value = true; historyLoading.value = true; actionError.value = ''
-  try { history.value = await traceabilityApi.history(sn) }
-  catch (error) { actionError.value = errorMessage(error, tr('traceability.historyFailed')) }
-  finally { historyLoading.value = false }
+  const version = ++historyVersion
+  historyOpen.value = true; historyLoading.value = true; historyError.value = ''; historyOlderError.value = ''
+  historySn.value = sn; history.value = undefined
+  try {
+    const result = await traceabilityApi.history(sn, { limit: 100 })
+    if (disposed || version !== historyVersion) return
+    history.value = result
+  } catch (error) {
+    if (disposed || version !== historyVersion) return
+    historyError.value = errorMessage(error, tr('traceability.historyFailedFor', [sn]))
+  } finally {
+    if (!disposed && version === historyVersion) historyLoading.value = false
+  }
+}
+async function loadOlder(): Promise<void> {
+  const current = history.value
+  if (!current?.page.hasMore || historyLoadingOlder.value) return
+  const version = historyVersion
+  historyLoadingOlder.value = true; historyOlderError.value = ''
+  try {
+    const result = await traceabilityApi.history(historySn.value, {
+      beforeTs: current.page.nextBeforeTs ?? undefined,
+      beforeType: current.page.nextBeforeType ?? undefined,
+      beforeEventKey: current.page.nextBeforeEventKey ?? undefined,
+      limit: current.page.limit
+    })
+    if (disposed || version !== historyVersion) return
+    const seen = new Set(current.events.map(event => event.eventKey))
+    const older = result.events.filter(event => {
+      if (seen.has(event.eventKey)) return false
+      seen.add(event.eventKey); return true
+    })
+    history.value = { ...result, events: [...older, ...current.events] }
+  } catch (error) {
+    if (disposed || version !== historyVersion) return
+    historyOlderError.value = errorMessage(error, tr('traceability.historyOlderFailed'))
+  } finally {
+    if (!disposed && version === historyVersion) historyLoadingOlder.value = false
+  }
 }
 const versionOpen = ref(false), versionLoading = ref(false), versionSnapshot = ref('')
 const versionJobId = ref(0), versionRevision = ref(0)
@@ -391,20 +463,32 @@ const diagnosisTone = computed<'success' | 'warning' | 'danger' | 'info'>(() => 
     case 'DuplicateBlocked': return 'danger'
     case 'ScanReceivedNotTriggered': return 'warning'
     case 'CaptureFailed': return 'danger'
+    case 'HistoryOnly': return 'warning'
+    case 'ScanWithoutCapture': return 'warning'
     default: return 'info'
   }
 })
 const diagnosisTitle = computed(() => diagnosis.value ? tr(`traceability.diagnosisStates.${diagnosis.value.state}`) : '')
 const pendingScans = ref<TraceabilityPendingScan[]>([])
-async function loadDiagnosis(sn: string): Promise<void> {
-  try { diagnosis.value = (await traceabilityApi.history(sn)).diagnosis } catch { diagnosis.value = null }
+async function loadDiagnosis(sn: string, version: number): Promise<void> {
+  try {
+    const result = await traceabilityApi.history(sn, { limit: 5 })
+    if (disposed || version !== queryVersion) return
+    diagnosis.value = result.diagnosis
+  } catch {
+    if (disposed || version !== queryVersion) return
+    diagnosis.value = null
+  }
 }
 async function loadPendingScans(): Promise<void> {
   try { pendingScans.value = await traceabilityApi.pendingScans() } catch { pendingScans.value = [] }
 }
 const attempts = ref<TraceabilityAttempt[]>([]), attemptTotal = ref(0), attemptPage = ref(1)
 const attemptSn = ref(''), attemptJobId = ref<number>(), attemptKind = ref<TraceabilityFailureKind | ''>('')
+const attemptId = ref<string>()
+const focusedAttempt = computed(() => attemptId.value ? attempts.value.find(row => row.id === attemptId.value) : undefined)
 const attemptRange = ref<[Date, Date] | null>(null), attemptLoading = ref(false), attemptError = ref('')
+let attemptVersion = 0
 type RecordConditions = Omit<TraceabilityQuery, 'page' | 'pageSize'>
 interface DisplayedQuery { conditions: RecordConditions; key: string; jobName: string; generatedAt: number }
 const currentConditions = computed<RecordConditions>(() => ({
@@ -427,6 +511,18 @@ const scanJobId = ref<number>(), scanSn = ref(''), scanInput = ref<InputInstance
 const scanRunKind = ref<TraceabilityRunKind>('Normal'), scanOriginalRecordId = ref<number>()
 const originalChoices = ref<TraceabilityRecord[]>([])
 const historyOpen = ref(false), historyLoading = ref(false), history = ref<TraceabilityHistoryResponse>()
+const historySn = ref(''), historyError = ref(''), historyOlderError = ref(''), historyLoadingOlder = ref(false)
+let historyVersion = 0
+const historyRange = computed(() => {
+  const events = history.value?.events ?? []
+  if (!events.length) return null
+  return { start: events[0]!.ts, end: events[events.length - 1]!.ts }
+})
+function clearAttemptFocus(): void {
+  attemptId.value = undefined; attemptSn.value = ''
+  replaceQuery(router, route.query, { attemptId: undefined, attemptSn: undefined })
+  void loadAttempts(1)
+}
 const clock = ref(Date.now())
 const scanJobs = computed(() => jobs.value.filter(job => job.enabled && job.snSource !== 'Plc' && job.canScan))
 const selectedScanJob = computed(() => scanJobs.value.find(job => job.id === scanJobId.value))
@@ -554,7 +650,7 @@ async function poll() {
   if (!disposed) timer = setTimeout(poll, 2000)
 }
 watch(conditionKey, () => {
-  queryVersion++; queryLoading.value = false; queryError.value = ''
+  queryVersion++; queryLoading.value = false; queryError.value = ''; diagnosis.value = null
 }, { flush: 'sync' })
 async function query(nextPage = 1) {
   if (disposed || queryLoading.value) return
@@ -579,7 +675,7 @@ async function queryRecords(conditions: RecordConditions, nextPage: number) {
     if (disposed || version !== queryVersion) return
     records.value = result.items; total.value = result.total; page.value = nextPage
     displayedQuery.value = { conditions, key, jobName, generatedAt: Date.now() }
-    if (!result.items.length && conditions.sn) void loadDiagnosis(conditions.sn)
+    if (!result.items.length && conditions.sn) void loadDiagnosis(conditions.sn, version)
     syncRouteQuery(conditions, nextPage)
   } catch (error) { if (!disposed && version === queryVersion) queryError.value = errorMessage(error, tr('traceability.queryFailed')) }
   finally { if (!disposed && version === queryVersion) queryLoading.value = false }
@@ -597,18 +693,20 @@ async function bindScan() {
 }
 async function loadAttempts(nextPage = 1): Promise<void> {
   if (disposed) return
+  const version = ++attemptVersion
   attemptLoading.value = true; attemptError.value = ''
   try {
     const result = await traceabilityApi.attempts({
       sn: attemptSn.value.trim() || undefined, jobId: attemptJobId.value, kind: attemptKind.value || undefined,
+      attemptId: attemptId.value,
       from: attemptRange.value?.[0]?.getTime(), to: attemptRange.value?.[1]?.getTime(), page: nextPage, pageSize: 50
     })
-    if (disposed) return
+    if (disposed || version !== attemptVersion) return
     attempts.value = result.items; attemptTotal.value = result.total; attemptPage.value = nextPage
   } catch (error) {
-    if (!disposed) attemptError.value = errorMessage(error, tr('traceability.loadFailed'))
+    if (!disposed && version === attemptVersion) attemptError.value = errorMessage(error, tr('traceability.loadFailed'))
   } finally {
-    if (!disposed) attemptLoading.value = false
+    if (!disposed && version === attemptVersion) attemptLoading.value = false
   }
 }
 async function loadOriginalChoices(): Promise<void> {
@@ -704,6 +802,7 @@ onMounted(async () => {
   if (route.query.tab === 'attempts') {
     tab.value = 'attempts'
     if (typeof route.query.attemptSn === 'string') attemptSn.value = route.query.attemptSn
+    if (typeof route.query.attemptId === 'string') attemptId.value = route.query.attemptId
   }
   const initialPage = applyRouteQuery()
   await Promise.all([loadMeta(), query(initialPage)])
@@ -738,7 +837,10 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearTimeout(timer); if (clo
 .trace-history-loading { min-height: 160px; }
 .trace-history-batch { margin-bottom: 16px; }
 .trace-history-timeline { padding-top: 8px; }
-.trace-history-event { display: flex; align-items: center; gap: 8px; }
+.trace-history-event { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trace-history-older { margin-top: 12px; }
+.trace-diagnosis-facts { margin: 6px 0 0; padding-left: 0; list-style: none; display: grid; gap: 6px; }
+.trace-diagnosis-facts li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .trace-occurrence { margin-left: 6px; }
 .trace-sn-link { padding: 0; }
 .trace-scan { display: grid; gap: 16px; max-width: 640px; padding: 8px 0; }

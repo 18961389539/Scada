@@ -57,15 +57,27 @@ public sealed class HistoryQueryService : IDisposable
 
     public Task<IReadOnlyList<HistorySeries>> QueryRawExactAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
+        => ExecuteAsync(token => QueryRawExactCoreAsync(tagIds, from, to, token), cancellationToken);
+
+    /// <summary>原始数据局部核查：按原始分辨率读取，并附带缺口标注（不经过自动降采样/聚合）。</summary>
+    public Task<HistoryQueryResult> QueryRawExactResultAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
         => ExecuteAsync(async token =>
         {
-            if (_store is IHistoryStreamReader reader)
-                return await CollectAsync(ReadLimitedAsync(reader.ReadAsync(tagIds, from, to, HistoryResolution.Raw, token),
-                    Math.Max(1, _settings.HistoryAnalysisMaxPoints), token), token);
-            var series = await _store.QueryRawAsync(tagIds, from, to, token);
-            if (series.Sum(x => (long)x.Points.Count) > Math.Max(1, _settings.HistoryAnalysisMaxPoints)) throw ReadLimitExceeded();
-            return series;
+            var series = await QueryRawExactCoreAsync(tagIds, from, to, token);
+            return await FinalizeAsync(new HistoryQueryResult(HistoryResolution.Raw, series), tagIds, from, to, token);
         }, cancellationToken);
+
+    private async Task<IReadOnlyList<HistorySeries>> QueryRawExactCoreAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken token)
+    {
+        if (_store is IHistoryStreamReader reader)
+            return await CollectAsync(ReadLimitedAsync(reader.ReadAsync(tagIds, from, to, HistoryResolution.Raw, token),
+                Math.Max(1, _settings.HistoryAnalysisMaxPoints), token), token);
+        var series = await _store.QueryRawAsync(tagIds, from, to, token);
+        if (series.Sum(x => (long)x.Points.Count) > Math.Max(1, _settings.HistoryAnalysisMaxPoints)) throw ReadLimitExceeded();
+        return series;
+    }
 
     private async Task<HistoryQueryResult> QueryCoreAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken, int maxPoints)

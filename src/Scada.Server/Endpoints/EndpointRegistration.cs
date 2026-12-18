@@ -41,6 +41,7 @@ public static class EndpointRegistration
         root.MapRealtimeEndpoints();
         root.MapHistoryEndpoints();
         root.MapAlarmEndpoints();
+        root.MapHandoverEndpoints();
         root.MapAlarmAnalyticsEndpoints();
         root.MapAnnunciatorEndpoints();
         root.MapOeeEndpoints();

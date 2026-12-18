@@ -40,6 +40,7 @@ import { hmiLayoutApi, type HmiLayout, type HmiMonitorMapping } from '../../api/
 import { usePolling } from '../../composables/usePolling'
 import { tr } from '../../i18n'
 import { queryMonitors, openOnMonitor, windowManagementSupported, bindReportedDisplays, type MonitorInfo, type MonitorNotice } from './windowing'
+import { trackPopupWindow, untrackPopupWindow } from './windowTracker'
 
 const props = defineProps<{ layout: HmiLayout; monitorIndex: number; stationKey: string }>()
 const visible = ref(false), monitors = ref<MonitorInfo[]>([]), mappings = ref<number[]>([]), currentPhysical = ref(-1), monitorNotice = ref<MonitorNotice>('')
@@ -59,13 +60,30 @@ const mappingDuplicates = computed(() => {
   return targets.length !== new Set(targets).size
 })
 
+function trackKey(index: number): string { return `layout:${props.layout.id}:${index}` }
+function logicalLabel(index: number): string {
+  const logical = props.layout.document.monitors[index]
+  return `${props.layout.name} · ${logical?.name || tr('consoleView.monitor', [index + 1])}`
+}
+function monitorLabel(target?: MonitorInfo): string {
+  return target ? `${target.label} (${target.width}×${target.height})` : tr('layoutMonitor.regularWindow')
+}
 function statusLabel(index: number): string {
   return tr(statuses.value[index] === 'open' ? 'monitorImprovements.open' : statuses.value[index] === 'closed' ? 'monitorImprovements.closed' : 'monitorImprovements.unknown')
 }
 function updateStatuses(): void {
   for (const [index, handle] of handles) {
-    try { statuses.value[index] = handle.closed ? 'closed' : 'open' }
-    catch { statuses.value[index] = 'unknown'; handles.delete(index) }
+    try {
+      if (handle.closed) {
+        statuses.value[index] = 'closed'
+        handles.delete(index)
+        untrackPopupWindow(trackKey(index))
+      } else statuses.value[index] = 'open'
+    } catch {
+      statuses.value[index] = 'unknown'
+      handles.delete(index)
+      untrackPopupWindow(trackKey(index))
+    }
   }
 }
 usePolling(updateStatuses, 1000, { enabled: () => visible.value })
@@ -165,7 +183,8 @@ function openOne(index: number): boolean {
   try {
     const target = monitors.value[mappings.value[index]]
     const opened = openOnMonitor(`/console/${props.layout.id}?monitor=${index}`, `scada-console-${props.layout.id}-${index}`, target)
-    if (!opened || opened.closed) { windowError.value = tr('consoleView.browserBlockedNewWindowAllow'); updateStatuses(); return false }
+    const tracked = trackPopupWindow(trackKey(index), { kind: 'layout', label: logicalLabel(index), monitorLabel: monitorLabel(target), handle: opened })
+    if (!opened || opened.closed || !tracked) { windowError.value = tr('consoleView.browserBlockedNewWindowAllow'); updateStatuses(); return false }
     handles.set(index, opened); statuses.value[index] = 'open'; windowError.value = ''; return true
   } catch { windowError.value = tr('consoleView.browserBlockedNewWindowAllow'); updateStatuses(); return false }
 }

@@ -52,9 +52,11 @@
       <p v-if="resolution || totalPoints" class="trend-meta tiny muted" role="status">
         <span v-if="resolution" data-test="trend-source">{{ $t('trendsView.source', [resolutionLabel]) }}</span>
         <span v-if="totalPoints" data-test="point-count">{{ $t('trendsView.pointCount', [totalPoints, series.length]) }}</span>
+        <span v-if="isAggregated && hasData" data-test="trend-granularity">{{ granularityNote }}</span>
       </p>
       <p v-if="displayedQuery" id="trend-result-context" class="trend-result-context muted tiny" role="status" data-test="trend-result-context">{{ $t('trendsView.resultContext', [formatTime(displayedQuery.from), formatTime(displayedQuery.to), displayedQuery.tagIds.length]) }}</p>
       <p v-if="hasData" class="tiny muted" data-test="trend-axis-hint">{{ $t('trendsView.axisGroupingHint') }}</p>
+      <p v-if="hasData" class="tiny muted" data-test="trend-line-style-note">{{ $t('trendsView.lineStyleNote') }}</p>
       <p v-if="alarmMarks.length" class="tiny muted" data-test="trend-alarm-marks">{{ $t('trendsUx.alarmMarks') }}</p>
 
       <div class="chart-wrap">
@@ -65,6 +67,56 @@
             <el-button v-if="queried && totalPoints === 0 && unarchivedSelected.length" data-test="trend-empty-archive" @click="router.push('/config/tags')">{{ $t('trendsView.viewArchiveStatus') }}</el-button>
           </el-empty>
         </div>
+      </div>
+
+      <div v-if="isAggregated && hasData" class="raw-tools" data-test="raw-segment-tools">
+        <el-button size="small" :type="selectingRaw ? 'primary' : 'default'" data-test="raw-select-start" @click="toggleRawSelection">
+          {{ selectingRaw ? $t('trendsView.selectingRange') : $t('trendsView.selectRange') }}
+        </el-button>
+        <template v-if="selectedRawRange">
+          <span class="tiny mono" data-test="raw-selected-range">{{ formatTime(selectedRawRange.from) }} ~ {{ formatTime(selectedRawRange.to) }}</span>
+          <el-button size="small" type="primary" :loading="rawLoading" data-test="raw-open" @click="loadRawSegment">{{ $t('trendsView.viewRawSegment') }}</el-button>
+          <el-button text size="small" data-test="raw-clear" @click="clearRawSelection">{{ $t('trendsView.rawSegmentClear') }}</el-button>
+        </template>
+        <span class="tiny muted">{{ $t('trendsView.rawSegmentHint') }}</span>
+      </div>
+
+      <div v-if="rawPanelOpen" v-loading="rawLoading" class="raw-panel" data-test="raw-segment-panel">
+        <div class="raw-head">
+          <span class="raw-title">{{ $t('trendsView.rawSegmentTitle') }}</span>
+          <span v-if="rawQueryRange" class="tiny mono muted" data-test="raw-panel-range">{{ formatTime(rawQueryRange.from) }} ~ {{ formatTime(rawQueryRange.to) }}</span>
+        </div>
+        <template v-if="!rawLoading">
+          <el-alert v-if="rawError" :title="rawError" type="warning" :closable="false" show-icon data-test="raw-segment-message" />
+          <el-alert v-else-if="rawUnavailable" :title="rawUnavailable" type="warning" :closable="false" show-icon data-test="raw-segment-message" />
+          <el-alert v-else-if="!rawPointCount" :title="$t('trendsView.rawSegmentEmpty')" type="info" :closable="false" show-icon data-test="raw-segment-message" />
+          <template v-else>
+            <p class="tiny muted" data-test="raw-segment-count">{{ $t('trendsView.rawSegmentCount', [rawPointCount, rawTagCount]) }}</p>
+            <p v-if="rawPointCount > RAW_ROW_LIMIT" class="tiny muted" data-test="raw-segment-truncated">{{ $t('trendsView.rawSegmentTruncated', [RAW_ROW_LIMIT]) }}</p>
+            <div class="raw-table-wrap">
+              <table class="raw-table">
+                <thead>
+                  <tr>
+                    <th>{{ $t('trendsView.time') }}</th>
+                    <th>{{ $t('trendsView.tags') }}</th>
+                    <th>{{ $t('trendsView.value') }}</th>
+                    <th>{{ $t('trendsView.quality') }}</th>
+                    <th>{{ $t('trendsView.sourceColumn') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, index) in rawVisibleRows" :key="index" data-test="raw-row">
+                    <td class="mono">{{ formatTime(row.ts) }}</td>
+                    <td>{{ row.tag }}</td>
+                    <td class="mono">{{ row.displayValue }}</td>
+                    <td>{{ row.quality }}</td>
+                    <td>{{ row.source }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </template>
       </div>
 
       <!-- 画布上的报警圆点只能点击，键盘无法选中；列表给同一条报警一个可聚焦、可核对的入口 -->
@@ -95,10 +147,15 @@
         :play-step="playStep"
         :speed="speed"
         :cursor-values="cursorValues"
+        :compare-enabled="compareEnabled"
+        :compare-a="compareA"
+        :compare-values="compareValues"
         @toggle="togglePlay"
         @reset="seek(displayFrom)"
         @seek="onSeek"
         @update:speed="speed = $event"
+        @toggle-compare="toggleCompare"
+        @set-compare-a="setCompareA"
       />
 
       <TrendAnalysisPanel
@@ -131,8 +188,8 @@ import { Download, Search } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
 import { alarmApi, deviceApi, historyApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
-import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryPoint, HistoryGap, HistoryQualityInterval, HistorySeries, Tag, TagQuality } from '../types'
-import { exportCsv, formatTime, levelLabel, levelType } from '../utils'
+import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryGap, HistoryPoint, HistoryQualityInterval, HistorySeries, Tag, TagQuality } from '../types'
+import { exportCsv, formatTime, levelLabel, levelType, qualityLabels } from '../utils'
 import { formatValue } from '../utils'
 import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
@@ -147,6 +204,7 @@ import TrendAnalysisPanel from '../components/TrendAnalysisPanel.vue'
 import TrendDriftPanel from '../components/TrendDriftPanel.vue'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import { buildTrendChart, formatTrendValue, type TrendAlarmMark, type TrendChartLabels, type TrendTrace } from '../components/trendChart'
+import { compareTrendReadings, pointAtOrBefore, readTrendCursor, type TrendCompareReason, type TrendCompareValue, type TrendCursorReading, type TrendCursorValue } from '../components/trendCursor'
 
 const route = useRoute()
 const router = useRouter()
@@ -207,7 +265,8 @@ const valueLabels: TrendChartLabels = {
   unitless: tr('trendsView.unitlessAxis'), boolean: tr('trendsView.booleanAxis'),
   aggregateBoolean: tr('trendsView.aggregateBooleanAxis'),
   zero: tr('realtimeMonitor.bitZero'), one: tr('realtimeMonitor.bitOne'),
-  formatNumber: value => formatValue(value, 3)
+  formatNumber: value => formatValue(value, 3),
+  badQualityStyle: tr('trendsView.badQualityLine'), simulatedStyle: tr('trendsView.simulatedLine')
 }
 const chartTraces = computed<TrendTrace[]>(() => series.value.map(item => {
   const tag = tags.value.find(tag => tag.id === item.tagId)
@@ -401,41 +460,246 @@ const coverageSummary = computed(() => {
   return (analysisRows.value.reduce((sum, item) => sum + item.coverage, 0) / analysisRows.value.length).toFixed(2)
 })
 
-interface CursorValue {
-  tagId: number
-  name: string
-  color: string
-  value: number | null
-  quality?: TagQuality
-  displayValue: string
-}
-
-const cursorValues = computed<CursorValue[]>(() =>
+const cursorValues = computed<TrendCursorValue[]>(() =>
   series.value.map((item) => {
-    const point = pointAtOrBefore(item.points, cursorTs.value)
     const tag = tags.value.find(tag => tag.id === item.tagId)
-    return {
+    const isBoolean = tag?.dataType === 'Bool'
+    const unit = tag?.unit ?? ''
+    const aggregated = resolution.value !== 'Raw'
+    const reading = readingFor(item, cursorTs.value)
+    const base = {
       tagId: item.tagId, name: tagName(item.tagId), color: colorFor(item.tagId),
-      value: point?.value ?? null, quality: point?.quality,
-      displayValue: point ? formatTrendValue(point.value, { unit: tag?.unit ?? '', isBoolean: tag?.dataType === 'Bool' }, resolution.value !== 'Raw', valueLabels) : '-'
+      value: reading.value, quality: reading.quality, source: reading.source
+    }
+    if (reading.source === 'gap') {
+      const gapName = gapKindLabel(reading.gapKind ?? 'Missing')
+      const reference = reading.referenceTs != null && reading.referenceValue != null
+        ? `${tr('trendsView.cursorReference')} ${compactTime(reading.referenceTs, cursorTs.value)} · ${formatTrendValue(reading.referenceValue, { unit, isBoolean }, aggregated, valueLabels)}${reading.referenceSimulated ? ` · ${tr('trendsView.qualitySimulated')}` : reading.referenceQuality && reading.referenceQuality !== 'Good' ? ` · ${qualityLabels[reading.referenceQuality]}` : ''}`
+        : undefined
+      return {
+        ...base,
+        displayValue: tr('trendsView.noReliableReading'),
+        sourceLabel: tr('trendsView.cursorGapLabel', [gapName]),
+        reference,
+        unreliable: true
+      }
+    }
+    if (reading.source === 'none') {
+      if (reading.referenceTs == null) {
+        return { ...base, displayValue: '-', sourceLabel: tr('trendsView.noPointBefore') }
+      }
+      return { ...base, displayValue: '-', sourceLabel: tr('trendsView.cursorSourceNone') }
+    }
+    const displayValue = reading.value == null ? undefined : formatTrendValue(reading.value, { unit, isBoolean }, aggregated, valueLabels)
+    if (reading.source === 'aggregate') {
+      return {
+        ...base, displayValue,
+        sourceLabel: tr('trendsView.cursorSourceAggregate'),
+        sourceTime: `${compactTime(reading.bucketFrom ?? reading.sourceTs ?? cursorTs.value, cursorTs.value)}–${compactTime(reading.bucketTo ?? cursorTs.value, cursorTs.value)}`
+      }
+    }
+    return {
+      ...base, displayValue,
+      sourceLabel: tr(reading.source === 'sample' ? 'trendsView.cursorSourceSample' : 'trendsView.cursorSourcePrevious'),
+      sourceTime: reading.sourceTs != null ? compactTime(reading.sourceTs, cursorTs.value) : undefined
     }
   })
 )
 
-function pointAtOrBefore(points: HistoryPoint[], ts: number): HistoryPoint | null {
-  let low = 0
-  let high = points.length - 1
-  let found = -1
-  while (low <= high) {
-    const mid = (low + high) >> 1
-    if (points[mid].ts <= ts) {
-      found = mid
-      low = mid + 1
-    } else {
-      high = mid - 1
+function readingFor(item: HistorySeries, ts: number): TrendCursorReading {
+  const tag = tags.value.find(tag => tag.id === item.tagId)
+  return readTrendCursor({
+    tagId: item.tagId, points: item.points, ts, resolution: resolution.value,
+    gaps: historyGaps.value, isBoolean: tag?.dataType === 'Bool'
+  })
+}
+
+function compactTime(ts: number, base: number): string {
+  const a = new Date(ts)
+  const b = new Date(base)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const clock = `${pad(a.getHours())}:${pad(a.getMinutes())}:${pad(a.getSeconds())}`
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+    ? clock : formatTime(ts)
+}
+
+function gapKindLabel(kind: HistoryGap['kind']): string {
+  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated' } as const)[kind]
+  return key ? tr(key) : kind
+}
+
+const compareEnabled = ref(false)
+const compareA = ref<number | null>(null)
+function toggleCompare(): void {
+  compareEnabled.value = !compareEnabled.value
+  compareA.value = compareEnabled.value ? cursorTs.value : null
+}
+function setCompareA(): void {
+  compareA.value = cursorTs.value
+}
+const compareValues = computed<TrendCompareValue[]>(() => {
+  if (!compareEnabled.value || compareA.value == null) return []
+  const aTs = compareA.value
+  return series.value.map((item) => {
+    const tag = tags.value.find(tag => tag.id === item.tagId)
+    const isBoolean = tag?.dataType === 'Bool'
+    const unit = tag?.unit ?? ''
+    const aggregated = resolution.value !== 'Raw'
+    const a = readingFor(item, aTs)
+    const b = readingFor(item, cursorTs.value)
+    const comparison = compareTrendReadings(a, b, { isBoolean })
+    const display = (reading: TrendCursorReading) => reading.source === 'gap' || reading.source === 'none' || reading.value == null
+      ? (reading.source === 'gap' ? tr('trendsView.noReliableReading') : '-')
+      : formatTrendValue(reading.value, { unit, isBoolean }, aggregated, valueLabels)
+    const diffDisplay = comparison.comparable && comparison.diff != null
+      ? `${comparison.diff > 0 ? '+' : comparison.diff < 0 ? '-' : ''}${formatTrendValue(Math.abs(comparison.diff), { unit, isBoolean: false }, false, valueLabels)}`
+      : null
+    return {
+      tagId: item.tagId, name: tagName(item.tagId), color: colorFor(item.tagId),
+      aDisplay: display(a), bDisplay: display(b),
+      diffDisplay, reason: compareReasonLabel(comparison.reason)
+    }
+  })
+})
+function compareReasonLabel(reason: TrendCompareReason): string {
+  const keys: Record<TrendCompareReason, string> = {
+    ok: '',
+    gap: 'trendsView.compareReasonGap',
+    'no-reading': 'trendsView.compareReasonNoReading',
+    quality: 'trendsView.compareReasonQuality',
+    'same-record': 'trendsView.compareReasonSameRecord',
+    boolean: 'trendsView.compareReasonBoolean'
+  }
+  return keys[reason] ? tr(keys[reason]) : tr('trendsView.compareReasonIncompatible')
+}
+
+const isAggregated = computed(() => resolution.value !== '' && resolution.value !== 'Raw')
+const granularityNote = computed(() => {
+  if (!isAggregated.value) return ''
+  const label = resolution.value === 'FiveMinute' ? tr('trendsView.aggregateFiveMinute')
+    : resolution.value === 'Hour' ? tr('trendsView.aggregateHour')
+      : resolution.value
+  return tr('trendsView.granularityNote', [label])
+})
+
+const RAW_ROW_LIMIT = 200
+const selectingRaw = ref(false)
+const selectedRawRange = ref<{ from: number; to: number } | null>(null)
+const rawPanelOpen = ref(false)
+const rawLoading = ref(false)
+const rawError = ref('')
+const rawUnavailable = ref('')
+const rawQueryRange = ref<{ from: number; to: number } | null>(null)
+const rawResultSeries = ref<HistorySeries[]>([])
+let rawSeq = 0
+
+interface RawRow { ts: number; tag: string; displayValue: string; quality: string; source: string }
+const rawPointCount = computed(() => rawResultSeries.value.reduce((sum, item) => sum + item.points.length, 0))
+const rawTagCount = computed(() => rawResultSeries.value.filter(item => item.points.length > 0).length)
+const rawAllRows = computed<RawRow[]>(() => {
+  const rows: RawRow[] = []
+  for (const item of rawResultSeries.value) {
+    const tag = tags.value.find(tag => tag.id === item.tagId)
+    const unit = tag?.unit ?? ''
+    const isBoolean = tag?.dataType === 'Bool'
+    for (const point of item.points) {
+      rows.push({
+        ts: point.ts,
+        tag: tagName(item.tagId),
+        displayValue: formatTrendValue(point.value, { unit, isBoolean }, false, valueLabels),
+        quality: qualityLabels[point.quality],
+        source: point.simulated ? tr('trendsView.sourceSimulation') : tr('trendsView.sourceField')
+      })
     }
   }
-  return found >= 0 ? points[found] : null
+  return rows.sort((a, b) => a.ts - b.ts)
+})
+const rawVisibleRows = computed(() => rawAllRows.value.slice(0, RAW_ROW_LIMIT))
+
+function extractBrushRange(params: unknown): { from: number; to: number } | null {
+  const payload = params as { areas?: { coordRange?: unknown; coordRanges?: unknown }[]; batch?: { areas?: { coordRange?: unknown; coordRanges?: unknown }[] }[] }
+  const areas = payload.areas ?? payload.batch?.[0]?.areas ?? []
+  for (const area of areas) {
+    const numbers: number[] = []
+    const walk = (value: unknown): void => {
+      if (typeof value === 'number' && Number.isFinite(value)) numbers.push(value)
+      else if (Array.isArray(value)) value.forEach(walk)
+    }
+    walk(area.coordRange ?? area.coordRanges)
+    if (numbers.length >= 2) {
+      const from = Math.max(displayFrom.value, Math.min(displayTo.value, Math.min(...numbers)))
+      const to = Math.max(displayFrom.value, Math.min(displayTo.value, Math.max(...numbers)))
+      if (to > from) return { from, to }
+    }
+  }
+  return null
+}
+
+function deactivateBrush(): void {
+  selectingRaw.value = false
+  if (!chart) return
+  chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: false } })
+  chart.dispatchAction({ type: 'brush', areas: [] })
+}
+
+function toggleRawSelection(): void {
+  if (!chart || !isAggregated.value) return
+  if (selectingRaw.value) { deactivateBrush(); return }
+  selectingRaw.value = true
+  chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } })
+}
+
+function onBrushEnd(params: unknown): void {
+  if (!selectingRaw.value) return
+  const range = extractBrushRange(params)
+  if (!range) return
+  selectedRawRange.value = range
+  rawPanelOpen.value = false
+  rawError.value = ''
+  rawUnavailable.value = ''
+  rawResultSeries.value = []
+  deactivateBrush()
+}
+
+function clearRawSelection(): void {
+  rawSeq++
+  selectedRawRange.value = null
+  rawPanelOpen.value = false
+  rawLoading.value = false
+  rawError.value = ''
+  rawUnavailable.value = ''
+  rawQueryRange.value = null
+  rawResultSeries.value = []
+  if (selectingRaw.value) deactivateBrush()
+}
+
+async function loadRawSegment(): Promise<void> {
+  const range = selectedRawRange.value
+  if (!range || rawLoading.value) return
+  const seq = ++rawSeq
+  rawPanelOpen.value = true
+  rawLoading.value = true
+  rawError.value = ''
+  rawUnavailable.value = ''
+  rawQueryRange.value = range
+  rawResultSeries.value = []
+  try {
+    if (range.to - range.from > 6 * 3600_000) {
+      rawError.value = tr('trendsView.rawSegmentTooLong')
+      return
+    }
+    const result = await historyApi.queryRaw(displayedQuery.value?.tagIds ?? selectedTags.value, range.from, range.to)
+    if (seq !== rawSeq) return
+    if (result.resolution !== 'Raw' || result.downsampled) {
+      rawUnavailable.value = tr('trendsView.rawSegmentAggregateOnly')
+      return
+    }
+    rawResultSeries.value = result.series ?? []
+  } catch (error) {
+    if (seq === rawSeq) rawError.value = errorMessage(error, tr('trendsView.rawSegmentFailed'))
+  } finally {
+    if (seq === rawSeq) rawLoading.value = false
+  }
 }
 
 function deviceName(id: number | null): string {
@@ -498,6 +762,9 @@ function clearResults(): void {
   displayedQuery.value = null
   queried.value = false
   queryError.value = ''
+  compareEnabled.value = false
+  compareA.value = null
+  clearRawSelection()
   chart?.clear()
 }
 
@@ -558,6 +825,10 @@ async function query(resetPlayback = true, background = false): Promise<void> {
     if (resetPlayback) {
       playing.value = false
       cursorTs.value = requestFrom
+      compareEnabled.value = false
+      compareA.value = null
+      clearRawSelection()
+      deactivateBrush()
     } else {
       cursorTs.value = Math.min(requestTo, Math.max(requestFrom, cursorTs.value))
     }
@@ -573,14 +844,9 @@ async function query(resetPlayback = true, background = false): Promise<void> {
   }
 }
 
-function valueNear(points: HistoryPoint[], ts: number, fallback: number): number {
-  let best = fallback
-  let distance = Number.POSITIVE_INFINITY
-  for (const point of points) {
-    const gap = Math.abs(point.ts - ts)
-    if (gap < distance) { best = point.value; distance = gap }
-  }
-  return best
+function exactSampleValue(points: HistoryPoint[], ts: number): number | undefined {
+  const point = pointAtOrBefore(points, ts)
+  return point && point.ts === ts && point.quality === 'Good' && !point.simulated ? point.value : undefined
 }
 
 function alarmPageQuery(alarm: AlarmEvent): { path: string; query: Record<string, string> } {
@@ -620,12 +886,20 @@ async function loadAlarmMarks(seq: number, tagIds: number[], requestFrom: number
       const points = byTag.get(alarm.tagId) ?? []
       const add = (ts: number | null, kind: 'start' | 'ack' | 'return') => {
         if (ts == null || ts < requestFrom || ts > requestTo) return
+        const sample = exactSampleValue(points, ts)
+        // Occurrence uses the recorded alarm value; ack/return use only an exact valid sample at that instant.
+        const y = kind === 'start'
+          ? (Number.isFinite(alarm.value) ? alarm.value : sample)
+          : sample
+        const eventLabel = tr(kind === 'start' ? 'trendsUx.alarmMarkStart' : kind === 'ack' ? 'trendsUx.alarmMarkAck' : 'trendsUx.alarmMarkReturn')
         marks.push({
           tagId: alarm.tagId!,
           alarmId: alarm.id,
           ts,
-          y: valueNear(points, ts, alarm.value),
-          label: `${tr(kind === 'start' ? 'trendsUx.alarmMarkStart' : kind === 'ack' ? 'trendsUx.alarmMarkAck' : 'trendsUx.alarmMarkReturn')} · ${alarm.message}`,
+          y,
+          kind,
+          shortLabel: eventLabel,
+          label: `${eventLabel} · ${alarm.message}${y == null ? ` · ${tr('trendsUx.alarmMarkTimeOnly')}` : ''}`,
           color: kind === 'start' ? '#d4380d' : kind === 'ack' ? '#d48806' : '#389e0d'
         })
       }
@@ -646,7 +920,7 @@ async function loadAlarmMarks(seq: number, tagIds: number[], requestFrom: number
 
 function onMarkClick(params: unknown): void {
   const click = params as { componentType?: string; data?: { alarmId?: number } }
-  const id = click.componentType === 'markPoint' ? click.data?.alarmId : undefined
+  const id = click.componentType === 'markPoint' || click.componentType === 'markLine' ? click.data?.alarmId : undefined
   const alarm = id == null ? undefined : trendAlarms.value.find(item => item.id === id)
   if (!alarm) return
   void router.push(alarmPageQuery(alarm))
@@ -671,25 +945,28 @@ const autoPolling = usePolling(() => query(false, true), 30000, {
 // 刚打开开关时立刻补一次，不必等满 30s
 watch(autoRefresh, (on) => { if (on) void autoPolling.run() })
 
-function markLine(showLabel: boolean): Record<string, unknown> | undefined {
-  if (!hasData.value) return undefined
+function markerItem(ts: number, label: string, color: string, showLabel: boolean): Record<string, unknown> {
   const p = chartPalette()
   return {
-    symbol: 'none',
-    silent: true,
-    animation: false,
+    xAxis: ts,
+    lineStyle: { color, width: 1, type: 'dashed' },
     label: {
       show: showLabel,
-      formatter: formatTime(cursorTs.value),
+      formatter: label,
       position: 'insideEndTop',
       color: p.annotationText,
       backgroundColor: p.annotationBg,
       padding: [2, 4],
       borderRadius: 3
-    },
-    lineStyle: { color: '#d4380d', width: 1, type: 'dashed' },
-    data: [{ xAxis: cursorTs.value }]
+    }
   }
+}
+
+function mergeMarkLines(base: unknown, extra: Record<string, unknown>[]): Record<string, unknown> | undefined {
+  const baseObj = base && typeof base === 'object' ? base as { data?: unknown[] } : null
+  const data = [...(Array.isArray(baseObj?.data) ? baseObj!.data : []), ...extra]
+  if (!data.length) return undefined
+  return { symbol: 'none', silent: false, animation: false, data }
 }
 
 function render(): void {
@@ -705,13 +982,29 @@ function render(): void {
 
 function drawCursor(): void {
   if (!chart || !hasData.value) return
-  const series = chartModel.value.option.series
-  const list = Array.isArray(series) ? series : []
-  const marks = new Map(list.map(item => [String(item.id), item.markPoint]))
-  chart.setOption({ series: chartModel.value.tracks.map((track, index) => {
-    const id = String(track.traces[0].tagId)
-    return { id, markLine: markLine(index === 0), markPoint: marks.get(id) }
-  }) }, { lazyUpdate: true })
+  const optionSeries = chartModel.value.option.series
+  const list = Array.isArray(optionSeries) ? optionSeries : []
+  const byId = new Map(list.map(item => [String(item.id), item]))
+  const updates = chartModel.value.tracks.flatMap((track, trackIndex) =>
+    track.traces.map((trace, traceIndex) => {
+      const id = String(trace.tagId)
+      const base = byId.get(id) as { markLine?: unknown; markPoint?: unknown } | undefined
+      const extra: Record<string, unknown>[] = []
+      if (traceIndex === 0) {
+        if (compareEnabled.value && compareA.value != null) {
+          extra.push(markerItem(compareA.value, `A ${formatTime(compareA.value)}`, '#1668dc', trackIndex === 0))
+        }
+        extra.push(markerItem(
+          cursorTs.value,
+          compareEnabled.value ? `B ${formatTime(cursorTs.value)}` : formatTime(cursorTs.value),
+          '#d4380d',
+          trackIndex === 0
+        ))
+      }
+      return { id, markLine: mergeMarkLines(base?.markLine, extra), markPoint: base?.markPoint }
+    })
+  )
+  chart.setOption({ series: updates }, { lazyUpdate: true })
 }
 
 function togglePlay(): void {
@@ -750,6 +1043,7 @@ watch(playing, (on) => {
 })
 
 watch(cursorTs, () => drawCursor(), { flush: 'post' })
+watch([compareEnabled, compareA], () => drawCursor(), { flush: 'post' })
 
 function isAlarmMarkTarget(target: unknown): boolean {
   let node = target as { ecData?: { dataModel?: { mainType?: string; type?: string } }; parent?: unknown } | null
@@ -903,6 +1197,7 @@ onMounted(async () => {
   if (chartRef.value) {
     chart = echarts.init(chartRef.value)
     chart.on('click', onMarkClick)
+    chart.on('brushEnd', onBrushEnd)
     chart.getZr().on('click', onChartClick)
     window.addEventListener('resize', resize)
   }
@@ -922,6 +1217,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
   if (playTimer !== undefined) window.clearInterval(playTimer)
   chart?.off('click', onMarkClick)
+  chart?.off('brushEnd', onBrushEnd)
   chart?.getZr().off('click', onChartClick)
   chart?.dispose()
 })
@@ -1001,4 +1297,30 @@ onBeforeUnmount(() => {
   .alarm-row .alarm-text { grid-column: 1 / -1; }
 }
 
+.raw-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 8px 0;
+}
+.raw-panel {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--scada-border);
+  border-radius: var(--scada-radius-sm);
+  background: var(--scada-panel);
+}
+.raw-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+.raw-title { font-weight: 600; font-size: 13px; }
+.raw-table-wrap { max-height: 260px; overflow: auto; border: 1px solid var(--scada-border); border-radius: 4px; }
+.raw-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.raw-table th, .raw-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid var(--scada-border); white-space: nowrap; }
+.raw-table th { position: sticky; top: 0; background: var(--scada-panel-muted); color: var(--scada-text-secondary); font-weight: 600; }
 </style>

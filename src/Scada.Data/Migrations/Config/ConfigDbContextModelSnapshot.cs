@@ -1023,6 +1023,11 @@ namespace Scada.Data.Migrations.Config
                     b.Property<bool>("RequireConfirm")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("RequireFreshReference")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<int>("TagId")
                         .HasColumnType("INTEGER");
 

@@ -59,7 +59,7 @@ const router = createRouter({
         { path: 'spc', name: 'spc', component: () => import('../views/SpcView.vue'), meta: { title: tr('spc.title'), policy: 'any-view' } },
         { path: 'quality', name: 'quality', component: () => import('../views/QualityView.vue'), meta: { title: tr('quality.title'), policy: 'any-view' } },
         { path: 'config/notifications', name: 'notifications', component: () => import('../views/NotificationsView.vue'), meta: { title: tr('index.alarmNotifications'), policy: 'any-configure' } },
-        { path: 'config/annunciators', name: 'annunciators', component: () => import('../views/AnnunciatorView.vue'), meta: { title: tr('navMenu.annunciator'), policy: 'any-configure' } },
+        { path: 'config/annunciators', name: 'annunciators', component: () => import('../views/AnnunciatorView.vue'), meta: { title: tr('navMenu.annunciator'), policy: 'annunciator' } },
         { path: 'config/external-api', name: 'external-api', component: () => import('../views/ExternalApiView.vue'), meta: { title: tr('navMenu.externalApi'), policy: 'global-system' } },
         { path: 'reports', name: 'reports', component: () => import('../views/ReportsView.vue'), meta: { title: tr('ux.reports.statistics') } },
         {

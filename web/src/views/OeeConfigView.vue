@@ -68,28 +68,36 @@
           <div class="toolbar event-filters">
             <el-select v-model="eventLineId" clearable :placeholder="$t('oee.allLines')" :aria-label="$t('oee.line')" data-test="production-event-line"><el-option v-for="line in lines" :key="line.id" :value="line.id" :label="line.name" /></el-select>
             <el-date-picker v-model="eventRange" type="datetimerange" :range-separator="$t('ux.events.rangeSeparator')" :start-placeholder="$t('oee.start')" :end-placeholder="$t('oee.end')" :aria-label="$t('common.timeRange')" data-test="production-event-range" />
-            <el-select v-model="eventConfirmation" :aria-label="$t('oee.confirmed')" data-test="production-event-confirmation">
-              <el-option value="all" :label="$t('ux.events.allConfirmations')" /><el-option value="pending" :label="$t('ux.events.pendingConfirmation')" /><el-option value="confirmed" :label="$t('ux.events.confirmed')" />
-            </el-select>
+            <div class="event-quick" role="group" :aria-label="$t('ux.events.eventStatus')">
+              <el-button v-for="option in quickFilters" :key="option.value" size="small" :type="eventQuick === option.value ? 'primary' : 'default'" :data-test="`production-event-quick-${option.value}`" @click="eventQuick = option.value">{{ $t(option.label) }}</el-button>
+            </div>
             <el-button type="primary" :loading="eventsLoading" data-test="production-event-query" @click="loadDowntimes">{{ $t('ux.events.query') }}</el-button>
           </div>
           <el-alert v-if="eventsError" :title="eventsError" type="error" :closable="false" show-icon data-test="production-events-error" />
           <el-alert v-if="eventsPending" :title="$t('ux.events.pending')" type="warning" :closable="false" show-icon />
           <el-alert v-if="downtimes.length >= 2000" :title="$t('ux.events.limit')" type="warning" :closable="false" show-icon />
-          <el-button v-if="controllableLines.length" type="primary" size="small" data-test="oee-add-downtime" @click="editDowntime()">{{ $t('oee.add') }}</el-button>
-          <el-button v-if="controllableLines.length" size="small" data-test="oee-add-correction" @click="editCorrection()">{{ $t('oee.correction') }}</el-button>
+          <div class="event-actions">
+            <el-button v-if="controllableLines.length" type="primary" size="small" data-test="oee-add-downtime" @click="editDowntime()">{{ $t('ux.events.logOngoing') }}</el-button>
+            <el-button v-if="controllableLines.length" size="small" data-test="oee-backfill-downtime" @click="editDowntime(undefined, true)">{{ $t('ux.events.backfill') }}</el-button>
+            <el-button v-if="controllableLines.length" size="small" data-test="oee-add-correction" @click="editCorrection()">{{ $t('oee.correction') }}</el-button>
+            <el-button v-if="controllableLines.length" size="small" data-test="oee-correction-history" @click="openCorrHistory">{{ $t('ux.events.correctionHistory') }}</el-button>
+          </div>
           <el-table v-loading="eventsLoading" :data="pagedDowntimes" size="small" class="mt" data-test="oee-downtimes" :empty-text="eventsError || undefined">
             <el-table-column prop="lineName" :label="$t('oee.line')" min-width="130" show-overflow-tooltip />
-            <el-table-column :label="$t('ux.events.period')" min-width="190" show-overflow-tooltip><template #default="{ row }"><div>{{ formatTime(row.startTs) }}</div><div class="tiny muted">{{ row.endTs ? formatTime(row.endTs) : $t('ux.events.ongoing') }}</div></template></el-table-column>
-            <el-table-column :label="$t('ux.events.duration')" width="100" show-overflow-tooltip><template #default="{ row }">{{ (Math.max(0, (row.endTs ?? now) - row.startTs) / 60000).toFixed(1) }}</template></el-table-column>
+            <el-table-column :label="$t('ux.events.period')" min-width="180" show-overflow-tooltip><template #default="{ row }"><div>{{ formatTime(row.startTs) }}</div><div class="tiny muted">{{ row.endTs ? formatTime(row.endTs) : $t('ux.events.ongoing') }}</div></template></el-table-column>
+            <el-table-column :label="$t('ux.events.duration')" width="150" show-overflow-tooltip><template #default="{ row }">{{ durationText(row) }}</template></el-table-column>
             <el-table-column :label="$t('oee.reason')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ reasons.find(reason => reason.id === row.reasonId)?.name || $t('ux.events.unassigned') }}</template></el-table-column>
             <el-table-column :label="$t('oee.state')" width="85" show-overflow-tooltip><template #default="{ row }">{{ labelOf(stateLabels, row.state) }}</template></el-table-column>
             <el-table-column :label="$t('oee.source')" width="75" show-overflow-tooltip><template #default="{ row }">{{ labelOf(sourceLabels, row.source) }}</template></el-table-column>
-            <el-table-column :label="$t('oee.confirmed')" width="75" show-overflow-tooltip><template #default="{ row }"><el-tag :type="row.confirmed ? 'info' : 'warning'">{{ yesNo(row.confirmed) }}</el-tag></template></el-table-column>
-            <el-table-column width="190"><template #default="{ row }"><div class="event-actions">
-              <el-button v-if="canControlLine(row.lineId)" link type="primary" :disabled="eventsPending || eventsLoading" data-test="oee-dt-edit" @click="editDowntime(row)">{{ $t('oee.edit') }}</el-button>
-              <el-button v-if="canControlLine(row.lineId) && !row.confirmed" link type="primary" :disabled="eventsPending || eventsLoading" :loading="confirming.includes(row.id)" data-test="oee-dt-confirm" @click="confirmDt(row.id)">{{ $t('oee.confirm') }}</el-button>
-              <el-button v-if="canControlLine(row.lineId)" link type="danger" :disabled="eventsPending || eventsLoading" @click="removeDt(row.id)">{{ $t('oee.remove') }}</el-button>
+            <el-table-column :label="$t('ux.events.eventStatus')" min-width="170" show-overflow-tooltip><template #default="{ row }">
+              <span>{{ eventStatusText(row) }}</span>
+              <el-tag v-if="isCarriedOver(row)" size="small" type="warning" class="event-flag">{{ $t('ux.events.carriedOver') }}</el-tag>
+            </template></el-table-column>
+            <el-table-column width="260"><template #default="{ row }"><div class="event-actions">
+              <el-button v-if="canControlLine(row.lineId)" link type="primary" :disabled="eventsLocked" data-test="oee-dt-edit" @click="editDowntime(row)">{{ $t('oee.edit') }}</el-button>
+              <el-button v-if="canControlLine(row.lineId) && !row.confirmed" link type="primary" :disabled="eventsLocked" :loading="confirming.includes(row.id)" data-test="oee-dt-confirm" @click="confirmDt(row.id)">{{ $t('ux.events.confirmReason') }}</el-button>
+              <el-button v-if="canControlLine(row.lineId) && row.endTs == null" link type="primary" :disabled="eventsLocked" data-test="oee-dt-recover" @click="openRecover(row)">{{ $t('ux.events.recordRecovery') }}</el-button>
+              <el-button v-if="canControlLine(row.lineId)" link type="danger" :disabled="eventsLocked" @click="removeDt(row.id)">{{ $t('oee.remove') }}</el-button>
             </div>
             </template></el-table-column>
           </el-table>
@@ -151,9 +159,10 @@
     </el-dialog>
     <el-dialog v-model="dtDlg" :title="$t('oee.downtime')" width="520px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :before-close="dtGuard.beforeClose" @keydown="dtGuard.onKey">
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="dialog-alert" data-test="oee-form-error" />
+      <el-alert v-if="dtEditId === null" :title="dtBackfill ? $t('ux.events.backfillHint') : $t('ux.events.logOngoingHint')" type="info" :closable="false" show-icon class="dialog-alert" />
       <el-form ref="dtFormRef" :model="dtForm" :rules="dtRules" label-width="120px" status-icon :disabled="saving">
         <el-form-item :label="$t('oee.line')" prop="lineId"><el-select v-model="dtForm.lineId" :disabled="dtEditId !== null" class="dialog-select" data-test="oee-dt-line"><el-option v-for="l in controllableLines" :key="l.id" :value="l.id" :label="l.name" /></el-select></el-form-item>
-        <el-form-item :label="$t('oee.start')" prop="start"><el-date-picker v-model="dtForm.start" type="datetime" class="dialog-select" /></el-form-item>
+        <el-form-item :label="dtOngoing ? $t('ux.events.logStartLabel') : $t('oee.start')" prop="start"><el-date-picker v-model="dtForm.start" type="datetime" class="dialog-select" /></el-form-item>
         <el-form-item :label="$t('oee.end')" prop="end" :error="fieldErrors.end"><el-date-picker v-if="!dtOngoing" v-model="dtForm.end" type="datetime" class="dialog-select" /><el-checkbox v-model="dtOngoing">{{ $t('ux.events.ongoing') }}</el-checkbox></el-form-item>
         <el-form-item :label="$t('oee.state')"><el-select v-model="dtForm.state" class="dialog-select" data-test="oee-dt-state"><el-option v-for="key in downtimeStates" :key="key" :value="key" :label="stateLabels[key]" /></el-select></el-form-item>
         <el-form-item :label="$t('oee.reason')"><el-select v-model="dtForm.reasonId" clearable class="dialog-select" data-test="oee-dt-reason"><el-option v-for="r in reasons" :key="r.id" :value="r.id" :label="`${r.code} ${r.name}`" /></el-select></el-form-item>
@@ -161,6 +170,16 @@
         <el-form-item :label="$t('oee.confirmed')"><el-checkbox v-model="dtForm.confirmed">{{ $t('ux.events.confirmed') }}</el-checkbox></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="dtGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-dt-save" @click="saveDt">{{ $t('oee.save') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="recoverDlg" :title="$t('ux.events.recoverTitle')" width="480px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :before-close="recoverGuard.beforeClose" @keydown="recoverGuard.onKey">
+      <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="dialog-alert" data-test="oee-form-error" />
+      <p class="tiny muted">{{ $t('ux.events.recoverHint') }}</p>
+      <el-form label-width="120px" :disabled="saving">
+        <el-form-item :label="$t('oee.line')">{{ recoverRow?.lineName ?? '' }}</el-form-item>
+        <el-form-item :label="$t('oee.start')">{{ recoverRow ? formatTime(recoverRow.startTs) : '' }}</el-form-item>
+        <el-form-item :label="$t('ux.events.recovered')"><el-date-picker v-model="recoverAt" type="datetime" class="dialog-select" data-test="oee-dt-recover-at" /></el-form-item>
+      </el-form>
+      <template #footer><el-button :disabled="saving" @click="recoverGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-dt-recover-save" @click="saveRecover">{{ $t('oee.save') }}</el-button></template>
     </el-dialog>
     <el-dialog v-model="corrDlg" :title="$t('oee.correction')" width="520px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :before-close="corrGuard.beforeClose" @keydown="corrGuard.onKey">
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="dialog-alert" data-test="oee-form-error" />
@@ -174,6 +193,19 @@
         <el-form-item :label="$t('oee.reason')" prop="reason" :error="fieldErrors.reason"><el-input v-model="corrForm.reason" maxlength="200" data-test="oee-corr-reason" /></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="corrGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-corr-save" @click="saveCorr">{{ $t('oee.save') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="corrHistDlg" :title="$t('ux.events.correctionHistory')" width="760px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving">
+      <el-alert v-if="corrHistError" :title="corrHistError" type="error" :closable="false" show-icon class="dialog-alert" />
+      <el-table v-loading="corrHistLoading" :data="corrHistRows" size="small" data-test="oee-correction-history" :empty-text="corrHistError || $t('ux.events.correctionHistoryEmpty')">
+        <el-table-column prop="lineName" :label="$t('oee.line')" min-width="110" show-overflow-tooltip />
+        <el-table-column :label="$t('ux.events.correctionRecordedAt')" width="150" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.createdTs) }}</template></el-table-column>
+        <el-table-column :label="$t('ux.events.correctionImpact')" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.periodFrom) }} – {{ formatTime(row.periodTo) }}</template></el-table-column>
+        <el-table-column :label="$t('ux.events.correctionAmount')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ correctionAmountText(row) }}</template></el-table-column>
+        <el-table-column :label="$t('ux.events.correctionShift')" min-width="100" show-overflow-tooltip><template #default="{ row }">{{ shiftNameFor(row.lineId, row.periodFrom) }}</template></el-table-column>
+        <el-table-column prop="reason" :label="$t('oee.reason')" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="createdBy" :label="$t('ux.events.correctionOperator')" min-width="100" show-overflow-tooltip />
+      </el-table>
+      <template #footer><el-button :disabled="saving" @click="corrHistDlg = false">{{ $t('common.cancel') }}</el-button></template>
     </el-dialog>
     <el-dialog v-model="thDlg" :title="$t('oee.thresholds')" width="480px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :before-close="thGuard.beforeClose" @keydown="thGuard.onKey">
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="dialog-alert" data-test="oee-form-error" />
@@ -194,7 +226,7 @@ import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { oeeApi, type DowntimeReason, type OeeThresholds, type ProductionLine, type ProductionProduct, type ProductionShift, type DowntimeEvent, type LineState } from '../api/oee'
+import { oeeApi, type DowntimeReason, type OeeThresholds, type ProductionLine, type ProductionProduct, type ProductionShift, type DowntimeEvent, type LineState, type CountCorrectionRow } from '../api/oee'
 import { areaApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { formatTime } from '../utils'
@@ -208,7 +240,7 @@ import { createQuerySync, replaceQuery } from '../composables/routeQuery'
 
 const props = withDefaults(defineProps<{ operationsOnly?: boolean }>(), { operationsOnly: false })
 const route = useRoute(), router = useRouter()
-const querySync = createQuerySync(() => route.query, ['from', 'to', 'lineId', 'confirmed', 'page'])
+const querySync = createQuerySync(() => route.query, ['from', 'to', 'lineId', 'quick', 'page'])
 const { now } = useNowTicker()
 const auth = useAuthStore()
 const categoryLabels: Record<string, string> = { Availability: t('oee.availability'), Performance: t('oee.performance'), Quality: t('oee.quality') }
@@ -249,20 +281,86 @@ const controllableLines = computed(() => lines.value.filter(l => can(auth.user, 
 function canControlLine(lineId: number): boolean { return controllableLines.value.some(l => l.id === lineId) }
 const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? String(id)
 const fmtMin = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+
+// 待办筛选：进行中 / 未归因由后端按当前权限与时段计算，前端不臆造总数。
+const quickValues = ['all', 'ongoing', 'unassigned', 'pending', 'confirmed'] as const
+type QuickFilter = typeof quickValues[number]
+const quickFilters: { value: QuickFilter; label: string }[] = [
+  { value: 'all', label: 'ux.events.allEvents' },
+  { value: 'ongoing', label: 'ux.events.quickFilterOngoing' },
+  { value: 'unassigned', label: 'ux.events.quickFilterUnassigned' },
+  { value: 'pending', label: 'ux.events.pendingConfirmation' },
+  { value: 'confirmed', label: 'ux.events.confirmed' }
+]
 const eventLineId = ref<number>(), eventRange = ref<[Date, Date] | null>([new Date(Date.now() - 7 * 86400000), new Date()])
-const eventConfirmation = ref<'all' | 'pending' | 'confirmed'>('all')
+const eventQuick = ref<QuickFilter>('all')
 const eventsLoading = ref(false), eventsError = ref(''), eventsPage = ref(1), displayedEventsKey = ref('')
+// 查询失败时保留上次成功的行；在重新查询成功前暂停确认/编辑/删除，避免对着陈旧数据操作。
+const eventsStale = ref(false), eventsLastSuccessTs = ref<number | null>(null)
 let eventsQueryVersion = 0
-const eventParams = computed(() => ({ from: eventRange.value?.[0].getTime() ?? NaN, to: eventRange.value?.[1].getTime() ?? NaN,
-  lineId: eventLineId.value, confirmed: eventConfirmation.value === 'all' ? undefined : eventConfirmation.value === 'confirmed' }))
+const eventParams = computed(() => {
+  const params: { from: number; to: number; lineId?: number; confirmed?: boolean; ongoing?: boolean; unassigned?: boolean } = {
+    from: eventRange.value?.[0].getTime() ?? NaN, to: eventRange.value?.[1].getTime() ?? NaN, lineId: eventLineId.value
+  }
+  if (eventQuick.value === 'ongoing') params.ongoing = true
+  else if (eventQuick.value === 'unassigned') params.unassigned = true
+  else if (eventQuick.value === 'pending') params.confirmed = false
+  else if (eventQuick.value === 'confirmed') params.confirmed = true
+  return params
+})
 const eventsPending = computed(() => !!displayedEventsKey.value && displayedEventsKey.value !== JSON.stringify(eventParams.value))
+const eventsLocked = computed(() => eventsPending.value || eventsLoading.value || eventsStale.value)
 const pagedDowntimes = computed(() => downtimes.value.slice((eventsPage.value - 1) * 50, eventsPage.value * 50))
 function defaultEventLineId(): number | undefined {
   return eventLineId.value === undefined ? controllableLines.value[0]?.id : controllableLines.value.find(line => line.id === eventLineId.value)?.id
 }
 
+// 按产线所在区域的班次窗口（支持跨零点）判断事件落在哪个班；找不到时返回 null，调用方回退为只显示总时长。
+function shiftWindowFor(lineId: number, at: number): { start: number; end: number; name: string } | null {
+  const line = lines.value.find(item => item.id === lineId)
+  if (!line) return null
+  const midnight = new Date(at); midnight.setHours(0, 0, 0, 0)
+  for (const offset of [-1, 0]) {
+    const day = new Date(midnight.getTime() + offset * 86400000)
+    const dow = day.getDay()
+    for (const shift of shifts.value) {
+      if (!shift.enabled || shift.areaId !== line.areaId || (shift.days & (1 << dow)) === 0) continue
+      const start = day.getTime() + shift.startMinute * 60000
+      const minutes = shift.endMinute > shift.startMinute ? shift.endMinute - shift.startMinute : shift.endMinute - shift.startMinute + 1440
+      const end = start + minutes * 60000
+      if (at >= start && at < end) return { start, end, name: shift.name }
+    }
+  }
+  return null
+}
+function shiftNameFor(lineId: number, at: number): string { return shiftWindowFor(lineId, at)?.name ?? '—' }
+function minutesBetween(from: number, to: number): number { return Math.max(0, (to - from) / 60000) }
+function durationText(row: DowntimeEvent): string {
+  const end = row.endTs ?? now.value
+  const total = minutesBetween(row.startTs, end)
+  const window = shiftWindowFor(row.lineId, end)
+  if (!window) return total.toFixed(1)
+  const inShift = minutesBetween(Math.max(row.startTs, window.start), Math.min(end, window.end))
+  return t('ux.events.durationSplit', [inShift.toFixed(1), total.toFixed(1)])
+}
+// 运行状态与原因状态分开显示：设备恢复了不代表原因已经确认。
+function eventStatusText(row: DowntimeEvent): string {
+  const runtime = row.endTs == null ? t('ux.events.running') : t('ux.events.recovered')
+  const reason = row.confirmed && row.reasonId ? t('ux.events.reasonConfirmed') : t('ux.events.reasonPending')
+  return `${runtime} · ${reason}`
+}
+// 上班遗留：事件跨进了当前班次，但开始时间在当前班次窗口之前。
+function isCarriedOver(row: DowntimeEvent): boolean {
+  const window = shiftWindowFor(row.lineId, now.value)
+  return !!window && row.startTs < window.start && (row.endTs == null || row.endTs > window.start)
+}
+function signed(value: number): string { return value > 0 ? `+${value}` : String(value) }
+function correctionAmountText(row: CountCorrectionRow): string {
+  return `${t('oee.good')} ${signed(row.goodDelta)} / ${t('oee.reject')} ${signed(row.rejectDelta)} / ${t('oee.scrap')} ${signed(row.scrapDelta)}`
+}
+
 function applyEventRoute(): boolean {
-  const { from, to, lineId, confirmed } = route.query
+  const { from, to, lineId, quick, confirmed } = route.query
   if (from !== undefined || to !== undefined) {
     if (typeof from !== 'string' || typeof to !== 'string' || !Number.isFinite(Number(from)) || !Number.isFinite(Number(to)) || Number(from) >= Number(to)) {
       eventsError.value = t('ux.events.invalidRange'); return false
@@ -275,7 +373,8 @@ function applyEventRoute(): boolean {
     }
     eventLineId.value = Number(lineId)
   } else eventLineId.value = undefined
-  eventConfirmation.value = confirmed === 'pending' ? 'pending' : confirmed === 'confirmed' ? 'confirmed' : 'all'
+  const raw = typeof quick === 'string' ? quick : typeof confirmed === 'string' ? confirmed : ''
+  eventQuick.value = (quickValues as readonly string[]).includes(raw) ? raw as QuickFilter : 'all'
   return true
 }
 
@@ -301,15 +400,20 @@ async function loadDowntimes() {
     const result = await oeeApi.downtimes(params)
     if (!disposed && version === eventsQueryVersion) {
       downtimes.value = result; eventsPage.value = 1; displayedEventsKey.value = JSON.stringify(params)
+      eventsStale.value = false; eventsLastSuccessTs.value = Date.now()
       if (props.operationsOnly) {
-        const patch = { from: params.from, to: params.to, lineId: params.lineId,
-          confirmed: params.confirmed === undefined ? 'all' : params.confirmed ? 'confirmed' : 'pending', page: eventsPage.value }
+        const patch = { from: params.from, to: params.to, lineId: params.lineId, quick: eventQuick.value, page: eventsPage.value }
         querySync.note(route.query, patch)
         replaceQuery(router, route.query, patch)
       }
     }
   } catch (error) {
-    if (!disposed && version === eventsQueryVersion) eventsError.value = errorMessage(error, t('oee.loadFailed'))
+    if (!disposed && version === eventsQueryVersion) {
+      const lastSuccess = eventsLastSuccessTs.value
+      // 已有行可看时，明确标为"刷新失败"并暂停写操作；首次加载失败没有旧数据，按普通加载失败处理。
+      if (lastSuccess == null || !downtimes.value.length) eventsError.value = errorMessage(error, t('oee.loadFailed'))
+      else { eventsError.value = t('ux.events.refreshFailed', [formatTime(lastSuccess)]); eventsStale.value = true }
+    }
   } finally { if (!disposed && version === eventsQueryVersion) eventsLoading.value = false }
 }
 
@@ -429,22 +533,30 @@ async function saveReason(): Promise<void> {
 async function removeReason(id: number) { await confirmRemove(() => oeeApi.removeReason(id), refreshMeta) }
 
 interface DowntimeForm { lineId?: number; start: Date | null; end: Date | null; state: LineState; reasonId: number | null; note: string; confirmed: boolean }
-const dtDlg = ref(false), dtForm = ref<DowntimeForm>({ start: null, end: null, state: 'Fault', reasonId: null, note: '', confirmed: true })
-const dtEditId = ref<number | null>(null), dtOngoing = ref(false)
+const dtDlg = ref(false), dtForm = ref<DowntimeForm>({ start: null, end: null, state: 'Stopped', reasonId: null, note: '', confirmed: false })
+const dtEditId = ref<number | null>(null), dtOngoing = ref(false), dtBackfill = ref(false)
 function validateDowntimeRange(callback: RuleCallback) {
   const { start, end } = dtForm.value
   if (!start || !Number.isFinite(start.getTime()) || !dtOngoing.value && (!end || !Number.isFinite(end.getTime()))) callback(new Error(t('oee.timeRequired')))
   else if (!dtOngoing.value && end && end.getTime() <= start.getTime()) callback(new Error(t('oee.endAfterStart')))
   else callback()
 }
-function editDowntime(row?: DowntimeEvent) {
-  if (disposed || saving.value || thOpening.value) return
+// 登记当前停机（默认进行中、待确认）与补录历史停机（必须显式填写起止时间）是两个入口；都不默认认定为"故障"。
+function editDowntime(row?: DowntimeEvent, backfill = false) {
+  if (disposed || saving.value || thOpening.value || eventsStale.value) return
   resetErrors()
   dtEditId.value = row?.id ?? null
-  dtOngoing.value = !!row && row.endTs == null
-  dtForm.value = row
-    ? { lineId: row.lineId, start: new Date(row.startTs), end: row.endTs == null ? null : new Date(row.endTs), state: row.state, reasonId: row.reasonId ?? null, note: row.note ?? '', confirmed: row.confirmed }
-    : { lineId: defaultEventLineId(), start: new Date(Date.now() - 3600000), end: new Date(), state: 'Fault', reasonId: null, note: '', confirmed: true }
+  dtBackfill.value = backfill
+  if (row) {
+    dtOngoing.value = row.endTs == null
+    dtForm.value = { lineId: row.lineId, start: new Date(row.startTs), end: row.endTs == null ? null : new Date(row.endTs), state: row.state, reasonId: row.reasonId ?? null, note: row.note ?? '', confirmed: row.confirmed }
+  } else if (backfill) {
+    dtOngoing.value = false
+    dtForm.value = { lineId: defaultEventLineId(), start: new Date(Date.now() - 3600000), end: new Date(), state: 'Stopped', reasonId: null, note: '', confirmed: false }
+  } else {
+    dtOngoing.value = true
+    dtForm.value = { lineId: defaultEventLineId(), start: new Date(), end: null, state: 'Stopped', reasonId: null, note: '', confirmed: false }
+  }
   dtDlg.value = true
 }
 async function saveDt(): Promise<void> {
@@ -459,7 +571,7 @@ async function saveDt(): Promise<void> {
 }
 async function confirmDt(id: number) {
   const row = downtimes.value.find(event => event.id === id)
-  if (disposed || !row || row.confirmed || !canControlLine(row.lineId) || confirming.value.includes(id)) return
+  if (disposed || !row || row.confirmed || !canControlLine(row.lineId) || confirming.value.includes(id) || eventsStale.value) return
   confirming.value.push(id)
   actionError.value = ''
   try {
@@ -475,6 +587,29 @@ async function confirmDt(id: number) {
   } finally { confirming.value = confirming.value.filter(value => value !== id) }
 }
 async function removeDt(id: number) { await confirmRemove(() => oeeApi.removeDowntime(id), loadDowntimes) }
+
+// 记录恢复时间：独立于"确认原因"，只补结束时间，不改动原因与确认状态。
+const recoverDlg = ref(false), recoverId = ref<number | null>(null), recoverAt = ref<Date | null>(null)
+const recoverRow = computed(() => downtimes.value.find(event => event.id === recoverId.value) ?? null)
+function openRecover(row: DowntimeEvent) {
+  if (disposed || saving.value || thOpening.value || eventsStale.value || !canControlLine(row.lineId)) return
+  resetErrors()
+  recoverId.value = row.id
+  recoverAt.value = new Date()
+  recoverDlg.value = true
+}
+async function saveRecover(): Promise<void> {
+  if (disposed || !recoverDlg.value || eventsStale.value) return
+  const row = recoverRow.value
+  if (!row) { formError.value = t('oee.saveFailed'); return }
+  const at = recoverAt.value
+  if (!at || !Number.isFinite(at.getTime()) || at.getTime() <= row.startTs) { formError.value = t('oee.endAfterStart'); return }
+  const ok = await saveWith(undefined, () => oeeApi.updateDowntime(row.id, {
+    lineId: row.lineId, startTs: row.startTs, endTs: at.getTime(),
+    state: row.state, reasonId: row.reasonId ?? null, note: row.note ?? '', confirmed: row.confirmed
+  }), loadDowntimes)
+  if (ok) recoverDlg.value = false
+}
 
 interface CorrectionForm { lineId?: number; start: Date; end: Date; goodDelta: number; rejectDelta: number; scrapDelta: number; reason: string }
 const corrDlg = ref(false), corrForm = ref<CorrectionForm>({ lineId: defaultEventLineId(), start: new Date(), end: new Date(), goodDelta: 0, rejectDelta: 0, scrapDelta: 0, reason: '' })
@@ -493,8 +628,30 @@ async function saveCorr(): Promise<void> {
   const ok = await saveWith(corrFormRef.value, () => oeeApi.correct({
     lineId, periodFrom: form.start.getTime(), periodTo: form.end.getTime(),
     goodDelta: form.goodDelta, rejectDelta: form.rejectDelta, scrapDelta: form.scrapDelta, reason: form.reason
-  }), loadDowntimes)
+  }), async () => { await loadDowntimes(); if (corrHistDlg.value) await loadCorrHistory() })
   if (ok) corrDlg.value = false
+}
+
+// 产量修正留痕：交班时可回看某笔修正的产线、修正量、原因、操作人与影响班次。
+const corrHistDlg = ref(false), corrHistRows = ref<CountCorrectionRow[]>([]), corrHistLoading = ref(false), corrHistError = ref('')
+async function openCorrHistory(): Promise<void> {
+  if (disposed) return
+  corrHistDlg.value = true
+  await loadCorrHistory()
+}
+async function loadCorrHistory(): Promise<void> {
+  const from = eventRange.value?.[0].getTime(), to = eventRange.value?.[1].getTime()
+  if (from == null || to == null || !Number.isFinite(from) || !Number.isFinite(to) || from >= to) {
+    corrHistRows.value = []; corrHistError.value = t('ux.events.invalidRange'); return
+  }
+  corrHistLoading.value = true
+  corrHistError.value = ''
+  try {
+    const rows = await oeeApi.corrections({ from, to, lineId: eventLineId.value })
+    if (!disposed) corrHistRows.value = rows
+  } catch (error) {
+    if (!disposed) corrHistError.value = errorMessage(error, t('oee.loadFailed'))
+  } finally { if (!disposed) corrHistLoading.value = false }
 }
 
 const thDlg = ref(false), thOpening = ref(false), thForm = ref<OeeThresholds | null>(null), thRev = ref(0)
@@ -541,13 +698,14 @@ watch(() => route.fullPath, () => {
 onMounted(async () => { try { await refreshMeta(); if (props.operationsOnly && !metaError.value && applyEventRoute()) await loadDowntimes() } finally { loading.value = false } })
 onBeforeUnmount(() => { disposed = true })
 
-// 七个配置弹窗的编辑守卫（未保存确认 / Ctrl+Enter 保存）。
+// 配置弹窗的编辑守卫（未保存确认 / Ctrl+Enter 保存）。
 // 必须同时绑定到弹窗的 :before-close 与 @keydown，只创建不绑定等于没有守卫。
 const lineGuard = useEditDialog({ visible: lineDlg, saving, snapshot: () => JSON.stringify({ id: lineIdEdit.value, form: lineForm.value }), save: saveLine })
 const productGuard = useEditDialog({ visible: productDlg, saving, snapshot: () => JSON.stringify({ id: productIdEdit.value, form: productForm.value }), save: saveProduct })
 const shiftGuard = useEditDialog({ visible: shiftDlg, saving, snapshot: () => JSON.stringify({ id: shiftIdEdit.value, form: shiftForm.value }), save: saveShift })
 const reasonGuard = useEditDialog({ visible: reasonDlg, saving, snapshot: () => JSON.stringify({ id: reasonIdEdit.value, form: reasonForm.value }), save: saveReason })
-const dtGuard = useEditDialog({ visible: dtDlg, saving, snapshot: () => JSON.stringify(dtForm.value), save: saveDt })
+const dtGuard = useEditDialog({ visible: dtDlg, saving, snapshot: () => JSON.stringify({ ...dtForm.value, backfill: dtBackfill.value, ongoing: dtOngoing.value }), save: saveDt })
+const recoverGuard = useEditDialog({ visible: recoverDlg, saving, snapshot: () => JSON.stringify({ id: recoverId.value, at: recoverAt.value }), save: saveRecover })
 const corrGuard = useEditDialog({ visible: corrDlg, saving, snapshot: () => JSON.stringify(corrForm.value), save: saveCorr })
 const thGuard = useEditDialog({ visible: thDlg, saving, snapshot: () => JSON.stringify(thForm.value), save: saveTh })
 </script>
@@ -562,6 +720,8 @@ const thGuard = useEditDialog({ visible: thDlg, saving, snapshot: () => JSON.str
 .event-filters { flex-wrap: wrap; }
 .event-filters :deep(.el-select) { width: 180px; }
 .event-filters :deep(.el-date-editor) { max-width: 100%; }
+.event-quick { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .event-actions { display: flex; gap: 4px; flex-wrap: wrap; }
 .event-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.event-flag { margin-left: var(--scada-space-1); }
 </style>

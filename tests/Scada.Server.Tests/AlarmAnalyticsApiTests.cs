@@ -5,7 +5,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
+using Scada.Core.Security;
 using Scada.Data;
+using Scada.Server.Endpoints;
 
 namespace Scada.Server.Tests;
 
@@ -138,5 +140,104 @@ public sealed class AlarmAnalyticsApiTests : IClassFixture<AuthorizationTests.Si
         Assert.Equal(12, summary[1].GetDouble());
         Assert.Equal(12, summary[2].GetDouble());
         Assert.False(string.IsNullOrEmpty(stored.PdfSha256));
+    }
+
+    [Fact]
+    public async Task CarriedOverAlarmsRemainVisibleAndDrillableAfterPeriodStart()
+    {
+        var t0 = new DateTimeOffset(2014, 3, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        int id;
+        await using (var db = await Runtime().CreateDbContextAsync())
+        {
+            var e = new AlarmEvent
+            {
+                TagId = _site.TagA, DeviceId = _site.DeviceA, Level = AlarmLevel.Critical,
+                Message = "上一班遗留", StartTs = t0 - 25 * 3_600_000
+            };
+            db.AlarmEvents.Add(e); await db.SaveChangesAsync(); id = e.Id;
+        }
+        var admin = await _site.ClientAsync("admin");
+        var kpi = (await Json(await admin.GetAsync($"/api/alarm-analytics?from={t0}&to={t0 + 3_600_000}"))).GetProperty("kpi");
+        Assert.Equal(0, kpi.GetProperty("total").GetInt32());
+        Assert.True(kpi.GetProperty("carriedOver").GetInt32() >= 1);
+        Assert.Contains(kpi.GetProperty("standing").EnumerateArray(), x => x.GetProperty("id").GetInt32() == id);
+
+        // 明细入口必须能查到开始于统计期之前的遗留报警。
+        var page = await Json(await admin.GetAsync($"/api/alarm-analytics/events?from={t0}&to={t0 + 3_600_000}&ids={id}"));
+        Assert.Equal(1, page.GetProperty("total").GetInt32());
+        Assert.Equal(1, page.GetProperty("returned").GetInt32());
+        Assert.False(page.GetProperty("partial").GetBoolean());
+    }
+
+    [Fact]
+    public async Task EventsReturnMatchingTotalAndPartialDisplayCount()
+    {
+        var t0 = await SeedAsync(2015);
+        var admin = await _site.ClientAsync("admin");
+        var page = await Json(await admin.GetAsync($"/api/alarm-analytics/events?from={t0}&to={t0 + 60 * M}&limit=1"));
+        Assert.Equal(17, page.GetProperty("total").GetInt32());
+        Assert.Equal(1, page.GetProperty("returned").GetInt32());
+        Assert.True(page.GetProperty("partial").GetBoolean());
+    }
+
+    [Fact]
+    public async Task VerifyRuleComparesEqualLengthShiftsAndRejectsUnequalWindows()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var rule = await Json(await admin.PostAsJsonAsync("/api/alarm-rules", new
+        {
+            tagId = _site.TagA, type = "High", threshold = 10, level = "Warning", delaySec = 0,
+            recoverDeadband = 0, enabled = true, message = "验证规则" + Guid.NewGuid().ToString("N")[..4]
+        }));
+        var ruleId = rule.GetProperty("id").GetInt32();
+        var t0 = new DateTimeOffset(2016, 3, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        await using (var db = await Runtime().CreateDbContextAsync())
+        {
+            for (var i = 0; i < 4; i++)
+                db.AlarmEvents.Add(new AlarmEvent
+                {
+                    RuleId = ruleId, TagId = _site.TagA, DeviceId = _site.DeviceA,
+                    Level = AlarmLevel.Warning, Message = "验证规则", StartTs = t0 + i * 10_000
+                });
+            db.AlarmEvents.Add(new AlarmEvent
+            {
+                RuleId = ruleId, TagId = _site.TagA, DeviceId = _site.DeviceA,
+                Level = AlarmLevel.Critical, Message = "验证规则", StartTs = t0 + 2 * 3_600_000 + M
+            });
+            await db.SaveChangesAsync();
+        }
+        var q = $"/api/alarm-analytics/verify?ruleId={ruleId}&areaId={_site.AreaA}" +
+            $"&beforeFrom={t0}&beforeTo={t0 + 3_600_000}&afterFrom={t0 + 2 * 3_600_000}&afterTo={t0 + 3 * 3_600_000}";
+        var result = await Json(await admin.GetAsync(q));
+        Assert.Equal(1, result.GetProperty("before").GetProperty("chatterEpisodes").GetInt32());
+        Assert.Equal(0, result.GetProperty("after").GetProperty("chatterEpisodes").GetInt32());
+        Assert.Equal(1, result.GetProperty("after").GetProperty("critical").GetInt32());
+        Assert.Equal(-1, result.GetProperty("delta").GetProperty("chatterEpisodes").GetInt32());
+
+        var unequal = await admin.GetAsync(
+            $"/api/alarm-analytics/verify?ruleId={ruleId}&areaId={_site.AreaA}" +
+            $"&beforeFrom={t0}&beforeTo={t0 + 3_600_000}&afterFrom={t0 + 2 * 3_600_000}&afterTo={t0 + 3 * 3_600_000 + 1}");
+        Assert.Equal(HttpStatusCode.BadRequest, unequal.StatusCode);
+    }
+
+    [Fact]
+    public void QueryFilterPushesAreaAndVisibilityIntoTagAndDeviceSets()
+    {
+        var model = new AccessModel(
+            new Dictionary<int, int> { [1] = 10, [2] = 20 },
+            new Dictionary<int, int[]> { [100] = [10], [200] = [20], [300] = [10, 20] },
+            new Dictionary<int, IReadOnlyList<AccessGrant>>(),
+            0);
+        var global = new AccessContext(null, [new AccessGrant(Permission.View, null)], model);
+        var selected = AlarmAnalyticsEndpoints.QueryFilter(global, 10, null, null, null);
+        Assert.Equal([100, 300], selected.TagIds!);
+        Assert.Equal([1], selected.DeviceIds!);
+        Assert.False(selected.IncludeSystem);
+
+        var areaOnly = new AccessContext(null, [new AccessGrant(Permission.View, 10)], model);
+        var scoped = AlarmAnalyticsEndpoints.QueryFilter(areaOnly, null, null, null, null);
+        Assert.Equal([100], scoped.TagIds!);
+        Assert.Equal([1], scoped.DeviceIds!);
+        Assert.True(scoped.IncludeSystem);
     }
 }

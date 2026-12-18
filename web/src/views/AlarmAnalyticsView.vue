@@ -32,41 +32,52 @@
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon class="note" data-test="aa-action-error" />
       <el-alert v-if="pendingConditions" :title="$t('alarmReview.conditionsChanged')" type="warning" :closable="false" show-icon class="note" data-test="aa-pending-conditions" />
       <p v-if="lastFilter" class="tiny muted" role="status" data-test="aa-result-context">{{ $t('alarmReview.resultContext', [formatTime(lastFilter.from), formatTime(lastFilter.to), areas.find(area => area.id === lastFilter?.areaId)?.name ?? (lastFilter.areaId == null ? $t('alarmAnalytics.allAreas') : `#${lastFilter.areaId}`), lastFilter.top]) }}</p>
-      <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" :title="$t('alarmAnalytics.rollupNote', [formatTime(report.detailFrom)])" />
-      <el-alert v-if="report?.truncated" type="warning" :closable="false" show-icon class="note" :title="$t('alarmAnalytics.truncatedNote')" />
+      <p v-if="kpi && report" class="shift-summary" role="status" data-test="aa-shift-summary">
+        {{ $t('alarmAnalytics.shiftSummary', [kpi.total, kpi.carriedOver ?? 0, kpi.standing.length, kpi.stale.length]) }}
+      </p>
+      <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" data-test="aa-rollup-note" :title="$t('alarmAnalytics.rollupNote', [formatTime(report.detailFrom)])" />
+      <el-alert v-if="report?.truncated" type="warning" :closable="false" show-icon class="note" data-test="aa-truncated" :title="report.matchedTotal ? $t('alarmAnalytics.truncatedNoteDetail', [report.matchedTotal, report.loadedRows]) : $t('alarmAnalytics.truncatedNote')" />
 
-      <!-- 后端在无数据时仍返回全 0 的 kpi 对象，所以要按数据量判断，否则会显示一排 0 卡片 -->
-      <template v-if="kpi && report && kpi.total > 0">
+      <!-- 后端在无数据时仍返回全 0 的 kpi 对象，所以要按数据量判断；本班没有新增但上一班遗留仍在活动时也必须展示。 -->
+      <template v-if="kpi && report && (kpi.total > 0 || (kpi.carriedOver ?? 0) > 0 || kpi.standing.length > 0 || kpi.stale.length > 0)">
         <div class="cards">
-          <div class="card" data-test="kpi-total"><div class="value">{{ kpi.annunciated }}</div><div class="label">{{ $t('alarmAnalytics.annunciated', [kpi.total]) }}</div></div>
+          <div class="card" data-test="kpi-total"><div class="value">{{ kpi.annunciated }}</div><div class="label">{{ $t('alarmAnalytics.annunciated', [kpi.total]) }}<span class="cov">{{ cov() }}</span></div></div>
           <el-tooltip :content="$t('alarmAnalytics.ratingHint', [th.acceptablePer10Min, th.manageablePer10Min])" placement="top">
-            <div class="card" :class="ratingClass" data-test="kpi-rate10"><div class="value">{{ kpi.perOperator10Min }}</div><div class="label">{{ $t('alarmAnalytics.per10', [kpi.operatorPositions]) }} · {{ $t(`alarmAnalytics.rating.${kpi.rating}`) }}</div></div>
+            <div class="card" :class="ratingClass" data-test="kpi-rate10"><div class="value">{{ kpi.perOperator10Min }}</div><div class="label">{{ $t('alarmAnalytics.per10', [kpi.operatorPositions]) }} · {{ $t(`alarmAnalytics.rating.${kpi.rating}`) }}<span class="cov">{{ cov() }}</span></div></div>
           </el-tooltip>
           <div
             class="card"
             :class="{ bad: kpi.perOperatorHour > hourLimits.manageable, warn: kpi.perOperatorHour > hourLimits.acceptable && kpi.perOperatorHour <= hourLimits.manageable }">
             <div class="value">{{ kpi.perOperatorHour }}</div>
-            <div class="label">{{ $t('alarmAnalytics.perHour') }}</div>
+            <div class="label">{{ $t('alarmAnalytics.perHour') }}<span class="cov">{{ cov() }}</span></div>
           </div>
-          <div class="card" :class="{ bad: kpi.perOperatorDay > dayLimits.manageable, warn: kpi.perOperatorDay > dayLimits.acceptable && kpi.perOperatorDay <= dayLimits.manageable }"><div class="value">{{ kpi.perOperatorDay }}</div><div class="label">{{ $t('alarmAnalytics.perDay') }}</div></div>
-          <div class="card" :class="{ bad: kpi.peak10Min > th.floodStartPer10Min * kpi.operatorPositions }"><div class="value">{{ kpi.peak10Min }}</div><div class="label">{{ $t('alarmAnalytics.peak10') }}</div></div>
-          <div class="card" :class="{ bad: kpi.percentTimeInFlood > 1 }" data-test="kpi-flood"><div class="value">{{ kpi.percentTimeInFlood }}%</div><div class="label">{{ $t('alarmAnalytics.floodPct', [kpi.floods.length]) }}</div></div>
-          <div class="card"><div class="value">{{ sec(kpi.avgAckSec) }} / {{ sec(kpi.medianAckSec) }}</div><div class="label">{{ $t('alarmAnalytics.ackTime') }}</div></div>
-          <div class="card"><div class="value">{{ sec(kpi.avgClearSec) }} / {{ sec(kpi.medianClearSec) }}</div><div class="label">{{ $t('alarmAnalytics.clearTime') }}</div></div>
-          <div class="card" :class="{ warn: kpi.standing.length > 0 }"><div class="value">{{ kpi.standing.length }} / {{ kpi.stale.length }}</div><div class="label">{{ $t('alarmAnalytics.standingStale', [th.standingHours]) }}</div></div>
-          <div class="card"><div class="value">{{ kpi.shelveCount }} · {{ kpi.shelvedHours }}h</div><div class="label">{{ $t('alarmAnalytics.shelved') }}</div></div>
-          <div class="card"><div class="value">{{ kpi.suppressed }} · {{ kpi.suppressedHours }}h</div><div class="label">{{ $t('alarmAnalytics.suppressed') }}</div></div>
+          <div class="card" :class="{ bad: kpi.perOperatorDay > dayLimits.manageable, warn: kpi.perOperatorDay > dayLimits.acceptable && kpi.perOperatorDay <= dayLimits.manageable }"><div class="value">{{ kpi.perOperatorDay }}</div><div class="label">{{ $t('alarmAnalytics.perDay') }}<span class="cov">{{ cov() }}</span></div></div>
+          <div class="card" :class="{ bad: kpi.peak10Min > th.floodStartPer10Min * kpi.operatorPositions }"><div class="value">{{ kpi.peak10Min }}</div><div class="label">{{ $t('alarmAnalytics.peak10') }}<span class="cov">{{ cov(true) }}</span></div></div>
+          <div class="card" :class="{ bad: kpi.percentTimeInFlood > 1 }" data-test="kpi-flood"><div class="value">{{ kpi.percentTimeInFlood }}%</div><div class="label">{{ $t('alarmAnalytics.floodPct', [kpi.floods.length]) }}<span class="cov">{{ cov(true) }}</span></div></div>
+          <div class="card" data-test="kpi-ack">
+            <div class="value">{{ metricSec(kpi.avgAckSec) }} / {{ metricSec(kpi.medianAckSec) }}</div>
+            <div class="label">{{ $t('alarmAnalytics.ackTime') }}<span class="cov">{{ covMixed() }}</span></div>
+            <div class="tiny muted" data-test="aa-ack-sample">{{ $t('alarmAnalytics.ackSample', [kpi.ackCount, kpi.annunciated, Math.max(0, kpi.annunciated - kpi.ackCount)]) }}</div>
+          </div>
+          <div class="card" data-test="kpi-clear">
+            <div class="value">{{ metricSec(kpi.avgClearSec) }} / {{ metricSec(kpi.medianClearSec) }}</div>
+            <div class="label">{{ $t('alarmAnalytics.clearTime') }}<span class="cov">{{ covMixed() }}</span></div>
+            <div class="tiny muted" data-test="aa-clear-sample">{{ $t('alarmAnalytics.clearSample', [kpi.clearCount, kpi.annunciated, Math.max(0, kpi.annunciated - kpi.clearCount)]) }}</div>
+          </div>
+          <div class="card" :class="{ warn: kpi.standing.length > 0 }"><div class="value">{{ kpi.standing.length }} / {{ kpi.stale.length }}</div><div class="label">{{ $t('alarmAnalytics.standingStale', [th.standingHours]) }}<span class="cov">{{ cov() }}</span></div></div>
+          <div class="card"><div class="value">{{ kpi.shelveCount }} · {{ kpi.shelvedHours }}h</div><div class="label">{{ $t('alarmAnalytics.shelved') }}<span class="cov">{{ cov() }}</span></div></div>
+          <div class="card"><div class="value">{{ kpi.suppressed }} · {{ kpi.suppressedHours }}h</div><div class="label">{{ $t('alarmAnalytics.suppressed') }}<span class="cov">{{ cov() }}</span></div></div>
           <div
             class="card clickable" role="button" tabindex="0" data-test="kpi-fleeting" @click="drillFleeting"
             @keydown.enter.prevent="drillFleeting" @keydown.space.prevent="drillFleeting">
             <div class="value">{{ kpi.fleetingTotal }}</div>
-            <div class="label">{{ $t('alarmAnalytics.fleetingCard', [th.fleetingSec]) }}</div>
+            <div class="label">{{ $t('alarmAnalytics.fleetingCard', [th.fleetingSec]) }}<span class="cov">{{ cov() }}</span></div>
           </div>
           <div
             class="card clickable" role="button" tabindex="0" data-test="kpi-chattering" @click="drillChattering"
             @keydown.enter.prevent="drillChattering" @keydown.space.prevent="drillChattering">
             <div class="value">{{ kpi.chattering }}</div>
-            <div class="label">{{ $t('alarmAnalytics.chatteringCard') }}</div>
+            <div class="label">{{ $t('alarmAnalytics.chatteringCard') }}<span class="cov">{{ cov() }}</span></div>
           </div>
         </div>
 
@@ -88,13 +99,14 @@
               <el-table-column :label="$t('alarmAnalytics.priority')" width="90" show-overflow-tooltip><template #default="{ row }"><el-tag :type="levelType(row.level)" size="small">{{ levelLabel(row.level) }}</el-tag></template></el-table-column>
               <el-table-column prop="count" :label="$t('alarmAnalytics.count')" width="80" align="right" show-overflow-tooltip />
               <el-table-column prop="annunciated" :label="$t('alarmAnalytics.annunciatedCol')" width="90" align="right" show-overflow-tooltip />
-              <el-table-column prop="chatterEpisodes" :label="$t('alarmAnalytics.chatterEpisodes')" width="90" align="right" show-overflow-tooltip />
-              <el-table-column prop="fleeting" :label="$t('alarmAnalytics.fleeting')" width="80" align="right" show-overflow-tooltip />
+              <el-table-column prop="chatterEpisodes" :label="columnLabel('alarmAnalytics.chatterEpisodes', true)" width="90" align="right" show-overflow-tooltip />
+              <el-table-column prop="fleeting" :label="columnLabel('alarmAnalytics.fleeting', true)" width="80" align="right" show-overflow-tooltip />
               <el-table-column prop="percent" :label="$t('alarmAnalytics.percent')" width="80" align="right" show-overflow-tooltip />
               <el-table-column prop="cumulativePercent" :label="$t('alarmAnalytics.cumulative')" width="90" align="right" show-overflow-tooltip />
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabChattering', [kpi.chatteringSources.length])" name="chatter">
+            <div v-if="report.usedRollups" class="tiny muted">{{ $t('alarmAnalytics.detailOnlyHint', [formatTime(report.detailFrom)]) }}</div>
             <el-table :data="kpi.chatteringSources" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-chatter" @row-click="(r: AlarmChatterItem) => drill({ source: r.source }, r.message)">
               <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="180" show-overflow-tooltip />
               <el-table-column :label="$t('alarmAnalytics.priority')" width="90" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.level) }}</template></el-table-column>
@@ -104,6 +116,7 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabFleeting', [kpi.fleeting.length])" name="fleeting">
+            <div v-if="report.usedRollups" class="tiny muted">{{ $t('alarmAnalytics.detailOnlyHint', [formatTime(report.detailFrom)]) }}</div>
             <el-table :data="kpi.fleeting" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-fleeting" @row-click="(r: AlarmFleetingItem) => drill({ source: r.source, kind: 'fleeting' }, r.message)">
               <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="180" show-overflow-tooltip />
               <el-table-column prop="count" :label="$t('alarmAnalytics.fleeting')" width="80" align="right" show-overflow-tooltip />
@@ -113,6 +126,7 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabConsequential', [kpi.consequential.length])" name="consequential">
+            <div class="tiny muted">{{ $t('alarmAnalytics.consequentialHint') }}</div>
             <el-table :data="kpi.consequential" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-consequential">
               <el-table-column prop="messageA" :label="$t('alarmAnalytics.alarmA')" min-width="160" show-overflow-tooltip />
               <el-table-column prop="countA" :label="$t('alarmAnalytics.count')" width="70" align="right" show-overflow-tooltip />
@@ -123,17 +137,18 @@
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabFloods', [kpi.floods.length])" name="floods">
+            <div class="tiny muted">{{ $t('alarmAnalytics.floodHint') }}</div>
             <el-table :data="kpi.floods" size="small" :empty-text="$t('alarmAnalytics.noFloods')" data-test="aa-floods" @row-click="(r: AlarmFloodPeriod) => drillFlood(r)">
               <el-table-column :label="$t('alarmAnalytics.start')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
               <el-table-column :label="$t('alarmAnalytics.duration')" width="90" align="right" show-overflow-tooltip><template #default="{ row }">{{ Math.round((row.endTs - row.startTs) / 60000) }} min</template></el-table-column>
               <el-table-column prop="count" :label="$t('alarmAnalytics.count')" width="80" align="right" show-overflow-tooltip />
               <el-table-column prop="peak10Min" :label="$t('alarmAnalytics.peak10Short')" width="100" align="right" show-overflow-tooltip />
-              <el-table-column :label="$t('alarmAnalytics.firstOut')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.firstOut?.message ?? '—' }}</template></el-table-column>
-              <el-table-column :label="$t('alarmAnalytics.contributors')" min-width="220" show-overflow-tooltip><template #default="{ row }">{{ row.contributors.slice(0, 3).map((c: AlarmSourceCount) => `${c.message}×${c.count}`).join('; ') }}</template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.firstOutHint')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.firstOut?.message ?? '—' }}</template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.contributorsHint')" min-width="220" show-overflow-tooltip><template #default="{ row }">{{ row.contributors.slice(0, 3).map((c: AlarmSourceCount) => `${c.message}×${c.count}`).join('; ') }}</template></el-table-column>
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabStanding', [kpi.standing.length])" name="standing">
-            <el-table :data="kpi.standing" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-standing">
+            <el-table :data="kpi.standing" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-standing" @row-click="(r: AlarmActiveItem) => drill({ ids: [r.id] }, r.message)">
               <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="180" show-overflow-tooltip />
               <el-table-column :label="$t('alarmAnalytics.priority')" width="90" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.level) }}</template></el-table-column>
               <el-table-column :label="$t('alarmAnalytics.start')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
@@ -161,6 +176,11 @@
               <el-table-column :label="$t('alarmAnalytics.evidence')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ kv(row.evidence) }}</template></el-table-column>
               <el-table-column :label="$t('alarmAnalytics.currentValue')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ kv(row.current) }}</template></el-table-column>
               <el-table-column :label="$t('alarmAnalytics.suggestedValue')" min-width="140" show-overflow-tooltip><template #default="{ row }"><b>{{ kv(row.suggested) }}</b></template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.actions')" width="110" fixed="right">
+                <template #default="{ row }">
+                  <el-button v-if="row.kind === 'chattering' && row.ruleId != null" size="small" link type="primary" data-test="aa-verify" @click.stop="openVerify(row)">{{ $t('alarmAnalytics.verifyAction') }}</el-button>
+                </template>
+              </el-table-column>
             </el-table>
           </el-tab-pane>
         </el-tabs>
@@ -171,7 +191,7 @@
 
     <el-drawer v-model="drillOpen" :title="drillTitle" size="min(960px, 100%)" data-test="aa-drill">
       <el-alert v-if="drillError" type="error" :title="drillError" :closable="false" show-icon data-test="aa-drill-error" />
-      <div class="tiny muted" data-test="aa-drill-total">{{ $t('alarmAnalytics.drillTotal', [drillTotal, drillRows.length]) }}</div>
+      <div class="tiny muted" data-test="aa-drill-total">{{ $t(drillPartial ? 'alarmAnalytics.drillPartial' : 'alarmAnalytics.drillTotal', [drillTotal, drillRows.length]) }}</div>
       <el-table v-loading="drillLoading" :data="drillRows" size="small" height="calc(100vh - var(--scada-header-height) - 84px)" :empty-text="drillError || undefined" data-test="aa-drill-table">
         <el-table-column :label="$t('alarmAnalytics.start')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
         <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="180" show-overflow-tooltip />
@@ -181,6 +201,34 @@
         <el-table-column :label="$t('alarmAnalytics.flags')" width="140" show-overflow-tooltip><template #default="{ row }">{{ flags(row) }}</template></el-table-column>
       </el-table>
     </el-drawer>
+
+    <el-dialog v-model="verifyOpen" :title="$t('alarmAnalytics.verifyTitle')" width="min(760px, calc(100% - 24px))" data-test="aa-verify-dialog">
+      <p class="tiny muted">{{ $t('alarmAnalytics.verifyNote') }}</p>
+      <div v-if="verifySource" class="verify-rule">{{ verifySource.message }}</div>
+      <div class="verify-ranges">
+        <div>
+          <div class="tiny muted">{{ $t('alarmAnalytics.verifyBefore') }}</div>
+          <el-date-picker v-model="verifyBefore" type="datetimerange" style="width: 100%" data-test="aa-verify-before" />
+        </div>
+        <div>
+          <div class="tiny muted">{{ $t('alarmAnalytics.verifyAfter') }}</div>
+          <el-date-picker v-model="verifyAfter" type="datetimerange" style="width: 100%" data-test="aa-verify-after" />
+        </div>
+      </div>
+      <el-button size="small" :loading="verifyLoading" data-test="aa-verify-run" @click="runVerify">{{ $t('alarmAnalytics.verifyRun') }}</el-button>
+      <el-alert v-if="verifyError" type="error" :closable="false" :title="verifyError" class="note" data-test="aa-verify-error" />
+      <template v-if="verifyResult">
+        <el-table :data="verifyRows" size="small" class="verify-table" data-test="aa-verify-result">
+          <el-table-column :label="$t('alarmAnalytics.metricName')">
+            <template #default="{ row }">{{ $t(`alarmAnalytics.verifyMetrics.${row.key}`) }}</template>
+          </el-table-column>
+          <el-table-column prop="before" :label="$t('alarmAnalytics.verifyBeforeShort')" width="100" align="right" />
+          <el-table-column prop="after" :label="$t('alarmAnalytics.verifyAfterShort')" width="100" align="right" />
+          <el-table-column prop="delta" :label="$t('alarmAnalytics.verifyDelta')" width="100" align="right" />
+        </el-table>
+        <el-alert :type="verifyResult.after.critical > 0 ? 'success' : 'warning'" :closable="false" :title="verifyVerdict" class="note" data-test="aa-verify-verdict" />
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="thOpen" :title="$t('alarmAnalytics.thresholds')" width="min(720px, calc(100% - 24px))" class="aa-threshold-dialog" :close-on-click-modal="!thSaving" :close-on-press-escape="!thSaving" :show-close="!thSaving">
       <el-form v-if="thForm" label-width="260px" size="small" :disabled="thSaving">
@@ -206,7 +254,11 @@ import { ElMessage } from 'element-plus'
 import { Download, Search } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
 import { areaApi, ruleApi } from '../api'
-import { alarmAnalyticsApi, type AlarmAnalyticsFilter, type AlarmAnalyticsReport, type AlarmBadActor, type AlarmChatterItem, type AlarmDrillEvent, type AlarmFleetingItem, type AlarmFloodPeriod, type AlarmSourceCount, type AlarmThresholds, type AlarmTrendPoint } from '../api/alarmAnalytics'
+import {
+  alarmAnalyticsApi, type AlarmActiveItem, type AlarmAnalyticsFilter, type AlarmAnalyticsReport, type AlarmBadActor,
+  type AlarmChatterItem, type AlarmDrillEvent, type AlarmFleetingItem, type AlarmFloodPeriod, type AlarmSourceCount,
+  type AlarmSuggestion, type AlarmThresholds, type AlarmTrendPoint, type AlarmVerifyReport
+} from '../api/alarmAnalytics'
 import { errorMessage, errorText } from '../api/http'
 import type { AlarmRule, Area } from '../types'
 import { downloadBlob, alarmCategoryLabels, formatTime, levelLabel, levelType } from '../utils'
@@ -277,6 +329,21 @@ function ruleName(id: number | null): string {
 function sec(v: number | null | undefined): string {
   if (v == null) return '—'
   return v < 120 ? `${Math.round(v)}s` : v < 7200 ? `${Math.round(v / 60)}min` : `${(v / 3600).toFixed(1)}h`
+}
+// 指标没有样本时显示“不可计算”，不能把“没有样本”误读成 0。
+function metricSec(v: number | null | undefined): string {
+  return v == null ? tr('alarmAnalytics.notComputable') : sec(v)
+}
+// 覆盖范围：长区间只有 detailFrom 之后有原始明细。页面与导出使用同一说明。
+function cov(detailOnly = false): string {
+  return tr(report.value?.usedRollups && detailOnly ? 'alarmAnalytics.coverageDetail' : 'alarmAnalytics.coverageFull')
+}
+function covMixed(): string {
+  return tr(report.value?.usedRollups ? 'alarmAnalytics.coverageMixed' : 'alarmAnalytics.coverageFull')
+}
+function columnLabel(key: string, detailOnly = false): string {
+  const base = tr(key)
+  return report.value?.usedRollups && detailOnly ? `${base} · ${tr('alarmAnalytics.coverageDetail')}` : base
 }
 function kv(d: Record<string, number>): string {
   return Object.entries(d).map(([k, v]) => `${tr(`alarmAnalytics.field.${k}`)}=${k === 'level' ? levelLabel(LEVELS[v]) : k === 'acked' ? (v ? tr('alarmAnalytics.yes') : tr('alarmAnalytics.no')) : v}`).join('; ') || '—'
@@ -401,17 +468,18 @@ function render(): void {
 }
 
 // 下钻：在当前筛选上叠加时段/等级/报警源/种类，打开明细抽屉。
-const drillOpen = ref(false), drillTitle = ref(''), drillRows = ref<AlarmDrillEvent[]>([]), drillTotal = ref(0), drillLoading = ref(false), drillError = ref('')
+const drillOpen = ref(false), drillTitle = ref(''), drillRows = ref<AlarmDrillEvent[]>([]), drillTotal = ref(0), drillPartial = ref(false), drillLoading = ref(false), drillError = ref('')
 let drillSeq = 0
-watch(drillOpen, open => { if (!open) { drillSeq++; drillRows.value = []; drillTotal.value = 0; drillLoading.value = false; drillError.value = '' } }, { flush: 'sync' })
+watch(drillOpen, open => { if (!open) { drillSeq++; drillRows.value = []; drillTotal.value = 0; drillPartial.value = false; drillLoading.value = false; drillError.value = '' } }, { flush: 'sync' })
 async function drill(extra: { source?: string; kind?: string; ids?: number[] }, title: string, override?: Partial<AlarmAnalyticsFilter>): Promise<void> {
   if (disposed || !lastFilter.value) return
   const base = lastFilter.value, seq = ++drillSeq
-  drillTitle.value = title; drillOpen.value = true; drillLoading.value = true; drillRows.value = []; drillTotal.value = 0; drillError.value = ''
+  drillTitle.value = title; drillOpen.value = true; drillLoading.value = true; drillRows.value = []; drillTotal.value = 0; drillPartial.value = false; drillError.value = ''
   try {
     const page = await alarmAnalyticsApi.events({ ...base, ...override }, extra)
     if (disposed || seq !== drillSeq) return
-    drillRows.value = page.items; drillTotal.value = page.total; drillError.value = ''
+    drillRows.value = page.items; drillTotal.value = page.total ?? page.items.length
+    drillPartial.value = page.partial ?? page.total > page.items.length; drillError.value = ''
   } catch (error) { if (!disposed && seq === drillSeq) drillError.value = errorMessage(error, tr('alarmAnalytics.loadFailed')) }
   finally { if (!disposed && seq === drillSeq) drillLoading.value = false }
 }
@@ -419,6 +487,59 @@ function drillFlood(f: AlarmFloodPeriod): void { void drill({ ids: f.eventIds },
 // 自绘卡片不是原生按钮，必须补齐键盘入口；Enter 与 Space 都按按钮语义处理。
 function drillFleeting(): void { void drill({ kind: 'fleeting' }, tr('alarmAnalytics.fleeting')) }
 function drillChattering(): void { void drill({ kind: 'chattering' }, tr('alarmAnalytics.chattering')) }
+
+// 治理效果验证：同一规则、相同区域与筛选条件，比较两个等长班次的抖动次数与严重报警是否仍正常报出。
+const verifyOpen = ref(false), verifyLoading = ref(false), verifyError = ref(''), verifySource = ref<AlarmSuggestion | null>(null)
+const verifyBefore = ref<[Date, Date] | null>(null), verifyAfter = ref<[Date, Date] | null>(null), verifyResult = ref<AlarmVerifyReport | null>(null)
+let verifySeq = 0
+watch(verifyOpen, open => {
+  if (!open) { verifySeq++; verifySource.value = null; verifyResult.value = null; verifyError.value = ''; verifyLoading.value = false }
+}, { flush: 'sync' })
+const verifyRows = computed(() => {
+  const r = verifyResult.value
+  if (!r) return []
+  return [
+    { key: 'chatterEpisodes', before: r.before.chatterEpisodes, after: r.after.chatterEpisodes, delta: r.delta.chatterEpisodes },
+    { key: 'total', before: r.before.total, after: r.after.total, delta: r.delta.total },
+    { key: 'critical', before: r.before.critical, after: r.after.critical, delta: r.delta.critical },
+    { key: 'fleeting', before: r.before.fleeting, after: r.after.fleeting, delta: r.delta.fleeting }
+  ]
+})
+const verifyVerdict = computed(() => {
+  const r = verifyResult.value
+  if (!r) return ''
+  const down = r.after.chatterEpisodes < r.before.chatterEpisodes
+  const critical = r.after.critical > 0
+  return tr(down && critical ? 'alarmAnalytics.verifyGood' : down ? 'alarmAnalytics.verifyNoCritical' : 'alarmAnalytics.verifyNotImproved')
+})
+function openVerify(row: AlarmSuggestion): void {
+  if (!lastFilter.value || row.ruleId == null) return
+  const from = lastFilter.value.from, to = lastFilter.value.to, span = to - from
+  verifySource.value = row
+  verifyAfter.value = [new Date(from), new Date(to)]
+  verifyBefore.value = [new Date(from - span), new Date(from)]
+  verifyOpen.value = true
+  void runVerify()
+}
+async function runVerify(): Promise<void> {
+  const row = verifySource.value
+  const before = verifyBefore.value, after = verifyAfter.value
+  if (!row?.ruleId || !before || !after) return
+  const b = [before[0].getTime(), before[1].getTime()] as const
+  const a = [after[0].getTime(), after[1].getTime()] as const
+  if (b[1] <= b[0] || a[1] <= a[0]) { verifyError.value = tr('alarmAnalytics.verifyInvalidRange'); return }
+  if (b[1] - b[0] !== a[1] - a[0]) { verifyError.value = tr('alarmAnalytics.verifySameLength'); return }
+  const seq = ++verifySeq, base = lastFilter.value
+  verifyLoading.value = true; verifyError.value = ''; verifyResult.value = null
+  try {
+    const result = await alarmAnalyticsApi.verify({
+      ruleId: row.ruleId, areaId: base?.areaId ?? null, levels: base?.levels, categories: base?.categories,
+      beforeFrom: b[0], beforeTo: b[1], afterFrom: a[0], afterTo: a[1]
+    })
+    if (!disposed && seq === verifySeq) verifyResult.value = result
+  } catch (error) { if (!disposed && seq === verifySeq) verifyError.value = errorMessage(error, tr('alarmAnalytics.verifyFailed')) }
+  finally { if (!disposed && seq === verifySeq) verifyLoading.value = false }
+}
 
 async function exportAs(format: 'xlsx' | 'pdf'): Promise<void> {
   if (disposed || !canExport.value || !lastFilter.value) return
@@ -499,6 +620,14 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
 <style scoped>
 .toolbar.wrap { flex-wrap: wrap; gap: 8px; }
 .note { margin: 8px 0; }
+.shift-summary {
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--scada-panel);
+  border: 1px solid var(--scada-border);
+  border-radius: var(--scada-radius);
+  font-size: 13px;
+}
 .cards { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin: 12px 0 16px; }
 .card {
   background: var(--scada-panel);
@@ -515,8 +644,19 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
   font-weight: 600;
 }
 .card .label { font-size: 12px; color: var(--el-text-color-secondary); }
+.card .cov {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 3px;
+  font-size: 10px;
+  white-space: nowrap;
+}
 .card.bad .value { color: var(--el-color-danger); }
 .card.warn .value { color: var(--el-color-warning); }
+.verify-rule { margin: 8px 0; font-weight: 600; }
+.verify-ranges { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.verify-table { margin-top: 12px; }
 .chart { height: 260px; width: 100%; }
 .tabs { margin-top: 12px; }
 :deep(.el-table__row) { cursor: pointer; }
@@ -529,6 +669,7 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
 }
 @media (max-width: 640px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .verify-ranges { grid-template-columns: 1fr; }
   :deep(.el-row .el-col) { flex: 0 0 100%; max-width: 100%; }
   :deep(.toolbar .el-date-editor) { display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; gap: 4px; height: auto; width: 100% !important; flex: 0 0 100%; }
   :deep(.toolbar .el-range-input) { grid-column: 2; width: 100%; height: 28px; text-align: left; }

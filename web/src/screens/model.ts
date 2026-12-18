@@ -124,7 +124,13 @@ export function cleanNode(node: ScreenNode): ScreenNode {
 export interface ScreenStyleClass { color?: string | null; activeColor?: string | null; fontSize?: number | null; borderWidth?: number | null; radius?: number | null }
 export interface ScreenDocument { schemaVersion: number; width: number; height: number; background: string; nodes: ScreenNode[]; sourceVersions?: Record<string, number> | null; symbolAssets?: Record<string, string> | null; styleClasses?: Record<string, ScreenStyleClass> | null; allowExternalImages?: boolean | null }
 export interface ScreenRect { x: number; y: number; width: number; height: number }
-export interface ScreenSummary { id: number; name: string; areaId?: number | null; folderId?: number | null; revision: number; publishedRevision: number | null; updatedTs: number; updatedBy: string; hasDraftChanges: boolean; layoutCount?: number; layoutNames?: string[] }
+export interface ScreenRefs {
+  workstations: string[]; workstationCount: number
+  screens: string[]; screenCount: number
+  objects: string[]; objectCount: number
+  unreadable?: boolean
+}
+export interface ScreenSummary { id: number; name: string; areaId?: number | null; folderId?: number | null; revision: number; publishedRevision: number | null; updatedTs: number; updatedBy: string; hasDraftChanges: boolean; layoutCount?: number; layoutNames?: string[]; publishedBy?: string | null; publishedTs?: number | null; refs?: ScreenRefs | null }
 export interface ScreenDetail extends ScreenSummary { document: ScreenDocument; requiresRepublish?: boolean; message?: string | null }
 export interface ScreenIssue { nodeId: string; message: string }
 export const palette: { type: NodeType; label: string }[] = PALETTE_ORDER.map(type => ({ type, label: tr(NODE_SPECS[type].labelKey) }))

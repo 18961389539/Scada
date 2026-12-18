@@ -122,7 +122,8 @@ public class DatabaseUpgradeTests
             var report = await oee.AnalyzeAsync(now - 7L * 86400000, now, [line.Id], null, null, now, oee.Defaults(), default);
             Assert.True(report.Kpi.Good > 1000);
             Assert.InRange(report.Kpi.Oee.GetValueOrDefault(), 0.5, 1);
-            Assert.Equal(4, report.Kpi.DowntimePareto.Count);
+            Assert.Equal(2, report.Kpi.DowntimePareto.Count);
+            Assert.Equal(4, report.Kpi.DowntimeParetoAll!.Count);
             Assert.Equal(2, await db.TraceabilityJobs.CountAsync());
             Assert.All(await db.TraceabilityJobs.ToListAsync(), job => Assert.False(job.Enabled));
             Assert.Equal(168, await runtimeDb.TraceabilityRecords.CountAsync());

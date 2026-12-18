@@ -49,6 +49,7 @@ public static class RuntimeCleanupCatalog
         Retain<TraceabilityScanEvent>("扫码接收流水，删除任务后仍要能追查扫码到达与触发。"),
         Retain<TraceabilityManualRecord>("人工补录记录独立保留，不覆盖原始采集。"),
         Retain<RecipeDownload>("配方下发历史，接管核对仍要读取。"),
+        Retain<RecipeDownloadVerification>("配方下发核对记录只追加保留，供交接与事后追溯。"),
         Retain<ReportRun>("报表运行归档记录。"),
         Retain<ReportApproval>("报表审批记录。"),
         Must<CalcJobState>("CalcJob", "删除计算任务时清掉运行状态。", "CalcJobConfiguration.Delete"),
@@ -72,7 +73,9 @@ public static class RuntimeCleanupCatalog
         Must<AnnunciatorSilence>("AnnunciatorPanel", "删除光字牌时清掉消音状态。", "AnnunciatorSilenceOnDelete"),
         Must<GatewayDataStream>("AcquisitionGateway", "删除网关时清掉数据流游标。", "GatewayDelete"),
         Must<GatewayArchiveCursor>("AcquisitionGateway", "删除网关时清掉归档游标。", "GatewayDelete"),
-        Must<GatewayDeviceHealth>("Device", "AcquisitionGateway", "删除设备或网关时清掉健康行。", "GatewayDeviceAlarms")
+        Must<GatewayDeviceHealth>("Device", "AcquisitionGateway", "删除设备或网关时清掉健康行。", "GatewayDeviceAlarms"),
+        Retain<ShiftHandover>("值班交接记录：提交后冻结版本供跨班追溯，不随配置删除清理。"),
+        Retain<ShiftHandoverFollowUp>("跨班跟进事项：引用原记录并保留到显式关闭。")
     ];
 
     private static readonly ConcurrentDictionary<string, Func<RuntimeDbContext, IReadOnlyCollection<int>, CancellationToken, Task>> Hooks = new(StringComparer.Ordinal);

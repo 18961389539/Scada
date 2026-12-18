@@ -8,11 +8,12 @@
       <span class="spacer" />
       <router-link v-if="canViewWorkspace" to="/workspace" class="screens-path-link" data-test="screens-open-workspace">{{ $t('screensView.openWorkspace') }}</router-link>
       <router-link to="/console" class="screens-path-link" data-test="screens-open-console">{{ $t('screensView.openConsole') }}</router-link>
-      <el-button v-if="admin" type="primary" :icon="Plus" data-test="screen-create" @click="create">{{ $t('screensView.newScreen') }}</el-button><el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('screensView.refresh') }}</el-button></div>
+      <el-button v-if="admin" type="primary" :icon="Plus" data-test="screen-create" @click="create">{{ $t('screensView.newScreen') }}</el-button><el-button :icon="Refresh" :loading="loading" @click="load()">{{ $t('screensView.refresh') }}</el-button></div>
     <p class="tiny muted screens-path-hint" data-test="screens-path-hint">{{ $t('screensView.pathHint') }}</p>
     <RoleTaskCards />
     <div class="screen-filters">
-      <el-input v-model="search" clearable :prefix-icon="Search" :placeholder="$t('screensView.searchPlaceholder')" :aria-label="$t('screensView.searchPlaceholder')" class="screen-search" data-test="screens-search" />
+      <el-input v-model="searchInput" clearable :prefix-icon="Search" :placeholder="$t('screenListUx.searchPlaceholderWide')" :aria-label="$t('screensView.searchPlaceholder')" class="screen-search" data-test="screens-search" />
+      <span v-if="termsError" class="tiny muted screen-terms-hint" data-test="screens-tag-index-error">{{ $t('screenListUx.tagIndexUnavailable') }}</span>
       <el-select v-if="admin" v-model="status" :aria-label="$t('screensView.statusLabel')" class="screen-select" data-test="screens-status">
         <el-option :label="$t('screensView.allStatuses')" value="all" />
         <el-option :label="$t('screensView.published')" value="published" />
@@ -22,6 +23,8 @@
       <el-select v-model="sort" :aria-label="$t('screensView.sortLabel')" class="screen-select" data-test="screens-sort">
         <el-option :label="$t('screensView.sortUpdated')" value="updated" />
         <el-option :label="$t('screensView.sortName')" value="name" />
+        <el-option :label="$t('screensView.sortPublishedBy')" value="publishedBy" />
+        <el-option :label="$t('screensView.sortArea')" value="area" />
       </el-select>
       <el-select v-model="areaFilter" :aria-label="$t('screensView.area')" class="screen-select" data-test="screens-area">
         <el-option :label="$t('screensView.allAreas')" value="" />
@@ -31,7 +34,9 @@
       <el-button v-if="hasFilters" link type="primary" data-test="screens-reset" @click="resetFilters">{{ $t('screensView.resetFilters') }}</el-button>
       <span v-if="!loading || screens.length" class="screen-count muted" role="status" data-test="screens-count">{{ $t('screensView.resultCount', [filteredScreens.length, screens.length]) }}</span>
     </div>
-    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="screens-load-error" />
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="screens-load-error">
+      <span v-if="screens.length" class="tiny" data-test="screens-stale-hint">{{ $t('screenListUx.staleListHint') }}</span>
+    </el-alert>
     <el-alert v-if="areasError" :title="areasError" type="warning" :closable="false" show-icon data-test="screens-areas-error">
       <el-button size="small" data-test="screens-areas-retry" @click="loadAreas">{{ $t('screensView.areasRetry') }}</el-button>
     </el-alert>
@@ -58,15 +63,23 @@
         </el-dropdown>
       </div>
     </aside>
-    <div class="screen-list" ref="screenListRef" v-loading="loading">
+    <div class="screen-list" :class="{ 'is-dense': filteredScreens.length >= 60 }" ref="screenListRef" v-loading="loading">
       <template v-for="section in screenSections" :key="section.key">
       <h4 v-if="section.title" class="screen-section" :data-test="`screens-section-${section.key}`">{{ section.title }}</h4>
       <article v-for="screen in section.screens" :key="screen.id" class="screen-card" :data-test="`screen-card-${screen.id}`">
         <div
-          class="screen-preview" :class="{ 'is-openable': primaryAction(screen) }" :data-screen-thumb="screen.id"
-          aria-hidden="true" @click="openPrimary(screen)">
+          class="screen-preview" :class="{ 'is-openable': previewOpenable(screen) }" :data-screen-thumb="screen.id"
+          :aria-hidden="previewMissing(screen) ? undefined : 'true'" @click="onPreviewClick(screen)">
           <ScreenThumbnail v-if="thumbnails[screen.id]" :document="thumbnails[screen.id] ?? emptyThumbnail" />
+          <div v-else-if="previewMissing(screen)" class="screen-preview-empty preview-missing" role="status" :title="thumbnailErrors[screen.id]">
+            <span>{{ $t('screenListUx.thumbnailUnavailable') }}</span>
+            <el-button link type="primary" size="small" :data-test="`screen-thumb-retry-${screen.id}`" @click.stop="retryThumbnail(screen)">{{ $t('screenListUx.thumbnailRetry') }}</el-button>
+          </div>
           <div v-else class="screen-preview-empty" aria-hidden="true" />
+          <span
+            v-if="thumbnails[screen.id] && draftThumbnail(screen)" class="screen-preview-badge"
+            :title="$t('screenListUx.thumbnailDraftHint', [screen.revision, screen.publishedRevision])"
+            :data-test="`screen-thumb-draft-${screen.id}`">{{ $t('screenListUx.thumbnailDraftBadge') }}</span>
         </div>
         <div class="screen-info">
           <div class="screen-heading">
@@ -86,7 +99,20 @@
               :disable-transitions="true" size="small" :class="{ 'tag-quiet': screen.publishedRevision && !screen.hasDraftChanges }"
               :type="screen.publishedRevision && screen.hasDraftChanges ? 'warning' : screen.publishedRevision ? undefined : 'info'">{{ screen.publishedRevision && screen.hasDraftChanges ? $t('screensView.pendingChanges') : screen.publishedRevision ? $t('screensView.published') : $t('screensView.draft') }}</el-tag>
           </div>
-          <p class="screen-meta muted"><span v-if="admin && screen.hasDraftChanges">{{ $t('screenMonitor.draftName') }}</span><span data-test="screen-area">{{ areaLabel(screen) }}</span><span>{{ screen.updatedBy }}</span><span>{{ formatTime(screen.updatedTs) }}</span></p>
+          <p class="screen-meta muted">
+            <span v-if="admin && screen.hasDraftChanges">{{ $t('screenMonitor.draftName') }}</span>
+            <span data-test="screen-area">{{ areaLabel(screen) }}</span>
+            <span>{{ screen.updatedBy }}</span>
+            <span v-if="screen.publishedBy" data-test="screen-published-by">{{ $t('screenListUx.publishedBy', [screen.publishedBy]) }}</span>
+            <span>{{ formatTime(screen.updatedTs) }}</span>
+          </p>
+          <p v-if="screen.refs" class="screen-refs muted" :data-test="`screen-refs-${screen.id}`">
+            <span v-if="screen.refs.workstationCount" data-test="screen-refs-workstations">{{ $t('screenListUx.refsWorkstations', [refList(screen.refs.workstations, screen.refs.workstationCount)]) }}</span>
+            <span v-if="screen.refs.screenCount" data-test="screen-refs-screens">{{ $t('screenListUx.refsScreens', [refList(screen.refs.screens, screen.refs.screenCount)]) }}</span>
+            <span v-if="screen.refs.objectCount" data-test="screen-refs-objects">{{ $t('screenListUx.refsObjects', [refList(screen.refs.objects, screen.refs.objectCount)]) }}</span>
+            <span v-if="!screen.refs.workstationCount && !screen.refs.screenCount && !screen.refs.objectCount && !screen.layoutCount" data-test="screen-refs-none">{{ $t('screenListUx.refsNone') }}</span>
+            <span v-if="screen.refs.unreadable" data-test="screen-refs-unreadable">{{ $t('screenListUx.refsUnreadable') }}</span>
+          </p>
         </div>
         <div class="screen-versions">
           <span data-test="screen-published-version">{{ screen.publishedRevision ? $t('screenMonitor.publishedVersion', [screen.publishedRevision]) : $t('screensView.unpublished') }}</span>
@@ -100,7 +126,7 @@
             v-if="screen.publishedRevision"
             :type="screenCardPrimaryAction(screen, canEdit(screen)) === 'run' ? 'primary' : undefined" :icon="VideoPlay"
             :aria-label="$t('screenMonitor.runVersion', [screen.publishedRevision])" :data-test="`screen-run-${screen.id}`"
-            @click="router.push({ path: `/screens/${screen.id}`, query: route.query })">{{ $t('screensView.run') }}</el-button>
+            @click="runScreen(screen)">{{ $t('screenListUx.runVersion', [screen.publishedRevision]) }}</el-button>
           <el-button v-if="canEdit(screen) && screenCardPrimaryAction(screen, true) === 'edit'" type="primary" :icon="Edit" :data-test="`screen-edit-${screen.id}`" @click="router.push(`/config/screens/${screen.id}`)">{{ $t('screensView.edit') }}</el-button>
           <el-dropdown v-if="canEdit(screen) || screen.publishedRevision" trigger="click" @command="screenAction($event, screen)">
             <el-button :icon="MoreFilled" :title="$t('screenMonitor.more')" :aria-label="$t('screenMonitor.moreFor', [screen.name])" :data-test="`screen-more-${screen.id}`" circle />
@@ -121,7 +147,7 @@
     </div>
     </div>
     <el-empty v-if="!loading && !screens.length" :description="loadError || (admin ? $t('screensView.firstScreenHint') : $t('screensView.noPublishedScreensYet'))" :image-size="80">
-      <el-button v-if="loadError" @click="load">{{ $t('screensView.retry') }}</el-button>
+      <el-button v-if="loadError" @click="load()">{{ $t('screensView.retry') }}</el-button>
       <el-button v-if="admin && !loadError" type="primary" @click="create">{{ $t('screensView.newScreen') }}</el-button>
     </el-empty>
     <el-empty v-else-if="!loading && screens.length && !filteredScreens.length" :description="$t('screensView.noMatches')" :image-size="80" data-test="screens-no-matches">
@@ -174,7 +200,7 @@
 </template>
 <script setup lang="ts">
 import ScreenThumbnail from '../components/ScreenThumbnail.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Collection, Delete, Edit, InfoFilled, MoreFilled, Plus, Refresh, Search, VideoPlay, View } from '@element-plus/icons-vue'
@@ -187,7 +213,8 @@ import { formatTime } from '../utils'
 import { can, canGlobal } from '../access/policies'
 import { screenCardPrimaryAction } from '../screens/screenCardActions'
 import type { ScreenDocument, ScreenSummary } from '../screens/model'
-import { readCatalogMemory, toggleScreenFavorite } from '../screens/screenMemory'
+import { readCatalogMemory, rememberRunIntent, toggleScreenFavorite } from '../screens/screenMemory'
+import { buildScreenHaystack, compareScreens, screenMatchesFilters, splitSearchTerms, type ScreenSort, type ScreenStatusFilter } from '../screens/screenCatalogSearch'
 import { tr } from '../i18n'
 import RoleTaskCards from '../components/RoleTaskCards.vue'
 import QuickLayoutCreate from '../components/console/QuickLayoutCreate.vue'
@@ -238,10 +265,23 @@ const areaFilter = ref<number | ''>('')
 const screenListRef = ref<HTMLElement>()
 const thumbnails = ref<Record<number, ScreenThumbnailData | undefined>>({})
 const emptyThumbnail: ScreenThumbnailData = { width: 16, height: 9, background: '#101b2d', truncated: false, nodes: [] }
+type ThumbnailStatus = 'loading' | 'ready' | 'failed'
+const thumbnailStatus = ref<Record<number, ThumbnailStatus | undefined>>({})
+const thumbnailErrors = ref<Record<number, string>>({})
 const thumbnailKeys = new Map<number, string>()
-const thumbnailLoading = new Set<number>()
+const thumbnailLoadingKey = new Map<number, string>()
+const thumbnailQueue: { screen: ScreenSummary; key: string }[] = []
+const MAX_THUMBNAIL_FETCHES = 4
+let activeThumbnailFetches = 0
 let thumbObserver: IntersectionObserver | undefined
-const search = ref(''), status = ref<'all' | 'published' | 'draft' | 'changed'>('all'), sort = ref<'updated' | 'name'>('updated')
+const SEARCH_DEBOUNCE_MS = 200
+const LIST_STALE_AFTER_MS = 60_000
+const searchInput = ref(''), search = ref('')
+const status = ref<ScreenStatusFilter>('all'), sort = ref<ScreenSort>('updated')
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+const lastLoadedAt = ref(0), staleByAge = ref(false)
+const searchTerms = ref<Record<number, string[]>>({})
+const termsLoading = ref(false), termsLoaded = ref(false), termsError = ref(false)
 const favoriteIds = ref<number[]>([]), recentIds = ref<number[]>([])
 const catalogUser = computed(() => auth.user?.id ?? 0)
 function reloadMemory(): void {
@@ -254,51 +294,58 @@ function layoutLabel(screen: ScreenSummary): string {
   const names = (screen.layoutNames ?? []).map(name => name.trim()).filter(Boolean)
   return names.length ? tr('screenListUx.layouts', [names.join('\u3001')]) : ''
 }
+function refList(names: string[], count: number): string {
+  const shown = names.join('\u3001')
+  return count > names.length ? tr('screenListUx.refsMore', [shown, count]) : shown
+}
 function readFilters(): void {
   if (route.path !== '/screens') return
-  search.value = typeof route.query.q === 'string' ? route.query.q : ''
+  const q = typeof route.query.q === 'string' ? route.query.q : ''
+  // 输入防抖期间路由同步会写回旧值，此时不要用旧值覆盖正在输入的内容。
+  if (searchTimer === undefined) { search.value = q; searchInput.value = q }
   status.value = route.query.status === 'published' || route.query.status === 'draft' || route.query.status === 'changed' ? route.query.status : 'all'
-  sort.value = route.query.sort === 'name' ? 'name' : 'updated'
+  const sortParam = route.query.sort
+  sort.value = sortParam === 'name' || sortParam === 'publishedBy' || sortParam === 'area' ? sortParam : 'updated'
   const area = Number(route.query.area)
   areaFilter.value = Number.isSafeInteger(area) && area !== 0 ? area : ''
 }
 readFilters()
 watch(() => route.fullPath, readFilters)
+watch(searchInput, value => {
+  if (value === search.value) return
+  if (searchTimer !== undefined) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => { searchTimer = undefined; search.value = value }, SEARCH_DEBOUNCE_MS)
+})
 watch([search, status, sort, areaFilter], () => {
   if (route.path !== '/screens') return
   const query = { ...route.query, q: search.value || undefined, status: status.value === 'all' ? undefined : status.value,
     sort: sort.value === 'updated' ? undefined : sort.value, area: areaFilter.value === '' ? undefined : String(areaFilter.value) }
   if (route.query.q !== query.q || route.query.status !== query.status || route.query.sort !== query.sort || route.query.area !== query.area) void router.replace({ query })
 })
-const hasFilters = computed(() => !!search.value || status.value !== 'all' || sort.value !== 'updated' || areaFilter.value !== '')
+const hasFilters = computed(() => !!searchInput.value || status.value !== 'all' || sort.value !== 'updated' || areaFilter.value !== '')
 function areaLabel(screen: ScreenSummary): string {
   if (screen.areaId == null) return tr('screensView.crossArea')
   const name = areas.value.find(area => area.id === screen.areaId)?.name
   return name ? `${name}（#${screen.areaId}）` : `#${screen.areaId}`
 }
-function compareScreens(a: ScreenSummary, b: ScreenSummary): number {
-  return sort.value === 'name'
-    ? a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id - b.id
-    : b.updatedTs - a.updatedTs || b.id - a.id
-}
+const haystacks = computed(() => {
+  const map = new Map<number, string>()
+  for (const screen of screens.value) map.set(screen.id, buildScreenHaystack(screen, searchTerms.value[screen.id]))
+  return map
+})
 const screenSections = computed(() => {
-  const terms = search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
-  const matched = screens.value.filter(screen => {
-    if (admin.value && status.value === 'published' && !screen.publishedRevision) return false
-    if (admin.value && status.value === 'draft' && screen.publishedRevision) return false
-    if (admin.value && status.value === 'changed' && (!screen.publishedRevision || !screen.hasDraftChanges)) return false
-    if (areaFilter.value !== '' && (areaFilter.value === -1 ? screen.areaId != null : screen.areaId !== areaFilter.value)) return false
-    if (folderFilter.value === 0 && screen.folderId != null) return false
-    if (typeof folderFilter.value === 'number' && folderFilter.value > 0 && screen.folderId !== folderFilter.value) return false
-    const text = `${screen.name} ${screen.updatedBy} ${(screen.layoutNames ?? []).join(' ')}`.toLocaleLowerCase()
-    return terms.every(term => text.includes(term))
-  })
+  const terms = splitSearchTerms(search.value)
+  const matched = screens.value.filter(screen => screenMatchesFilters(screen, {
+    terms, haystack: item => haystacks.value.get(item.id) ?? '', canFilterStatus: admin.value,
+    status: status.value, areaFilter: areaFilter.value, folderFilter: folderFilter.value
+  }))
   const byId = new Map(matched.map(screen => [screen.id, screen]))
   const favorites = favoriteIds.value.flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   const favoriteSet = new Set(favorites.map(screen => screen.id))
   const recent = recentIds.value.filter(id => !favoriteSet.has(id)).flatMap(id => byId.has(id) ? [byId.get(id)!] : [])
   const pinned = new Set([...favorites, ...recent].map(screen => screen.id))
-  const rest = matched.filter(screen => !pinned.has(screen.id)).sort(compareScreens)
+  const areaName = (id: number) => areas.value.find(area => area.id === id)?.name ?? `#${id}`
+  const rest = matched.filter(screen => !pinned.has(screen.id)).sort((a, b) => compareScreens(a, b, sort.value, areaName))
   const titled = favorites.length + recent.length > 0
   return [
     { key: 'favorites', title: titled ? tr('screenListUx.favorites') : '', screens: favorites },
@@ -307,14 +354,42 @@ const screenSections = computed(() => {
   ].filter(section => section.screens.length)
 })
 const filteredScreens = computed(() => screenSections.value.flatMap(section => section.screens))
-function resetFilters(): void { search.value = ''; status.value = 'all'; sort.value = 'updated'; areaFilter.value = '' }
+const listStale = computed(() => screens.value.length > 0 && (!!loadError.value || staleByAge.value))
+function resetFilters(): void {
+  if (searchTimer !== undefined) { clearTimeout(searchTimer); searchTimer = undefined }
+  searchInput.value = ''; search.value = ''; status.value = 'all'; sort.value = 'updated'; areaFilter.value = ''
+}
 function primaryAction(screen: ScreenSummary): 'edit' | 'run' | null {
   return screenCardPrimaryAction(screen, canEdit(screen))
 }
+function previewMissing(screen: ScreenSummary): boolean {
+  return !thumbnails.value[screen.id] && thumbnailStatus.value[screen.id] === 'failed'
+}
+function previewOpenable(screen: ScreenSummary): boolean {
+  return !!primaryAction(screen) && !previewMissing(screen)
+}
+function onPreviewClick(screen: ScreenSummary): void {
+  if (previewMissing(screen)) return
+  openPrimary(screen)
+}
 function openPrimary(screen: ScreenSummary): void {
   const action = primaryAction(screen)
-  if (action === 'run') void router.push({ path: `/screens/${screen.id}`, query: route.query })
+  if (action === 'run') runScreen(screen)
   else if (action === 'edit') void router.push(`/config/screens/${screen.id}`)
+}
+function runScreen(screen: ScreenSummary): void {
+  const revision = screen.publishedRevision
+  if (!revision) return
+  const open = (): void => {
+    rememberRunIntent(auth.user?.id, screen.id, revision)
+    void router.push({ path: `/screens/${screen.id}`, query: route.query })
+  }
+  if (!listStale.value) { open(); return }
+  ElMessageBox.confirm(
+    tr('screenListUx.staleRunConfirm', [revision]),
+    tr('screenListUx.staleRunTitle'),
+    { type: 'warning', confirmButtonText: tr('screenListUx.runAnyway'), cancelButtonText: tr('screensView.cancel') }
+  ).then(open).catch(() => { /* 用户取消：留在列表，先刷新 */ })
 }
 function screenAction(command: string, screen: ScreenSummary): void {
   if (command === 'workspace') openInWorkspace(screen)
@@ -404,21 +479,61 @@ async function duplicate(screen: ScreenSummary): Promise<void> {
   }
 }
 function thumbnailKey(screen: ScreenSummary): string {
-  return `${screen.id}:${canEdit(screen) ? screen.revision : screen.publishedRevision ?? 0}`
+  return canEdit(screen) ? `${screen.id}:draft:${screen.revision}` : `${screen.id}:published:${screen.publishedRevision ?? 0}`
 }
-async function ensureThumbnail(screen: ScreenSummary): Promise<void> {
+function draftThumbnail(screen: ScreenSummary): boolean {
+  return canEdit(screen) && screen.hasDraftChanges && screen.publishedRevision != null
+}
+function pruneThumbnailQueue(screenId: number): void {
+  for (let index = thumbnailQueue.length - 1; index >= 0; index--) {
+    if (thumbnailQueue[index].screen.id === screenId) thumbnailQueue.splice(index, 1)
+  }
+}
+// 只给进入视口附近的卡片拉缩略图，并用简单并发上限避免滚动时瞬间打满请求。
+function requestThumbnail(screen: ScreenSummary, force = false): void {
   const key = thumbnailKey(screen)
-  if (thumbnailKeys.get(screen.id) === key || thumbnailLoading.has(screen.id)) return
-  thumbnailLoading.add(screen.id)
+  if (!force && (thumbnailKeys.get(screen.id) === key || thumbnailLoadingKey.get(screen.id) === key)) return
+  if (force) thumbnailLoadingKey.delete(screen.id)
+  if (thumbnailQueue.some(item => item.screen.id === screen.id && item.key === key)) return
+  if (!thumbnails.value[screen.id]) {
+    thumbnailStatus.value[screen.id] = 'loading'
+  }
+  thumbnailQueue.push({ screen, key })
+  drainThumbnailQueue()
+}
+function drainThumbnailQueue(): void {
+  while (activeThumbnailFetches < MAX_THUMBNAIL_FETCHES && thumbnailQueue.length) {
+    const task = thumbnailQueue.shift()!
+    activeThumbnailFetches++
+    void fetchThumbnail(task).finally(() => { activeThumbnailFetches--; drainThumbnailQueue() })
+  }
+}
+async function fetchThumbnail(task: { screen: ScreenSummary; key: string }): Promise<void> {
+  const { screen, key } = task
+  if (thumbnailKeys.get(screen.id) === key) return
+  thumbnailLoadingKey.set(screen.id, key)
   try {
     const thumbnail = await screenApi.thumbnail(screen.id, canEdit(screen))
-    if (!screens.value.some(item => item.id === screen.id)) return
+    if (!screens.value.some(item => item.id === screen.id) || thumbnailKey(screen) !== key) return
     thumbnails.value[screen.id] = thumbnail
     thumbnailKeys.set(screen.id, key)
-  } catch { /* 缩略图失败保留占位，不影响列表使用 */ }
-  finally { thumbnailLoading.delete(screen.id) }
+    thumbnailStatus.value[screen.id] = 'ready'
+    if (thumbnailErrors.value[screen.id]) delete thumbnailErrors.value[screen.id]
+  } catch (error) {
+    // 缩略图失败不能静默留白：记下错误态，卡片显示「缩略图不可用」并可点击重试。
+    if (screens.value.some(item => item.id === screen.id) && thumbnailKey(screen) === key) {
+      thumbnailStatus.value[screen.id] = 'failed'
+      thumbnailErrors.value[screen.id] = errorMessage(error, tr('screenListUx.thumbnailUnavailable'))
+    }
+  } finally {
+    if (thumbnailLoadingKey.get(screen.id) === key) thumbnailLoadingKey.delete(screen.id)
+  }
 }
-// 只给进入视口附近的卡片拉缩略图，避免画面多时首屏发起几十个文档请求。
+function retryThumbnail(screen: ScreenSummary): void {
+  if (thumbnailErrors.value[screen.id]) delete thumbnailErrors.value[screen.id]
+  thumbnailStatus.value[screen.id] = thumbnails.value[screen.id] ? 'ready' : 'loading'
+  requestThumbnail(screen, true)
+}
 function observeThumbnails(): void {
   const container = screenListRef.value
   if (!container) return
@@ -427,7 +542,7 @@ function observeThumbnails(): void {
   if (typeof IntersectionObserver === 'undefined') {
     for (const element of elements) {
       const screen = screens.value.find(item => item.id === Number(element.dataset.screenThumb))
-      if (screen) void ensureThumbnail(screen)
+      if (screen) requestThumbnail(screen)
     }
     return
   }
@@ -437,13 +552,15 @@ function observeThumbnails(): void {
         if (!entry.isIntersecting) continue
         const id = Number((entry.target as HTMLElement).dataset.screenThumb)
         const screen = screens.value.find(item => item.id === id)
-        if (screen) void ensureThumbnail(screen)
+        if (screen) requestThumbnail(screen)
         thumbObserver?.unobserve(entry.target)
       }
     }, { rootMargin: '160px' })
   }
   for (const element of elements) thumbObserver.observe(element)
 }
+// 列表、筛选或分组变化后重新观察：新进入 DOM 的卡片此前不在观察集里，不重绑就会一直空白。
+watch(screenSections, () => observeThumbnails(), { flush: 'post' })
 async function loadAreas(): Promise<void> {
   try {
     areas.value = (await areaApi.list()).map(area => ({ id: area.id, name: area.name }))
@@ -452,23 +569,46 @@ async function loadAreas(): Promise<void> {
     areasError.value = errorMessage(error, tr('screensView.areasFailed'))
   }
 }
-async function load(): Promise<void> {
-  if (loading.value) return
-  loading.value = true
+async function loadSearchTerms(force = false): Promise<void> {
+  if (termsLoading.value) return
+  if (!force && termsLoaded.value) return
+  termsLoading.value = true
   try {
-    screens.value = await screenApi.list(admin.value)
+    const rows = await screenApi.searchTerms(admin.value)
+    searchTerms.value = Object.fromEntries(rows.map(row => [row.screenId, row.terms ?? []]))
+    termsError.value = false
+  } catch { termsError.value = true }
+  finally { termsLoading.value = false; termsLoaded.value = true }
+}
+// 测点/设备索引第一次输入关键词时才拉取，不拖慢首屏。
+watch(search, value => { if (value.trim() && !termsLoaded.value) void loadSearchTerms() })
+async function load(opts: { silent?: boolean } = {}): Promise<void> {
+  if (loading.value) return
+  if (!opts.silent) loading.value = true
+  try {
+    screens.value = await screenApi.list(admin.value, admin.value)
     loadError.value = ''
+    lastLoadedAt.value = Date.now()
+    staleByAge.value = false
+    if (termsLoaded.value) void loadSearchTerms(true)
     await loadFolders()
     for (const screen of screens.value) {
       if (thumbnailKeys.get(screen.id) === thumbnailKey(screen)) continue
       thumbnailKeys.delete(screen.id)
       delete thumbnails.value[screen.id]
+      delete thumbnailStatus.value[screen.id]
+      delete thumbnailErrors.value[screen.id]
+      pruneThumbnailQueue(screen.id)
     }
-    await nextTick()
-    observeThumbnails()
   }
   catch (e) { loadError.value = errorMessage(e, tr('screensView.actionFailed')) }
-  finally { loading.value = false }
+  finally { if (!opts.silent) loading.value = false }
+}
+function onVisibilityChange(): void {
+  if (document.visibilityState !== 'visible' || loading.value) return
+  if (!lastLoadedAt.value || Date.now() - lastLoadedAt.value < LIST_STALE_AFTER_MS) return
+  staleByAge.value = true
+  void load({ silent: true })
 }
 async function create(): Promise<void> {
   if (!configurableAreas.value.length) {
@@ -519,12 +659,23 @@ async function remove(screen: ScreenSummary): Promise<void> {
   try { await screenApi.remove(screen.id, screen.revision); actionError.value = ''; await load() }
   catch (e) { actionError.value = errorMessage(e, tr('screensView.actionFailed')) }
 }
-onMounted(() => { reloadMemory(); void loadAreas(); void load() })
-onBeforeUnmount(() => thumbObserver?.disconnect())
+onMounted(() => {
+  reloadMemory()
+  void loadAreas()
+  void load()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+onBeforeUnmount(() => {
+  thumbObserver?.disconnect()
+  thumbObserver = undefined
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (searchTimer !== undefined) clearTimeout(searchTimer)
+})
 </script>
 <style scoped>
 .screen-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 .screen-search { width: 280px; }
+.screen-terms-hint { max-width: 280px; line-height: 1.4; }
 .screen-select { width: 160px; }
 .screen-count { margin-left: auto; font-size: 13px; }
 .screen-body { display: flex; align-items: stretch; min-height: 0; border-top: 1px solid var(--scada-border); }
@@ -535,13 +686,18 @@ onBeforeUnmount(() => thumbObserver?.disconnect())
 .folder-item-row { display: flex; align-items: center; }
 .screen-list { flex: 1; min-width: 0; }
 .screen-card { display: grid; grid-template-columns: 128px minmax(0, 1fr) minmax(160px, .4fr) auto; align-items: center; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--scada-border); }
-.screen-preview { width: 128px; align-self: center; }
+/* 画面很多时才启用渲染跳过，小列表保持完全一致的渲染与截图表现。 */
+.screen-list.is-dense .screen-card { content-visibility: auto; contain-intrinsic-size: auto 110px; }
+.screen-preview { position: relative; width: 128px; align-self: center; }
 .screen-preview.is-openable { cursor: pointer; }
 .screen-preview.is-openable:hover { opacity: .85; }
+.screen-preview-badge { position: absolute; top: 4px; right: 4px; padding: 0 5px; font-size: 11px; line-height: 17px; border-radius: 3px; background: var(--el-color-warning); color: #1b1f24; pointer-events: none; }
 .screen-name-link { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .screen-name-link:hover { color: var(--scada-primary); text-decoration: underline; }
 .screen-name-link:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: 2px; border-radius: 2px; }
 .screen-preview-empty { aspect-ratio: 16 / 9; border: 1px solid var(--scada-border); border-radius: 4px; background: var(--scada-panel-muted); }
+.screen-preview-empty.preview-missing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; font-size: 11px; line-height: 1.3; text-align: center; color: var(--scada-text-muted); }
+.screen-preview-empty.preview-missing :deep(.el-button) { height: auto; padding: 0; font-size: 12px; }
 .screen-info { min-width: 0; }
 .screen-section { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--scada-text-muted); }
 .screen-favorite { border: 0; background: transparent; color: var(--scada-text-muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 0; }
@@ -551,6 +707,7 @@ onBeforeUnmount(() => thumbObserver?.disconnect())
 .screen-heading .el-tag { flex-shrink: 0; }
 .screen-card h3 { margin: 0; font-size: 15px; line-height: 1.5; }
 .screen-meta { margin: 4px 0 0; font-size: 12px; }
+.screen-refs { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 2px 0 0; font-size: 12px; }
 .screen-versions { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; }
 .card-actions { justify-content: flex-end; flex-wrap: wrap; }
 .card-actions :deep(.el-button + .el-button) { margin-left: 0; }
@@ -563,10 +720,14 @@ onBeforeUnmount(() => thumbObserver?.disconnect())
   .screen-search { width: 100%; }
   .screen-select { flex: 1; min-width: 120px; }
   .screen-count { width: 100%; margin-left: 0; }
+  /* 窄屏下文件夹树改为横排在上方，避免侧栏把卡片挤到只剩几十像素宽。 */
+  .screen-body { flex-direction: column; }
+  .folder-tree { width: auto; border-right: 0; border-bottom: 1px solid var(--scada-border); padding: 8px 0; }
   .screen-card { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 12px; padding: 12px 0; }
   .screen-preview { display: none; }
   .screen-versions { grid-column: 1 / -1; grid-row: 2; }
-  .card-actions { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
+  .card-actions { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; gap: 6px; }
+  .card-actions :deep(.el-button) { padding-left: 10px; padding-right: 10px; }
   .screen-heading { gap: 4px 8px; }
 }
 </style>

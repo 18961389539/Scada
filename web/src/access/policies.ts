@@ -34,6 +34,8 @@ export type Policy =
   | { scope: 'global'; permission: Permission }
   | { scope: 'any-area'; permission: Permission }
   | { scope: 'any-global'; permissions: Permission[] }
+  // 任一区域具备任一权限即可进入；页面内再按动作和区域细分（如声光联动：配置或确认报警均可进入）
+  | { scope: 'any-of'; permissions: Permission[] }
 
 const POLICY_DEFS = {
   'global-configure': { scope: 'global', permission: 'Configure' },
@@ -42,7 +44,9 @@ const POLICY_DEFS = {
   'any-view': { scope: 'any-area', permission: 'View' },
   'global-system': { scope: 'global', permission: 'System' },
   // 系统管理页由用户管理、系统维护或全局配置任一权限进入，页内再按标签细分。
-  'system-admin': { scope: 'any-global', permissions: ['ManageUsers', 'System', 'Configure'] }
+  'system-admin': { scope: 'any-global', permissions: ['ManageUsers', 'System', 'Configure'] },
+  // 声光联动页：区域配置员维护面板，值班操作员（AckAlarm）可测试与消音；具体动作由服务端按区域判权。
+  'annunciator': { scope: 'any-of', permissions: ['Configure', 'AckAlarm'] }
 } as const satisfies Record<string, Policy>
 
 export type PolicyId = keyof typeof POLICY_DEFS
@@ -58,7 +62,8 @@ export function allows(user: AccessHolder, policy?: PolicyId): boolean {
   const definition = POLICIES[policy]
   if (definition.scope === 'global') return hasGlobal(user, definition.permission)
   if (definition.scope === 'any-area') return hasAny(user, definition.permission)
-  return definition.permissions.some(permission => hasGlobal(user, permission))
+  if (definition.scope === 'any-global') return definition.permissions.some(permission => hasGlobal(user, permission))
+  return definition.permissions.some(permission => hasAny(user, permission))
 }
 
 /** 页面动作：不传 areaId 表示“任一区域”，传 areaId 表示该区域（全局权限自动覆盖区域）。 */

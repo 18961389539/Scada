@@ -20,7 +20,7 @@ export interface AlarmAnalyticsKpi {
   pctBucketsAcceptable: number; pctBucketsManageable: number; pctBucketsDemanding: number; pctBucketsFlood: number
   percentTimeInFlood: number; floods: AlarmFloodPeriod[]
   ackCount: number; avgAckSec: number | null; medianAckSec: number | null; clearCount: number; avgClearSec: number | null; medianClearSec: number | null
-  standing: AlarmActiveItem[]; stale: AlarmActiveItem[]; standingDuringWindow: number
+  standing: AlarmActiveItem[]; stale: AlarmActiveItem[]; standingDuringWindow: number; carriedOver: number
   shelveCount: number; shelvedHours: number; shelvedByRule: AlarmShelveStat[]; suppressedHours: number
   priority: AlarmPriorityItem[]; top: AlarmBadActor[]; chatteringSources: AlarmChatterItem[]; fleeting: AlarmFleetingItem[]; fleetingTotal: number
   consequential: AlarmConsequentialPair[]
@@ -32,9 +32,16 @@ export interface AlarmThresholds {
   consequentialWindowSec: number; consequentialMinCount: number; consequentialMinRatio: number; frequentPerDay: number
   targetLowPercent: number; targetMediumPercent: number; targetHighPercent: number; topN: number
 }
-export interface AlarmAnalyticsReport { kpi: AlarmAnalyticsKpi; detailFrom: number; usedRollups: boolean; truncated: boolean; rate10: AlarmRateBucket[]; suggestions: AlarmSuggestion[]; thresholds: AlarmThresholds }
+export interface AlarmAnalyticsReport { kpi: AlarmAnalyticsKpi; detailFrom: number; usedRollups: boolean; truncated: boolean; matchedTotal: number; loadedRows: number; rate10: AlarmRateBucket[]; suggestions: AlarmSuggestion[]; thresholds: AlarmThresholds }
 export interface AlarmTrendPoint { ts: number; total: number; annunciated: number; info: number; warning: number; critical: number }
 export interface AlarmDrillEvent { id: number; ruleId: number | null; tagId: number | null; level: AlarmLevel; category?: string; startTs: number; endTs: number | null; ackTs: number | null; ackUser: string | null; shelved: boolean; suppressed: boolean; chattering: boolean; message: string; source: string }
+export interface AlarmEventPage { total: number; returned: number; partial: boolean; items: AlarmDrillEvent[] }
+export interface AlarmVerifyWindow { from: number; to: number; total: number; annunciated: number; critical: number; fleeting: number; chatterEpisodes: number }
+export interface AlarmVerifyReport {
+  ruleId: number; beforeFrom: number; beforeTo: number; afterFrom: number; afterTo: number
+  before: AlarmVerifyWindow; after: AlarmVerifyWindow
+  delta: { total: number; critical: number; fleeting: number; chatterEpisodes: number }
+}
 export interface AlarmIncidentEvent {
   id: number; tagId: number | null; deviceId: number | null; gatewayId: number | null; ruleId: number | null; message: string
   level: AlarmLevel; category: AlarmCategory; startTs: number; endTs: number | null; state: string; acknowledged: boolean
@@ -55,7 +62,9 @@ export const alarmAnalyticsApi = {
   analyze: async (f: AlarmAnalyticsFilter) => (await http.get<AlarmAnalyticsReport>('/alarm-analytics', { params: params(f), timeout: 120000 })).data,
   trend: async (f: AlarmAnalyticsFilter) => (await http.get<{ granularity: 'hour' | 'day'; points: AlarmTrendPoint[] }>('/alarm-analytics/trend', { params: params(f), timeout: 120000 })).data,
   events: async (f: AlarmAnalyticsFilter, drill: { source?: string; kind?: string; ids?: number[]; limit?: number }) =>
-    (await http.get<{ total: number; items: AlarmDrillEvent[] }>('/alarm-analytics/events', { params: { ...params(f), source: drill.source, kind: drill.kind, ids: drill.ids?.length ? drill.ids.join(',') : undefined, limit: drill.limit ?? 500 } })).data,
+    (await http.get<AlarmEventPage>('/alarm-analytics/events', { params: { ...params(f), source: drill.source, kind: drill.kind, ids: drill.ids?.length ? drill.ids.join(',') : undefined, limit: drill.limit ?? 500 } })).data,
+  verify: async (p: { ruleId: number; areaId?: number | null; levels?: number[]; rules?: number[]; categories?: number[]; beforeFrom: number; beforeTo: number; afterFrom: number; afterTo: number }) =>
+    (await http.get<AlarmVerifyReport>('/alarm-analytics/verify', { params: { ...p, levels: p.levels?.length ? p.levels.join(',') : undefined, rules: p.rules?.length ? p.rules.join(',') : undefined, categories: p.categories?.length ? p.categories.join(',') : undefined } })).data,
   export: async (f: AlarmAnalyticsFilter, format: 'xlsx' | 'pdf') =>
     (await http.get('/alarm-analytics/export', { params: { ...params(f), format }, responseType: 'blob', timeout: 180000 })).data as Blob,
   thresholds: async () => (await http.get<{ thresholds: AlarmThresholds; revision: number; defaults: AlarmThresholds }>('/alarm-analytics/thresholds')).data,

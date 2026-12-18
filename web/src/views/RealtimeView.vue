@@ -17,6 +17,12 @@
           <el-option :label="$t('realtimeMonitor.abnormalFirst')" value="abnormal" />
         </el-select>
         <el-button v-if="hasFilters" :icon="Close" size="small" @click="resetFilters" data-test="realtime-reset">{{ $t('realtimeMonitor.clearFilters') }}</el-button>
+        <el-select v-model="activeViewId" clearable size="small" class="view-filter" :placeholder="$t('realtimeView.savedViews')" data-test="tag-view-select" @change="applySavedView">
+          <el-option v-for="view in savedViews" :key="view.id" :label="view.name" :value="view.id" />
+        </el-select>
+        <el-button size="small" data-test="tag-view-save" @click="saveCurrentView">{{ $t('realtimeView.saveView') }}</el-button>
+        <el-button v-if="activeViewId" size="small" text data-test="tag-view-delete" @click="deleteActiveView">{{ $t('realtimeView.deleteView') }}</el-button>
+        <el-button size="small" data-test="tag-anomaly-open" @click="anomalyVisible = true">{{ $t('realtimeView.anomalyPanelTitle') }}</el-button>
         <span class="spacer" />
         <el-tag :class="{ 'tag-quiet': hubState === 'connected' }" :type="hubState === 'connected' ? undefined : 'warning'" size="small" data-test="realtime-connection">
           {{ connectionLabel }}
@@ -39,7 +45,18 @@
         <strong>{{ $t('realtimeView.liveTags') }}</strong>
         <span class="spacer" />
         <el-tag class="tag-quiet" :type="undefined" size="small">{{ $t('realtimeView.points', [totalCount]) }}</el-tag>
-        <el-tag v-if="abnormalCount" type="danger" size="small" data-test="abnormal-count">{{ $t('realtimeView.abnormalCount', [abnormalCount]) }}</el-tag>
+        <template v-if="totalCount > 0 && anomalyCountsKnown && !snapshotError">
+          <el-tag v-if="abnormalTotal > 0" class="tag-quiet" type="danger" size="small" data-test="abnormal-count">{{ $t('realtimeView.abnormalCount', [abnormalTotal]) }}</el-tag>
+          <el-tag class="anomaly-chip" :effect="stateFilter === 'bad' ? 'dark' : 'plain'" type="danger" size="small" :title="$t('realtimeView.anomalyScope')" data-test="realtime-bad-count" @click="toggleState('bad')">{{ $t('realtimeView.badQualityCount', [badQualityTotal]) }}</el-tag>
+          <el-tag class="anomaly-chip" :effect="stateFilter === 'stale' ? 'dark' : 'plain'" type="warning" size="small" :title="$t('realtimeView.anomalyScope')" data-test="realtime-stale-count" @click="toggleState('stale')">{{ $t('realtimeView.staleCountFilter', [staleTotal]) }}</el-tag>
+          <el-tag class="anomaly-chip" :effect="stateFilter === 'missing' ? 'dark' : 'plain'" type="warning" size="small" :title="$t('realtimeView.anomalyScope')" data-test="realtime-missing-count" @click="toggleState('missing')">{{ $t('realtimeView.missingCountFilter', [missingTotal]) }}</el-tag>
+          <el-tag
+            class="anomaly-chip" :effect="deviceState === 'offline' ? 'dark' : 'plain'" type="warning"
+            size="small" :title="$t('realtimeView.anomalyScope')" data-test="realtime-offline-count"
+            @click="toggleOffline"
+          >{{ offlineDeviceCount === null ? $t('realtimeView.anomalyUnknown') : $t('realtimeView.offlineDeviceCount', [offlineDeviceCount]) }}</el-tag>
+        </template>
+        <el-tag v-else type="info" size="small" data-test="realtime-anomaly-unknown">{{ $t('realtimeView.anomalyUnknown') }}</el-tag>
         <el-tag v-if="scopedAlarmCount" type="danger" size="small" data-test="realtime-alarm-count">{{ $t('realtimeMonitor.alarmCount', [scopedAlarmCount]) }}</el-tag>
       </div>
       <el-table v-if="!narrowMonitor" class="monitor-table" :data="tags" row-key="id" size="small" height="100%" :row-class-name="rowClass" data-test="realtime-table">
@@ -49,12 +66,24 @@
         <el-table-column :label="$t('realtimeView.device')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ deviceName(row.deviceId) }}</template>
         </el-table-column>
-        <el-table-column prop="name" :label="$t('realtimeView.tags')" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="name" :label="$t('realtimeView.tags')" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ row.name }}</span>
+            <el-tooltip v-for="lock in lockoutsOf(row)" :key="lock.id" :content="lockoutTooltip(lock)" placement="top">
+              <el-tag size="small" :type="lock.kind === 'NoOperate' ? 'danger' : 'warning'" data-test="realtime-lockout">
+                {{ lock.kind === 'NoOperate' ? $t('controlView.doNotOperate') : $t('controlView.underMaintenance') }}
+              </el-tag>
+            </el-tooltip>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('realtimeView.value')" width="150" align="right" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="value-strong" :class="valueClass(row.id)">
               {{ displayTag(row) }} <span class="muted tiny">{{ row.unit }}</span>
             </span>
+            <el-tag v-if="valueStateOf(row) !== 'live'" class="value-state" :type="valueStateOf(row) === 'bad-quality' ? 'danger' : 'warning'" size="small" data-test="realtime-value-state">
+              {{ valueStateLabel(row) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column :label="$t('realtimeMonitor.quality')" width="120" show-overflow-tooltip>
@@ -87,7 +116,22 @@
       </el-table>
       <div v-else class="monitor-mobile-list" data-test="realtime-mobile-list">
         <article v-for="tag in tags" :key="tag.id" class="monitor-point" :class="rowClass({ row: tag })">
-          <div class="point-heading"><strong>{{ tag.name }}</strong><span class="point-value" :class="valueClass(tag.id)">{{ displayTag(tag) }} <small>{{ tag.unit }}</small></span></div>
+          <div class="point-heading">
+            <strong>{{ tag.name }}</strong>
+            <el-tag
+              v-for="lock in lockoutsOf(tag)" :key="lock.id" size="small"
+              :type="lock.kind === 'NoOperate' ? 'danger' : 'warning'" :title="lockoutTooltip(lock)"
+              data-test="realtime-lockout"
+            >{{ lock.kind === 'NoOperate' ? $t('controlView.doNotOperate') : $t('controlView.underMaintenance') }}</el-tag>
+            <span class="point-value" :class="valueClass(tag.id)">
+              {{ displayTag(tag) }} <small>{{ tag.unit }}</small>
+              <el-tag
+                v-if="valueStateOf(tag) !== 'live'" class="value-state"
+                :type="valueStateOf(tag) === 'bad-quality' ? 'danger' : 'warning'" size="small"
+                data-test="realtime-value-state"
+              >{{ valueStateLabel(tag) }}</el-tag>
+            </span>
+          </div>
           <div class="point-status">
             <span>{{ deviceName(tag.deviceId) }}</span>
             <span>{{ $t('realtimeMonitor.quality') }}</span>
@@ -113,6 +157,11 @@
       <el-pagination :current-page="page" :page-size="100" :total="totalCount" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="tag-pagination" @update:current-page="page = $event" />
     </section>
 
+    <TagAnomalyDrawer
+      v-model:visible="anomalyVisible" :device-id="filterDevice"
+      :search="search.trim() || undefined" :quality="qualityFilter === 'all' ? undefined : qualityFilter"
+      :state="stateFilter" @select-device="onSelectAnomalyDevice"
+    />
     <CommandReceipt v-if="receiptId && !writeVisible" :id="receiptId" />
     <ControlConfirmDialog ref="confirmDialog" />
     <el-dialog v-model="writeVisible" :title="$t('realtimeView.writeTag', [writeTag?.name ?? ''])" width="420px" :close-on-click-modal="!writing" :close-on-press-escape="!writing" :show-close="!writing" data-test="realtime-write-dialog">
@@ -132,17 +181,32 @@
             {{ $t('realtimeView.writeRange', [writeTag?.minValue ?? '-', writeTag?.maxValue ?? '-', writeTag?.unit ?? '']) }}
             · {{ $t('realtimeView.writeCurrent', [writeCurrentValue, writeTag?.unit ?? '']) }}
           </div>
+          <div v-if="writeTag && !writeTargetReady && !writing" class="tiny" style="width: 100%; margin-top: 4px" data-test="write-target-required">
+            {{ $t('realtimeView.writeTargetRequired') }}
+          </div>
         </el-form-item>
-        <el-alert v-if="writeTag && !unread(writeTag.id) && tagPathSwitching(writeTag)" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.pathSwitching')" data-test="write-path-switching" />
+        <el-alert v-if="writeLockoutItems.length" :type="writeBlockedByLockout ? 'error' : 'warning'" :closable="false" show-icon :title="writeLockoutMessage" data-test="write-lockout-blocked" style="margin-bottom: 8px">
+          <ul class="write-lockout-list">
+            <li v-for="lock in writeLockoutItems" :key="lock.id" class="tiny">{{ lockoutKindLabel(lock.kind) }}：{{ lock.reason }}（{{ lock.placedBy }}）</li>
+          </ul>
+        </el-alert>
+        <el-alert v-if="writeTag && unread(writeTag.id)" type="warning" :closable="false" show-icon :title="$t('realtimeView.writeReferenceMissing')" data-test="write-reference-missing" />
+        <el-alert v-else-if="writeTag && !unread(writeTag.id) && tagPathSwitching(writeTag)" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.pathSwitching')" data-test="write-path-switching" />
         <el-alert v-else-if="writeTag && !unread(writeTag.id) && acquisitionError" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.acquisitionUnknown')" data-test="write-path-unknown" />
         <el-alert v-else-if="writeTag && !unread(writeTag.id) && (sampleStale(writeTag) || qualityOf(writeTag.id) !== 'Good')" type="warning" :closable="false" show-icon :title="$t('realtimeMonitor.writeReferenceWarning')" data-test="write-reference-warning" />
         <el-alert type="warning" :closable="false" show-icon :title="writeRequestId ? $t('realtimeView.operationKeepsOriginalCommandId') : $t('realtimeView.limitsInterlocksTagsOutControl')" />
         <el-alert v-if="writeError" type="error" :closable="false" show-icon :title="writeError" style="margin-top: 8px" data-test="realtime-write-error" />
+        <div v-if="writeStatus" class="write-status" data-test="write-status">
+          <el-tag :type="writeStatus === 'readback-confirmed' ? 'success' : writeStatus === 'unknown' ? 'warning' : 'info'" size="small">
+            {{ $t(writeStatusKeys[writeStatus]) }}
+          </el-tag>
+        </div>
         <CommandReceipt v-if="receiptId && writeVisible" :id="receiptId" />
       </el-form>
       <template #footer>
+        <el-button v-if="writeStatus === 'unknown' && writeRequestId" :disabled="writing" data-test="write-restart" @click="restartWrite">{{ $t('realtimeView.confirmResend') }}</el-button>
         <el-button :disabled="writing" @click="writeVisible = false">{{ $t('realtimeView.cancel') }}</el-button>
-        <el-button type="primary" :loading="writing" @click="submitWrite">{{ $t('realtimeView.download') }}</el-button>
+        <el-button type="primary" :loading="writing" :disabled="writing || writeBlockedByLockout" @click="submitWrite">{{ $t('realtimeView.download') }}</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="screenPicker" :title="$t('alarmUx.pickScreen')" width="420px" data-test="realtime-screen-picker">
@@ -154,12 +218,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import CommandReceipt from '../components/CommandReceipt.vue'
 import DataTrustBadge from '../components/DataTrustBadge.vue'
+import TagAnomalyDrawer from '../components/TagAnomalyDrawer.vue'
 import { deriveDataTrustState } from '../components/dataTrust'
+import { writeFeedbackForError, writeFeedbackForResult, type WriteFeedbackState } from '../components/commandFeedback'
+import { deriveTagValueState, tagValueStateLabelKeys, type TagValueState } from '../components/tagValueState'
 import { isSampleStale } from '../components/sampleFreshness'
 import PageState from '../components/PageState.vue'
 import { createCommandId } from '../api/commandTypes'
@@ -184,12 +251,30 @@ import {
 import { tr } from '../i18n'
 import { usePolling } from '../composables/usePolling'
 import { useNowTicker } from '../composables/useNowTicker'
+import { lockoutBlocks, lockoutKindLabel, lockoutTooltip, lockoutsFor, useActiveLockouts } from '../composables/useControlLockouts'
+import type { ControlLockout } from '../api/control'
 import { isAcquisitionPathSwitching } from '../composables/acquisitionPathHint'
 import { visibleNavItems } from '../nav/catalog'
 import { positiveQueryId } from '../nav/query'
+import { addTagView, loadTagViews, removeTagView, type TagView, type TagViewFilters } from '../composables/tagViews'
 
 const auth = useAuthStore()
 const router = useRouter()
+const { lockouts: activeLockouts } = useActiveLockouts()
+const lockoutMap = computed(() => {
+  const map = new Map<number, ControlLockout[]>()
+  for (const tag of tags.value) {
+    const list = lockoutsFor(tag, activeLockouts.value)
+    if (list.length) map.set(tag.id, list)
+  }
+  return map
+})
+function lockoutsOf(tag: Tag): ControlLockout[] { return lockoutMap.value.get(tag.id) ?? [] }
+function lockoutClass(tag: Tag): string {
+  const list = lockoutsOf(tag)
+  if (!list.length) return ''
+  return list.some(item => item.kind === 'NoOperate') ? 'row-lockout' : 'row-lockout-maintenance'
+}
 // 7 列表格在 769–960px 的窄桌面会被压到不可读；比全局 isMobile 提前切换为卡片列表。
 const narrowQuery = window.matchMedia('(max-width: 960px), (pointer: coarse) and (max-width: 1024px)')
 const narrowMonitor = ref(narrowQuery.matches)
@@ -210,6 +295,11 @@ const devices = ref<Device[]>([])
 const tags = ref<Tag[]>([])
 const totalCount = ref(0)
 const abnormalTotal = ref(0)
+const badQualityTotal = ref(0)
+const staleTotal = ref(0)
+const missingTotal = ref(0)
+const anomalyCountsKnown = ref(true)
+const offlineDeviceCount = ref<number | null>(null)
 const deviceIndex = computed(() => new Map(devices.value.map(device => [device.id, device])))
 const acquisitionByDevice = ref<Record<number, import('../types').DeviceAcquisitionInfo>>({})
 const acquisitionError = ref('')
@@ -230,7 +320,7 @@ const loadError = ref('')
 const configError = ref('')
 const snapshotError = ref('')
 const freshnessAfterMs = ref<Record<number, number>>({})
-const freshnessError = ref(''), freshnessReady = ref(false), receivedSinceReconnect = ref(true)
+const freshnessError = ref(''), freshnessReady = ref(false), reconnectAt = ref(0)
 const configReady = ref(false), configLoading = ref(false), lastSnapshotAt = ref(0), lastConfigAt = ref(0)
 const { now } = useNowTicker()
 function canControlTag(tag: Tag): boolean {
@@ -248,6 +338,9 @@ const search = ref(typeof initialQuery.search === 'string' ? initialQuery.search
 const qualityFilter = ref<'all' | 'abnormal' | 'good'>(
   initialQuery.quality === 'abnormal' || initialQuery.quality === 'good' ? initialQuery.quality : 'all'
 )
+const stateFilter = ref<'bad' | 'stale' | 'missing' | ''>(
+  initialQuery.state === 'bad' || initialQuery.state === 'stale' || initialQuery.state === 'missing' ? initialQuery.state : ''
+)
 const sortOrder = ref<'configuration' | 'abnormal'>(initialQuery.sort === 'abnormal' ? 'abnormal' : 'configuration')
 watch(() => route.query.deviceId, value => {
   filterDevice.value = positiveQueryId(value)
@@ -256,14 +349,95 @@ watch(() => route.query.deviceState, value => {
   deviceState.value = value === 'offline' ? 'offline' : ''
 })
 watch(deviceState, () => { if (deviceState.value === 'offline') attentionReady.value = false })
-const hasFilters = computed(() => !!filterDevice.value || !!search.value || qualityFilter.value !== 'all' || deviceState.value === 'offline')
-function resetFilters(): void { filterDevice.value = undefined; search.value = ''; qualityFilter.value = 'all'; deviceState.value = '' }
+const hasFilters = computed(() => !!filterDevice.value || !!search.value || qualityFilter.value !== 'all' || !!stateFilter.value || deviceState.value === 'offline')
+function resetFilters(): void { filterDevice.value = undefined; search.value = ''; qualityFilter.value = 'all'; stateFilter.value = ''; deviceState.value = '' }
+const savedViews = ref<TagView[]>([])
+const activeViewId = ref('')
+let applyingView = false
+const anomalyVisible = ref(false)
+function onSelectAnomalyDevice(deviceId: number): void {
+  filterDevice.value = deviceId
+}
+function currentViewFilters(): TagViewFilters {
+  return {
+    deviceId: filterDevice.value,
+    search: search.value,
+    quality: qualityFilter.value,
+    state: stateFilter.value,
+    sort: sortOrder.value,
+    deviceState: deviceState.value
+  }
+}
+async function saveCurrentView(): Promise<void> {
+  try {
+    const result = await ElMessageBox.prompt(tr('realtimeView.viewNamePrompt'), tr('realtimeView.saveView'), {
+      inputPlaceholder: tr('realtimeView.viewNamePlaceholder'),
+      confirmButtonText: tr('common.confirm'),
+      cancelButtonText: tr('common.cancel')
+    })
+    const name = result.value?.trim()
+    if (!name) return
+    savedViews.value = addTagView(auth.user?.userName, name, currentViewFilters())
+    activeViewId.value = savedViews.value[0]?.id ?? ''
+    ElMessage.success(tr('realtimeView.viewSaved'))
+  } catch {
+    /* prompt cancelled */
+  }
+}
+function applySavedView(id: string): void {
+  const view = savedViews.value.find(item => item.id === id)
+  if (!view) return
+  applyingView = true
+  filterDevice.value = view.filters.deviceId
+  search.value = view.filters.search ?? ''
+  qualityFilter.value = view.filters.quality
+  stateFilter.value = view.filters.state
+  sortOrder.value = view.filters.sort
+  deviceState.value = view.filters.deviceState
+  page.value = 1
+  void nextTick(() => { applyingView = false })
+}
+function deleteActiveView(): void {
+  if (!activeViewId.value) return
+  savedViews.value = removeTagView(auth.user?.userName, activeViewId.value)
+  activeViewId.value = ''
+  ElMessage.success(tr('realtimeView.viewDeleted'))
+}
+function toggleState(state: 'bad' | 'stale' | 'missing'): void {
+  if (stateFilter.value === state) {
+    stateFilter.value = ''
+    return
+  }
+  stateFilter.value = state
+  qualityFilter.value = 'all'
+}
+function toggleOffline(): void {
+  deviceState.value = deviceState.value === 'offline' ? '' : 'offline'
+}
 // 暂停刷新：数值不断变化时冻结表格，便于读数与截图
 const frozen = ref(false)
 const frozenAt = ref<number | null>(null), snapshotLoading = ref(false)
-let snapshotSeq = 0, disposed = false
+let snapshotSeq = 0, tagQuerySeq = 0, disposed = false
 let snapshotTask: Promise<void> | null = null
+let lastCatalogKey = ''
 const values = reactive<Record<number, TagValue>>({})
+// 连接恢复不等于数据恢复：只有重连之后收到的新样本才清除「断线后待核验」。
+const receivedSinceReconnect = computed(() => tags.value.every(tag => {
+  const value = values[tag.id]
+  return !value || reconnectAt.value === 0 || value.ts >= reconnectAt.value
+}))
+const pendingValues = new Map<number, TagValue>()
+let valueFrame = 0
+function flushPendingValues(): void {
+  valueFrame = 0
+  for (const value of pendingValues.values()) {
+    if (!values[value.tagId] || value.ts >= values[value.tagId].ts) values[value.tagId] = value
+  }
+  pendingValues.clear()
+}
+function scheduleValueFlush(): void {
+  if (!valueFrame) valueFrame = window.requestAnimationFrame(flushPendingValues)
+}
 // 连接状态由共享连接模块统一维护（disconnected / connecting / connected / reconnecting）
 const hubState = realtimeHubState()
 const connectionLabel = computed(() => ({
@@ -286,16 +460,20 @@ function syncUrl(): void {
     deviceId: filterDevice.value ? String(filterDevice.value) : undefined,
     search: search.value || undefined,
     quality: qualityFilter.value === 'all' ? undefined : qualityFilter.value,
+    state: stateFilter.value || undefined,
     sort: sortOrder.value === 'configuration' ? undefined : sortOrder.value,
     deviceState: deviceState.value === 'offline' ? 'offline' : undefined,
     page: page.value > 1 ? String(page.value) : undefined
   }
-  const keys = ['deviceId', 'search', 'quality', 'sort', 'deviceState', 'page'] as const
+  const keys = ['deviceId', 'search', 'quality', 'state', 'sort', 'deviceState', 'page'] as const
   if (keys.every(key => query[key] === route.query[key])) return
   void router.replace({ query })
 }
-watch([filterDevice, search, qualityFilter, sortOrder, deviceState], () => { page.value = 1 }, { flush: 'sync' })
-watch([filterDevice, search, qualityFilter, sortOrder, deviceState, page], syncUrl)
+watch([filterDevice, search, qualityFilter, stateFilter, sortOrder, deviceState], () => {
+  page.value = 1
+  if (!applyingView) activeViewId.value = ''
+}, { flush: 'sync' })
+watch([filterDevice, search, qualityFilter, stateFilter, sortOrder, deviceState, page], syncUrl)
 watch(totalCount, total => {
   const last = Math.max(1, Math.ceil(total / 100))
   if (page.value > last) page.value = last
@@ -303,7 +481,7 @@ watch(totalCount, total => {
 
 // 当前筛选范围内质量非良好的测点数（未采集到值的测点也算），用于顶部一眼可见
 // 快照整体失败时所有测点都会显示“未读取”，此时异常计数没有参考意义，直接隐藏。
-const abnormalCount = computed(() => snapshotError.value ? 0 : abnormalTotal.value)
+const abnormalCount = computed(() => anomalyCountsKnown.value ? abnormalTotal.value : null)
 const staleCount = computed(() => tags.value.filter(sampleStale).length)
 const missingCount = computed(() => tags.value.filter(tag => !values[tag.id]).length)
 const lastDataAt = computed(() => Object.values(values).reduce((max, value) => Math.max(max, value.ts), 0) || lastSnapshotAt.value || null)
@@ -327,7 +505,13 @@ const pageIssues = computed<PageIssue[]>(() => {
   if (alarmsCapped.value && !alarmError.value) issues.push({ id: 'capped', test: 'realtime-alarm-capped', level: 'warning', message: tr('realtimeMonitor.alarmsLimited') })
   if (screenError.value) issues.push({ id: 'screen', test: 'realtime-screen-error', level: 'warning', message: screenError.value })
   if (acquisitionError.value) issues.push({ id: 'acquisition', test: 'realtime-acquisition-error', level: 'warning', message: acquisitionError.value, action: tr('realtimeMonitor.retry'), actionTest: 'realtime-acquisition-retry' })
-  if (staleCount.value && !frozen.value) issues.push({ id: 'stale', test: 'realtime-stale', level: 'warning', message: tr('realtimeMonitor.staleCount', [staleCount.value]), action: tr('realtimeMonitor.retry'), actionTest: 'realtime-stale-retry' })
+  if ((staleCount.value || snapshotError.value) && !frozen.value) {
+    issues.push({
+      id: 'stale', test: 'realtime-stale', level: 'warning',
+      message: snapshotError.value ? tr('realtimeMonitor.snapshotValuesStale') : tr('realtimeMonitor.staleCount', [staleCount.value]),
+      action: tr('realtimeMonitor.retry'), actionTest: 'realtime-stale-retry'
+    })
+  }
   return issues
 })
 function onStatusAction(id?: string): void {
@@ -358,7 +542,26 @@ function displayTag(tag: Tag): string {
 function sampleStale(tag: Tag): boolean {
   const value = values[tag.id]
   if (!value) return false
-  return isSampleStale(value.ts, now.value, freshnessAfterMs.value[tag.id])
+  const threshold = freshnessAfterMs.value[tag.id]
+  // 时效接口成功但没有返回该点时，用最小阈值兜底；接口整体失败仍由“未核实”状态表达，不谎称过期。
+  const effective = threshold ?? (!freshnessError.value && freshnessReady.value ? 15_000 : undefined)
+  // now.value 提供响应式节拍；Date.now() 兜底定时器被浏览器/测试时钟暂停的情况。
+  const current = Math.max(now.value, Date.now())
+  return isSampleStale(value.ts, current, effective)
+}
+function valueStateOf(tag: Tag): TagValueState {
+  const value = values[tag.id]
+  return deriveTagValueState({
+    hasValue: !!value,
+    quality: value?.quality,
+    stale: sampleStale(tag),
+    simulated: value?.simulated,
+    receivedSinceReconnect: !value || reconnectAt.value === 0 || value.ts >= reconnectAt.value
+  })
+}
+function valueStateLabel(tag: Tag): string {
+  const state = valueStateOf(tag)
+  return state === 'live' ? '' : tr(tagValueStateLabelKeys[state])
 }
 function qualityText(tag: Tag): string {
   if (qualityOf(tag.id) !== 'Good' && tagPathSwitching(tag)) return tr('realtimeMonitor.pathSwitching')
@@ -438,10 +641,14 @@ function valueClass(tagId: number): string {
 
 // 异常质量整行着色，避免只靠数值颜色在长表里漏看
 function rowClass({ row }: { row: Tag }): string {
-  if (unread(row.id)) return ''
-  const quality = qualityOf(row.id)
-  if (quality === 'Good') return ''
-  return quality === 'Uncertain' ? 'row-quality-warn' : 'row-quality-bad'
+  const classes: string[] = []
+  if (!unread(row.id)) {
+    const quality = qualityOf(row.id)
+    if (quality !== 'Good') classes.push(quality === 'Uncertain' ? 'row-quality-warn' : 'row-quality-bad')
+  }
+  const lockout = lockoutClass(row)
+  if (lockout) classes.push(lockout)
+  return classes.join(' ')
 }
 
 function deviceName(id: number | null): string {
@@ -472,7 +679,7 @@ async function loadSnapshotCore(): Promise<void> {
     for (const item of snapshot) {
       if (!values[item.tagId] || item.ts >= values[item.tagId].ts) values[item.tagId] = item
     }
-    if (snapshot.length) receivedSinceReconnect.value = true
+
     snapshotError.value = ''
     lastSnapshotAt.value = Date.now()
 
@@ -499,8 +706,8 @@ function applyValue(value: TagValue): void {
   // 暂停期间丢弃推送，恢复时统一拉快照，避免读数时表格跳动
   if (frozen.value || disposed) return
   if (values[value.tagId] && value.ts < values[value.tagId].ts) return
-  values[value.tagId] = value
-  receivedSinceReconnect.value = true
+  pendingValues.set(value.tagId, value)
+  scheduleValueFlush()
 }
 
 // 共享连接按 tagId 只回传本页订阅的测点，无需再自行过滤；
@@ -525,11 +732,57 @@ const writeVisible = ref(false)
 const writing = ref(false)
 const writeError = ref('')
 const writeTag = ref<Tag | null>(null)
-const writeValue = ref<number | undefined>(0)
+const writeLockoutItems = computed(() => writeTag.value ? lockoutsOf(writeTag.value) : [])
+const writeBlockedByLockout = computed(() => writeLockoutItems.value.some(item => lockoutBlocks(item, auth.user?.id)))
+const writeLockoutMessage = computed(() => {
+  if (!writeBlockedByLockout.value) return tr('controlLockout.maintenancePlacerAllowed')
+  const kinds = writeLockoutItems.value.filter(item => lockoutBlocks(item, auth.user?.id)).map(item => lockoutKindLabel(item.kind))
+  return tr('controlLockout.writeBlocked', [Array.from(new Set(kinds)).join('、')])
+})
+const writeValue = ref<number | undefined>(undefined)
 const writeText = ref('')
 const writeRequestId = ref<string | null>(null), receiptId = ref<string | null>(null)
+const writeStatus = ref<WriteFeedbackState | null>(null)
+const unresolvedWrites = reactive<Record<number, { requestId: string; message: string }>>({})
+const writeStatusKeys: Record<WriteFeedbackState, string> = {
+  'not-sent': 'realtimeView.writeStatusNotSent',
+  'pending-review': 'realtimeView.writeStatusPendingReview',
+  'readback-confirmed': 'realtimeView.writeStatusReadback',
+  unknown: 'realtimeView.writeStatusUnknown'
+}
 
-// 写值前给出当前值参考：避免操作人凭记忆改数，也便于判断写入是否真的变化
+const writeReferenceUsable = computed(() => {
+  const tag = writeTag.value
+  if (!tag) return false
+  const value = values[tag.id]
+  return !!value && qualityOf(tag.id) === 'Good' && !sampleStale(tag) && !tagPathSwitching(tag) && !acquisitionError.value
+})
+const writeReferenceMessage = computed(() => {
+  const tag = writeTag.value
+  if (!tag) return ''
+  if (!values[tag.id]) return tr('realtimeView.writeReferenceMissing')
+  if (qualityOf(tag.id) !== 'Good') return tr('realtimeMonitor.writeReferenceWarning')
+  if (sampleStale(tag)) return tr('realtimeView.writeReferenceStale')
+  if (tagPathSwitching(tag)) return tr('realtimeMonitor.pathSwitching')
+  if (acquisitionError.value) return tr('realtimeMonitor.acquisitionUnknown')
+  return ''
+})
+const writeTargetReady = computed(() => {
+  const tag = writeTag.value
+  if (!tag) return false
+  if (tag.dataType === 'String') {
+    return writeText.value.trim().length > 0 && new TextEncoder().encode(writeText.value).length <= tag.textLength
+  }
+  const target = writeValue.value
+  if (typeof target !== 'number' || !Number.isFinite(target)) return false
+  if (['Int16', 'UInt16', 'Int32', 'UInt32'].includes(tag.dataType) && !Number.isInteger(target)) return false
+  if (tag.dataType === 'Bool' && target !== 0 && target !== 1) return false
+  if (tag.minValue != null && target < tag.minValue) return false
+  if (tag.maxValue != null && target > tag.maxValue) return false
+  return true
+})
+
+// 写值前给出当前值参考：无可用读数时不预填目标值，避免把下限或 0 当成操作员意图。
 const writeCurrentValue = computed(() => {
   const tag = writeTag.value
   if (!tag) return '--'
@@ -542,25 +795,84 @@ const writeCurrentValue = computed(() => {
 
 function openWrite(tag: Tag): void {
   if (frozen.value) return
-  writeRequestId.value = null; receiptId.value = null; writeError.value = ''
+  const unresolved = unresolvedWrites[tag.id]
   writeTag.value = tag
-  writeValue.value = values[tag.id]?.value ?? tag.minValue ?? 0
-  writeText.value = values[tag.id]?.text ?? ''
+  writeStatus.value = unresolved ? 'unknown' : null
+  writeRequestId.value = unresolved?.requestId ?? null
+  receiptId.value = unresolved?.requestId ?? null
+  writeError.value = unresolved ? tr('realtimeView.writePreviousUnknown') : ''
+  const value = values[tag.id]
+  const usable = !!value && qualityOf(tag.id) === 'Good' && !sampleStale(tag) && !tagPathSwitching(tag) && !acquisitionError.value
+  writeValue.value = usable
+    ? tag.dataType === 'Bool' ? (value!.value !== 0 ? 1 : 0) : value!.value
+    : undefined
+  writeText.value = usable ? (value!.text ?? '') : ''
   writeVisible.value = true
+}
+
+function restartWrite(): void {
+  const tag = writeTag.value
+  if (!tag) return
+  delete unresolvedWrites[tag.id]
+  writeRequestId.value = null
+  receiptId.value = null
+  writeStatus.value = null
+  writeError.value = ''
+  writeValue.value = undefined
+  writeText.value = ''
+}
+
+function markUnresolvedWrite(tag: Tag, requestId: string | null): void {
+  if (!requestId) return
+  receiptId.value = requestId
+  unresolvedWrites[tag.id] = { requestId, message: tr('realtimeView.writePreviousUnknown') }
+}
+
+function clearUnresolvedWrite(tag: Tag): void {
+  delete unresolvedWrites[tag.id]
+}
+
+function applyWriteResult(tag: Tag, result: Awaited<ReturnType<typeof commandApi.write>>): void {
+  writeStatus.value = writeFeedbackForResult(result)
+  if (result.pending) {
+    ElMessage.warning(tr('realtimeView.submittedDualApprovalWaitingAnother'))
+    writeVisible.value = false
+    return
+  }
+  if (result.success) {
+    clearUnresolvedWrite(tag)
+    ElMessage.success(tr('realtimeView.writtenReadBack', [formatValue(result.readBack)]))
+    writeVisible.value = false
+    void loadSnapshot(true)
+    return
+  }
+  writeError.value = result.message || tr('realtimeView.writeFailed')
+  if (writeStatus.value === 'unknown') markUnresolvedWrite(tag, result.commandId ?? writeRequestId.value)
 }
 
 async function submitWrite(): Promise<void> {
   const tag = writeTag.value, target = writeValue.value
   if (!tag || frozen.value || writing.value || disposed) return
+  if (writeBlockedByLockout.value) {
+    writeError.value = writeLockoutMessage.value
+    return
+  }
+  if (!writeTargetReady.value) {
+    writeError.value = target === undefined
+      ? tr('realtimeView.writeTargetRequiredCheck')
+      : tr('realtimeMonitor.invalidWrite')
+    return
+  }
   if (tag.dataType === 'String') {
     const text = writeText.value
     const bytes = new TextEncoder().encode(text).length
-    if (!text || bytes > tag.textLength) {
+    if (bytes > tag.textLength) {
       writeError.value = tr('realtimeView.writeTextTooLong', [tag.textLength])
       return
     }
     writing.value = true
     writeError.value = ''
+    writeStatus.value = null
     try {
       let check: ControlCheck
       try {
@@ -575,18 +887,15 @@ async function submitWrite(): Promise<void> {
         if (!confirmed) return
         if (disposed || frozen.value) return
       }
-      const requestId = createCommandId()
-      const result = await commandApi.write(tag.id, 0, requestId, true, text)
-      receiptId.value = result.commandId ?? null
-      if (result.success) {
-        ElMessage.success(tr('realtimeView.writtenReadBack', [result.readBackText ?? text]))
-        writeVisible.value = false
-        await loadSnapshot(true)
-      } else {
-        writeError.value = result.message || tr('realtimeView.writeFailed')
-      }
+      writeRequestId.value ??= createCommandId()
+      const result = await commandApi.write(tag.id, 0, writeRequestId.value, true, text)
+      receiptId.value = result.commandId ?? writeRequestId.value
+      applyWriteResult(tag, result)
     } catch (error) {
-      if (!disposed) writeError.value = commandErrorMessage(error, tr('realtimeView.writeFailed'))
+      if (disposed) return
+      writeStatus.value = writeFeedbackForError(error)
+      if (writeStatus.value === 'unknown') markUnresolvedWrite(tag, writeRequestId.value)
+      writeError.value = commandErrorMessage(error, tr('realtimeView.writeFailed'))
     } finally {
       writing.value = false
     }
@@ -601,6 +910,7 @@ async function submitWrite(): Promise<void> {
   }
   writing.value = true
   writeError.value = ''
+  writeStatus.value = null
   try {
     // 默认静默预检查后直接下发，结果用非阻塞通知呈现；仅控制点显式要求“操作确认”时才弹确认框。
     let check: ControlCheck
@@ -617,19 +927,12 @@ async function submitWrite(): Promise<void> {
     if (disposed || frozen.value) return
     writeRequestId.value ??= createCommandId()
     const result = await commandApi.write(tag.id, target, writeRequestId.value, needsConfirm)
-    receiptId.value = result.commandId ?? null
-    if (result.pending) {
-      ElMessage.warning(tr('realtimeView.submittedDualApprovalWaitingAnother')); writeVisible.value = false
-    } else if (result.success) {
-      ElMessage.success(tr('realtimeView.writtenReadBack', [formatValue(result.readBack)]))
-      writeVisible.value = false
-      await loadSnapshot(true)
-    } else {
-      writeError.value = result.message || tr('realtimeView.writeFailed')
-    }
+    receiptId.value = result.commandId ?? writeRequestId.value
+    applyWriteResult(tag, result)
   } catch (error) {
     if (disposed) return
-    if (devices.value.find(x => x.id === tag.deviceId)?.gatewayId != null) receiptId.value = writeRequestId.value
+    writeStatus.value = writeFeedbackForError(error)
+    if (writeStatus.value === 'unknown') markUnresolvedWrite(tag, writeRequestId.value)
     // 超时/断网时命令可能已经下发，不能只说「写入失败，请重试」
     writeError.value = commandErrorMessage(error, tr('realtimeView.writeFailed'))
   } finally {
@@ -638,17 +941,17 @@ async function submitWrite(): Promise<void> {
 }
 
 async function loadAttention(): Promise<void> {
-  if (deviceState.value !== 'offline') { attentionReady.value = true; attentionError.value = ''; return }
-  attentionReady.value = false
   try {
     const health = await healthApi.get()
     if (disposed) return
     attentionDeviceIds.value = new Set(health.devices.filter(device => !device.online || !!device.error).map(device => device.deviceId))
+    offlineDeviceCount.value = attentionDeviceIds.value.size
     attentionError.value = ''
   } catch (error) {
     if (disposed) return
     attentionDeviceIds.value = new Set()
-    attentionError.value = errorMessage(error, tr('realtimeMonitor.offlineDevicesFailed'))
+    offlineDeviceCount.value = null
+    if (deviceState.value === 'offline') attentionError.value = errorMessage(error, tr('realtimeMonitor.offlineDevicesFailed'))
   } finally {
     if (!disposed) attentionReady.value = true
   }
@@ -656,6 +959,7 @@ async function loadAttention(): Promise<void> {
 
 function handleConfigFailure(error: unknown, first: boolean, fallback: string): void {
   if (disposed) return
+  anomalyCountsKnown.value = false
   const detail = errorMessage(error, fallback)
   if (first) {
     loadError.value = detail
@@ -669,7 +973,7 @@ function handleConfigFailure(error: unknown, first: boolean, fallback: string): 
   loadError.value = ''
 }
 
-const sensitiveCatalog = computed(() => qualityFilter.value !== 'all' || sortOrder.value === 'abnormal' || deviceState.value === 'offline')
+const sensitiveCatalog = computed(() => qualityFilter.value !== 'all' || !!stateFilter.value || sortOrder.value === 'abnormal' || deviceState.value === 'offline')
 
 async function loadFreshness(tags: Tag[]): Promise<void> {
 
@@ -705,19 +1009,34 @@ async function refreshCatalog(): Promise<{ ok: boolean; changed: boolean }> {
     if (deviceState.value === 'offline' && !attentionReady.value) return { ok: false, changed: false }
     const offlineIds = deviceState.value === 'offline' ? [...attentionDeviceIds.value] : undefined
     const previousKey = currentTagKey()
+    const queryKey = [filterDevice.value ?? '', search.value.trim(), qualityFilter.value, stateFilter.value, sortOrder.value, deviceState.value, page.value].join('|')
+    const querySeq = ++tagQuerySeq
     const result = await tagApi.page({
       deviceId: filterDevice.value,
       search: search.value.trim() || undefined,
       quality: qualityFilter.value === 'all' ? undefined : qualityFilter.value,
+      state: stateFilter.value || undefined,
       sort: sortOrder.value === 'abnormal' ? 'abnormal' : undefined,
       deviceIds: offlineIds ? (offlineIds.length ? offlineIds : [0]) : undefined,
       skip: (page.value - 1) * 100,
       take: 100
     })
-    if (disposed || frozen.value) return { ok: false, changed: false }
-    tags.value = result.items
+    if (disposed || frozen.value || querySeq !== tagQuerySeq) return { ok: false, changed: false }
+    const previousOrder = tags.value.length
+      ? new Map(tags.value.map((tag, index) => [tag.id, index]))
+      : null
+    const nextItems = sortOrder.value === 'abnormal' && queryKey === lastCatalogKey && previousOrder
+      ? [...result.items].sort((left, right) =>
+          (previousOrder.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (previousOrder.get(right.id) ?? Number.MAX_SAFE_INTEGER))
+      : result.items
+    lastCatalogKey = queryKey
+    tags.value = nextItems
     totalCount.value = result.total
     abnormalTotal.value = result.abnormal
+    badQualityTotal.value = result.badQuality
+    staleTotal.value = result.stale
+    missingTotal.value = result.missing
+    anomalyCountsKnown.value = true
     await loadFreshness(result.items)
     if (disposed || frozen.value) return { ok: false, changed: false }
     configReady.value = true
@@ -750,6 +1069,7 @@ async function refreshAlarms(): Promise<void> {
 
 async function refresh(): Promise<void> {
   if (disposed || frozen.value) return
+  lastCatalogKey = ''
   const result = await refreshCatalog()
   if (!result.ok) return
   if (disposed || frozen.value) return
@@ -775,11 +1095,12 @@ watch(search, () => {
 
 onMounted(() => {
   narrowQuery.addEventListener('change', onNarrowChange)
+  savedViews.value = loadTagViews(auth.user?.userName)
   // 首屏一次取目录、快照和报警；之后各周期分别按职责刷新
   void refresh()
   // 重连后补拉快照，补齐断线期间缺失的值（重新订阅由共享连接模块负责）
   disposeReconnected = onHubReconnected(() => {
-    receivedSinceReconnect.value = false
+    reconnectAt.value = Date.now()
     void refresh()
   })
 })
@@ -787,6 +1108,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   snapshotSeq++
+  tagQuerySeq++
+  if (valueFrame) window.cancelAnimationFrame(valueFrame)
   narrowQuery.removeEventListener('change', onNarrowChange)
   if (searchTimer) window.clearTimeout(searchTimer)
   subscription?.dispose()
@@ -832,4 +1155,11 @@ onBeforeUnmount(() => {
 :deep(.row-quality-warn) {
   background: rgba(230, 162, 60, 0.10);
 }
+:deep(.row-lockout) {
+  background: rgba(245, 108, 108, 0.14);
+}
+:deep(.row-lockout-maintenance) {
+  background: rgba(230, 162, 60, 0.14);
+}
+.write-lockout-list { margin: 4px 0 0; padding-left: 1.2em; }
 </style>

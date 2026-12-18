@@ -1,7 +1,7 @@
 <template>
   <div class="page page--fill screen-run">
     <el-alert v-if="invalidId" type="error" :title="$t('screenUx.invalidScreen')" :closable="false" show-icon data-test="screen-invalid-id" />
-    <ScreenRuntime v-else :key="id" class="screen-run-body" :screen-id="id" fill initial-zoom="fit" :replay-at="replayAt" @screen-loaded="onScreenLoaded">
+    <ScreenRuntime v-else :key="id" class="screen-run-body" :screen-id="id" fill initial-zoom="fit" :replay-at="replayAt" :expected-revision="expectedRevision" @screen-loaded="onScreenLoaded">
       <template #toolbar>
         <el-button data-test="screen-back" @click="back">{{ $t(trail.length ? 'screenUx.backToPrevious' : 'screenRunView.backToScreens') }}</el-button>
         <nav v-if="trail.length" class="screen-trail" data-test="screen-trail" :aria-label="$t('screenUx.trail')">
@@ -39,7 +39,7 @@ import { readReplayAt } from '../screens/useScreenReplay'
 import { queryMonitors, openOnMonitor, type MonitorInfo, type MonitorNotice } from '../components/console/windowing'
 import { screenApi } from '../api/screens'
 import { listQuery, screenRunLocation, trailIds } from '../screens/navigation'
-import { matchMonitor, readScreenMonitor, rememberScreen, writeScreenMonitor } from '../screens/screenMemory'
+import { consumeRunIntent, matchMonitor, readScreenMonitor, rememberScreen, writeScreenMonitor } from '../screens/screenMemory'
 import { useAuthStore } from '../stores/auth'
 import { tr } from '../i18n'
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
@@ -49,6 +49,9 @@ const trail = computed(() => trailIds(route.query))
 const names = ref<Record<number, string>>({})
 const currentName = computed(() => names.value[id.value] || (Number.isFinite(id.value) ? `#${id.value}` : ''))
 const picking = ref(false), monitors = ref<MonitorInfo[]>([]), pickIndex = ref(0), windowError = ref(''), monitorNotice = ref<MonitorNotice>('')
+// 从画面列表点「运行 Vn」时留下的版本意向：只消费一次，用于在运行页提示列表版本与最新发布是否一致。
+const expectedRevision = ref<number | null>(null)
+watch(id, value => { expectedRevision.value = consumeRunIntent(auth.user?.id, value) }, { immediate: true })
 const replayAt = ref<number | null>(readReplayAt(route.query.replayAt))
 function syncReplayQuery(at: number | null): void {
   const query: LocationQuery = { ...route.query }

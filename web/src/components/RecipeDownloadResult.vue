@@ -18,13 +18,14 @@
 import { computed } from 'vue'
 import type { RecipeDownload } from '../api/recipes'
 import { formatTime } from '../utils'
+import { formatRecipeNumber } from '../utils/recipeFormat'
 import { tr } from '../i18n'
 
 const props = defineProps<{ download: RecipeDownload }>()
 const order: Record<string, number> = { unknown: 0, failed: 1, done: 2, pending: 3, skipped: 4 }
 const rows = computed(() => [...props.download.results].sort((left, right) => (order[left.status] ?? 5) - (order[right.status] ?? 5)))
 const labels: Record<string, string> = { pending: tr('recipesView.wait'), done: tr('recipesView.done'), failed: tr('recipesView.failed'), unknown: tr('recipesView.unknown'), skipped: tr('recipesView.notWritten') }
-function fmt(value: number | null): string { return value == null ? '—' : String(Number(value.toFixed(3))) }
+function fmt(value: number | null): string { return formatRecipeNumber(value) }
 function statusType(status: string): 'danger' | 'success' | 'info' | undefined {
   return status === 'unknown' || status === 'failed' ? 'danger' : status === 'done' ? 'success' : 'info'
 }

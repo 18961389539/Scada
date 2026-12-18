@@ -35,6 +35,8 @@ public sealed class OeeApiTests : IClassFixture<AuthorizationTests.Site>
         var reason = await Json(await admin.PostAsJsonAsync("/api/oee/reasons", new { code = $"R{year}{Guid.NewGuid():N}"[..12], name = "故障", category = "Availability", isPlanned = false, enabled = true }));
         var shift = await Json(await admin.PostAsJsonAsync("/api/oee/shifts", new { name = $"S{year}", areaId = _site.AreaA, startMinute = 0, endMinute = 1439, days = 127, enabled = true }));
         _ = shift;
+        // Each line follows only the shifts of its own area, so area B needs a shift too.
+        _ = await Json(await admin.PostAsJsonAsync("/api/oee/shifts", new { name = $"SB{year}", areaId = _site.AreaB, startMinute = 0, endMinute = 1439, days = 127, enabled = true }));
         var t0 = new DateTimeOffset(year, 3, 1, 0, 0, 0, TimeSpan.FromHours(8)).ToUnixTimeMilliseconds();
         var lineAId = lineA.GetProperty("id").GetInt32();
         var lineBId = lineB.GetProperty("id").GetInt32();
@@ -65,6 +67,22 @@ public sealed class OeeApiTests : IClassFixture<AuthorizationTests.Site>
         Assert.Equal(lineA, own.GetProperty("lineId").GetInt32());
         var pending = await op.GetFromJsonAsync<JsonElement[]>($"/api/oee/downtimes?from={t0}&to={t0 + H}&confirmed=false");
         Assert.Empty(pending!);
+
+        // 待办筛选：进行中 / 未归类由后端按权限与时段收窄，操作员无需先拉全量再肉眼筛查。
+        runtime.DowntimeEvents.Add(new DowntimeEvent { LineId = lineA, StartTs = t0 + 20 * M });
+        await runtime.SaveChangesAsync();
+        var ongoing = await op.GetFromJsonAsync<JsonElement[]>($"/api/oee/downtimes?from={t0}&to={t0 + H}&ongoing=true");
+        var open = Assert.Single(ongoing!);
+        Assert.Equal(lineA, open.GetProperty("lineId").GetInt32());
+        Assert.Equal(JsonValueKind.Null, open.GetProperty("endTs").ValueKind);
+        var unassigned = await op.GetFromJsonAsync<JsonElement[]>($"/api/oee/downtimes?from={t0}&to={t0 + H}&unassigned=true");
+        Assert.Single(unassigned!);
+        var closed = await op.GetFromJsonAsync<JsonElement[]>($"/api/oee/downtimes?from={t0}&to={t0 + H}&ongoing=false");
+        Assert.NotEqual(JsonValueKind.Null, Assert.Single(closed!).GetProperty("endTs").ValueKind);
+        // 产量修正留痕按权限收窄：opA 只见本区域产线的修正。
+        var corrections = await op.GetFromJsonAsync<JsonElement[]>($"/api/oee/corrections?from={t0}&to={t0 + H}");
+        Assert.Equal(50, Assert.Single(corrections!).GetProperty("goodDelta").GetDouble());
+
         var id = own.GetProperty("id").GetInt64();
         object Input(int lineId, long endTs) => new
         {

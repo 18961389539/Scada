@@ -42,7 +42,7 @@ export interface TraceabilityAttempt {
 }
 export interface TraceabilityAttemptQuery {
   sn?: string; jobId?: number; deviceId?: number; from?: number; to?: number; kind?: TraceabilityFailureKind
-  pendingOnly?: boolean; page: number; pageSize: number
+  attemptId?: string; pendingOnly?: boolean; page: number; pageSize: number
 }
 export interface TraceabilityHistoryBinding { sn: string; batchNo: string; product: string; active: boolean; source: string; areaId: number }
 export interface TraceabilityHistoryBatch {
@@ -50,17 +50,26 @@ export interface TraceabilityHistoryBatch {
   recipeName: string | null; recipeVersion: number | null; status: string | null; startedTs: number | null; endedTs: number | null
 }
 export interface TraceabilityHistoryEvent {
-  type: string; ts: number; title: string; detail: string | null; recordId: number | null; attemptId: string | null
+  eventKey: string; type: string; ts: number; title: string; detail: string | null; recordId: number | null; attemptId: string | null
   inspectionId: number | null; dispositionId: number | null; jobId: number; jobName: string
   outcome: TraceabilityOutcome | null; runKind: string | null; failureKind: string | null; status: string | null; source: string | null
+}
+export interface TraceabilityDiagnosisFact {
+  kind: string; state: string; jobName: string | null; ts: number; title: string | null; detail: string | null
+  outcome: TraceabilityOutcome | null
 }
 export interface TraceabilityDiagnosis {
   state: string; reason: string; lastEventTs: number | null; lastEventTitle: string | null; lastEventDetail: string | null
   jobId: number | null; jobName: string | null; suggestedArea: string | null; suggestedSignal: string | null
+  facts: TraceabilityDiagnosisFact[]
+}
+export interface TraceabilityHistoryPage {
+  hasMore: boolean; nextBeforeTs: number | null; nextBeforeType: string | null; nextBeforeEventKey: string | null
+  rangeStartTs: number | null; rangeEndTs: number | null; limit: number
 }
 export interface TraceabilityHistoryResponse {
   sn: string; binding: TraceabilityHistoryBinding | null; batch: TraceabilityHistoryBatch
-  events: TraceabilityHistoryEvent[]; truncated: boolean; diagnosis: TraceabilityDiagnosis
+  events: TraceabilityHistoryEvent[]; page: TraceabilityHistoryPage; diagnosis: TraceabilityDiagnosis
 }
 export interface TraceabilityPendingScan {
   jobId: number; jobName: string; areaId: number; sn: string; expiresAt: string
@@ -89,7 +98,7 @@ export const traceabilityApi = {
     (await http.get<{ total: number; items: TraceabilityRecord[] }>('/traceability/records', { params })).data,
   attempts: async (params: TraceabilityAttemptQuery) =>
     (await http.get<{ total: number; items: TraceabilityAttempt[] }>('/traceability/attempts', { params })).data,
-  history: async (sn: string, params?: { from?: number; to?: number }) =>
+  history: async (sn: string, params?: { from?: number; to?: number; beforeTs?: number; beforeType?: string; beforeEventKey?: string; limit?: number }) =>
     (await http.get<TraceabilityHistoryResponse>(`/traceability/sn/${encodeURIComponent(sn)}/history`, { params })).data,
   pendingScans: async () => (await http.get<TraceabilityPendingScan[]>('/traceability/pending-scans')).data,
   versions: async (id: number) => (await http.get<TraceabilityJobVersion[]>(`/traceability/jobs/${id}/versions`)).data,

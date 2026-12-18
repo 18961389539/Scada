@@ -178,18 +178,41 @@ export interface TagUsageLayoutRef { id: number; name: string; publishedName?: s
 export interface TagUsage { tagId: number; tagName: string; references: TagUsageRef[]; unreadable: boolean; layouts?: TagUsageLayoutRef[] | null }
 export interface TagRebindResult { screens: number; templates: number; alarmRules: number; sequences: number; recipes: number; publishedScreens: TagUsageRef[] }
 
+export interface TagAnomalySummary {
+  groupKey: string
+  name: string
+  total: number
+  badQuality: number
+  stale: number
+  missing: number
+  offline: number
+}
+
 export const tagApi = {
   list: async (params?: { deviceId?: number; search?: string; ids?: number[] }) => params
     ? (await http.get<Tag[]>('/tags', { params: params.ids ? { ...params, ids: params.ids.join(',') } : params })).data
     : cachedCatalog('tags', async () => (await http.get<Tag[]>('/tags')).data),
-  page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; includeAbnormal?: boolean; skip: number; take: number }) => {
+  page: async (params: { deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; state?: 'bad' | 'stale' | 'missing'; sort?: 'abnormal' | 'name' | 'id'; order?: 'asc' | 'desc'; deviceIds?: number[]; includeAbnormal?: boolean; skip: number; take: number }) => {
     const response = await http.get<Tag[]>('/tags', {
-      params: { ...params, deviceIds: params.deviceIds?.join(','), quality: params.quality, sort: params.sort, order: params.order, includeAbnormal: params.includeAbnormal }
+      params: { ...params, deviceIds: params.deviceIds?.join(','), quality: params.quality, state: params.state, sort: params.sort, order: params.order, includeAbnormal: params.includeAbnormal }
     })
-    const header = (name: string) => Number(response.headers[name] ?? response.headers[name.toLowerCase()] ?? 0)
+    const header = (name: string): number | null => {
+      const raw = response.headers[name] ?? response.headers[name.toLowerCase()]
+      return raw == null ? null : Number(raw)
+    }
+    const abnormal = header('x-abnormal-count') ?? 0
     // 少数调用方（E2E mock、反向代理丢头）拿不到 X-Total-Count：退化为当前批条数，至少分页不会显示 0。
-    return { items: response.data, total: header('x-total-count') || response.data.length, abnormal: header('x-abnormal-count') }
+    return {
+      items: response.data,
+      total: header('x-total-count') || response.data.length,
+      abnormal,
+      badQuality: header('x-bad-quality-count') ?? abnormal,
+      stale: header('x-stale-count') ?? 0,
+      missing: header('x-missing-count') ?? 0
+    }
   },
+  anomalySummary: async (params: { groupBy: 'device' | 'gateway' | 'area'; deviceId?: number; search?: string; quality?: 'good' | 'abnormal'; state?: 'bad' | 'stale' | 'missing' }) =>
+    (await http.get<TagAnomalySummary[]>('/tags/anomaly-summary', { params: { ...params, deviceIds: undefined } })).data,
   create: async (input: TagInput) => (await http.post<Tag>('/tags', input)).data,
   update: async (id: number, input: TagInput) => (await http.put<Tag>(`/tags/${id}`, input)).data,
   batchCreate: async (deviceId: number, tags: TagInput[]) =>
@@ -340,6 +363,13 @@ export const historyApi = {
     (
       await http.get<HistoryResult>('/history', {
         params: { tagIds: tagIds.join(','), from, to }
+      })
+    ).data,
+  /** 局部查看原始记录：显式要求 Raw 分辨率，不经过自动聚合/抽稀。 */
+  queryRaw: async (tagIds: number[], from: number, to: number) =>
+    (
+      await http.get<HistoryResult>('/history', {
+        params: { tagIds: tagIds.join(','), from, to, resolution: 'Raw' }
       })
     ).data,
   analyze: async (tagIds: number[], from: number, to: number) =>

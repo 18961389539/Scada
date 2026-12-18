@@ -6,6 +6,8 @@ interface CatalogMemory { favorites: number[]; recent: number[] }
 
 const catalogKey = (userId: number) => `scada-screen-catalog:${userId}`
 const monitorKey = (userId: number) => `scada-screen-monitor:${userId}`
+const runIntentKey = (userId: number) => `scada-screen-run:${userId}`
+const RUN_INTENT_TTL_MS = 120_000
 const ids = (value: unknown): number[] => Array.isArray(value)
   ? [...new Set(value.filter((id): id is number => Number.isSafeInteger(id) && id > 0))].slice(0, 1000)
   : []
@@ -36,6 +38,38 @@ export function rememberScreen(userId: number | null | undefined, id: number): v
   if (memory.recent[0] === id) return
   memory.recent = [id, ...memory.recent.filter(previous => previous !== id)].slice(0, 8)
   writeCatalog(userId, memory)
+}
+
+// 从画面列表点「运行 Vn」时记下当时看到的发布版本，运行页只消费一次：
+// 列表可能过期，运行页加载后拿实际发布版本与它比对，不一致就提示用户。
+interface RunIntent { revision: number; at: number }
+function readRunIntents(userId: number | null | undefined): Record<string, RunIntent> {
+  if (!userId) return {}
+  try {
+    const stored = JSON.parse(localStorage.getItem(runIntentKey(userId)) ?? '{}') as Record<string, Partial<RunIntent>>
+    const intents: Record<string, RunIntent> = {}
+    for (const [key, value] of Object.entries(stored ?? {})) {
+      if (Number.isSafeInteger(Number(key)) && typeof value?.revision === 'number' && Number.isInteger(value.revision) && typeof value?.at === 'number') {
+        intents[key] = { revision: value.revision, at: value.at }
+      }
+    }
+    return intents
+  } catch { return {} }
+}
+export function rememberRunIntent(userId: number | null | undefined, screenId: number, publishedRevision: number): void {
+  if (!userId || !Number.isSafeInteger(screenId) || screenId <= 0 || !Number.isInteger(publishedRevision) || publishedRevision <= 0) return
+  const intents = readRunIntents(userId)
+  intents[screenId] = { revision: publishedRevision, at: Date.now() }
+  try { localStorage.setItem(runIntentKey(userId), JSON.stringify(intents)) } catch { /* 记不住时运行页不做版本比对 */ }
+}
+export function consumeRunIntent(userId: number | null | undefined, screenId: number): number | null {
+  if (!userId || !Number.isSafeInteger(screenId) || screenId <= 0) return null
+  const intents = readRunIntents(userId)
+  const entry = intents[screenId]
+  if (!entry) return null
+  delete intents[screenId]
+  try { localStorage.setItem(runIntentKey(userId), JSON.stringify(intents)) } catch { /* ignore */ }
+  return Date.now() - entry.at > RUN_INTENT_TTL_MS ? null : entry.revision
 }
 
 export function readScreenMonitor(userId: number | null | undefined): StoredMonitor | null {

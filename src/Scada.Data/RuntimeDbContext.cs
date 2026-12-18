@@ -43,6 +43,7 @@ public class RuntimeDbContext : DbContext
     public DbSet<TraceabilityScanEvent> TraceabilityScanEvents => Set<TraceabilityScanEvent>();
     public DbSet<TraceabilityManualRecord> TraceabilityManualRecords => Set<TraceabilityManualRecord>();
     public DbSet<RecipeDownload> RecipeDownloads => Set<RecipeDownload>();
+    public DbSet<RecipeDownloadVerification> RecipeDownloadVerifications => Set<RecipeDownloadVerification>();
     public DbSet<ReportRun> ReportRuns => Set<ReportRun>();
     public DbSet<ReportApproval> ReportApprovals => Set<ReportApproval>();
     public DbSet<CalcJobState> CalcJobStates => Set<CalcJobState>();
@@ -68,6 +69,8 @@ public class RuntimeDbContext : DbContext
     public DbSet<GatewayDataStream> GatewayStreams => Set<GatewayDataStream>();
     public DbSet<GatewayArchiveCursor> GatewayArchiveCursors => Set<GatewayArchiveCursor>();
     public DbSet<GatewayDeviceHealth> GatewayDeviceHealth => Set<GatewayDeviceHealth>();
+    public DbSet<ShiftHandover> ShiftHandovers => Set<ShiftHandover>();
+    public DbSet<ShiftHandoverFollowUp> ShiftHandoverFollowUps => Set<ShiftHandoverFollowUp>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -77,5 +80,50 @@ public class RuntimeDbContext : DbContext
         // 否则另一个 DbContext 的实体会被一起建进当前模型（凭空多出几十张表）。
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RuntimeDbContext).Assembly,
             type => type.Namespace == "Scada.Data.Configurations.Runtime");
+
+        // 值班交接与跨班跟进：沿用内联配置，不新增配置类（避免扰动配置发现计数门禁）。
+        modelBuilder.Entity<ShiftHandover>(entity =>
+        {
+            entity.ToTable("ShiftHandover");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ShiftName).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.AreaName).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.HandoverBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.DraftJson).IsRequired().HasDefaultValue("{}");
+            entity.Property(x => x.SnapshotJson).IsRequired().HasDefaultValue("{}");
+            entity.Property(x => x.AcceptedBy).HasMaxLength(100);
+            entity.Property(x => x.AcceptNote).HasMaxLength(500);
+            entity.HasIndex(x => x.Status);
+            entity.HasIndex(x => new { x.Status, x.SubmittedTs });
+            entity.HasIndex(x => new { x.CreatedBy, x.Status });
+        });
+        modelBuilder.Entity<ShiftHandoverFollowUp>(entity =>
+        {
+            entity.ToTable("ShiftHandoverFollowUp");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.SourceType).IsRequired().HasMaxLength(40).HasDefaultValue("");
+            entity.Property(x => x.SourceId).IsRequired().HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.Title).IsRequired().HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.LinkPath).IsRequired().HasMaxLength(500).HasDefaultValue("");
+            entity.Property(x => x.Owner).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.NextCheck).IsRequired().HasMaxLength(500).HasDefaultValue("");
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(16).HasDefaultValue(ShiftHandoverFollowUpStatus.Open);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
+            entity.Property(x => x.ClosedBy).HasMaxLength(100);
+            entity.Property(x => x.CloseNote).HasMaxLength(500);
+            entity.HasIndex(x => x.Status);
+            entity.HasIndex(x => new { x.SourceType, x.SourceId });
+        });
+        // 配方下发核对记录同样内联配置，保持配置发现计数不变。
+        modelBuilder.Entity<RecipeDownloadVerification>(entity =>
+        {
+            entity.ToTable("RecipeDownloadVerifications");
+            entity.HasIndex(x => new { x.RecipeDownloadId, x.Ts });
+            entity.Property(x => x.UserName).HasMaxLength(100);
+            entity.Property(x => x.Note).HasMaxLength(500);
+        });
     }
 }

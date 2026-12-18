@@ -113,7 +113,7 @@ test('screen catalog separates draft and running versions and hides maintenance 
 test('screen catalog keeps two row buttons and opens the primary action from the screen name', async ({ page, request }) => {
   await openScreens(page, request)
   const row = page.locator('[data-test="screen-card-102"]')
-  await expect(row.locator('.card-actions > .el-button')).toHaveText(['预览', '运行'])
+  await expect(row.locator('.card-actions > .el-button')).toHaveText(['预览', '运行 V2'])
   await expect(page.locator('[data-test="screen-workspace-102"]')).toBeHidden()
   await page.locator('[data-test="screen-more-102"]').click()
   await expect(page.locator('[data-test="screen-workspace-102"]')).toBeVisible()

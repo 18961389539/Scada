@@ -34,10 +34,21 @@
           </div>
           <el-button v-if="drillOrigin" :disabled="loading || exporting" class="drill-back" data-test="oee-back-to-range" @click="restoreRange">{{ $t('oeeHierarchy.backToRange') }}</el-button>
           <el-alert v-if="pendingConditions" type="warning" :closable="false" show-icon class="note" data-test="oee-pending-conditions" :title="$t('oeeReview.conditionsChanged')" />
-          <p v-if="lastFilter" class="tiny muted" role="status" data-test="oee-result-context">{{ $t('oeeReview.resultContext', [formatTime(lastFilter.from), formatTime(lastFilter.to), areas.find(area => area.id === lastFilter?.areaId)?.name ?? (lastFilter.areaId == null ? $t('oee.allAreas') : `#${lastFilter.areaId}`), lines.find(line => line.id === lastFilter?.lineId)?.name ?? (lastFilter.lineId == null ? $t('oee.allLines') : `#${lastFilter.lineId}`)]) }}</p>
+          <p v-if="lastFilter" class="tiny muted" role="status" data-test="oee-result-context">
+            {{ $t('oeeReview.resultContext', [
+              formatTime(lastFilter.from), formatTime(lastFilter.to), areaName(lastFilter.areaId),
+              lineName(lastFilter.lineId), productName(lastFilter.productId), shiftName(lastFilter.shiftId)
+            ]) }}
+          </p>
           <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" data-test="oee-rollup-note" :title="$t(report.faultCountsStored ? 'oee.rollupCountNote' : 'oee.rollupNote', [formatTime(report.detailFrom)])" />
           <p class="tiny muted" data-test="oee-caliber">{{ $t('oee.caliberHint') }}</p>
           <el-alert v-if="plannedDowntimeCount" type="info" :closable="false" show-icon class="note" data-test="oee-planned-excluded" :title="$t('oee.plannedExcluded', [plannedDowntimeCount])" />
+          <!-- 数据不完整：把「哪条线、哪段时间、为什么不可信」摆到指标旁边，避免用户看到数字却不知它是估算或漏计。 -->
+          <el-alert v-if="dataGaps.length" type="warning" :closable="false" show-icon class="note" data-test="oee-data-gaps" :title="$t('oee.dataGapsTitle', [dataGaps.length])">
+            <ul class="gap-list">
+              <li v-for="(gap, index) in dataGaps" :key="index">{{ gapText(gap) }}</li>
+            </ul>
+          </el-alert>
           <!-- 没有任何计划生产时间与产量时，A/P/Q/OEE 全是「—」。不解释的话会被当成系统故障。 -->
           <el-alert v-if="kpi && !kpi.plannedMs && !kpi.total" type="warning" :closable="false" show-icon class="note" data-test="oee-empty" :title="$t('oee.noData')" />
           <el-alert v-if="selectedLine?.freezeReason" type="warning" :closable="false" show-icon class="note" data-test="oee-freeze" :title="$t('oeeFreeze.reason', [selectedLine.freezeReason])" />
@@ -49,6 +60,8 @@
                   <h3 class="label">{{ metric.label }}</h3>
                   <div class="value">{{ pct(metric.value) }}</div>
                   <div class="metric-target">{{ $t('oeeHierarchy.target', [targetPct(metric.target)]) }}</div>
+                  <!-- 分子/分母同屏：让用户一眼看出这个百分比是怎么来的，而不是只能接受一个数。 -->
+                  <div v-if="metric.detail" class="metric-detail" :data-test="`kpi-${metric.id}-basis`">{{ metric.detail }}</div>
                   <span class="metric-status" :class="pctClass(metric.value, metric.target)" data-test="oee-target-status">{{ metricStatus(metric.value, metric.target) }}</span>
                 </article>
               </div>
@@ -80,10 +93,16 @@
             </el-row>
             <el-tabs v-model="tab">
               <el-tab-pane :label="$t('oee.tabPareto')" name="pareto">
-                <el-table :data="kpi.downtimePareto" size="small" data-test="oee-pareto-table">
+                <!-- 默认只看「影响 OEE」的损失；计划停机不拉低 OEE，需要时再切到「全部停机」。 -->
+                <el-radio-group v-model="paretoScope" size="small" class="pareto-scope" data-test="oee-pareto-scope" :aria-label="$t('oee.paretoScope')">
+                  <el-radio-button value="impact">{{ $t('oee.paretoImpact') }}</el-radio-button>
+                  <el-radio-button value="all">{{ $t('oee.paretoAll') }}</el-radio-button>
+                </el-radio-group>
+                <el-table :data="pareto" size="small" data-test="oee-pareto-table">
                   <el-table-column prop="code" :label="$t('oee.code')" width="100" show-overflow-tooltip />
                   <el-table-column :label="$t('oee.name')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.isOther ? $t('designReview2.paretoOther') : row.name }}</template></el-table-column>
                   <el-table-column :label="$t('oee.category')" width="110" show-overflow-tooltip><template #default="{ row }">{{ labelOf(categoryLabels, row.category) }}</template></el-table-column>
+                  <el-table-column :label="$t('oee.planned')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.isPlanned ? $t('oee.yes') : $t('oee.no') }}</template></el-table-column>
                   <el-table-column prop="hours" :label="$t('oee.hours')" width="90" show-overflow-tooltip />
                   <el-table-column prop="count" :label="$t('oee.count')" width="80" show-overflow-tooltip />
                   <el-table-column prop="percent" label="%" width="80" show-overflow-tooltip />
@@ -101,12 +120,13 @@
                 </el-table>
               </el-tab-pane>
               <el-tab-pane :label="$t('oee.tabProduct')" name="product">
-                <el-table :data="kpi.byProduct" size="small">
+                <el-table :data="kpi.byProduct" size="small" data-test="oee-by-product">
                   <el-table-column prop="productName" :label="$t('oee.product')" min-width="120" show-overflow-tooltip />
-                  <el-table-column label="OEE" width="90" show-overflow-tooltip><template #default="{ row }">{{ pct(row.oee) }}</template></el-table-column>
+                  <el-table-column label="OEE" width="110" show-overflow-tooltip><template #default="{ row }">{{ pct(row.oee) }}<span v-if="row.runTimeUnattributed"> *</span></template></el-table-column>
                   <el-table-column prop="good" :label="$t('oee.good')" width="90" show-overflow-tooltip />
                   <el-table-column prop="total" :label="$t('oee.total')" width="90" show-overflow-tooltip />
                 </el-table>
+                <p v-if="hasUnattributedProduct" class="tiny muted mt" data-test="oee-product-unattributed">{{ $t('oee.runTimeUnattributed') }}</p>
               </el-tab-pane>
               <el-tab-pane :label="$t('oee.tabDay')" name="day">
                 <el-table :data="kpi.byDay" size="small" data-test="oee-by-day">
@@ -136,7 +156,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
-import { oeeApi, type OeeReport, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
+import { oeeApi, type OeeDataGap, type OeeReport, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
 import { areaApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
@@ -153,6 +173,8 @@ const querySync = createQuerySync(() => route.query, ['from', 'to', 'areaId', 'l
 const categoryLabels: Record<string, string> = { Availability: t('oee.availability'), Performance: t('oee.performance'), Quality: t('oee.quality') }
 function labelOf(map: Record<string, string>, value: string): string { return map[value] ?? value }
 const tab = ref('pareto'), loading = ref(false)
+// 停机排行默认只看影响 OEE 的损失；计划停机不拉低 OEE，切到 all 才显示。
+const paretoScope = ref<'impact' | 'all'>('impact')
 const actionError = ref('')
 const range = ref<[Date, Date] | null>([new Date(Date.now() - 86400000), new Date()])
 const activeQuick = ref<number | null>(24)
@@ -165,7 +187,23 @@ const report = ref<OeeReport | null>(null)
 const metaError = ref('')
 const queryError = ref('')
 const kpi = computed(() => report.value?.kpi ?? null)
-const plannedDowntimeCount = computed(() => kpi.value?.downtimePareto?.filter(row => row.isPlanned).length ?? 0)
+// 计划停机不再出现在 downtimePareto，改从完整排行统计，否则计数恒为 0。
+const plannedDowntimeCount = computed(() => kpi.value?.downtimeParetoAll?.filter(row => row.isPlanned).length ?? 0)
+const pareto = computed(() => {
+  const k = kpi.value
+  if (!k) return []
+  return paretoScope.value === 'all' ? (k.downtimeParetoAll ?? k.downtimePareto ?? []) : (k.downtimePareto ?? [])
+})
+const dataGaps = computed(() => kpi.value?.dataGaps ?? [])
+const hasUnattributedProduct = computed(() => (kpi.value?.byProduct ?? []).some(row => row.runTimeUnattributed))
+const gapReasons: Record<string, string> = {
+  counts_outside_shift: 'oee.dataGapCountsOutsideShift',
+  no_shift_configured: 'oee.dataGapNoShiftConfigured'
+}
+function gapText(gap: OeeDataGap): string {
+  const reason = t(gapReasons[gap.reason] ?? 'oee.dataGapUnknown')
+  return gap.lineName ? `${gap.lineName}：${reason}` : reason
+}
 const th = computed(() => report.value?.thresholds ?? { targetOee: 0.85, targetAvailability: 0.9, targetPerformance: 0.95, targetQuality: 0.99, clampPerformance: true, topN: 10 })
 const filteredLines = computed(() => areaId.value ? lines.value.filter(l => l.areaId === areaId.value) : lines.value)
 watch(filteredLines, available => { if (lineId.value != null && !available.some(line => line.id === lineId.value)) lineId.value = undefined }, { flush: 'sync' })
@@ -192,12 +230,25 @@ const productionEventsLocation = computed(() => {
 // 无计划时间/产量时服务端仍返回全 0：0% 的 OEE 会被误读成「真的停了」，统一显示 —。
 const pct = (v?: number | null) => !hasProduction.value || v == null ? '—' : (v * 100).toFixed(1) + '%'
 const targetPct = (v: number) => (v * 100).toFixed(1) + '%'
-const coreMetrics = computed(() => [
-  { id: 'oee', label: 'OEE', value: kpi.value?.oee, target: th.value.targetOee },
-  { id: 'a', label: t('oee.availability'), value: kpi.value?.availability, target: th.value.targetAvailability },
-  { id: 'p', label: t('oee.performance') + (kpi.value?.performanceClamped ? ' *' : ''), value: kpi.value?.performance, target: th.value.targetPerformance },
-  { id: 'q', label: t('oee.quality'), value: kpi.value?.quality, target: th.value.targetQuality }
-])
+// 封顶前的原始百分比：不经过 hasProduction 的省略逻辑，专门用来解释「封顶 100% 但实际更高」。
+const pctPlain = (v?: number | null) => v == null ? '—' : (v * 100).toFixed(1) + '%'
+const fmtQty = (v: number) => Number(v.toFixed(0)).toLocaleString()
+// 结果摘要里把「区域/产线/产品/班次」都写清楚，避免用户换了筛选却不知道当前结果对应哪组条件。
+const areaName = (id?: number) => id == null ? t('oee.allAreas') : (areas.value.find(a => a.id === id)?.name ?? `#${id}`)
+const lineName = (id?: number) => id == null ? t('oee.allLines') : (lines.value.find(l => l.id === id)?.name ?? `#${id}`)
+const productName = (id?: number) => id == null ? t('oee.allProducts') : (products.value.find(p => p.id === id)?.name ?? `#${id}`)
+const shiftName = (id?: number) => id == null ? t('oee.allShifts') : (shifts.value.find(s => s.id === id)?.name ?? `#${id}`)
+const coreMetrics = computed(() => {
+  const k = kpi.value
+  const ready = !!k && hasProduction.value
+  const perfRaw = k?.performanceRaw != null && k.performanceClamped ? t('oee.performanceRawNote', [pctPlain(k.performanceRaw)]) : ''
+  return [
+    { id: 'oee', label: 'OEE', value: k?.oee, target: th.value.targetOee, detail: ready ? 'A × P × Q' : '' },
+    { id: 'a', label: t('oee.availability'), value: k?.availability, target: th.value.targetAvailability, detail: ready ? t('oee.numeratorRun', [hours(k!.runMs), hours(k!.plannedMs)]) : '' },
+    { id: 'p', label: t('oee.performance') + (k?.performanceClamped ? ' *' : ''), value: k?.performance, target: th.value.targetPerformance, detail: perfRaw || (ready ? t('oee.numeratorPerformance', [fmtQty(k!.idealSeconds ?? 0), fmtQty(k!.runMs / 1000)]) : '') },
+    { id: 'q', label: t('oee.quality'), value: k?.quality, target: th.value.targetQuality, detail: ready ? t('oee.numeratorQuality', [fmtQty(k!.good), fmtQty(k!.total)]) : '' }
+  ]
+})
 const metricStatus = (v: number | null | undefined, target: number) => t(!hasProduction.value || v == null ? 'oeeHierarchy.noData' : v >= target ? 'oeeHierarchy.onTarget' : 'oeeHierarchy.belowTarget')
 const num = (v?: number | null) => !hasProduction.value || v == null ? '—' : Number(v.toFixed(2))
 const count = (v: number) => hasProduction.value ? String(v) : '—'
@@ -261,19 +312,19 @@ function renderCharts() {
       { name: 'Q', type: 'line', data: trend.map(x => x.quality == null ? null : +(x.quality * 100).toFixed(2)) }
     ]
   })
-  const pareto = report.value.kpi.downtimePareto
+  const bars = pareto.value
   paretoChart.setOption({
     textStyle: { color: p.text },
     grid: { left: 8, right: 8, top: 40, bottom: 24, containLabel: true },
     tooltip: { trigger: 'axis' },
-    xAxis: { type: 'category', data: pareto.map(x => x.isOther ? t('designReview2.paretoOther') : x.code), axisLabel: { color: p.muted } },
+    xAxis: { type: 'category', data: bars.map(x => x.isOther ? t('designReview2.paretoOther') : x.code), axisLabel: { color: p.muted } },
     yAxis: [
       { type: 'value', name: 'h', axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.split } } },
       { type: 'value', max: 100, axisLabel: { formatter: '{value}%', color: p.muted }, splitLine: { lineStyle: { color: p.split } } }
     ],
     series: [
-      { type: 'bar', data: pareto.map(x => +x.hours.toFixed(2)) },
-      { type: 'line', yAxisIndex: 1, data: pareto.map(x => x.cumulativePercent) }
+      { type: 'bar', data: bars.map(x => +x.hours.toFixed(2)) },
+      { type: 'line', yAxisIndex: 1, data: bars.map(x => x.cumulativePercent) }
     ]
   })
 }
@@ -401,6 +452,10 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
   border: 1px dashed var(--scada-border);
   border-radius: var(--scada-radius-sm);
 }
+.metric-detail { margin-top: 6px; color: var(--scada-text-muted); font-size: 12px; font-family: var(--scada-font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pareto-scope { margin-bottom: 12px; }
+.gap-list { margin: 4px 0 0; padding-left: 18px; }
+.gap-list > li { font-size: 13px; line-height: 1.6; }
 .note { margin-bottom: 8px; }
 .mt { margin-top: 8px; }
 

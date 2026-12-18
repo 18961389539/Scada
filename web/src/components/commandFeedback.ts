@@ -1,6 +1,7 @@
 import type { CommandSubmissionResult, GatewayCommandStatus } from '../api/commandTypes'
 
 export type CommandFeedbackState = 'rejected' | 'not-sent' | 'accepted' | 'confirmed' | 'unknown'
+export type WriteFeedbackState = 'not-sent' | 'pending-review' | 'readback-confirmed' | 'unknown'
 
 export interface CommandSubmissionLike extends CommandSubmissionResult {
   pending?: boolean
@@ -53,4 +54,14 @@ const keys: Record<CommandFeedbackState, string> = {
 
 export function commandFeedbackKey(state: CommandFeedbackState): string {
   return keys[state]
+}
+export function writeFeedbackForResult(result: CommandSubmissionLike): WriteFeedbackState {
+  if (result.pending) return 'pending-review'
+  if (result.outcome === 'Confirmed' || result.success) return 'readback-confirmed'
+  if (result.outcome === 'Unknown') return 'unknown'
+  return 'not-sent'
+}
+
+export function writeFeedbackForError(error: unknown): WriteFeedbackState {
+  return (error as { response?: unknown })?.response ? 'not-sent' : 'unknown'
 }

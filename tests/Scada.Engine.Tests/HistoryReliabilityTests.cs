@@ -218,6 +218,23 @@ public sealed class HistoryReliabilityTests
         Assert.Single((await query.QueryRawExactAsync([1], start, start)).Single().Points);
     }
 
+    [Fact]
+    public async Task RawSegmentQueryKeepsRawResolutionAndReportsGaps()
+    {
+        using var dir = new TempDir();
+        var store = new HistoryStore(new HistoryDbFactory(Options.Create(new ScadaSettings { HistoryRoot = dir.Path })));
+        var start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await store.WriteRawAsync([new HistoryValue(1, start, 1, TagQuality.Good), new HistoryValue(1, start + 60_000, 2, TagQuality.Good)], default);
+        var loss = new HistoryLossLog();
+        loss.Record(HistoryGapKind.Rejected, start + 10_000, start + 20_000, detail: "bus");
+        using var query = new HistoryQueryService(store, Options.Create(new ScadaSettings { HistoryRoot = dir.Path }), loss);
+        var result = await query.QueryRawExactResultAsync([1], start, start + 60_000);
+        Assert.Equal(HistoryResolution.Raw, result.Resolution);
+        Assert.False(result.Downsampled);
+        Assert.Equal(2, Assert.Single(result.Series).Points.Count);
+        Assert.Contains(result.Gaps!, gap => gap.Kind == HistoryGapKind.Rejected && gap.From == start + 10_000);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

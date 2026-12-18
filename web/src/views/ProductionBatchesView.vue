@@ -168,6 +168,7 @@ const verifyResultLabels: Record<string, string> = {
   Matched: tr('recipesView.verifyMatched'),
   Adjusted: tr('recipesView.verifyAdjusted'),
   Unresolved: tr('recipesView.verifyUnresolved'),
+  Pending: tr('recipesView.verifyPending'),
   None: tr('recipesView.notVerified')
 }
 
@@ -356,6 +357,26 @@ async function confirm(): Promise<void> {
     return
   }
   if (controlBlockedOnMobile()) { startError.value = tr('screenRuntime.mobileControlBlocked'); return }
+  if (form.sequenceId != null) {
+    const sequence = sequences.value.find(item => item.id === form.sequenceId)
+    if (sequence) {
+      let running: { id: number; sequenceName: string; startedBy: string }[] = []
+      try {
+        const page = await controlApi.runs()
+        running = page.items
+          .filter(run => run.status === 'Running' && run.areaId === sequence.areaId && run.sequenceId !== sequence.id)
+          .map(run => ({ id: run.id, sequenceName: run.sequenceName, startedBy: run.startedBy }))
+      } catch { running = [] }
+      if (running.length) {
+        const runningText = running.map(run => `#${run.id} ${run.sequenceName}（${run.startedBy}）`).join('、')
+        try {
+          await ElMessageBox.confirm(tr('controlFilters.areaRunningMessage', [`#${sequence.areaId}`, runningText]), tr('controlFilters.areaRunningTitle'), {
+            type: 'warning', confirmButtonText: tr('controlFilters.continueRun'), cancelButtonText: tr('productionBatches.cancel')
+          })
+        } catch { return }
+      }
+    }
+  }
   submitting.value = true
   startError.value = ''
   try {

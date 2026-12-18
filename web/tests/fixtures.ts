@@ -2,6 +2,7 @@ import { expect, test as base, type APIRequestContext, type Locator, type Page }
 import { execFileSync, fork } from 'node:child_process'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { OPC_PORT, SERVER_PORT, SERVER_URL } from './ports'
 
@@ -10,6 +11,21 @@ export * from '@playwright/test'
 // 只有真正连接 OPC 模拟器的用例才拉起模拟器，其余用例省掉一段启动/关闭开销。
 function needsOpcSimulator(specFile: string): boolean {
   try { return /18583|opc\.tcp|OPC_ENDPOINT/i.test(readFileSync(specFile, 'utf8')) } catch { return false }
+}
+
+// 串行用例复用同一 worker 端口：必须等上一服务真正释放监听，避免偶发 EADDRINUSE 被误报成功能失败。
+async function waitForPortFree(port: number): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const free = await new Promise<boolean>(resolve => {
+      const probe = createServer()
+      probe.once('error', () => resolve(false))
+      probe.listen({ port, host: '127.0.0.1', exclusive: true }, () => probe.close(() => resolve(true)))
+    })
+    if (free) return
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  throw new Error(`Test port ${port} did not become available`)
 }
 
 export const test = base.extend<{ isolatedServer: void }>({
@@ -23,9 +39,10 @@ export const test = base.extend<{ isolatedServer: void }>({
     await use(page)
   },
   isolatedServer: [async ({}, use, testInfo) => {
-    if (process.env.PW_BASE_URL) {
-      throw new Error('Isolated tests cannot use PW_BASE_URL. Run package smoke with its dedicated runner instead.')
+    if (process.env.PW_BASE_URL && process.env.PW_BASE_URL !== SERVER_URL) {
+      throw new Error('PW_BASE_URL must match the isolated worker server URL.')
     }
+    await waitForPortFree(SERVER_PORT)
     const args = ['tests/start-server.mjs', `--server-port=${SERVER_PORT}`, `--opc-port=${OPC_PORT}`, ...(needsOpcSimulator(testInfo.file) ? ['--opc'] : [])]
     const child = fork(resolve(args[0]), args.slice(1), { silent: true })
     let output = ''
@@ -85,7 +102,7 @@ export async function revealConsoleControl(page: Page, testId: string): Promise<
 
 // 共享登录助手：返回完整登录结果并附带 Authorization 头，覆盖各用例对 token/user/headers 的取用。
 export async function loginApi(request: APIRequestContext, userName = 'admin', password = 'admin123') {
-  const response = await request.post('/api/auth/login', { data: { userName, password } })
+  const response = await request.post(`${SERVER_URL}/api/auth/login`, { data: { userName, password } })
   expect(response.ok(), await response.text()).toBeTruthy()
   const result = await response.json()
   return { ...result, headers: { Authorization: `Bearer ${result.token}` } }

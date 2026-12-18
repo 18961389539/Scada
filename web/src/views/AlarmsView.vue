@@ -1,8 +1,16 @@
 <template>
   <div class="page page--fill alarm-page">
     <AlarmFloodBanner :summary="summary" locate data-test="flood-banner" @locate="locateFirstOut" />
+    <el-alert v-if="workspaceFallback" :title="$t('workspaceAlarms.fallbackBanner')" type="warning" closable show-icon class="alarm-pending" data-test="alarm-workspace-fallback" @close="clearWorkspaceFallback" />
     <el-alert v-if="pendingNotice" :title="pendingNotice === 'critical' ? $t('alarmUx.pendingCritical') : $t('alarmUx.pendingUpdate')" type="warning" :closable="false" show-icon class="alarm-pending" data-test="alarm-pending-push">
       <el-button link type="primary" data-test="alarm-pending-apply" @click="applyPendingPush">{{ $t('alarmUx.pendingApply') }}</el-button>
+    </el-alert>
+    <el-alert v-if="ackPaused" :title="$t('alarmsView.ackPausedTitle', [ackPaused.receipt])" type="warning" :closable="false" show-icon class="alarm-pending" data-test="ack-paused">
+      <p class="tiny ack-paused-body">{{ $t('alarmsView.ackPausedBody') }}</p>
+      <div class="ack-paused-actions">
+        <el-button size="small" type="warning" :loading="ackResuming" data-test="ack-pause-resume" @click="resumePausedAck">{{ $t('alarmsView.ackPauseResume') }}</el-button>
+        <el-button size="small" link data-test="ack-pause-dismiss" @click="dismissAckPaused">{{ $t('alarmsView.ackPauseDismiss') }}</el-button>
+      </div>
     </el-alert>
     <div class="panel alarm-panel" :aria-label="$t('alarmWorkbench.title')">
       <el-tabs v-model="tab" @tab-change="onTabChange">
@@ -37,6 +45,7 @@
         </el-button>
         <span class="alarm-rule-count tiny muted">{{ $t('alarmsView.disableRule', [summary?.outOfServiceRules ?? '--']) }}</span>
       </div>
+      <p v-if="tab === 'live' && (stateFilter === 'unack' || stateFilter === 'rtnUnack')" class="alarm-state-hint tiny" data-test="alarm-state-hint">{{ $t(stateFilter === 'unack' ? 'alarmsView.stateHintUnack' : 'alarmsView.stateHintRtnUnack') }}</p>
       <div class="toolbar alarm-toolbar">
         <div v-if="tab !== 'shelved'" class="alarm-query" role="group" :aria-label="$t('alarmWorkbench.filters')">
           <template v-if="tab === 'history'">
@@ -57,6 +66,11 @@
           </template>
           <el-select v-if="tab === 'live'" v-model="levelFilter" clearable :aria-label="$t('alarmsView.allLevels')" :placeholder="$t('alarmsView.allLevels')" class="alarm-level-filter" data-test="level-filter">
             <el-option v-for="l in levelOptions" :key="l" :label="levelLabel(l)" :value="l" />
+          </el-select>
+          <el-select v-if="tab === 'live'" v-model="simulatedFilter" :aria-label="$t('alarmsView.simulatedScope')" class="alarm-simulated-filter" data-test="alarm-simulated-filter">
+            <el-option value="" :label="$t('alarmsView.simulatedAll')" />
+            <el-option value="exclude" :label="$t('alarmsView.simulatedExclude')" />
+            <el-option value="only" :label="$t('alarmsView.simulatedOnly')" />
           </el-select>
           <el-select v-if="tab === 'live'" v-model="liveSort" :aria-label="$t('alarmListReview.sort')" class="alarm-sort" data-test="alarm-sort">
             <el-option value="priority" :label="$t('alarmListReview.priorityFirst')" />
@@ -110,17 +124,12 @@
         <span data-test="alarm-history-range">{{ $t('alarmsView.loadedRange', [formatTime(loadedHistoryRange[0]), formatTime(loadedHistoryRange[1])]) }}</span>
         <span v-if="historyRangeDirty && !loading" class="alarm-range-changed" data-test="alarm-range-changed">{{ $t('alarmWorkbench.rangeChanged') }}</span>
       </div>
-      <el-alert
+      <AlarmBatchResult
         v-if="batchOutcome && tab === 'live'"
-        :type="batchOutcome.failed.length ? 'warning' : batchOutcome.canceled ? 'info' : 'success'" :closable="true" show-icon
-        :title="$t('alarmsView.batchResult', [batchOutcome.ok, batchOutcome.failed.length, batchOutcome.skipped])"
-        data-test="alarm-batch-result" @close="batchOutcome = null">
-        <p v-if="batchOutcome.canceled" class="tiny" data-test="alarm-batch-stopped">{{ $t('alarmsUx.batchStopped', [batchOutcome.total - batchOutcome.ok - batchOutcome.failed.length]) }}</p>
-        <div v-if="batchOutcome.failed.length" class="batch-failures">
-          <div v-for="(failure, i) in batchOutcome.failed" :key="i" class="tiny">{{ failure.label }}：{{ failure.error }}</div>
-        </div>
-        <el-button v-if="batchOutcome.failed.length" link type="primary" :disabled="!retryRows.length || batchRunning || loading" data-test="alarm-retry-failed" @click="confirmAndAck(retryRows, 'selected')">{{ $t('alarmsView.retryFailed', [retryRows.length]) }}</el-button>
-      </el-alert>
+        :outcome="batchOutcome" :retry-count="retryRows.length"
+        :retry-disabled="!retryRows.length || batchRunning || loading"
+        @retry="confirmAndAck(retryRows, 'selected')" @close="batchOutcome = null"
+      />
 
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
 
@@ -397,17 +406,28 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import AlarmFloodBanner from '../components/AlarmFloodBanner.vue'
 import PageState from '../components/PageState.vue'
 import PageStatusBar from '../components/PageStatusBar.vue'
 import AlarmAckDialog from '../components/AlarmAckDialog.vue'
+import AlarmBatchResult from '../components/AlarmBatchResult.vue'
 import AlarmIncidentDrawer from '../components/AlarmIncidentDrawer.vue'
 import { useAlarmsView } from '../composables/useAlarmsView'
-const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, liveSort, route, clearTagFilter, pageIssues, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
+const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, simulatedFilter, liveSort, route, clearTagFilter, pageIssues, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, ackPaused, ackResuming, resumePausedAck, dismissAckPaused, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
 // 窄屏筛选展开状态只影响显示，不进入地址栏；选完状态后自动收起
 const statesExpanded = ref(false)
 const incidentOpen = ref(false)
+// 多标签监视的画面测点未就绪时只能退回“全部未确认报警”；在报警页保留明确说明，关闭后清掉查询标记。
+const router = useRouter()
+const workspaceFallback = computed(() => route.query.workspaceFallback === '1')
+function clearWorkspaceFallback(): void {
+  const query = { ...route.query }
+  delete query.workspaceFallback
+  void router.replace({ query })
+}
 </script>
 
 <style scoped>
@@ -482,6 +502,7 @@ const incidentOpen = ref(false)
 .alarm-query .el-button, .alarm-actions .el-button { margin-left: 0; }
 .alarm-actions { margin-left: auto; }
 .alarm-level-filter { width: 112px; }
+.alarm-simulated-filter { width: 132px; }
 .alarm-category-filter { width: 120px; }
 .alarm-keyword { width: 200px; }
 .alarm-sort { width: 150px; }
@@ -506,7 +527,9 @@ const incidentOpen = ref(false)
 .alarm-history-context { display: flex; flex-direction: column; flex: none; gap: 4px; margin: 0 0 10px; }
 .alarm-range-changed { color: var(--scada-warning); }
 .alarm-progress { flex: none; margin: 0 0 8px; overflow-wrap: anywhere; }
-.batch-failures { max-height: 120px; overflow: auto; margin: 4px 0; overflow-wrap: anywhere; }
+.ack-paused-body { margin: 0 0 6px; }
+.ack-paused-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.alarm-state-hint { margin: -4px 0 10px; color: var(--scada-text-secondary); }
 .alarm-dialog-context { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; overflow-wrap: anywhere; }
 .alarm-dialog-context > strong { flex: 1; min-width: 0; color: var(--scada-text); }
 .alarm-dialog-context > .muted { flex-basis: 100%; }

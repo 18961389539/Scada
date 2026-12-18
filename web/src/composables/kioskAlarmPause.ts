@@ -40,6 +40,22 @@ function preferred(current: AlarmEvent | null, next: AlarmEvent): AlarmEvent {
   return current
 }
 
+function summarize(open: Map<number, AlarmEvent>, messageOf: (item: AlarmEvent) => string): KioskAlarmPauseState {
+  let selected: AlarmEvent | null = null
+  let drillCount = 0
+  for (const item of open.values()) {
+    if (isDrillKioskAlarm(item)) {
+      drillCount += 1
+      continue
+    }
+    selected = preferred(selected, item)
+  }
+  const blockingCount = open.size - drillCount
+  return selected
+    ? { paused: true, banner: messageOf(selected), alarm: selected, count: blockingCount, drillCount }
+    : { ...emptyKioskAlarmPause(), drillCount }
+}
+
 /**
  * 按推送更新暂停集合。恢复或确认（以及暂挂/抑制）后，若没有其余活动报警，即可恢复轮播。
  * 横幅始终展示当前最严重、最近发生的一条，单画面大屏同样适用。
@@ -57,21 +73,20 @@ export function applyKioskAlarmEvent(
   } else if (RELEASE_ACTIONS.has(action) || (!isBlockingKioskAlarm(alarm) && !isDrillKioskAlarm(alarm))) {
     next.delete(alarm.id)
   }
+  return { open: next, state: summarize(next, messageOf) }
+}
 
-  let selected: AlarmEvent | null = null
-  let drillCount = 0
-  for (const item of next.values()) {
-    if (isDrillKioskAlarm(item)) {
-      drillCount += 1
-      continue
-    }
-    selected = preferred(selected, item)
+/**
+ * 用服务器快照整体替换暂停集合：断线、隐藏页签或漏推期间已恢复/已确认的报警会随之清除，
+ * 避免旧条目在无人值守大屏上长期积压成“假报警”。
+ */
+export function replaceKioskAlarms(
+  alarms: readonly AlarmEvent[],
+  messageOf: (item: AlarmEvent) => string
+): { open: Map<number, AlarmEvent>; state: KioskAlarmPauseState } {
+  const next = new Map<number, AlarmEvent>()
+  for (const alarm of alarms) {
+    if (isBlockingKioskAlarm(alarm) || isDrillKioskAlarm(alarm)) next.set(alarm.id, alarm)
   }
-  const blockingCount = next.size - drillCount
-  return {
-    open: next,
-    state: selected
-      ? { paused: true, banner: messageOf(selected), alarm: selected, count: blockingCount, drillCount }
-      : { ...emptyKioskAlarmPause(), drillCount }
-  }
+  return { open: next, state: summarize(next, messageOf) }
 }

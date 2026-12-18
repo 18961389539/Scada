@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AlarmEvent } from '../types'
-import { applyKioskAlarmEvent, emptyKioskAlarmPause, isBlockingKioskAlarm, isDrillKioskAlarm } from './kioskAlarmPause'
+import { applyKioskAlarmEvent, emptyKioskAlarmPause, isBlockingKioskAlarm, isDrillKioskAlarm, replaceKioskAlarms } from './kioskAlarmPause'
 
 function alarm(partial: Partial<AlarmEvent> = {}): AlarmEvent {
   return {
@@ -58,5 +58,22 @@ describe('kioskAlarmPause', () => {
     const applied = applyKioskAlarmEvent(new Map(), 'raise', alarm(), item => item.message)
     expect(applied.state.paused).toBe(true)
     expect(applyKioskAlarmEvent(applied.open, 'change', alarm(), item => item.message).state.paused).toBe(true)
+  })
+
+  it('replaces stale alarms with a fresh server snapshot after reconnect or reconcile', () => {
+    const stale = applyKioskAlarmEvent(new Map(), 'raise', alarm({ id: 1, message: 'stale' }), item => item.message)
+    expect(stale.state.paused).toBe(true)
+    const cleared = replaceKioskAlarms([], item => item.message)
+    expect(cleared.open.size).toBe(0)
+    expect(cleared.state).toEqual(emptyKioskAlarmPause())
+
+    const refreshed = replaceKioskAlarms([
+      alarm({ id: 1, endTs: 5000 }),
+      alarm({ id: 2, level: 'Warning', message: 'fresh' }),
+      alarm({ id: 3, level: 'Critical', simulated: true, message: 'drill' }),
+      alarm({ id: 4, level: 'Info', message: 'info' })
+    ], item => item.message)
+    expect([...refreshed.open.keys()]).toEqual([2, 3])
+    expect(refreshed.state).toMatchObject({ paused: true, banner: 'fresh', count: 1, drillCount: 1 })
   })
 })

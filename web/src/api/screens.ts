@@ -21,10 +21,12 @@ export interface ScreenThumbnailNode { id: string; type: string; x: number; y: n
 export interface ScreenThumbnail { width: number; height: number; background: string; truncated: boolean; nodes: ScreenThumbnailNode[] }
 export interface ScreenFolder { id: number; areaId?: number | null; parentId?: number | null; name: string; sortOrder: number; revision: number }
 export interface ScreenTagIndexRow { tagId: number; screens: { id: number; name: string }[] }
+export interface ScreenSearchTermRow { screenId: number; terms: string[] }
 
 export const screenApi = {
-  list: async (draft = false) => (await http.get<ScreenSummary[]>('/screens', { params: { draft } })).data,
+  list: async (draft = false, refs = false) => (await http.get<ScreenSummary[]>('/screens', { params: { draft, refs: refs || undefined } })).data,
   tagIndex: async () => (await http.get<ScreenTagIndexRow[]>('/screens/tag-index')).data,
+  searchTerms: async (draft = false) => (await http.get<ScreenSearchTermRow[]>('/screens/search-index', { params: { draft } })).data,
   get: async (id: number, draft = false, opts?: { asOf?: number | null; revision?: number | null }) => (await http.get<ScreenDetail>(`/screens/${id}`, { params: { draft, asOf: opts?.asOf ?? undefined, revision: opts?.revision ?? undefined } })).data,
   thumbnail: async (id: number, draft = false) => (await http.get<ScreenThumbnail>(`/screens/${id}/thumbnail`, { params: { draft } })).data,
   versions: async (id: number, beforeRevision?: number, limit = 50) => (await http.get<ScreenVersionSummary[]>(`/screens/${id}/versions`, { params: { limit, beforeRevision } })).data,

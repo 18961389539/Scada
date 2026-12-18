@@ -13,6 +13,7 @@ public sealed class ControlPointConfiguration : IEntityTypeConfiguration<Control
     public void Configure(EntityTypeBuilder<ControlPoint> entity)
     {
         entity.HasIndex(x => x.TagId).IsUnique();
+        entity.Property(x => x.RequireFreshReference).HasDefaultValue(false);
         entity.Property(x => x.PermitExpression).HasMaxLength(4096); entity.Property(x => x.FeedbackExpression).HasMaxLength(4096);
         entity.Property(x => x.PermitMessage).HasMaxLength(200); entity.Property(x => x.UpdatedBy).HasMaxLength(100);
         entity.HasOne<Tag>().WithMany().HasForeignKey(x => x.TagId).OnDelete(DeleteBehavior.Cascade);

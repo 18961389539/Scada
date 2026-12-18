@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { recipeApi, type Recipe, type RecipeCheck, type RecipeDownload } from '../api/recipes'
+import { formatRecipeNumber } from '../utils/recipeFormat'
 import { tr } from '../i18n'
 
 export interface RecipeCheckDifference {
@@ -10,7 +11,7 @@ export interface RecipeCheckDifference {
 }
 
 function fmt(value: number | null): string {
-  return value == null ? '--' : String(Number(value.toFixed(3)))
+  return value == null ? '--' : formatRecipeNumber(value)
 }
 
 function sameNumber(left: number | null, right: number | null, tolerance: number): boolean {

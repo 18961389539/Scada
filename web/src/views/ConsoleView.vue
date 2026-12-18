@@ -6,7 +6,7 @@
     <div class="console-controls">
     <header class="console-bar">
       <h1 class="console-title" :title="layout?.name">{{ layout?.name ?? $t('workbench.navTitle') }}</h1>
-      <el-tag v-if="layout" :disable-transitions="true" size="small" :class="{ 'version-quiet': !previewLayout }" :type="previewLayout ? 'warning' : undefined" data-test="console-version">{{ previewLayout ? $t('screenRuntime.draftPreviewControlActionsDisabled') : `V${layout.revision}` }}</el-tag>
+      <el-tag v-if="layout" :disable-transitions="true" size="small" :class="{ 'version-quiet': !previewLayout && !pendingLayout }" :type="previewLayout ? 'warning' : pendingLayout ? (updateDanger ? 'danger' : 'warning') : undefined" :title="pendingLayout ? $t('layoutMonitor.updatePendingTitle', [pendingLayout.revision]) : $t('layoutMonitor.runningVersionHint')" data-test="console-version">{{ previewLayout ? $t('screenRuntime.draftPreviewControlActionsDisabled') : $t('layoutMonitor.runningVersion', [layout.revision]) }}</el-tag>
       <el-radio-group v-if="layout && layout.document.monitors.length > 1" :model-value="monitorIndex" size="small" data-test="console-monitor" @change="router.replace({ query: { monitor: $event } })">
         <el-radio-button v-for="(m, i) in layout.document.monitors" :key="i" :value="i" :title="m.name">{{ m.name || $t('consoleView.monitor', [i + 1]) }}</el-radio-button>
       </el-radio-group>
@@ -14,6 +14,21 @@
         v-if="station" size="small" effect="plain" :class="{ 'station-quiet': station.allowControl }"
         :type="station.allowControl ? undefined : 'warning'" data-test="console-station"
       >{{ $t('consoleView.workstation', [station.name, station.allowControl ? '' : $t('consoleView.monitorOnly')]) }}</el-tag>
+      <el-tag v-if="temporaryLayout" size="small" type="warning" data-test="console-layout-temporary" :title="$t('workbenchTips.runtimeLayoutLocked', [assignedLayoutName])">{{ $t('consoleUx.layoutTemporary', [assignedLayoutName]) }}</el-tag>
+      <el-button v-if="temporaryLayout" size="small" link data-test="console-layout-return" @click="returnAssignedLayout">{{ $t('consoleUx.layoutReturn') }}</el-button>
+      <el-popover v-if="popupWindows.length" placement="bottom-start" :width="320" trigger="click" popper-class="console-popup-popover">
+        <template #reference>
+          <el-button size="small" plain :type="blockedPopupCount ? 'danger' : undefined" data-test="console-popup-status">{{ $t('consoleUx.popupStatus', [openPopupCount, blockedPopupCount]) }}</el-button>
+        </template>
+        <ul class="console-popup-list" data-test="console-popup-list">
+          <li v-for="item in popupWindows" :key="item.key" class="console-popup-item" data-test="console-popup-item" :data-state="item.state">
+            <div class="console-popup-meta"><strong>{{ item.label }}</strong><span>{{ item.monitorLabel }}</span></div>
+            <el-tag size="small" :type="item.state === 'blocked' ? 'danger' : undefined" :class="{ 'tag-quiet': item.state === 'open' }">{{ $t(item.state === 'blocked' ? 'consoleUx.popupBlocked' : 'consoleUx.popupOpen') }}</el-tag>
+            <el-button v-if="item.state === 'open'" size="small" link type="primary" data-test="console-popup-focus" @click="focusPopup(item.key)">{{ $t('monitorImprovements.findWindow') }}</el-button>
+            <el-button v-else size="small" link data-test="console-popup-dismiss" @click="dismissPopup(item.key)">{{ $t('consoleUx.popupDismiss') }}</el-button>
+          </li>
+        </ul>
+      </el-popover>
       <span class="spacer" />
       <ServiceStatusChips
         :health-abnormal="healthAbnormal"
@@ -40,15 +55,16 @@
         class="console-pending"
         data-test="console-pending-count"
       >{{ $t('pendingApprovals.count', [pendingCount > 99 ? '99+' : pendingCount]) }}</span>
-      <WorkbenchTooltip v-if="layouts.length" :content="$t('workbenchTips.runtimeLayout')"><el-select :model-value="layout?.id" :aria-label="$t('workbench.navTitle')" size="small" class="layout-select" data-test="console-layout" @change="selectLayout">
+      <WorkbenchTooltip v-if="layouts.length" :content="layoutSelectTip"><el-select :model-value="layout?.id" :aria-label="$t('workbench.navTitle')" size="small" class="layout-select" data-test="console-layout" :disabled="layoutSwitchLocked" @change="selectLayout">
         <el-option v-for="l in layouts" :key="l.id" :value="l.id" :label="l.name" />
       </el-select></WorkbenchTooltip>
+      <el-tag v-if="layoutSwitchLocked" size="small" effect="plain" class="version-quiet" data-test="console-layout-locked">{{ $t('consoleUx.layoutLocked') }}</el-tag>
       <label v-if="screenRegions.length" class="target-region"><span>{{ $t('consoleImprovements.openInto') }}</span>
       <WorkbenchTooltip :content="$t('workbenchTips.targetRegion')"><el-select v-model="activeRegionId" :aria-label="$t('layoutMonitor.targetRegion')" size="small" class="layout-select" data-test="console-target-region">
         <el-option v-for="region in screenRegions" :key="region.id" :value="region.id" :label="region.title || region.id" />
       </el-select></WorkbenchTooltip></label>
       <WorkbenchTooltip :content="$t('workbenchTips.monitorOnly')"><el-switch :model-value="monitorMode" :active-text="$t('consoleImprovements.monitorOnly')" data-test="console-monitor-mode" @change="setMonitorMode" /></WorkbenchTooltip>
-      <WorkbenchTooltip :content="$t('workbenchTips.refreshRuntime')" :disabled-trigger="(loading || refreshing)"><el-button size="small" :loading="loading || refreshing" data-test="console-refresh" @click="refreshConsole">{{ $t('layoutsView.refresh') }}</el-button></WorkbenchTooltip>
+      <el-button size="small" :loading="loading || refreshing" :title="$t('workbenchTips.refreshRuntime')" data-test="console-refresh" @click="refreshConsole">{{ $t('layoutsView.refresh') }}</el-button>
       <PageHelpButton v-if="!previewLayout" help-key="console" compact />
       <el-button v-if="!previewLayout && !soundEnabled" type="warning" plain size="small" data-test="console-sound-muted" @click="soundEnabled = true">{{ $t('uxShell.soundMuted') }}</el-button>
       <el-tooltip v-if="!previewLayout" :content="$t('appLayout.soundHint')" placement="bottom">
@@ -59,6 +75,8 @@
     <div v-show="moreOpen" class="console-more-panel" data-test="console-more-panel">
       <div class="console-more-actions">
         <el-button v-if="layout && layout.document.monitors.length > 1 && !previewLayout" size="small" data-test="console-open-monitors" @click="openMonitorsFromMore">{{ $t('consoleUx.openMonitors') }}</el-button>
+        <el-button v-if="!previewLayout" size="small" data-test="console-handover" @click="runMore('handover')">{{ $t('consoleUx.handover') }}</el-button>
+        <el-button v-if="canOpenAnnunciator" size="small" data-test="console-annunciator" @click="runMore('annunciator')">{{ $t('consoleUx.annunciatorTest') }}</el-button>
         <el-button v-if="canConfigure" size="small" data-test="console-configure" @click="runMore('configure')">{{ $t('workbench.configure') }}</el-button>
         <el-button v-if="layout && layout.document.monitors.length > 1" size="small" data-test="console-open-all" @click="runMore('monitors')">{{ $t('consoleView.openEachMonitor') }}</el-button>
         <el-button size="small" data-test="console-fullscreen" @click="runMore('fullscreen')">{{ $t('consoleView.fullscreen') }}</el-button>
@@ -68,9 +86,11 @@
     <div v-if="statusItems.length" class="console-status" data-test="console-status">
       <p v-for="item in statusItems" :key="item.test" class="console-status-item" :data-test="item.test">{{ item.text }}</p>
     </div>
-    <div v-if="pendingLayout" class="update-notice" data-test="console-update">
-      <span>{{ $t('layoutMonitor.updateAvailable', [pendingLayout.revision]) }}</span>
-      <WorkbenchTooltip :content="$t('workbenchTips.applyUpdate')"><el-button size="small" type="primary" @click="applyUpdate">{{ $t('layoutMonitor.applyUpdate') }}</el-button></WorkbenchTooltip>
+    <div v-if="pendingLayout" class="update-notice" :class="{ 'is-danger': updateDanger }" :role="updateDanger ? 'alert' : undefined" data-test="console-update" :data-risk="updateAssessment?.risk">
+      <strong v-if="updateDanger">{{ $t('consoleUx.updateDangerTitle', [pendingLayout.revision]) }}</strong>
+      <span v-else>{{ $t('layoutMonitor.updateAvailable', [pendingLayout.revision]) }}</span>
+      <span v-if="updateDanger" class="update-danger-detail" data-test="console-update-risk">{{ updateDangerDetail }}</span>
+      <WorkbenchTooltip :content="$t('workbenchTips.applyUpdate')"><el-button size="small" :type="updateDanger ? 'danger' : 'primary'" data-test="console-apply-update" @click="applyUpdate">{{ $t('layoutMonitor.applyUpdate') }}</el-button></WorkbenchTooltip>
     </div>
     <div v-if="missedCriticalNotice && !previewLayout" class="missed-critical-notice" data-test="console-missed-critical" role="alert">
       <strong>{{ $t('alarmReconnect.missedTitle') }}</strong>
@@ -93,10 +113,12 @@
           <span v-if="silenceUntil > now" class="banner-silence" data-test="console-silence-until">{{ $t('consoleUx.silenceUntil', [formatTime(silenceUntil)]) }}</span>
           <el-button v-if="fullscreen" size="small" link data-test="console-exit-fullscreen" @click="toggleFullscreen">{{ $t('consoleUx.exitFullscreen') }}</el-button>
           <el-button v-if="!previewLayout" size="small" link :disabled="mobileBlocked" data-test="console-silence" @click="silenceBanner">{{ $t('consoleUx.silence') }}</el-button>
+          <span class="banner-scope" data-test="alarm-banner-scope" :title="$t('layoutMonitor.bannerScopeHint')">{{ $t('layoutMonitor.scopePlant') }}</span>
           <span class="banner-counts" data-test="alarm-banner-count">
             <RouterLink v-if="!previewLayout" class="banner-count-link" :to="{ name: 'alarms', query: { state: 'unack' } }" data-test="console-unack-link">{{ $t('alarmUx.activeUnackCount', [unackShown]) }}</RouterLink>
             <span v-else>{{ $t('alarmUx.activeUnackCount', [unackShown]) }}</span>
-            <span>{{ $t('alarmUx.activeCount', [activeShown]) }}</span>
+            <RouterLink v-if="!previewLayout" class="banner-count-link" :to="{ name: 'alarms', query: { state: 'active' } }" data-test="console-active-link">{{ $t('alarmUx.activeCount', [activeShown]) }}</RouterLink>
+            <span v-else>{{ $t('alarmUx.activeCount', [activeShown]) }}</span>
           </span>
           <RouterLink v-if="!previewLayout" class="banner-count-link" :to="{ name: 'alarms', query: { state: 'rtnUnack' } }" data-test="alarm-returned-count">{{ $t('layoutMonitor.returnedCount', [returnedShown]) }}</RouterLink>
           <span v-else data-test="alarm-returned-count">{{ $t('layoutMonitor.returnedCount', [returnedShown]) }}</span>
@@ -122,10 +144,13 @@
           @detach="id => detach(id)" @focus="toggleRegionFocus(r.id)" />
         <ConsoleAlarmList
           v-else-if="r.kind === 'alarmList'" v-model:focused-alarm-id="focusedAlarmId" :region-id="r.id"
-          :context="alarmScopeLabel(r) || r.title || ''" :alarms="alarmsFor(r)" :ackable-count="ackableFor(r).length"
+          :context="alarmScopeLabel(r) || r.title || ''" :scope-bound="alarmScopeBound(r)" :alarms="alarmsFor(r)" :ackable-count="ackableFor(r).length"
           :scope-problem="alarmScopeProblem(r)" :truncated="truncated && !alarmScopeBound(r)" :limit="ALARM_LIMIT"
           :unavailable="alarmsUnavailable" :error="alarmError" :ack-busy="ackBusy" :preview="!!previewLayout" :can-ack="canAckAlarm"
-          @ack-visible="ackVisible(r)" @ack="ack" @open-screen="openAlarmHere" @keydown="onAlarmKey($event, r)" />
+          :ack-progress="ackRegionId === r.id ? ackProgress : ''" :ack-stopping="ackRegionId === r.id && ackCancel"
+          :ack-outcome="ackRegionId === r.id ? ackOutcome : null"
+          @ack-visible="ackVisible(r)" @stop-ack="stopConsoleAck" @dismiss-ack-outcome="dismissConsoleOutcome"
+          @ack="ack" @open-screen="openAlarmHere" @keydown="onAlarmKey($event, r)" />
         <div v-else-if="r.kind === 'navigation'">
           <p v-if="foldersError" class="alarm-error" data-test="console-folders-error">{{ foldersError }}</p>
           <ScreenDirectory :screens="screens" :folders="folders" :active-screen-id="activeScreenId" :storage-key="directoryKey" :target-label="activeRegionLabel" @navigate="navigateMain" />
@@ -204,7 +229,7 @@ import ScreenDirectory from '../components/console/ScreenDirectory.vue'
 import ConsoleAlarmList from '../components/console/ConsoleAlarmList.vue'
 import MonitorWindows from '../components/console/MonitorWindows.vue'
 import QuickLayoutCreate from '../components/console/QuickLayoutCreate.vue'
-import { canGlobal } from '../access/policies'
+import { canGlobal, allows } from '../access/policies'
 import { hmiLayoutApi, getLocalWorkstation, WORKSTATION_ID_KEY, WORKSTATION_KEY, type HmiLayout, type HmiRegion, type HmiWorkstation } from '../api/hmiLayouts'
 import { alarmApi, areaApi, deviceApi } from '../api'
 import { annunciatorApi } from '../api/annunciators'
@@ -215,6 +240,7 @@ import { queryMonitors, openOnMonitor, windowManagementSupported, type MonitorIn
 import { usePolling } from '../composables/usePolling'
 import { useNowTicker } from '../composables/useNowTicker'
 import { refreshActiveAlarms } from '../composables/useActiveAlarms'
+import { runAlarmAckBatch, type AlarmBatchOutcome } from '../composables/alarmAckBatch'
 import { useAuthStore } from '../stores/auth'
 import { onCriticalAlarmRaise, useAlarmSession } from '../composables/useAlarmSession'
 import { useServiceStatus } from '../composables/useServiceStatus'
@@ -227,7 +253,9 @@ import { tr } from '../i18n'
 import { controlBlockedOnMobile, loadClientPolicy } from '../mobile'
 import { contentMonitor } from '../components/console/layoutGeometry'
 import { alarmMatchesScope, alarmScopeBound } from '../components/console/alarmScope'
-import { applyConsoleAlarmPush, CONSOLE_ALARM_RECONCILE_MS, CONSOLE_ALARM_STALE_MS, rankConsoleAlarms } from '../components/console/alarmPush'
+import { applyConsoleAlarmPush, CONSOLE_ALARM_RECONCILE_MS, CONSOLE_ALARM_STALE_MS, enqueueConsoleAlarmPush, rankConsoleAlarms } from '../components/console/alarmPush'
+import { assessLayoutUpdate } from '../components/console/layoutUpdateRisk'
+import { blockedPopupCount, dismissPopupWindow, focusPopupWindow, openPopupCount, refreshPopupWindows, trackPopupWindow, trackedPopupWindows } from '../components/console/windowTracker'
 import { collectScreenTags } from '../screens/screenTags'
 import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import { readLastNumber, rememberNumber } from '../composables/lastChoice'
@@ -247,6 +275,7 @@ function openMissedCritical() {
 const { pendingCount } = usePendingApprovals()
 const { healthError, healthAbnormal, healthHint, hubIssue, isStandby, primaryUrl, refreshHealth } = useServiceStatus()
 const canConfigure = computed(() => !props.previewLayout && canGlobal(auth.user, 'Configure'))
+const canOpenAnnunciator = computed(() => !props.previewLayout && allows(auth.user, 'annunciator'))
 const quickCreate = ref<InstanceType<typeof QuickLayoutCreate>>()
 const layouts = ref<HmiLayout[]>([]), layout = ref<HmiLayout | null>(null), station = ref<HmiWorkstation | null>(null), loading = ref(true), layoutError = ref('')
 const screens = ref<ScreenSummary[]>([]), screensLoaded = ref(false)
@@ -284,7 +313,30 @@ function regionStyle(region: HmiRegion): Record<string, string> {
 }
 function toggleRegionFocus(id: string): void { focusedRegionId.value = focusedRegionId.value === id ? '' : id }
 function monitorMemoryKey(layoutId: number): string { return `scada-console-monitor:${auth.user?.id ?? auth.user?.userName ?? 'unknown'}:${layoutId}` }
-function selectLayout(id: number): void {
+const assignedLayoutId = computed(() => station.value?.layoutId ?? null)
+const stationLayoutBound = computed(() => !props.previewLayout && station.value != null && assignedLayoutId.value != null)
+const temporaryLayout = computed(() => stationLayoutBound.value && layout.value != null && layout.value.id !== assignedLayoutId.value)
+const layoutSwitchLocked = computed(() => stationLayoutBound.value && !canConfigure.value)
+const assignedLayoutName = computed(() => layouts.value.find(item => item.id === assignedLayoutId.value)?.name ?? station.value?.layoutName ?? `#${assignedLayoutId.value ?? ''}`)
+const layoutSelectTip = computed(() => {
+  if (layoutSwitchLocked.value) return tr('workbenchTips.runtimeLayoutLocked', [assignedLayoutName.value])
+  if (temporaryLayout.value) return tr('consoleUx.layoutTemporary', [assignedLayoutName.value])
+  return tr('workbenchTips.runtimeLayout')
+})
+async function selectLayout(id: number): Promise<void> {
+  if (id === layout.value?.id) return
+  if (stationLayoutBound.value && id !== assignedLayoutId.value) {
+    // 绑定工作站后默认锁定分配布局；只有具备全局配置权限的用户可在确认后临时切换。
+    if (!canConfigure.value) return
+    const targetName = layouts.value.find(item => item.id === id)?.name ?? `#${id}`
+    try {
+      await ElMessageBox.confirm(
+        tr('consoleUx.layoutSwitchConfirm', [station.value?.name ?? '', assignedLayoutName.value, targetName]),
+        tr('consoleUx.layoutSwitchTitle'),
+        { type: 'warning', confirmButtonText: tr('consoleUx.layoutSwitchConfirmButton'), cancelButtonText: tr('common.cancel') }
+      )
+    } catch { return }
+  }
   let remembered = 0
   try {
     const saved = Number(localStorage.getItem(monitorMemoryKey(id)))
@@ -292,6 +344,7 @@ function selectLayout(id: number): void {
   } catch { /* a layout without a saved display opens on the first one */ }
   void router.push(`/console/${id}?monitor=${remembered}`)
 }
+function returnAssignedLayout(): void { void router.push('/console') }
 watch([monitorIndex, () => layout.value?.id], () => {
   const id = Number(route.params.layoutId)
   if (props.previewLayout || !layout.value || layout.value.id !== id) return
@@ -352,6 +405,8 @@ function runMore(command: string | number): void {
   else if (command === 'monitors') void monitorWindows.value?.prepare()
   else if (command === 'fullscreen') toggleFullscreen()
   else if (command === 'overview') void router.push('/overview')
+  else if (command === 'handover') void router.push({ name: 'handover' })
+  else if (command === 'annunciator') void router.push({ name: 'annunciators' })
 }
 function openMonitorsFromMore(): void {
   moreOpen.value = false
@@ -416,15 +471,19 @@ async function load(): Promise<void> {
     const hasBinding = localStorage.getItem(WORKSTATION_ID_KEY) != null || !!binding.name
     station.value = null
     layout.value = null
+    let lockedToAssigned = false
     if (hasBinding) {
       try {
         const resolved = await hmiLayoutApi.resolveLocal()
         if (!isCurrent()) return
         if (!resolved) throw new Error(tr('layoutMonitor.stationFailed'))
         station.value = resolved.workstation
-        if (!requestedLayoutId) {
-          if (!resolved.layout) throw new Error(tr('layoutMonitor.unassigned'))
-          layout.value = resolved.layout
+        // 绑定工作站且没有全局配置权限时，始终锁定到分配布局；即使地址栏带了其它布局编号也不允许临时切换。
+        lockedToAssigned = !canConfigure.value && resolved.workstation.layoutId != null
+        if (!requestedLayoutId || lockedToAssigned) {
+          if (!resolved.layout && resolved.workstation.layoutId == null) throw new Error(tr('layoutMonitor.unassigned'))
+          layout.value = resolved.layout ?? layouts.value.find(item => item.id === resolved.workstation.layoutId) ?? null
+          if (!layout.value) throw new Error(tr('layoutMonitor.unassigned'))
         }
       } catch (e) {
         if (!isCurrent()) return
@@ -432,7 +491,7 @@ async function load(): Promise<void> {
         clientError.value = errorMessage(e, tr('layoutMonitor.stationFailed'))
       }
     }
-    if (requestedLayoutId) {
+    if (requestedLayoutId && !lockedToAssigned) {
       const id = Number(requestedLayoutId)
       layout.value = layouts.value.find(item => item.id === id) ?? null
       if (!layout.value) throw new Error(tr('layoutMonitor.notFound'))
@@ -486,6 +545,18 @@ async function checkVersion(): Promise<void> {
     if (!disposed && layout.value === current) pendingLayout.value = full
   } catch (e) { if (!disposed && layout.value === current) versionError.value = errorMessage(e, tr('layoutMonitor.versionFailed')) }
 }
+const updateAssessment = computed(() => layout.value && pendingLayout.value ? assessLayoutUpdate(layout.value, pendingLayout.value, monitorIndex.value) : null)
+const updateDanger = computed(() => updateAssessment.value?.risk === 'danger')
+const updateDangerDetail = computed(() => {
+  const assessment = updateAssessment.value
+  if (!assessment || assessment.risk !== 'danger') return ''
+  const parts: string[] = []
+  if (assessment.monitorRemoved) parts.push(tr('consoleUx.updateMonitorRemoved'))
+  if (assessment.closedRegions.length) parts.push(tr('consoleUx.updateClosedRegions', [assessment.closedRegions.join('、')]))
+  if (assessment.changedRegions.length) parts.push(tr('consoleUx.updateChangedRegions', [assessment.changedRegions.join('、')]))
+  parts.push(tr('consoleUx.updateDangerHint'))
+  return parts.join(' ')
+})
 async function applyUpdate(): Promise<void> {
   const next = pendingLayout.value
   if (!layout.value || !next) return
@@ -495,10 +566,19 @@ async function applyUpdate(): Promise<void> {
   const label = (region: { title?: string | null; id: string }) => region.title || region.id
   const kept = currentScreens.filter(region => nextIds.has(region.id)).map(label)
   const closed = currentScreens.filter(region => !nextIds.has(region.id)).map(label)
+  const detail = `${tr('layoutMonitor.applyConfirm')}\n${tr('consoleUx.applyDetail', [kept.join('、') || tr('consoleUx.none'), closed.join('、') || tr('consoleUx.none')])}`
+  const danger = updateAssessment.value?.risk === 'danger'
   try {
-    await ElMessageBox.confirm(
-      `${tr('layoutMonitor.applyConfirm')}\n${tr('consoleUx.applyDetail', [kept.join('、') || tr('consoleUx.none'), closed.join('、') || tr('consoleUx.none')])}`,
-      tr('layoutMonitor.applyUpdate'), { type: 'warning' })
+    if (danger) {
+      // 危险更新：必须明确选择确认或取消，不能点遮罩或按 Esc 顺手略过。
+      await ElMessageBox.confirm(
+        `${tr('consoleUx.updateDangerTitle', [next.revision])}\n${updateDangerDetail.value}\n${detail}`,
+        tr('consoleUx.updateDangerConfirmTitle'),
+        { type: 'error', confirmButtonText: tr('consoleUx.updateDangerConfirmButton'), cancelButtonText: tr('common.cancel'), closeOnClickModal: false, closeOnPressEscape: false, showClose: false, distinguishCancelAndClose: true }
+      )
+    } else {
+      await ElMessageBox.confirm(detail, tr('layoutMonitor.applyUpdate'), { type: 'warning' })
+    }
   } catch { return }
   const snapshot = new Map<string, { stack: number[]; index: number }>()
   for (const region of currentScreens) {
@@ -604,20 +684,24 @@ function commitAlarmPushes(items: AlarmEvent[]): void {
   alarmListAt.value = Date.now()
 }
 function acceptAlarmPush(alarm: AlarmEvent): void {
-  if (!alarmListReady || alarmsRefreshing) queuedAlarmPushes.push(alarm)
+  if (!alarmListReady || alarmsRefreshing) enqueueConsoleAlarmPush(queuedAlarmPushes, alarm, ALARM_LIMIT)
   else commitAlarmPushes([alarm])
 }
 function flushQueuedAlarmPushes(): void {
   if (!queuedAlarmPushes.length) return
   commitAlarmPushes(queuedAlarmPushes.splice(0))
 }
-async function refreshAlarms(): Promise<void> {
-  if (alarmsRefreshing || disposed) return
+let reconnectRefreshQueued = false
+async function refreshAlarms(force = false): Promise<void> {
+  if (alarmsRefreshing || disposed) {
+    if (force && alarmsRefreshing && !disposed) reconnectRefreshQueued = true
+    return
+  }
   alarmsRefreshing = true
   try {
     const [list, sum] = await Promise.allSettled([
-      // 与各区域画面共用同一份活动报警缓存：N 个区域同时刷新只发一次请求。
-      refreshActiveAlarms(2500),
+      // 与各区域画面共用同一份活动报警缓存：N 个区域同时刷新只发一次请求。重连时跳过缓存强制取最新快照。
+      refreshActiveAlarms(force ? 0 : 2500),
       alarmApi.summary()
     ])
     if (disposed) return
@@ -633,6 +717,10 @@ async function refreshAlarms(): Promise<void> {
   } finally {
     alarmsRefreshing = false
     if (!disposed && alarmListReady) flushQueuedAlarmPushes()
+    if (!disposed && reconnectRefreshQueued) {
+      reconnectRefreshQueued = false
+      void refreshAlarms(true)
+    }
   }
 }
 const singleAck = reactive({ visible: false, alarm: null as AlarmEvent | null, note: '', saving: false, error: '' })
@@ -681,6 +769,15 @@ function focusAlarmRow(alarm: AlarmEvent | undefined): void {
 async function focusTopAlarm(): Promise<void> {
   const alarm = topAlarm.value
   if (!alarm) return
+  const targetRegion = monitor.value?.regions.find(region =>
+    region.kind === 'alarmList' && !alarmScopeProblem(region) && alarmsFor(region).some(row => row.id === alarm.id))
+  if (!targetRegion) {
+    // 当前显示器的报警列表都按区域/设备/画面筛选且不含这条全厂最严重报警时，跳到全厂报警页并聚焦，
+    // 与横幅的全厂口径保持一致，避免在筛选列表里找不到行却没有任何反馈。
+    await openAlarmHere(alarm, true)
+    if (!props.previewLayout) void router.push({ name: 'alarms', query: { state: 'unack', focus: String(alarm.id) } })
+    return
+  }
   await openAlarmHere(alarm, true)
   focusAlarmRow(alarm)
 }
@@ -697,26 +794,65 @@ function focusAlarmSurface(): void {
 }
 function onBannerKey(event: KeyboardEvent): void {
   if (event.key !== 'ArrowDown' && event.key !== 'j' && event.key !== 'J') return
-  const region = monitor.value?.regions.find(item => item.kind === 'alarmList')
+  const top = topAlarm.value
+  const regions = monitor.value?.regions.filter(item => item.kind === 'alarmList') ?? []
+  const region = regions.find(item => !alarmScopeProblem(item) && (!top || alarmsFor(item).some(row => row.id === top.id))) ?? regions[0]
   if (!region) return
   event.preventDefault()
-  focusAlarmRow(alarmsFor(region)[0])
+  const rows = alarmsFor(region)
+  focusAlarmRow(top && rows.some(row => row.id === top.id) ? top : rows[0])
 }
 const ackBusy = ref(false)
+const ackCancel = ref(false)
+const ackProgress = ref('')
+const ackOutcome = ref<AlarmBatchOutcome | null>(null)
+const ackRegionId = ref('')
+function skippedCriticalFor(region: HmiRegion): number {
+  return alarmsFor(region).filter(alarm => !alarm.ackTs && alarm.level === 'Critical' && canAckAlarm(alarm)).length
+}
+function stopConsoleAck(): void { ackCancel.value = true }
+function dismissConsoleOutcome(): void { ackOutcome.value = null }
 async function ackVisible(region: HmiRegion): Promise<void> {
   const rows = ackableFor(region)
   if (!rows.length || alarmsUnavailable.value || ackBusy.value || singleAck.visible || singleAck.saving) return
-  try { await ElMessageBox.confirm(tr('consoleUx.ackVisibleConfirm', [rows.length]), tr('consoleUx.ackVisible'), { type: 'warning' }) }
-  catch { return }
-  ackBusy.value = true
+  const ids = new Set(rows.map(row => row.id))
+  const skipped = skippedCriticalFor(region)
+  const scopeName = alarmScopeLabel(region) || region.title || region.id
+  const scopeLabel = tr('consoleUx.thisRegion', [scopeName])
   try {
-    const failed: string[] = []
-    for (const alarm of rows) {
-      try { await alarmApi.ack(alarm.id) } catch (error) { failed.push(errorMessage(error, alarmMessage(alarm))) }
+    await ElMessageBox.confirm(
+      tr('consoleUx.ackVisibleConfirm', [scopeLabel, rows.length, skipped]),
+      tr('consoleUx.ackVisible'),
+      { type: 'warning' }
+    )
+  } catch { return }
+  if (disposed || alarmsUnavailable.value) return
+  ackBusy.value = true
+  ackCancel.value = false
+  ackProgress.value = ''
+  ackOutcome.value = null
+  ackRegionId.value = region.id
+  ackError.value = ''
+  try {
+    const outcome = await runAlarmAckBatch({
+      targets: ackableFor(region).filter(row => ids.has(row.id)),
+      note: '',
+      skipped,
+      onProgress: (p) => { ackProgress.value = tr('alarmsView.batchAckProgress', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : '']) },
+      shouldStop: () => ackCancel.value,
+      isAborted: () => disposed
+    })
+    if (disposed) return
+    ackOutcome.value = outcome
+    if (outcome.failed.length === 0 && outcome.timeouts.length === 0 && !outcome.canceled) {
+      ElMessage.success(tr('alarmsView.batchAckSummary', [outcome.ok, outcome.active, outcome.recovered]))
     }
-    ackError.value = failed.length ? tr('consoleUx.ackVisiblePartial', [failed.length, failed.slice(0, 3).join('、')]) : ''
     await refreshAlarms()
-  } finally { ackBusy.value = false }
+  } finally {
+    ackBusy.value = false
+    ackProgress.value = ''
+    ackCancel.value = false
+  }
 }
 async function silenceBanner(): Promise<void> {
   if (controlBlockedOnMobile()) { silenceError.value = tr('screenRuntime.mobileControlBlocked'); return }
@@ -846,12 +982,23 @@ async function detach(screenId: number, faceplateKey?: number): Promise<void> {
   monitorNotice.value = available.notice
   pendingScreen.value = screenId
   pendingFaceplate.value = faceplateKey ?? null
-  pickIndex.value = Math.min(1, monitors.value.length - 1)
+  const saved = readLastNumber('detach_monitor')
+  pickIndex.value = saved != null && saved >= 0 && saved < monitors.value.length ? saved : Math.min(1, monitors.value.length - 1)
   monitorPick.value = true
 }
 function confirmDetach(): void {
   if (pendingScreen.value == null) return
-  if (!openOnMonitor(`/kiosk/screens/${pendingScreen.value}${monitorMode.value ? '?monitorOnly=1' : ''}`, `scada-screen-${pendingScreen.value}`, monitors.value[pickIndex.value])) {
+  const screenId = pendingScreen.value
+  const monitor = monitors.value[pickIndex.value]
+  rememberNumber('detach_monitor', pickIndex.value)
+  const opened = openOnMonitor(`/kiosk/screens/${screenId}${monitorMode.value ? '?monitorOnly=1' : ''}`, `scada-screen-${screenId}`, monitor)
+  const tracked = trackPopupWindow(`screen:${screenId}`, {
+    kind: 'screen',
+    label: screenName(screenId),
+    monitorLabel: monitor ? `${monitor.label} (${monitor.width}×${monitor.height})` : tr('layoutMonitor.regularWindow'),
+    handle: opened
+  })
+  if (!tracked) {
     windowError.value = tr('consoleView.browserBlockedNewWindowAllow')
     return
   }
@@ -859,6 +1006,11 @@ function confirmDetach(): void {
   pendingFaceplate.value = null
   monitorPick.value = false
 }
+const popupWindows = trackedPopupWindows
+function focusPopup(key: string): void {
+  if (!focusPopupWindow(key)) ElMessage.warning(tr('monitorImprovements.focusFailed'))
+}
+function dismissPopup(key: string): void { dismissPopupWindow(key) }
 function toggleFullscreen(): void { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.() }
 function syncPreferences(event: StorageEvent): void {
   if (props.previewLayout) return
@@ -870,7 +1022,13 @@ function syncPreferences(event: StorageEvent): void {
 usePolling(refreshAlarms, CONSOLE_ALARM_RECONCILE_MS)
 usePolling(checkVersion, 10000)
 usePolling(refreshHealth, 30000, { immediate: true })
-const disposeHealthReconnect = onHubReconnected(() => { void refreshHealth(); void refreshAlarms() })
+usePolling(refreshPopupWindows, 1000)
+const disposeHealthReconnect = onHubReconnected(() => {
+  // 重连后丢弃断线期间排队的旧推送并跳过缓存强制刷新，避免旧条目混入恢复后的列表。
+  queuedAlarmPushes.length = 0
+  void refreshHealth()
+  void refreshAlarms(true)
+})
 const disposeAlarmPush = onHubEvent<{ action?: string; alarm?: AlarmEvent }>('alarm', (payload) => {
   if (payload?.alarm) acceptAlarmPush(payload.alarm)
 })
@@ -929,6 +1087,14 @@ onBeforeUnmount(() => {
 .spacer { flex: 1; }
 .layout-select { width: 180px; }
 .update-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 10px; font-size: 12px; background: var(--console-warning-bg); }
+.update-notice.is-danger { background: #5c2020; color: var(--console-danger-ink); border-bottom: 1px solid #7d3535; }
+.update-notice.is-danger strong { color: #ffe1e1; }
+.update-danger-detail { flex: 1 1 240px; overflow-wrap: anywhere; }
+.banner-scope { display: inline-block; padding: 0 5px; border: 1px solid currentColor; border-radius: 3px; font-size: 11px; line-height: 18px; white-space: nowrap; opacity: 0.9; }
+.console-popup-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.console-popup-item { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.console-popup-meta { display: flex; flex-direction: column; min-width: 0; flex: 1 1 120px; }
+.console-popup-meta span { color: var(--scada-text-muted); font-size: 11px; overflow-wrap: anywhere; }
 .missed-critical-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; font-size: 12px; background: #5c2020; color: var(--console-danger-ink); }
 .console-status { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 4px 10px; background: var(--console-notice-bg); color: var(--console-notice-ink); font-size: 12px; }
 .console-status-item { margin: 0; overflow-wrap: anywhere; }

@@ -220,9 +220,19 @@ public static class RecipeEndpoints
             var keys = aParams.Select(x => x.Key).Concat(bParams.Select(x => x.Key)).Distinct().ToList();
             var rows = keys.Select(k =>
             {
-                var p = aParams.FirstOrDefault(x => x.Key == k) ?? bParams.First(x => x.Key == k);
+                var leftParam = aParams.FirstOrDefault(x => x.Key == k);
+                var rightParam = bParams.FirstOrDefault(x => x.Key == k);
+                var p = leftParam ?? rightParam!;
                 double? l = aValues.TryGetValue(k, out var lv) ? lv : null; var r = bValues.GetValueOrDefault(k);
-                return new { key = k, name = p.Name, unit = p.Unit, tagId = p.TagId, left = l, right = r, different = l is null || r is null || Math.Abs(l.Value - r.Value) > 1e-9 };
+                var different = l is null || r is null || Math.Abs(l.Value - r.Value) > 1e-9
+                    || leftParam?.Unit != rightParam?.Unit || leftParam?.TagId != rightParam?.TagId;
+                return new
+                {
+                    key = k, name = p.Name, unit = p.Unit, tagId = p.TagId,
+                    leftUnit = leftParam?.Unit, rightUnit = rightParam?.Unit,
+                    leftTagId = leftParam?.TagId, rightTagId = rightParam?.TagId,
+                    left = l, right = r, different
+                };
             }).ToList();
             return Results.Ok(new { leftLabel = $"{a.Value.R.Name} v{a.Value.V.Version}", rightLabel = bLabel, rows, differences = rows.Count(x => x.different) });
         });
@@ -296,22 +306,26 @@ public static class RecipeEndpoints
             if (recipeId is int r) query = query.Where(x => x.RecipeId == r);
             if (access.AreasWith(Permission.View) is { } areas) { var allowed = areas.ToArray(); query = query.Where(x => allowed.Contains(x.AreaId)); }
             if (attentionOnly == true)
-                query = query.Where(x => x.Status == RecipeDownloadStatus.PartiallyApplied
-                    || (x.Status == RecipeDownloadStatus.Failed || x.Status == RecipeDownloadStatus.Aborted) && x.Written > 0);
+                query = query.Where(x => x.VerifyResolvedTs == null && (x.Status == RecipeDownloadStatus.PartiallyApplied
+                    || (x.Status == RecipeDownloadStatus.Failed || x.Status == RecipeDownloadStatus.Aborted) && x.Written > 0));
             if (before is int cursor) query = query.Where(x => x.Id < cursor);
             var rows = await query.OrderByDescending(x => x.Id).Take(201).ToListAsync(ct);
             var more = rows.Count > 200;
             if (more) rows.RemoveAt(rows.Count - 1);
             EndpointHelpers.MarkPage(http, more, rows.Count > 0 ? rows[^1].Id : null);
-            return Results.Ok(rows.Select(DownloadView));
+            return Results.Ok(rows.Select(x => DownloadView(x)));
         });
         group.MapGet("/downloads/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var d = await runtime.RecipeDownloads.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-            return d is null || !(await http.GetAccessAsync()).Has(Permission.View, d.AreaId) ? Results.NotFound() : Results.Ok(DownloadView(d));
+            if (d is null || !(await http.GetAccessAsync()).Has(Permission.View, d.AreaId)) return Results.NotFound();
+            var history = await runtime.RecipeDownloadVerifications.AsNoTracking()
+                .Where(x => x.RecipeDownloadId == id).OrderByDescending(x => x.Id).Take(50).ToListAsync(ct);
+            return Results.Ok(DownloadView(d, history));
         }).Produces<Dictionary<string, object?>>();
+        // 核对只追加记录，不覆盖历史；未解决/待核实保持问题开启，下一班可继续追加。只有“现场一致/已按现场处理”才关闭问题。
         group.MapPost("/downloads/{id:int}/verify", async (int id, RecipeVerifyRequest request, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -320,30 +334,45 @@ public static class RecipeEndpoints
             var access = await http.GetAccessAsync();
             if (!access.Has(Permission.Control, d.AreaId))
                 return await Audit.ForbidAsync(http, $"核对配方下发 #{id}", "无该区域的控制权限", "RecipeDownload", id);
-            if (d.VerifiedTs is not null) return Results.Conflict(new { message = "该下发记录已核对" });
+            if (d.VerifyResolvedTs is not null) return Results.Conflict(new { message = "该下发记录的问题已关闭" });
             var results = RecipeService.Results(d);
-            if (d.Status != RecipeDownloadStatus.PartiallyApplied && !results.Any(x => x.Status == "unknown"))
+            var partiallyWritten = d.Status is RecipeDownloadStatus.Failed or RecipeDownloadStatus.Aborted && d.Written > 0;
+            if (d.Status != RecipeDownloadStatus.PartiallyApplied && !partiallyWritten && !results.Any(x => x.Status == "unknown"))
                 return Results.Conflict(new { message = "仅部分下发或结果未知的记录需要人工核对" });
-            if (request.Result is not (RecipeVerifyResult.Matched or RecipeVerifyResult.Adjusted or RecipeVerifyResult.Unresolved))
+            if (request.Result is not (RecipeVerifyResult.Matched or RecipeVerifyResult.Adjusted or RecipeVerifyResult.Unresolved or RecipeVerifyResult.Pending))
                 return EndpointHelpers.BadRequest("请选择核对结果");
             var note = request.Note?.Trim();
             if (note?.Length > 500) return EndpointHelpers.BadRequest("核对说明最多 500 字");
+            // 没有可靠回读（unknown/failed 或 done 但缺回读）时，不允许不写依据就默认“现场一致”。
+            var hasUnreliableReadBack = results.Any(x => x.ReadBack is null && x.Status is "unknown" or "failed" or "done");
             if (request.Result is not RecipeVerifyResult.Matched && string.IsNullOrEmpty(note))
-                return EndpointHelpers.BadRequest("请填写现场处理说明");
-            d.VerifiedByUserId = ControlEndpoints.Actor(http).UserId;
-            d.VerifiedBy = http.User.GetUserName();
-            d.VerifiedTs = ScadaTime.NowMs();
+                return EndpointHelpers.BadRequest("请填写现场处理说明或核对依据");
+            if (request.Result is RecipeVerifyResult.Matched && hasUnreliableReadBack && string.IsNullOrEmpty(note))
+                return EndpointHelpers.BadRequest("存在没有可靠回读的参数，记录“现场一致”时必须填写核对依据");
+            var now = ScadaTime.NowMs();
+            var user = http.User.GetUserName();
+            var userId = ControlEndpoints.Actor(http).UserId;
+            runtime.RecipeDownloadVerifications.Add(new RecipeDownloadVerification
+            {
+                RecipeDownloadId = id, Ts = now, UserId = userId, UserName = user, Result = request.Result, Note = note
+            });
+            d.VerifiedByUserId = userId;
+            d.VerifiedBy = user;
+            d.VerifiedTs = now;
             d.VerifyResult = request.Result;
             d.VerifyNote = note;
+            if (request.Result is RecipeVerifyResult.Matched or RecipeVerifyResult.Adjusted) d.VerifyResolvedTs = now;
             runtime.OperationLogs.Add(new OperationLog
             {
-                UserId = d.VerifiedByUserId, UserName = d.VerifiedBy, Ts = d.VerifiedTs.Value,
+                UserId = userId, UserName = user, Ts = now,
                 Action = $"核对配方下发 #{id}（{RecipeService.Label(d.Status)}）",
                 Result = $"{VerifyLabel(request.Result)}：{(string.IsNullOrEmpty(note) ? "现场与目标一致" : note)}",
                 TargetType = "RecipeDownload", TargetId = id.ToString(CultureInfo.InvariantCulture)
             });
             await runtime.SaveChangesAsync(ct);
-            return Results.Ok(DownloadView(d));
+            var history = await runtime.RecipeDownloadVerifications.AsNoTracking()
+                .Where(x => x.RecipeDownloadId == id).OrderByDescending(x => x.Id).Take(50).ToListAsync(ct);
+            return Results.Ok(DownloadView(d, history));
         }).RequireAuthorization(AccessPolicies.Control).MarkConfigurationWrite().Produces<Dictionary<string, object?>>();
         group.MapPost("/downloads/{id:int}/abort", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, RecipeService recipes, CancellationToken ct) =>
         {
@@ -504,9 +533,12 @@ public static class RecipeEndpoints
         parameters = RecipeService.Parameters(v, template), v.PublishedTs, v.PublishedBy, v.RetiredTs, v.RetiredBy,
         values = RecipeService.Values(v), batchCount
     };
-    public static object DownloadView(RecipeDownload d)
+    public static object DownloadView(RecipeDownload d, IReadOnlyList<RecipeDownloadVerification>? verifications = null)
     {
         var results = RecipeService.Results(d);
+        var needsFieldCheck = d.Status == RecipeDownloadStatus.PartiallyApplied
+            || d.Status is RecipeDownloadStatus.Failed or RecipeDownloadStatus.Aborted && d.Written > 0
+            || results.Any(x => x.Status == "unknown");
         return new
         {
             d.Id, d.RecipeId, d.RecipeName, d.Version, d.TemplateId, d.AreaId, status = d.Status.ToString(), statusLabel = RecipeService.Label(d.Status), d.RequestedBy, d.ApprovedBy, d.ApprovalId,
@@ -515,8 +547,11 @@ public static class RecipeEndpoints
             unknownCount = results.Count(x => x.Status == "unknown"),
             failedCount = results.Count(x => x.Status == "failed"),
             skippedCount = results.Count(x => x.Status is "skipped" or "pending"),
-            needsFieldCheck = d.Status == RecipeDownloadStatus.PartiallyApplied || results.Any(x => x.Status == "unknown"),
-            d.VerifiedBy, d.VerifiedTs, verifyResult = d.VerifyResult.ToString(), d.VerifyNote
+            needsFieldCheck,
+            needsVerification = needsFieldCheck && d.VerifyResolvedTs == null,
+            d.VerifyResolvedTs,
+            d.VerifiedBy, d.VerifiedTs, verifyResult = d.VerifyResult.ToString(), d.VerifyNote,
+            verifications = (verifications ?? []).Select(x => new { x.Id, x.Ts, x.UserName, result = x.Result.ToString(), x.Note })
         };
     }
     private static string VerifyLabel(RecipeVerifyResult result) => result switch
@@ -524,6 +559,7 @@ public static class RecipeEndpoints
         RecipeVerifyResult.Matched => "现场一致",
         RecipeVerifyResult.Adjusted => "已按现场处理",
         RecipeVerifyResult.Unresolved => "仍未解决",
+        RecipeVerifyResult.Pending => "待核实",
         _ => "未核对"
     };
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();

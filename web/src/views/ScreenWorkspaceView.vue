@@ -44,6 +44,24 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <el-button :icon="Bell" :class="{ 'ws-alarm-entry': alarmSummaryTotal > 0 }" data-test="workspace-alarm-summary" @click="openAlarmSummary">
+          {{ $t('workspace.alarmSummary') }}<span v-if="alarmSummaryTotal" class="ws-alarm-total" data-test="workspace-alarm-summary-count">{{ alarmSummaryTotal }}</span>
+        </el-button>
+        <el-dropdown trigger="click" popper-class="ws-presets-popper" @command="onPresetCommand">
+          <el-button :icon="FolderOpened" data-test="workspace-presets">{{ $t('workspace.presets') }}</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="preset in presets" :key="preset.id" :command="`apply:${preset.id}`" data-test="workspace-preset-option">
+                <span class="ws-preset-name">{{ preset.name }}</span>
+                <el-tag v-if="preset.id === defaultPresetId" size="small" type="success" class="tag-quiet ws-preset-badge">{{ $t('workspace.presetsDefault') }}</el-tag>
+                <span class="ws-all-id">{{ preset.screens.length }}</span>
+              </el-dropdown-item>
+              <el-dropdown-item v-if="!presets.length" disabled data-test="workspace-preset-empty">{{ $t('workspace.presetsEmpty') }}</el-dropdown-item>
+              <el-dropdown-item :divided="presets.length > 0" command="save" :disabled="!tabs.length" data-test="workspace-preset-save">{{ $t('workspace.presetsSave') }}</el-dropdown-item>
+              <el-dropdown-item divided command="manage" data-test="workspace-presets-manage">{{ $t('workspace.presetsManage') }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button type="primary" :icon="Plus" data-test="workspace-open" @click="openCatalog">{{ $t('workspace.openScreen') }}</el-button>
         <span class="muted tiny ws-shortcuts">{{ $t('workspace.shortcuts') }}</span>
       </div>
@@ -53,6 +71,7 @@
       <el-button link type="primary" @click="loadScreens">{{ $t('workspace.retry') }}</el-button>
     </el-alert>
     <el-alert v-if="notice" :title="notice" type="warning" closable show-icon data-test="workspace-notice" @close="notice = ''" />
+    <el-alert v-if="gridOverflowCount" :title="$t('workspace.grid2Overflow', [gridOverflowCount])" type="warning" :closable="false" show-icon data-test="workspace-grid-overflow" />
 
     <div ref="tabStrip" class="ws-tabs" role="tablist" :aria-label="$t('workspace.title')" data-test="workspace-tabs" @wheel="onTabsWheel" @dblclick.self="openCatalog">
       <div
@@ -81,11 +100,18 @@
         <span v-if="tab.pinned" class="ws-tab-pin" data-test="workspace-pin-icon" :title="$t('workspace.pinned')"><el-icon><StarFilled /></el-icon></span>
         <span class="ws-tab-name" :title="tab.name">{{ tab.name }}</span>
         <span class="ws-tab-id">#{{ tab.screenId }}</span>
+        <span v-if="tabLockouts(tab).length" class="ws-tab-lockout" :class="{ 'is-no-operate': tabLockOutNoOperate(tab) }" :title="tabLockoutTitle(tab)" data-test="workspace-tab-lockout">{{ tabLockoutSummary(tab) }}</span>
         <button
           v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button"
           :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
           :aria-label="tabAlarmTitle(tab)" data-test="workspace-tab-alarm" @click.stop="openScreenAlarms(tab)">{{ tabAlarmBadgeText(tabAlarmSummary(tab)) }}</button>
-        <span v-if="tab.key !== activeKey && cachePages" class="ws-tab-paused" :title="$t('workspace.backgroundPaused')" aria-hidden="true">Ⅱ</span>
+        <span
+          v-if="tabTrustViews[tab.key]" class="ws-tab-paused ws-tab-trust"
+          :class="`is-${tabTrustViews[tab.key]?.level}`"
+          :title="tabTrustTitle(tab)" :aria-label="tabTrustTitle(tab)"
+          :data-trust-state="tabTrustViews[tab.key]?.state ?? 'paused'"
+          data-test="workspace-tab-trust"
+        >{{ tabTrustViews[tab.key]?.icon === 'warn' ? '⚠' : 'Ⅱ' }}</span>
         <span
           v-if="!tab.pinned"
           class="ws-tab-close"
@@ -130,6 +156,7 @@
             :highlight-tag-ids="highlightTagsFor(tab.key)"
             @navigate="onNavigate"
             @screen-loaded="screen => onScreenLoaded(tab.key, screen)"
+            @data-trust="snapshot => onDataTrust(tab.key, snapshot)"
           />
         </div>
       </template>
@@ -146,6 +173,7 @@
           <header class="ws-cell-head" @click="activate(tab.key)">
             <span class="ws-cell-name" :title="tab.name">{{ tab.name }}</span>
             <span class="ws-tab-id">#{{ tab.screenId }}</span>
+            <span v-if="tabLockouts(tab).length" class="ws-tab-lockout" :class="{ 'is-no-operate': tabLockOutNoOperate(tab) }" :title="tabLockoutTitle(tab)" data-test="workspace-cell-lockout">{{ tabLockoutSummary(tab) }}</span>
             <button
               v-if="tabAlarmBadgeText(tabAlarmSummary(tab))" type="button" class="ws-tab-alarm is-button"
               :class="{ 'is-incomplete': tabAlarmSummary(tab).incomplete }" :title="tabAlarmTitle(tab)"
@@ -161,6 +189,7 @@
             :highlight-tag-ids="highlightTagsFor(tab.key)"
             @navigate="onNavigate"
             @screen-loaded="screen => onScreenLoaded(tab.key, screen)"
+            @data-trust="snapshot => onDataTrust(tab.key, snapshot)"
           />
         </section>
         <button v-if="gridTabs.length < gridSize" type="button" class="ws-cell is-empty" data-test="workspace-grid-empty" @click="openCatalog">
@@ -213,6 +242,69 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="presetsVisible" :title="$t('workspace.presetsManage')" width="680px" destroy-on-close data-test="workspace-presets-dialog">
+      <div class="ws-preset-save-row">
+        <el-input
+          v-model="presetName" :maxlength="MAX_PRESET_NAME" :placeholder="$t('workspace.presetsNamePlaceholder')"
+          :aria-label="$t('workspace.presetsNamePlaceholder')" data-test="workspace-preset-name" @keyup.enter="savePresetFromDialog"
+        />
+        <el-button type="primary" :disabled="!tabs.length" data-test="workspace-preset-save-current" @click="savePresetFromDialog">{{ $t('workspace.presetsSaveCurrent') }}</el-button>
+      </div>
+      <p class="muted tiny">{{ $t('workspace.presetsDefaultHint') }}</p>
+      <el-alert v-if="presetError" :title="presetError" type="warning" :closable="false" show-icon data-test="workspace-preset-error" />
+      <div v-if="presets.length" class="ws-preset-list">
+        <div v-for="preset in presets" :key="preset.id" class="ws-preset-row" data-test="workspace-preset-row">
+          <div class="ws-preset-info">
+            <div class="ws-preset-title">
+              <strong>{{ preset.name }}</strong>
+              <el-tag v-if="preset.id === defaultPresetId" size="small" type="success" class="tag-quiet">{{ $t('workspace.presetsDefault') }}</el-tag>
+              <span class="muted tiny">{{ $t('workspace.presetsMeta', [preset.screens.length, layoutLabel(preset.layout)]) }}</span>
+            </div>
+            <span class="muted tiny ws-preset-screens" :title="presetScreenNames(preset)">{{ presetScreenNames(preset) }}</span>
+          </div>
+          <div class="ws-preset-actions">
+            <el-button size="small" type="primary" plain data-test="workspace-preset-apply" @click="applyPresetFromDialog(preset.id)">{{ $t('workspace.presetsApply') }}</el-button>
+            <el-button size="small" data-test="workspace-preset-default" @click="toggleDefaultPreset(preset.id)">{{ preset.id === defaultPresetId ? $t('workspace.presetsUnsetDefault') : $t('workspace.presetsSetDefault') }}</el-button>
+            <el-button size="small" type="danger" plain data-test="workspace-preset-delete" @click="deletePreset(preset)">{{ $t('workspace.presetsDelete') }}</el-button>
+          </div>
+        </div>
+      </div>
+      <el-empty v-else :description="$t('workspace.presetsEmpty')" :image-size="70" data-test="workspace-presets-empty" />
+      <template #footer>
+        <el-button @click="presetsVisible = false">{{ $t('workspace.closeDialog') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="alarmSummaryVisible" :title="$t('workspace.alarmSummaryTitle')" width="680px" destroy-on-close data-test="workspace-alarm-summary-dialog">
+      <el-alert v-if="alarmSummaryIssue" :title="alarmSummaryIssue" type="warning" :closable="false" show-icon data-test="workspace-alarm-summary-incomplete" />
+      <div v-if="alarmSummaryGroups.length" class="ws-summary-groups">
+        <section v-for="group in alarmSummaryGroups" :key="group.tab.key" class="ws-summary-group" :data-test="`workspace-summary-group-${group.tab.screenId}`">
+          <header class="ws-summary-head">
+            <strong>{{ group.tab.name }}</strong>
+            <span class="ws-tab-id">#{{ group.tab.screenId }}</span>
+            <span v-if="group.summary.count" class="ws-summary-count">{{ $t('workspace.alarmSummaryGroupCount', [group.summary.count]) }}</span>
+            <span v-if="group.summary.reason" class="ws-summary-incomplete">{{ alarmReasonText(group.summary.reason) }}</span>
+            <el-button v-if="group.summary.reason === 'prefetch-failed'" size="small" link type="primary" data-test="workspace-summary-retry-tags" @click="retryTabTags(group.tab)">{{ $t('workspaceAlarms.retryBindings') }}</el-button>
+            <el-button size="small" link type="primary" class="ws-summary-locate" data-test="workspace-summary-locate" @click="locateSummaryTab(group.tab)">{{ $t('workspace.alarmSummaryLocate') }}</el-button>
+          </header>
+          <ul v-if="group.summary.alarms.length" class="ws-alarm-list">
+            <li v-for="alarm in group.summary.alarms" :key="alarm.id">
+              <button type="button" class="ws-alarm-item ws-summary-alarm" :data-test="`workspace-summary-alarm-${alarm.id}`" @click="locateSummaryAlarm(group.tab, alarm)">
+                <span class="ws-summary-level">{{ levelLabel(alarm.level) }}</span>
+                <span class="ws-summary-message">{{ alarm.message }}</span>
+                <span class="ws-tab-id">#{{ alarm.tagId }}</span>
+              </button>
+            </li>
+          </ul>
+          <p v-else class="muted tiny ws-summary-empty">{{ alarmReasonText(group.summary.reason) }}</p>
+        </section>
+      </div>
+      <el-empty v-else :description="$t('workspace.alarmSummaryEmpty')" :image-size="70" data-test="workspace-alarm-summary-empty" />
+      <template #footer>
+        <el-button @click="alarmSummaryVisible = false">{{ $t('workspace.closeDialog') }}</el-button>
+      </template>
+    </el-dialog>
+
     <div
       v-if="menu && menuTab"
       class="ws-menu"
@@ -245,22 +337,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft, ArrowRight, Close, List, MoreFilled, Plus, Refresh, Search, StarFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Bell, Close, FolderOpened, List, MoreFilled, Plus, Refresh, Search, StarFilled } from '@element-plus/icons-vue'
 import ScreenRuntime from '../components/ScreenRuntime.vue'
 import { screenApi } from '../api/screens'
+import { tagApi } from '../api'
+import { lockoutKindLabel, lockoutsFor, useActiveLockouts } from '../composables/useControlLockouts'
 
-import { useWorkspaceAlarms } from '../composables/useWorkspaceAlarms'
+import { useWorkspaceAlarms, type WorkspaceAlarmIncomplete, type WorkspaceTabRef } from '../composables/useWorkspaceAlarms'
 import type { ScreenSummary } from '../screens/model'
 import {
-  appendHistory, closeRightTabs, createTab, cycleTab, jumpHistory, keepTabs, moveTab,
+  MAX_TABS, appendHistory, closeRightTabs, createTab, cycleTab, gridCapacity, jumpHistory, keepTabs, moveTab,
   nextTabAfterRemoval, normalizeHistory, removeTab, reorderPinned, stepHistory,
   type TabHistoryEntry, type WorkspaceLayout, type WorkspaceTab
 } from '../screens/workspaceTabs'
+import {
+  MAX_PRESET_NAME, defaultPreset, findPresetByName, parsePresetStore, removePreset, serializePresetStore,
+  setDefaultPreset, upsertPreset, validatePresetName,
+  type WorkspacePreset, type WorkspacePresetStore
+} from '../screens/workspacePresets'
+import { backgroundTrustView, type BackgroundTrustView, type WorkspaceTrustSnapshot } from '../screens/workspaceTrust'
 import { useAuthStore } from '../stores/auth'
 import { tr } from '../i18n'
+import { levelLabel } from '../utils'
 import type { AlarmEvent } from '../types'
 
 interface StoredTab {
@@ -272,17 +373,17 @@ interface StoredTab {
 }
 interface StoredState { tabs: StoredTab[]; activeIndex: number; cache: boolean; layout?: WorkspaceLayout }
 
-const MAX_TABS = 8
 const MAX_CLOSED = 10
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const screens = ref<ScreenSummary[]>([])
 const tabs = ref<WorkspaceTab[]>([])
 const activeKey = ref<number | null>(null)
 const cachePages = ref(true)
-// 单页 = 现有标签切换；grid2/grid3 = 同时显示 4/9 格（第 9 格在 8 标签上限下可作为空位）。
+// 单页 = 现有标签切换；grid2/grid3 = 同时显示 4/9 格。标签上限与 3×3 容量对齐，3×3 可填满。
 const layoutMode = ref<WorkspaceLayout>('single')
-const gridSize = computed(() => layoutMode.value === 'grid2' ? 4 : layoutMode.value === 'grid3' ? 9 : 0)
+const gridSize = computed(() => gridCapacity(layoutMode.value))
 const gridTabs = computed(() => layoutMode.value === 'single' ? [] : tabs.value.slice(0, gridSize.value))
+const gridOverflowCount = computed(() => layoutMode.value === 'grid2' ? Math.max(0, tabs.value.length - gridSize.value) : 0)
 const catalogVisible = ref(false)
 const search = ref('')
 const loading = ref(false)
@@ -293,17 +394,47 @@ const dragOverIndex = ref<number | null>(null)
 const tabStrip = ref<HTMLElement | null>(null)
 const menu = ref<{ x: number; y: number; tabKey: number } | null>(null)
 const closedStack = ref<StoredTab[]>([])
+const alarmSummaryVisible = ref(false)
+const presetsVisible = ref(false)
+const presetName = ref('')
+const presetError = ref('')
+const presetStore = ref<WorkspacePresetStore>({ presets: [], defaultId: null })
 let nextKey = 1
 // 报警摘要（标签红点）与绑定测点预取拆到 composable：视图只负责展示与交互。
-const { tabAlarmSummary, tabAlarmBadgeText, tabBoundTagIds, setTabTags } = useWorkspaceAlarms(tabs)
+const { tabAlarmSummary, tabAlarmBadgeText, tabBoundTagIds, tabTagsReady, alarmFetchIssue, pollTabAlarms, retryTabTags, setTabTags } = useWorkspaceAlarms(tabs)
+const { lockouts: activeLockouts } = useActiveLockouts()
+const workspaceTags = ref<{ id: number; deviceId: number | null }[]>([])
+const workspaceTagMap = computed(() => new Map(workspaceTags.value.map(tag => [tag.id, tag])))
+function tabLockouts(tab: WorkspaceTabRef): import('../api/control').ControlLockout[] {
+  const found = new Map<number, import('../api/control').ControlLockout>()
+  for (const tagId of tabBoundTagIds(tab)) {
+    const tag = workspaceTagMap.value.get(tagId)
+    for (const lockout of lockoutsFor({ id: tagId, deviceId: tag?.deviceId ?? null }, activeLockouts.value)) found.set(lockout.id, lockout)
+  }
+  return [...found.values()]
+}
+function tabLockOutNoOperate(tab: WorkspaceTabRef): boolean { return tabLockouts(tab).some(item => item.kind === 'NoOperate') }
+function tabLockoutSummary(tab: WorkspaceTabRef): string {
+  const list = tabLockouts(tab)
+  return list.some(item => item.kind === 'NoOperate') ? tr('controlView.doNotOperate') : lockoutKindLabel(list[0]?.kind ?? 'Maintenance')
+}
+function tabLockoutTitle(tab: WorkspaceTabRef): string {
+  return tabLockouts(tab).map(item => `${lockoutKindLabel(item.kind)}（${item.placedBy}：${item.reason}）`).join('；')
+}
+// 后台标签保留“暂停/隐藏前最后一帧”的数据可信状态；只记录实时可见时的上抛，暂停后不再更新。
+const tabTrust = reactive(new Map<number, WorkspaceTrustSnapshot & { screenId: number }>())
 
 const highlightTagMap = ref<Record<number, number[]>>({})
 function highlightTagsFor(key: number): number[] { return highlightTagMap.value[key] ?? [] }
+function alarmReasonText(reason: WorkspaceAlarmIncomplete | null): string {
+  if (reason === 'capped') return tr('workspaceAlarms.incompleteCapped')
+  if (reason === 'fetch-failed') return tr('workspaceAlarms.incompleteFetch')
+  if (reason === 'prefetch-failed') return tr('workspaceAlarms.incompletePrefetch')
+  return ''
+}
 function tabAlarmTitle(tab: Parameters<typeof tabAlarmSummary>[0]): string {
   const summary = tabAlarmSummary(tab)
-  if (summary.reason === 'capped') return tr('workspaceAlarms.incompleteCapped')
-  if (summary.reason === 'fetch-failed') return tr('workspaceAlarms.incompleteFetch')
-  if (summary.reason === 'prefetch-failed') return tr('workspaceAlarms.incompletePrefetch')
+  if (summary.reason) return alarmReasonText(summary.reason)
   return tr('workspace.tabAlarms', [summary.count])
 }
 function screenAlarmTagIds(tab: typeof tabs.value[number]): number[] {
@@ -311,24 +442,94 @@ function screenAlarmTagIds(tab: typeof tabs.value[number]): number[] {
   if (bound.length) return bound
   return [...new Set(tabAlarmSummary(tab).alarms.map(item => item.tagId).filter((id): id is number => !!id))]
 }
-function openScreenAlarms(tab: typeof tabs.value[number]): void {
-  const tagIds = screenAlarmTagIds(tab)
+async function openScreenAlarms(tab: typeof tabs.value[number]): Promise<void> {
+  let tagIds = screenAlarmTagIds(tab)
+  // 预取失败时先重试一次测点绑定，避免直接把值班员带到“全部未确认报警”。
+  if (!tagIds.length && !tabTagsReady(tab)) {
+    await retryTabTags(tab)
+    tagIds = screenAlarmTagIds(tab)
+  }
+  if (!tagIds.length && !tabTagsReady(tab)) {
+    // 仍拿不到绑定测点：必须先明确告知将回退到全部未确认报警，不能悄悄跳过筛选。
+    try {
+      await ElMessageBox.confirm(tr('workspaceAlarms.fallbackConfirm'), tr('workspaceAlarms.fallbackTitle'), {
+        type: 'warning',
+        confirmButtonText: tr('workspaceAlarms.fallbackAll'),
+        cancelButtonText: tr('common.cancel')
+      })
+    } catch {
+      return
+    }
+    void router.push({ path: '/alarms', query: { state: 'unack', workspaceFallback: '1' } })
+    return
+  }
   void router.push({ path: '/alarms', query: tagIds.length ? { state: 'unack', tagIds: tagIds.join(',') } : { state: 'unack' } })
+}
+function revealTab(tab: typeof tabs.value[number]): void {
+  // 网格里未显示的标签（如 2×2 下的第 5 个）定位时切回单页，保证目标画面真的可见。
+  if (layoutMode.value !== 'single' && !gridTabs.value.some(item => item.key === tab.key)) layoutMode.value = 'single'
+  activate(tab.key)
+  persist()
 }
 function focusTabAlarm(tab: typeof tabs.value[number], alarm: AlarmEvent): void {
   if (alarm.tagId) highlightTagMap.value = { ...highlightTagMap.value, [tab.key]: [alarm.tagId] }
-  activate(tab.key)
+  revealTab(tab)
 }
 function focusMenuAlarm(alarm: AlarmEvent): void {
   if (!menuTab.value) return
   focusTabAlarm(menuTab.value, alarm)
   menu.value = null
 }
+function locateSummaryAlarm(tab: typeof tabs.value[number], alarm: AlarmEvent): void {
+  focusTabAlarm(tab, alarm)
+  alarmSummaryVisible.value = false
+}
+function locateSummaryTab(tab: typeof tabs.value[number]): void {
+  revealTab(tab)
+  alarmSummaryVisible.value = false
+}
+
+// 后台标签可信标识：单页非活动标签、2×2 下未显示的标签都算后台；只记录实时可见时的最后一帧。
+function isTabLive(tab: WorkspaceTab): boolean {
+  if (layoutMode.value === 'single') return tab.key === activeKey.value
+  return gridTabs.value.some(item => item.key === tab.key)
+}
+function trustSnapshotFor(tab: WorkspaceTab): WorkspaceTrustSnapshot | undefined {
+  const entry = tabTrust.get(tab.key)
+  return entry && entry.screenId === tab.screenId ? entry : undefined
+}
+const tabTrustViews = computed<Record<number, BackgroundTrustView>>(() => {
+  const views: Record<number, BackgroundTrustView> = {}
+  for (const tab of tabs.value) {
+    const view = backgroundTrustView({ live: isTabLive(tab), mounted: tab.mounted, snapshot: trustSnapshotFor(tab) })
+    if (view) views[tab.key] = view
+  }
+  return views
+})
+function tabTrustTitle(tab: WorkspaceTab): string {
+  const view = tabTrustViews.value[tab.key]
+  if (!view) return ''
+  return view.stateKey ? tr(view.messageKey, [tr(view.stateKey)]) : tr(view.messageKey)
+}
+function onDataTrust(key: number, snapshot: WorkspaceTrustSnapshot): void {
+  const tab = tabs.value.find(item => item.key === key)
+  // 暂停期间运行时仍会因本地计时器把状态算成过期；后台只保留暂停前的最后一帧，切回后由运行时刷新。
+  if (!tab || !isTabLive(tab)) return
+  tabTrust.set(key, { ...snapshot, screenId: tab.screenId })
+}
 
 const storageKey = computed(() => `scada-screen-workspace:${auth.user?.id ?? auth.user?.userName ?? 'anonymous'}`)
+const presetStorageKey = computed(() => `${storageKey.value}:presets`)
+const presets = computed(() => presetStore.value.presets)
+const defaultPresetId = computed(() => presetStore.value.defaultId)
 const activeTab = computed(() => tabs.value.find(tab => tab.key === activeKey.value) ?? null)
 const menuTab = computed(() => tabs.value.find(tab => tab.key === menu.value?.tabKey) ?? null)
 const activeIndex = computed(() => tabs.value.findIndex(tab => tab.key === activeKey.value))
+const alarmSummaryGroups = computed(() => tabs.value
+  .map(tab => ({ tab, summary: tabAlarmSummary(tab) }))
+  .filter(group => group.summary.alarms.length > 0 || group.summary.reason === 'prefetch-failed'))
+const alarmSummaryTotal = computed(() => alarmSummaryGroups.value.reduce((sum, group) => sum + group.summary.alarms.length, 0))
+const alarmSummaryIssue = computed(() => alarmReasonText(alarmFetchIssue.value))
 const canGoBack = computed(() => !!activeTab.value && activeTab.value.index > 0)
 const canGoForward = computed(() => !!activeTab.value && activeTab.value.index < activeTab.value.history.length - 1)
 const filteredScreens = computed(() => {
@@ -350,6 +551,169 @@ function screenName(id: number, fallback?: string): string {
 
 function makeTab(screenId: number, name: string, history?: TabHistoryEntry[], index?: number, pinned = false): WorkspaceTab {
   return createTab(nextKey++, screenId, name, history, index, pinned)
+}
+
+function openAlarmSummary(): void {
+  alarmSummaryVisible.value = true
+  void pollTabAlarms()
+}
+
+function loadPresetStore(): void {
+  try {
+    presetStore.value = parsePresetStore(localStorage.getItem(presetStorageKey.value))
+  } catch {
+    presetStore.value = { presets: [], defaultId: null }
+  }
+}
+
+function persistPresetStore(): void {
+  try {
+    localStorage.setItem(presetStorageKey.value, serializePresetStore(presetStore.value))
+  } catch {
+    // 隐私模式或存储已满时预设只在当前页面内有效。
+  }
+}
+
+function layoutLabel(layout: WorkspaceLayout): string {
+  return layout === 'grid2' ? '2×2' : layout === 'grid3' ? '3×3' : tr('workspace.layoutSingle')
+}
+
+function presetScreenNames(preset: WorkspacePreset): string {
+  return preset.screens.map(screen => screenName(screen.screenId, screen.name)).join(', ')
+}
+
+function openPresetManager(clearName = false): void {
+  presetError.value = ''
+  if (clearName) presetName.value = ''
+  presetsVisible.value = true
+}
+
+function onPresetCommand(command: string | number | object): void {
+  if (typeof command !== 'string') return
+  if (command === 'save') openPresetManager(true)
+  else if (command === 'manage') openPresetManager()
+  else if (command.startsWith('apply:')) applyPreset(command.slice('apply:'.length))
+}
+
+function savePresetFromDialog(): void {
+  const problem = validatePresetName(presetName.value)
+  if (problem) {
+    presetError.value = tr(problem === 'empty' ? 'workspace.presetsNameRequired' : 'workspace.presetsNameTooLong')
+    return
+  }
+  if (!tabs.value.length) return
+  const name = presetName.value.trim()
+  const existing = findPresetByName(presetStore.value, name)
+  const now = Date.now()
+  const preset: WorkspacePreset = {
+    id: existing?.id ?? `preset-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    name,
+    screens: tabs.value.map(tab => ({ screenId: tab.screenId, name: tab.name, pinned: tab.pinned })),
+    activeIndex: Math.max(0, activeIndex.value),
+    layout: layoutMode.value,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now
+  }
+  presetStore.value = upsertPreset(presetStore.value, preset)
+  persistPresetStore()
+  presetError.value = ''
+  presetName.value = ''
+  ElMessage.success(tr(existing ? 'workspace.presetsUpdated' : 'workspace.presetsSaved', [name]))
+}
+
+/**
+ * 调出命名标签组：保留已固定标签（固定标签不能被批量关闭），其余标签替换为预设里的画面。
+ * 不可用或超出上限的画面会跳过并提示；返回是否真的调出了至少一个预设画面。
+ */
+function applyPreset(id: string, options: { silent?: boolean; keepLayout?: boolean } = {}): boolean {
+  const preset = presets.value.find(item => item.id === id)
+  if (!preset) return false
+  const catalogKnown = screens.value.length > 0
+  const publishedIds = new Set(screens.value.filter(screen => screen.publishedRevision != null).map(screen => screen.id))
+  const pinnedTabs = tabs.value.filter(tab => tab.pinned)
+  const nextTabs: WorkspaceTab[] = [...pinnedTabs]
+  let skipped = 0
+  let matched = 0
+  let presetIndex = 0
+  let preferredKey: number | null = null
+  let firstAdded: WorkspaceTab | null = null
+  for (const item of preset.screens) {
+    if (catalogKnown && !publishedIds.has(item.screenId)) { skipped++; continue }
+    const pinnedMatch = nextTabs.find(tab => tab.screenId === item.screenId)
+    if (pinnedMatch) {
+      matched++
+      if (presetIndex === preset.activeIndex) preferredKey = pinnedMatch.key
+      presetIndex++
+      continue
+    }
+    if (nextTabs.length >= MAX_TABS) { skipped++; continue }
+    const tab = makeTab(item.screenId, screenName(item.screenId, item.name))
+    nextTabs.push(tab)
+    matched++
+    if (!firstAdded) firstAdded = tab
+    if (presetIndex === preset.activeIndex) preferredKey = tab.key
+    presetIndex++
+  }
+  if (!matched) {
+    if (!options.silent) ElMessage.warning(tr('workspace.presetsNoScreens'))
+    return false
+  }
+  const removed = tabs.value.filter(tab => !tab.pinned)
+  if (removed.length) rememberClosedTabs(removed)
+  tabs.value = nextTabs
+  const target = nextTabs.find(tab => tab.key === preferredKey) ?? firstAdded ?? nextTabs[0] ?? null
+  if (target) {
+    target.mounted = true
+    target.lastActiveAt = Date.now()
+    activeKey.value = target.key
+  }
+  if (!cachePages.value) {
+    for (const tab of nextTabs) if (tab.key !== target?.key) tab.mounted = false
+  }
+  if (!options.keepLayout && preset.layout !== layoutMode.value) layoutMode.value = preset.layout
+  // 预设的激活项若落在 2×2 网格之外，网格里必须有可见的激活格，不能停在隐藏标签上。
+  if (layoutMode.value !== 'single' && !gridTabs.value.some(tab => tab.key === activeKey.value)) {
+    const firstGrid = gridTabs.value[0]
+    if (firstGrid) {
+      firstGrid.mounted = true
+      firstGrid.lastActiveAt = Date.now()
+      activeKey.value = firstGrid.key
+    }
+  }
+  persist()
+  if (!options.silent) {
+    ElMessage.success(tr('workspace.presetsApplied', [preset.name]))
+    if (skipped > 0) ElMessage.warning(tr('workspace.presetsSkipped', [skipped]))
+  }
+  return true
+}
+
+function applyPresetFromDialog(id: string): void {
+  if (applyPreset(id)) presetsVisible.value = false
+}
+
+function toggleDefaultPreset(id: string): void {
+  const preset = presets.value.find(item => item.id === id)
+  if (!preset) return
+  const nextId = defaultPresetId.value === id ? null : id
+  presetStore.value = setDefaultPreset(presetStore.value, nextId)
+  persistPresetStore()
+  ElMessage.success(nextId ? tr('workspace.presetsDefaultSet', [preset.name]) : tr('workspace.presetsDefaultCleared'))
+}
+
+async function deletePreset(preset: WorkspacePreset): Promise<void> {
+  try {
+    await ElMessageBox.confirm(tr('workspace.presetsDeleteConfirm', [preset.name]), tr('workspace.presetsDeleteTitle'), {
+      type: 'warning',
+      confirmButtonText: tr('workspace.presetsDelete'),
+      cancelButtonText: tr('common.cancel')
+    })
+  } catch {
+    return
+  }
+  presetStore.value = removePreset(presetStore.value, preset.id)
+  persistPresetStore()
+  ElMessage.success(tr('workspace.presetsRemoved', [preset.name]))
 }
 
 function readStored(): StoredState | null {
@@ -487,7 +851,10 @@ function activate(key: number): void {
   const tab = tabs.value.find(item => item.key === key)
   if (!tab || activeKey.value === key) return
   const previous = activeTab.value
-  if (previous && !cachePages.value) previous.mounted = false
+  if (previous && !cachePages.value) {
+    previous.mounted = false
+    tabTrust.delete(previous.key)
+  }
   tab.mounted = true
   tab.lastActiveAt = Date.now()
   activeKey.value = key
@@ -505,6 +872,11 @@ function setLayout(mode: WorkspaceLayout): void {
   layoutMode.value = mode
   // 没有画面时直接打开选择器，避免用户切到一张空白网格。
   if (mode !== 'single' && !tabs.value.length) void openCatalog()
+  // 激活标签若不在当前网格可见范围内（如 2×2 只有前 4 格），把激活格切到首个可见格。
+  if (mode !== 'single' && tabs.value.length && !gridTabs.value.some(tab => tab.key === activeKey.value)) {
+    const first = gridTabs.value[0]
+    if (first) activate(first.key)
+  }
   persist()
 }
 
@@ -829,7 +1201,11 @@ function onScreenLoaded(key: number, screen: { id: number; name: string; tagIds:
 
 function onCacheChange(): void {
   if (!cachePages.value) {
-    for (const tab of tabs.value) if (tab.key !== activeKey.value) tab.mounted = false
+    for (const tab of tabs.value) {
+      if (tab.key === activeKey.value) continue
+      tab.mounted = false
+      tabTrust.delete(tab.key)
+    }
   }
   persist()
 }
@@ -924,6 +1300,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(async () => {
+  void tagApi.list().then(list => { workspaceTags.value = list.map(tag => ({ id: tag.id, deviceId: tag.deviceId ?? null })) }).catch(() => undefined)
+  loadPresetStore()
   const stored = readStored()
   if (stored) {
     cachePages.value = stored.cache
@@ -936,6 +1314,7 @@ onMounted(async () => {
   const directId = Number(route.query.screen)
   const hasDirect = Number.isSafeInteger(directId) && directId > 0
   let preferredIndex = 0
+  let presetApplied = false
   if (queryIds.length) {
     const storedMatches = stored && stored.tabs.length === queryIds.length
       && stored.tabs.every((tab, index) => tab.screenId === queryIds[index])
@@ -958,6 +1337,15 @@ onMounted(async () => {
       tabs.value.push(makeTab(item.screenId, screenName(item.screenId, item.name), normalized.history, item.index ?? normalized.index, Boolean(item.pinned)))
     }
     preferredIndex = Math.min(stored.activeIndex, Math.max(0, tabs.value.length - 1))
+  } else if (!hasDirect) {
+    // 新窗口/换班重启且没有 URL 画面时，值班台设置的默认组自动调出。
+    const fallback = defaultPreset(presetStore.value)
+    if (fallback) {
+      presetApplied = applyPreset(fallback.id, {
+        silent: true,
+        keepLayout: route.query.layout === 'grid2' || route.query.layout === 'grid3'
+      })
+    }
   }
   if (hasDirect) {
     const summary = screens.value.find(screen => screen.id === directId)
@@ -971,10 +1359,14 @@ onMounted(async () => {
       }
     }
   }
-  if (tabs.value.length && !loadError.value) pruneTabs()
-  const preferred = tabs.value[preferredIndex] ?? tabs.value[0] ?? null
-  if (preferred) activate(preferred.key)
-  else persist()
+  if (!presetApplied) {
+    if (tabs.value.length && !loadError.value) pruneTabs()
+    const preferred = tabs.value[preferredIndex] ?? tabs.value[0] ?? null
+    if (preferred) activate(preferred.key)
+    else persist()
+  } else if (tabs.value.length && !loadError.value) {
+    pruneTabs()
+  }
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('click', closeMenu)
 })
@@ -987,6 +1379,14 @@ onBeforeUnmount(() => {
 watch(activeKey, async () => {
   await nextTick()
   tabStrip.value?.querySelector<HTMLElement>('.ws-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+})
+
+// 标签关闭或换画面后丢弃不匹配的可信快照，避免把上一个画面的状态标到新画面上。
+watch(() => tabs.value.map(tab => `${tab.key}:${tab.screenId}`), () => {
+  const screensByKey = new Map(tabs.value.map(tab => [tab.key, tab.screenId] as const))
+  for (const key of [...tabTrust.keys()]) {
+    if (screensByKey.get(key) !== tabTrust.get(key)?.screenId) tabTrust.delete(key)
+  }
 })
 </script>
 
@@ -1019,6 +1419,8 @@ watch(activeKey, async () => {
 .ws-tab.dragging { opacity: 0.5; }
 .ws-tab.drag-over { box-shadow: inset 2px 0 0 var(--scada-primary); }
 .ws-tab-id { font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.ws-tab-lockout { padding: 0 5px; border-radius: 4px; background: var(--el-color-warning-light-7); color: var(--el-color-warning-dark-2); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.ws-tab-lockout.is-no-operate { background: var(--el-color-danger-light-7); color: var(--el-color-danger-dark-2); }
 /* 后台标签的未确认报警徽标：与顶栏报警计数同色，切换前就能看到哪个画面有未确认报警。 */
 .ws-tab-alarm,
 .ws-all-alarm {
@@ -1035,7 +1437,10 @@ watch(activeKey, async () => {
 .ws-all-name { flex: 1; margin-right: var(--scada-space-2); }
 .ws-all-id { color: var(--scada-text-muted); font-size: 11px; }
 .ws-tab-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.ws-tab-paused { font-size: 10px; color: var(--scada-text-muted); opacity: 0.7; letter-spacing: -1px; }
+.ws-tab-paused { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 2px; border-radius: 8px; font-size: 10px; line-height: 16px; letter-spacing: -1px; }
+.ws-tab-trust.is-ok, .ws-tab-trust.is-paused { color: var(--scada-text-muted); background: color-mix(in srgb, var(--scada-text-muted) 12%, transparent); }
+.ws-tab-trust.is-warn { color: var(--el-color-warning); background: color-mix(in srgb, var(--el-color-warning) 16%, transparent); letter-spacing: 0; font-size: 11px; }
+.ws-tab-trust.is-bad { color: var(--el-color-danger); background: color-mix(in srgb, var(--el-color-danger) 16%, transparent); letter-spacing: 0; font-size: 11px; }
 .ws-tab-pin { display: inline-flex; align-items: center; color: var(--scada-primary); font-size: 12px; }
 .ws-tab-close { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; }
 .ws-tab-close:hover { background: color-mix(in srgb, var(--el-color-danger) 14%, transparent); color: var(--el-color-danger); }
@@ -1123,4 +1528,29 @@ watch(activeKey, async () => {
 .ws-alarm-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
 .ws-alarm-item { width: 100%; text-align: left; padding: 6px 8px; border: 1px solid var(--scada-border, var(--el-border-color)); border-radius: 4px; background: transparent; color: inherit; cursor: pointer; }
 .ws-alarm-item:hover, .ws-alarm-item:focus-visible { border-color: var(--scada-accent-ink); }
+.ws-alarm-total { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--el-color-danger); color: var(--el-color-white); font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.ws-alarm-entry { border-color: color-mix(in srgb, var(--el-color-danger) 45%, var(--scada-border)); }
+.ws-preset-name { flex: 1; min-width: 0; margin-right: 12px; overflow: hidden; text-overflow: ellipsis; }
+.ws-preset-badge { margin-right: 6px; }
+.ws-preset-save-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.ws-preset-save-row .el-input { flex: 1; }
+.ws-preset-list { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; margin-top: 8px; }
+.ws-preset-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--scada-border); border-radius: 6px; }
+.ws-preset-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws-preset-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ws-preset-screens { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-preset-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.ws-preset-actions .el-button { margin-left: 0; }
+.ws-summary-groups { display: flex; flex-direction: column; gap: 12px; max-height: 56vh; overflow: auto; }
+.ws-summary-group { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--scada-border); border-radius: 6px; }
+.ws-summary-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ws-summary-head strong { font-size: 13px; }
+.ws-summary-count { font-size: 12px; color: var(--el-color-danger); font-variant-numeric: tabular-nums; }
+.ws-summary-incomplete { font-size: 11px; color: var(--el-color-warning); }
+.ws-summary-locate { margin-left: auto; }
+.ws-summary-groups .ws-alarm-list { max-height: none; }
+.ws-summary-alarm { display: flex; align-items: center; gap: 8px; }
+.ws-summary-level { flex: none; font-size: 11px; color: var(--el-color-danger); }
+.ws-summary-message { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-summary-empty { margin: 0; }
 </style>

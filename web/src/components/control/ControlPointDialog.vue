@@ -3,6 +3,10 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="point-save-error" />
     <el-form v-if="form" label-width="120px" size="small" :disabled="saving">
       <el-form-item :label="$t('controlView.operationConfirmation')"><el-switch v-model="form.requireConfirm" /><span class="tiny muted">　{{ $t('controlView.apiRequestsMustCarryConfirmation') }}</span></el-form-item>
+      <el-form-item :label="$t('controlView.requireFreshReference')">
+        <el-switch v-model="form.requireFreshReference" data-test="point-fresh-reference" />
+        <span class="tiny muted">　{{ $t('controlView.requireFreshReferenceHint') }}</span>
+      </el-form-item>
       <el-form-item :label="$t('controlView.dualApproval')">
         <el-switch v-model="form.dualApproval" data-test="point-dual" />　{{ $t('controlView.validity') }} <template v-if="form.dualApproval">
           <el-input-number v-model="form.approvalTimeoutSec" :min="30" :max="3600" /> {{ $t('controlView.s') }}</template>
@@ -55,7 +59,7 @@ function open(tagId: number): void {
   if (saving.value) return
   const existing = props.points.find(x => x.tagId === tagId)
   error.value = ''
-  form.value = existing ? { ...existing } : { tagId, requireConfirm: true, dualApproval: false, approvalTimeoutSec: 300, permitExpression: null, permitMessage: null, limitMin: null, limitMax: null, maxStep: null, feedbackExpression: null, feedbackTimeoutMs: 10000 }
+  form.value = existing ? { ...existing } : { tagId, requireConfirm: true, requireFreshReference: false, dualApproval: false, approvalTimeoutSec: 300, permitExpression: null, permitMessage: null, limitMin: null, limitMax: null, maxStep: null, feedbackExpression: null, feedbackTimeoutMs: 10000 }
   visible.value = true
 }
 

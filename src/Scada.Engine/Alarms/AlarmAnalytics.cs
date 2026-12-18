@@ -95,7 +95,7 @@ public sealed record AlarmAnalyticsResult(
     double PctBucketsAcceptable, double PctBucketsManageable, double PctBucketsDemanding, double PctBucketsFlood,
     double PercentTimeInFlood, IReadOnlyList<AlarmFloodPeriod> Floods,
     int AckCount, double? AvgAckSec, double? MedianAckSec, int ClearCount, double? AvgClearSec, double? MedianClearSec,
-    IReadOnlyList<AlarmActiveItem> Standing, IReadOnlyList<AlarmActiveItem> Stale, int StandingDuringWindow,
+    IReadOnlyList<AlarmActiveItem> Standing, IReadOnlyList<AlarmActiveItem> Stale, int StandingDuringWindow, int CarriedOver,
     int ShelveCount, double ShelvedHours, IReadOnlyList<AlarmShelveStat> ShelvedByRule, double SuppressedHours,
     IReadOnlyList<AlarmPriorityItem> Priority,
     IReadOnlyList<AlarmBadActor> Top,
@@ -228,8 +228,9 @@ public static class AlarmAnalytics
                 members.Select(s => s.Id).Take(500).ToList());
         }).ToList();
 
-        var ackTimes = ann.Where(s => s.AckTs is long a && a >= s.StartTs).Select(s => (s.AckTs!.Value - s.StartTs) / 1000d).ToList();
-        var clearTimes = ann.Where(s => s.EndTs is long e && e >= s.StartTs).Select(s => (s.EndTs!.Value - s.StartTs) / 1000d).ToList();
+        // 确认/恢复耗时按截至 asOf（统计期末或当前时刻）的状态统计：窗口结束后才确认/恢复的不计入本期末口径。
+        var ackTimes = ann.Where(s => s.AckTs is long a && a >= s.StartTs && a <= asOf).Select(s => (s.AckTs!.Value - s.StartTs) / 1000d).ToList();
+        var clearTimes = ann.Where(s => s.EndTs is long e && e >= s.StartTs && e <= asOf).Select(s => (s.EndTs!.Value - s.StartTs) / 1000d).ToList();
 
         // 长期驻留/陈旧：以 asOf（窗口结束或当前时刻，取较早者）为观察点。
         var standingMs = (long)(th.StandingHours * HourMs); var staleMs = (long)(th.StaleHours * HourMs);
@@ -239,6 +240,8 @@ public static class AlarmAnalytics
         var stale = samples.Where(s => ActiveAt(s, asOf) && asOf - s.StartTs >= staleMs && (s.AckTs is not long a || a > asOf)).OrderBy(s => s.StartTs).Select(Active).ToList();
         // 窗口内任意时刻曾达到长期驻留的报警数（含窗口开始前已活动的）。
         var standingDuring = samples.Count(s => { var end = Math.Min(s.EndTs ?? asOf, asOf); return end >= from && end - s.StartTs >= standingMs; });
+        // 上班遗留：窗口开始前已活动、到窗口开始时仍未恢复的报警（不论窗口内是否恢复）。
+        var carriedOver = samples.Count(s => s.StartTs < from && (s.EndTs is null || s.EndTs > from));
 
         var clipped = shelves.Select(x => (x.RuleId, Ms: Overlap(x.StartTs, Math.Min(x.EndTs, asOf), from, asOf))).ToList();
         var shelveCount = shelves.Count(x => x.StartTs < asOf && x.EndTs > from);
@@ -284,7 +287,7 @@ public static class AlarmAnalytics
             R(floodMs * 100d / (to - from)), floodPeriods,
             ackTimes.Count, R(ackTimes.Count == 0 ? null : ackTimes.Average()), R(Median(ackTimes)),
             clearTimes.Count, R(clearTimes.Count == 0 ? null : clearTimes.Average()), R(Median(clearTimes)),
-            standing, stale, standingDuring,
+            standing, stale, standingDuring, carriedOver,
             shelveCount, R(clipped.Sum(x => x.Ms) / (double)HourMs), shelvedByRule, R(suppressedMs / (double)HourMs),
             priority, top, chatter, fleeting, inWindow.Count(s => IsFleeting(s, th)),
             Consequential(inWindow, th));

@@ -2,10 +2,10 @@ import { test, expect, type APIRequestContext, type Page, loginApi } from './fix
 
 function reviewReport(from: number, to: number, count = 10) {
   const thresholds = { operatorPositions: 1, acceptablePer10Min: 1, manageablePer10Min: 2, floodStartPer10Min: 10, floodEndPer10Min: 5, chatterCount: 3, chatterWindowSec: 60, fleetingSec: 10, standingHours: 24, staleHours: 168, consequentialWindowSec: 5, consequentialMinCount: 2, consequentialMinRatio: 0.5, frequentPerDay: 10, targetLowPercent: 80, targetMediumPercent: 15, targetHighPercent: 5, topN: 10 }
-  return { thresholds, detailFrom: from, usedRollups: false, truncated: false, suggestions: [], rate10: [{ startTs: from, count }], kpi: {
-    from, to, total: count, annunciated: count, standing: [], stale: [], floods: [], priority: [{ level: 'Critical', count, targetPercent: 5 }], top: [{ source: 'rule:1', ruleId: 1, message: '测试报警源', level: 'Critical', count, annunciated: count, cumulativePercent: 100 }],
+  return { thresholds, detailFrom: from, usedRollups: false, truncated: false, matchedTotal: count, loadedRows: count, suggestions: [], rate10: [{ startTs: from, count }], kpi: {
+    from, to, total: count, annunciated: count, standing: [], stale: [], carriedOver: 0, floods: [], priority: [{ level: 'Critical', count, targetPercent: 5 }], top: [{ source: 'rule:1', ruleId: 1, message: '测试报警源', level: 'Critical', count, annunciated: count, cumulativePercent: 100 }],
     chatteringSources: [], fleeting: [], fleetingTotal: 0, consequential: [], shelvedByRule: [], operatorPositions: 1, perOperator10Min: 1, perOperatorHour: 6, perOperatorDay: 144, peak10Min: count, percentTimeInFlood: 0,
-    avgAckSec: null, medianAckSec: null, avgClearSec: null, medianClearSec: null, shelveCount: 0, shelvedHours: 0, suppressed: 0, suppressedHours: 0, rating: 'acceptable', chattering: 0
+    ackCount: 0, avgAckSec: null, medianAckSec: null, clearCount: 0, avgClearSec: null, medianClearSec: null, shelveCount: 0, shelvedHours: 0, suppressed: 0, suppressedHours: 0, rating: 'acceptable', chattering: 0
   } }
 }
 function gate() {
@@ -391,13 +391,13 @@ test('failed analytics query shows the error, and an unacked standing alarm is n
   }
   const report = {
     kpi: {
-      total: 1, annunciated: 1, standing: [standing], stale: [], floods: [], priority: [], top: [],
+      total: 1, annunciated: 1, standing: [standing], stale: [], carriedOver: 0, floods: [], priority: [], top: [],
       chatteringSources: [], fleeting: [], fleetingTotal: 0, consequential: [], shelvedByRule: [],
       operatorPositions: 1, perOperator10Min: 0, perOperatorHour: 0, perOperatorDay: 0, peak10Min: 0,
-      percentTimeInFlood: 0, avgAckSec: null, medianAckSec: null, avgClearSec: null, medianClearSec: null,
+      percentTimeInFlood: 0, ackCount: 0, avgAckSec: null, medianAckSec: null, clearCount: 0, avgClearSec: null, medianClearSec: null,
       shelveCount: 0, shelvedHours: 0, suppressed: 0, suppressedHours: 0, rating: 'acceptable', chattering: 0
     },
-    detailFrom: Date.now(), usedRollups: false, truncated: false, rate10: [], suggestions: [], thresholds
+    detailFrom: Date.now(), usedRollups: false, truncated: false, matchedTotal: 1, loadedRows: 1, rate10: [], suggestions: [], thresholds
   }
   await page.route((url) => url.pathname === '/api/alarm-analytics' || url.pathname === '/api/alarm-analytics/trend', (route) => {
     if (fail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '分析服务不可用' }) })
@@ -416,4 +416,100 @@ test('failed analytics query shows the error, and an unacked standing alarm is n
   const row = page.locator('[data-test="aa-standing"]').getByRole('row').filter({ hasText: '未确认驻留' })
   await expect(row).toContainText('否')
   await expect(row).not.toContainText('未确认（陈旧）')
+})
+test('shift summary keeps inherited standing alarms visible with zero new alarms', async ({ page, request }) => {
+  const auth = await loginApi(request, 'admin', 'admin123')
+  await page.addInitScript(({ token, user }) => { localStorage.setItem('scada_token', token); localStorage.setItem('scada_user', JSON.stringify(user)) }, auth)
+  await page.route(url => url.pathname === '/api/areas', route => route.fulfill({ json: [{ id: 1, name: '一车间' }] }))
+  await page.route(url => url.pathname === '/api/alarm-rules', route => route.fulfill({ json: [{ id: 9, message: '上一班遗留' }] }))
+  const now = Date.now(), from = now - 8 * 3600_000, thresholds = reviewReport(0, 1).thresholds
+  const standing = { id: 9, source: 'r9', ruleId: 9, tagId: null, message: '上一班遗留严重报警', level: 'Critical', startTs: from - 3600_000, hours: 9, acked: false }
+  const report = {
+    kpi: {
+      from, to: now, total: 0, annunciated: 0, standing: [standing], stale: [], carriedOver: 1, floods: [], priority: [], top: [],
+      chatteringSources: [], fleeting: [], fleetingTotal: 0, consequential: [], shelvedByRule: [],
+      operatorPositions: 1, perOperator10Min: 0, perOperatorHour: 0, perOperatorDay: 0, peak10Min: 0, percentTimeInFlood: 0,
+      ackCount: 0, avgAckSec: null, medianAckSec: null, clearCount: 0, avgClearSec: null, medianClearSec: null,
+      shelveCount: 0, shelvedHours: 0, suppressed: 0, suppressedHours: 0, rating: 'acceptable', chattering: 0
+    },
+    detailFrom: from, usedRollups: false, truncated: false, matchedTotal: 0, loadedRows: 0, rate10: [], suggestions: [], thresholds
+  }
+  await page.route(url => url.pathname === '/api/alarm-analytics' || url.pathname === '/api/alarm-analytics/trend', route => {
+    const body = new URL(route.request().url()).pathname.endsWith('/trend') ? { granularity: 'hour', points: [] } : report
+    return route.fulfill({ json: body })
+  })
+  let eventIds = ''
+  await page.route(url => url.pathname === '/api/alarm-analytics/events', route => {
+    eventIds = new URL(route.request().url()).searchParams.get('ids') ?? ''
+    return route.fulfill({ json: { total: 1, returned: 1, partial: false, items: [{ ...standing, drill: true }] } })
+  })
+  await page.goto('/alarm-analytics')
+  await expect(page.locator('[data-test="aa-shift-summary"]')).toContainText('本班新增 0 条')
+  await expect(page.locator('[data-test="aa-shift-summary"]')).toContainText('上班遗留 1 条')
+  await expect(page.locator('[data-test="aa-shift-summary"]')).toContainText('长期报警 1 条')
+  await expect(page.locator('[data-test="aa-empty"]')).toHaveCount(0)
+  await page.getByRole('tab', { name: /长期驻留/ }).click()
+  await page.locator('[data-test="aa-standing"]').getByText('上一班遗留严重报警').click()
+  await expect(page.locator('[data-test="aa-drill-table"]')).toContainText('上一班遗留严重报警')
+  expect(eventIds).toBe('9')
+})
+
+test('ack and clear cards show sample counts and not-computable values', async ({ page, request }) => {
+  await prepareReview(page, request)
+  await page.route(url => url.pathname === '/api/alarm-analytics', route => {
+    const params = new URL(route.request().url()).searchParams
+    const report = reviewReport(Number(params.get('from')), Number(params.get('to')))
+    report.kpi.ackCount = 1; report.kpi.avgAckSec = 5; report.kpi.medianAckSec = 4; report.kpi.clearCount = 8; report.kpi.avgClearSec = 30
+    report.truncated = true; report.matchedTotal = 1200; report.loadedRows = 500
+    return route.fulfill({ json: report })
+  })
+  await page.locator('[data-test="aa-query"]').click()
+  await expect(page.locator('[data-test="aa-ack-sample"]')).toContainText('已确认 1/10')
+  await expect(page.locator('[data-test="aa-ack-sample"]')).toContainText('待确认 9')
+  await expect(page.locator('[data-test="aa-clear-sample"]')).toContainText('已恢复 8/10')
+  await expect(page.locator('[data-test="aa-clear-sample"]')).toContainText('未恢复 2')
+  await expect(page.locator('[data-test="kpi-clear"] .value')).toContainText('30s')
+  await expect(page.locator('[data-test="aa-truncated"]')).toContainText('符合条件 1200 条')
+})
+
+test('analytics drill shows matching total and partial display count', async ({ page, request }) => {
+  await prepareReview(page, request)
+  await page.route(url => url.pathname === '/api/alarm-analytics/events', route => route.fulfill({
+    json: { total: 500, returned: 2, partial: true, items: [
+      { id: 1, message: '报警明细一', source: 'r1', level: 'Warning', startTs: Date.now(), endTs: null, ackTs: null, ackUser: null, shelved: false, suppressed: false, chattering: false },
+      { id: 2, message: '报警明细二', source: 'r1', level: 'Warning', startTs: Date.now() - 1000, endTs: null, ackTs: null, ackUser: null, shelved: false, suppressed: false, chattering: false }
+    ] }
+  }))
+  await page.locator('[data-test="kpi-top"]').getByText('测试报警源', { exact: true }).click()
+  await expect(page.locator('[data-test="aa-drill-total"]')).toContainText('符合条件 500 条')
+  await expect(page.locator('[data-test="aa-drill-total"]')).toContainText('已显示 2 条（部分展示）')
+})
+
+test('chattering suggestion can compare equal-length shifts before and after treatment', async ({ page, request }) => {
+  await prepareReview(page, request)
+  await page.route(url => url.pathname === '/api/alarm-analytics', route => {
+    const params = new URL(route.request().url()).searchParams
+    const report = reviewReport(Number(params.get('from')), Number(params.get('to')))
+    report.suggestions = [{ kind: 'chattering', source: 'r1', ruleId: 1, message: '测试报警源', level: 'Warning', severity: 3, evidence: { episodes: 5, activations: 8, maxInWindow: 3, windowSec: 60 }, current: { offDelaySec: 0 }, suggested: { offDelaySec: 2 } }]
+    return route.fulfill({ json: report })
+  })
+  await page.route(url => url.pathname === '/api/alarm-analytics/verify', route => {
+    const params = new URL(route.request().url()).searchParams
+    const beforeFrom = Number(params.get('beforeFrom')), beforeTo = Number(params.get('beforeTo'))
+    const afterFrom = Number(params.get('afterFrom')), afterTo = Number(params.get('afterTo'))
+    return route.fulfill({ json: {
+      ruleId: 1, beforeFrom, beforeTo, afterFrom, afterTo,
+      before: { from: beforeFrom, to: beforeTo, total: 20, annunciated: 18, critical: 4, fleeting: 2, chatterEpisodes: 5 },
+      after: { from: afterFrom, to: afterTo, total: 8, annunciated: 7, critical: 2, fleeting: 1, chatterEpisodes: 1 },
+      delta: { total: -12, critical: -2, fleeting: -1, chatterEpisodes: -4 }
+    } })
+  })
+  await page.locator('[data-test="aa-query"]').click()
+  await page.getByRole('tab', { name: /合理化建议/ }).click()
+  await page.locator('[data-test="aa-verify"]').first().click()
+  const dialog = page.locator('[data-test="aa-verify-dialog"]')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('[data-test="aa-verify-result"]')).toContainText('抖动次数')
+  await expect(dialog.locator('[data-test="aa-verify-result"]')).toContainText('严重报警数')
+  await expect(dialog.locator('[data-test="aa-verify-verdict"]')).toContainText('抖动次数下降')
 })

@@ -267,6 +267,7 @@ export interface AlarmPageQuery {
   state?: AlarmListState
   level?: AlarmLevel
   category?: AlarmCategory
+  simulated?: boolean
   keyword?: string
   tagId?: number
   tagIds?: string

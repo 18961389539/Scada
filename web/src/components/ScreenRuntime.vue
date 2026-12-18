@@ -4,6 +4,7 @@
       <slot name="toolbar-start" />
       <strong v-if="toolbarMode !== 'embedded'">{{ previewTargetId ? detail?.name : previewName ?? detail?.name ?? $t('screenRuntime.loadingScreen') }}</strong>
       <el-tag v-if="isPreview" type="warning">{{ $t('screenRuntime.draftPreviewControlActionsDisabled') }}</el-tag>
+      <el-tag v-if="lockoutSummaryCount" type="danger" size="small" data-test="runtime-lockout-summary">{{ $t('controlLockout.screenSummary', [lockoutSummaryCount]) }}</el-tag>
       <el-tag v-if="monitorMode" type="info" size="small" data-test="runtime-monitor-mode">{{ $t('runtimeImprovements.monitorReadOnly') }}</el-tag>
       <el-tag v-if="mobileReadOnly" type="info" size="small" data-test="mobile-readonly">{{ $t('screenRuntime.mobileReadOnly') }}</el-tag>
       <el-tag v-if="replayMode" type="warning" size="small" data-test="runtime-replay-mode">{{ $t('screenReplay.active', [formatTime(replayAt ?? 0)]) }}</el-tag>
@@ -34,6 +35,7 @@
       </el-popover>
     </div>
     <div v-if="hasStatus" class="runtime-status" data-test="runtime-status">
+      <p v-if="versionDrift" class="runtime-status-item warn" data-test="runtime-version-drift">{{ versionDriftMessage }}</p>
       <p v-if="error" class="runtime-status-item danger" data-test="runtime-screen-error">{{ error }}</p>
       <p v-if="replayMode" class="runtime-status-item warn" data-test="runtime-replay-hint">{{ $t('screenReplay.alarmHint') }}</p>
       <p v-if="valueError" class="runtime-status-item danger" data-test="runtime-value-error">{{ valueError }}</p>
@@ -77,6 +79,7 @@
         :history-unavailable="historyUnavailable" :oee-unavailable="oeeUnavailable" :tag-meta="tagMeta" :oee="oeeByLine"
         :zoom="zoom" :viewport="viewport" :library="runtimeLibrary" :library-failed="usesLibrary && !!library.error"
         :can-command="canCommandTag" :control-busy="readOnly" :replay-at="replayMode ? replayAt : null"
+        :lockouts="tagLockoutsMap"
         :busy-node-ids="busyNodeIds" :command-feedback="commandFeedback" :recipe-templates="recipeTemplates" :recipes="recipes"
         :can-recipe="canControlRecipeTemplate" @activate="activate" @command="activateCommand" @momentary="activateMomentary"
         @trend="openTrend" @trend-tag="openTagTrend" @recipe="openRecipeDownload" />
@@ -111,6 +114,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import ScreenCanvas from './ScreenCanvas.vue'
 import DataTrustBadge from './DataTrustBadge.vue'
 import { deriveDataTrustState } from './dataTrust'
+import type { WorkspaceTrustSnapshot } from '../screens/workspaceTrust'
 import { isSampleStale } from './sampleFreshness'
 import { commandFeedbackKey, feedbackForCommandError, feedbackForCommandResult, type CommandFeedbackState } from './commandFeedback'
 import ScreenTrendDialog from './ScreenTrendDialog.vue'
@@ -124,6 +128,7 @@ import CommandReceipt from './CommandReceipt.vue'
 import { createCommandId } from '../api/commandTypes'
 import { commandErrorMessage, errorMessage } from '../api/http'
 import { controlApi, type ControlCheck, type ControlRun } from '../api/control'
+import { lockoutBlocks, lockoutKindLabel, lockoutsFor, useActiveLockouts } from '../composables/useControlLockouts'
 import { notifySubmittedForApproval } from '../composables/pendingApprovalToast'
 import { describeSequenceRun } from '../composables/sequenceRunFeedback'
 import { calcJobApi } from '../api/calcJobs'
@@ -168,8 +173,8 @@ const props = withDefaults(defineProps<{ screenId?: number; previewDocument?: Sc
   navigateMode?: 'router' | 'emit' | 'tabs'; compact?: boolean; fill?: boolean; initialZoom?: number | 'fit'; editReturnTo?: string
   toolbarMode?: 'default' | 'embedded'; monitorMode?: boolean; replayAt?: number | null; autoRefresh?: boolean
   // 多页面宿主切换到其他标签时置为 true，关闭当前实例的浮动弹窗，避免残留到其他页面。
-  suspended?: boolean; highlightTagIds?: number[] }>(), { depth: 0, preview: false, publishedPreview: false, asOfTs: null, historicRevision: null, navigateMode: 'router', compact: false, fill: false, initialZoom: .75, toolbarMode: 'default', monitorMode: false, replayAt: null, autoRefresh: false, suspended: false, highlightTagIds: () => [] })
-const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[] } | null] }>()
+  suspended?: boolean; highlightTagIds?: number[]; expectedRevision?: number | null }>(), { expectedRevision: null, depth: 0, preview: false, publishedPreview: false, asOfTs: null, historicRevision: null, navigateMode: 'router', compact: false, fill: false, initialZoom: .75, toolbarMode: 'default', monitorMode: false, replayAt: null, autoRefresh: false, suspended: false, highlightTagIds: () => [] })
+const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[] } | null]; 'data-trust': [snapshot: WorkspaceTrustSnapshot] }>()
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const highlightTagIds = computed(() => props.highlightTagIds ?? [])
 const commandError = ref('')
@@ -177,6 +182,15 @@ const detail = ref<ScreenDetail | null>(null), loading = ref(false), error = ref
 // 从后台标签切回时画面仍显示暂停前的快照；首个快照到达前用这个标记，避免把旧值当成当前值。
 const resuming = ref(false)
 const newerRevision = ref<number | null>(null)
+// 画面列表点「运行 Vn」带到运行页的版本号与实际发布版本不一致时的说明。
+const versionDrift = ref<{ expected: number; actual: number } | null>(null)
+const versionDriftMessage = computed(() => {
+  const drift = versionDrift.value
+  if (!drift) return ''
+  return drift.actual > drift.expected
+    ? tr('screenRuntime.expectedVersionNewer', [drift.expected, drift.actual])
+    : tr('screenRuntime.expectedVersionOlder', [drift.expected, drift.actual])
+})
 let revisionTimer: ReturnType<typeof setInterval> | undefined
 
 // 缩放：固定比例或“适应”（按区域大小等比缩放，窗口/区域尺寸变化时自动重算）。
@@ -275,6 +289,21 @@ const catalogs = useScreenCatalogs({ isDisposed: () => disposed, monitorMode: ()
 const { devices, deviceError, tagsById, tagError, freshnessError, canControlBoundTag, needsDeviceCatalog, tagMeta, sampleMaxAge, loadTags, loadDevices, deviceCatalogBlocks } = catalogs
 const usesAlarms = computed(() => runtimeNodes.value.some(node => ['alarm-banner', 'alarm-list', 'alarm-stats'].includes(node.type)))
 const boundIds = computed(() => [...new Set(runtimeNodes.value.flatMap(n => [n.tagId, n.alarmTagId, n.animation?.tagId, n.action.type === 'command' ? n.action.tagId : null, ...(n.commands ?? []).map(command => command.tagId), ...(n.tags ?? [])].filter((x): x is number => !!x)))])
+const { lockouts: activeLockouts } = useActiveLockouts()
+const tagLockoutsMap = computed(() => {
+  const map: Record<number, { kind: string; reason: string; placedBy?: string }[]> = {}
+  for (const tagId of boundIds.value) {
+    const tag = tagsById.value.get(tagId)
+    const list = lockoutsFor({ id: tagId, deviceId: tag?.deviceId }, activeLockouts.value)
+    if (list.length) map[tagId] = list.map(item => ({ kind: item.kind, reason: item.reason, placedBy: item.placedBy }))
+  }
+  return map
+})
+const lockoutSummaryCount = computed(() => {
+  const ids = new Set<number>()
+  for (const [tagId, list] of Object.entries(tagLockoutsMap.value)) if (list.length) ids.add(Number(tagId))
+  return ids.size
+})
 // 画面与绑定测点一起上抛：多页面宿主用 tagIds 把全局未确认报警归到对应标签；
 // 必须在 boundIds 之后注册，且 detail 或绑定变化都要重新告知（切画面/改绑定）。
 watch([detail, boundIds], ([screen, ids]) => {
@@ -310,6 +339,11 @@ const dataTrustState = computed(() => deriveDataTrustState({
   unverified: !!freshnessError.value,
   receivedSinceReconnect: receivedSinceReconnect.value
 }))
+// 多标签宿主用这份快照在后台标签上保留“暂停前最后一帧”的可信状态；
+// 订阅暂停后宿主会忽略新事件，切回时 load()/resubscribe() 会重新把状态刷成最新。
+watch(dataTrustState, state => {
+  emit('data-trust', { state, lastSuccessAt: lastSuccessAt.value, missing: missingCount.value })
+}, { immediate: true })
 const acquisitionByDevice = ref<Record<number, DeviceAcquisitionInfo>>({})
 const acquisitionError = ref('')
 let lastAcquisitionLoad = 0
@@ -366,7 +400,7 @@ watch(connected, (value, previous) => {
   reportRuntime('connectionLost', tr('screenRuntime.reconnectingSnapshotRefresh'))
   if (!props.suspended && !replayMode.value) void poll()
 })
-const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value))
+const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value || versionDrift.value))
 watch(boundIds, () => { if (props.suspended) return; void resubscribe(); void poll() })
 watch(lineTagIds, () => { void loadHistory() })
 let replayAuxAt = 0
@@ -664,6 +698,7 @@ async function load(retryCatalogs = false): Promise<void> {
   releaseAllJogs()
   const currentGeneration = ++generation
   newerRevision.value = null
+  versionDrift.value = null
   const screenId = previewTargetId.value ?? props.screenId
   loading.value = true
   error.value = ''; detail.value = null
@@ -679,6 +714,11 @@ async function load(retryCatalogs = false): Promise<void> {
     if (generation !== currentGeneration || disposed) return
     if (incoming.requiresRepublish) { error.value = incoming.message ?? tr('screenRuntime.failedToLoadScreen'); reportRuntime('requiresRepublish', error.value); return }
     detail.value = incoming
+    const expected = props.expectedRevision
+    if (expected != null && !isPreview.value && incoming.publishedRevision != null && incoming.publishedRevision !== expected) {
+      // 列表显示的版本和实际加载的版本不同：提示用户，但加载的已是最新发布，不阻塞运行。
+      versionDrift.value = { expected, actual: incoming.publishedRevision }
+    }
     await Promise.all([poll(), resubscribe(), loadAux(retryCatalogs), loadTags(), loadAcquisition(true)])
   }
   catch (e) {
@@ -824,6 +864,14 @@ async function activateCommand(node: ScreenNode, value: number, operation?: stri
   const device = tag?.deviceId != null ? devices.value.find(item => item.id === tag.deviceId) : undefined
   if (tag && deviceCatalogBlocks(tag)) { commandError.value = deviceError.value; setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
   if (!canControlBoundTag(tagId)) { commandError.value = tr('screenRuntime.currentUserHasNoControlPermission'); setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
+  const tagLockouts = lockoutsFor({ id: tagId, deviceId: tag?.deviceId }, activeLockouts.value)
+  const blockingLockout = tagLockouts.find(item => lockoutBlocks(item, auth.user?.id))
+  if (blockingLockout) {
+    commandError.value = tr('controlLockout.commandBlocked', [lockoutKindLabel(blockingLockout.kind), blockingLockout.placedBy, blockingLockout.reason])
+    setFeedback(node.id, 'rejected', tr('screenUx.rejected'))
+    ElMessage.error({ message: commandError.value, duration: 5000, showClose: true })
+    return { ok: false }
+  }
   setNodeBusy(node.id, true)
   commandError.value = ''
   setFeedback(node.id, 'pending', tr('screenUx.pending'))

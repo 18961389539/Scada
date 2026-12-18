@@ -76,6 +76,7 @@ public static class TagEndpoints
             string? ids,
             string? deviceIds,
             string? quality,
+            string? state,
             string? sort,
             string? order,
             int? skip,
@@ -88,14 +89,37 @@ public static class TagEndpoints
             var access = await http.GetAccessAsync();
             var result = await tags.QueryAsync(new TagQueryRequest(
                 deviceId, search, ParseIds(ids), ParseIds(deviceIds), quality, sort, order, skip, take,
-                includeAbnormal ?? true), access, cancellationToken);
+                includeAbnormal ?? true, state), access, cancellationToken);
             if (result.Paged)
             {
                 http.Response.Headers["X-Total-Count"] = result.Total.ToString();
                 http.Response.Headers["X-Abnormal-Count"] = result.Abnormal.ToString();
+                http.Response.Headers["X-Bad-Quality-Count"] = result.BadQuality.ToString();
+                http.Response.Headers["X-Stale-Count"] = result.Stale.ToString();
+                http.Response.Headers["X-Missing-Count"] = result.Missing.ToString();
             }
             return Results.Ok(result.Items);
         }).Produces<List<Tag>>(StatusCodes.Status200OK);
+
+        group.MapGet("/anomaly-summary", async (
+            string? groupBy,
+            int? deviceId,
+            string? search,
+            string? ids,
+            string? deviceIds,
+            string? quality,
+            string? state,
+            HttpContext http,
+            TagQueryService tags,
+            CancellationToken cancellationToken) =>
+        {
+            var access = await http.GetAccessAsync();
+            var groupedBy = groupBy is "area" or "gateway" ? groupBy : "device";
+            var result = await tags.AnomalySummaryAsync(new TagQueryRequest(
+                deviceId, search, ParseIds(ids), ParseIds(deviceIds), quality, null, null, null, null, true, state),
+                groupedBy, access, cancellationToken);
+            return Results.Ok(result);
+        }).Produces<List<TagAnomalySummaryItem>>(StatusCodes.Status200OK);
 
         group.MapGet("/{id:int}", async (
             int id,

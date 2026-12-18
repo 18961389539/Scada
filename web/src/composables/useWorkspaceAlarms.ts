@@ -1,4 +1,4 @@
-import { reactive, ref, watch, type Ref } from 'vue'
+import { computed, reactive, ref, watch, type Ref } from 'vue'
 import { alarmApi } from '../api'
 import { screenApi } from '../api/screens'
 import type { ScreenDocument } from '../screens/model'
@@ -73,6 +73,18 @@ export function useWorkspaceAlarms(tabs: Ref<WorkspaceTabRef[]>) {
     return tabTagIds.get(tab.key) ?? []
   }
 
+  /** 测点绑定是否已经就绪（预取成功或运行时上抛过）。 */
+  function tabTagsReady(tab: WorkspaceTabRef): boolean {
+    return tabTagIds.has(tab.key)
+  }
+
+  /** 全局未确认报警列表本身是否不可信（拉取失败或超过 500 条上限）。 */
+  const alarmFetchIssue = computed<WorkspaceAlarmIncomplete | null>(() => {
+    if (fetchFailed.value) return 'fetch-failed'
+    if (fetchCapped.value) return 'capped'
+    return null
+  })
+
   async function refreshTabAlarms(): Promise<void> {
     if (!tabs.value.length) {
       unackedAlarms.value = []
@@ -105,24 +117,42 @@ export function useWorkspaceAlarms(tabs: Ref<WorkspaceTabRef[]>) {
   }
 
   const prefetchedTags = new Set<string>()
-  const tabTagLoading = new Set<number>()
-  async function ensureTabTags(tab: WorkspaceTabRef): Promise<void> {
-    const stamp = `${tab.key}:${tab.screenId}`
-    if (prefetchedTags.has(stamp) || tabTagLoading.has(tab.key)) return
-    tabTagLoading.add(tab.key)
-    try {
-      const detail = await screenApi.get(tab.screenId)
-      if (!tabs.value.some(item => item.key === tab.key)) return
-      tabTagIds.set(tab.key, documentTagIds(detail.document))
-      prefetchFailed.delete(tab.key)
-      prefetchedTags.add(stamp)
-      void pollTabAlarms()
-    } catch {
-      // 预取失败不阻止打开；激活后 ScreenRuntime 会用完整绑定（含弹窗）补齐。未补齐前徽标标为不完整。
-      prefetchFailed.add(tab.key)
-    } finally {
-      tabTagLoading.delete(tab.key)
-    }
+  const tabTagLoading = new Map<number, Promise<void>>()
+  function ensureTabTags(tab: WorkspaceTabRef): Promise<void> {
+    const screenId = tab.screenId
+    const stamp = `${tab.key}:${screenId}`
+    if (prefetchedTags.has(stamp)) return Promise.resolve()
+    const inflight = tabTagLoading.get(tab.key)
+    if (inflight) return inflight
+    const task = (async () => {
+      try {
+        const detail = await screenApi.get(screenId)
+        if (!tabs.value.some(item => item.key === tab.key && item.screenId === screenId)) return
+        tabTagIds.set(tab.key, documentTagIds(detail.document))
+        prefetchFailed.delete(tab.key)
+        prefetchedTags.add(stamp)
+        void pollTabAlarms()
+      } catch {
+        // 预取失败不阻止打开；激活后 ScreenRuntime 会用完整绑定（含弹窗）补齐。未补齐前徽标标为不完整。
+        if (tabs.value.some(item => item.key === tab.key && item.screenId === screenId)) prefetchFailed.add(tab.key)
+      } finally {
+        tabTagLoading.delete(tab.key)
+      }
+    })()
+    tabTagLoading.set(tab.key, task)
+    return task
+  }
+
+  /** 预取失败后重试一次绑定测点读取；成功返回 true，仍失败返回 false。 */
+  async function retryTabTags(tab: WorkspaceTabRef): Promise<boolean> {
+    if (tabTagIds.has(tab.key)) return true
+    const inflight = tabTagLoading.get(tab.key)
+    if (inflight) await inflight
+    if (tabTagIds.has(tab.key)) return true
+    prefetchedTags.delete(`${tab.key}:${tab.screenId}`)
+    prefetchFailed.delete(tab.key)
+    await ensureTabTags(tab)
+    return tabTagIds.has(tab.key)
   }
 
   /** 运行时（含弹窗）上抛的完整绑定；覆盖预取结果。 */
@@ -140,5 +170,8 @@ export function useWorkspaceAlarms(tabs: Ref<WorkspaceTabRef[]>) {
     for (const tab of tabs.value) void ensureTabTags(tab)
   }, { immediate: true })
 
-  return { tabAlarmCount, tabAlarmSummary, tabAlarmBadgeText, tabBoundTagIds, pollTabAlarms, setTabTags, documentTagIds }
+  return {
+    tabAlarmCount, tabAlarmSummary, tabAlarmBadgeText, tabBoundTagIds, tabTagsReady, alarmFetchIssue,
+    pollTabAlarms, retryTabTags, setTabTags, documentTagIds
+  }
 }

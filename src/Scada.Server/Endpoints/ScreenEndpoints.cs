@@ -27,6 +27,10 @@ public sealed record ScreenThumbnail(double Width, double Height, string Backgro
 public sealed record ScreenTagScreen(int Id, string Name);
 /// <summary>测点 → 已发布画面索引的一行；用于运行端从报警直接跳转画面。</summary>
 public sealed record ScreenTagIndexEntry(int TagId, IReadOnlyList<ScreenTagScreen> Screens);
+/// <summary>画面 → 测点/设备名索引的一行；用于画面目录按测点或设备名检索。</summary>
+public sealed record ScreenSearchTermRow(int ScreenId, IReadOnlyList<string> Terms);
+/// <summary>画面被谁引用：布局、工作站、对象实例与其他画面；列表只返回前若干个名称，避免大现场响应膨胀。</summary>
+public sealed record ScreenRefsView(IReadOnlyList<string> Workstations, int WorkstationCount, IReadOnlyList<string> Screens, int ScreenCount, IReadOnlyList<string> Objects, int ObjectCount, bool Unreadable);
 
 public static class ScreenEndpoints
 {
@@ -36,7 +40,7 @@ public static class ScreenEndpoints
     {
         var group = app.MapGroup("/api/screens").RequireAuthorization();
 
-        group.MapGet("", async (bool? draft, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IOptions<ScadaSettings> settings, CancellationToken ct) =>
+        group.MapGet("", async (bool? draft, bool? refs, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IOptions<ScadaSettings> settings, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
             if (draft == true && !access.HasAny(Permission.Configure)) return Results.Json(new { message = "需要至少一个区域的配置权限，请联系管理员授权" }, statusCode: StatusCodes.Status403Forbidden);
@@ -66,16 +70,18 @@ public static class ScreenEndpoints
             }).ToListAsync(ct);
             // 列表直接带布局引用数：同一布局对同一画面只计一次；草稿列表合并草稿与已发布引用，运行列表只看已发布版本。
             var layouts = draft == true
-                ? await db.HmiLayouts.AsNoTracking().Select(x => new { x.Name, x.PublishedName, Draft = (string?)x.DocumentJson, Published = x.PublishedJson }).ToListAsync(ct)
-                : await db.HmiLayouts.AsNoTracking().Where(x => x.PublishedJson != null).Select(x => new { x.Name, x.PublishedName, Draft = (string?)null, Published = x.PublishedJson }).ToListAsync(ct);
+                ? await db.HmiLayouts.AsNoTracking().Select(x => new { x.Id, x.Name, x.PublishedName, Draft = (string?)x.DocumentJson, Published = x.PublishedJson }).ToListAsync(ct)
+                : await db.HmiLayouts.AsNoTracking().Where(x => x.PublishedJson != null).Select(x => new { x.Id, x.Name, x.PublishedName, Draft = (string?)null, Published = x.PublishedJson }).ToListAsync(ct);
             var layoutCounts = new Dictionary<int, int>();
             var layoutLabels = new Dictionary<int, List<string>>();
+            var layoutLinks = new List<(int LayoutId, HashSet<int> ScreenIds)>();
             foreach (var layout in layouts)
             {
                 var draftIds = draft == true ? new HashSet<int>(ScreenRefs(layout.Draft)) : new HashSet<int>();
                 var publishedIds = new HashSet<int>(ScreenRefs(layout.Published));
                 var screenIds = new HashSet<int>(draftIds);
                 screenIds.UnionWith(publishedIds);
+                layoutLinks.Add((layout.Id, screenIds));
                 foreach (var screenId in screenIds)
                 {
                     layoutCounts[screenId] = layoutCounts.GetValueOrDefault(screenId) + 1;
@@ -85,11 +91,68 @@ public static class ScreenEndpoints
                     if (!names.Contains(label)) names.Add(label);
                 }
             }
-            return Results.Ok(screens.Select(x => new
+            // 发布人/发布时间：取与当前已发布版本号匹配的版本记录，只有已发布画面才有。
+            var publishedRevisions = screens.Where(x => x.PublishedRevision != null).ToDictionary(x => x.Id, x => x.PublishedRevision!.Value);
+            var publishedMeta = new Dictionary<int, (string By, long Ts)>();
+            if (publishedRevisions.Count > 0)
             {
-                x.Id, x.AreaId, x.FolderId, x.Name, x.Revision, x.PublishedRevision, x.UpdatedTs, x.UpdatedBy, x.HasDraftChanges,
-                LayoutCount = layoutCounts.GetValueOrDefault(x.Id),
-                LayoutNames = layoutLabels.TryGetValue(x.Id, out var names) ? names.ToArray() : Array.Empty<string>()
+                var versionIds = publishedRevisions.Keys.ToList();
+                var versionRows = await db.ProcessScreenVersions.AsNoTracking()
+                    .Where(v => versionIds.Contains(v.ScreenId))
+                    .Select(v => new { v.ScreenId, v.Revision, v.PublishedBy, v.PublishedTs }).ToListAsync(ct);
+                foreach (var row in versionRows)
+                    if (publishedRevisions.TryGetValue(row.ScreenId, out var publishedRevision) && publishedRevision == row.Revision)
+                        publishedMeta[row.ScreenId] = (row.PublishedBy, row.PublishedTs);
+            }
+            // 引用摘要：按需计算，避免查看列表也要解析全部画面文档。
+            var refWorkstations = new Dictionary<int, List<string>>();
+            var refScreens = new Dictionary<int, List<string>>();
+            var refObjects = new Dictionary<int, List<string>>();
+            var refsUnreadable = false;
+            if (refs == true)
+            {
+                var stationsByLayout = (await db.HmiWorkstations.AsNoTracking().Where(x => x.LayoutId != null)
+                    .Select(x => new { x.Name, x.LayoutId }).ToListAsync(ct))
+                    .GroupBy(x => x.LayoutId!.Value).ToDictionary(g => g.Key, g => g.Select(x => x.Name).Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().ToList());
+                foreach (var link in layoutLinks)
+                {
+                    if (!stationsByLayout.TryGetValue(link.LayoutId, out var stationNames)) continue;
+                    foreach (var screenId in link.ScreenIds) AddRefNames(refWorkstations, screenId, stationNames);
+                }
+                var objectRows = await db.ObjectInstances.AsNoTracking().Select(x => new { x.Name, x.ScreenId }).ToListAsync(ct);
+                foreach (var row in objectRows)
+                    if (row.ScreenId > 0 && !string.IsNullOrWhiteSpace(row.Name)) AddRefNames(refObjects, row.ScreenId, [row.Name]);
+                var listedIds = screens.Select(x => x.Id).ToHashSet();
+                var publishedDocs = await db.ProcessScreens.AsNoTracking().Where(x => x.PublishedJson != null)
+                    .Select(x => new { x.Id, x.Name, x.PublishedName, x.PublishedJson }).ToListAsync(ct);
+                foreach (var row in publishedDocs)
+                {
+                    var targets = PublishedTargets(row.PublishedJson!, out var unreadable);
+                    if (unreadable) refsUnreadable = true;
+                    if (targets.Count == 0) continue;
+                    var label = string.IsNullOrWhiteSpace(row.PublishedName) ? row.Name : row.PublishedName!;
+                    foreach (var target in targets)
+                        if (target != row.Id && listedIds.Contains(target)) AddRefNames(refScreens, target, [label]);
+                }
+            }
+            return Results.Ok(screens.Select(x =>
+            {
+                var hasMeta = publishedMeta.TryGetValue(x.Id, out var meta);
+                return new
+                {
+                    x.Id, x.AreaId, x.FolderId, x.Name, x.Revision, x.PublishedRevision, x.UpdatedTs, x.UpdatedBy, x.HasDraftChanges,
+                    PublishedBy = hasMeta ? meta.By : null,
+                    PublishedTs = hasMeta ? meta.Ts : (long?)null,
+                    LayoutCount = layoutCounts.GetValueOrDefault(x.Id),
+                    LayoutNames = layoutLabels.TryGetValue(x.Id, out var names) ? names.ToArray() : Array.Empty<string>(),
+                    Refs = refs == true
+                        ? new ScreenRefsView(
+                            RefNames(refWorkstations, x.Id), RefCount(refWorkstations, x.Id),
+                            RefNames(refScreens, x.Id), RefCount(refScreens, x.Id),
+                            RefNames(refObjects, x.Id), RefCount(refObjects, x.Id),
+                            refsUnreadable)
+                        : null
+                };
             }));
         });
 
@@ -128,6 +191,67 @@ public static class ScreenEndpoints
                 return Results.Json(new { message = "已发布画面都无法解析" }, statusCode: StatusCodes.Status500InternalServerError);
             return Results.Ok(index.OrderBy(x => x.Key).Select(x => new ScreenTagIndexEntry(x.Key, x.Value)).ToList());
         }).Produces<IReadOnlyList<ScreenTagIndexEntry>>();
+
+        // 画面目录搜索索引：画面 → 测点名/设备名。运行目录只索引已发布文档，配置视角按草稿（未保存过草稿时回落已发布）。
+        group.MapGet("/search-index", async (bool? draft, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IOptions<ScadaSettings> settings, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            if (draft == true && !access.HasAny(Permission.Configure))
+                return Results.Json(new { message = "需要至少一个区域的配置权限，请联系管理员授权" }, statusCode: StatusCodes.Status403Forbidden);
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var query = db.ProcessScreens.AsNoTracking();
+            if (draft != true)
+            {
+                query = query.Where(x => x.PublishedJson != null);
+                if (settings.Value.FilterPublishedScreensByArea && access.AreasWith(Permission.View) is { } visible)
+                {
+                    var areaIds = visible.ToArray();
+                    query = query.Where(x => x.AreaId == null || areaIds.Contains(x.AreaId.Value));
+                }
+            }
+            else if (!access.HasGlobal(Permission.Configure))
+            {
+                var areas = (access.AreasWith(Permission.Configure) ?? new HashSet<int>()).ToList();
+                query = query.Where(x => x.PublishedJson != null || x.AreaId != null && areas.Contains(x.AreaId.Value));
+            }
+            var rows = await query.OrderBy(x => x.Id)
+                .Select(x => new { x.Id, Json = draft == true ? x.DraftJson : x.PublishedJson })
+                .ToListAsync(ct);
+            var screenTags = new List<(int ScreenId, List<int> TagIds)>();
+            var tagIds = new HashSet<int>();
+            foreach (var row in rows)
+            {
+                if (string.IsNullOrWhiteSpace(row.Json)) continue;
+                ScreenDocument? document;
+                try { document = JsonSerializer.Deserialize<ScreenDocument>(row.Json, Json); }
+                catch (JsonException) { continue; }
+                var ids = Screens.ScreenTagCollector.TagIds(document).Where(id => id > 0).Distinct().ToList();
+                if (ids.Count == 0) continue;
+                screenTags.Add((row.Id, ids));
+                foreach (var id in ids) tagIds.Add(id);
+            }
+            var tags = await db.Tags.AsNoTracking().Where(t => tagIds.Contains(t.Id))
+                .Select(t => new { t.Id, t.Name, t.DeviceId }).ToListAsync(ct);
+            var deviceIds = tags.Where(t => t.DeviceId != null).Select(t => t.DeviceId!.Value).Distinct().ToList();
+            var devices = await db.Devices.AsNoTracking().Where(d => deviceIds.Contains(d.Id))
+                .Select(d => new { d.Id, d.Name }).ToListAsync(ct);
+            var tagNames = tags.ToDictionary(t => t.Id, t => t.Name);
+            var tagDeviceIds = tags.ToDictionary(t => t.Id, t => t.DeviceId);
+            var deviceNames = devices.ToDictionary(d => d.Id, d => d.Name);
+            var result = new List<ScreenSearchTermRow>(screenTags.Count);
+            foreach (var (screenId, ids) in screenTags)
+            {
+                var terms = new List<string>();
+                foreach (var id in ids)
+                {
+                    if (tagNames.TryGetValue(id, out var name) && !string.IsNullOrWhiteSpace(name)) terms.Add(name);
+                    if (tagDeviceIds.TryGetValue(id, out var deviceId) && deviceId is int device && deviceNames.TryGetValue(device, out var deviceName) && !string.IsNullOrWhiteSpace(deviceName))
+                        terms.Add(deviceName);
+                }
+                if (terms.Count > 0) result.Add(new ScreenSearchTermRow(screenId, terms.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()));
+            }
+            return Results.Ok(result);
+        }).Produces<IReadOnlyList<ScreenSearchTermRow>>();
 
         group.MapGet("/folders", async (int? areaId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
@@ -500,6 +624,30 @@ public static class ScreenEndpoints
         catch (JsonException) { unreadable = true; return false; }
         return document?.Nodes?.Any(node => node?.Action?.Type is "navigate" or "popup" && node.Action.ScreenId == screenId) == true;
     }
+    // 已发布画面里 navigate/popup 指向的目标画面（去重）；解析失败标记为不可读，由调用方决定如何提示。
+    private static List<int> PublishedTargets(string json, out bool unreadable)
+    {
+        unreadable = false;
+        ScreenDocument? document;
+        try { document = JsonSerializer.Deserialize<ScreenDocument>(json, Json); }
+        catch (JsonException) { unreadable = true; return []; }
+        if (document?.Nodes is null) return [];
+        var targets = new List<int>();
+        foreach (var node in document.Nodes)
+            if (node?.Action?.Type is "navigate" or "popup" && node.Action.ScreenId is int target && target > 0 && !targets.Contains(target))
+                targets.Add(target);
+        return targets;
+    }
+    private static void AddRefNames(Dictionary<int, List<string>> map, int screenId, IEnumerable<string> names)
+    {
+        if (!map.TryGetValue(screenId, out var list)) map[screenId] = list = new List<string>();
+        foreach (var name in names)
+            if (!string.IsNullOrWhiteSpace(name) && !list.Contains(name)) list.Add(name);
+    }
+    private static string[] RefNames(Dictionary<int, List<string>> map, int screenId) =>
+        map.TryGetValue(screenId, out var names) ? names.Take(5).ToArray() : [];
+    private static int RefCount(Dictionary<int, List<string>> map, int screenId) =>
+        map.TryGetValue(screenId, out var names) ? names.Count : 0;
     private static int[] ScreenRefs(string? json)
     {
         if (json is null) return [];

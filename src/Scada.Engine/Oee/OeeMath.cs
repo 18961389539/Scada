@@ -14,28 +14,41 @@ public sealed record OeeShiftWindow(long StartTs, long EndTs, int ShiftId, strin
 // IsOther：前 N 项之外的原因合并成的一行，保证占比合计 100%。
 public sealed record OeeDowntimeItem(int? ReasonId, string Code, string Name, string Category, bool IsPlanned, long Ms, double Hours, int Count, double Percent, double CumulativePercent, bool IsOther = false);
 public sealed record OeeFaultItem(long StartTs, long EndTs, long Ms, int? ReasonId, string? ReasonName);
+
+// 数据不完整：把「哪条线、哪个指标、哪段时间、为什么不可信」显式交回界面，
+// 避免用户在指标旁边看到数字却没意识到它是估算或漏计。
+public sealed record OeeDataGap(int? LineId, string? LineName, string Metric, long From, long To, string Reason);
+
 public sealed record OeeBreakdownRow(
     long From, long To, string Label, int? LineId, string? LineName, int? ProductId, string? ProductName, int? ShiftId, string? ShiftName,
     long PlannedMs, long RunMs, long DownMs, long PlannedDownMs, long FaultMs, long SetupMs,
     double Good, double Reject, double Scrap, double Total,
     double? Availability, double? Performance, double? Quality, double? Oee,
     double? IdealCycleSec, double Target, double? MtbfHours, double? MttrHours, int FaultCount,
-    bool PerformanceOver100);
+    bool PerformanceOver100,
+    // PerformanceRaw：封顶前的原始表现率，便于「封顶 100% 但实际 118%」这类情况同屏解释。
+    // IdealSeconds：Σ(产量 × 各自理想节拍)，性能率的分子；产品换型时不能用一个平均节拍乘总产量。
+    // RunTimeUnattributed：该行所在产线同班生产了多个产品，运行时间无法按产品拆分，OEE 仅供参考。
+    double? PerformanceRaw = null, double IdealSeconds = 0, bool RunTimeUnattributed = false);
 
 public sealed record OeeKpiResult(
     long From, long To, long AsOf, double Hours,
     long PlannedMs, long RunMs, long DownMs, long PlannedDownMs, long FaultMs, long SetupMs, long OutsideMs,
     double Good, double Reject, double Scrap, double Total,
     double? Availability, double? Performance, double? Quality, double? Oee,
-    double? IdealCycleSec, double Target, double ProductionVsTargetPercent,
-    double ScrapRate,
+    double? IdealCycleSec, double Target, double? ProductionVsTargetPercent,
+    double? ScrapRate,
     double? MtbfHours, double? MttrHours, int FaultCount,
     bool PerformanceOver100, bool PerformanceClamped,
     IReadOnlyList<OeeDowntimeItem> DowntimePareto,
     IReadOnlyList<OeeFaultItem> Faults,
     IReadOnlyList<OeeBreakdownRow> ByShift,
     IReadOnlyList<OeeBreakdownRow> ByProduct,
-    IReadOnlyList<OeeBreakdownRow> ByDay);
+    IReadOnlyList<OeeBreakdownRow> ByDay,
+    double IdealSeconds = 0, double? PerformanceRaw = null,
+    // DowntimePareto：默认只列影响 OEE 的损失（不含计划停机）；DowntimeParetoAll 是含计划停机的完整排行。
+    IReadOnlyList<OeeDowntimeItem>? DowntimeParetoAll = null,
+    IReadOnlyList<OeeDataGap>? DataGaps = null);
 
 public sealed class OeeThresholds
 {
@@ -96,25 +109,58 @@ public static class OeeMath
         return result;
     }
 
+    // 班次窗口内覆盖的毫秒数。planned 已是互不重叠的分区，只累加 InShift 段。
+    private static long InShiftCoverage(long from, long to, IReadOnlyList<(long Start, long End, bool InShift, int? ShiftId, string? ShiftName)> planned)
+    {
+        long covered = 0;
+        foreach (var p in planned)
+        {
+            if (!p.InShift) continue;
+            var a = Math.Max(from, p.Start); var b = Math.Min(to, p.End);
+            if (b > a) covered += b - a;
+        }
+        return covered;
+    }
+
+    // 产量切片有多少落在班次窗口之外（这些产量不计入 A/P/Q）。用于提示「班次外产量」，避免产量与运行时间对不上账。
+    public static double CountsOutsideShift(
+        IReadOnlyList<OeeCountSlice> counts, long from, long to,
+        IReadOnlyList<(long Start, long End, bool InShift, int? ShiftId, string? ShiftName)> planned)
+    {
+        double outside = 0;
+        foreach (var c in counts)
+        {
+            var qty = c.Good + c.Reject + c.Scrap;
+            if (qty <= 0) continue;
+            var cFrom = Math.Max(c.StartTs, from); var cTo = Math.Min(c.EndTs, to);
+            if (cTo <= cFrom) { outside += qty; continue; }
+            var span = (double)Math.Max(1, c.EndTs - c.StartTs);
+            var covered = InShiftCoverage(cFrom, cTo, planned);
+            if (covered < span) outside += qty * (1 - covered / span);
+        }
+        return outside;
+    }
+
     public static OeeBreakdownRow ComputeBucket(
         long from, long to, string label,
         IReadOnlyList<OeeInterval> intervals, IReadOnlyList<OeeCountSlice> counts,
         IReadOnlyList<(long Start, long End, bool InShift, int? ShiftId, string? ShiftName)> planned,
         OeeThresholds th,
         int? lineId = null, string? lineName = null, int? productId = null, string? productName = null,
-        int? shiftId = null, string? shiftName = null)
+        int? shiftId = null, string? shiftName = null, bool runTimeUnattributed = false)
     {
         long plannedMs = 0, runMs = 0, downMs = 0, plannedDownMs = 0, faultMs = 0, setupMs = 0;
         var faults = new List<OeeFaultItem>();
+        var inShift = planned.Where(p => p.InShift).ToList();
 
         // 计划时间：班次内时长 − 计划停机（与班次重叠部分）。
-        foreach (var p in planned.Where(p => p.InShift))
+        foreach (var p in inShift)
             plannedMs += Math.Max(0, Math.Min(p.End, to) - Math.Max(p.Start, from));
 
         foreach (var iv in ClipIntervals(intervals, from, to))
         {
             // 只统计落在班次内的时间（班次外不计入 A/P 的运行/停机）。
-            foreach (var p in planned.Where(p => p.InShift))
+            foreach (var p in inShift)
             {
                 var a = Math.Max(iv.StartTs, Math.Max(p.Start, from));
                 var b = Math.Min(iv.EndTs, Math.Min(p.End, to));
@@ -135,25 +181,35 @@ public static class OeeMath
         }
         plannedMs = Math.Max(0, plannedMs - plannedDownMs);
 
-        double good = 0, reject = 0, scrap = 0, idealWeighted = 0, idealWeight = 0, target = 0;
+        double good = 0, reject = 0, scrap = 0, idealSeconds = 0, idealWeighted = 0, idealWeight = 0, target = 0;
+        // 产量与运行时间、目标产量取同一个窗口：切片只按落在班次内的比例计入，班次外的产量不算（另有数据完整性提示）。
         foreach (var c in counts)
         {
-            var a = Math.Max(c.StartTs, from); var b = Math.Min(c.EndTs, to);
-            if (b <= a) continue;
-            var frac = (b - a) / (double)Math.Max(1, c.EndTs - c.StartTs);
-            // 计数按区间重叠比例分摊（分钟桶通常整段落入）；人工修正的 Period 也可能跨桶。
+            var cFrom = Math.Max(c.StartTs, from); var cTo = Math.Min(c.EndTs, to);
+            if (cTo <= cFrom) continue;
+            var span = (double)Math.Max(1, c.EndTs - c.StartTs);
+            var covered = InShiftCoverage(cFrom, cTo, planned);
+            if (covered <= 0) continue;
+            var frac = covered / span;
             good += c.Good * frac; reject += c.Reject * frac; scrap += c.Scrap * frac;
-            if (c.IdealCycleSec > 0) { idealWeighted += c.IdealCycleSec * (b - a); idealWeight += b - a; }
-            if (c.TargetPerHour > 0) target += c.TargetPerHour * ((b - a) / (double)HourMs);
+            var qty = c.Good + c.Reject + c.Scrap;
+            if (c.IdealCycleSec > 0)
+            {
+                // 性能分子按「各产品产量 × 各自理想节拍」累加，而不是先平均节拍再乘总产量。
+                idealSeconds += c.IdealCycleSec * qty * frac;
+                idealWeighted += c.IdealCycleSec * covered; idealWeight += covered;
+            }
+            if (c.TargetPerHour > 0) target += c.TargetPerHour * (covered / (double)HourMs);
         }
         var total = good + reject + scrap;
         var ideal = idealWeight > 0 ? idealWeighted / idealWeight : 0;
 
         var avail = plannedMs > 0 ? runMs / (double)plannedMs : (double?)null;
-        double? perf = null; var over = false; var clamped = false;
-        if (runMs > 0 && ideal > 0 && total > 0)
+        double? perf = null, perfRaw = null; var over = false; var clamped = false;
+        if (runMs > 0 && idealSeconds > 0 && total > 0)
         {
-            perf = (ideal * total) / (runMs / 1000.0);
+            perfRaw = idealSeconds / (runMs / 1000.0);
+            perf = perfRaw;
             if (perf > 1)
             {
                 over = true;
@@ -173,13 +229,10 @@ public static class OeeMath
             if (runMs > 0) mtbf = runMs / (double)faults.Count / HourMs;
         }
 
-        var vsTarget = target > 0 ? total / target * 100 : 0;
-        var scrapRate = total > 0 ? (reject + scrap) / total : 0;
-
         return new OeeBreakdownRow(from, to, label, lineId, lineName, productId, productName, shiftId, shiftName,
             plannedMs, runMs, downMs, plannedDownMs, faultMs, setupMs,
             good, reject, scrap, total, avail, perf, quality, oee, ideal > 0 ? ideal : null, target,
-            mtbf, mttr, faults.Count, over || clamped);
+            mtbf, mttr, faults.Count, over || clamped, perfRaw, idealSeconds, runTimeUnattributed);
     }
 
     // 按时长降序取前 topN，其余合并为一行「其他」；占比与累计占比按全部原因的总时长计算。
@@ -238,8 +291,14 @@ public static class OeeMath
                 downGroups[key] = g;
             }
         }
-        var pareto = Pareto(downGroups.Values.Select(x => new OeeDowntimeItem(x.Id, x.Code, x.Name, x.Cat, x.Planned, x.Ms, x.Ms / (double)HourMs, x.Count, 0, 0)),
-            fullPareto ? int.MaxValue : th.TopN);
+        // 排行分两份：DowntimePareto 默认只列「影响 OEE」的损失（不含计划停机，用户可据此直接定位改善点）；
+        // DowntimeParetoAll 是含计划停机的完整排行，供「查看全部停机」切换，避免默认视图里计划停机挤掉真实损失。
+        var allItems = downGroups.Values
+            .Select(x => new OeeDowntimeItem(x.Id, x.Code, x.Name, x.Cat, x.Planned, x.Ms, x.Ms / (double)HourMs, x.Count, 0, 0))
+            .ToList();
+        var topN = fullPareto ? int.MaxValue : th.TopN;
+        var pareto = Pareto(allItems.Where(x => !x.IsPlanned), topN);
+        var paretoAll = Pareto(allItems, topN);
 
         var faults = new List<OeeFaultItem>();
         foreach (var iv in ClipIntervals(intervals, from, to).Where(i => i.Kind == OeeStateKind.Fault))
@@ -258,11 +317,14 @@ public static class OeeMath
 
         // 按产品分解（有产量切片的产品）
         var productIds = counts.Where(c => c.ProductId is not null).Select(c => c.ProductId!.Value).Distinct().ToList();
+        // 同一批 interval（即同一条产线）在同班生产了多个产品时，运行时间无法按产品拆分，
+        // 每个产品行都会拿到整段运行时间，此时 A/P/OEE 只能作为参考，需显式标记而不静默呈现。
+        var runTimeUnattributed = productIds.Count > 1;
         var byProduct = productIds.Select(pid =>
         {
             var name = counts.FirstOrDefault(c => c.ProductId == pid)?.ProductName ?? $"#{pid}";
             var pc = counts.Where(c => c.ProductId == pid).ToList();
-            return ComputeBucket(from, to, name, intervals, pc, planned, th, lineId, lineName, productId: pid, productName: name);
+            return ComputeBucket(from, to, name, intervals, pc, planned, th, lineId, lineName, productId: pid, productName: name, runTimeUnattributed: runTimeUnattributed);
         }).ToList();
 
         // 按本地日分解
@@ -284,15 +346,24 @@ public static class OeeMath
         var perfOver = overall.PerformanceOver100;
         var clamped = th.ClampPerformance && perfOver;
 
+        // 数据完整性清单：把「产量落在班次外」「没有可用排班」这类会让指标失真但又不至于无数据的情况显式交回界面。
+        var dataGaps = new List<OeeDataGap>();
+        var outsideQty = CountsOutsideShift(counts, from, to, planned);
+        if (outsideQty >= 0.5)
+            dataGaps.Add(new OeeDataGap(lineId, lineName, "total", from, to, "counts_outside_shift"));
+        if (planned.All(p => !p.InShift) && (counts.Count > 0 || intervals.Any(i => i.Kind != OeeStateKind.Running)))
+            dataGaps.Add(new OeeDataGap(lineId, lineName, "planned", from, to, "no_shift_configured"));
+
         return new OeeKpiResult(from, to, asOf, (to - from) / (double)HourMs,
             overall.PlannedMs, overall.RunMs, overall.DownMs, overall.PlannedDownMs, overall.FaultMs, overall.SetupMs, outsideMs,
             overall.Good, overall.Reject, overall.Scrap, overall.Total,
             overall.Availability, overall.Performance, overall.Quality, overall.Oee,
             overall.IdealCycleSec, overall.Target,
-            overall.Target > 0 ? overall.Total / overall.Target * 100 : 0,
-            overall.Total > 0 ? (overall.Reject + overall.Scrap) / overall.Total : 0,
+            overall.Target > 0 ? overall.Total / overall.Target * 100 : null,
+            overall.Total > 0 ? (overall.Reject + overall.Scrap) / overall.Total : null,
             overall.MtbfHours, overall.MttrHours, overall.FaultCount,
-            perfOver, clamped, pareto, faults, byShift, byProduct, byDay);
+            perfOver, clamped, pareto, faults, byShift, byProduct, byDay,
+            overall.IdealSeconds, overall.PerformanceRaw, paretoAll, dataGaps);
     }
 
     // 从分钟/小时预聚合行直接汇总 KPI（长区间快速路径）。
@@ -302,21 +373,29 @@ public static class OeeMath
         IReadOnlyList<int?>? faultCounts = null)
     {
         long planned = 0, run = 0, down = 0, pdown = 0, fault = 0, setup = 0;
-        double good = 0, reject = 0, scrap = 0, idealW = 0, idealT = 0, target = 0;
+        double good = 0, reject = 0, scrap = 0, idealW = 0, idealT = 0, idealSeconds = 0, target = 0;
         foreach (var r in rows)
         {
             planned += r.PlannedMs; run += r.RunMs; down += r.DownMs; pdown += r.PlannedDownMs; fault += r.FaultMs; setup += r.SetupMs;
             good += r.Good; reject += r.Reject; scrap += r.Scrap; target += r.TargetCount;
-            if (r.IdealCycleSec > 0 && r.RunMs > 0) { idealW += r.IdealCycleSec * r.RunMs; idealT += r.RunMs; }
+            var qty = r.Good + r.Reject + r.Scrap;
+            if (r.IdealCycleSec > 0)
+            {
+                // idealW/idealT 只用于展示「加权平均理想节拍」；性能分子必须用 Σ(产量 × 各自节拍)，
+                // 否则产品换型时会被"平均节拍 × 总产量"放大或缩小。
+                if (r.RunMs > 0) { idealW += r.IdealCycleSec * r.RunMs; idealT += r.RunMs; }
+                idealSeconds += r.IdealCycleSec * qty;
+            }
         }
         var total = good + reject + scrap;
         var ideal = idealT > 0 ? idealW / idealT : 0;
         var avail = planned > 0 ? run / (double)planned : (double?)null;
-        double? perf = null; var over = false;
-        if (run > 0 && ideal > 0 && total > 0)
+        double? perf = null, perfRaw = null; var over = false; var clamped = false;
+        if (run > 0 && idealSeconds > 0 && total > 0)
         {
-            perf = (ideal * total) / (run / 1000.0);
-            if (perf > 1) { over = true; if (th.ClampPerformance) perf = 1; }
+            perfRaw = idealSeconds / (run / 1000.0);
+            perf = perfRaw;
+            if (perf > 1) { over = true; if (th.ClampPerformance) { perf = 1; clamped = true; } }
         }
         else if (run > 0 && total == 0) perf = 0;
         var quality = total > 0 ? good / total : (double?)null;
@@ -327,6 +406,6 @@ public static class OeeMath
         double? mttr = known is > 0 ? fault / (double)known.Value / HourMs : null;
         return new OeeBreakdownRow(from, to, label, lineId, lineName, productId, productName, null, null,
             planned, run, down, pdown, fault, setup, good, reject, scrap, total, avail, perf, quality, oee,
-            ideal > 0 ? ideal : null, target, mtbf, mttr, known ?? 0, over);
+            ideal > 0 ? ideal : null, target, mtbf, mttr, known ?? 0, over || clamped, perfRaw, idealSeconds, false);
     }
 }

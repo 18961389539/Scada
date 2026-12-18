@@ -61,8 +61,9 @@ export interface PageIssue {
   actionTest?: string
 }
 
-// 三条以内直接铺开；再多才折叠成一行，避免状态条本身又变成一堵墙。
-const INLINE_LIMIT = 3
+// 四条以内直接铺开；再多才折叠成一行，避免状态条本身又变成一堵墙。
+// 实时页最常见的“快照失败 + 数据过期 + 采集诊断”组合正好四条，保留全部可定位信息。
+const INLINE_LIMIT = 4
 
 const props = defineProps<{ issues: PageIssue[] }>()
 const emit = defineEmits<{ action: [id: string] }>()

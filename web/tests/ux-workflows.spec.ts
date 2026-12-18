@@ -114,8 +114,7 @@ test('operators land on process screens, retain deep links and use daily events 
   const headers = { Authorization: `Bearer ${operator.token}` }
   const stored = await (await request.get(`/api/oee/downtimes?lineId=${line.id}&from=${start - 60000}&to=${end + 60000}`, { headers })).json()
   expect(stored.find((item: { id: number; reasonId: number }) => item.id === event.id)?.reasonId).toBe(reason.id)
-  await page.locator('[data-test="production-event-confirmation"]').click()
-  await page.getByRole('option', { name: '待确认', exact: true }).click()
+  await page.locator('[data-test="production-event-quick-pending"]').click()
   const query = page.waitForRequest(request => new URL(request.url()).pathname === '/api/oee/downtimes' && new URL(request.url()).searchParams.get('confirmed') === 'false')
   await page.locator('[data-test="production-event-query"]').click()
   await query

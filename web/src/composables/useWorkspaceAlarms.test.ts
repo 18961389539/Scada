@@ -99,6 +99,32 @@ describe('useWorkspaceAlarms', () => {
     expect(summary.incomplete).toBe(true)
     expect(summary.reason).toBe('prefetch-failed')
     expect(api.tabAlarmBadgeText(summary)).toBe('?')
+    expect(api.tabTagsReady({ key: 2, screenId: 99 })).toBe(false)
+    unmount()
+  })
+
+  it('retries a failed tag prefetch and clears the incomplete badge once it succeeds', async () => {
+    getScreen.mockRejectedValueOnce(new Error('temporary'))
+    const { api, unmount } = mount([{ key: 3, screenId: 30 }])
+    await nextTick()
+    await Promise.resolve()
+    expect(api.tabAlarmSummary({ key: 3, screenId: 30 }).reason).toBe('prefetch-failed')
+
+    getScreen.mockResolvedValueOnce({ id: 30, name: 'S30', document: { nodes: [{ id: 'n', tagId: 77, action: { type: 'none', tagId: null } }] } })
+    queryPage.mockResolvedValue({ items: [alarm(1, 77)], total: 1, offset: 0, limit: 500, capped: false })
+    await expect(api.retryTabTags({ key: 3, screenId: 30 })).resolves.toBe(true)
+    expect(api.tabTagsReady({ key: 3, screenId: 30 })).toBe(true)
+    expect(api.tabBoundTagIds({ key: 3, screenId: 30 })).toEqual([77])
+    expect(api.tabAlarmSummary({ key: 3, screenId: 30 })).toMatchObject({ reason: null, count: 1 })
+    unmount()
+  })
+
+  it('reports a global alarm fetch issue separately from per-tab prefetch state', async () => {
+    queryPage.mockRejectedValue(new Error('network'))
+    const { api, unmount } = mount([{ key: 4, screenId: 40 }])
+    api.setTabTags(4, [7])
+    await api.pollTabAlarms()
+    expect(api.alarmFetchIssue.value).toBe('fetch-failed')
     unmount()
   })
 })

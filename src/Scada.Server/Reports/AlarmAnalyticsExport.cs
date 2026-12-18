@@ -22,7 +22,7 @@ public static class AlarmAnalyticsExport
         ["standing"] = "核实报警是否仍有效，考虑按工况抑制或调整设定值",
         ["frequent"] = "复核设定值与报警必要性",
         ["priorityReview"] = "复核优先级（高优先级占比超过目标）",
-        ["consequential"] = "与关联报警同时出现，考虑按工况抑制或合并"
+        ["consequential"] = "仅作为排查线索，考虑按工况抑制或合并；不直接判定根因"
     };
     public static readonly IReadOnlyDictionary<string, string> FieldLabels = new Dictionary<string, string>
     {
@@ -43,45 +43,55 @@ public static class AlarmAnalyticsExport
         string T(long ts) => ReportExcel.Local(ts, zone, locale);
         string Lv(string level) => L(Levels.GetValueOrDefault(level, level));
         string Kv(IReadOnlyDictionary<string, double> d) => string.Join("; ", d.Select(x => $"{L(FieldLabels.GetValueOrDefault(x.Key, x.Key))}={x.Value.ToString("0.##", CultureInfo.InvariantCulture)}"));
+        // 覆盖范围：长区间只有 DetailFrom 之后有原始明细；导出与页面使用同一说明。
+        string Cov(bool detailOnly = false) => L(detailOnly && report.UsedRollups ? "仅明细时段" : "全时段");
+        string Col(string text, bool detailOnly = false) => detailOnly && report.UsedRollups ? $"{L(text)}（{L("仅明细时段")}）" : L(text);
+        string SectionTitle(string text, bool detailOnly) => detailOnly && report.UsedRollups ? $"{L(text)}（{L("仅明细时段")}）" : L(text);
+        object? Metric(double? value) => value is double v ? v : L("不可计算");
         var k = report.Kpi; var th = report.Thresholds;
         var list = new List<Section>
         {
-            new(L("概览"), [L("指标"), L("值"), L("参考")],
+            new(L("概览"), [L("指标"), L("值"), L("覆盖范围"), L("参考")],
             [
-                [L("统计区间"), $"{T(k.From)} ~ {T(k.To)}", null],
-                [L("明细分析起点"), T(report.DetailFrom), report.UsedRollups ? L("更早部分使用预聚合") : null],
-                [L("报警总数"), k.Total, null],
-                [L("需报警数"), k.Annunciated, L("不含暂挂/抑制/抖动")],
-                [L("操作员岗位数"), k.OperatorPositions, null],
-                [L("每操作员每10分钟"), k.PerOperator10Min, $"≤{th.AcceptablePer10Min} / ≤{th.ManageablePer10Min}"],
-                [L("每操作员每小时"), k.PerOperatorHour, "≤6 / ≤12"],
-                [L("每操作员每天"), k.PerOperatorDay, "≤144 / ≤288"],
-                [L("评级"), L(Ratings.GetValueOrDefault(k.Rating, k.Rating)), "EEMUA 191"],
-                [L("峰值10分钟报警数"), k.Peak10Min, k.Peak10MinTs is long p ? T(p) : null],
-                [L("洪水时间占比%"), k.PercentTimeInFlood, "<1%"],
-                [L("洪水次数"), k.Floods.Count, $">{th.FloodStartPer10Min}/10min"],
-                [L("平均确认时间(秒)"), k.AvgAckSec, null],
-                [L("确认时间中位数(秒)"), k.MedianAckSec, null],
-                [L("平均恢复时间(秒)"), k.AvgClearSec, null],
-                [L("恢复时间中位数(秒)"), k.MedianClearSec, null],
-                [L("长期驻留报警"), k.Standing.Count, $">{th.StandingHours}h"],
-                [L("陈旧报警"), k.Stale.Count, $">{th.StaleHours}h"],
-                [L("暂挂次数"), k.ShelveCount, null],
-                [L("暂挂时长(小时)"), k.ShelvedHours, null],
-                [L("抑制时长(小时)"), k.SuppressedHours, null],
-                [L("瞬时报警数"), k.FleetingTotal, $"≤{th.FleetingSec}s"]
+                [L("统计区间"), $"{T(k.From)} ~ {T(k.To)}", Cov(), null],
+                [L("明细分析起点"), T(report.DetailFrom), Cov(), report.UsedRollups ? L("更早部分使用预聚合") : L("全时段使用明细")],
+                [L("报警总数"), k.Total, Cov(), L("统计期内新开始")],
+                [L("上班遗留（期初仍活动）"), k.CarriedOver, Cov(), null],
+                [L("需报警数"), k.Annunciated, Cov(), L("不含暂挂/抑制/抖动")],
+                [L("操作员岗位数"), k.OperatorPositions, Cov(), null],
+                [L("每操作员每10分钟"), k.PerOperator10Min, Cov(), $"≤{th.AcceptablePer10Min} / ≤{th.ManageablePer10Min}"],
+                [L("每操作员每小时"), k.PerOperatorHour, Cov(), "≤6 / ≤12"],
+                [L("每操作员每天"), k.PerOperatorDay, Cov(), "≤144 / ≤288"],
+                [L("评级"), L(Ratings.GetValueOrDefault(k.Rating, k.Rating)), Cov(), "EEMUA 191"],
+                [L("峰值10分钟报警数"), k.Peak10Min, Cov(true), k.Peak10MinTs is long p ? T(p) : null],
+                [L("洪水时间占比%"), k.PercentTimeInFlood, Cov(true), "<1%"],
+                [L("洪水次数"), k.Floods.Count, Cov(true), $">{th.FloodStartPer10Min}/10min"],
+                [L("平均确认时间(秒)"), Metric(k.AvgAckSec), Cov(), null],
+                [L("确认时间中位数(秒)"), Metric(k.MedianAckSec), Cov(true), null],
+                [L("确认样本"), $"{k.AckCount}/{k.Annunciated}", Cov(), L("截至统计期末")],
+                [L("未确认报警"), Math.Max(0, k.Annunciated - k.AckCount), Cov(), null],
+                [L("平均恢复时间(秒)"), Metric(k.AvgClearSec), Cov(), null],
+                [L("恢复时间中位数(秒)"), Metric(k.MedianClearSec), Cov(true), null],
+                [L("恢复样本"), $"{k.ClearCount}/{k.Annunciated}", Cov(), L("截至统计期末")],
+                [L("未恢复报警"), Math.Max(0, k.Annunciated - k.ClearCount), Cov(), null],
+                [L("长期驻留报警"), k.Standing.Count, Cov(), $">{th.StandingHours}h"],
+                [L("陈旧报警"), k.Stale.Count, Cov(), $">{th.StaleHours}h"],
+                [L("暂挂次数"), k.ShelveCount, Cov(), null],
+                [L("暂挂时长(小时)"), k.ShelvedHours, Cov(), null],
+                [L("抑制时长(小时)"), k.SuppressedHours, Cov(), null],
+                [L("瞬时报警数"), k.FleetingTotal, Cov(), $"≤{th.FleetingSec}s"]
             ]),
             new(L("优先级分布"), [L("等级"), L("数量"), L("占比%"), L("目标%")],
                 k.Priority.Select(p => (IReadOnlyList<object?>)[Lv(p.Level), p.Count, p.Percent, p.TargetPercent]).ToList()),
-            new(L("最频繁报警"), [L("报警"), L("等级"), L("次数"), L("需报警"), L("抖动次数"), L("瞬时"), L("占比%"), L("累计%")],
+            new(SectionTitle("最频繁报警", false), [L("报警"), L("等级"), L("次数"), L("需报警"), Col("抖动次数", true), Col("瞬时", true), L("占比%"), L("累计%")],
                 k.Top.Select(t => (IReadOnlyList<object?>)[t.Message, Lv(t.Level), t.Count, t.Annunciated, t.ChatterEpisodes, t.Fleeting, t.Percent, t.CumulativePercent]).ToList()),
-            new(L("抖动报警"), [L("报警"), L("等级"), L("触发次数"), L("抖动次数"), L("窗口内最多触发")],
+            new(SectionTitle("抖动报警", true), [L("报警"), L("等级"), L("触发次数"), L("抖动次数"), L("窗口内最多触发")],
                 k.ChatteringSources.Select(c => (IReadOnlyList<object?>)[c.Message, Lv(c.Level), c.Activations, c.Episodes, c.MaxInWindow]).ToList()),
-            new(L("瞬时报警"), [L("报警"), L("等级"), L("瞬时次数"), L("总次数"), L("比例"), L("P90持续(秒)")],
+            new(SectionTitle("瞬时报警", true), [L("报警"), L("等级"), L("瞬时次数"), L("总次数"), L("比例"), L("P90持续(秒)")],
                 k.Fleeting.Select(f => (IReadOnlyList<object?>)[f.Message, Lv(f.Level), f.Count, f.Total, f.Ratio, f.P90DurationSec]).ToList()),
-            new(L("关联报警"), [L("报警A"), L("次数A"), L("报警B"), L("次数B"), L("同现次数"), L("比例")],
+            new(SectionTitle("关联报警（仅为排查线索，不直接判定根因）", true), [L("报警A"), L("次数A"), L("报警B"), L("次数B"), L("同现次数"), L("比例")],
                 k.Consequential.Select(c => (IReadOnlyList<object?>)[c.MessageA, c.CountA, c.MessageB, c.CountB, c.Together, c.Ratio]).ToList()),
-            new(L("报警洪水"), [L("开始"), L("结束"), L("报警数"), L("峰值10分钟"), L("首发报警"), L("主要报警")],
+            new(SectionTitle("报警洪水（首发仅作为排查线索，不直接判定根因）", true), [L("开始"), L("结束"), L("报警数"), L("峰值10分钟"), L("首发报警（排查线索）"), L("主要报警（排查线索）")],
                 k.Floods.Select(f => (IReadOnlyList<object?>)[T(f.StartTs), T(f.EndTs), f.Count, f.Peak10Min, f.FirstOut?.Message, string.Join("; ", f.Contributors.Take(3).Select(c => $"{c.Message}×{c.Count}"))]).ToList()),
             new(L("长期驻留报警"), [L("报警"), L("等级"), L("开始"), L("小时"), L("已确认")],
                 k.Standing.Select(s => (IReadOnlyList<object?>)[s.Message, Lv(s.Level), T(s.StartTs), s.Hours, s.Acked ? L("是") : L("否")]).ToList()),

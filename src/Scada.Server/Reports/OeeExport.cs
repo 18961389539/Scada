@@ -16,6 +16,13 @@ public static class OeeExport
         string Pct(double? v) => v is null ? "" : (v.Value * 100).ToString("0.00", CultureInfo.InvariantCulture);
         string Num(double? v, string f = "0.##") => v is null ? "" : v.Value.ToString(f, CultureInfo.InvariantCulture);
         string Ts(long ms) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone).ToString("yyyy-MM-dd HH:mm:ss", Scada.Engine.Reports.ReportCultures.Display(locale));
+        // 数据完整性原因码 → 可读说明。导出必须把「为什么不可信」写清楚，不能只给一个数字。
+        string Gap(string reason) => reason switch
+        {
+            "counts_outside_shift" => L("存在落在班次外的产量，未计入 A/P/Q"),
+            "no_shift_configured" => L("该区域未配置有效班次，计划时间不可用"),
+            _ => reason
+        };
         var k = report.Kpi;
         return
         [
@@ -30,11 +37,13 @@ public static class OeeExport
                         ? "较早区间的故障次数按预聚合次数。停机帕累托仍按时长近似，不是逐次原因。"
                         : "较早区间的 MTBF、MTTR、故障次数和停机帕累托按时长近似，不是逐次故障。")]
                     : [L("口径"), L("逐次故障")],
-                [L("产量/目标 %"), Num(k.ProductionVsTargetPercent)],
+                [L("产量/目标 %"), k.ProductionVsTargetPercent is null ? L("未设目标或暂无产量") : Num(k.ProductionVsTargetPercent)],
                 [L("性能超100%"), k.PerformanceOver100 ? L("是") : L("否")], [L("性能已封顶"), k.PerformanceClamped ? L("是") : L("否")]
             ]),
             new(L("停机帕累托"), [L("代码"), L("名称"), L("类别"), L("计划"), L("小时"), L("次数"), L("占比%"), L("累计%")],
-                k.DowntimePareto.Select(d => (IReadOnlyList<object?>)[d.Code, d.IsOther ? L("其他") : d.Name, d.Category, d.IsPlanned ? L("是") : L("否"), Num(d.Hours), d.Count, d.Percent, d.CumulativePercent]).ToList()),
+                (k.DowntimeParetoAll ?? k.DowntimePareto).Select(d => (IReadOnlyList<object?>)[d.Code, d.IsOther ? L("其他") : d.Name, d.Category, d.IsPlanned ? L("是") : L("否"), Num(d.Hours), d.Count, d.Percent, d.CumulativePercent]).ToList()),
+            new(L("数据完整性"), [L("产线"), L("指标"), L("原因")],
+                (k.DataGaps ?? []).Select(g => (IReadOnlyList<object?>)[g.LineName ?? "", g.Metric, Gap(g.Reason)]).ToList()),
             new(L("按班次"), [L("班次"), L("可用率%"), L("表现率%"), L("质量率%"), L("OEE%"), L("好品"), L("总量")],
                 k.ByShift.Select(r => (IReadOnlyList<object?>)[r.ShiftName ?? r.Label, Pct(r.Availability), Pct(r.Performance), Pct(r.Quality), Pct(r.Oee), Num(r.Good), Num(r.Total)]).ToList()),
             new(L("按产品"), [L("产品"), L("可用率%"), L("表现率%"), L("质量率%"), L("OEE%"), L("好品"), L("废品")],

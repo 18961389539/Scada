@@ -1,5 +1,5 @@
 import type { EChartsOption, GridComponentOption, LineSeriesOption, XAXisComponentOption, YAXisComponentOption } from 'echarts'
-import type { HistoryGap, HistorySeries } from '../types'
+import type { HistoryGap, HistoryPoint, HistorySeries } from '../types'
 import type { ChartPalette } from '../theme'
 
 export interface TrendTrace extends HistorySeries {
@@ -9,11 +9,16 @@ export interface TrendTrace extends HistorySeries {
   color: string
 }
 
+export type TrendAlarmEventKind = 'start' | 'ack' | 'return'
+
 export interface TrendAlarmMark {
   tagId: number
   alarmId: number
   ts: number
-  y: number
+  /** Present only when the event has a real measured value (alarm record value or an exact sample). */
+  y?: number
+  kind: TrendAlarmEventKind
+  shortLabel: string
   label: string
   color: string
 }
@@ -25,6 +30,10 @@ export interface TrendChartLabels {
   zero: string
   one: string
   formatNumber: (value: number) => string
+  /** Legend suffix for recorded bad-quality segments; defaults to an empty suffix. */
+  badQualityStyle?: string
+  /** Legend suffix for recorded simulated segments; defaults to an empty suffix. */
+  simulatedStyle?: string
 }
 
 export function formatTrendValue(value: number, trace: Pick<TrendTrace, 'unit' | 'isBoolean'>, aggregated: boolean, labels: TrendChartLabels): string {
@@ -33,6 +42,114 @@ export function formatTrendValue(value: number, trace: Pick<TrendTrace, 'unit' |
     if (value === 1) return labels.one
   }
   return [labels.formatNumber(value), trace.unit].filter(Boolean).join(' ')
+}
+
+type TracePointClass = 'good' | 'bad' | 'sim'
+type DataItem = [number, number | null]
+
+/** Only recorded acquisition/archive loss windows are confirmed gaps; heuristic Missing gaps must not break the line. */
+export function isConfirmedGap(gap: HistoryGap): boolean {
+  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped'
+}
+
+function confirmedGapsFor(tagId: number, gaps: HistoryGap[]): HistoryGap[] {
+  return gaps
+    .filter(gap => (gap.tagId == null || gap.tagId === tagId) && isConfirmedGap(gap))
+    .sort((a, b) => a.from - b.from)
+}
+
+function confirmedGapBetween(gaps: HistoryGap[], from: number, to: number): boolean {
+  return gaps.some(gap => gap.from < to && gap.to > from)
+}
+
+function pointClass(point: HistoryPoint): TracePointClass {
+  if (point.simulated) return 'sim'
+  return point.quality === 'Good' ? 'good' : 'bad'
+}
+
+function breakMarker(previousTs: number, nextTs: number): DataItem {
+  const ts = previousTs < nextTs ? Math.floor((previousTs + nextTs) / 2) : nextTs
+  return [ts, null]
+}
+
+interface TrendPointSegment {
+  points: HistoryPoint[]
+  previous?: HistoryPoint
+  next?: HistoryPoint
+}
+
+interface TraceLines {
+  main: DataItem[]
+  bad: DataItem[]
+  sim: DataItem[]
+  hasSpecial: boolean
+}
+
+function buildTraceLines(trace: TrendTrace, gaps: HistoryGap[]): TraceLines {
+  const points = [...trace.points].sort((a, b) => a.ts - b.ts)
+  const confirmed = confirmedGapsFor(trace.tagId, gaps)
+  const runs: { cls: TracePointClass; points: HistoryPoint[] }[] = []
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index]
+    const cls = pointClass(point)
+    const previous = points[index - 1]
+    const lastRun = runs[runs.length - 1]
+    const broken = previous != null && confirmedGapBetween(confirmed, previous.ts, point.ts)
+    if (lastRun && lastRun.cls === cls && !broken) lastRun.points.push(point)
+    else runs.push({ cls, points: [point] })
+  }
+
+  const main: DataItem[] = []
+  let lastGoodTs: number | null = null
+  let specialSinceLastGood = false
+  for (const run of runs) {
+    if (run.cls !== 'good') { specialSinceLastGood = true; continue }
+    const first = run.points[0]
+    if (lastGoodTs != null && (specialSinceLastGood || confirmedGapBetween(confirmed, lastGoodTs, first.ts))) {
+      main.push(breakMarker(lastGoodTs, first.ts))
+    }
+    for (const point of run.points) main.push([point.ts, point.value])
+    lastGoodTs = run.points[run.points.length - 1].ts
+    specialSinceLastGood = false
+  }
+
+  const specialSegments: Record<'bad' | 'sim', TrendPointSegment[]> = { bad: [], sim: [] }
+  runs.forEach((run, runIndex) => {
+    if (run.cls === 'good') return
+    const previousRun = runs[runIndex - 1]
+    const nextRun = runs[runIndex + 1]
+    const first = run.points[0]
+    const last = run.points[run.points.length - 1]
+    const segment: TrendPointSegment = { points: run.points }
+    // Only good neighbours anchor a dashed/dotted segment; do not draw across confirmed gaps.
+    if (previousRun?.cls === 'good') {
+      const previous = previousRun.points[previousRun.points.length - 1]
+      if (!confirmedGapBetween(confirmed, previous.ts, first.ts)) segment.previous = previous
+    }
+    if (nextRun?.cls === 'good') {
+      const next = nextRun.points[0]
+      if (!confirmedGapBetween(confirmed, last.ts, next.ts)) segment.next = next
+    }
+    specialSegments[run.cls].push(segment)
+  })
+
+  const flatten = (segments: TrendPointSegment[]): DataItem[] => {
+    const data: DataItem[] = []
+    for (const segment of segments) {
+      const merged: HistoryPoint[] = []
+      if (segment.previous) merged.push(segment.previous)
+      merged.push(...segment.points)
+      if (segment.next) merged.push(segment.next)
+      if (!merged.length) continue
+      if (data.length) data.push(breakMarker(data[data.length - 1][0], merged[0].ts))
+      for (const point of merged) data.push([point.ts, point.value])
+    }
+    return data
+  }
+
+  const bad = flatten(specialSegments.bad)
+  const sim = flatten(specialSegments.sim)
+  return { main, bad, sim, hasSpecial: bad.length > 0 || sim.length > 0 }
 }
 
 export function buildTrendChart(traces: TrendTrace[], options: {
@@ -46,7 +163,8 @@ export function buildTrendChart(traces: TrendTrace[], options: {
 }) {
   const { from, to, palette, labels } = options
   const aggregated = options.resolution !== 'Raw'
-  const hasGap = (tagId: number) => (options.gaps ?? []).some(gap => gap.tagId == null || gap.tagId === tagId)
+  const gaps = options.gaps ?? []
+  const hasGap = (tagId: number) => gaps.some(gap => gap.tagId == null || gap.tagId === tagId)
   const tracks: { key: string; label: string; isBoolean: boolean; traces: TrendTrace[] }[] = []
   for (const trace of traces.filter(trace => trace.points.length || hasGap(trace.tagId))) {
     const unit = trace.unit.trim()
@@ -88,19 +206,46 @@ export function buildTrendChart(traces: TrendTrace[], options: {
       splitLine: { lineStyle: { color: palette.split } }
     })
     for (const trace of track.traces) {
+      const baseName = trace.unit && !trace.isBoolean ? `${trace.name} [${trace.unit}]` : trace.name
+      const lines = buildTraceLines(trace, gaps)
+      const step = trace.isBoolean && !aggregated ? 'end' as const : false
+      const hasConfirmed = gaps.some(gap => (gap.tagId == null || gap.tagId === trace.tagId) && isConfirmedGap(gap))
+      const tooltip = { valueFormatter: (value: unknown) => formatTrendValue(Number(Array.isArray(value) ? value[1] : value), trace, aggregated, labels) }
+      const mainId = String(trace.tagId)
       series.push({
-        id: String(trace.tagId),
-        name: trace.unit && !trace.isBoolean ? `${trace.name} [${trace.unit}]` : trace.name,
+        id: mainId,
+        name: baseName,
         type: 'line', xAxisIndex: index, yAxisIndex: index,
-        step: trace.isBoolean && !aggregated ? 'end' : false,
-        showSymbol: trace.points.length === 1, symbolSize: 6,
-        sampling: trace.isBoolean ? undefined : 'lttb',
+        step,
+        connectNulls: false,
+        showSymbol: lines.main.length === 1 && trace.points.length === 1, symbolSize: 6,
+        sampling: trace.isBoolean || hasConfirmed || lines.hasSpecial ? undefined : 'lttb',
         lineStyle: { width: 1.6 }, itemStyle: { color: trace.color },
-        tooltip: { valueFormatter: value => formatTrendValue(Number(Array.isArray(value) ? value[1] : value), trace, aggregated, labels) },
-        data: trace.points.map(point => [point.ts, point.value]),
+        tooltip,
+        data: lines.main,
         markPoint: markPoint(trace.tagId, options.marks ?? []),
-        markArea: gapAreas(trace.tagId, options.gaps ?? [])
+        markLine: eventMarkLines(trace.tagId, options.marks ?? []),
+        markArea: gapAreas(trace.tagId, gaps)
       })
+      const addOverlay = (kind: 'bad' | 'sim', data: DataItem[], suffix: string | undefined) => {
+        if (!data.length) return
+        const suffixText = suffix ? ` · ${suffix}` : ''
+        series.push({
+          id: `${mainId}:${kind}`,
+          name: `${baseName}${suffixText}`,
+          type: 'line', xAxisIndex: index, yAxisIndex: index,
+          step,
+          connectNulls: false,
+          showSymbol: data.filter(item => item[1] !== null).length === 1, symbolSize: 5,
+          sampling: undefined,
+          lineStyle: { width: 1.6, type: kind === 'bad' ? 'dashed' : 'dotted' },
+          itemStyle: { color: trace.color },
+          tooltip,
+          data
+        })
+      }
+      addOverlay('bad', lines.bad, labels.badQualityStyle)
+      addOverlay('sim', lines.sim, labels.simulatedStyle)
     }
     top += height + 44
   })
@@ -112,6 +257,13 @@ export function buildTrendChart(traces: TrendTrace[], options: {
     axisPointer: { link: [{ xAxisIndex: 'all' }] },
     legend: { type: 'scroll', top: 4, textStyle: { color: palette.text }, tooltip: { show: true } },
     grid, xAxis, yAxis, series, animation: false,
+    brush: {
+      xAxisIndex: axisIndices,
+      brushMode: 'single',
+      brushLink: 'all',
+      outOfBrush: { colorAlpha: 0.35 },
+      brushStyle: { color: 'rgba(22,104,220,0.10)', borderColor: '#1668dc', borderWidth: 1 }
+    },
     dataZoom: [
       { type: 'inside', xAxisIndex: axisIndices, filterMode: 'none', start: 0, end: 100 },
       { type: 'slider', xAxisIndex: axisIndices, filterMode: 'none', height: 18, bottom: 8, showDetail: false, ...palette.zoom, handleSize: '80%', moveHandleSize: 3 }
@@ -138,8 +290,12 @@ function gapAreas(tagId: number, gaps: HistoryGap[]): LineSeriesOption['markArea
   }
 }
 
+function hasFiniteY(mark: TrendAlarmMark): boolean {
+  return typeof mark.y === 'number' && Number.isFinite(mark.y)
+}
+
 function markPoint(tagId: number, marks: TrendAlarmMark[]): LineSeriesOption['markPoint'] {
-  const mine = marks.filter(mark => mark.tagId === tagId)
+  const mine = marks.filter(mark => mark.tagId === tagId && hasFiniteY(mark))
   if (!mine.length) return undefined
   return {
     symbol: 'circle',
@@ -149,9 +305,26 @@ function markPoint(tagId: number, marks: TrendAlarmMark[]): LineSeriesOption['ma
     data: mine.map(mark => ({
       name: mark.label,
       xAxis: mark.ts,
-      yAxis: mark.y,
+      yAxis: mark.y as number,
       alarmId: mark.alarmId,
       itemStyle: { color: mark.color, borderColor: '#fff', borderWidth: 1 }
     }))
+  }
+}
+
+function eventMarkLines(tagId: number, marks: TrendAlarmMark[]): LineSeriesOption['markLine'] {
+  const mine = marks.filter(mark => mark.tagId === tagId && !hasFiniteY(mark))
+  if (!mine.length) return undefined
+  return {
+    symbol: 'none',
+    animation: false,
+    silent: false,
+    data: mine.map(mark => ({
+      xAxis: mark.ts,
+      name: mark.label,
+      alarmId: mark.alarmId,
+      lineStyle: { color: mark.color, type: 'dashed', width: 1 },
+      label: { show: true, formatter: mark.shortLabel, position: 'insideEndTop', color: mark.color, fontSize: 10 }
+    })) as never
   }
 }

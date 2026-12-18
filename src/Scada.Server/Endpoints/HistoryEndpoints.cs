@@ -20,6 +20,7 @@ public static class HistoryEndpoints
             string? tagIds,
             string? from,
             string? to,
+            string? resolution,
             HttpContext http,
             HistoryQueryService queryService,
             CancellationToken cancellationToken) =>
@@ -47,6 +48,24 @@ public static class HistoryEndpoints
             if (toMs - fromMs > (long)TimeSpan.FromDays(366).TotalMilliseconds)
             {
                 return EndpointHelpers.BadRequest("查询跨度不能超过一年");
+            }
+
+            if (string.Equals(resolution, nameof(HistoryResolution.Raw), StringComparison.OrdinalIgnoreCase))
+            {
+                // 长时间窗局部核查：只读取框选区间内的原始记录；跨度限制与自动原始查询一致。
+                if (toMs - fromMs > (long)TimeSpan.FromHours(6).TotalMilliseconds)
+                {
+                    return EndpointHelpers.BadRequest("原始数据查询区间不能超过 6 小时，请缩小框选范围");
+                }
+                var raw = await queryService.QueryRawExactResultAsync(ids, fromMs, toMs, cancellationToken);
+                return Results.Ok(new
+                {
+                    resolution = raw.Resolution.ToString(),
+                    downsampled = raw.Downsampled,
+                    pointLimit = raw.PointLimit,
+                    series = raw.Series,
+                    gaps = raw.Gaps ?? []
+                });
             }
 
             var result = await queryService.QueryAsync(

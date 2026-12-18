@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MAX_HISTORY, appendHistory, closeRightTabs, createTab, cycleTab, jumpHistory, keepTabs, moveTab,
+  MAX_HISTORY, MAX_TABS, appendHistory, closeRightTabs, createTab, cycleTab, gridCapacity, jumpHistory, keepTabs, moveTab,
   nextTabAfterRemoval, normalizeHistory, removeTab, reorderPinned, stepHistory,
   type WorkspaceTab
 } from './workspaceTabs'
@@ -21,6 +21,13 @@ function tab(key: number, overrides: Partial<WorkspaceTab> = {}): WorkspaceTab {
 }
 
 describe('workspaceTabs', () => {
+  it('aligns the tab limit with the 3×3 grid capacity', () => {
+    expect(MAX_TABS).toBe(9)
+    expect(gridCapacity('grid2')).toBe(4)
+    expect(gridCapacity('grid3')).toBe(MAX_TABS)
+    expect(gridCapacity('single')).toBe(0)
+  })
+
   it('normalizes missing or invalid history to the current screen', () => {
     expect(normalizeHistory(undefined, 7, 'seven')).toEqual({ history: [{ screenId: 7, name: 'seven' }], index: 0 })
     expect(normalizeHistory([{ screenId: 0, name: 'bad' }, { screenId: 2 }], 7, 'seven')).toEqual({
