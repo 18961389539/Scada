@@ -12,7 +12,8 @@ export interface TemplateDetail extends TemplateSummary { document: ObjectTempla
 export interface ObjectInstance { id: number; name: string; templateId: number; templateName: string; appliedVersion: number; latestVersion: number; deviceId: number; deviceName: string; baseAddress: number; startAddress?: string; screenId: number; revision: number; updatedTs: number }
 export interface InstanceParameters { name: string; deviceId: number; baseAddress: number; startAddress?: string }
 export interface Conflict { key: string; label: string; baseline: string; local: string; incoming: string; choices: ('keepLocal' | 'useTemplate')[] }
-export interface ObjectPlan { instanceId: number | null; name: string; version: number; revision: number; state: string; tagCount: number; alarmCount: number; panelNodeCount: number; changes: { key: string; action: string; detail: string }[]; conflicts: Conflict[]; errors: string[]; canApply: boolean }
+export interface ObjectPlanTagLink { key: string; status: 'create' | 'reuse' | 'missing'; tagId: number | null; tagName: string | null; address: string; writable: boolean }
+export interface ObjectPlan { instanceId: number | null; name: string; version: number; revision: number; state: string; tagCount: number; alarmCount: number; panelNodeCount: number; changes: { key: string; action: string; detail: string }[]; conflicts: Conflict[]; errors: string[]; canApply: boolean; tagLinks?: ObjectPlanTagLink[] }
 export interface BatchPlan { plans: ObjectPlan[]; errors: string[]; canApply: boolean }
 export interface UpgradeInput { id: number; version: number; revision: number; expectedState: string; resolutions: Record<string, string> }
 export const objectTemplateApi = {

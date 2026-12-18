@@ -23,6 +23,11 @@ async function fixture(page: Page, monitors = [monitor('主屏'), monitor('副�
       const created = { ...body, id: 601, revision: 1, updatedTs: 2, updatedBy: 'admin', publishedRevision: null }
       state.layouts.push(created); return route.fulfill({ json: created })
     }
+    if (/^\/api\/hmi\/layouts\/\d+\/delete-impact$/.test(path)) {
+      const id = Number(path.split('/').at(-2))
+      const layout = state.layouts.find(item => item.id === id)
+      return route.fulfill({ json: { layoutId: id, revision: layout?.revision ?? 0, workstations: state.stations.filter(station => station.layoutId === id) } })
+    }
     if (/^\/api\/hmi\/layouts\/\d+$/.test(path)) {
       const index = state.layouts.findIndex(layout => layout.id === Number(path.split('/').at(-1))), layout = state.layouts[index]
       if (method === 'GET') return route.fulfill({ json: layout })
@@ -36,6 +41,11 @@ async function fixture(page: Page, monitors = [monitor('主屏'), monitor('副�
     if (path.endsWith('/publish')) { state.publications++; return route.fulfill({ json: state.layouts[0] }) }
     if (path.endsWith('/versions')) return route.fulfill({ json: [] })
     if (path.includes('/versions/')) return route.fulfill({ json: { ...first, revision: 5, publishedTs: 1, publishedBy: 'admin', note: '生产版本', kind: 'publish' } })
+    if (path === '/api/hmi/workstations' && method === 'POST') {
+      const body = route.request().postDataJSON(); state.stationWrites.push(body)
+      const created = { ...body, id: 900, updatedTs: 2000, updatedBy: 'admin' }
+      state.stations.push(created); return route.fulfill({ json: created })
+    }
     if (path === '/api/hmi/workstations') return state.failStations ? route.fulfill({ status: 500, json: { message: '工位读取失败' } }) : route.fulfill({ json: state.stations })
     if (/^\/api\/hmi\/workstations\/\d+$/.test(path)) {
       const index = state.stations.findIndex(station => station.id === Number(path.split('/').at(-1)))
@@ -229,6 +239,16 @@ test('mobile layout cards keep edit, copy, publish, history and revision-protect
   await expect(cards(page).filter({ hasText: '新建草稿' })).toHaveCount(0)
   expect(state.deletes).toEqual(['7'])
   expect(state.publications).toBe(0)
+})
+
+test('new workstation starts unassigned and monitor-only', async ({ page }) => {
+  const state = await fixture(page)
+  await page.goto('/config/layouts')
+  await page.locator('[data-test="station-new"]').click()
+  await expect(page.locator('[data-test="station-control"]').getByRole('switch')).not.toBeChecked()
+  await page.locator('[data-test="station-name"]').fill('OP-NEW')
+  await page.locator('[data-test="station-save"]').click()
+  expect(state.stationWrites[0]).toMatchObject({ name: 'OP-NEW', layoutId: null, allowControl: false })
 })
 
 test('mobile workstation cards retain local identity, permissions and timestamp-protected changes', async ({ page }) => {

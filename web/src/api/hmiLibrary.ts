@@ -17,6 +17,6 @@ export const hmiLibraryApi = {
   version: async (id: number, version: number) => (await http.get<LibraryVersion>(`/hmi/library/${id}/versions/${version}`)).data,
   publish: async (id: number, revision: number, changeNote?: string) =>
     (await http.post<{ item: LibraryItem; version: LibraryVersion; unchanged: boolean }>(`/hmi/library/${id}/publish`, { revision, changeNote })).data,
-  restore: async (id: number, version: number) =>
-    (await http.post<{ item: LibraryItem; restoredVersion: number }>(`/hmi/library/${id}/versions/${version}/restore`, {})).data
+  restore: async (id: number, version: number, revision: number) =>
+    (await http.post<{ item: LibraryItem; restoredVersion: number }>(`/hmi/library/${id}/versions/${version}/restore`, { revision })).data
 }

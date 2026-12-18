@@ -80,13 +80,23 @@
     </el-form>
     <el-alert v-if="addressOverflow" :title="$t('tagsView.addressExceeds65535ReduceCount')" type="warning" :closable="false" show-icon style="margin-bottom: 8px" />
     <el-alert v-if="nameError" :title="nameError" type="warning" :closable="false" show-icon style="margin-bottom: 8px" />
+    <el-alert v-if="existingError" :title="existingError" type="warning" :closable="false" show-icon style="margin-bottom: 8px" data-test="tag-batch-existing-error" />
+    <el-alert v-if="conflicts.length" :title="$t('tagsView.batchConflictSummary', [conflictRows.size])" type="error" :closable="false" show-icon style="margin-bottom: 8px" data-test="tag-batch-conflict" />
+    <el-alert v-if="stepTooSmall" :title="$t('tagsView.batchStepSuggestion', [dataTypeLabels[form.dataType], suggestedStep, addressUnitLabel, form.step])" type="warning" :closable="false" show-icon style="margin-bottom: 8px" data-test="tag-batch-step-hint" />
     <p class="tiny muted">{{ $t('tagsView.tagsWillCreatedEditNames', [rows.length]) }}</p>
-    <el-table :data="rows" size="small" max-height="260" data-test="tag-batch-preview">
+    <el-table :data="rows" size="small" max-height="260" data-test="tag-batch-preview" :row-class-name="rowClassName">
       <el-table-column type="index" label="#" width="50" />
       <el-table-column :label="$t('tagsView.name')" min-width="220">
         <template #default="{ row }"><el-input v-model="row.name" size="small" maxlength="100" :data-test="`tag-batch-name-${row.address}`" /></template>
       </el-table-column>
       <el-table-column :label="$t('tagsView.address')" width="100" show-overflow-tooltip><template #default="{ row }"><span class="mono">{{ row.address }}</span></template></el-table-column>
+      <el-table-column :label="$t('tagsView.occupiedAddress')" width="150" show-overflow-tooltip>
+        <template #default="{ row, $index }">
+          <span class="mono">{{ rowFootprint(row) }}</span>
+          <el-tag v-if="conflictsByRow.get($index)?.length" type="danger" size="small" class="conflict-tag">{{ $t('tagsView.addressConflict') }}</el-tag>
+          <div v-if="conflictsByRow.get($index)?.length" class="tiny conflict-reason">{{ conflictText($index) }}</div>
+        </template>
+      </el-table-column>
       <el-table-column :label="$t('tagsView.area')" width="120" show-overflow-tooltip><template #default>{{ areaLabels[form.area] }}</template></el-table-column>
       <el-table-column :label="$t('tagsView.dataType')" width="100" show-overflow-tooltip><template #default>{{ dataTypeLabels[form.dataType] }}</template></el-table-column>
     </el-table>
@@ -100,13 +110,18 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { tagApi } from '../../api'
+import { errorMessage } from '../../api/http'
 import { serverFormErrors } from '../../composables/formErrors'
-import type { Device, TagInput } from '../../types'
+import type { Device, Tag, TagInput } from '../../types'
 import { areaLabels, archiveModeLabels, dataTypeLabels, protocolAreas } from '../../utils'
 import { tr } from '../../i18n'
 import { readLastNumber, readLastText, rememberNumber, rememberText } from '../../composables/lastChoice'
 import { useEditDialog } from '../../composables/useEditDialog'
 import { emptyTagInput } from './tagInput'
+import {
+  findBatchAddressConflicts, footprintLabel, footprintOf, isByteArea, minimumStep,
+  type AddressConflictInfo, type BatchAddressRow
+} from './tagAddress'
 
 const props = defineProps<{ devices: Device[]; initialDeviceId?: number | null }>()
 const emit = defineEmits<{ saved: [deviceId: number, created: number] }>()
@@ -130,6 +145,70 @@ const form = reactive({
   dbNumber: 1
 })
 const rows = ref<{ name: string; address: number }[]>([])
+const existingTags = ref<Tag[]>([])
+const existingError = ref('')
+let existingVersion = 0
+
+const addressRows = computed<BatchAddressRow[]>(() => rows.value.map(row => ({
+  area: form.area,
+  address: row.address,
+  dbNumber: form.dbNumber,
+  dataType: form.dataType,
+  textLength: form.dataType === 'String' ? 32 : 0,
+  writable: readOnlyArea.value ? false : form.writable
+})))
+const conflicts = computed(() => findBatchAddressConflicts(addressRows.value, existingTags.value))
+const conflictsByRow = computed(() => {
+  const map = new Map<number, AddressConflictInfo[]>()
+  for (const conflict of conflicts.value) {
+    const items = map.get(conflict.rowIndex) ?? []
+    items.push(conflict)
+    map.set(conflict.rowIndex, items)
+  }
+  return map
+})
+const conflictRows = computed(() => new Set(conflicts.value.map(conflict => conflict.rowIndex)))
+const suggestedStep = computed(() => minimumStep(form.area, form.dataType, form.dataType === 'String' ? 32 : 0))
+const stepTooSmall = computed(() => rows.value.length > 1 && form.step < suggestedStep.value)
+const addressUnitLabel = computed(() => isByteArea(form.area) ? tr('tagsView.addressUnitByte') : tr('tagsView.addressUnitRegister'))
+
+function rowFootprint(row: { address: number }): string {
+  return footprintLabel(footprintOf({
+    area: form.area,
+    address: row.address,
+    dataType: form.dataType,
+    textLength: form.dataType === 'String' ? 32 : 0
+  }))
+}
+
+function conflictText(index: number): string {
+  return (conflictsByRow.value.get(index) ?? []).map(conflict => conflict.kind === 'internal'
+    ? tr('tagsView.batchConflictInternal', [(conflict.otherRowIndex ?? 0) + 1])
+    : tr('tagsView.batchConflictExisting', [conflict.otherName ?? '', conflict.otherTagId ?? 0]))
+    .join('；')
+}
+
+function rowClassName({ rowIndex }: { rowIndex: number }): string {
+  return conflictRows.value.has(rowIndex) ? 'tag-batch-row-conflict' : ''
+}
+
+async function loadExistingTags(): Promise<void> {
+  const deviceId = form.deviceId
+  const version = ++existingVersion
+  existingError.value = ''
+  if (!deviceId) { existingTags.value = []; return }
+  try {
+    const list = await tagApi.list({ deviceId })
+    if (version === existingVersion && form.deviceId === deviceId) {
+      existingTags.value = list.filter(tag => tag.kind === 'Physical')
+    }
+  } catch (reason) {
+    if (version === existingVersion && form.deviceId === deviceId) {
+      existingTags.value = []
+      existingError.value = tr('tagsView.batchExistingLoadFailed', [errorMessage(reason, tr('tagsView.failedLoadTags'))])
+    }
+  }
+}
 
 // 批量建点是一屏多字段 + 可逐行改名的表单，误按 Esc 丢掉整批配置代价很高
 const guard = useEditDialog({
@@ -150,7 +229,7 @@ const nameError = computed(() => {
   if (new Set(names).size !== names.length) return tr('tagsView.tagNamesDuplicatedAdjustPrefix')
   return ''
 })
-const canSave = computed(() => rows.value.length > 0 && !addressOverflow.value && !nameError.value && form.deviceId > 0)
+const canSave = computed(() => rows.value.length > 0 && !addressOverflow.value && !nameError.value && !conflicts.value.length && form.deviceId > 0)
 // 只读区域（离散输入、输入寄存器、S7 输入）不允许设置可写，隐藏开关并在保存时强制为否。
 const readOnlyAreas = ['DiscreteInput', 'InputRegister', 'Input']
 const readOnlyArea = computed(() => readOnlyAreas.includes(form.area))
@@ -172,6 +251,7 @@ function selectDevice(): void {
   form.startAddress = 0
   error.value = ''
   generateRows()
+  void loadExistingTags()
 }
 
 function syncWritableByArea(): void { if (readOnlyArea.value) form.writable = false }
@@ -236,3 +316,8 @@ watch(() => [form.startAddress, form.count, form.step, form.prefix, form.startIn
 
 defineExpose({ open })
 </script>
+<style scoped>
+.conflict-tag { margin-left: 4px; }
+.conflict-reason { color: var(--el-color-danger); }
+:deep(.tag-batch-row-conflict > td) { background: var(--el-color-danger-light-9); }
+</style>

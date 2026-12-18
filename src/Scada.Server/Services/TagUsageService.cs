@@ -129,9 +129,16 @@ public sealed class TagUsageService
     /// <summary>对一台设备下的全部测点做与单点删除相同的引用扫描，只遍历一次画面与规则。</summary>
     public async Task<(IReadOnlyList<TagUsageRef> References, bool Unreadable)> ScanManyAsync(ConfigDbContext db, IReadOnlyCollection<int> tagIds, CancellationToken ct)
     {
+        var (references, unreadable) = await ScanManyDetailedAsync(db, tagIds, ct);
+        return (references.Select(item => item.Reference).ToList(), unreadable);
+    }
+
+    /// <summary>批量扫描并保留每个引用归属的测点 ID；批量删除预检需要按测点分组。</summary>
+    public async Task<(IReadOnlyList<(int TagId, TagUsageRef Reference)> References, bool Unreadable)> ScanManyDetailedAsync(ConfigDbContext db, IReadOnlyCollection<int> tagIds, CancellationToken ct)
+    {
         if (tagIds.Count == 0) return ([], false);
         var wanted = tagIds as ISet<int> ?? tagIds.ToHashSet();
-        var references = new List<TagUsageRef>();
+        var references = new List<(int TagId, TagUsageRef Reference)>();
         var unreadable = false;
 
         foreach (var screen in await db.ProcessScreens.AsNoTracking().ToListAsync(ct))
@@ -142,14 +149,14 @@ public sealed class TagUsageService
             {
                 foreach (var tagId in wanted)
                     if (ScreenReferenceCount(draft, tagId) is int draftCount && draftCount > 0)
-                        references.Add(new("screenDraft", screen.Id, screen.Name, $"#{tagId} x{draftCount}", true));
+                        references.Add((tagId, new("screenDraft", screen.Id, screen.Name, $"#{tagId} x{draftCount}", true)));
             }
             if (screen.PublishedJson is null) continue;
             var published = TryParse(screen.PublishedJson);
             if (published is null) { unreadable = true; continue; }
             foreach (var tagId in wanted)
                 if (ScreenReferenceCount(published, tagId) is int publishedCount && publishedCount > 0)
-                    references.Add(new("screenPublished", screen.Id, screen.PublishedName ?? screen.Name, $"#{tagId} x{publishedCount}", true, true));
+                    references.Add((tagId, new("screenPublished", screen.Id, screen.PublishedName ?? screen.Name, $"#{tagId} x{publishedCount}", true, true)));
         }
 
         foreach (var item in await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template").ToListAsync(ct))
@@ -158,7 +165,7 @@ public sealed class TagUsageService
             if (document is null) { unreadable = true; continue; }
             foreach (var tagId in wanted)
                 if (ScreenReferenceCount(document, tagId) > 0)
-                    references.Add(new("template", item.Id, item.Name, $"#{tagId} {item.Key}", true));
+                    references.Add((tagId, new("template", item.Id, item.Name, $"#{tagId} {item.Key}", true)));
         }
 
         foreach (var rule in await db.AlarmRules.AsNoTracking().ToListAsync(ct))
@@ -166,7 +173,7 @@ public sealed class TagUsageService
             foreach (var tagId in wanted)
             {
                 if (!RuleReferencesTag(rule, tagId)) continue;
-                references.Add(new("alarmRule", rule.Id, rule.Message ?? $"规则 #{rule.Id}", $"#{tagId} · {rule.Type} · {rule.Level}", true));
+                references.Add((tagId, new("alarmRule", rule.Id, rule.Message ?? $"规则 #{rule.Id}", $"#{tagId} · {rule.Type} · {rule.Level}", true)));
             }
         }
 
@@ -178,7 +185,7 @@ public sealed class TagUsageService
             {
                 var count = steps.Count(step => step.TagId == tagId || ExpressionReferences(step.ConfirmExpression, tagId) || ExpressionReferences(step.Expression, tagId));
                 if (count > 0)
-                    references.Add(new("sequence", sequence.Id, sequence.Name, $"#{tagId} x{count}", true));
+                    references.Add((tagId, new("sequence", sequence.Id, sequence.Name, $"#{tagId} x{count}", true)));
             }
         }
 
@@ -190,7 +197,7 @@ public sealed class TagUsageService
             {
                 var count = parameters.Count(parameter => parameter.TagId == tagId);
                 if (count > 0)
-                    references.Add(new("recipe", template.Id, template.Name, $"#{tagId} x{count}", true));
+                    references.Add((tagId, new("recipe", template.Id, template.Name, $"#{tagId} x{count}", true)));
             }
         }
 
@@ -202,12 +209,12 @@ public sealed class TagUsageService
         {
             var names = await db.Tags.AsNoTracking().Where(x => calculated.Select(c => c.TagId).Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
             foreach (var item in calculated)
-                references.Add(new("calculatedTag", item.TagId, names.GetValueOrDefault(item.TagId, $"#{item.TagId}"), $"#{item.InputTagId}", true));
+                references.Add((item.InputTagId, new("calculatedTag", item.TagId, names.GetValueOrDefault(item.TagId, $"#{item.TagId}"), $"#{item.InputTagId}", true)));
         }
 
         return (references
-            .OrderBy(reference => CategoryOrder(reference.Category))
-            .ThenBy(reference => reference.Name)
+            .OrderBy(item => CategoryOrder(item.Reference.Category))
+            .ThenBy(item => item.Reference.Name)
             .ToList(), unreadable);
     }
 

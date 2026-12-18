@@ -29,6 +29,9 @@ public sealed record ChannelRequest(
     bool Enabled = true,
     long? Revision = null);
 
+// 通道列表里的设备引用：主用指 Device.ChannelId，备用指 AcquisitionPaths 中的通道。
+public sealed record ChannelDeviceRef(int DeviceId, string Name, int Station, bool Primary, bool Standby);
+
 /// <summary>
 /// 通道是物理链路（一条 TCP 连接或一个串口），可被多台从站设备共享。
 /// 它是端点的唯一权威：保存后会把端点参数回写到成员设备，因此设备的 Host/Port/串口字段始终与通道一致。
@@ -81,20 +84,47 @@ public static class ChannelEndpoints
 
         group.MapGet("", async (
             IDbContextFactory<ConfigDbContext> factory,
+            HttpContext http,
             CancellationToken cancellationToken) =>
         {
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
             var channels = await db.Channels.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken);
-            var counts = await db.Devices.AsNoTracking()
-                .Where(x => x.ChannelId != null)
-                .GroupBy(x => x.ChannelId!.Value)
-                .Select(g => new { ChannelId = g.Key, Count = g.Count() })
-                .ToDictionaryAsync(x => x.ChannelId, x => x.Count, cancellationToken);
-            return Results.Ok(channels.Select(x => new
+            // 设备数必须与删除保护同口径：主路径 ChannelId + 备用路径 AcquisitionPaths.ChannelId，
+            // 按设备去重。只看主路径会把仍被备用路径使用的通道显示成“0 台设备”，
+            // 工程人员就会把它当成空闲通道去改端点参数。
+            var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths().ToListAsync(cancellationToken);
+            // 设备名与站号按调用者可见区域过滤：通道列表本身是全局配置，但不能借此带出无权区域的设备明细。
+            var access = await http.GetAccessAsync();
+            var memberships = new Dictionary<int, List<ChannelDeviceRef>>();
+            foreach (var device in devices.Where(x => access.Has(Permission.View, x.AreaId)))
             {
-                x.Id, x.Name, x.Description, x.Protocol, x.Host, x.Port, x.SerialPort,
-                x.BaudRate, x.DataBits, x.Parity, x.StopBits, x.TimeoutMs, x.Enabled, x.Revision,
-                deviceCount = counts.GetValueOrDefault(x.Id)
+                var roles = new Dictionary<int, (bool Primary, bool Standby)>();
+                if (device.ChannelId is int primary)
+                    roles[primary] = (true, false);
+                foreach (var standby in device.AcquisitionPaths.Where(x => x.ChannelId is not null).Select(x => x.ChannelId!.Value).Distinct())
+                {
+                    var existing = roles.GetValueOrDefault(standby);
+                    roles[standby] = (existing.Primary, true);
+                }
+                foreach (var (channelId, role) in roles)
+                {
+                    if (!memberships.TryGetValue(channelId, out var list))
+                        memberships[channelId] = list = [];
+                    list.Add(new ChannelDeviceRef(device.Id, device.Name, device.StationNumber, role.Primary, role.Standby));
+                }
+            }
+            return Results.Ok(channels.Select(x =>
+            {
+                var members = memberships.GetValueOrDefault(x.Id) ?? [];
+                return new
+                {
+                    x.Id, x.Name, x.Description, x.Protocol, x.Host, x.Port, x.SerialPort,
+                    x.BaudRate, x.DataBits, x.Parity, x.StopBits, x.TimeoutMs, x.Enabled, x.Revision,
+                    deviceCount = members.Count,
+                    devices = members
+                        .OrderByDescending(m => m.Primary).ThenBy(m => m.Station).ThenBy(m => m.DeviceId)
+                        .Select(m => new { deviceId = m.DeviceId, name = m.Name, station = m.Station, primary = m.Primary, standby = m.Standby })
+                };
             }));
         }).RequireAuthorization(AccessPolicies.View);
 

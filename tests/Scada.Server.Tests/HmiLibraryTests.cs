@@ -237,10 +237,73 @@ public sealed class HmiLibraryTests : IClassFixture<ControlTests.ControlSite>
         var frozen = (await Ok(await admin.GetAsync($"/api/screens/{screen}"))).GetProperty("document");
         Assert.Equal(1, frozen.GetProperty("sourceVersions").GetProperty(key).GetInt32());
 
-        var restored = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/versions/1/restore", new { }));
+        var restored = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/versions/1/restore", new { revision = second.GetProperty("item").GetProperty("revision").GetInt32() }));
         Assert.Equal("泵面板 " + key, restored.GetProperty("item").GetProperty("name").GetString());
         Assert.Equal(1, restored.GetProperty("item").GetProperty("document").GetProperty("nodes")[1].GetProperty("action").GetProperty("value").GetInt32());
         Assert.Equal(2, restored.GetProperty("item").GetProperty("publishedVersion").GetInt32());
         Assert.Equal(3, restored.GetProperty("item").GetProperty("revision").GetInt32());
+    }
+
+    [Fact]
+    public async Task RestoreValidatesCurrentRevisionAndListSeparatesPublishStateAndUsage()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var run = (await Ok(await admin.PostAsJsonAsync("/api/tags", _site.TagBody(_site.DeviceA, "状态运行" + U())))).GetProperty("id").GetInt32();
+        var cmd = (await Ok(await admin.PostAsJsonAsync("/api/tags", _site.TagBody(_site.DeviceA, "状态启停" + U())))).GetProperty("id").GetInt32();
+        var key = "state" + U();
+        var created = (await Ok(await admin.PostAsJsonAsync("/api/hmi/library", Template(key, 1, ["run", "cmd"])))).GetProperty("item");
+        var id = created.GetProperty("id").GetInt32();
+        Assert.False(created.GetProperty("hasUnpublishedChanges").GetBoolean());
+
+        var first = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/publish", new { revision = created.GetProperty("revision").GetInt32(), changeNote = "v1" }));
+        Assert.False(first.GetProperty("item").GetProperty("hasUnpublishedChanges").GetBoolean());
+        var updated = await Ok(await admin.PutAsJsonAsync($"/api/hmi/library/{id}", new
+        {
+            key, name = "泵面板", category = "泵", kind = "template", width = 200, height = 120, placeholders = new[] { "run", "cmd" },
+            document = ((dynamic)Template(key, 2, ["run", "cmd"])).document,
+            revision = first.GetProperty("item").GetProperty("revision").GetInt32()
+        }));
+        Assert.True(updated.GetProperty("item").GetProperty("hasUnpublishedChanges").GetBoolean());
+        var second = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/publish", new { revision = updated.GetProperty("item").GetProperty("revision").GetInt32(), changeNote = "v2" }));
+        Assert.False(second.GetProperty("item").GetProperty("hasUnpublishedChanges").GetBoolean());
+
+        // 过期修订号不能覆盖他人修改
+        var stale = await admin.PostAsJsonAsync($"/api/hmi/library/{id}/versions/1/restore", new { revision = updated.GetProperty("item").GetProperty("revision").GetInt32() - 1 });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        var current = (await Ok(await admin.GetAsync("/api/hmi/library"))).EnumerateArray().Single(x => x.GetProperty("key").GetString() == key);
+        Assert.Equal(2, current.GetProperty("document").GetProperty("nodes")[1].GetProperty("action").GetProperty("value").GetInt32());
+        var restored = await Ok(await admin.PostAsJsonAsync($"/api/hmi/library/{id}/versions/1/restore", new { revision = second.GetProperty("item").GetProperty("revision").GetInt32() }));
+        Assert.True(restored.GetProperty("item").GetProperty("hasUnpublishedChanges").GetBoolean());
+        Assert.Equal(3, restored.GetProperty("item").GetProperty("revision").GetInt32());
+        Assert.Equal(2, restored.GetProperty("item").GetProperty("publishedVersion").GetInt32());
+
+        object Document(int? templateVersion) => new
+        {
+            schemaVersion = 1, width = 1200, height = 720, background = "#101b2d",
+            nodes = new object[] { new
+            {
+                id = "p1", type = "template", x = 10, y = 10, width = 400, height = 240, rotation = 0, text = "P1",
+                color = "#8c96a0", activeColor = "#e9ecef", unit = "", decimals = 1, min = 0, max = 100,
+                activeThreshold = 0.5, tagId = (int?)null, templateKey = key, templateVersion,
+                bindings = new object[] { new { key = "run", tagId = run }, new { key = "cmd", tagId = cmd } },
+                action = new { type = "none", screenId = (int?)null, tagId = (int?)null, value = 0 }
+            } }
+        };
+        var pinnedName = "固定画面" + U();
+        var pinnedId = (await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = pinnedName }))).GetProperty("id").GetInt32();
+        var pinnedRev = (await Ok(await admin.PutAsJsonAsync($"/api/screens/{pinnedId}", new { name = pinnedName, revision = 1, document = Document(1) }))).GetProperty("revision").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/screens/{pinnedId}/publish", new { revision = pinnedRev }));
+        var draftName = "草稿画面" + U();
+        var draftId = (await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = draftName }))).GetProperty("id").GetInt32();
+        await Ok(await admin.PutAsJsonAsync($"/api/screens/{draftId}", new { name = draftName, revision = 1, document = Document(null) }));
+
+        var listed = (await Ok(await admin.GetAsync("/api/hmi/library"))).EnumerateArray().Single(x => x.GetProperty("key").GetString() == key);
+        var usage = listed.GetProperty("usage");
+        Assert.Contains(usage.GetProperty("draftScreens").EnumerateArray(), x => x.GetString() == pinnedName);
+        Assert.Contains(usage.GetProperty("draftScreens").EnumerateArray(), x => x.GetString() == draftName);
+        Assert.Contains(usage.GetProperty("pinnedReferences").EnumerateArray(), x => x.GetProperty("screen").GetString() == pinnedName && x.GetProperty("version").GetInt32() == 1 && x.GetProperty("scope").GetString() == "published");
+        Assert.Contains(usage.GetProperty("pinnedReferences").EnumerateArray(), x => x.GetProperty("screen").GetString() == pinnedName && x.GetProperty("version").GetInt32() == 1 && x.GetProperty("scope").GetString() == "draft");
+        Assert.Contains(listed.GetProperty("usedBy").EnumerateArray(), x => x.GetString() == pinnedName);
+        Assert.Contains(listed.GetProperty("usedBy").EnumerateArray(), x => x.GetString() == draftName);
     }
 }

@@ -1,5 +1,13 @@
 import { http } from './http'
 
+export interface ChannelDeviceRef {
+  deviceId: number
+  name: string
+  station: number
+  primary: boolean
+  standby: boolean
+}
+
 export interface ChannelInfo {
   id: number
   revision?: number
@@ -16,6 +24,7 @@ export interface ChannelInfo {
   timeoutMs: number
   enabled: boolean
   deviceCount: number
+  devices: ChannelDeviceRef[]
 }
 
 export interface ChannelInput {
@@ -54,6 +63,8 @@ export interface ChannelStatistics {
   name: string
   protocol: string
   endpoint: string
+  observed: boolean
+  observer: string
   connected: boolean
   connections: number
   leaseCount: number

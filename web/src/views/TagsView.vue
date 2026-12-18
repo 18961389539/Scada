@@ -35,7 +35,7 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <el-button type="danger" plain data-test="tag-batch-delete" :loading="batching" @click="batchDelete">{{ $t('tagsView.batchDelete') }}</el-button>
+          <el-button type="danger" plain data-test="tag-batch-delete" :loading="batching || prechecking" @click="batchDelete">{{ $t('tagsView.batchDelete') }}</el-button>
           <el-button v-if="batching" type="warning" plain :disabled="batchCancel" data-test="tag-batch-stop" @click="batchCancel = true">{{ $t('batchUx.stopBatch') }}</el-button>
         </template>
         <el-button v-if="batchableDevices.length" data-test="tag-batch-create" @click="openBatch">{{ $t('tagsView.batchCreateTags') }}</el-button>
@@ -279,7 +279,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type DropdownInstance, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { ArrowDown, InfoFilled, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
-import { deviceApi, tagApi } from '../api'
+import { deviceApi, tagApi, type TagDeleteCheck } from '../api'
 import { errorMessage, errorText } from '../api/http'
 import type { Device, Tag, TagInput } from '../types'
 import { protocolDef } from '../protocols'
@@ -302,6 +302,7 @@ import SclImportDialog from '../components/tags/SclImportDialog.vue'
 import TagPreviewDialog from '../components/tags/TagPreviewDialog.vue'
 import TagUsageDialog from '../components/tags/TagUsageDialog.vue'
 import { emptyTagInput, tagToInput } from '../components/tags/tagInput'
+import { clearedByStringSwitch, tagMeaningChanges, tagValueEstimate, type TagFieldChange } from '../components/tags/tagChangeImpact'
 import { confirmExcelImportPreview } from '../composables/importPreview'
 
 const auth = useAuthStore()
@@ -393,10 +394,12 @@ function onStatusAction(id: string): void {
 }
 const saving = ref(false)
 const batching = ref(false)
+const prechecking = ref(false)
 const batchCancel = ref(false)
 const batchProgress = ref('')
 const dialogVisible = ref(false)
 const editingId = ref<number | null>(null)
+const editingTag = ref<Tag | null>(null)
 const copying = ref(false)
 const selected = ref<Tag[]>([])
 const formRef = ref<FormInstance>()
@@ -548,6 +551,7 @@ function fillForm(tag: Tag, nameOverride?: string): void {
 
 function openCreate(): void {
   editingId.value = null
+  editingTag.value = null
   copying.value = false
   clearFieldErrors(fieldErrors)
   Object.assign(form, emptyForm())
@@ -567,6 +571,7 @@ function openEdit(tag: Tag): void {
   if (tag.kind === 'Calculated') { void router.push({ path: '/config/calculations', query: { tagId: String(tag.id) } }); return }
   if (tag.kind === 'Derived') { void router.push('/calc-jobs'); return }
   editingId.value = tag.id
+  editingTag.value = tag
   copying.value = false
   clearFieldErrors(fieldErrors)
   fillForm(tag)
@@ -576,6 +581,7 @@ function openEdit(tag: Tag): void {
 function openCopy(tag: Tag): void {
   if (tag.kind !== 'Physical') return
   editingId.value = null
+  editingTag.value = null
   copying.value = true
   clearFieldErrors(fieldErrors)
   fillForm(tag, tr('tagsView.copy2', [tag.name]))
@@ -590,6 +596,67 @@ async function onDialogOpened(): Promise<void> {
   await nextTick()
   formRef.value?.clearValidate()
   await editDialog.focusInitial()
+}
+
+function changeFieldLabel(field: TagFieldChange['field']): string {
+  return tr(`tagsView.changeField.${field}`)
+}
+
+function changeFieldValue(change: TagFieldChange): string {
+  const format = (value: string | number | null): string => {
+    if (value == null || value === '') return tr('tagsView.changeValueEmpty')
+    if (change.field === 'deviceId') return deviceName(Number(value))
+    if (change.field === 'area') return areaLabels[String(value)] ?? String(value)
+    if (change.field === 'dataType') return dataTypeLabels[String(value)] ?? String(value)
+    if (change.field === 'textLength') return tr('tagsView.changeTextLengthValue', [value])
+    if (typeof value === 'number') return formatValue(value)
+    return String(value)
+  }
+  return `${format(change.before)} → ${format(change.after)}`
+}
+
+function usageCategoryLabel(category: string): string {
+  const key = `tagUsage.category.${category}`
+  const label = tr(key)
+  return label === key ? category : label
+}
+
+/** 编辑会改变读数含义或写入目标时，先列出变化与受影响的配置，再让用户决定是否保存。 */
+async function confirmTagChange(before: Tag, after: TagInput, changes: TagFieldChange[]): Promise<boolean> {
+  let usage: Awaited<ReturnType<typeof tagApi.usage>> | null = null
+  let usageError = ''
+  try { usage = await tagApi.usage(before.id) }
+  catch (error) { usageError = errorMessage(error, tr('tagsView.usageCheckFailed')) }
+  const lines = [tr('tagsView.changeImpactHeader')]
+  for (const change of changes) lines.push(`· ${changeFieldLabel(change.field)}：${changeFieldValue(change)}`)
+  const cleared = clearedByStringSwitch(before, after)
+  if (cleared.length) {
+    lines.push('', tr('tagsView.changeImpactCleared', [cleared.map(field => tr(`tagsView.changeField.${field}`)).join('、')]))
+  }
+  const estimate = tagValueEstimate(before, after)
+  const conversionChanged = changes.some(change => change.field === 'scale' || change.field === 'offset' || change.field === 'unit')
+  if (estimate && conversionChanged) {
+    const withUnit = (value: number, unit: string | null): string => `${formatValue(value)}${unit ? ` ${unit}` : ''}`
+    lines.push(tr('tagsView.changeImpactEstimate', [withUnit(estimate.before, estimate.beforeUnit), withUnit(estimate.after, estimate.afterUnit)]))
+  }
+  if (usageError) lines.push(tr('tagsView.changeImpactUnknown', [usageError]))
+  else if (usage) {
+    const counts = new Map<string, number>()
+    for (const reference of usage.references) counts.set(reference.category, (counts.get(reference.category) ?? 0) + 1)
+    if (counts.size) {
+      lines.push(tr('tagsView.changeImpactRefs', [[...counts].map(([category, count]) => `${usageCategoryLabel(category)} ${count}`).join('、')]))
+    } else if (!usage.unreadable) {
+      lines.push(tr('tagsView.changeImpactNoRefs'))
+    }
+    if (usage.unreadable) lines.push(tr('tagsView.changeImpactUnreadable'))
+  }
+  lines.push('', tr('tagsView.changeImpactContinue'))
+  try {
+    await ElMessageBox.confirm(lines.join('\n'), tr('tagsView.confirmChangeTitle'), {
+      type: 'warning', confirmButtonText: tr('tagsView.save'), cancelButtonText: tr('tagsView.cancel')
+    })
+    return true
+  } catch { return false }
 }
 
 async function save(): Promise<void> {
@@ -617,6 +684,10 @@ async function save(): Promise<void> {
       minValue: isString ? null : form.minValue,
       maxValue: isString ? null : form.maxValue,
       unit: isString ? null : form.unit
+    }
+    if (editingId.value && editingTag.value) {
+      const changes = tagMeaningChanges(editingTag.value, input)
+      if (changes.length && !await confirmTagChange(editingTag.value, input, changes)) return
     }
     if (editingId.value) await tagApi.update(editingId.value, input)
     else {
@@ -682,15 +753,64 @@ async function reportBatch(report: Awaited<ReturnType<typeof runBatch>>, okText:
   await load(true)
 }
 
+function previewDeleteCheckNames(items: string[]): string {
+  const shown = items.slice(0, 10).join('、')
+  return items.length > 10 ? `${shown}${tr('tagsView.deleteCheckMore', [items.length - 10])}` : shown
+}
+
+function deleteCheckSummary(check: TagDeleteCheck): string {
+  const lines = [tr('tagsView.deleteCheckSummary', [check.deletable.length, check.referenced.length, check.unverifiable.length])]
+  if (check.referenced.length) {
+    lines.push(tr('tagsView.deleteCheckReferenced', [previewDeleteCheckNames(check.referenced.map(item => {
+      const refs = item.references?.map(reference => `${usageCategoryLabel(reference.category)} ${reference.count}`).join('、')
+      return refs ? `${item.name}（${refs}）` : item.name
+    }))]))
+  }
+  if (check.unverifiable.length) {
+    lines.push(tr('tagsView.deleteCheckUnverifiable', [previewDeleteCheckNames(check.unverifiable.map(item => item.name))]))
+  }
+  return lines.join('\n')
+}
+
+async function checkDeletes(ids: number[]): Promise<TagDeleteCheck> {
+  const merged: TagDeleteCheck = { deletable: [], referenced: [], unverifiable: [] }
+  for (let index = 0; index < ids.length; index += 500) {
+    const part = await tagApi.deleteCheck(ids.slice(index, index + 500))
+    merged.deletable.push(...part.deletable)
+    merged.referenced.push(...part.referenced)
+    merged.unverifiable.push(...part.unverifiable)
+  }
+  return merged
+}
+
 async function batchDelete(): Promise<void> {
   const rows = selected.value.slice()
   if (!rows.length) return
+  prechecking.value = true
+  actionError.value = ''
+  let check: TagDeleteCheck
   try {
-    await ElMessageBox.confirm(`${tr('tagsView.deleteSelectedPhysicalTagS', [rows.length])}\n\n${tr('actionUx.deleteTagCascade')}`, tr('tagsView.batchDelete'), { type: 'warning', confirmButtonText: tr('tagsView.delete'), cancelButtonText: tr('tagsView.cancel') })
+    check = await checkDeletes(rows.map(row => row.id))
+  } catch (error) {
+    actionError.value = tr('tagsView.deleteCheckFailed', [errorMessage(error, tr('tagsView.deleteFailed'))])
+    return
+  } finally { prechecking.value = false }
+  const deletable = new Set(check.deletable.map(item => item.id))
+  const deletableRows = rows.filter(row => deletable.has(row.id))
+  if (!deletableRows.length) {
+    await ElMessageBox.alert(deleteCheckSummary(check), tr('tagsView.deleteCheckTitle'), { type: 'warning', confirmButtonText: tr('tagsView.ok') })
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `${deleteCheckSummary(check)}\n\n${tr('tagsView.deleteCheckConfirm', [deletableRows.length])}\n\n${tr('actionUx.deleteTagCascade')}`,
+      tr('tagsView.deleteCheckTitle'),
+      { type: 'warning', confirmButtonText: tr('tagsView.delete'), cancelButtonText: tr('tagsView.cancel') }
+    )
   } catch { return }
   batching.value = true
   batchCancel.value = false
-  const report = await runBatch(rows, (t) => `#${t.id} ${t.name}`, async (t) => { await tagApi.remove(t.id) }, (p) => {
+  const report = await runBatch(deletableRows, (t) => `#${t.id} ${t.name}`, async (t) => { await tagApi.remove(t.id) }, (p) => {
     batchProgress.value = tr('tagsView.deleting', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
@@ -700,9 +820,28 @@ async function batchDelete(): Promise<void> {
 async function batchArchive(mode: string): Promise<void> {
   const rows = selected.value.slice()
   if (!rows.length) return
+  const targetMode = mode as TagInput['archiveMode']
+  const changed = rows.filter(tag => tag.archiveMode !== targetMode)
+  if (!changed.length) {
+    ElMessage.info(tr('tagsView.batchArchiveNoChange', [archiveModeLabels[targetMode]]))
+    return
+  }
+  const byMode = new Map<string, number>()
+  for (const tag of changed) byMode.set(tag.archiveMode, (byMode.get(tag.archiveMode) ?? 0) + 1)
+  const original = [...byMode].map(([archiveMode, count]) => `${archiveModeLabels[archiveMode]} ${count}`).join('、')
+  const lines = [
+    tr('tagsView.batchArchiveSummary', [changed.length, archiveModeLabels[targetMode], rows.length - changed.length]),
+    tr('tagsView.batchArchiveModes', [original])
+  ]
+  if (targetMode === 'None') lines.push(tr('tagsView.batchArchiveNoneImpact'))
+  try {
+    await ElMessageBox.confirm(lines.join('\n'), tr('tagsView.batchArchive'), {
+      type: 'warning', confirmButtonText: tr('tagsView.confirm'), cancelButtonText: tr('tagsView.cancel')
+    })
+  } catch { return }
   batching.value = true
   batchCancel.value = false
-  const report = await runBatch(rows, (t) => `#${t.id} ${t.name}`, async (t) => { await tagApi.update(t.id, toInput(t, { archiveMode: mode as TagInput['archiveMode'] })) }, (p) => {
+  const report = await runBatch(changed, (t) => `#${t.id} ${t.name}`, async (t) => { await tagApi.update(t.id, toInput(t, { archiveMode: targetMode })) }, (p) => {
     batchProgress.value = tr('tagsView.updatingArchive', [p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false

@@ -13,25 +13,29 @@
       </div>
 
       <div class="status-row">
-        <el-tag v-if="list?.serialReady" type="success" effect="plain" size="small">{{ $t('serialProfiles.workerReady') }}</el-tag>
-        <el-tag v-else-if="hasActiveProfiles" type="warning" effect="plain" size="small">{{ $t('serialProfiles.workerNeedsOne', [list?.effectiveWorkerCount ?? '?']) }}</el-tag>
-        <el-tag type="info" effect="plain" size="small">{{ $t('serialProfiles.localPorts', [ports.length]) }}</el-tag>
+        <el-tag v-if="workerMode === 'ready'" type="success" effect="plain" size="small">{{ $t('serialProfiles.workerReady') }}</el-tag>
+        <el-tag v-else-if="workerMode === 'needs-one'" type="warning" effect="plain" size="small">{{ $t('serialProfiles.workerNeedsOne', [workerHintCount]) }}</el-tag>
+        <el-tag v-else-if="workerMode === 'draft-only'" type="info" effect="plain" size="small">{{ $t('serialProfiles.workerDraftOnly', [workerHintCount]) }}</el-tag>
+        <el-tag v-if="portStatus !== 'unknown'" :type="portStatusType" effect="plain" size="small" data-test="serial-profile-port-status">{{ portStatusLabel }}</el-tag>
         <el-tag v-if="conflictCount" type="danger" effect="plain" size="small">{{ $t('serialProfiles.conflictCount', [conflictCount]) }}</el-tag>
       </div>
 
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="serial-profile-load-error" />
-    <el-alert v-if="portsError" :title="portsError" type="warning" :closable="false" show-icon data-test="serial-profile-ports-error" />
+      <el-alert v-if="portsError" :title="portsError" type="warning" :closable="false" show-icon data-test="serial-profile-ports-error" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="serial-profile-action-error" />
       <el-alert v-if="list && !list.serialReady && hasActiveProfiles" :title="$t('serialProfiles.workerWarning', [list.effectiveWorkerCount])" type="warning" :closable="false" show-icon data-test="serial-profile-worker-warning" />
 
       <el-table :data="filtered" v-loading="loading" row-key="name" size="small" data-test="serial-profile-table">
-        <el-table-column :label="$t('serialProfiles.name')" min-width="190" show-overflow-tooltip>
+        <el-table-column :label="$t('serialProfiles.name')" min-width="210" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="name-cell">
               <strong>{{ row.name }}</strong>
               <el-tag size="small" :type="row.source === 'database' ? 'success' : 'info'" effect="plain">
                 {{ row.source === 'database' ? $t('serialProfiles.sourceDatabase') : $t('serialProfiles.sourceConfig') }}
               </el-tag>
+              <el-tag v-if="row.publishedReferences > 0" size="small" type="warning" effect="plain">{{ $t('serialProfiles.refPublishedCount', [row.publishedReferences]) }}</el-tag>
+              <el-tag v-if="row.draftReferences > 0" size="small" type="info" effect="plain">{{ $t('serialProfiles.refDraftCount', [row.draftReferences]) }}</el-tag>
+              <el-tag v-if="row.referencesUncertain" size="small" type="warning" effect="plain">{{ $t('serialProfiles.refUncertain') }}</el-tag>
             </div>
             <div v-if="row.description" class="tiny muted">{{ row.description }}</div>
           </template>
@@ -49,9 +53,16 @@
         <el-table-column :label="$t('serialProfiles.timeouts')" min-width="135" show-overflow-tooltip>
           <template #default="{ row }">{{ row.readTimeoutMs }} ms · {{ row.maxReplyChars }}</template>
         </el-table-column>
-        <el-table-column :label="$t('serialProfiles.lastUsed')" min-width="165" show-overflow-tooltip>
+        <el-table-column :label="$t('serialProfiles.lastUsed')" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
-            <span v-if="!row.lastUsedAt" class="tiny muted">{{ $t('serialProfiles.neverUsed') }}</span>
+            <span v-if="telemetryState(row) === 'none'" class="tiny muted">{{ $t('serialProfiles.noRecordSinceStart') }}</span>
+            <template v-else-if="telemetryState(row) === 'stale-ok' || telemetryState(row) === 'stale-fail'">
+              <div class="last-call">
+                <el-tag size="small" type="warning">{{ $t('serialProfiles.staleConfig') }}</el-tag>
+              </div>
+              <div class="tiny muted">{{ telemetryState(row) === 'stale-ok' ? $t('serialProfiles.staleLastOk') : $t('serialProfiles.staleLastFail') }}</div>
+              <div class="tiny muted">{{ formatTime(row.lastUsedAt) }} · {{ Math.round(row.lastElapsedMs ?? 0) }} ms</div>
+            </template>
             <template v-else>
               <div class="last-call">
                 <el-tag size="small" :type="row.lastOk ? 'success' : 'danger'">{{ row.lastOk ? $t('serialProfiles.usedOk') : $t('serialProfiles.usedFail') }}</el-tag>
@@ -95,7 +106,12 @@
             </el-col>
             <el-col :xs="24" :sm="12">
               <el-form-item :label="$t('serialProfiles.enabled')">
-                <el-switch v-model="form.enabled" data-test="serial-profile-enabled" />
+                <div class="switch-block">
+                  <el-switch v-model="form.enabled" :disabled="!canEnable && !form.enabled" data-test="serial-profile-enabled" />
+                  <span class="tiny" :class="canEnable ? 'muted' : 'warning-text'">
+                    {{ canEnable ? $t('serialProfiles.workerRestartHint') : $t('serialProfiles.enableNeedsOneHint', [workerHintCount]) }}
+                  </span>
+                </div>
               </el-form-item>
             </el-col>
             <el-col :span="24">
@@ -112,7 +128,9 @@
             <el-col :xs="24" :sm="12">
               <el-form-item :label="$t('serialProfiles.port')" required :error="portsError || undefined">
                 <el-select v-model="form.port" filterable allow-create default-first-option class="w-full" data-test="serial-profile-port" :placeholder="$t('serialProfiles.portPlaceholder')">
-                  <el-option v-for="port in ports" :key="port" :label="port" :value="port" />
+                  <el-option v-for="port in portOptions" :key="port" :label="portLabel(port)" :value="port">
+                    <span class="port-option-text">{{ portLabel(port) }}</span>
+                  </el-option>
                 </el-select>
               </el-form-item>
             </el-col>
@@ -216,21 +234,38 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Plus, Refresh } from '@element-plus/icons-vue'
-import { serialProfileApi, type SerialProfileInfo, type SerialProfileInput, type SerialProfileList } from '../api/serialProfiles'
+import {
+  serialProfileApi,
+  type SerialPortOwner,
+  type SerialProfileInfo,
+  type SerialProfileInput,
+  type SerialProfileList,
+  type SerialProfileReferences
+} from '../api/serialProfiles'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
 import { canGlobal } from '../access/policies'
 import { tr } from '../i18n'
+import {
+  groupOwnersByPort,
+  mergePortOptions,
+  normalizePort,
+  portExists as hasPort,
+  telemetryState,
+  workerState
+} from '../composables/serialProfiles'
 
 const auth = useAuthStore()
 const canConfigure = computed(() => canGlobal(auth.user, 'Configure'))
 
 const list = ref<SerialProfileList | null>(null)
 const ports = ref<string[]>([])
-const portSet = computed(() => new Set(ports.value.map(port => port.trim().toLowerCase())))
+const portOwners = ref<SerialPortOwner[]>([])
+const portStatus = ref<'discovered' | 'none' | 'failed' | 'unknown'>('unknown')
+const portsError = ref('')
 const search = ref('')
 const loading = ref(false)
 const busy = ref(false)
@@ -241,8 +276,8 @@ const dialogVisible = ref(false)
 const editingId = ref<number | null>(null)
 const advancedOpen = ref<string[]>([])
 
-const emptyForm = (): SerialProfileInput => ({
-  name: '', description: '', enabled: true, port: '', baudRate: 9600, dataBits: 8,
+const emptyForm = (enabled = false): SerialProfileInput => ({
+  name: '', description: '', enabled, port: '', baudRate: 9600, dataBits: 8,
   parity: 'None', stopBits: 'One', encoding: 'utf-8', newLine: '\r\n',
   readTimeoutMs: 2000, maxReplyChars: 4096, dtrEnable: false, rtsEnable: false
 })
@@ -256,10 +291,37 @@ const filtered = computed(() => {
 })
 const hasActiveProfiles = computed(() => items.value.some(item => item.enabled))
 const conflictCount = computed(() => items.value.filter(item => item.enabled && item.conflict).length)
+const canEnable = computed(() => list.value?.serialReady === true)
+const workerMode = computed(() => workerState(list.value, hasActiveProfiles.value))
+const workerHintCount = computed(() => list.value?.effectiveWorkerCount ?? list.value?.workerCount ?? '?')
+const portKnown = computed(() => portStatus.value === 'discovered' || portStatus.value === 'none')
+const portOwnerMap = computed(() => groupOwnersByPort(portOwners.value))
+const portOptions = computed(() => mergePortOptions(ports.value, portOwners.value, form.port))
+const portStatusType = computed(() => portStatus.value === 'failed' ? 'warning' : 'info')
+const portStatusLabel = computed(() => {
+  if (portStatus.value === 'discovered') return tr('serialProfiles.localPorts', [ports.value.length])
+  if (portStatus.value === 'none') return tr('serialProfiles.localPortsNone')
+  if (portStatus.value === 'failed') return tr('serialProfiles.localPortsFailed')
+  return ''
+})
 const scriptExample = computed(() => `context.Serial("${form.name.trim() || 'scanner'}", "start\\r\\n", ${form.readTimeoutMs})`)
 
 function portExists(port: string): boolean {
-  return portSet.value.has(port.trim().toLowerCase())
+  if (!portKnown.value) return true
+  return hasPort(port, ports.value)
+}
+
+function ownerLabel(owner: SerialPortOwner): string {
+  if (owner.kind === 'channel') return tr('serialProfiles.ownerChannel', [owner.name])
+  if (owner.kind === 'device') return tr('serialProfiles.ownerDevice', [owner.name])
+  if (owner.kind === 'scanner') return tr('serialProfiles.ownerScanner', [owner.name])
+  if (owner.kind === 'config') return tr('serialProfiles.ownerConfig', [owner.name])
+  return tr('serialProfiles.ownerProfile', [owner.name])
+}
+
+function portLabel(port: string): string {
+  const owners = portOwnerMap.value.get(normalizePort(port)) ?? []
+  return owners.length === 0 ? port : tr('serialProfiles.portOccupiedOption', [port, owners.map(ownerLabel).join('、')])
 }
 
 function parityLabel(value: string): string {
@@ -270,8 +332,8 @@ function stopLabel(value: string): string {
   return value === 'Two' ? '2' : '1'
 }
 
-function formatTime(timestamp: number): string {
-  return new Date(timestamp).toLocaleString()
+function formatTime(timestamp: number | null | undefined): string {
+  return timestamp == null ? '' : new Date(timestamp).toLocaleString()
 }
 
 async function refresh(): Promise<void> {
@@ -290,19 +352,26 @@ async function load(): Promise<void> {
   }
 }
 
-const portsError = ref('')
 async function loadPorts(): Promise<void> {
   try {
-    ports.value = await serialProfileApi.ports()
+    const scan = await serialProfileApi.ports({ exceptProfileId: editingId.value })
+    portStatus.value = scan.status
+    if (scan.status === 'failed') {
+      portsError.value = scan.error ? tr('serialProfiles.portsFailedDetail', [scan.error]) : tr('serialProfiles.portsFailed')
+      return
+    }
     portsError.value = ''
+    ports.value = scan.ports ?? []
+    portOwners.value = scan.owners ?? []
   } catch (error) {
+    portStatus.value = 'failed'
     portsError.value = errorMessage(error, tr('serialProfiles.portsFailed'))
   }
 }
 
 function openCreate(): void {
   editingId.value = null
-  Object.assign(form, emptyForm())
+  Object.assign(form, emptyForm(canEnable.value))
   formError.value = ''
   dialogVisible.value = true
   void loadPorts()
@@ -334,14 +403,80 @@ function rowInput(row: SerialProfileInfo, enabled = row.enabled): SerialProfileI
   }
 }
 
+async function fetchReferences(id: number, target: 'action' | 'form' = 'action'): Promise<SerialProfileReferences | null> {
+  try {
+    return await serialProfileApi.references(id)
+  } catch (error) {
+    const message = errorMessage(error, tr('serialProfiles.referencesFail'))
+    if (target === 'form') formError.value = message
+    else actionError.value = message
+    return null
+  }
+}
+
+function taskStateText(task: SerialProfileReferences['tasks'][number]): string {
+  const labels: string[] = []
+  if (task.published) labels.push(tr('serialProfiles.refRunning'))
+  if (task.publishedUncertain) labels.push(tr('serialProfiles.refRunningUncertain'))
+  if (task.draft) labels.push(tr('serialProfiles.refDraft'))
+  if (task.draftUncertain) labels.push(tr('serialProfiles.refDraftUncertain'))
+  return labels.join('、')
+}
+
+function referencePlainText(refs: SerialProfileReferences): string {
+  return refs.tasks.map(task => `${task.jobName}（${taskStateText(task)}）`).join('；')
+}
+
+function referenceMessage(intro: string, refs: SerialProfileReferences, footer?: string) {
+  const children = [h('div', intro)]
+  if (refs.tasks.length === 0) children.push(h('div', { style: 'margin-top: 4px' }, tr('serialProfiles.noReferences')))
+  for (const task of refs.tasks) children.push(h('div', { style: 'margin-top: 4px' }, `${task.jobName}：${taskStateText(task)}`))
+  if (footer) children.push(h('div', { style: 'margin-top: 8px' }, footer))
+  return h('div', children)
+}
+
 async function save(): Promise<void> {
   if (busy.value) return
   if (!form.name.trim()) { formError.value = tr('serialProfiles.nameRequired'); return }
   if (!form.port.trim()) { formError.value = tr('serialProfiles.portRequired'); return }
+  if (form.enabled && list.value && !list.value.serialReady) {
+    formError.value = tr('serialProfiles.enableNeedsOneError', [workerHintCount.value])
+    return
+  }
+  const editing = editingId.value
+  const original = editing == null ? null : items.value.find(item => item.id === editing) ?? null
+  const renamed = !!original && original.name.trim().toLowerCase() !== form.name.trim().toLowerCase()
+  const disabling = !!original && original.enabled && !form.enabled
+  if (original?.id != null && (renamed || disabling)) {
+    const refs = await fetchReferences(original.id, 'form')
+    if (!refs) return
+    if (renamed && refs.publishedReferenced) {
+      formError.value = tr('serialProfiles.renameBlockedError', [original.name, referencePlainText(refs)])
+      return
+    }
+    if (renamed && (refs.draftReferenced || refs.uncertain)) {
+      try {
+        await ElMessageBox.confirm(
+          referenceMessage(tr('serialProfiles.renameImpactIntro', [original.name]), refs, tr('serialProfiles.renameImpactFooter')),
+          tr('serialProfiles.renameTitle'),
+          { type: 'warning' }
+        )
+      } catch { return }
+    }
+    if (disabling && (refs.publishedReferenced || refs.draftReferenced || refs.uncertain)) {
+      try {
+        await ElMessageBox.confirm(
+          referenceMessage(tr('serialProfiles.disableImpactIntro', [original.name]), refs, tr('serialProfiles.disableImpactFooter')),
+          tr('serialProfiles.disableTitle'),
+          { type: 'warning' }
+        )
+      } catch { return }
+    }
+  }
   busy.value = true
   formError.value = ''
   try {
-    if (editingId.value) await serialProfileApi.update(editingId.value, { ...form })
+    if (editing) await serialProfileApi.update(editing, { ...form })
     else await serialProfileApi.create({ ...form })
     dialogVisible.value = false
     ElMessage.success(tr('serialProfiles.saved'))
@@ -355,8 +490,25 @@ async function save(): Promise<void> {
 
 async function toggleEnabled(row: SerialProfileInfo, enabled: boolean): Promise<void> {
   if (busy.value || row.id == null || !row.editable) return
-  busy.value = true
   actionError.value = ''
+  if (enabled && list.value && !list.value.serialReady) {
+    actionError.value = tr('serialProfiles.enableNeedsOneError', [workerHintCount.value])
+    return
+  }
+  if (!enabled) {
+    const refs = await fetchReferences(row.id)
+    if (!refs) return
+    if (refs.publishedReferenced || refs.draftReferenced || refs.uncertain) {
+      try {
+        await ElMessageBox.confirm(
+          referenceMessage(tr('serialProfiles.disableImpactIntro', [row.name]), refs, tr('serialProfiles.disableImpactFooter')),
+          tr('serialProfiles.disableTitle'),
+          { type: 'warning' }
+        )
+      } catch { return }
+    }
+  }
+  busy.value = true
   try {
     await serialProfileApi.update(row.id, rowInput(row, enabled))
     ElMessage.success(tr('serialProfiles.saved'))
@@ -370,11 +522,34 @@ async function toggleEnabled(row: SerialProfileInfo, enabled: boolean): Promise<
 
 async function remove(row: SerialProfileInfo): Promise<void> {
   if (busy.value || row.id == null || !row.editable) return
-  try {
-    await ElMessageBox.confirm(tr('serialProfiles.deleteConfirm', [row.name]), tr('serialProfiles.delete'), { type: 'warning' })
-  } catch { return }
-  busy.value = true
   actionError.value = ''
+  const refs = await fetchReferences(row.id)
+  if (!refs) return
+  if (refs.publishedReferenced) {
+    const footer = refs.tasks.some(task => task.published)
+      ? tr('serialProfiles.releasePublishedRefsHint')
+      : tr('serialProfiles.releaseDynamicRefsHint')
+    await ElMessageBox.alert(
+      referenceMessage(tr('serialProfiles.deleteBlockedIntro', [row.name]), refs, footer),
+      tr('serialProfiles.delete'),
+      { type: 'warning' }
+    ).catch(() => undefined)
+    return
+  }
+  if (refs.draftReferenced || refs.uncertain) {
+    try {
+      await ElMessageBox.confirm(
+        referenceMessage(tr('serialProfiles.deleteImpactIntro', [row.name]), refs, tr('serialProfiles.deleteImpactFooter')),
+        tr('serialProfiles.delete'),
+        { type: 'warning' }
+      )
+    } catch { return }
+  } else {
+    try {
+      await ElMessageBox.confirm(tr('serialProfiles.deleteConfirm', [row.name]), tr('serialProfiles.delete'), { type: 'warning' })
+    } catch { return }
+  }
+  busy.value = true
   try {
     await serialProfileApi.remove(row.id)
     ElMessage.success(tr('serialProfiles.deleted'))
@@ -409,7 +584,10 @@ onMounted(refresh)
 .form-section { margin-bottom: 6px; }
 .section-title { font-weight: 600; font-size: 13px; margin: 4px 0 8px; }
 .w-full { width: 100%; }
+.switch-block { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.warning-text { color: var(--el-color-warning); }
 .port-hint { color: var(--el-color-warning); margin: -4px 0 8px; }
+.port-option-text { white-space: normal; display: block; line-height: 1.4; }
 .advanced { margin-top: 2px; }
 .usage-box { background: var(--el-fill-color-light); border-radius: 6px; padding: 10px 12px; margin-top: 6px; }
 .usage-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0; }

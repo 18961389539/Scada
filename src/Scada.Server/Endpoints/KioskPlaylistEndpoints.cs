@@ -46,6 +46,23 @@ public static class KioskPlaylistEndpoints
             sessions.Leave(http);
             return Results.NoContent();
         }).MarkConfigurationWrite();
+        group.MapPost("/{id:int}/ack", async (int id, KioskPlaylistAckRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.KioskPlaylists.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound();
+            if (request.Revision <= 0 || request.Revision > row.UpdatedTs)
+                return EndpointHelpers.BadRequest("播放列表修订号无效");
+            row.AckRevision = request.Revision;
+            row.AckTs = ScadaTime.NowMs();
+            var workstation = http.Request.Headers["X-Scada-Workstation"].ToString();
+            row.AckBy = string.IsNullOrWhiteSpace(workstation)
+                ? http.User.GetUserName()
+                : $"{http.User.GetUserName()}@{workstation}";
+            // 回执是运行状态，不改 UpdatedTs/UpdatedBy，也不生成“保存播放列表”审计。
+            using (AuditContext.Suppress()) await db.SaveChangesAsync(ct);
+            return Results.Ok(new KioskPlaylistAckView(row.Id, row.AckRevision.Value, row.AckTs.Value, row.AckBy ?? ""));
+        }).Produces<KioskPlaylistAckView>(200);
         group.MapPost("", (KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
             SaveAsync(null, request, http, factory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         group.MapPut("/{id:int}", (int id, KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
@@ -133,7 +150,10 @@ public static class KioskPlaylistEndpoints
             row.MonitorOnly,
             Revision = row.UpdatedTs,
             row.UpdatedTs,
-            row.UpdatedBy
+            row.UpdatedBy,
+            row.AckRevision,
+            row.AckTs,
+            row.AckBy
         };
     }
 }
@@ -146,3 +166,10 @@ public sealed class KioskPlaylistRequest
     public bool MonitorOnly { get; set; }
     public long? Revision { get; set; }
 }
+
+public sealed class KioskPlaylistAckRequest
+{
+    public long Revision { get; set; }
+}
+
+public sealed record KioskPlaylistAckView(int Id, long AckRevision, long AckTs, string AckBy);

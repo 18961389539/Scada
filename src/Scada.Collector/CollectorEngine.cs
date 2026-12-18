@@ -134,7 +134,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
     {
         var buses = _channels.BusesOf(channelId);
         if (buses.Count == 0)
-            return new ChannelStatistics(channelId, "", "", "", false, 0, 0, 0, 0, 0, 0, 0, null, ScadaTime.NowMs(), []);
+            return new ChannelStatistics(channelId, "", "", "", false, Environment.MachineName, false, 0, 0, 0, 0, 0, 0, 0, null, ScadaTime.NowMs(), []);
 
         // 正常情况一条通道只有一条链路。改端点或改绑时会短暂出现新旧两条，
         // 取成员最多的一条来报——把两边加起来会得到"两倍总线"的假数字。

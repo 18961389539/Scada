@@ -20,9 +20,22 @@ public sealed record SerialProfileRequest(string Name, string? Description, bool
 public sealed record SerialProfileResponse(int? Id, string Name, string Source, bool Editable, string Description, bool Enabled,
     string Port, int BaudRate, int DataBits, SerialParity Parity, SerialStopBits StopBits, string Encoding, string NewLine,
     int ReadTimeoutMs, int MaxReplyChars, bool DtrEnable, bool RtsEnable, long Revision,
-    string? Conflict = null, long? LastUsedAt = null, bool? LastOk = null, string? LastError = null, double? LastElapsedMs = null);
+    string? Conflict = null, long? LastUsedAt = null, bool? LastOk = null, string? LastError = null, double? LastElapsedMs = null,
+    long? LastRevision = null, bool? LastStale = null,
+    int PublishedReferences = 0, int DraftReferences = 0, bool ReferencesUncertain = false);
 
 public sealed record SerialProfileListResponse(IReadOnlyList<SerialProfileResponse> Items, int WorkerCount, int EffectiveWorkerCount, bool SerialReady);
+
+public sealed record SerialPortOwnerResponse(string Kind, string Name, string Port, int? Id = null);
+
+public sealed record SerialPortScanResponse(string[] Ports, string Status, string? Error, SerialPortOwnerResponse[] Owners);
+
+public static class SerialPortScanStatuses
+{
+    public const string Discovered = "discovered";
+    public const string None = "none";
+    public const string Failed = "failed";
+}
 
 // 串口配置是全局资源：一个 COM 口只能有一个启用中的归属（采集通道、设备、追溯扫码或脚本配置）。
 public static class SerialProfileEndpoints
@@ -39,6 +52,7 @@ public static class SerialProfileEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var rows = await db.SerialProfiles.AsNoTracking().OrderBy(row => row.Name).ToListAsync(ct);
             var configured = options.Value.SerialProfiles ?? new();
+            var references = await SerialProfileReferenceSnapshot.LoadAsync(db, ct);
             var items = rows.Select(Map).ToList();
             foreach (var (name, profile) in configured)
                 if (SerialProfileRules.Validate(name, profile) is null && !rows.Any(row => string.Equals(row.Name, name, StringComparison.OrdinalIgnoreCase)))
@@ -81,35 +95,74 @@ public static class SerialProfileEndpoints
                 return scanner.Name is null ? null : $"与追溯扫码「{scanner.Name}」共用 {port.Trim()}";
             }
 
+            var versions = new Dictionary<string, SerialProfileVersion>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in rows) versions[row.Name.Trim()] = SerialProfileVersioning.Database(row.Id, row.Revision);
+            foreach (var item in items.Where(item => item.Source == "config")) versions[item.Name.Trim()] = SerialProfileVersioning.Config;
+
             var usages = telemetry.Snapshot();
             items = items.Select(item =>
             {
                 var usage = usages.TryGetValue(item.Name, out var last) ? last : null;
+                var version = versions.GetValueOrDefault(item.Name.Trim());
+                var stale = usage is null ? (bool?)null
+                    : usage.ConfigVersion is null || version is null || !string.Equals(usage.ConfigVersion, version.Token, StringComparison.Ordinal);
+                var summary = references.SummaryFor(item.Name);
                 return item with
                 {
                     Conflict = ConflictOf(item.Name, item.Port, item.Enabled),
                     LastUsedAt = usage?.AtTs,
                     LastOk = usage?.Ok,
                     LastError = usage?.Error,
-                    LastElapsedMs = usage?.ElapsedMs
+                    LastElapsedMs = usage?.ElapsedMs,
+                    LastRevision = usage?.Revision,
+                    LastStale = stale,
+                    PublishedReferences = summary.PublishedReferences,
+                    DraftReferences = summary.DraftReferences,
+                    ReferencesUncertain = summary.Uncertain
                 };
             }).ToList();
             items.Sort((left, right) => string.Compare(left.Name, right.Name, StringComparison.OrdinalIgnoreCase));
 
             var requested = Math.Clamp(options.Value.WorkerCount, 1, 4);
             var effective = configured.Count > 0 ? 1 : requested;
-            var hasActive = configured.Count > 0 || rows.Any(row => row.Enabled);
-            return Results.Ok(new SerialProfileListResponse(items, requested, effective, effective == 1 || !hasActive));
+            return Results.Ok(new SerialProfileListResponse(items, requested, effective, effective == 1));
         }).Produces<SerialProfileListResponse>();
 
-        group.MapGet("/ports", () =>
+        group.MapGet("/ports", async (IDbContextFactory<ConfigDbContext> factory, IConfiguredSerialProfiles serialProfiles,
+            int? exceptProfileId, string? exceptConfigName, CancellationToken ct) =>
         {
-            try { return Results.Ok(SerialPort.GetPortNames().OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray()); }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or PlatformNotSupportedException) { return Results.Ok(Array.Empty<string>()); }
-        }).Produces<string[]>();
+            string[] ports;
+            string status;
+            string? error = null;
+            try
+            {
+                ports = SerialPort.GetPortNames()
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Select(name => name.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                status = ports.Length > 0 ? SerialPortScanStatuses.Discovered : SerialPortScanStatuses.None;
+            }
+            catch (Exception ex)
+            {
+                ports = [];
+                status = SerialPortScanStatuses.Failed;
+                error = ex.Message;
+            }
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var owners = await SerialPortOccupancyQuery.LoadAsync(db, serialProfiles, ct,
+                exceptProfileId: exceptProfileId, exceptConfigName: exceptConfigName);
+            var ownerItems = owners
+                .Where(owner => !string.IsNullOrWhiteSpace(owner.Port))
+                .Select(owner => new SerialPortOwnerResponse(owner.Kind, owner.Name, owner.Port.Trim(), owner.Id))
+                .ToArray();
+            return Results.Ok(new SerialPortScanResponse(ports, status, error, ownerItems));
+        }).Produces<SerialPortScanResponse>();
 
         group.MapPost("", async (SerialProfileRequest request, IDbContextFactory<ConfigDbContext> factory,
-            IOptions<CSharpScriptOptions> options, IConfiguredSerialProfiles serialProfiles, ISerialProfileCatalog catalog, CancellationToken ct) =>
+            IOptions<CSharpScriptOptions> options, IConfiguredSerialProfiles serialProfiles, ISerialProfileCatalog catalog,
+            SerialProfileTelemetry telemetry, CancellationToken ct) =>
         {
             var error = await ValidateAsync(request, null, factory, options, serialProfiles, ct);
             if (error is not null) return EndpointHelpers.BadRequest(error);
@@ -119,12 +172,14 @@ public static class SerialProfileEndpoints
             db.SerialProfiles.Add(entity);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("串口配置名称已存在"); }
+            telemetry.Remove(entity.Name);
             catalog.Invalidate();
             return Results.Ok(Map(entity));
         }).Produces<SerialProfileResponse>().MarkConfigurationWrite();
 
         group.MapPut("/{id:int}", async (int id, SerialProfileRequest request, IDbContextFactory<ConfigDbContext> factory,
-            IOptions<CSharpScriptOptions> options, IConfiguredSerialProfiles serialProfiles, ISerialProfileCatalog catalog, CancellationToken ct) =>
+            IOptions<CSharpScriptOptions> options, IConfiguredSerialProfiles serialProfiles, ISerialProfileCatalog catalog,
+            SerialProfileTelemetry telemetry, CancellationToken ct) =>
         {
             var error = await ValidateAsync(request, id, factory, options, serialProfiles, ct);
             if (error is not null) return EndpointHelpers.BadRequest(error);
@@ -132,26 +187,63 @@ public static class SerialProfileEndpoints
             var entity = await db.SerialProfiles.FirstOrDefaultAsync(row => row.Id == id, ct);
             if (entity is null) return Results.NotFound();
             if (request.Revision != 0 && request.Revision != entity.Revision) return Results.Conflict(new { message = "配置已被修改，请刷新后重试" });
+            var newName = request.Name?.Trim() ?? "";
+            var renamed = !string.Equals(entity.Name, newName, StringComparison.OrdinalIgnoreCase);
+            if (renamed)
+            {
+                var references = await SerialProfileReferenceSnapshot.LoadAsync(db, ct);
+                var refs = references.For(entity.Name);
+                if (refs.PublishedReferenced)
+                    return Results.Conflict(new { message = BlockedMessage(entity.Name, "改名", refs), references = refs });
+            }
             Apply(entity, request);
             entity.Revision++;
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "配置已被修改，请刷新后重试" }); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("串口配置名称已存在"); }
+            if (renamed) telemetry.Remove(entity.Name);
             catalog.Invalidate();
             return Results.Ok(Map(entity));
         }).Produces<SerialProfileResponse>().MarkConfigurationWrite();
 
         group.MapDelete("/{id:int}", async (int id, IDbContextFactory<ConfigDbContext> factory,
-            ISerialProfileCatalog catalog, CancellationToken ct) =>
+            ISerialProfileCatalog catalog, SerialProfileTelemetry telemetry, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var entity = await db.SerialProfiles.FirstOrDefaultAsync(row => row.Id == id, ct);
             if (entity is null) return Results.NotFound();
+            var references = await SerialProfileReferenceSnapshot.LoadAsync(db, ct);
+            var refs = references.For(entity.Name);
+            if (refs.PublishedReferenced)
+                return Results.Conflict(new { message = BlockedMessage(entity.Name, "删除", refs), references = refs });
             db.SerialProfiles.Remove(entity);
             await db.SaveChangesAsync(ct);
+            telemetry.Remove(entity.Name);
             catalog.Invalidate();
             return Results.NoContent();
         }).Produces(StatusCodes.Status204NoContent).MarkConfigurationWrite();
+
+        group.MapGet("/{id:int}/references", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var entity = await db.SerialProfiles.AsNoTracking().FirstOrDefaultAsync(row => row.Id == id, ct);
+            if (entity is null) return Results.NotFound();
+            var snapshot = await SerialProfileReferenceSnapshot.LoadAsync(db, ct);
+            return Results.Ok(snapshot.For(entity.Name));
+        }).Produces<SerialProfileReferencesResponse>();
+    }
+
+    private static string BlockedMessage(string name, string action, SerialProfileReferencesResponse refs)
+    {
+        var published = refs.Tasks.Where(task => task.Published || task.PublishedUncertain).ToArray();
+        var names = string.Join("、", published.Take(8).Select(task => task.JobName)) + (published.Length > 8 ? " 等" : "");
+        var confirmed = published.Any(task => task.Published);
+        var uncertain = published.Any(task => task.PublishedUncertain);
+        if (confirmed && uncertain)
+            return $"串口配置「{name}」仍被已发布脚本引用，且部分脚本使用动态名称无法完整确认，不能{action}：{names}。请先修改并发布这些任务。";
+        if (uncertain)
+            return $"存在使用动态名称的已发布脚本，无法确认是否引用串口配置「{name}」，不能{action}：{names}。请先将脚本中的串口配置名改为常量字符串。";
+        return $"串口配置「{name}」仍被已发布脚本引用，不能{action}：{names}。请先修改并发布这些任务。";
     }
 
     private static async Task<string?> ValidateAsync(SerialProfileRequest request, int? id, IDbContextFactory<ConfigDbContext> factory,

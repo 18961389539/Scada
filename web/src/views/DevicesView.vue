@@ -41,7 +41,12 @@
         </el-select>
         <el-button type="primary" :icon="Search" data-test="device-query" @click="applyQuery">{{ $t('configurationUx.query') }}</el-button>
         <el-button v-if="hasFilters" link type="primary" data-test="device-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
-        <span v-if="!loading || deviceTotal > 0 || devices.length" class="catalog-count muted" role="status" data-test="device-result-count">{{ $t('listFilters.resultCount', [deviceTotal, scopeTotal]) }}</span>
+        <span v-if="healthFilterUnavailable" class="catalog-count" role="status" data-test="device-health-unavailable">
+          <el-tag type="warning" size="small">{{ $t('devicesView.healthUnavailable') }}</el-tag>
+        </span>
+        <span v-else-if="!loading || deviceTotal > 0 || devices.length" class="catalog-count muted" role="status" data-test="device-result-count">{{ $t('listFilters.resultCount', [deviceTotal, scopeTotal]) }}</span>
+        <span v-if="filterHealth !== 'all' && !healthFilterUnavailable && healthSampledAt" class="tiny muted" data-test="device-health-sampled-at">{{ $t('devicesView.healthSampledAt', [formatTime(healthSampledAt)]) }}</span>
+        <el-tag v-if="healthError && healthById.size" type="warning" size="small" data-test="device-health-stale">{{ $t('devicesView.healthStale') }}</el-tag>
         <el-button :icon="Refresh" :loading="loading" data-test="device-refresh" @click="load">{{ $t('listFilters.refresh') }}</el-button>
         <el-switch v-model="showEngineering" :active-text="$t('ux.tables.engineering')" data-test="device-engineering-columns" />
       </form>
@@ -57,6 +62,7 @@
       <el-table ref="tableRef" v-loading="loading" :data="devices" :default-sort="{ prop: sortKey, order: sortOrder }" size="small" height="100%" row-key="id" class="engineering-table" data-test="devices-table" @selection-change="onSelect" @sort-change="onSortChange">
         <template #empty>
           <PageState v-if="loadError" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="load()" />
+          <PageState v-else-if="healthFilterUnavailable" state="error" :description="$t('devicesView.healthUnavailable')" :retry-text="$t('common.retry')" compact @retry="retryHealthFilter" />
           <PageState v-else-if="hasFilters" state="empty" :description="$t('listFilters.noMatches')" compact>
             <el-button link type="primary" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
           </PageState>
@@ -171,7 +177,7 @@ import { areaApi, deviceApi, healthApi } from '../api'
 import { channelApi, type ChannelInfo } from '../api/channels'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
-import type { Area, Device, DeviceInput, DeviceStatus } from '../types'
+import type { Area, Device, DeviceDeleteBlocker, DeviceDeleteImpact, DeviceStatus } from '../types'
 import { can, canGlobal } from '../access/policies'
 import { protocolLabel } from '../protocols'
 import OpcCertificatesDialog from '../components/OpcCertificatesDialog.vue'
@@ -187,7 +193,7 @@ import DeviceTestDialog from '../components/devices/DeviceTestDialog.vue'
 import { tr } from '../i18n'
 import { formatTime } from '../utils'
 import { usePolling } from '../composables/usePolling'
-import { deviceRuntimeKind, matchesDeviceRuntimeFilter, type DeviceRuntimeKind } from '../composables/deviceRuntimeStatus'
+import { deviceRuntimeKind, type DeviceRuntimeKind } from '../composables/deviceRuntimeStatus'
 import { runBatch, summarizeBatch } from '../composables/batchRunner'
 import { useCatalogQuery } from '../composables/useCatalogQuery'
 import { positiveQueryId } from '../nav/query'
@@ -224,6 +230,10 @@ const { search, protocol: filterProtocol, enabled: filterEnabled } = toRefs(cata
 const filterHealth = ref<'all' | DeviceRuntimeKind>('all')
 const healthById = ref(new Map<number, DeviceStatus>())
 const healthError = ref('')
+// 最近一次健康快照的成功时间：刷新失败时用它标注“上次在线 · 14:32”，不能继续假装在线。
+const healthSampledAt = ref(0)
+const healthUnavailable = computed(() => !!healthError.value && healthById.value.size === 0)
+const healthFilterUnavailable = computed(() => filterHealth.value !== 'all' && healthUnavailable.value)
 const showEngineering = ref(false)
 const protocols = computed(() => {
   const source = protocolNames.value.length ? protocolNames.value : devices.value.map(device => device.protocol)
@@ -276,20 +286,13 @@ async function loadAcquisition(): Promise<void> {
     acquisitionError.value = errorMessage(error, tr('devicesView.acquisitionLoadFailed'))
   }
 }
-// 主通道与每条备路径通道都算同一条总线：切换备路径后仍与同一批设备争用链路。
-function busChannels(device: Device): number[] {
-  return [device.channelId, ...(device.acquisitionPaths ?? []).map(path => path.channelId)]
-    .filter((id): id is number => id != null)
-}
-function sharesBusWith(left: Device, right: Device): boolean {
-  if (left.id === right.id) return false
-  const rightChannels = new Set(busChannels(right))
-  return busChannels(left).some(id => rightChannels.has(id))
-}
-async function busPeerNames(device: Device): Promise<string[]> {
-  let catalog = devices.value
-  try { catalog = await deviceApi.list() } catch { /* 确认框仍可用当前页已加载的设备 */ }
-  return catalog.filter(item => item.enabled && sharesBusWith(device, item)).map(item => item.name)
+// 同总线设备由服务端按主/备路径通道完整计算；查询失败必须中止切换，不能拿当前页的部分名单去确认。
+async function busPeerNames(device: Device): Promise<string[] | null> {
+  try {
+    return (await deviceApi.busPeers(device.id)).map(peer => peer.name)
+  } catch {
+    return null
+  }
 }
 
 function acquisitionOf(device: Device) { return acquisitionByDevice.value[device.id] }
@@ -319,7 +322,18 @@ function switchablePaths(device: Device) {
   return []
 }
 async function confirmPathChange(device: Device, path: 'Primary' | 'Standby' | 'auto' | number): Promise<boolean> {
-  const peers = await busPeerNames(device)
+  let peers: string[] | null = null
+  while (peers === null) {
+    peers = await busPeerNames(device)
+    if (peers !== null) break
+    try {
+      await ElMessageBox.confirm(tr('devicesView.busPeersUnavailable'), tr('devicesView.busPeersUnavailableTitle'), {
+        type: 'error',
+        confirmButtonText: tr('common.retry'),
+        cancelButtonText: tr('devicesView.cancel')
+      })
+    } catch { return false }
+  }
   const lines: string[] = []
   if (path === 'auto') lines.push(tr('devicesView.resumeAutoConfirm'))
   else if (path === 'Primary' || path === 0) lines.push(tr('devicesView.switchPrimaryConfirm'))
@@ -472,11 +486,17 @@ function channelName(id: number | null): string {
 function deviceHealth(id: number): DeviceStatus | undefined { return healthById.value.get(id) }
 function deviceHealthKind(id: number): DeviceRuntimeKind { return deviceRuntimeKind(deviceHealth(id)) }
 function healthLabel(id: number): string {
+  const status = deviceHealth(id)
   const kind = deviceHealthKind(id)
   const key = `devicesView.status${kind[0].toUpperCase()}${kind.slice(1)}`
+  if (healthError.value && status) {
+    const ts = status.lastPollTs || healthSampledAt.value
+    return tr('devicesView.lastKnownHealth', [tr(key), ts ? formatTime(ts) : '--'])
+  }
   return tr(key)
 }
 function healthTagType(id: number): 'success' | 'danger' | 'info' | 'warning' | undefined {
+  if (healthError.value && deviceHealth(id)) return 'info'
   const kind = deviceHealthKind(id)
   if (kind === 'online') return undefined
   if (kind === 'unknown') return 'info'
@@ -486,73 +506,45 @@ function healthTooltip(device: Device): string {
   const status = deviceHealth(device.id)
   const poll = status?.lastPollTs ? formatTime(status.lastPollTs) : '--'
   const base = tr('devicesView.healthTooltip', [healthLabel(device.id), poll, status?.commFailures ?? '--'])
-  return status?.error ? `${base} · ${tr('devicesView.lastError')}: ${status.error}` : base
+  const detail = status?.error ? `${base} · ${tr('devicesView.lastError')}: ${status.error}` : base
+  return healthError.value ? `${detail} · ${tr('devicesView.healthStale')}` : detail
 }
 async function loadHealth(): Promise<void> {
   try {
     const health = await healthApi.get()
     healthById.value = new Map(health.devices.map(item => [item.deviceId, item]))
+    healthSampledAt.value = Date.now()
     healthError.value = ''
   } catch (error) {
     healthError.value = errorMessage(error, tr('devicesView.healthFailed'))
   }
 }
-function matchesCatalogFilters(device: Device): boolean {
-  const applied = catalog.applied.value
-  if (gatewayFilter.value != null && displayGatewayId(device) !== gatewayFilter.value) return false
-  if (applied.protocol !== 'all' && device.protocol !== applied.protocol) return false
-  if (applied.enabled === 'enabled' && !device.enabled) return false
-  if (applied.enabled === 'disabled' && device.enabled) return false
-  const query = applied.search.trim().toLowerCase()
-  if (query && !`${device.name} ${device.host} ${device.protocol} ${device.serialPort}`.toLowerCase().includes(query)) return false
-  return true
+async function retryHealthFilter(): Promise<void> {
+  await loadHealth()
+  await loadDevices()
 }
-function sortDevices(items: Device[]): Device[] {
-  const key = sortKey.value
-  const order = sortOrder.value
-  if (!key || !order) return items
-  const sign = order === 'ascending' ? 1 : -1
-  return [...items].sort((left, right) => {
-    const av = left[key as keyof Device]
-    const bv = right[key as keyof Device]
-    if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * sign
-    return String(av ?? '').localeCompare(String(bv ?? ''), undefined, { numeric: true }) * sign
-  })
-}
-
 let loadVersion = 0
 let catalogVersion = 0
 async function loadDevices(): Promise<void> {
   const version = ++loadVersion
   loading.value = true
   try {
-    const applied = catalog.applied.value
-    const filtered = !!applied.search.trim() || applied.protocol !== 'all' || applied.enabled !== 'all' || filterHealth.value !== 'all'
-    if (filterHealth.value !== 'all') {
-      if (!healthById.value.size) await loadHealth()
-      const items = sortDevices((await deviceApi.list()).filter(device =>
-        matchesCatalogFilters(device) && matchesDeviceRuntimeFilter(deviceHealth(device.id), filterHealth.value)))
-      if (version !== loadVersion) return
-      const maxPage = Math.max(1, Math.ceil(items.length / PAGE_SIZE))
-      if (catalog.page.value > maxPage) {
-        catalog.page.value = maxPage
-        return
-      }
-      const scope = await deviceApi.page({ gatewayId: gatewayFilter.value, skip: 0, take: 1 })
-      if (version !== loadVersion) return
-      const skip = Math.max(0, (catalog.page.value - 1) * PAGE_SIZE)
-      devices.value = items.slice(skip, skip + PAGE_SIZE)
-      deviceTotal.value = items.length
-      scopeTotal.value = scope.total
-      protocolNames.value = scope.protocols.length ? scope.protocols : [...new Set(items.map(device => device.protocol))]
-      selected.value = []
+    // 健康数据不可用时不能把筛选结果解释成“0 台故障设备”；筛选区改为提示状态数据不可用。
+    if (filterHealth.value !== 'all' && !healthById.value.size) await loadHealth()
+    if (version !== loadVersion) return
+    if (filterHealth.value !== 'all' && healthUnavailable.value) {
+      devices.value = []
+      deviceTotal.value = 0
       loadError.value = ''
       return
     }
+    const applied = catalog.applied.value
+    const filtered = !!applied.search.trim() || applied.protocol !== 'all' || applied.enabled !== 'all' || filterHealth.value !== 'all'
     const pageRequest = deviceApi.page({
       search: applied.search,
       protocol: applied.protocol,
       enabled: applied.enabled,
+      health: filterHealth.value,
       gatewayId: gatewayFilter.value,
       skip: Math.max(0, (catalog.page.value - 1) * PAGE_SIZE),
       take: PAGE_SIZE,
@@ -575,6 +567,7 @@ async function loadDevices(): Promise<void> {
     deviceTotal.value = result.total
     scopeTotal.value = scope?.total ?? result.total
     protocolNames.value = result.protocols.length ? result.protocols : (scope?.protocols ?? [])
+    if (result.healthSampledAt) healthSampledAt.value = result.healthSampledAt
     selected.value = []
     loadError.value = ''
   } catch (error) {
@@ -627,30 +620,6 @@ async function onFormSaved(device: Device, gatewayId: number | null): Promise<vo
   await load()
 }
 
-function toDeviceInput(device: Device, patch: Partial<DeviceInput> = {}): DeviceInput {
-  return {
-    name: device.name,
-    protocol: device.protocol,
-    host: device.host,
-    port: device.port,
-    stationNumber: device.stationNumber,
-    byteOrder: device.byteOrder,
-    pollIntervalMs: device.pollIntervalMs,
-    timeoutMs: device.timeoutMs,
-    enabled: device.enabled,
-    areaId: device.areaId ?? 1,
-    channelId: device.channelId ?? null,
-    serialPort: device.serialPort, baudRate: device.baudRate, dataBits: device.dataBits, parity: device.parity,
-    stopBits: device.stopBits, cpu: device.cpu, rack: device.rack, slot: device.slot,
-    opcEndpointUrl: device.opcEndpointUrl, opcSecurityMode: device.opcSecurityMode, opcSecurityPolicy: device.opcSecurityPolicy,
-    opcUserName: device.opcUserName, opcPassword: null, clearOpcPassword: false,
-    protocolOptions: device.protocolOptions,
-    simulationEnabled: device.simulationEnabled ?? false,
-    simulationOptions: device.simulationOptions ?? '',
-    revision: device.revision,
-    ...patch
-  }
-}
 
 async function reportBatch(report: Awaited<ReturnType<typeof runBatch>>, okText: string): Promise<void> {
   batchProgress.value = ''
@@ -670,20 +639,65 @@ async function reportBatch(report: Awaited<ReturnType<typeof runBatch>>, okText:
 async function batchSetEnabled(enabled: boolean): Promise<void> {
   const rows = selected.value.filter(d => canConfigureDevice(d))
   if (!rows.length) return
+  if (!enabled) {
+    const critical = rows.filter(d => d.critical)
+    const message = critical.length
+      ? tr('devicesView.batchDisableCriticalConfirm', [rows.length, critical.length, critical.map(d => d.name).join('、')])
+      : tr('devicesView.batchDisableConfirm', [rows.length])
+    try {
+      await ElMessageBox.confirm(message, tr('devicesView.batchDisable'), { type: 'warning', confirmButtonText: tr('devicesView.disable'), cancelButtonText: tr('devicesView.cancel') })
+    } catch { return }
+  }
   batching.value = true
   batchCancel.value = false
-  const report = await runBatch(rows, (d) => `#${d.id} ${d.name}`, async (d) => { await deviceApi.update(d.id, toDeviceInput(d, { enabled })) }, (p) => {
+  const report = await runBatch(rows, (d) => `#${d.id} ${d.name}`, async (d) => { await deviceApi.setEnabled(d.id, enabled, d.revision) }, (p) => {
     batchProgress.value = tr('devicesView.text', [enabled ? tr('devicesView.enable') : tr('devicesView.disable'), p.done + (p.current ? 1 : 0), p.total, p.current ? ` · ${p.current}` : ''])
   }, () => batchCancel.value)
   batching.value = false
   await reportBatch(report, tr('devicesView.deviceS', [enabled ? tr('devicesView.enable') : tr('devicesView.disable'), report.ok]))
 }
 
+function deleteBlockerText(blocker: DeviceDeleteBlocker): string {
+  if (blocker.code === 'objectInstances') return tr('devicesView.deleteBlockerObjectInstances', [blocker.count])
+  if (blocker.code === 'calculatedTagDependencies') return tr('devicesView.deleteBlockerCalculatedTags', [blocker.count])
+  if (blocker.code === 'configurationReferences') {
+    const categories = (blocker.categories ?? []).map(code => tr(`tagUsage.category.${code}`)).join('、')
+    return tr('devicesView.deleteBlockerReferences', [blocker.count, categories])
+  }
+  if (blocker.code === 'unreadableReferences') return tr('devicesView.deleteBlockerUnreadable')
+  if (blocker.code === 'activeMomentaryLeases') return tr('devicesView.deleteBlockerMomentary', [blocker.count])
+  return blocker.code
+}
+function deleteImpactLines(impact: DeviceDeleteImpact): string[] {
+  return [impact.name, ...impact.blockers.map(blocker => `· ${deleteBlockerText(blocker)}`)]
+}
+async function loadDeleteImpacts(rows: Device[]): Promise<DeviceDeleteImpact[] | null> {
+  try {
+    return await Promise.all(rows.map(row => deviceApi.deleteImpact(row.id)))
+  } catch (error) {
+    actionError.value = errorMessage(error, tr('devicesView.deleteImpactFailed'))
+    return null
+  }
+}
+
 async function batchDelete(): Promise<void> {
   const rows = selected.value.filter(d => canConfigureDevice(d))
   if (!rows.length) return
+  actionError.value = ''
+  const impacts = await loadDeleteImpacts(rows)
+  if (!impacts) return
+  const blocked = impacts.filter(impact => impact.blockers.length)
+  if (blocked.length) {
+    await ElMessageBox.alert(blocked.map(impact => deleteImpactLines(impact).join('\n')).join('\n\n'), tr('devicesView.deleteBlockedTitle'), { type: 'warning', confirmButtonText: tr('devicesView.ok') })
+    return
+  }
+  const totalTags = impacts.reduce((sum, impact) => sum + impact.tagCount, 0)
+  const lines = [
+    tr('devicesView.deleteImpactBatch', [rows.length, totalTags]),
+    ...impacts.map(impact => tr('devicesView.deleteImpactLine', [impact.name, impact.tagCount]))
+  ]
   try {
-    await ElMessageBox.confirm(`${tr('devicesView.deleteSelectedDeviceSTags', [rows.length])}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('devicesView.batchDelete'), { type: 'warning', confirmButtonText: tr('devicesView.delete'), cancelButtonText: tr('devicesView.cancel') })
+    await ElMessageBox.confirm(`${lines.join('\n')}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('devicesView.batchDelete'), { type: 'warning', confirmButtonText: tr('devicesView.delete'), cancelButtonText: tr('devicesView.cancel') })
   } catch { return }
   batching.value = true
   batchCancel.value = false
@@ -696,8 +710,16 @@ async function batchDelete(): Promise<void> {
 
 async function remove(device: Device): Promise<void> {
   actionError.value = ''
+  const impact = await loadDeleteImpacts([device])
+  if (!impact) return
+  const single = impact[0]
+  if (single.blockers.length) {
+    await ElMessageBox.alert(deleteImpactLines(single).join('\n'), tr('devicesView.deleteBlockedTitle'), { type: 'warning', confirmButtonText: tr('devicesView.ok') })
+    return
+  }
   try {
-    await ElMessageBox.confirm(`${tr('devicesView.deleteDeviceItsTags')}\n\n${tr('actionUx.deleteDeviceCascade')}`, tr('ux.tables.confirmDelete', [device.name]), { type: 'warning', confirmButtonText: tr('devicesView.delete'), cancelButtonText: tr('devicesView.cancel') })
+    const message = `${tr('devicesView.deleteImpactTags', [single.name, single.tagCount])}\n\n${tr('actionUx.deleteDeviceCascade')}`
+    await ElMessageBox.confirm(message, tr('ux.tables.confirmDelete', [device.name]), { type: 'warning', confirmButtonText: tr('devicesView.delete'), cancelButtonText: tr('devicesView.cancel') })
     await deviceApi.remove(device.id)
     ElMessage.success(tr('devicesView.deleted'))
     await load()

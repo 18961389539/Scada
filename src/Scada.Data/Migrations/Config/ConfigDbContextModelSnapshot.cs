@@ -1978,6 +1978,16 @@ namespace Scada.Data.Migrations.Config
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AckBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("AckRevision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("AckTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("IntervalSeconds")
                         .HasColumnType("INTEGER");
 

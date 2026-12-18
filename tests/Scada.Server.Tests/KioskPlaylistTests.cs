@@ -43,6 +43,49 @@ public sealed class KioskPlaylistTests(AuthorizationTests.Site site) : IClassFix
     }
 
     [Fact]
+    public async Task TerminalAckTracksThePlayedRevisionWithoutChangingTheSavedRevision()
+    {
+        var admin = await site.ClientAsync("admin");
+        var suffix = U();
+        var screen = await SeedPublishedScreenAsync("回执画面" + suffix);
+        var created = await Ok(await admin.PostAsJsonAsync("/api/kiosk-playlists", new
+        {
+            name = "回执列表" + suffix,
+            screenIds = new[] { screen },
+            intervalSeconds = 20
+        }));
+        var id = created.GetProperty("id").GetInt32();
+        var revision = created.GetProperty("revision").GetInt64();
+
+        var ack = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision }));
+        Assert.Equal(revision, ack.GetProperty("ackRevision").GetInt64());
+        Assert.True(ack.GetProperty("ackTs").GetInt64() > 0);
+        Assert.False(string.IsNullOrWhiteSpace(ack.GetProperty("ackBy").GetString()));
+
+        var loaded = await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}"));
+        Assert.Equal(revision, loaded.GetProperty("revision").GetInt64());
+        Assert.Equal(revision, loaded.GetProperty("ackRevision").GetInt64());
+
+        var saved = await Ok(await admin.PutAsJsonAsync($"/api/kiosk-playlists/{id}", new
+        {
+            name = "回执列表" + suffix,
+            screenIds = new[] { screen },
+            intervalSeconds = 30,
+            revision
+        }));
+        var newer = saved.GetProperty("revision").GetInt64();
+        Assert.True(newer > revision);
+        var afterSave = await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}"));
+        Assert.Equal(revision, afterSave.GetProperty("ackRevision").GetInt64());
+        Assert.True(afterSave.GetProperty("revision").GetInt64() > afterSave.GetProperty("ackRevision").GetInt64());
+
+        var reached = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision = newer }));
+        Assert.Equal(newer, reached.GetProperty("ackRevision").GetInt64());
+        using var invalid = await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact]
     public async Task CanSaveStartAndExportPlaylistWithTwoScreens()
     {
         var admin = await site.ClientAsync("admin");

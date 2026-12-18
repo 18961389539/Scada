@@ -85,9 +85,10 @@ public interface ICollectorDiagnostics
 {
     CollectorDeviceDiagnostics? GetDiagnostics(int deviceId);
     CollectorReconnectResult RequestReconnect(int deviceId);
-    // 共享通道的总线级观测：占用率、排队、成员争用。没有运行中的通道时返回全零快照。
+    // 共享通道的总线级观测：占用率、排队、成员争用。没有运行中的通道时返回无观测快照，
+    // 调用方不能把全零当成“链路空闲”。
     ChannelStatistics GetChannelStatistics(int channelId)
-        => new(channelId, "", "", "", false, 0, 0, 0, 0, 0, 0, 0, null, ScadaTime.NowMs(), []);
+        => new(channelId, "", "", "", false, Environment.MachineName, false, 0, 0, 0, 0, 0, 0, 0, null, ScadaTime.NowMs(), []);
 }
 
 public interface ICollectorJournal

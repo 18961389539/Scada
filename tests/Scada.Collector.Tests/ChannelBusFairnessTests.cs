@@ -204,6 +204,8 @@ public sealed class ChannelBusFairnessTests
             var stats = bus.Snapshot((id) => ($"设备{id}", id));
 
             Assert.Equal(23, stats.ChannelId);
+            Assert.True(stats.Observed);
+            Assert.False(string.IsNullOrWhiteSpace(stats.Observer));
             Assert.True(stats.Connected);
             Assert.Equal(2, stats.LeaseCount);
             Assert.Equal(5, stats.Transactions);

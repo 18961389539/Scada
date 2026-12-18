@@ -158,6 +158,24 @@ export interface DeviceAcquisitionInfo {
   paths?: DeviceAcquisitionPathInfo[]
 }
 
+export interface DeviceBusPeer {
+  deviceId: number
+  name: string
+}
+
+export interface DeviceDeleteBlocker {
+  code: string
+  count: number
+  categories?: string[] | null
+}
+
+export interface DeviceDeleteImpact {
+  deviceId: number
+  name: string
+  tagCount: number
+  blockers: DeviceDeleteBlocker[]
+}
+
 export type DeviceInput = Omit<Device, 'id' | 'protocol' | 'hasOpcPassword' | 'gatewayId' | 'activeGatewayId' | 'configuredStandby'> & { protocol: string; opcPassword?: string | null; clearOpcPassword?: boolean }
 
 export interface SimulationTagView {

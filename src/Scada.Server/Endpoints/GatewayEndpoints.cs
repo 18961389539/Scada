@@ -23,6 +23,7 @@ public static class GatewayEndpoints
         admin.MapGet("/{id:int}", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         { var gateway = (await service.ListAsync(ct)).SingleOrDefault(x => x.Id == id); return gateway is null ? Results.NotFound() : Results.Ok(gateway); }));
         admin.MapGet("/{id:int}/devices", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.ManagedDevicesAsync(id, ct))));
+        admin.MapGet("/{id:int}/impact", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.ImpactAsync(id, ct)))).Produces<GatewayImpactInfo>();
         admin.MapGet("/{id:int}/dead-letters", (int id, long? beforeTs, long? beforeSequence, Guid? beforeStream, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var page = await service.ListDeadLettersAsync(id, ct, beforeTs, beforeSequence, beforeStream);

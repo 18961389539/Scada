@@ -1213,6 +1213,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/{id}/bus-peers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceBusPeerInfo"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices": {
         parameters: {
             query?: never;
@@ -1226,6 +1263,7 @@ export interface paths {
                     search?: string;
                     protocol?: string;
                     enabled?: string;
+                    health?: string;
                     gatewayId?: number | string;
                     skip?: number | string;
                     take?: number | string;
@@ -1356,6 +1394,84 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeviceEnabledRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Device"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceDeleteImpact"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4036,6 +4152,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gateways/{id}/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GatewayImpactInfo"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gateways/{id}/dead-letters": {
         parameters: {
             query?: never;
@@ -5514,6 +5667,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tags/delete-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TagDeleteCheckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagDeleteCheckView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tags/export": {
         parameters: {
             query?: never;
@@ -6564,7 +6756,10 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    exceptProfileId?: number | string;
+                    exceptConfigName?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -6577,7 +6772,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": string[];
+                        "application/json": components["schemas"]["SerialPortScanResponse"];
                     };
                 };
             };
@@ -6645,6 +6840,43 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/serial-profiles/{id}/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SerialProfileReferencesResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14381,7 +14613,11 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HmiLibraryRestoreRequest"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -14549,6 +14785,7 @@ export interface paths {
             parameters: {
                 query?: {
                     revision?: number | string;
+                    expectedWorkstationIds?: string;
                 };
                 header?: never;
                 path: {
@@ -14712,6 +14949,43 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/layouts/{id}/delete-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HmiLayoutDeleteImpactView"];
+                    };
                 };
             };
         };
@@ -15139,6 +15413,47 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskPlaylistAckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskPlaylistAckView"];
+                    };
                 };
             };
         };
@@ -18527,13 +18842,37 @@ export interface components {
             pathId?: null | number | string;
             reason?: null | string;
         };
+        DeviceBusPeerInfo: {
+            /** Format: int32 */
+            deviceId: number | string;
+            name: string;
+        };
         /** @enum {unknown} */
         DeviceControlMode: "Remote" | "Local";
+        DeviceDeleteBlocker: {
+            code: string;
+            /** Format: int32 */
+            count: number | string;
+            categories?: null | string[];
+        };
+        DeviceDeleteImpact: {
+            /** Format: int32 */
+            deviceId: number | string;
+            name: string;
+            /** Format: int32 */
+            tagCount: number | string;
+            blockers: components["schemas"]["DeviceDeleteBlocker"][];
+        };
         DeviceDraftTestRequest: {
             /** Format: int32 */
             id: null | number | string;
             device: components["schemas"]["DeviceRequest"];
             probe?: null | components["schemas"]["DeviceProbeRequest"];
+        };
+        DeviceEnabledRequest: {
+            enabled: boolean;
+            /** Format: int64 */
+            revision?: null | number | string;
         };
         DeviceModeRequest: {
             mode: components["schemas"]["DeviceControlMode"];
@@ -18860,6 +19199,32 @@ export interface components {
             agentVersion: string;
             capabilities?: null | string[];
         };
+        GatewayImpactDevice: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            critical: boolean;
+            primary: boolean;
+            standbyConfigured: boolean;
+            takenOver: boolean;
+        };
+        GatewayImpactInfo: {
+            /** Format: int32 */
+            gatewayId: number | string;
+            name: string;
+            enabled: boolean;
+            connected: boolean;
+            reported: boolean;
+            /** Format: int64 */
+            lastSeenTs: number | string;
+            /** Format: int64 */
+            pendingBatches: number | string;
+            /** Format: int64 */
+            pendingBytes: number | string;
+            /** Format: int64 */
+            oldestPendingTs: null | number | string;
+            devices: components["schemas"]["GatewayImpactDevice"][];
+        };
         GatewayUpdateRequest: {
             name: string;
             enabled: boolean;
@@ -19008,6 +19373,21 @@ export interface components {
             tagId?: number | string;
             points?: components["schemas"]["HistoryPoint"][];
         };
+        HmiLayoutDeleteImpactStation: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            allowControl: boolean;
+        };
+        HmiLayoutDeleteImpactView: {
+            /** Format: int32 */
+            layoutId: number | string;
+            /** Format: int32 */
+            revision: number | string;
+            workstations: components["schemas"]["HmiLayoutDeleteImpactStation"][];
+        };
         HmiLayoutDocument: {
             monitors?: components["schemas"]["HmiMonitor"][];
         };
@@ -19062,6 +19442,10 @@ export interface components {
              * Format: int32
              * @default 0
              */
+            revision: number | string;
+        };
+        HmiLibraryRestoreRequest: {
+            /** Format: int32 */
             revision: number | string;
         };
         HmiMonitor: {
@@ -19164,6 +19548,19 @@ export interface components {
         };
         JsonElement: unknown;
         JsonObject: Record<string, never>;
+        KioskPlaylistAckRequest: {
+            /** Format: int64 */
+            revision?: number | string;
+        };
+        KioskPlaylistAckView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int64 */
+            ackRevision: number | string;
+            /** Format: int64 */
+            ackTs: number | string;
+            ackBy: string;
+        };
         KioskPlaylistRequest: {
             name?: null | string;
             screenIds?: null | (number | string)[];
@@ -20630,6 +21027,19 @@ export interface components {
         };
         /** @enum {unknown} */
         SerialParity: "None" | "Odd" | "Even";
+        SerialPortOwnerResponse: {
+            kind: string;
+            name: string;
+            port: string;
+            /** Format: int32 */
+            id?: null | number | string;
+        };
+        SerialPortScanResponse: {
+            ports: string[];
+            status: string;
+            error: null | string;
+            owners: components["schemas"]["SerialPortOwnerResponse"][];
+        };
         SerialProfileListResponse: {
             items: components["schemas"]["SerialProfileResponse"][];
             /** Format: int32 */
@@ -20637,6 +21047,22 @@ export interface components {
             /** Format: int32 */
             effectiveWorkerCount: number | string;
             serialReady: boolean;
+        };
+        SerialProfileReferencesResponse: {
+            name: string;
+            publishedReferenced: boolean;
+            draftReferenced: boolean;
+            uncertain: boolean;
+            tasks: components["schemas"]["SerialProfileReferenceTask"][];
+        };
+        SerialProfileReferenceTask: {
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            published: boolean;
+            draft: boolean;
+            publishedUncertain: boolean;
+            draftUncertain: boolean;
         };
         SerialProfileRequest: {
             name: string;
@@ -20695,6 +21121,21 @@ export interface components {
             lastError?: null | string;
             /** Format: double */
             lastElapsedMs?: null | number | string;
+            /** Format: int64 */
+            lastRevision?: null | number | string;
+            lastStale?: null | boolean;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            publishedReferences: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            draftReferences: number | string;
+            /** @default false */
+            referencesUncertain: boolean;
         };
         /** @enum {unknown} */
         SerialStopBits: "One" | "Two";
@@ -20985,6 +21426,25 @@ export interface components {
         };
         /** @enum {unknown} */
         TagDataType: "Bool" | "Int16" | "UInt16" | "Int32" | "UInt32" | "Float" | "Double" | "String" | null;
+        TagDeleteCheckItem: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            references?: null | components["schemas"]["TagDeleteCheckReference"][];
+        };
+        TagDeleteCheckReference: {
+            category: string;
+            /** Format: int32 */
+            count: number | string;
+        };
+        TagDeleteCheckRequest: {
+            ids: null | (number | string)[];
+        };
+        TagDeleteCheckView: {
+            deletable: components["schemas"]["TagDeleteCheckItem"][];
+            referenced: components["schemas"]["TagDeleteCheckItem"][];
+            unverifiable: components["schemas"]["TagDeleteCheckItem"][];
+        };
         /** @enum {unknown} */
         TagKind: "Physical" | "Calculated" | "Derived";
         /** @enum {unknown} */

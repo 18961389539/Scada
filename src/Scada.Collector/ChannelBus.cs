@@ -194,6 +194,7 @@ public sealed class ChannelBus : IAsyncDisposable
 
         return new ChannelStatistics(
             ChannelId, "", "", Endpoint,
+            true, Environment.MachineName,
             IsConnected, 1, LeaseCount,
             transactions,
             Math.Round(Math.Min(100d, totalBusyUs * 100d / uptimeUs), 1),

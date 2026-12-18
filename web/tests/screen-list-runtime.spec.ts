@@ -183,6 +183,38 @@ test('kiosk playlist rotates screens and exposes accessible screen structure', a
   await expect(page.locator('[data-test="kiosk-playlist"]')).toContainText('2 / 2')
 })
 
+test('saved kiosk playlist acknowledges its revision and adopts a newer one while playing', async ({ page, request }) => {
+  test.setTimeout(60000)
+  const auth = await login(request)
+  const suffix = `${Date.now()}`
+  const first = await create(request, auth.headers, `回执甲${suffix}`)
+  const second = await create(request, auth.headers, `回执乙${suffix}`)
+  const created = await request.post('/api/kiosk-playlists', {
+    headers: auth.headers,
+    data: { name: `回执列表${suffix}`, screenIds: [first.id, second.id], intervalSeconds: 2 }
+  })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const playlist = await created.json()
+  await sign(page, auth)
+  await page.goto(`/kiosk/playlists/${playlist.id}`)
+  await expect(page.locator('.runtime-toolbar > strong')).toHaveText(first.name)
+  await expect.poll(async () => {
+    const row = await (await request.get(`/api/kiosk-playlists/${playlist.id}`, { headers: auth.headers })).json()
+    return row.ackRevision === row.revision
+  }, { timeout: 15000 }).toBe(true)
+
+  const saved = await request.put(`/api/kiosk-playlists/${playlist.id}`, {
+    headers: auth.headers,
+    data: { name: `回执列表${suffix}`, screenIds: [second.id, first.id], intervalSeconds: 2, revision: playlist.revision }
+  })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+  const newer = await saved.json()
+  await expect.poll(async () => {
+    const row = await (await request.get(`/api/kiosk-playlists/${playlist.id}`, { headers: auth.headers })).json()
+    return row.ackRevision === newer.revision
+  }, { timeout: 30000 }).toBe(true)
+})
+
 test('screen catalog shows a thumbnail and the area filter', async ({ page, request }) => {
   const auth = await login(request)
   const suffix = `${Date.now()}`

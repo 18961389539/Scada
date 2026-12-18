@@ -11,6 +11,10 @@ public sealed class KioskPlaylist : IAuditedEntity
     public string ScreenIdsJson { get; set; } = "[]";
     public int IntervalSeconds { get; set; } = 20;
     public bool MonitorOnly { get; set; }
+    /// <summary>最近一次播放终端确认的配置修订号；为空表示还没有终端回执。</summary>
+    public long? AckRevision { get; set; }
+    public long? AckTs { get; set; }
+    public string? AckBy { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
 

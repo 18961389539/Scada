@@ -68,10 +68,12 @@ export interface ScreenAnimation {
   from: number; to: number; outFrom: number; outTo: number
 }
 export interface ScreenBinding { key: string; tagId: number | null }
+export interface LibraryPinnedReference { screen: string; version: number; scope: 'draft' | 'published' }
+export interface LibraryUsage { draftScreens: string[]; pinnedReferences: LibraryPinnedReference[]; republishScreens: string[]; templateUsers: string[] }
 export interface LibraryItem {
   id: number; key: string; name: string; category: string; kind: 'symbol' | 'template'; svg: string | null; width: number; height: number
-  revision: number; latestVersion?: number; publishedVersion?: number; updatedTs: number; updatedBy: string
-  document: ScreenDocument | null; placeholders: string[]; usedBy?: string[]
+  revision: number; latestVersion?: number; publishedVersion?: number; hasUnpublishedChanges?: boolean; updatedTs: number; updatedBy: string
+  document: ScreenDocument | null; placeholders: string[]; usedBy?: string[]; usage?: LibraryUsage | null
 }
 export const SEPARATOR = '--'
 // 图表类图元（在画面内以 ECharts SVG 输出）。

@@ -15,10 +15,13 @@ public sealed record ObjectUpgradeItem(int Id, int Version, int Revision, string
 public sealed record ObjectUpgradeBatchRequest(List<ObjectUpgradeItem> Items);
 public sealed record ObjectPlanPreview(int? InstanceId, string Name, int Version, int Revision, string State,
     int TagCount, int AlarmCount, int PanelNodeCount, IReadOnlyList<TemplateChange> Changes,
-    IReadOnlyList<TemplateConflict> Conflicts, IReadOnlyList<string> Errors)
+    IReadOnlyList<TemplateConflict> Conflicts, IReadOnlyList<string> Errors,
+    IReadOnlyList<ObjectPlanTagLink> TagLinks)
 {
     public bool CanApply => Errors.Count == 0 && Conflicts.Count == 0;
 }
+public sealed record ObjectPlanTagLink(string Key, string Status, int? TagId, string? TagName,
+    string Address, bool Writable);
 public sealed record ObjectBatchPreview(IReadOnlyList<ObjectPlanPreview> Plans, IReadOnlyList<string> Errors)
 {
     public bool CanApply => Errors.Count == 0 && Plans.Count > 0 && Plans.All(x => x.CanApply);
@@ -527,6 +530,32 @@ public sealed class ObjectTemplateService(IDbContextFactory<ConfigDbContext> fac
         public Dictionary<int, Tag> ExistingTags = []; public HashSet<int> ExistingAlarmIds = [];
         public List<TemplateConflict> Conflicts = []; public List<TemplateChange> Changes = []; public List<string> Errors = []; public string State = string.Empty;
         public List<int> ObsoleteRuleIds = []; public long AlarmCloseTs;
-        public ObjectPlanPreview Preview() => new(Instance?.Id, Parameters.Name, Version, Instance?.Revision ?? 0, State, Tags.Count, Alarms.Count, Panel.Nodes.Count, Changes, Conflicts, Errors);
+        public ObjectPlanPreview Preview()
+        {
+            var tagLinks = Definition.Tags.Select(item =>
+            {
+                var tag = Tags.GetValueOrDefault(item.Key);
+                var reused = tag is not null && ExistingTags.ContainsKey(tag.Id);
+                var status = tag is null ? "missing" : reused ? "reuse" : "create";
+                return new ObjectPlanTagLink(item.Key, status, reused ? tag!.Id : null,
+                    tag?.Name, tag is null ? "" : AddressLabel(tag), tag?.Writable ?? false);
+            }).ToList();
+            return new(Instance?.Id, Parameters.Name, Version, Instance?.Revision ?? 0, State, Tags.Count,
+                Alarms.Count, Panel.Nodes.Count, Changes, Conflicts, Errors, tagLinks);
+        }
+
+        private static string AddressLabel(Tag tag)
+        {
+            if (tag.Area is TagArea.OpcNode or TagArea.Address) return tag.NodeId;
+            var bit = tag.DataType == TagDataType.Bool ? $".{tag.BitOffset}" : "";
+            return tag.Area switch
+            {
+                TagArea.DataBlock => $"DB{tag.DbNumber} · {tag.Address}{bit}",
+                TagArea.Memory => $"M · {tag.Address}{bit}",
+                TagArea.Input => $"I · {tag.Address}{bit}",
+                TagArea.Output => $"Q · {tag.Address}{bit}",
+                _ => $"{tag.Address}{bit}"
+            };
+        }
     }
 }

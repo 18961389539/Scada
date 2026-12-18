@@ -73,6 +73,61 @@ test('网关死信列出批次，可查看载荷，丢弃前确认', async ({ pa
   expect(discarded).toBe(0)
 })
 
+test('死信回放先展示预览，预览失败不能提交，完成后显示实际结果', async ({ page, request }) => {
+  const session = await loginApi(request)
+  await applySession(page, session)
+  const gateway = {
+    id: 7, name: '一线网关', enabled: true, currentRevision: 'a', appliedRevision: 'a',
+    lastSeenTs: Date.now(), serverTs: Date.now(), deviceCount: 1, enabledDeviceCount: 1,
+    pendingBatches: 0, pendingBytes: 0, inboxBatches: 0, inboxBytes: 0,
+    deadLetterBatches: 1, deadLetterBytes: 48, adminRevision: '1', capabilities: []
+  }
+  const letter = {
+    gatewayId: 7, streamId: 's1', sequence: 9, deviceId: 3, revision: '1',
+    receivedTs: Date.now() - 60000, failedTs: Date.now(), attempts: 3,
+    error: '对端拒绝', payloadBytes: 48, payloadJson: null
+  }
+  await page.route(url => url.pathname === '/api/gateways', route => route.fulfill({ json: [gateway] }))
+  await page.route(url => url.pathname === '/api/gateways/7/devices', route => route.fulfill({ json: [{ id: 3, name: '泵' }] }))
+  await page.route(url => url.pathname === '/api/gateways/7/dead-letters', route => route.fulfill({ json: [letter] }))
+  let previews = 0, replays = 0, previewFail = false
+  await page.route(url => url.pathname === '/api/gateways/7/dead-letters/s1/9/preview', route => {
+    previews++
+    if (previewFail) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '预览不可用' }) })
+    return route.fulfill({
+      json: {
+        gatewayId: 7, streamId: 's1', sequence: 9, canReplay: true, alreadyReplayed: false,
+        writeCount: 3, skipCount: 1, reason: null, notes: ['按归档游标跳过已写入的同一时标']
+      }
+    })
+  })
+  await page.route(url => url.pathname === '/api/gateways/7/dead-letters/s1/9/replay', route => {
+    replays++
+    return route.fulfill({
+      json: { gatewayId: 7, streamId: 's1', sequence: 9, canReplay: false, alreadyReplayed: true, writeCount: 3, skipCount: 1, reason: null, notes: [] }
+    })
+  })
+  await page.goto('/config/gateways?gatewayId=7')
+  await page.locator('[data-test="gateway-dead-letter-replay"]').click()
+  const dialog = page.locator('[data-test="gateway-dead-letter-replay-dialog"]')
+  await expect(dialog).toContainText('预计写入')
+  await expect(dialog).toContainText('预计跳过')
+  await expect(dialog).toContainText('3')
+  await expect(dialog).toContainText('1')
+  await expect(dialog).toContainText('按归档游标跳过已写入的同一时标')
+  await dialog.locator('[data-test="gateway-dead-letter-replay-confirm"]').click()
+  await expect(dialog.locator('[data-test="gateway-dead-letter-replay-result"]')).toContainText('写入 3 条，跳过 1 条')
+  expect(previews).toBe(1)
+  expect(replays).toBe(1)
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  previewFail = true
+  await page.locator('[data-test="gateway-dead-letter-replay"]').click()
+  const failed = page.locator('[data-test="gateway-dead-letter-replay-dialog"]')
+  await expect(failed.locator('[data-test="gateway-dead-letter-replay-error"]')).toContainText('预览不可用')
+  await expect(failed.locator('[data-test="gateway-dead-letter-replay-confirm"]')).toBeDisabled()
+  expect(replays).toBe(1)
+})
+
 test('OEE 查询条件写入地址栏，快捷时间立即查询，帕累托其他行显示其他', async ({ page, request }) => {
   const session = await loginApi(request)
   await applySession(page, session)

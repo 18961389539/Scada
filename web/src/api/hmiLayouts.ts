@@ -22,6 +22,8 @@ export interface HmiLayoutVersion extends HmiLayoutVersionSummary { document: Hm
 export interface HmiMonitorMapping { logicalIndex: number; deviceName?: string | null; label?: string | null }
 export interface HmiReportedDisplay { deviceName: string; x: number; y: number; width: number; height: number; primary?: boolean }
 export interface HmiWorkstation { id: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; updatedTs: number; updatedBy: string; lastSeenTs?: number; online?: boolean; layoutName?: string | null; monitorMap?: HmiMonitorMapping[] | null; monitorMapJson?: string | null; reportedDisplays?: HmiReportedDisplay[] | null; displaysJson?: string | null }
+export interface HmiLayoutDeleteImpactStation { id: number; name: string; updatedTs: number; allowControl: boolean }
+export interface HmiLayoutDeleteImpact { layoutId: number; revision: number; workstations: HmiLayoutDeleteImpactStation[] }
 export const WORKSTATION_KEY = 'scada_workstation'
 export const WORKSTATION_ID_KEY = 'scada_workstation_id'
 export function getLocalWorkstation(): { id: number | null; name: string | null } {
@@ -49,7 +51,9 @@ export const hmiLayoutApi = {
   get: async (id: number, draft = false) => (await http.get<HmiLayout>(`/hmi/layouts/${id}`, { params: draft ? { draft: true } : undefined })).data,
   save: async (l: { id?: number; name: string; document: HmiLayoutDocument; revision?: number }) =>
     (l.id ? await http.put<HmiLayout>(`/hmi/layouts/${l.id}`, l) : await http.post<HmiLayout>('/hmi/layouts', l)).data,
-  remove: async (id: number, revision: number) => http.delete(`/hmi/layouts/${id}`, { params: { revision } }),
+  remove: async (id: number, revision: number, expectedWorkstationIds: number[]) =>
+    http.delete(`/hmi/layouts/${id}`, { params: { revision, expectedWorkstationIds: expectedWorkstationIds.join(',') } }),
+  deleteImpact: async (id: number) => (await http.get<HmiLayoutDeleteImpact>(`/hmi/layouts/${id}/delete-impact`)).data,
   publish: async (id: number, revision: number, note: string) => (await http.post<HmiLayout>(`/hmi/layouts/${id}/publish`, { revision, note })).data,
   rollback: async (id: number, revision: number, targetRevision: number, note: string) => (await http.post<HmiLayout>(`/hmi/layouts/${id}/rollback`, { revision, targetRevision, note })).data,
   versions: async (id: number) => (await http.get<HmiLayoutVersionSummary[]>(`/hmi/layouts/${id}/versions`, { params: { limit: 200 } })).data,

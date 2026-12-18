@@ -57,6 +57,7 @@ test('object template version, preview, and create failures stay in the dialog',
   previewFail = false
   await dialog.getByRole('button', { name: '预览生成', exact: true }).click()
   await expect(dialog.getByText('可生成', { exact: true })).toHaveCount(1)
+  await expect(dialog.locator('[data-test="tpl-plan-tag-summary"]')).toContainText('新建 3 点、复用 0 点')
   await expect(dialog.locator('[data-test="object-create-error"]')).toHaveCount(0)
   applyFail = true
   await dialog.getByRole('button', { name: '确认生成', exact: true }).click()
@@ -111,4 +112,48 @@ test('object template upgrade preview and apply failures stay in the dialog', as
   await expect(dialog.locator('[data-test="object-upgrade-error"]')).toContainText('升级不可用')
   await expect(dialog.getByText('可升级', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '确认升级', exact: true })).toBeDisabled()
+})
+test('upgrade preview keeps successful rows when another instance fails', async ({ page, request }) => {
+  const fixture = await setup(request)
+  const first = `并行甲-${fixture.suffix}`, second = `并行乙-${fixture.suffix}`
+  const created = await request.post(`/api/object-templates/${fixture.template.id}/instantiate`, {
+    headers: fixture.headers,
+    data: { version: 1, instances: [
+      { name: first, deviceId: fixture.device.id, baseAddress: 20 },
+      { name: second, deviceId: fixture.device.id, baseAddress: 40 }
+    ] }
+  })
+  expect(created.ok(), await created.text()).toBeTruthy()
+  const instances = await created.json() as { id: number }[]
+  const current = await (await request.get(`/api/object-templates/${fixture.template.id}`, { headers: fixture.headers })).json()
+  fixture.document.tags[0].properties.description = '并行预览的新版描述'
+  const save = await request.put(`/api/object-templates/${fixture.template.id}`, {
+    headers: fixture.headers,
+    data: { name: current.name, revision: current.revision, document: fixture.document }
+  })
+  expect(save.ok(), await save.text()).toBeTruthy()
+  const saved = await save.json()
+  const publish = await request.post(`/api/object-templates/${fixture.template.id}/publish`, { headers: fixture.headers, data: { revision: saved.revision } })
+  expect(publish.ok(), await publish.text()).toBeTruthy()
+
+  let failFirst = true
+  await page.route(url => url.pathname === `/api/object-instances/${instances[0]!.id}/upgrade/preview`, route => {
+    if (failFirst) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '单对象预览失败' }) })
+    return route.continue()
+  })
+  await applySession(page, fixture)
+  await page.goto('/config/object-templates')
+  await page.getByRole('tab', { name: '对象实例', exact: true }).click()
+  await page.getByRole('row').filter({ hasText: first }).locator('.el-checkbox').click()
+  await page.getByRole('row').filter({ hasText: second }).locator('.el-checkbox').click()
+  await page.getByRole('button', { name: '升级选中对象', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '预览升级', exact: true }).click()
+  await expect(dialog.locator('[data-test="object-upgrade-preview-failed"]')).toHaveCount(1)
+  await expect(dialog.getByText('可升级', { exact: true })).toHaveCount(1)
+  await expect(dialog.getByRole('button', { name: '确认升级', exact: true })).toBeDisabled()
+  failFirst = false
+  await dialog.getByRole('button', { name: '重新预览', exact: true }).last().click()
+  await expect(dialog.getByText('可升级', { exact: true })).toHaveCount(2)
+  await expect(dialog.getByRole('button', { name: '确认升级', exact: true })).toBeEnabled()
 })

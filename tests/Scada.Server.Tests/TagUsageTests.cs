@@ -69,6 +69,27 @@ public sealed class TagUsageTests : IClassFixture<ControlTests.ControlSite>
     }
 
     [Fact]
+    public async Task DeleteCheckGroupsDeletableReferencedAndUnverifiable()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var free = await CreateTagAsync(admin, "预检可删");
+        var referenced = await CreateTagAsync(admin, "预检被引");
+        await CreateScreenAsync(admin, Document(Node("check-node", "value", referenced)), "预检画面");
+        var missing = 999_999_999;
+
+        var result = await Ok(await admin.PostAsJsonAsync("/api/tags/delete-check",
+            new { ids = new[] { free, referenced, missing } }));
+
+        Assert.Contains(result.GetProperty("deletable").EnumerateArray(), item => item.GetProperty("id").GetInt32() == free);
+        var referencedItem = result.GetProperty("referenced").EnumerateArray()
+            .Single(item => item.GetProperty("id").GetInt32() == referenced);
+        Assert.Contains(referencedItem.GetProperty("references").EnumerateArray(),
+            item => item.GetProperty("category").GetString() == "screenDraft" && item.GetProperty("count").GetInt32() == 1);
+        Assert.Contains(result.GetProperty("unverifiable").EnumerateArray(), item => item.GetProperty("id").GetInt32() == missing);
+        Assert.DoesNotContain(result.GetProperty("deletable").EnumerateArray(), item => item.GetProperty("id").GetInt32() == referenced);
+    }
+
+    [Fact]
     public async Task ScreenUsageListsComponentReferencesAcrossDraftsAndPublications()
     {
         var admin = await _site.ClientAsync("admin");

@@ -67,6 +67,7 @@ const route = useRoute()
 const { soundEnabled, missedCriticalNotice } = useAlarmSession()
 const { health, healthAbnormal, hubIssue, isStandby, primaryUrl, showServiceStatus, refreshHealth } = useServiceStatus()
 const showStatusBar = showServiceStatus
+const PLAYLIST_SYNC_MS = 10_000
 const routeId = computed(() => {
   const value = Number(route.params.id)
   return Number.isSafeInteger(value) && value > 0 ? value : Number.NaN
@@ -74,6 +75,9 @@ const routeId = computed(() => {
 // playlist 为逗号分隔的画面编号；第一个画面仍由路由参数提供，便于保持现有单画面地址兼容。
 const savedPlaylist = ref<KioskPlaylist | null>(null)
 const playlistLoadError = ref('')
+let pendingPlaylist: KioskPlaylist | null = null
+let playlistSyncTimer: number | undefined
+let playlistSyncInFlight = false
 const playlistIds = computed(() => {
   if (savedPlaylist.value) return savedPlaylist.value.screenIds
   const raw = typeof route.query.playlist === 'string' ? route.query.playlist : ''
@@ -140,13 +144,37 @@ function stopTimer(): void {
 }
 function startTimer(): void {
   stopTimer()
-  if (playlist.value.length < 2) return
+  if (!playlist.value.length) return
   timer = window.setInterval(() => {
     if (alarmPaused.value) return
+    applyPendingPlaylist()
     const ids = playlist.value
-    if (!ids.length) return
+    if (ids.length < 2) return
     current.value = ids[(ids.indexOf(current.value) + 1) % ids.length]!
   }, intervalSec.value * 1000)
+}
+function applyPendingPlaylist(): void {
+  const next = pendingPlaylist
+  if (!next) return
+  const previous = savedPlaylist.value
+  pendingPlaylist = null
+  savedPlaylist.value = next
+  if (!next.screenIds.includes(current.value)) current.value = next.screenIds[0] ?? current.value
+  if (!previous || previous.monitorOnly !== next.monitorOnly) void enterMonitorSession(next)
+  void acknowledgePlaylist(next)
+}
+async function acknowledgePlaylist(playlist: KioskPlaylist): Promise<void> {
+  try { await kioskPlaylistApi.ack(playlist.id, playlist.revision) } catch { /* 回执失败不中断播放，下次切换或重连后再报 */ }
+}
+async function checkPlaylistRevision(): Promise<void> {
+  const currentPlaylist = savedPlaylist.value
+  if (!currentPlaylist || playlistSyncInFlight) return
+  playlistSyncInFlight = true
+  try {
+    const latest = await kioskPlaylistApi.get(currentPlaylist.id)
+    if (savedPlaylist.value?.id === currentPlaylist.id && latest.revision !== savedPlaylist.value.revision) pendingPlaylist = latest
+  } catch { /* 读取失败时继续播当前版本，下一轮再核对 */ }
+  finally { playlistSyncInFlight = false }
 }
 function applyPause(state: KioskAlarmPauseState): void {
   alarmPaused.value = state.paused
@@ -190,12 +218,15 @@ let disposeStatusReconnect: (() => void) | undefined
 async function loadSavedPlaylist(): Promise<void> {
   const raw = Number(route.params.id)
   const fromPlaylistRoute = route.path.startsWith('/kiosk/playlists/')
+  pendingPlaylist = null
   if (!fromPlaylistRoute || !Number.isSafeInteger(raw) || raw <= 0) { savedPlaylist.value = null; playlistLoadError.value = ''; void leaveMonitorSession(); return }
   try {
-    savedPlaylist.value = await kioskPlaylistApi.get(raw)
+    const loaded = await kioskPlaylistApi.get(raw)
+    savedPlaylist.value = loaded
     playlistLoadError.value = ''
     if (savedPlaylist.value.screenIds[0]) current.value = savedPlaylist.value.screenIds[0]
     await enterMonitorSession(savedPlaylist.value)
+    void acknowledgePlaylist(savedPlaylist.value)
   } catch (reason) {
     savedPlaylist.value = null
     playlistLoadError.value = errorMessage(reason, tr('kioskPlaylists.loadFailed'))
@@ -205,8 +236,9 @@ onMounted(() => {
   void loadSavedPlaylist()
   startTimer()
   void refreshHealth()
-  // 重连后先补健康状态，再按最新快照重置报警集合，防止断线期间的旧报警残留。
-  disposeStatusReconnect = onHubReconnected(() => { void refreshHealth(); void hydrateActiveAlarms() })
+  playlistSyncTimer = window.setInterval(() => { void checkPlaylistRevision() }, PLAYLIST_SYNC_MS)
+  // 重连后先补健康状态，再按最新快照重置报警集合，防止断线期间的旧报警残留；播放列表也重新核对修订号。
+  disposeStatusReconnect = onHubReconnected(() => { void refreshHealth(); void hydrateActiveAlarms(); void checkPlaylistRevision() })
   // 无人值守大屏在紧急/警告活动期间停在当前画面并保持横幅，恢复或确认后再继续轮播。
   disposeAlarm = onHubEvent('alarm', (payload: { action?: string; alarm?: AlarmEvent } | null) => {
     if (payload?.action && payload.alarm) onAlarmEvent(payload.action, payload.alarm)
@@ -217,6 +249,9 @@ onMounted(() => {
 usePolling(hydrateActiveAlarms, CONSOLE_ALARM_RECONCILE_MS)
 onBeforeUnmount(() => {
   stopTimer()
+  if (playlistSyncTimer !== undefined) window.clearInterval(playlistSyncTimer)
+  playlistSyncTimer = undefined
+  pendingPlaylist = null
   disposeStatusReconnect?.()
   disposeAlarm?.()
   openAlarms = new Map()

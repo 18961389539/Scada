@@ -6,9 +6,19 @@ using Scada.Data;
 
 namespace Scada.Engine.Calculations;
 
+public sealed record SerialProfileVersion(string Token, long Revision);
+
+public static class SerialProfileVersioning
+{
+    public const string ConfigToken = "config";
+    public static SerialProfileVersion Config { get; } = new(ConfigToken, 0);
+    public static SerialProfileVersion Database(int id, long revision) => new($"db:{id}:{revision}", revision);
+}
+
 public sealed record SerialProfileSnapshot(
     IReadOnlyDictionary<string, SerialProfile> Profiles,
     IReadOnlyDictionary<string, string> Sources,
+    IReadOnlyDictionary<string, SerialProfileVersion> Versions,
     int DatabaseCount);
 
 // 串口配置的唯一读取入口：数据库覆盖同名 appsettings 配置，缓存几秒并在配置保存后失效。
@@ -47,6 +57,7 @@ public sealed class SerialProfileCatalog(
 
             var profiles = new Dictionary<string, SerialProfile>(StringComparer.OrdinalIgnoreCase);
             var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var versions = new Dictionary<string, SerialProfileVersion>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, profile) in options.Value.SerialProfiles ?? new())
             {
                 if (SerialProfileRules.Validate(name, profile) is { } error)
@@ -56,6 +67,7 @@ public sealed class SerialProfileCatalog(
                 }
                 profiles[name.Trim()] = profile;
                 sources[name.Trim()] = "config";
+                versions[name.Trim()] = SerialProfileVersioning.Config;
             }
 
             var databaseCount = 0;
@@ -75,6 +87,7 @@ public sealed class SerialProfileCatalog(
                     }
                     profiles[name] = profile;
                     sources[name] = "database";
+                    versions[name] = SerialProfileVersioning.Database(row.Id, row.Revision);
                 }
             }
             catch (Exception ex) when (ex is DbUpdateException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
@@ -82,7 +95,7 @@ public sealed class SerialProfileCatalog(
                 logger.LogWarning(ex, "Cannot load serial profiles from the config database; using configuration profiles only.");
             }
 
-            snapshot = new SerialProfileSnapshot(profiles, sources, databaseCount);
+            snapshot = new SerialProfileSnapshot(profiles, sources, versions, databaseCount);
             _snapshot = snapshot;
             _loadedInvalidation = invalidation;
             _expires = DateTimeOffset.UtcNow.Add(Ttl);

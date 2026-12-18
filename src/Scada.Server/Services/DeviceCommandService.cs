@@ -17,6 +17,10 @@ using Scada.Engine.Control;
 
 namespace Scada.Server.Services;
 
+/// <summary>删除影响预览：只描述会阻止删除的引用，不写库、不释放点动租约。</summary>
+public sealed record DeviceDeleteBlocker(string Code, int Count, IReadOnlyList<string>? Categories = null);
+public sealed record DeviceDeleteImpact(int DeviceId, string Name, int TagCount, IReadOnlyList<DeviceDeleteBlocker> Blockers);
+
 /// <summary>
 /// 设备写入的唯一落地点，与 <see cref="TagCommandService"/> 同形：REST 端点与 MCP 工具
 /// 共用同一套校验顺序（协议字段 → 本机采集隔离 → 通道站号 → 串口总线 → 全局重名）与落盘顺序
@@ -39,6 +43,7 @@ public sealed class DeviceCommandService(
 {
     public const string DuplicateNameMessage = "设备名称已存在";
     public const string ActiveMomentaryLeaseMessage = "点动输出尚未释放，请核对现场后再删除";
+    public const string DisableMomentaryLeaseMessage = "点动输出尚未释放，请核对现场后再停用";
 
     public async Task<DeviceCommandResult> CreateAsync(
         ConfigDbContext db, Device device, CancellationToken cancellationToken)
@@ -205,6 +210,81 @@ public sealed class DeviceCommandService(
         }
         await ReloadAsync(cancellationToken);
         return DeviceCommandResult.Succeeded(device);
+    }
+
+    /// <summary>
+    /// 专用启停：只改 <see cref="Device.Enabled"/> 与停用时间，不重写协议、地址、关键设备等其它字段。
+    /// 批量启停曾复用整份设备 PUT，前端漏带 critical 时会把关键设备标记清掉，因此单独走这里。
+    /// </summary>
+    public async Task<DeviceCommandResult> SetEnabledAsync(
+        ConfigDbContext db, Device device, bool enabled, CancellationToken cancellationToken, long? expectedRevision = null)
+    {
+        if (device.Revision < 1) device.Revision = ConfigRevision.Initial;
+        if (!ConfigRevision.TryAccept(device.Revision, expectedRevision, out var revisionIssue))
+            return DeviceCommandResult.Failed(DeviceCommandError.Conflict, [revisionIssue!.Value]);
+        device.Revision = ConfigRevision.Next(device.Revision);
+
+        var disabling = device.Enabled && !enabled;
+        if (disabling)
+        {
+            if (momentary is not null)
+            {
+                var tagIds = await db.Tags.AsNoTracking()
+                    .Where(x => x.DeviceId == device.Id).Select(x => x.Id).ToListAsync(cancellationToken);
+                if (tagIds.Count > 0)
+                {
+                    var release = await momentary.ReleaseBeforeChangeAsync(tagIds, "停用", cancellationToken);
+                    if (!release.Success)
+                        return DeviceCommandResult.Failed(DeviceCommandError.ActiveMomentaryLease,
+                            release.Error ?? DisableMomentaryLeaseMessage);
+                }
+            }
+            device.DisabledSinceTs = ScadaTime.NowMs();
+        }
+
+        device.Enabled = enabled;
+        await db.SaveChangesAsync(cancellationToken);
+        await ReloadAsync(cancellationToken);
+        return DeviceCommandResult.Succeeded(device);
+    }
+
+    /// <summary>
+    /// 删除前预览实际影响：测点数量以及会阻止删除的引用。与 <see cref="DeleteAsync"/> 使用同一套
+    /// 引用检查，但只读；点动租约只统计当前打开的快照，真正删除时仍会强制释放。
+    /// </summary>
+    public async Task<DeviceDeleteImpact> InspectDeleteImpactAsync(
+        ConfigDbContext db, Device device, CancellationToken cancellationToken)
+    {
+        var tags = await db.Tags.AsNoTracking()
+            .Where(x => x.DeviceId == device.Id).Select(x => x.Id).ToListAsync(cancellationToken);
+        var blockers = new List<DeviceDeleteBlocker>();
+
+        var objectCount = await db.ObjectInstances.CountAsync(x => x.DeviceId == device.Id, cancellationToken);
+        if (objectCount > 0) blockers.Add(new DeviceDeleteBlocker("objectInstances", objectCount));
+
+        var dependencyCount = await db.TagDependencies.CountAsync(
+            x => db.Tags.Any(t => t.Id == x.InputTagId && t.DeviceId == device.Id), cancellationToken);
+        if (dependencyCount > 0) blockers.Add(new DeviceDeleteBlocker("calculatedTagDependencies", dependencyCount));
+
+        if (usage is not null)
+        {
+            var scan = await usage.ScanManyAsync(db, tags, cancellationToken);
+            if (scan.Unreadable)
+                blockers.Add(new DeviceDeleteBlocker("unreadableReferences", 0));
+            else if (scan.References.Count > 0)
+                blockers.Add(new DeviceDeleteBlocker("configurationReferences", scan.References.Count,
+                    scan.References.GroupBy(reference => reference.Category)
+                        .OrderBy(group => group.Key).Select(group => group.Key).ToList()));
+        }
+
+        if (momentary is not null && tags.Count > 0)
+        {
+            var tagSet = tags.ToHashSet();
+            var leaseCount = momentary.ListOpen().Count(lease => tagSet.Contains(lease.TagId));
+            if (leaseCount > 0) blockers.Add(new DeviceDeleteBlocker("activeMomentaryLeases", leaseCount));
+        }
+
+        return new DeviceDeleteImpact(device.Id, device.Name, tags.Count, blockers);
     }
 
     private static string CategoryLabel(string category) => category switch

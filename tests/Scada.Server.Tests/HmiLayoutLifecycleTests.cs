@@ -95,11 +95,17 @@ public sealed class HmiLayoutLifecycleTests(AuthorizationTests.Site site) : ICla
         var name = "delete-" + Guid.NewGuid().ToString("N");
         var station = await Ok(await admin.PostAsJsonAsync("/api/hmi/workstations", new { name, layoutId = id, allowControl = false }));
         var stamp = station.GetProperty("updatedTs").GetInt64(); var stationId = Id(station);
+        var impact = await Ok(await admin.GetAsync($"/api/hmi/layouts/{id}/delete-impact"));
+        Assert.Equal(id, impact.GetProperty("layoutId").GetInt32());
+        var stationIds = string.Join(",", impact.GetProperty("workstations").EnumerateArray().Select(x => x.GetProperty("id").GetInt32()));
+        Assert.Equal(stationId.ToString(), stationIds);
         Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync($"/api/hmi/layouts/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(draft)}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(published)}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(published)}&expectedWorkstationIds=")).StatusCode);
         Assert.Single((await Ok(await admin.GetAsync($"/api/hmi/layouts/{id}/versions"))).EnumerateArray());
         Assert.Equal(id, (await Ok(await admin.GetAsync($"/api/hmi/workstations/resolve?id={stationId}"))).GetProperty("workstation").GetProperty("layoutId").GetInt32());
-        await Ok(await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(published)}"));
+        await Ok(await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(published)}&expectedWorkstationIds={stationIds}"));
         var cleared = (await Ok(await admin.GetAsync($"/api/hmi/workstations/resolve?id={stationId}"))).GetProperty("workstation");
         Assert.Equal(JsonValueKind.Null, cleared.GetProperty("layoutId").ValueKind);
         Assert.True(cleared.GetProperty("updatedTs").GetInt64() > stamp);
@@ -107,6 +113,24 @@ public sealed class HmiLayoutLifecycleTests(AuthorizationTests.Site site) : ICla
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync($"/api/hmi/workstations/{stationId}", new { name, layoutId = (int?)null, allowControl = true, expectedUpdatedTs = stamp })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await admin.DeleteAsync($"/api/hmi/workstations/{stationId}?updatedTs={stamp}")).StatusCode);
         await Ok(await admin.DeleteAsync($"/api/hmi/workstations/{stationId}?updatedTs={cleared.GetProperty("updatedTs").GetInt64()}"));
+    }
+
+    [Fact]
+    public async Task LayoutDeletionRejectsANewWorkstationBindingAfterTheImpactWasReviewed()
+    {
+        var admin = await site.ClientAsync("admin"); var published = await Publish(admin, await Create(admin)); var id = Id(published);
+        var impact = await Ok(await admin.GetAsync($"/api/hmi/layouts/{id}/delete-impact"));
+        Assert.Empty(impact.GetProperty("workstations").EnumerateArray());
+        var name = "late-bind-" + Guid.NewGuid().ToString("N");
+        var station = await Ok(await admin.PostAsJsonAsync("/api/hmi/workstations", new { name, layoutId = id, allowControl = false }));
+        using var rejected = await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(published)}&expectedWorkstationIds=");
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Contains("工作站分配在核对后已变化", await rejected.Content.ReadAsStringAsync());
+        Assert.Equal(id, (await Ok(await admin.GetAsync($"/api/hmi/workstations/resolve?id={Id(station)}"))).GetProperty("workstation").GetProperty("layoutId").GetInt32());
+        Assert.NotNull(await admin.GetAsync($"/api/hmi/layouts/{id}?draft=true"));
+        var fresh = await Ok(await admin.GetAsync($"/api/hmi/layouts/{id}/delete-impact"));
+        var ids = string.Join(",", fresh.GetProperty("workstations").EnumerateArray().Select(x => x.GetProperty("id").GetInt32()));
+        await Ok(await admin.DeleteAsync($"/api/hmi/layouts/{id}?revision={Revision(published)}&expectedWorkstationIds={ids}"));
     }
 
     [Fact]

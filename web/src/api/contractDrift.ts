@@ -7,15 +7,22 @@ import type { components } from './contract'
 import type { AnnunciatorPanelInput } from './annunciators'
 import type { ScriptPreviewSample } from './calcJobs'
 import type { AlarmIncidentEvent, AlarmIncidentGroup, AlarmIncidentReport, AlarmRootCauseHint } from './alarmAnalytics'
-import type { HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
-import type { RealtimeFreshness, SiteInfo, TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef } from './index'
+import type { GatewayImpactDevice, GatewayImpactInfo } from './gateways'
+import type { HmiLayoutDeleteImpactStation, HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
+import type {
+  RealtimeFreshness, SiteInfo, TagDeleteCheck, TagDeleteCheckItem, TagDeleteCheckReference,
+  TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef
+} from './index'
 import type { KioskPlaylistRequest } from './kioskPlaylists'
 import type { ScreenSearchTermRow, ScreenTagIndexRow } from './screens'
 import type {
   ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
   ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenStyleClass, ScreenTargetLine
 } from '../screens/model'
-import type { SerialProfileInfo, SerialProfileInput, SerialProfileList } from './serialProfiles'
+import type {
+  SerialPortOwner, SerialPortScan, SerialProfileInfo, SerialProfileInput, SerialProfileList,
+  SerialProfileReferences, SerialProfileReferenceTask
+} from './serialProfiles'
 import type { ObjectTemplateDocument } from './objectTemplates'
 import type { OeeThresholds } from './oee'
 import type { ProjectPackage } from './project'
@@ -32,13 +39,20 @@ import type {
   AlarmShelve,
   Asset,
   AssetInput,
+  AssetMaintenanceView,
+  AssetPartUsage,
   Device,
   DeviceAcquisitionPathDraft,
+  DeviceBusPeer,
+  DeviceDeleteBlocker,
+  DeviceDeleteImpact,
   DeviceInput,
   DutyShift,
+  GeneratedWorkOrder,
   HistoryPoint,
   HistorySeries,
   ImportResult,
+  MaintenancePlan,
   MaintenanceWorkOrder,
   NotificationChannel,
   NotificationChannelInput,
@@ -87,6 +101,10 @@ export type ContractDrift = [
   NoDrift<Drift<Device, Schema['Device']>>,
   NoDrift<Drift<Asset, Schema['Asset']>>,
   NoDrift<Drift<MaintenanceWorkOrder, Schema['MaintenanceWorkOrder']>>,
+  NoDrift<Drift<MaintenancePlan, Schema['MaintenancePlan']>>,
+  NoDrift<Drift<AssetPartUsage, Schema['AssetPartUsage']>>,
+  NoDrift<Drift<AssetMaintenanceView, Schema['AssetMaintenanceView']>>,
+  NoDrift<Drift<GeneratedWorkOrder, Schema['GeneratedWorkOrder']>>,
   NoDrift<Drift<SparePart, Schema['SparePart']>>,
   NoDrift<Drift<SparePartMovement, Schema['SparePartMovement']>>,
   NoDrift<Drift<DutyShift, Schema['DutyShift']>>,
@@ -104,9 +122,13 @@ export type ContractDrift = [
   NoDrift<Drift<ImportResult, Schema['ImportResult']>>,
   NoDrift<Drift<TagUsageRef, Schema['TagUsageRef']>>,
   NoDrift<Drift<TagRebindResult, Schema['TagRebindResult']>>,
+  NoDrift<Drift<TagDeleteCheck, Schema['TagDeleteCheckView']>>,
+  NoDrift<Drift<TagDeleteCheckItem, Schema['TagDeleteCheckItem']>>,
+  NoDrift<Drift<TagDeleteCheckReference, Schema['TagDeleteCheckReference']>>,
   // 列表接口在搁置实体上额外关联了 tagId；这里只比对实体本身，避免把有意的投影字段当成漂移。
   NoDrift<Drift<Omit<AlarmShelve, 'tagId'>, Schema['AlarmShelve']>>,
   NoDrift<Drift<HmiLayoutDocument, Schema['HmiLayoutDocument']>>,
+  NoDrift<Drift<HmiLayoutDeleteImpactStation, Schema['HmiLayoutDeleteImpactStation']>>,
   NoDrift<Drift<HmiMonitor, Schema['HmiMonitor']>>,
   NoDrift<Drift<HmiMonitorMapping, Schema['HmiMonitorMapping']>>,
   NoDrift<Drift<HmiRegion, Schema['HmiRegion']>>,
@@ -146,7 +168,16 @@ export type ContractDrift = [
   NoDrift<Drift<SiteInfo, Schema['SiteInfoResponse']>>,
   NoDrift<Drift<SerialProfileInfo, Schema['SerialProfileResponse']>>,
   NoDrift<Drift<SerialProfileList, Schema['SerialProfileListResponse']>>,
+  NoDrift<Drift<SerialPortOwner, Schema['SerialPortOwnerResponse']>>,
+  NoDrift<Drift<SerialPortScan, Schema['SerialPortScanResponse']>>,
+  NoDrift<Drift<SerialProfileReferences, Schema['SerialProfileReferencesResponse']>>,
+  NoDrift<Drift<SerialProfileReferenceTask, Schema['SerialProfileReferenceTask']>>,
+  NoDrift<Drift<GatewayImpactDevice, Schema['GatewayImpactDevice']>>,
+  NoDrift<Drift<GatewayImpactInfo, Schema['GatewayImpactInfo']>>,
   NoDrift<Drift<DeviceAcquisitionPathDraft, Schema['DevicePathDraft']>>,
+  NoDrift<Drift<DeviceBusPeer, Schema['DeviceBusPeerInfo']>>,
+  NoDrift<Drift<DeviceDeleteBlocker, Schema['DeviceDeleteBlocker']>>,
+  NoDrift<Drift<DeviceDeleteImpact, Schema['DeviceDeleteImpact']>>,
   NoDrift<Drift<ScreenTagIndexRow, Schema['ScreenTagIndexEntry']>>,
   NoDrift<Drift<ScreenSearchTermRow, Schema['ScreenSearchTermRow']>>,
   NoDrift<Drift<ScreenDocument, Schema['ScreenDocument']>>,

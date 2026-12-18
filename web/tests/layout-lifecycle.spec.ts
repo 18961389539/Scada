@@ -122,7 +122,12 @@ test('saved drafts publish independently and rollback publishes history while pr
   } finally {
     await runtimePage?.close()
     const latest = await request.get(`/api/hmi/layouts/${id}?draft=true`, { headers })
-    if (latest.ok()) await request.delete(`/api/hmi/layouts/${id}?revision=${(await latest.json()).revision}`, { headers })
+    if (latest.ok()) {
+      const draft = await latest.json()
+      const impact = await (await request.get(`/api/hmi/layouts/${id}/delete-impact`, { headers })).json()
+      const expected = impact.workstations.map((station: { id: number }) => station.id).join(',')
+      await request.delete(`/api/hmi/layouts/${id}?revision=${draft.revision}&expectedWorkstationIds=${expected}`, { headers })
+    }
   }
 })
 

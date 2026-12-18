@@ -80,6 +80,8 @@ import type {
   TagValue,
   UserItem,
   DeviceAcquisitionInfo,
+  DeviceBusPeer,
+  DeviceDeleteImpact,
   AcquisitionPathKind
 } from '../types'
 
@@ -115,6 +117,7 @@ export const deviceApi = {
     search?: string
     protocol?: string
     enabled?: string
+    health?: string
     gatewayId?: number | null
     skip?: number
     take: number
@@ -126,6 +129,7 @@ export const deviceApi = {
     if (search) query.search = search
     if (params.protocol && params.protocol !== 'all') query.protocol = params.protocol
     if (params.enabled && params.enabled !== 'all') query.enabled = params.enabled
+    if (params.health && params.health !== 'all') query.health = params.health
     if (params.gatewayId != null) query.gatewayId = params.gatewayId
     if (params.sort && params.order) {
       query.sort = params.sort
@@ -133,14 +137,20 @@ export const deviceApi = {
     }
     const response = await http.get<Device[]>('/devices', { params: query })
     const total = Number(headerText(response.headers, 'x-total-count'))
+    const sampledAt = Number(headerText(response.headers, 'x-health-sampled-at'))
     return {
       items: response.data,
       total: Number.isFinite(total) ? total : 0,
-      protocols: headerText(response.headers, 'x-device-protocols').split(',').map(item => item.trim()).filter(Boolean)
+      protocols: headerText(response.headers, 'x-device-protocols').split(',').map(item => item.trim()).filter(Boolean),
+      healthSampledAt: Number.isFinite(sampledAt) && sampledAt > 0 ? sampledAt : null
     }
   },
   create: async (input: DeviceInput) => (await http.post<Device>('/devices', input)).data,
   update: async (id: number, input: DeviceInput) => (await http.put<Device>(`/devices/${id}`, input)).data,
+  setEnabled: async (id: number, enabled: boolean, revision?: number) =>
+    (await http.post<Device>(`/devices/${id}/enabled`, { enabled, revision })).data,
+  busPeers: async (id: number) => (await http.get<DeviceBusPeer[]>(`/devices/${id}/bus-peers`)).data,
+  deleteImpact: async (id: number) => (await http.get<DeviceDeleteImpact>(`/devices/${id}/delete-impact`)).data,
   acquisition: async () => (await http.get<DeviceAcquisitionInfo[]>('/devices/acquisition')).data,
   switchAcquisitionPath: async (id: number, path: AcquisitionPathKind | { pathId: number }, reason?: string) =>
     (await http.post(`/devices/${id}/acquisition-path`, typeof path === 'object' ? { pathId: path.pathId, reason } : { path, reason })).data,
@@ -181,6 +191,9 @@ export interface TagUsageRef { category: string; id: number; name: string; detai
 export interface TagUsageLayoutRef { id: number; name: string; publishedName?: string | null; inDraft: boolean; inPublished: boolean; screenIds: number[] }
 export interface TagUsage { tagId: number; tagName: string; references: TagUsageRef[]; unreadable: boolean; layouts?: TagUsageLayoutRef[] | null }
 export interface TagRebindResult { screens: number; templates: number; alarmRules: number; sequences: number; recipes: number; publishedScreens: TagUsageRef[] }
+export interface TagDeleteCheckReference { category: string; count: number }
+export interface TagDeleteCheckItem { id: number; name: string; references?: TagDeleteCheckReference[] | null }
+export interface TagDeleteCheck { deletable: TagDeleteCheckItem[]; referenced: TagDeleteCheckItem[]; unverifiable: TagDeleteCheckItem[] }
 
 export interface TagAnomalySummary {
   groupKey: string
@@ -222,6 +235,7 @@ export const tagApi = {
   batchCreate: async (deviceId: number, tags: TagInput[]) =>
     (await http.post<{ created: number }>('/tags/batch', { deviceId, tags })).data,
   remove: async (id: number) => http.delete(`/tags/${id}`),
+  deleteCheck: async (ids: number[]) => (await http.post<TagDeleteCheck>('/tags/delete-check', { ids })).data,
   usage: async (id: number) => (await http.get<TagUsage>(`/tags/${id}/usage`)).data,
   rebind: async (id: number, targetTagId: number) => (await http.post<TagRebindResult>(`/tags/${id}/rebind`, { targetTagId })).data,
   export: async (params?: { deviceId?: number; search?: string; ids?: number[]; deviceIds?: number[]; quality?: string }) =>

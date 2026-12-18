@@ -358,6 +358,38 @@ public class ObjectTemplateTests
         Assert.Equal(2, (await check.ObjectInstances.SingleAsync()).DeviceId);
     }
 
+    [Fact]
+    public async Task PreviewCreateSeparatesReusedTagsFromNewOnesWithAddressDetails()
+    {
+        await using var rig = await Rig.CreateAsync();
+        await using (var db = rig.Factory.CreateDbContext())
+        {
+            db.Devices.Add(new Device { Id = 2, Name = "PumpPLC", Enabled = false });
+            db.Tags.AddRange(
+                new Tag { DeviceId = 2, Name = "P01.运行", Area = TagArea.Coil, DataType = TagDataType.Bool, Writable = true, Address = 0 },
+                new Tag { DeviceId = 2, Name = "P01.频率", Area = TagArea.HoldingRegister, DataType = TagDataType.Float, Writable = true, Address = 100 },
+                new Tag { DeviceId = 2, Name = "P01.故障代码", Area = TagArea.HoldingRegister, DataType = TagDataType.UInt16, Writable = false, Address = 102 });
+            await db.SaveChangesAsync();
+        }
+        var preview = await rig.Service.PreviewCreateAsync(rig.TemplateId,
+            new ObjectBatchRequest(1, [new("P01", 2, 100)], ReuseExistingTags: true), default);
+        Assert.True(preview.CanApply, ObjectTemplateJson.Write(preview));
+        var reused = preview.Plans.Single(x => x.Name == "P01");
+        Assert.All(reused.TagLinks, link => Assert.Equal("reuse", link.Status));
+        var frequency = reused.TagLinks.Single(x => x.Key == "frequency");
+        Assert.Equal("P01.频率", frequency.TagName);
+        Assert.True(frequency.TagId > 0);
+        Assert.Equal("100", frequency.Address);
+        Assert.True(frequency.Writable);
+        Assert.False(reused.TagLinks.Single(x => x.Key == "fault").Writable);
+        var fresh = await rig.Service.PreviewCreateAsync(rig.TemplateId,
+            new ObjectBatchRequest(1, [new("P02", 2, 200)]), default);
+        Assert.True(fresh.CanApply, ObjectTemplateJson.Write(fresh));
+        var created = fresh.Plans.Single(x => x.Name == "P02");
+        Assert.All(created.TagLinks, link => Assert.Equal("create", link.Status));
+        Assert.All(created.TagLinks, link => Assert.Null(link.TagId));
+    }
+
     private static Tag RateTag(int rate) => new()
     {
         DeviceId = 1, Name = "r" + rate, Area = TagArea.HoldingRegister, Address = rate,

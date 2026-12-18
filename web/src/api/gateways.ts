@@ -22,6 +22,14 @@ export interface GatewayDeadLetterPreview {
   writeCount: number; skipCount: number
   reason: string | null; notes: string[]
 }
+export interface GatewayImpactDevice {
+  id: number; name: string; critical: boolean; primary: boolean; standbyConfigured: boolean; takenOver: boolean
+}
+export interface GatewayImpactInfo {
+  gatewayId: number; name: string; enabled: boolean; connected: boolean; reported: boolean
+  lastSeenTs: number; pendingBatches: number; pendingBytes: number; oldestPendingTs: number | null
+  devices: GatewayImpactDevice[]
+}
 export interface GatewayDeadLetter {
   gatewayId: number; streamId: string; sequence: number; deviceId: number; revision: string
   receivedTs: number; failedTs: number; attempts: number; error: string | null; payloadBytes: number; payloadJson: string | null
@@ -31,6 +39,7 @@ const match = (revision: string) => ({ headers: { 'If-Match': `"${revision}"` } 
 export const gatewayApi = {
   list: async (signal?: AbortSignal) => (await http.get<GatewayInfo[]>('/gateways', { signal })).data,
   devices: async (id: number, signal?: AbortSignal) => (await http.get<GatewayDevice[]>(`/gateways/${id}/devices`, { signal })).data,
+  impact: async (id: number, signal?: AbortSignal) => (await http.get<GatewayImpactInfo>(`/gateways/${id}/impact`, { signal })).data,
   deadLetters: async (id: number, before?: { failedTs: number; sequence: number; streamId: string }): Promise<ItemPage<GatewayDeadLetter>> =>
     readPage(await http.get<GatewayDeadLetter[]>(`/gateways/${id}/dead-letters`, { params: before ? { beforeTs: before.failedTs, beforeSequence: before.sequence, beforeStream: before.streamId } : {} })),
   deadLetter: async (letter: GatewayDeadLetter) => (await http.get<GatewayDeadLetter>(letterPath(letter))).data,

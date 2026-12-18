@@ -93,7 +93,11 @@ test('device onboarding and migration use the real gateway stop acknowledgement 
     const folder = (await browse({})).nodes.find((x: any) => x.displayName === 'Scada')
     const temperature = (await browse({ nodeId: folder.nodeId, limit: 200 })).nodes.find((x: any) => x.displayName === 'Temperature')
     dialog = page.getByRole('dialog', { name: '更改采集位置', exact: true }); await expect(dialog.locator('.el-select')).toContainText(`网关 #${identity.id}`)
-    await dialog.getByRole('button', { name: '保存采集位置' }).click(); await page.getByRole('button', { name: '确认迁移', exact: true }).click(); await expect(dialog).not.toBeVisible()
+    await dialog.getByRole('button', { name: '保存采集位置' }).click(); await page.getByRole('button', { name: '确认迁移', exact: true }).click()
+    const verify = page.getByRole('dialog', { name: '迁移验收', exact: true })
+    await expect(verify.locator('[data-test="gateway-migration-progress"]')).toBeVisible()
+    await expect(verify).toContainText('归属已更新'); await expect(verify).toContainText('设备保持停用')
+    await verify.getByRole('button', { name: '关闭', exact: true }).click(); await expect(verify).not.toBeVisible()
     const tag = await (await request.post('/api/tags', { headers: session.headers, data: { deviceId: device.id, name: 'ManagedTemperature', area: 'OpcNode', nodeId: temperature.nodeId,
       address: 0, dataType: 'Float', scale: 1, offset: 0, writable: false, archiveMode: 'None', archivePeriodSec: 600, deadband: 0 } })).json()
     child = spawn('dotnet', [resolve('../src/Scada.Gateway.Host/bin/Release/net10.0/Scada.Gateway.Host.dll')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env,
@@ -105,7 +109,7 @@ test('device onboarding and migration use the real gateway stop acknowledgement 
     await expect.poll(async () => (await (await request.get(`/api/realtime?tagIds=${tag.id}`, { headers: session.headers })).json())[0]?.value, { timeout: 20000 }).toBe(23.5)
     // 网关列属于工程参数，默认折叠；展开后才能从这里跳回网关详情。
     await page.locator('[data-test="device-engineering-columns"] .el-switch__core').click()
-    await row.getByRole('link', { name: `网关 #${identity.id}`, exact: true }).click(); details = page.getByRole('dialog').filter({ hasText: '已分配设备' })
+    await row.getByRole('link', { name: `网关 #${identity.id}`, exact: true }).click(); details = page.getByRole('dialog').filter({ hasText: '当前由本网关采集的设备' })
     await expect(details.getByText('已确认当前配置', { exact: true })).toBeVisible(); await expect(details.getByRole('row').filter({ hasText: fieldName })).toContainText('在线')
     await page.screenshot({ path: test.info().outputPath('gateway-management-details.png'), fullPage: true, animations: 'disabled' })
     await details.getByRole('row').filter({ hasText: fieldName }).getByRole('button', { name: '更改采集位置' }).click(); dialog = page.getByRole('dialog', { name: '更改采集位置', exact: true })
@@ -121,7 +125,11 @@ test('device onboarding and migration use the real gateway stop acknowledgement 
     await page.screenshot({ path: test.info().outputPath('gateway-migration-waits-for-stop.png'), fullPage: true, animations: 'disabled' }); holdConfiguration = false
     await expect.poll(async () => (await (await request.get(`/api/gateways/assignments/${device.id}`, { headers: session.headers })).json()).canMove, { timeout: 15000 }).toBe(true)
     await dialog.getByRole('button', { name: '刷新迁移条件' }).click(); await dialog.getByRole('combobox', { name: '目标采集位置' }).press('ArrowDown'); await page.getByRole('option', { name: '中心本机', exact: true }).click()
-    await dialog.getByRole('button', { name: '保存采集位置' }).click(); await page.getByRole('button', { name: '确认迁移', exact: true }).click(); await expect(dialog).not.toBeVisible()
+    await dialog.getByRole('button', { name: '保存采集位置' }).click(); await page.getByRole('button', { name: '确认迁移', exact: true }).click()
+    const verifyLocal = page.getByRole('dialog', { name: '迁移验收', exact: true })
+    await expect(verifyLocal.locator('[data-test="gateway-migration-progress"]')).toBeVisible()
+    await expect(verifyLocal).toContainText('归属已更新'); await expect(verifyLocal).toContainText('目标为中心本机，无需网关确认')
+    await verifyLocal.getByRole('button', { name: '关闭', exact: true }).click(); await expect(verifyLocal).not.toBeVisible()
     const moved = await (await request.get(`/api/devices/${device.id}`, { headers: session.headers })).json(); expect(moved.gatewayId).toBeNull(); expect(moved.enabled).toBe(false)
     expect(log.includes(identity.token)).toBe(false)
   } catch (error) {

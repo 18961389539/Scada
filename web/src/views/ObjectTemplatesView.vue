@@ -83,8 +83,19 @@
       <div v-if="createPlan" class="preview-results"><el-alert v-for="(error, i) in createPlan.errors" :key="i" :title="error" type="error" :closable="false" />
         <div v-for="plan in createPlan.plans" :key="plan.name" class="plan-row">
           <strong>{{ plan.name }}</strong>
-          <span>{{ $t('objectTemplatesView.tagsAlarmsElements', [plan.tagCount, plan.alarmCount, plan.panelNodeCount]) }}</span>
+          <span data-test="tpl-plan-tag-summary">{{ $t('objectTemplatesView.tagCreateReuseSummary', [planTagStats(plan).create, planTagStats(plan).reuse]) }}</span>
+          <span class="muted">{{ $t('objectTemplatesView.alarmElementSummary', [plan.alarmCount, plan.panelNodeCount]) }}</span>
           <el-tag :type="plan.canApply ? 'success' : 'danger'">{{ plan.canApply ? $t('objectTemplatesView.canGenerate') : $t('objectTemplatesView.needsCorrection') }}</el-tag>
+          <details v-if="planTagStats(plan).reuse" class="reuse-details" data-test="tpl-plan-reuse-details">
+            <summary>{{ $t('objectTemplatesView.reusedTagDetails', [planTagStats(plan).reuse]) }}</summary>
+            <ul>
+              <li v-for="link in reusedTags(plan)" :key="link.key">
+                <span class="mono">{{ link.key }}</span>
+                <span> → {{ link.tagName }} · #{{ link.tagId }} · {{ link.address }}</span>
+                <el-tag v-if="link.writable" size="small" type="warning">{{ $t('objectTemplatesView.writable') }}</el-tag>
+              </li>
+            </ul>
+          </details>
           <p v-for="error in plan.errors" :key="error" class="error">{{ error }}</p>
         </div>
       </div></div>
@@ -104,39 +115,47 @@
           </el-select>
           <span class="spacer" />
           <el-button @click="resetResolutions">{{ $t('objectTemplatesView.resetHandlingChoices') }}</el-button>
-          <el-button @click="previewUpgrade">{{ upgradePlans.length ? $t('objectTemplatesView.previewAgain') : $t('objectTemplatesView.previewUpgrade') }}</el-button>
+          <el-button :loading="busy" @click="previewUpgrade">{{ upgradeHadPlan ? $t('objectTemplatesView.previewAgain') : $t('objectTemplatesView.previewUpgrade') }}</el-button>
         </div>
       <el-alert :title="$t('objectTemplatesView.comparesGenerationBaselineFieldConfig')" type="info" :closable="false" />
       <el-alert v-if="upgradeError" data-test="object-upgrade-error" :title="upgradeError" type="error" :closable="false" />
-      <section v-for="plan in upgradePlans" :key="plan.instanceId!" class="upgrade-plan">
-        <div class="toolbar"><strong>{{ plan.name }} → v{{ plan.version }}</strong><span class="spacer" /><el-tag :type="plan.canApply ? 'success' : 'warning'">{{ plan.canApply ? $t('objectTemplatesView.upgradable') : $t('objectTemplatesView.itemsPending') }}</el-tag></div>
-        <el-alert v-for="error in plan.errors" :key="error" :title="error" type="error" :closable="false" />
-        <div v-for="conflict in plan.conflicts" :key="conflict.key" class="conflict">
-          <div class="toolbar"><strong>{{ conflictLabel(conflict) }}</strong><span class="spacer" />
-            <el-select v-model="resolutions[plan.instanceId!][conflict.key]" :placeholder="$t('objectTemplatesView.chooseHowHandle')" :aria-label="$t('objectTemplatesView.conflictHandlingMode')" style="width: 270px" @change="upgradeVerified = false">
-              <el-option v-for="choice in conflict.choices" :key="choice" :value="choice" :label="choice === 'keepLocal' ? $t('objectTemplatesView.keepFieldUnlinkRemoval') : $t('objectTemplatesView.adoptTemplateDeleteConfigRemoval')" /></el-select>
-          </div>
-          <div v-if="[conflict.baseline, conflict.local, conflict.incoming].every(v => v.length <= 120)" class="three-way">
-            <div><small>{{ $t('objectTemplatesView.generationBaseline') }}</small><pre>{{ conflict.baseline }}</pre></div>
-            <div><small>{{ $t('objectTemplatesView.currentField') }}</small><pre>{{ conflict.local }}</pre></div>
-            <div><small>{{ $t('objectTemplatesView.newTemplateVersion') }}</small><pre>{{ conflict.incoming }}</pre></div>
-          </div>
-          <details v-else>
-            <summary>{{ $t('objectTemplatesView.viewThirdPartyContent') }}</summary>
-            <div class="three-way">
+      <el-alert v-if="upgradePendingCount" data-test="object-upgrade-pending-hint" :title="$t('objectTemplatesView.upgradePendingHint')" type="warning" :closable="false" />
+      <section v-for="row in upgradeRows" :key="row.instance.id" class="upgrade-plan" :data-test="`object-upgrade-plan-${row.instance.id}`">
+        <div class="toolbar"><strong>{{ row.instance.name }} → v{{ upgradeVersion }}</strong><span class="spacer" />
+          <el-tag v-if="row.error" type="danger" data-test="object-upgrade-preview-failed">{{ $t('objectTemplatesView.previewFailed') }}</el-tag>
+          <el-tag v-else-if="!row.plan" type="info">{{ $t('objectTemplatesView.notVerified') }}</el-tag>
+          <el-tag v-else :type="row.plan.canApply ? 'success' : 'warning'">{{ row.plan.canApply ? $t('objectTemplatesView.upgradable') : $t('objectTemplatesView.itemsPending') }}</el-tag>
+        </div>
+        <el-alert v-if="row.error" :title="row.error" type="error" :closable="false" />
+        <template v-else-if="row.plan">
+          <el-alert v-for="error in row.plan.errors" :key="error" :title="error" type="error" :closable="false" />
+          <div v-for="conflict in row.plan.conflicts" :key="conflict.key" class="conflict">
+            <div class="toolbar"><strong>{{ conflictLabel(conflict) }}</strong><span class="spacer" />
+              <el-select v-model="resolutions[row.instance.id][conflict.key]" :placeholder="$t('objectTemplatesView.chooseHowHandle')" :aria-label="$t('objectTemplatesView.conflictHandlingMode')" style="width: 270px" @change="markResolutionChanged(row.instance.id)">
+                <el-option v-for="choice in conflict.choices" :key="choice" :value="choice" :label="choice === 'keepLocal' ? $t('objectTemplatesView.keepFieldUnlinkRemoval') : $t('objectTemplatesView.adoptTemplateDeleteConfigRemoval')" /></el-select>
+            </div>
+            <div v-if="[conflict.baseline, conflict.local, conflict.incoming].every(v => v.length <= 120)" class="three-way">
               <div><small>{{ $t('objectTemplatesView.generationBaseline') }}</small><pre>{{ conflict.baseline }}</pre></div>
               <div><small>{{ $t('objectTemplatesView.currentField') }}</small><pre>{{ conflict.local }}</pre></div>
               <div><small>{{ $t('objectTemplatesView.newTemplateVersion') }}</small><pre>{{ conflict.incoming }}</pre></div>
             </div>
-          </details>
-        </div>
-        <ul class="change-list"><li v-for="(change, i) in plan.changes" :key="i">{{ change.key }} · {{ change.detail }}</li></ul>
-        <p v-if="!plan.changes.length && !plan.conflicts.length" class="muted">{{ $t('objectTemplatesView.noConfigChangesNeededOnly') }}</p>
+            <details v-else>
+              <summary>{{ $t('objectTemplatesView.viewThirdPartyContent') }}</summary>
+              <div class="three-way">
+                <div><small>{{ $t('objectTemplatesView.generationBaseline') }}</small><pre>{{ conflict.baseline }}</pre></div>
+                <div><small>{{ $t('objectTemplatesView.currentField') }}</small><pre>{{ conflict.local }}</pre></div>
+                <div><small>{{ $t('objectTemplatesView.newTemplateVersion') }}</small><pre>{{ conflict.incoming }}</pre></div>
+              </div>
+            </details>
+          </div>
+          <ul class="change-list"><li v-for="(change, i) in row.plan.changes" :key="i">{{ change.key }} · {{ change.detail }}</li></ul>
+          <p v-if="!row.plan.changes.length && !row.plan.conflicts.length" class="muted">{{ $t('objectTemplatesView.noConfigChangesNeededOnly') }}</p>
+        </template>
       </section></div>
       <template #footer>
         <el-button :disabled="busy" @click="upgradeVisible = false">{{ $t('objectTemplatesView.cancel') }}</el-button>
         <el-button :loading="busy" @click="previewUpgrade">{{ $t('objectTemplatesView.previewAgain') }}</el-button>
-        <el-button type="primary" :loading="busy" :disabled="!upgradeVerified || !upgradePlans.length || upgradePlans.some(p => !p.canApply)" @click="applyUpgrade">{{ $t('objectTemplatesView.confirmUpgrade') }}</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!upgradeReady" data-test="object-upgrade-confirm" @click="applyUpgrade">{{ $t('objectTemplatesView.confirmUpgrade') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -147,7 +166,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { objectTemplateApi } from '../api/objectTemplates'
-import type { BatchPlan, Conflict, InstanceParameters, ObjectInstance, ObjectPlan, ObjectTemplateDocument, TemplateDetail, TemplateSummary } from '../api/objectTemplates'
+import type { BatchPlan, Conflict, InstanceParameters, ObjectInstance, ObjectPlan, ObjectPlanTagLink, ObjectTemplateDocument, TemplateDetail, TemplateSummary, UpgradeInput } from '../api/objectTemplates'
 import { deviceApi } from '../api'
 import { errorMessage } from '../api/http'
 import type { Device } from '../types'
@@ -202,11 +221,27 @@ const createBlockReason = computed(() => {
   return ''
 })
 function createRowClass({ row }: { row: InstanceParameters }): string { return addressOverflow(row.startAddress || '') || nameInvalid(row.name) ? 'address-bad' : '' }
+function planTagStats(plan: ObjectPlan): { create: number; reuse: number } {
+  const links = plan.tagLinks ?? []
+  return { create: links.filter(link => link.status === 'create').length, reuse: links.filter(link => link.status === 'reuse').length }
+}
+function reusedTags(plan: ObjectPlan): ObjectPlanTagLink[] { return (plan.tagLinks ?? []).filter(link => link.status === 'reuse') }
 const createPlan = ref<BatchPlan>(), reviewedCreate = ref<InstanceParameters[]>([]), createError = ref(''), createDocumentError = ref('')
 watch([createParameters, createVersion, reuseExistingTags], () => { createPlan.value = undefined; createError.value = '' })
 const upgradeVisible = ref(false), upgrading = ref<ObjectInstance[]>([]), upgradeVersion = ref(0), upgradeVersions = ref<TemplateDetail['versions']>([])
-const upgradePlans = ref<ObjectPlan[]>([]), resolutions = reactive<Record<number, Record<string, string>>>({}), upgradeVerified = ref(false), upgradeError = ref('')
-watch(upgradeVersion, () => { upgradePlans.value = []; upgradeVerified.value = false; upgradeError.value = ''; for (const row of upgrading.value) resolutions[row.id] = {} })
+interface UpgradePreviewState { plan?: ObjectPlan; error?: string }
+const upgradeStates = reactive<Record<number, UpgradePreviewState>>({})
+const upgradeRows = computed(() => upgrading.value.map(instance => ({ instance, plan: upgradeStates[instance.id]?.plan, error: upgradeStates[instance.id]?.error })))
+const upgradePendingCount = computed(() => upgrading.value.filter(row => !upgradeStates[row.id]?.plan).length)
+
+const upgradeHadPlan = ref(false)
+const upgradeStale = ref(false)
+const upgradeReady = computed(() => !upgradeStale.value && upgrading.value.length > 0 && upgrading.value.every(row => !!upgradeStates[row.id]?.plan?.canApply))
+const resolutions = reactive<Record<number, Record<string, string>>>({}), upgradeError = ref('')
+watch(upgradeVersion, () => {
+  upgradeError.value = ''; upgradeStale.value = true; upgradeHadPlan.value = false
+  for (const row of upgrading.value) { resolutions[row.id] = {}; upgradeStates[row.id] = {} }
+})
 async function load(): Promise<void> {
   loading.value = true
   try {
@@ -298,22 +333,62 @@ async function openUpgrade(rows: ObjectInstance[]): Promise<void> {
     const template = await objectTemplateApi.get(rows[0].templateId)
     upgradeVersions.value = template.versions.filter(v => rows.every(r => v.version > r.appliedVersion))
     if (!upgradeVersions.value.length) { actionError.value = tr('objectTemplatesView.selectedObjectsAlreadyUseLatest'); return }
-    upgrading.value = [...rows]; for (const row of rows) resolutions[row.id] = {}
-    upgradeVersion.value = upgradeVersions.value[0].version; upgradePlans.value = []; upgradeVerified.value = false; upgradeError.value = ''; upgradeVisible.value = true
+    upgrading.value = [...rows]
+    for (const row of rows) { resolutions[row.id] = {}; upgradeStates[row.id] = {} }
+    upgradeVersion.value = upgradeVersions.value[0].version; upgradeError.value = ''; upgradeStale.value = true; upgradeHadPlan.value = false; upgradeVisible.value = true
   } catch (e) { actionError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')) }
 }
 async function previewUpgrade(): Promise<void> {
   if (busy.value) return
-  busy.value = true; upgradeVerified.value = false; upgradeError.value = ''
-  try { upgradePlans.value = await Promise.all(upgrading.value.map(i => objectTemplateApi.previewUpgrade(i, upgradeVersion.value, resolutions[i.id]))); upgradeVerified.value = true; upgradeError.value = '' }
-  catch (e) { upgradeError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')); upgradePlans.value = [] } finally { busy.value = false }
-}
-async function resetResolutions(): Promise<void> { for (const row of upgrading.value) resolutions[row.id] = {}; await previewUpgrade() }
-async function applyUpgrade(): Promise<void> {
-  if (busy.value || !upgradeVerified.value || upgradePlans.value.some(p => !p.canApply)) return
+  const version = upgradeVersion.value
+  const pending = upgrading.value.filter(row => !upgradeStates[row.id]?.plan)
+  const targets = pending.length ? pending : [...upgrading.value]
+  if (!version || !targets.length) return
   busy.value = true; upgradeError.value = ''
-  try { await objectTemplateApi.upgrade(upgradePlans.value.map(p => ({ id: p.instanceId!, version: p.version, revision: p.revision, expectedState: p.state, resolutions: resolutions[p.instanceId!] }))); ElMessage.success(tr('objectTemplatesView.objectTemplateUpgradedFaceplateWas')); upgradeVisible.value = false; selected.value = []; await load() }
-  catch (e) { upgradeError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')); upgradeVerified.value = false } finally { busy.value = false }
+  try {
+    const results = await Promise.allSettled(targets.map(row => objectTemplateApi.previewUpgrade(row, version, resolutions[row.id])))
+    if (version !== upgradeVersion.value) return
+    results.forEach((result, index) => {
+      const row = targets[index]!
+      upgradeStates[row.id] = result.status === 'fulfilled'
+        ? { plan: result.value }
+        : { error: errorMessage(result.reason, tr('objectTemplatesView.previewUpgradeFailed')) }
+    })
+    const failed = results.find(result => result.status === 'rejected')
+    upgradeError.value = failed?.status === 'rejected'
+      ? errorMessage(failed.reason, tr('objectTemplatesView.previewUpgradeFailed'))
+      : ''
+    if (results.some(result => result.status === 'fulfilled')) upgradeHadPlan.value = true
+    upgradeStale.value = upgradePendingCount.value > 0
+  } finally { busy.value = false }
+}
+function markResolutionChanged(instanceId: number): void {
+  upgradeStale.value = true
+  const state = upgradeStates[instanceId]
+  if (state) delete state.plan
+}
+async function resetResolutions(): Promise<void> {
+  upgradeStale.value = true
+  for (const row of upgrading.value) { resolutions[row.id] = {}; upgradeStates[row.id] = {} }
+  await previewUpgrade()
+}
+async function applyUpgrade(): Promise<void> {
+  if (busy.value || !upgradeReady.value) return
+  const items: UpgradeInput[] = []
+  for (const row of upgrading.value) {
+    const plan = upgradeStates[row.id]?.plan
+    if (!plan?.instanceId) return
+    items.push({ id: plan.instanceId, version: plan.version, revision: plan.revision, expectedState: plan.state, resolutions: resolutions[row.id] ?? {} })
+  }
+  busy.value = true; upgradeError.value = ''
+  try {
+    await objectTemplateApi.upgrade(items)
+    ElMessage.success(tr('objectTemplatesView.objectTemplateUpgradedFaceplateWas'))
+    upgradeVisible.value = false; selected.value = []; await load()
+  } catch (e) {
+    upgradeError.value = errorMessage(e, tr('objectTemplatesView.actionFailed'))
+    upgradeStale.value = true
+  } finally { busy.value = false }
 }
 async function detach(instance: ObjectInstance): Promise<void> {
   try { await ElMessageBox.confirm(tr('objectTemplatesView.unlinkFromItsTemplateTags', [instance.name]), tr('objectTemplatesView.unlinkTemplate'), { type: 'warning' }) }

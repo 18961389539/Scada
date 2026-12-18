@@ -37,6 +37,7 @@ public partial class GatewayCenterTests
         {
             ("GatewayCenterService.cs", 220),
             ("GatewayCenterService.Catalog.cs", 200),
+            ("GatewayCenterService.Impact.cs", 120),
             ("GatewayCenterService.Sessions.cs", 220),
             ("GatewayCenterService.Ingest.cs", 260),
             ("GatewayCenterService.DeadLetterReplay.cs", 240),

@@ -127,6 +127,58 @@ public sealed class ChannelValidationTests : IClassFixture<AuthorizationTests.Si
     }
 
     [Fact]
+    public async Task ChannelListCountsStandbyReferencesAndExposesRoles()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var primaryChannel = await CreateChannelAsync(admin, Channel(Unique("主用通道")));
+        var standbyChannel = await CreateChannelAsync(admin, Channel(Unique("备用通道")));
+        var deviceName = Unique("双路径设备");
+        var created = await admin.PostAsJsonAsync("/api/devices", new
+        {
+            name = deviceName, protocol = "ModbusTcp", host = "", port = 0, stationNumber = 5,
+            byteOrder = "ABCD", pollIntervalMs = 1000, timeoutMs = 1000, enabled = true, areaId = _site.AreaA,
+            serialPort = "COM1", baudRate = 9600, channelId = primaryChannel,
+            acquisitionPaths = new[] { new { sortOrder = 1, enabled = true, channelId = standbyChannel } }
+        });
+        Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+
+        var channels = await admin.GetFromJsonAsync<JsonElement>("/api/channels");
+        var primary = channels.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == primaryChannel);
+        var standby = channels.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == standbyChannel);
+        // 列表的设备数必须与删除保护同口径：只看主路径会让仍被备用路径引用的通道显示 0 台。
+        Assert.Equal(1, primary.GetProperty("deviceCount").GetInt32());
+        Assert.Equal(1, standby.GetProperty("deviceCount").GetInt32());
+        var primaryDevice = primary.GetProperty("devices")[0];
+        Assert.Equal(deviceName, primaryDevice.GetProperty("name").GetString());
+        Assert.Equal(5, primaryDevice.GetProperty("station").GetInt32());
+        Assert.True(primaryDevice.GetProperty("primary").GetBoolean());
+        Assert.False(primaryDevice.GetProperty("standby").GetBoolean());
+        var standbyDevice = standby.GetProperty("devices")[0];
+        Assert.False(standbyDevice.GetProperty("primary").GetBoolean());
+        Assert.True(standbyDevice.GetProperty("standby").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ChannelCannotBeDeletedWhileOnlyStandbyPathUsesIt()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var primaryChannel = await CreateChannelAsync(admin, Channel(Unique("主用保留通道")));
+        var standbyChannel = await CreateChannelAsync(admin, Channel(Unique("仅备用通道")));
+        var created = await admin.PostAsJsonAsync("/api/devices", new
+        {
+            name = Unique("备用设备"), protocol = "ModbusTcp", host = "", port = 0, stationNumber = 6,
+            byteOrder = "ABCD", pollIntervalMs = 1000, timeoutMs = 1000, enabled = true, areaId = _site.AreaA,
+            serialPort = "COM1", baudRate = 9600, channelId = primaryChannel,
+            acquisitionPaths = new[] { new { sortOrder = 1, enabled = true, channelId = standbyChannel } }
+        });
+        Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+
+        var response = await admin.DeleteAsync($"/api/channels/{standbyChannel}");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("解除绑定", await MessageAsync(response));
+    }
+
+    [Fact]
     public async Task NonModbusProtocolCannotBindChannel()
     {
         var admin = await _site.ClientAsync("admin");

@@ -48,6 +48,8 @@ public sealed record DeviceAcquisitionPathInfo(int PathId, int SortOrder, bool E
 public sealed record DeviceAcquisitionInfo(int DeviceId, string Name, int AreaId, AcquisitionPathKind ActivePath,
     int? ActiveGatewayId, int? ActiveChannelId, string? ActiveHost, int? ActivePort, bool HasStandby, bool ManualLock, string? Reason, string? ChangedBy, long ChangedTs,
     string? ActiveSerialPort = null, int ActivePathId = 0, IReadOnlyList<DeviceAcquisitionPathInfo>? Paths = null);
+public sealed record DeviceEnabledRequest(bool Enabled, long? Revision = null);
+public sealed record DeviceBusPeerInfo(int DeviceId, string Name);
 
 
 public static class DeviceEndpoints
@@ -139,10 +141,33 @@ public static class DeviceEndpoints
             }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
+        // 切换采集路径前的影响范围：由服务端按主/备路径的通道求交集，避免前端只拿当前页设备估算。
+        group.MapGet("/{id:int}/bus-peers", async (
+            int id,
+            HttpContext http,
+            IDbContextFactory<ConfigDbContext> contextFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (await EndpointHelpers.RequireDeviceAsync(http, id, Permission.View, $"查看设备总线影响范围 #{id}") is { } denied) return denied;
+            var access = await http.GetAccessAsync();
+            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var devices = await db.Devices.AsNoTracking().IncludeAcquisitionPaths()
+                .OrderBy(x => x.Id).ToListAsync(cancellationToken);
+            var device = devices.FirstOrDefault(x => x.Id == id);
+            if (device is null) return Results.NotFound();
+            var channels = BusChannelIds(device);
+            var peers = devices
+                .Where(x => x.Id != id && x.Enabled && access.Has(Permission.View, x.AreaId) && BusChannelIds(x).Overlaps(channels))
+                .Select(x => new DeviceBusPeerInfo(x.Id, x.Name))
+                .ToList();
+            return Results.Ok(peers);
+        }).Produces<List<DeviceBusPeerInfo>>(StatusCodes.Status200OK).RequireAuthorization();
+
         group.MapGet("", async (
             string? search,
             string? protocol,
             string? enabled,
+            string? health,
             int? gatewayId,
             int? skip,
             int? take,
@@ -150,6 +175,7 @@ public static class DeviceEndpoints
             string? order,
             HttpContext http,
             IDbContextFactory<ConfigDbContext> contextFactory,
+            ICollectorControl collector,
             CancellationToken cancellationToken) =>
         {
             var access = await http.GetAccessAsync();
@@ -216,12 +242,33 @@ public static class DeviceEndpoints
 
             IReadOnlyList<Device> page;
             int total;
+            var healthFilter = IsAll(health) ? null : health;
+            Dictionary<int, CollectorDeviceStatus>? statuses = null;
+            if (healthFilter is not null)
+            {
+                // 过滤与计数共用同一次采集状态读取：两套快照会让当前页和 X-Total-Count 对不上。
+                statuses = collector.GetStatuses().ToDictionary(x => x.DeviceId);
+                var sampledAt = statuses.Count == 0 ? 0 : statuses.Values.Max(x => x.StatusTs ?? 0);
+                http.Response.Headers["X-Health-Sampled-At"] =
+                    (sampledAt > 0 ? sampledAt : ScadaTime.NowMs()).ToString();
+            }
             if (gatewayId is int activeGateway)
             {
                 var matches = FilterByActiveGateway(await OrderDevices(filtered, sort, order).ToListAsync(cancellationToken), paths, activeGateway);
+                if (healthFilter is not null)
+                    matches = matches.Where(x => MatchesHealthFilter(statuses!.GetValueOrDefault(x.Id), healthFilter)).ToList();
                 total = matches.Count;
                 var pageSize = Math.Clamp(requestedTake, 1, 500);
                 page = matches.Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToList();
+            }
+            else if (healthFilter is not null)
+            {
+                var matches = await OrderDevices(filtered, sort, order).ToListAsync(cancellationToken);
+                matches = matches.Where(x => MatchesHealthFilter(statuses!.GetValueOrDefault(x.Id), healthFilter)).ToList();
+                total = matches.Count;
+                var pageSize = Math.Clamp(requestedTake, 1, 500);
+                page = matches.Skip(Math.Max(0, skip ?? 0)).Take(pageSize).ToList();
+                foreach (var device in page) StampListRoute(device, paths, null);
             }
             else
             {
@@ -346,6 +393,42 @@ public static class DeviceEndpoints
                 ? Results.Ok(device)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
         }).Produces<Device>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+
+        // 专用启停：只改启用状态与停用时间。批量启停不再重提整份设备配置，关键设备标记不会被清掉。
+        group.MapPost("/{id:int}/enabled", async (
+            int id,
+            DeviceEnabledRequest request,
+            HttpContext http,
+            IDbContextFactory<ConfigDbContext> contextFactory,
+            DeviceCommandService deviceCommands,
+            CancellationToken cancellationToken) =>
+        {
+            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var device = await db.Devices.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            if (device is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireDeviceAsync(http, id, Permission.Configure, $"{(request.Enabled ? "启用" : "停用")}设备 #{id}") is { } denied) return denied;
+            var result = await deviceCommands.SetEnabledAsync(db, device, request.Enabled, cancellationToken, request.Revision);
+            if (result.Error == DeviceCommandError.Conflict)
+                return Results.Conflict(new { message = result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() });
+            return result.Success
+                ? Results.Ok(device)
+                : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
+        }).Produces<Device>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+
+        // 删除影响预览：确认框必须先说清会删多少测点、哪些引用会阻止删除。
+        group.MapGet("/{id:int}/delete-impact", async (
+            int id,
+            HttpContext http,
+            IDbContextFactory<ConfigDbContext> contextFactory,
+            DeviceCommandService deviceCommands,
+            CancellationToken cancellationToken) =>
+        {
+            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var device = await db.Devices.IncludeAcquisitionPaths().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+            if (device is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireDeviceAsync(http, id, Permission.Configure, $"查看设备删除影响 #{id}") is { } denied) return denied;
+            return Results.Ok(await deviceCommands.InspectDeleteImpactAsync(db, device, cancellationToken));
+        }).Produces<DeviceDeleteImpact>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure);
 
         group.MapDelete("/{id:int}", async (
             int id,
@@ -502,6 +585,16 @@ public static class DeviceEndpoints
     private static bool IsAll(string? value) =>
         string.IsNullOrWhiteSpace(value) || string.Equals(value, "all", StringComparison.Ordinal);
 
+    // 与前端 deviceRuntimeKind 保持同一口径：error 优先判故障，其次 online，其余算离线；没有状态算未知。
+    private static bool MatchesHealthFilter(CollectorDeviceStatus? status, string? filter) => filter switch
+    {
+        "online" => status is not null && string.IsNullOrEmpty(status.Error) && status.Online,
+        "offline" => status is not null && string.IsNullOrEmpty(status.Error) && !status.Online,
+        "fault" => status is not null && !string.IsNullOrEmpty(status.Error),
+        "unknown" => status is null,
+        _ => true
+    };
+
     private static IOrderedQueryable<Device> OrderDevices(IQueryable<Device> query, string? sort, string? order)
     {
         var descending = string.Equals(order, "descending", StringComparison.Ordinal);
@@ -521,6 +614,16 @@ public static class DeviceEndpoints
         var matches = devices.Where(x => paths.Resolve(x).GatewayId == gatewayId).ToList();
         foreach (var device in matches) StampListRoute(device, paths, gatewayId);
         return matches;
+    }
+
+    // 主路径通道与每条备路径通道都算同一条总线：切换任何一条路径都会与同一批设备争用链路。
+    private static HashSet<int> BusChannelIds(Device device)
+    {
+        var ids = new HashSet<int>();
+        if (device.ChannelId is int channelId) ids.Add(channelId);
+        foreach (var path in device.AcquisitionPaths)
+            if (path.ChannelId is int pathChannelId) ids.Add(pathChannelId);
+        return ids;
     }
 
     private static void StampListRoute(Device device, IDeviceAcquisitionPaths paths, int? filteredGatewayId)

@@ -39,6 +39,9 @@ public sealed class SerialProfileCatalogTests
             Assert.Equal("config", snapshot.Sources["printer"]);
             Assert.Equal(1, snapshot.DatabaseCount);
             Assert.False(snapshot.Profiles.ContainsKey("disabled"));
+            Assert.Equal(1, snapshot.Versions["scanner"].Revision);
+            Assert.StartsWith("db:", snapshot.Versions["scanner"].Token);
+            Assert.Equal(SerialProfileVersioning.Config, snapshot.Versions["printer"]);
 
             await using (var db = factory.CreateDbContext())
             {
@@ -55,11 +58,15 @@ public sealed class SerialProfileCatalogTests
     }
 
     [Fact]
-    public void TelemetryKeepsOnlyTheLatestCallPerProfile()
+    public void TelemetryKeepsOnlyTheLatestCallPerProfileAndRecordsConfigVersion()
     {
         var telemetry = new SerialProfileTelemetry();
-        telemetry.Record([new ScriptSerialUse("scanner", true, 12)]);
-        telemetry.Record([new ScriptSerialUse("SCANNER", false, 34, "busy")]);
+        var versions = new Dictionary<string, SerialProfileVersion>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["scanner"] = SerialProfileVersioning.Database(7, 3)
+        };
+        telemetry.Record([new ScriptSerialUse("scanner", true, 12)], versions);
+        telemetry.Record([new ScriptSerialUse("SCANNER", false, 34, "busy")], versions);
 
         var snapshot = telemetry.Snapshot();
         var usage = Assert.Single(snapshot);
@@ -67,6 +74,11 @@ public sealed class SerialProfileCatalogTests
         Assert.False(usage.Value.Ok);
         Assert.Equal("busy", usage.Value.Error);
         Assert.Equal(34d, usage.Value.ElapsedMs);
+        Assert.Equal("db:7:3", usage.Value.ConfigVersion);
+        Assert.Equal(3, usage.Value.Revision);
+
+        telemetry.Remove("scanner");
+        Assert.Empty(telemetry.Snapshot());
     }
 
     [Theory]

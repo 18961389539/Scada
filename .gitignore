@@ -11,6 +11,7 @@ TestResults/
 web/node_modules/
 web/dist/
 web/test-results/
+web/test-results-*/
 web/playwright-report/
 src/Scada.Server/wwwroot/
 
@@ -26,6 +27,7 @@ logs/
 # Tooling
 .vscode/
 .idea/
+.arts/
 *.log
 *.tsbuildinfo
 

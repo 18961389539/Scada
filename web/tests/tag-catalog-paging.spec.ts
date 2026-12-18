@@ -51,6 +51,15 @@ async function prepare(page: Page, request: APIRequestContext, data = tags): Pro
   // 删除与引用检查走同一份内存数据：删掉当前页最后一条后才能验证"自动回到上一页"。
   await page.route(url => url.pathname.startsWith('/api/tags/'), route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/tags/delete-check') {
+      const body = JSON.parse(route.request().postData() ?? '{}') as { ids?: number[] }
+      const ids = body.ids ?? []
+      return route.fulfill({ json: {
+        deletable: ids.map(id => ({ id, name: data.find(tag => tag.id === id)?.name ?? `#${id}` })),
+        referenced: [],
+        unverifiable: []
+      } })
+    }
     if (route.request().method() === 'DELETE') {
       const id = Number(path.split('/').pop())
       const index = data.findIndex(tag => tag.id === id)

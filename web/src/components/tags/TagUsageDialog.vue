@@ -11,7 +11,7 @@
     </el-alert>
     <el-alert v-if="usage?.unreadable" :title="$t('tagUsage.unreadable')" type="warning" :closable="false" show-icon />
     <div v-loading="loading" class="usage-body">
-      <el-empty v-if="!loading && !usage?.references.length" :description="$t('tagUsage.empty')" :image-size="48" />
+      <el-empty v-if="usageComplete && !usage?.references.length" :description="$t('tagUsage.empty')" :image-size="48" data-test="tag-usage-empty" />
       <section v-for="group in groups" :key="group.key" class="usage-group" :data-test="`tag-usage-${group.key}`">
         <h4>{{ group.label }} <small>{{ group.items.length }}</small></h4>
         <ul>
@@ -49,7 +49,7 @@
         <el-option v-for="item in targets" :key="item.id" :label="`#${item.id} · ${item.name}`" :value="item.id" />
       </el-select>
       <p class="tiny muted">{{ $t('tagUsage.publishedHint') }}</p>
-      <el-button type="primary" :loading="busy" :disabled="!targetId || blocked || hasForbidden" data-test="tag-usage-replace" @click="rebind">{{ $t('tagUsage.replace') }}</el-button>
+      <el-button type="primary" :loading="busy" :disabled="!targetId || !usageComplete || blocked || hasForbidden" data-test="tag-usage-replace" @click="rebind">{{ $t('tagUsage.replace') }}</el-button>
     </section>
     <template #footer><el-button @click="visible = false">{{ $t('tagUsage.close') }}</el-button></template>
   </el-dialog>
@@ -95,6 +95,9 @@ const groups = computed(() => {
 const targets = computed(() => candidates.value.filter(item => item.id !== tag.value?.id && item.kind === 'Physical' && props.canConfigureTag(item)))
 const blocked = computed(() => (usage.value?.references ?? []).some(reference => reference.category === 'calculatedTag'))
 const hasForbidden = computed(() => (usage.value?.references ?? []).some(reference => !reference.editable))
+// 只有当前测点的引用查询成功、未在刷新、且不存在无法解析的配置时，才能把“无引用”当作可删除依据或允许替换。
+const usageComplete = computed(() => !!usage.value && !loading.value && !error.value && !usage.value.unreadable)
+let usageVersion = 0
 
 function open(row: Tag): void {
   tag.value = row
@@ -120,6 +123,7 @@ async function loadCandidates(): Promise<void> {
 }
 
 function reset(): void {
+  usageVersion++
   tag.value = null
   usage.value = null
   error.value = ''
@@ -130,17 +134,29 @@ function reset(): void {
 }
 
 async function loadUsage(): Promise<void> {
-  if (!tag.value) return
+  const current = tag.value
+  if (!current) return
+  const version = ++usageVersion
   loading.value = true
   error.value = ''
-  try { usage.value = await tagApi.usage(tag.value.id) }
-  catch (reason) { error.value = tr('tagUsage.loadFailed', [errorMessage(reason, tr('tagsView.deleteFailed'))]) }
-  finally { loading.value = false }
+  try {
+    const result = await tagApi.usage(current.id)
+    // 切换测点后，前一个测点的迟到响应不能覆盖当前弹窗。
+    if (version === usageVersion && tag.value?.id === current.id) usage.value = result
+  } catch (reason) {
+    if (version === usageVersion && tag.value?.id === current.id) {
+      // 刷新失败时不能保留上一次结果，否则会拿旧引用清单做替换判断。
+      usage.value = null
+      error.value = tr('tagUsage.loadFailed', [errorMessage(reason, tr('tagsView.deleteFailed'))])
+    }
+  } finally {
+    if (version === usageVersion) loading.value = false
+  }
 }
 
 async function rebind(): Promise<void> {
   const row = tag.value, target = targetId.value
-  if (!row || !target) return
+  if (!row || !target || !usageComplete.value) return
   const targetTag = candidates.value.find(item => item.id === target)
   const count = usage.value?.references.length ?? 0
   try {

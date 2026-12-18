@@ -332,6 +332,50 @@ public partial class GatewayCenterTests
         Assert.Equal(10, marked.ActiveGatewayId);
     }
 
+    [Fact]
+    public async Task GatewayImpactSeparatesPrimaryStandbyConfiguredAndTakenOverDevices()
+    {
+        var paths = new MutablePaths();
+        int standbyGatewayId = 0, standbyDeviceId = 0;
+        await using var rig = await Rig.CreateAsync(paths: paths, configure: async r =>
+        {
+            var identity = await r.Service.CreateAsync("impact-standby", 1, "test", default);
+            standbyGatewayId = identity.Id;
+            await using var db = r.Factory.CreateDbContext();
+            var primary = await db.Devices.SingleAsync(x => x.Id == r.DeviceId);
+            primary.Critical = true;
+            var standby = new Device { Name = "impact-standby-device", GatewayId = null, Enabled = false, Critical = true };
+            db.Devices.Add(standby); await db.SaveChangesAsync(); standbyDeviceId = standby.Id;
+            db.Set<DeviceAcquisitionPath>().Add(new DeviceAcquisitionPath { DeviceId = standby.Id, SortOrder = 1, Enabled = true, GatewayId = identity.Id, Host = "10.0.0.9", Port = 502 });
+            await db.SaveChangesAsync();
+        });
+        paths.Path = AcquisitionPathKind.Standby;
+
+        var primaryImpact = await rig.Service.ImpactAsync(rig.Caller.Id, default);
+        Assert.True(primaryImpact.Reported);
+        var primaryRow = Assert.Single(primaryImpact.Devices, x => x.Id == rig.DeviceId);
+        Assert.True(primaryRow.Primary); Assert.True(primaryRow.Critical); Assert.False(primaryRow.TakenOver);
+
+        var standbyImpact = await rig.Service.ImpactAsync(standbyGatewayId, default);
+        Assert.False(standbyImpact.Reported);
+        Assert.Equal(-1, standbyImpact.PendingBatches);
+        var standbyRow = Assert.Single(standbyImpact.Devices, x => x.Id == standbyDeviceId);
+        Assert.True(standbyRow.StandbyConfigured); Assert.True(standbyRow.TakenOver); Assert.True(standbyRow.Critical);
+        Assert.False(standbyRow.Primary);
+    }
+
+    [Fact]
+    public async Task GatewayImpactDoesNotReportUnknownBacklogAsZero()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var identity = await rig.Service.CreateAsync("impact-never-reported", 1, "test", default);
+        var impact = await rig.Service.ImpactAsync(identity.Id, default);
+        Assert.False(impact.Reported);
+        Assert.Equal(-1, impact.PendingBatches);
+        Assert.Equal(0, impact.LastSeenTs);
+        Assert.Empty(impact.Devices);
+    }
+
     private sealed class MutablePaths : IDeviceAcquisitionPaths
     {
         private AcquisitionPathKind _path = AcquisitionPathKind.Primary;

@@ -13,6 +13,9 @@ namespace Scada.Server.Endpoints;
 
 public sealed record HmiLibraryRequest(string Key, string Name, string? Category, string Kind, string? Svg, ScreenDocument? Document, List<string>? Placeholders, double Width, double Height, int Revision = 0);
 public sealed record HmiLibraryPublishRequest(int Revision, string? ChangeNote);
+public sealed record HmiLibraryRestoreRequest(int Revision);
+public sealed record HmiLibraryPinnedReference(string Screen, int Version, string Scope);
+public sealed record HmiLibraryUsageView(IReadOnlyList<string> DraftScreens, IReadOnlyList<HmiLibraryPinnedReference> PinnedReferences, IReadOnlyList<string> RepublishScreens, IReadOnlyList<string> TemplateUsers, IReadOnlyList<string> UsedBy);
 
 // 图库：用户符号（SVG）与参数化模板。草稿按键引用，发布版本固化所需图元和符号。
 public static partial class HmiLibraryEndpoints
@@ -27,9 +30,10 @@ public static partial class HmiLibraryEndpoints
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var items = await db.HmiLibrary.AsNoTracking().OrderBy(x => x.Category).ThenBy(x => x.Name).ToListAsync(ct);
-            // 一次扫描画面与模板，给列表补上“被谁引用”，避免每行各扫一遍。
+            // 一次扫描画面与模板，给列表补上“被谁引用”及分类，避免每行各扫一遍。
             var usage = await UsageMapAsync(db, items, ct);
-            return Results.Ok(items.Select(x => View(x, usage.GetValueOrDefault(x.Id))));
+            var checksums = await PublishedChecksumsAsync(db, items, ct);
+            return Results.Ok(items.Select(x => View(x, usage.GetValueOrDefault(x.Id), HasUnpublishedChanges(x, checksums))));
         });
         group.MapPost("", (HmiLibraryRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) => SaveAsync(null, request, http, factory, ct))
             .RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
@@ -108,11 +112,12 @@ public static partial class HmiLibraryEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { item = View(row), version = VersionView(snapshot), unchanged = false });
         }).Produces<object>(200).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
-        group.MapPost("/{id:int}/versions/{version:int}/restore", async (int id, int version, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        group.MapPost("/{id:int}/versions/{version:int}/restore", async (int id, int version, HmiLibraryRestoreRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiLibrary.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
+            if (row.Revision != request.Revision) return Results.Conflict(new { message = "图库项已被他人修改，请刷新" });
             var snapshot = await db.HmiLibraryVersions.AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id && x.Version == version, ct);
             if (snapshot is null) return Results.NotFound();
             var before = View(row);
@@ -121,7 +126,8 @@ public static partial class HmiLibraryEndpoints
             row.Width = snapshot.Width; row.Height = snapshot.Height; row.Revision++; row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
             Audit.Enqueue(db, http, $"恢复图库项 {row.Key} 到 v{version}", "HmiLibrary", row.Id, before, View(row));
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { item = View(row), restoredVersion = version });
+            var checksums = await PublishedChecksumsAsync(db, [row], ct);
+            return Results.Ok(new { item = View(row, null, HasUnpublishedChanges(row, checksums)), restoredVersion = version });
         }).Produces<object>(200).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
     }
 
@@ -157,8 +163,10 @@ public static partial class HmiLibraryEndpoints
         Audit.Enqueue(db, http, $"{(before is null ? "新建" : "修改")}图库项 {row.Key}", "HmiLibrary",
             before is null ? null : row.Id, before, after, lateTargetId: before is null ? () => row.Id : null);
         await db.SaveChangesAsync(ct);
-        var users = await UsersAsync(db, row, ct);
-        return Results.Ok(new { item = View(row), usedBy = users });
+        var usage = (await UsageMapAsync(db, [row], ct)).GetValueOrDefault(row.Id);
+        var checksums = await PublishedChecksumsAsync(db, [row], ct);
+        var blockingUsers = usage is null ? [] : usage.DraftScreens.Concat(usage.RepublishScreens).Concat(usage.TemplateUsers).Distinct().ToList();
+        return Results.Ok(new { item = View(row, usage, HasUnpublishedChanges(row, checksums)), usedBy = blockingUsers });
     }
 
     private static void Apply(HmiLibraryItem row, HmiLibraryRequest r, HttpContext http)
@@ -210,54 +218,104 @@ public static partial class HmiLibraryEndpoints
     [GeneratedRegex(@"<\s*(script|foreignObject|iframe|object|embed|image|use|style|a|animate|animateMotion|animateTransform|set|feImage)\b|\son[a-z]+\s*=|javascript:|<!ENTITY|<!DOCTYPE|(href|src)\s*=\s*[""']?\s*(?!#)[a-z]+:|url\(\s*[""']?\s*(?!#)", RegexOptions.IgnoreCase)]
     private static partial Regex SvgForbidden();
 
-    public static object View(HmiLibraryItem x, IReadOnlyList<string>? usedBy = null) => new
+    public static object View(HmiLibraryItem x, HmiLibraryUsageView? usage = null, bool hasUnpublishedChanges = false) => new
     {
         x.Id, x.Key, x.Name, x.Category, x.Kind, x.Svg, x.Width, x.Height, x.Revision, x.LatestVersion, x.PublishedVersion,
+        hasUnpublishedChanges,
         x.UpdatedTs, x.UpdatedBy,
         document = x.DocumentJson is null ? null : JsonSerializer.Deserialize<ScreenDocument>(x.DocumentJson, Json),
         placeholders = JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? [],
-        usedBy = usedBy ?? []
+        usedBy = usage?.UsedBy ?? [],
+        usage = usage is null ? null : new { usage.DraftScreens, usage.PinnedReferences, usage.RepublishScreens, usage.TemplateUsers }
     };
 
-    // 图库列表的批量引用统计：画面草稿、仍依赖图库的旧发布版本，以及模板对符号的引用。
-    private static async Task<Dictionary<int, List<string>>> UsageMapAsync(ConfigDbContext db, IReadOnlyList<HmiLibraryItem> items, CancellationToken ct)
+    // 图库列表的批量引用统计：区分画面草稿、固定版本引用（草稿锁定或已发布固化）、仍依赖图库的旧发布版本，以及模板对符号的引用。
+    private static async Task<Dictionary<int, HmiLibraryUsageView>> UsageMapAsync(ConfigDbContext db, IReadOnlyList<HmiLibraryItem> items, CancellationToken ct)
     {
         var screens = await db.ProcessScreens.AsNoTracking()
             .Select(x => new { x.Name, x.DraftJson, x.PublishedJson }).ToListAsync(ct);
+        var parsedScreens = screens.Select(screen => new { screen.Name, Draft = TryParse(screen.DraftJson), Published = TryParse(screen.PublishedJson) }).ToList();
         var templates = await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template")
             .Select(x => new { x.Id, x.Key, x.Name, x.DocumentJson }).ToListAsync(ct);
-        var screenTemplates = new Dictionary<string, HashSet<string>>();
-        var screenSymbols = new Dictionary<string, HashSet<string>>();
         var templateSymbols = new Dictionary<string, HashSet<string>>();
-        void Collect(ScreenDocument? document, IDictionary<string, HashSet<string>> templateTargets, IDictionary<string, HashSet<string>> symbolTargets, string owner)
-        {
-            foreach (var node in document?.Nodes ?? [])
-            {
-                if (node is null) continue;
-                if (node.Type == "template" && node.TemplateKey is not null)
-                    Add(templateTargets, node.TemplateKey, owner);
-                if (node.Symbol is { Length: > 5 } symbol && symbol.StartsWith("user:", StringComparison.Ordinal))
-                    Add(symbolTargets, symbol[5..], owner);
-            }
-        }
+        foreach (var template in templates)
+            foreach (var node in TryParse(template.DocumentJson)?.Nodes ?? [])
+                if (node?.Symbol is { Length: > 5 } symbol && symbol.StartsWith("user:", StringComparison.Ordinal))
+                    Add(templateSymbols, symbol[5..], $"模板 {template.Name}");
         static void Add(IDictionary<string, HashSet<string>> targets, string key, string owner)
         {
             if (!targets.TryGetValue(key, out var owners)) targets[key] = owners = [];
             owners.Add(owner);
         }
-        foreach (var screen in screens)
+        static void AddPinned(List<HmiLibraryPinnedReference> list, string screen, int version, string scope)
         {
-            var draft = TryParse(screen.DraftJson);
-            Collect(draft, screenTemplates, screenSymbols, screen.Name);
-            if (TryParse(screen.PublishedJson) is { } published && Screens.ScreenPublication.RequiresRepublish(published))
-                Collect(published, screenTemplates, screenSymbols, screen.Name);
+            if (!list.Any(x => x.Screen == screen && x.Version == version && x.Scope == scope))
+                list.Add(new(screen, version, scope));
         }
-        foreach (var template in templates)
-            Collect(TryParse(template.DocumentJson), new Dictionary<string, HashSet<string>>(), templateSymbols, $"模板 {template.Name}");
-        return items.ToDictionary(x => x.Id, x => x.Kind == "template"
-            ? (screenTemplates.GetValueOrDefault(x.Key) ?? []).ToList()
-            : ((screenSymbols.GetValueOrDefault(x.Key) ?? []).Concat(templateSymbols.GetValueOrDefault(x.Key) ?? [])).Distinct().ToList());
+        var result = new Dictionary<int, HmiLibraryUsageView>();
+        foreach (var item in items)
+        {
+            var draftScreens = new HashSet<string>();
+            var republishScreens = new HashSet<string>();
+            var pinned = new List<HmiLibraryPinnedReference>();
+            var templateUsers = new HashSet<string>();
+            if (item.Kind == "template")
+            {
+                foreach (var screen in parsedScreens)
+                {
+                    var draftNodes = screen.Draft?.Nodes ?? [];
+                    if (draftNodes.Any(n => n is not null && n.Type == "template" && n.TemplateKey == item.Key)) draftScreens.Add(screen.Name);
+                    foreach (var node in draftNodes)
+                        if (node is not null && node.Type == "template" && node.TemplateKey == item.Key && node.TemplateVersion is > 0)
+                            AddPinned(pinned, screen.Name, node.TemplateVersion.Value, "draft");
+                    if (screen.Published is not { } published) continue;
+                    if (Screens.ScreenPublication.RequiresRepublish(published))
+                    {
+                        if ((published.Nodes ?? []).Any(n => n is not null && n.Type == "template" && n.TemplateKey == item.Key))
+                            republishScreens.Add(screen.Name);
+                    }
+                    else if (published.SourceVersions is { } sourceVersions && sourceVersions.TryGetValue(item.Key, out var version) && version > 0)
+                    {
+                        AddPinned(pinned, screen.Name, version, "published");
+                    }
+                }
+            }
+            else
+            {
+                var symbol = $"user:{item.Key}";
+                foreach (var screen in parsedScreens)
+                {
+                    var draftNodes = screen.Draft?.Nodes ?? [];
+                    if (draftNodes.Any(n => n is not null && n.Symbol == symbol)) draftScreens.Add(screen.Name);
+                    if (screen.Published is { } published && Screens.ScreenPublication.RequiresRepublish(published)
+                        && (published.Nodes ?? []).Any(n => n is not null && n.Symbol == symbol))
+                        republishScreens.Add(screen.Name);
+                }
+                foreach (var name in templateSymbols.GetValueOrDefault(item.Key) ?? []) templateUsers.Add(name);
+            }
+            var usedBy = draftScreens.Concat(republishScreens).Concat(templateUsers).Concat(pinned.Select(x => x.Screen)).Distinct().OrderBy(x => x).ToList();
+            result[item.Id] = new HmiLibraryUsageView(
+                draftScreens.OrderBy(x => x).ToList(),
+                pinned.OrderBy(x => x.Screen).ThenBy(x => x.Scope).ThenBy(x => x.Version).ToList(),
+                republishScreens.OrderBy(x => x).ToList(),
+                templateUsers.OrderBy(x => x).ToList(),
+                usedBy);
+        }
+        return result;
     }
+
+    // 已发布版本的校验和用于判断当前草稿是否有未发布修改；未发布过返回空表。
+    private static async Task<Dictionary<(int ItemId, int Version), string>> PublishedChecksumsAsync(ConfigDbContext db, IReadOnlyList<HmiLibraryItem> items, CancellationToken ct)
+    {
+        var ids = items.Where(x => x.PublishedVersion > 0).Select(x => x.Id).ToList();
+        if (ids.Count == 0) return [];
+        var rows = await db.HmiLibraryVersions.AsNoTracking().Where(x => ids.Contains(x.ItemId))
+            .Select(x => new { x.ItemId, x.Version, x.Checksum }).ToListAsync(ct);
+        return rows.GroupBy(x => (x.ItemId, x.Version)).ToDictionary(g => g.Key, g => g.First().Checksum);
+    }
+
+    private static bool HasUnpublishedChanges(HmiLibraryItem item, IReadOnlyDictionary<(int ItemId, int Version), string> checksums) =>
+        item.PublishedVersion > 0 && checksums.TryGetValue((item.Id, item.PublishedVersion), out var checksum) && checksum != Checksum(item);
     private static ScreenDocument? TryParse(string? json)
     {
         if (json is null) return null;
@@ -301,18 +359,7 @@ public static partial class HmiLibraryEndpoints
     // 固化发布版本已自包含；只有草稿、未固化旧发布版本与图库模板仍依赖当前图库。
     private static async Task<List<string>> UsersAsync(ConfigDbContext db, HmiLibraryItem row, CancellationToken ct)
     {
-        var symbol = $"user:{row.Key}";
-        bool Uses(IEnumerable<ScreenNode>? nodes) => (nodes ?? []).Any(n => row.Kind == "template" ? n.Type == "template" && n.TemplateKey == row.Key : n.Symbol == symbol);
-        var result = new List<string>();
-        foreach (var s in await db.ProcessScreens.AsNoTracking().ToListAsync(ct))
-        {
-            var published = s.PublishedJson is null ? null : JsonSerializer.Deserialize<ScreenDocument>(s.PublishedJson, Json);
-            if (Uses(JsonSerializer.Deserialize<ScreenDocument>(s.DraftJson, Json)?.Nodes)
-                || published is not null && Screens.ScreenPublication.RequiresRepublish(published) && Uses(published.Nodes)) result.Add(s.Name);
-        }
-        if (row.Kind == "symbol")
-            foreach (var t in await db.HmiLibrary.AsNoTracking().Where(x => x.Kind == "template" && x.Id != row.Id).ToListAsync(ct))
-                if (Uses(JsonSerializer.Deserialize<ScreenDocument>(t.DocumentJson ?? "{}", Json)?.Nodes)) result.Add($"模板 {t.Name}");
-        return result;
+        var usage = (await UsageMapAsync(db, [row], ct)).GetValueOrDefault(row.Id);
+        return usage is null ? [] : usage.DraftScreens.Concat(usage.RepublishScreens).Concat(usage.TemplateUsers).Distinct().ToList();
     }
 }

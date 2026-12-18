@@ -11,11 +11,20 @@
       </div>
     </header>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" data-test="kiosk-playlists-error" />
-    <el-alert v-if="screenError" :title="screenError" type="warning" show-icon :closable="false" data-test="kiosk-playlists-screens-error" />
+    <el-alert v-if="screenError" :title="screenError" type="warning" show-icon :closable="false" data-test="kiosk-playlists-screens-error">
+      <template #default><el-button link type="primary" :loading="loading" data-test="kiosk-playlists-screens-retry" @click="reload">{{ $t('common.retry') }}</el-button></template>
+    </el-alert>
     <el-table v-loading="loading" :data="playlists" stripe empty-text="" data-test="kiosk-playlists-table">
       <el-table-column :label="$t('kioskPlaylists.name')" prop="name" min-width="160" />
-      <el-table-column :label="$t('kioskPlaylists.screens')" min-width="220">
-        <template #default="{ row }">{{ screenLabels(row.screenIds) }}</template>
+      <el-table-column :label="$t('kioskPlaylists.screens')" min-width="260">
+        <template #default="{ row }">
+          <div class="screen-ref-list" data-test="kiosk-playlist-screen-refs">
+            <span v-for="(id, index) in row.screenIds" :key="id" class="screen-ref" :class="{ 'screen-ref-missing': !screenName(id) }">
+              <template v-if="index"> → </template>{{ screenText(id) }}
+            </span>
+          </div>
+          <el-button v-if="!screenError && row.screenIds.some((id: number) => !screenName(id))" link type="primary" data-test="kiosk-playlist-replace-screens" @click="openEditor(row)">{{ $t('kioskPlaylists.replaceMissingScreens') }}</el-button>
+        </template>
       </el-table-column>
       <el-table-column :label="$t('kioskPlaylists.interval')" width="120">
         <template #default="{ row }">{{ $t('kioskPlaylists.intervalValue', [row.intervalSeconds]) }}</template>
@@ -23,8 +32,15 @@
       <el-table-column :label="$t('kioskPlaylists.mode')" width="120">
         <template #default="{ row }">{{ $t(row.monitorOnly ? 'kioskPlaylists.monitorOnly' : 'kioskPlaylists.controlAllowed') }}</template>
       </el-table-column>
-      <el-table-column :label="$t('kioskPlaylists.updated')" min-width="180">
+      <el-table-column :label="$t('kioskPlaylists.lastSaved')" min-width="180">
         <template #default="{ row }">{{ row.updatedBy }} · {{ formatTime(row.updatedTs) }}</template>
+      </el-table-column>
+      <el-table-column :label="$t('kioskPlaylists.terminalAck')" min-width="200">
+        <template #default="{ row }">
+          <span v-if="row.ackRevision == null || row.ackTs == null" class="muted" data-test="kiosk-playlist-unacknowledged">{{ $t('kioskPlaylists.notAcknowledged') }}</span>
+          <span v-else-if="row.ackRevision === row.revision" data-test="kiosk-playlist-acknowledged">{{ ackText(row) }}</span>
+          <span v-else class="warning" data-test="kiosk-playlist-old-ack">{{ $t('kioskPlaylists.oldRevisionAcknowledged', [row.ackRevision]) }}<br />{{ ackText(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column :label="$t('kioskPlaylists.actions')" width="260" fixed="right">
         <template #default="{ row }">
@@ -43,7 +59,16 @@
         </el-form-item>
         <el-form-item :label="$t('kioskPlaylists.screenOrder')">
           <p class="help">{{ $t('kioskPlaylists.screenOrderHelp') }}</p>
-          <el-alert v-if="screenError" :title="screenError" type="warning" show-icon :closable="false" />
+          <el-alert v-if="screenError" :title="screenError" type="warning" show-icon :closable="false">
+            <template #default><el-button link type="primary" :loading="loading" data-test="kiosk-playlist-editor-screens-retry" @click="reload">{{ $t('common.retry') }}</el-button></template>
+          </el-alert>
+          <div v-if="missingScreenIds.length" class="missing-screens" data-test="kiosk-playlist-missing-screens">
+            <p class="hint">{{ $t('kioskPlaylists.missingScreensHelp') }}</p>
+            <div v-for="id in missingScreenIds" :key="id" class="missing-screen-row">
+              <span class="warning">{{ $t('kioskPlaylists.screenMissing', [id]) }}</span>
+              <el-button link type="danger" :data-test="`kiosk-playlist-remove-missing-${id}`" @click="removeScreen(id)">{{ $t('kioskPlaylists.removeMissingScreen') }}</el-button>
+            </div>
+          </div>
           <div class="screen-picker">
             <el-checkbox-group v-model="form.screenIds" data-test="kiosk-playlist-screens">
               <el-checkbox v-for="screen in publishedScreens" :key="screen.id" :value="screen.id">{{ screen.name }}</el-checkbox>
@@ -51,7 +76,7 @@
           </div>
           <div v-if="form.screenIds.length" class="screen-order" data-test="kiosk-playlist-order">
             <div v-for="(id, index) in form.screenIds" :key="id" class="screen-order-row">
-              <span>{{ index + 1 }}. {{ screenName(id) }}</span>
+              <span :class="{ warning: !screenName(id) }">{{ index + 1 }}. {{ screenText(id) }}</span>
               <el-button size="small" :disabled="index === 0" @click="moveScreen(index, -1)">{{ $t('kioskPlaylists.moveUp') }}</el-button>
               <el-button size="small" :disabled="index === form.screenIds.length - 1" @click="moveScreen(index, 1)">{{ $t('kioskPlaylists.moveDown') }}</el-button>
             </div>
@@ -75,7 +100,7 @@
 
 <script setup lang="ts">
 import { openUrl } from '../runtime/openUrl'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { errorMessage } from '../api/http'
 import { kioskPlaylistApi, type KioskPlaylist } from '../api/kioskPlaylists'
@@ -91,12 +116,17 @@ const editorVisible = ref(false)
 const editing = ref<KioskPlaylist | null>(null)
 const form = reactive({ name: '', screenIds: [] as number[], intervalSeconds: 20, monitorOnly: false })
 
-function screenName(id: number): string {
-  return publishedScreens.value.find(item => item.id === id)?.name ?? `#${id}`
+function screenName(id: number): string | undefined {
+  return publishedScreens.value.find(item => item.id === id)?.name
 }
-function screenLabels(ids: number[]): string {
-  return ids.map(id => screenName(id)).join(' → ')
+function screenText(id: number): string {
+  const name = screenName(id)
+  if (name) return name
+  return screenError.value ? tr('kioskPlaylists.screenUnverified', [id]) : tr('kioskPlaylists.screenMissing', [id])
 }
+const missingScreenIds = computed(() => screenError.value ? [] : form.screenIds.filter(id => !screenName(id)))
+function removeScreen(id: number): void { form.screenIds = form.screenIds.filter(item => item !== id) }
+function ackText(row: KioskPlaylist): string { return `${row.ackBy || '—'} · ${formatTime(row.ackTs ?? 0)}` }
 async function reload(): Promise<void> {
   loading.value = true
   loadError.value = ''
@@ -185,6 +215,11 @@ onMounted(() => { void reload() })
 .header-actions { display: flex; gap: 8px; }
 .screen-picker { max-height: 220px; overflow: auto; padding: 8px 0; }
 .screen-picker .el-checkbox { display: flex; margin: 4px 0; }
+.screen-ref-list { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.screen-ref-missing, .warning { color: var(--el-color-warning); }
+.missing-screens { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--el-color-warning-light-5); border-radius: 6px; background: var(--el-color-warning-light-9); }
+.missing-screens .hint { margin: 0 0 6px; }
+.missing-screen-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; }
 .screen-order { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .screen-order-row { display: flex; align-items: center; gap: 8px; }
 .screen-order-row span { flex: 1; min-width: 0; }

@@ -16,6 +16,9 @@ public sealed record HmiLayoutPublishRequest(int Revision, string Note);
 public sealed record HmiLayoutRollbackRequest(int Revision, int TargetRevision, string Note);
 public sealed record HmiWorkstationRequest(string Name, string? Description, int? LayoutId, bool AllowControl = true, long? ExpectedUpdatedTs = null);
 public sealed record HmiLayoutMetaView(int Id, string? Name, int? Revision, long? PublishedTs);
+public sealed record HmiLayoutDeleteImpactStation(int Id, string Name, long UpdatedTs, bool AllowControl);
+public sealed record HmiLayoutDeleteImpactView(int LayoutId, int Revision,
+    IReadOnlyList<HmiLayoutDeleteImpactStation> Workstations);
 
 // 运行布局（多显示器/区域）与工作站分配。
 public static class HmiLayoutEndpoints
@@ -69,12 +72,35 @@ public static class HmiLayoutEndpoints
             var version = await db.HmiLayoutVersions.AsNoTracking().SingleOrDefaultAsync(x => x.LayoutId == id && x.Revision == revision, ct);
             return version is null ? Results.NotFound() : Results.Ok(new { version.Revision, version.Name, version.PublishedTs, version.PublishedBy, version.Note, version.RestoredFromRevision, version.Kind, ScreenRevisions = LayoutScreenRevisionCapture.Parse(version.ScreenRevisionsJson), Document = JsonSerializer.Deserialize<HmiLayoutDocument>(version.DocumentJson, Json) });
         }).RequireAuthorization(AccessPolicies.GlobalConfigure);
-        layouts.MapDelete("/{id:int}", async (int id, int? revision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        layouts.MapGet("/{id:int}/delete-impact", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiLayouts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound();
+            var stations = await db.HmiWorkstations.AsNoTracking().Where(x => x.LayoutId == id).OrderBy(x => x.Name)
+                .Select(x => new HmiLayoutDeleteImpactStation(x.Id, x.Name, x.UpdatedTs, x.AllowControl)).ToListAsync(ct);
+            return Results.Ok(new HmiLayoutDeleteImpactView(id, row.Revision, stations));
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).Produces<HmiLayoutDeleteImpactView>(200);
+        layouts.MapDelete("/{id:int}", async (int id, int? revision, string? expectedWorkstationIds, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             var row = await db.HmiLayouts.SingleOrDefaultAsync(x => x.Id == id, ct); if (row is null) return Results.NotFound();
             if (revision != row.Revision) return Conflict();
+            if (!TryParseWorkstationIds(expectedWorkstationIds, out var expectedIds))
+                return EndpointHelpers.BadRequest("请先核对受影响工作站再删除布局");
+            var assignedIds = await db.HmiWorkstations.AsNoTracking().Where(x => x.LayoutId == id)
+                .OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(ct);
+            if (!assignedIds.SequenceEqual(expectedIds))
+            {
+                var current = await db.HmiWorkstations.AsNoTracking().Where(x => x.LayoutId == id).OrderBy(x => x.Name)
+                    .Select(x => new HmiLayoutDeleteImpactStation(x.Id, x.Name, x.UpdatedTs, x.AllowControl)).ToListAsync(ct);
+                return Results.Conflict(new
+                {
+                    message = "工作站分配在核对后已变化，请重新核对受影响名单后再删除",
+                    workstations = current
+                });
+            }
             // Invalidate workstation edit snapshots when deletion clears their assignment.
             var assigned = await db.HmiWorkstations.Where(x => x.LayoutId == id).ToListAsync(ct);
             foreach (var station in assigned)
@@ -206,6 +232,18 @@ public static class HmiLayoutEndpoints
 
     private static IResult Conflict() => Results.Conflict(new { message = "布局已被他人修改，请刷新并合并修改" });
     private static IResult StationConflict() => Results.Conflict(new { message = "工作站已被他人修改，请重新加载后核对分配和控制权限" });
+
+    private static bool TryParseWorkstationIds(string? text, out List<int> ids)
+    {
+        ids = [];
+        if (text is null) return false;
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(part, out var id) || id <= 0) return false;
+            if (!ids.Contains(id)) ids.Add(id);
+        }
+        return true;
+    }
 
     public static object View(HmiLayout x, bool draft = true) => new
     {

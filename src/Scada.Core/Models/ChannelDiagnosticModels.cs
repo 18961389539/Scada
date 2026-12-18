@@ -10,6 +10,9 @@ namespace Scada.Core.Models;
 /// <param name="Name">通道名。采集引擎不加载通道主数据，由接口层补齐。</param>
 /// <param name="Protocol">通道协议，同样由接口层补齐。</param>
 /// <param name="Endpoint">端点指纹（协议 + 主机端口或串口参数），端点变了就是另一条链路。</param>
+/// <param name="Observed">本采集节点是否有这条通道的运行实例。为 false 时所有指标都没有观测依据，
+/// 不能把全零当成“实测为零”。</param>
+/// <param name="Observer">产生观测的采集节点名。</param>
 /// <param name="BusyPercent">自链路建立以来，被事务占用的时间占比。</param>
 /// <param name="SlowQueues">排队超过 <see cref="BusPolicies.SlowQueueMs"/> 的事务数，即总线争用次数。</param>
 public sealed record ChannelStatistics(
@@ -17,6 +20,8 @@ public sealed record ChannelStatistics(
     string Name,
     string Protocol,
     string Endpoint,
+    bool Observed,
+    string Observer,
     bool Connected,
     int Connections,
     int LeaseCount,

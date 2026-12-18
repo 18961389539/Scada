@@ -56,6 +56,17 @@ public sealed record TagBatchRequest(int DeviceId, List<TagBatchItem>? Tags);
 
 public sealed record TagBatchCreated(int Created);
 
+public sealed record TagDeleteCheckRequest(List<int>? Ids);
+
+public sealed record TagDeleteCheckReference(string Category, int Count);
+
+public sealed record TagDeleteCheckItem(int Id, string Name, IReadOnlyList<TagDeleteCheckReference>? References = null);
+
+public sealed record TagDeleteCheckView(
+    IReadOnlyList<TagDeleteCheckItem> Deletable,
+    IReadOnlyList<TagDeleteCheckItem> Referenced,
+    IReadOnlyList<TagDeleteCheckItem> Unverifiable);
+
 public static class TagEndpoints
 {
     private static int[]? ParseIds(string? text)
@@ -331,6 +342,77 @@ public static class TagEndpoints
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(new TagBatchCreated(tags.Count));
         }).Produces<TagBatchCreated>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+
+        // 批量删除前先分组：可删除 / 被引用 / 无法核实。只读预检，真正删除仍由 DELETE 端点逐点复核。
+        group.MapPost("/delete-check", async (
+            TagDeleteCheckRequest request,
+            HttpContext http,
+            IDbContextFactory<ConfigDbContext> contextFactory,
+            TagUsageService usage,
+            CancellationToken cancellationToken) =>
+        {
+            var ids = (request.Ids ?? [])
+                .Where(id => id > 0)
+                .Distinct()
+                .Take(500)
+                .ToArray();
+            if (ids.Length == 0)
+            {
+                return EndpointHelpers.ValidationProblem(
+                    [EndpointHelpers.Issue("tag.deleteCheck.empty", nameof(request.Ids), "请至少选择一个测点")]);
+            }
+
+            var access = await http.GetAccessAsync();
+            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+            var tags = await db.Tags.AsNoTracking()
+                .Where(x => ids.Contains(x.Id))
+                .ToListAsync(cancellationToken);
+            var allowed = tags
+                .Where(tag => access.CanTag(Permission.Configure, tag.Id))
+                .ToDictionary(tag => tag.Id);
+            var scan = await usage.ScanManyDetailedAsync(db, allowed.Keys.ToArray(), cancellationToken);
+            var references = scan.References
+                .GroupBy(item => item.TagId)
+                .ToDictionary(group => group.Key, group => group.ToList());
+
+            var deletable = new List<TagDeleteCheckItem>();
+            var referenced = new List<TagDeleteCheckItem>();
+            var unverifiable = new List<TagDeleteCheckItem>();
+            foreach (var id in ids)
+            {
+                if (!allowed.TryGetValue(id, out var tag))
+                {
+                    // 不存在或无权查看的测点不返回名称，避免通过预检探测其他区域的配置。
+                    unverifiable.Add(new(id, $"#{id}"));
+                    continue;
+                }
+                if (tag.Kind != TagKind.Physical)
+                {
+                    unverifiable.Add(new(id, tag.Name));
+                    continue;
+                }
+                if (references.TryGetValue(id, out var found) && found.Count > 0)
+                {
+                    referenced.Add(new(id, tag.Name, found
+                        .GroupBy(item => item.Reference.Category)
+                        .OrderBy(group => group.Key)
+                        .Select(group => new TagDeleteCheckReference(group.Key, group.Count()))
+                        .ToList()));
+                    continue;
+                }
+                if (scan.Unreadable)
+                {
+                    unverifiable.Add(new(id, tag.Name));
+                    continue;
+                }
+                deletable.Add(new(id, tag.Name));
+            }
+
+            return Results.Ok(new TagDeleteCheckView(deletable, referenced, unverifiable));
+        })
+            .Produces<TagDeleteCheckView>(StatusCodes.Status200OK)
+            .RequireAuthorization(AccessPolicies.Configure)
+            .MarkReadOnlyQuery();
 
         group.MapPut("/{id:int}", async (
             int id,

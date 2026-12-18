@@ -47,6 +47,9 @@ test('测点批量删除可以中途停止', async ({ page, request }) => {
     const { pathname, method } = { pathname: new URL(route.request().url()).pathname, method: route.request().method() }
     if (method === 'DELETE' && writes.pattern.test(pathname)) return writes.handler(route)
     if (pathname === '/api/protocols') return route.fulfill({ json: protocolCatalog })
+    if (pathname === '/api/tags/delete-check') {
+      return route.fulfill({ json: { deletable: tags().map(tag => ({ id: tag.id, name: tag.name })), referenced: [], unverifiable: [] } })
+    }
     if (pathname === '/api/tags') return route.fulfill({ json: tags() })
     if (pathname === '/api/devices') return route.fulfill({ json: devices().slice(0, 1) })
     return route.fulfill({ json: [] })
@@ -72,10 +75,10 @@ test('测点批量删除可以中途停止', async ({ page, request }) => {
 
 test('设备批量禁用可以中途停止', async ({ page, request }) => {
   await prepare(page, request)
-  const writes = countWrites(page, 800, /^\/api\/devices\/\d+$/)
+  const writes = countWrites(page, 800, /^\/api\/devices\/\d+\/enabled$/)
   await page.route('**/api/**', async route => {
     const { pathname, method } = { pathname: new URL(route.request().url()).pathname, method: route.request().method() }
-    if (method === 'PUT' && writes.pattern.test(pathname)) return writes.handler(route)
+    if (method === 'POST' && writes.pattern.test(pathname)) return writes.handler(route)
     if (pathname === '/api/protocols') return route.fulfill({ json: protocolCatalog })
     if (pathname === '/api/devices') return route.fulfill({ json: devices() })
     return route.fulfill({ json: [] })
@@ -84,6 +87,7 @@ test('设备批量禁用可以中途停止', async ({ page, request }) => {
   await page.locator('.el-table__body tbody tr').first().waitFor()
   await page.locator('.el-table__header .el-checkbox').first().click()
   await page.locator('[data-test="device-batch-disable"]').click()
+  await page.locator('.el-message-box').getByRole('button', { name: '停用', exact: true }).click()
 
   const stop = page.locator('[data-test="device-batch-stop"]')
   await expect(stop).toBeVisible()

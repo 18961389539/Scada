@@ -23,7 +23,7 @@ async function fixture(page: Page) {
     { id: 79, name: 'OP-C', description: '其他布局', layoutId: null, allowControl: false, updatedTs: 1000, updatedBy: 'admin' }
   ]
   const state = { draft, stations, current, old, deleted: false, failStations: false, failDraftRead: false, draftReads: 0, publishAttempts: 0, rollbackAttempts: 0,
-    layoutWrites: [] as { method: string; body: HmiLayout }[], stationWrites: [] as Record<string, unknown>[], layoutDeletes: [] as string[], stationDeletes: [] as string[] }
+    layoutWrites: [] as { method: string; body: HmiLayout }[], stationWrites: [] as Record<string, unknown>[], layoutDeletes: [] as string[], layoutDeleteExpected: [] as string[], stationDeletes: [] as string[] }
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), path = url.pathname, method = route.request().method()
     if (path === '/api/hmi/layouts' && method === 'GET') return route.fulfill({ json: state.deleted ? [] : [state.draft] })
@@ -42,8 +42,12 @@ async function fixture(page: Page) {
       Object.assign(state.draft, body, { revision: state.draft.revision + 1 })
       return route.fulfill({ json: state.draft })
     }
+    if (path === '/api/hmi/layouts/501/delete-impact') {
+      return route.fulfill({ json: { layoutId: 501, revision: state.draft.revision, workstations: state.stations.filter(station => station.layoutId === 501) } })
+    }
     if (path === '/api/hmi/layouts/501' && method === 'DELETE') {
       state.layoutDeletes.push(url.searchParams.get('revision') ?? '')
+      state.layoutDeleteExpected.push(url.searchParams.get('expectedWorkstationIds') ?? '')
       if (Number(url.searchParams.get('revision')) !== state.draft.revision) return route.fulfill({ status: 409, json: { message: '布局已被他人修改，请刷新并合并修改' } })
       state.deleted = true; return route.fulfill({ status: 204 })
     }
@@ -104,6 +108,7 @@ test('layout deletion submits the reviewed revision and needs a fresh list after
   await deleteLayout(page)
   await expect(page.locator('[data-test="layout-more-501"]')).toHaveCount(0)
   expect(state.layoutDeletes).toEqual(['7', '8'])
+  expect(state.layoutDeleteExpected).toEqual(['77,78', '77,78'])
 })
 
 test('workstation deletion submits its reviewed stamp and cannot delete a changed assignment', async ({ page }) => {

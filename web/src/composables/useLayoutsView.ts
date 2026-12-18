@@ -2,7 +2,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkstationHeartbeat } from './useWorkstationHeartbeat'
-import { getLocalWorkstation, hmiLayoutApi, isLocalWorkstation, setLocalWorkstation, WORKSTATION_ID_KEY, type HmiLayout, type HmiLayoutDocument, type HmiMonitor, type HmiRegion, type HmiWorkstation, type RegionKind } from '../api/hmiLayouts'
+import { getLocalWorkstation, hmiLayoutApi, isLocalWorkstation, setLocalWorkstation, WORKSTATION_ID_KEY, type HmiLayout, type HmiLayoutDeleteImpact, type HmiLayoutDocument, type HmiMonitor, type HmiRegion, type HmiWorkstation, type RegionKind } from '../api/hmiLayouts'
 import { areaApi, deviceApi } from '../api'
 import { screenApi } from '../api/screens'
 import { errorMessage } from '../api/http'
@@ -603,16 +603,20 @@ export function useLayoutsView() {
     } finally { saving.value = false }
   }
   async function remove(row: HmiLayout): Promise<void> {
-    const assigned = layoutStations(row.id)
-    const impact = stationsError.value ? tr('layoutImprovements.usageUnknown') : assigned.length ? tr('layoutImprovements.deleteImpact', [assigned.map(s => s.name).join('、')]) : ''
-    try { await ElMessageBox.confirm([tr('layoutsView.deleteLayoutWorkstationsAssignedWill', [row.name]), impact].filter(Boolean).join('\n'), tr('layoutsView.delete'), { type: 'warning' }) } catch { return }
-    if (await guardDelete(() => hmiLayoutApi.remove(row.id, row.revision))) await load()
+    actionError.value = ''
+    let impact: HmiLayoutDeleteImpact
+    try { impact = await hmiLayoutApi.deleteImpact(row.id) }
+    catch (reason) { actionError.value = errorMessage(reason, tr('layoutImprovements.deleteImpactFailed')); return }
+    const names = impact.workstations.map(station => station.name).join('、')
+    const detail = impact.workstations.length ? tr('layoutImprovements.deleteImpact', [names]) : ''
+    try { await ElMessageBox.confirm([tr('layoutsView.deleteLayoutWorkstationsAssignedWill', [row.name]), detail].filter(Boolean).join('\n'), tr('layoutsView.delete'), { type: 'warning' }) } catch { return }
+    if (await guardDelete(() => hmiLayoutApi.remove(row.id, row.revision, impact.workstations.map(station => station.id)))) await load()
   }
 
   const stationVisible = ref(false)
-  const stationForm = reactive<{ id?: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; expectedUpdatedTs?: number }>({ name: '', description: null, layoutId: null, allowControl: true })
+  const stationForm = reactive<{ id?: number; name: string; description: string | null; layoutId: number | null; allowControl: boolean; expectedUpdatedTs?: number }>({ name: '', description: null, layoutId: null, allowControl: false })
   function editStation(row?: HmiWorkstation): void {
-    Object.assign(stationForm, { id: row?.id, name: row?.name ?? '', description: row?.description ?? null, layoutId: row ? row.layoutId : publishedLayouts.value[0]?.id ?? null, allowControl: row?.allowControl ?? true, expectedUpdatedTs: row?.updatedTs })
+    Object.assign(stationForm, { id: row?.id, name: row?.name ?? '', description: row?.description ?? null, layoutId: row ? row.layoutId : null, allowControl: row?.allowControl ?? false, expectedUpdatedTs: row?.updatedTs })
     stationBaseline.value = JSON.stringify(stationForm); stationError.value = ''; stationConflict.value = false; stationVisible.value = true
   }
   async function reloadStation(): Promise<void> {

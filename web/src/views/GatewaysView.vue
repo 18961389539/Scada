@@ -27,9 +27,19 @@
         </el-table-column>
         <el-table-column :label="$t('gatewaysView.device')" width="105" show-overflow-tooltip><template #default="{ row }">{{ $t('gatewaysView.units', [row.deviceCount]) }}<div class="tiny muted">{{ $t('gatewaysView.enableDevices', [row.enabledDeviceCount]) }}</div></template></el-table-column>
         <el-table-column :label="$t('gatewaysView.lastHeartbeat')" width="175" show-overflow-tooltip><template #default="{ row }">{{ time(row.lastSeenTs) }}</template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.pendingCenter')" min-width="155" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.pendingBatches < 0 ? $t('gatewaysView.notReported') : $t('gatewaysView.batches', [row.pendingBatches, bytes(row.pendingBytes)]) }}<div class="tiny muted">{{ $t('gatewaysView.centerBatches', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
-          <div v-if="row.deadLetterBatches > 0" class="tiny dead-letter" data-test="gateway-dead-letter-count">{{ $t('designReview2.deadLetterCount', [row.deadLetterBatches, bytes(row.deadLetterBytes)]) }}</div></template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.pendingCenter')" min-width="190" show-overflow-tooltip data-test="gateway-backlog">
+          <template #default="{ row }">
+            <template v-if="row.pendingBatches < 0">{{ $t('gatewaysView.notReported') }}</template>
+            <template v-else>
+              <div :class="{ muted: !connected(row) }" data-test="gateway-pending">
+                {{ connected(row) ? $t('gatewaysView.gatewayPending') : $t('gatewaysView.lastReported') }}
+                {{ $t('gatewaysView.batches', [row.pendingBatches, bytes(row.pendingBytes)]) }}<span v-if="row.pendingBatches > 0 && row.oldestPendingTs"> · {{ $t('gatewaysView.oldestPendingAge', [age(row.oldestPendingTs)]) }}</span>
+              </div>
+              <div class="tiny muted" data-test="gateway-inbox-pending">{{ $t('gatewaysView.centerPending', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
+              <div v-if="row.deadLetterBatches > 0" class="tiny dead-letter" data-test="gateway-dead-letter-count">{{ $t('designReview2.deadLetterCount', [row.deadLetterBatches, bytes(row.deadLetterBytes)]) }}</div>
+            </template>
+          </template>
+        </el-table-column>
         <el-table-column :label="$t('gatewaysView.actions2')" width="205" fixed="right"><template #default="{ row }">
           <el-button link type="primary" :disabled="busy" @click="openDetails(row.id)">{{ $t('gatewaysView.details') }}</el-button>
           <el-button link :disabled="busy" @click="openEdit(row)">{{ $t('gatewaysView.edit') }}</el-button>
@@ -70,6 +80,48 @@
       <template #footer><el-button :disabled="busy" @click="releaseVisible = false">{{ $t('gatewaysView.cancel') }}</el-button><el-button type="danger" :disabled="!stopped" :loading="busy" @click="release">{{ $t('gatewaysView.releaseSessionStoppedProcess') }}</el-button></template>
     </el-dialog>
 
+    <el-dialog v-model="impactVisible" :title="impactCommand === 'rotate' ? $t('gatewaysView.rotateGatewayKey') : $t('gatewaysView.disableGateway')" width="820px" :close-on-click-modal="false" data-test="gateway-impact-dialog">
+      <el-alert v-if="impactError" :title="impactError" type="error" :closable="false" show-icon data-test="gateway-impact-error" />
+      <div v-else-if="impactLoading" v-loading="true" style="min-height: 160px" />
+      <template v-else-if="impact">
+        <el-alert v-if="impactCommand === 'rotate'" type="warning" :closable="false" show-icon :title="$t('gatewaysView.rotateKeyGatewayCenterRejects', [impact.gatewayId, impact.name])" />
+        <el-alert v-else type="warning" :closable="false" show-icon :title="$t('gatewaysView.gateway', [$t('gatewaysView.disable'), impact.gatewayId, impact.name, $t('gatewaysView.centerWillRejectOldIdentity')])" />
+        <el-descriptions :column="2" border style="margin-top: 12px">
+          <el-descriptions-item :label="$t('gatewaysView.impactActiveDevices')">{{ $t('gatewaysView.units', [impactActiveCount]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.impactCriticalDevices')">{{ impactCriticalNames || $t('gatewaysView.none') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.impactStandbyConfigured')">{{ $t('gatewaysView.units', [impactStandbyCount]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.impactTakenOver')">{{ $t('gatewaysView.units', [impactTakenOverCount]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.impactPending')">
+            <template v-if="!impact.reported">{{ $t('gatewaysView.notReported') }}</template>
+            <template v-else>{{ $t('gatewaysView.batches', [impact.pendingBatches, bytes(impact.pendingBytes)]) }}<span v-if="impact.pendingBatches > 0 && impact.oldestPendingTs"> · {{ $t('gatewaysView.oldestPendingAge', [age(impact.oldestPendingTs)]) }}</span></template>
+          </el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.impactLastSeen')">{{ time(impact.lastSeenTs) }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="toolbar" style="margin-top: 14px"><strong>{{ $t('gatewaysView.impactDeviceBreakdown') }}</strong></div>
+        <el-table :data="impact.devices" max-height="280" size="small" data-test="gateway-impact-devices">
+          <el-table-column prop="name" :label="$t('gatewaysView.device')" min-width="160" show-overflow-tooltip />
+          <el-table-column :label="$t('gatewaysView.impactPath')" width="190">
+            <template #default="{ row }">
+              <el-tag v-if="row.primary" size="small">{{ $t('gatewaysView.impactPrimary') }}</el-tag>
+              <el-tag v-if="row.standbyConfigured" size="small" type="warning" style="margin-left: 4px">{{ $t('gatewaysView.configuredStandby') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('gatewaysView.impactTakenOver')" width="110">
+            <template #default="{ row }"><el-tag v-if="row.takenOver" size="small" type="success">{{ $t('gatewaysView.impactYes') }}</el-tag><span v-else class="muted">—</span></template>
+          </el-table-column>
+          <el-table-column :label="$t('gatewaysView.impactCritical')" width="100">
+            <template #default="{ row }"><el-tag v-if="row.critical" size="small" type="danger">{{ $t('gatewaysView.impactYes') }}</el-tag><span v-else class="muted">—</span></template>
+          </el-table-column>
+        </el-table>
+        <p class="tiny muted">{{ $t('gatewaysView.impactStandbyHint') }}</p>
+      </template>
+      <template #footer>
+        <el-button :disabled="busy" @click="impactVisible = false">{{ $t('gatewaysView.cancel') }}</el-button>
+        <el-button :loading="impactLoading" :disabled="busy" data-test="gateway-impact-retry" @click="loadImpact">{{ $t('gatewaysView.retry') }}</el-button>
+        <el-button type="danger" :loading="busy" :disabled="!impact || impactLoading" data-test="gateway-impact-confirm" @click="confirmImpact">{{ impactCommand === 'rotate' ? $t('gatewaysView.confirmRotation') : $t('gatewaysView.confirmOperation') }}</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-if="detail" v-model="detailsVisible" :title="$t('gatewaysView.gateway3', [detail.id, detail.name])" width="1080px" top="4vh" @closed="closeDetails">
       <el-alert v-if="stale" :title="$t('gatewaysView.connectionConfigStatusNotUpdated')" type="warning" :closable="false" />
       <el-descriptions :column="3" border>
@@ -95,7 +147,13 @@
         <span class="spacer" />
         <el-button :disabled="busy" @click="router.push({ path: '/config/devices', query: { gatewayId: String(detail.id) } })">{{ $t('gatewaysView.openDeviceConfig') }}</el-button>
       </div>
-      <el-table :data="filteredAssigned" :empty-text="$t('gatewaysView.noDevicesCurrentlyAcquiredBy')" max-height="320" data-test="gateway-devices">
+      <el-alert v-if="deviceError" :title="deviceError" type="error" :closable="false" show-icon data-test="gateway-device-error" />
+      <div v-if="deviceError" class="toolbar">
+        <span class="tiny muted">{{ $t('gatewaysView.deviceListStaleWhileGatewayStatusKeepsUpdating') }}</span>
+        <span class="spacer" />
+        <el-button size="small" :loading="deviceLoading" data-test="gateway-device-retry" @click="refresh(true)">{{ $t('gatewaysView.retry') }}</el-button>
+      </div>
+      <el-table :data="visibleAssigned" v-loading="deviceLoading" :empty-text="$t('gatewaysView.noDevicesCurrentlyAcquiredBy')" max-height="320" data-test="gateway-devices">
         <el-table-column prop="name" :label="$t('gatewaysView.device')" min-width="180" show-overflow-tooltip />
         <el-table-column :label="$t('gatewaysView.configuredPath')" width="110" show-overflow-tooltip>
           <template #default="{ row }">
@@ -109,9 +167,9 @@
         <el-table-column :label="$t('gatewaysView.status')" width="120" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag
-              :class="{ 'tag-quiet': row.enabled && row.online && !stale }"
-              :type="!row.enabled ? 'info' : stale ? 'warning' : row.online ? undefined : 'danger'"
-            >{{ !row.enabled ? $t('gatewaysView.disable') : stale ? $t('gatewaysView.refresh') : row.online ? $t('gatewaysView.online') : $t('gatewaysView.offlineWaiting') }}</el-tag>
+              :class="{ 'tag-quiet': row.enabled && row.online && !deviceStale }"
+              :type="!row.enabled ? 'info' : deviceStale ? 'warning' : row.online ? undefined : 'danger'"
+            >{{ !row.enabled ? $t('gatewaysView.disable') : deviceStale ? $t('gatewaysView.refresh') : row.online ? $t('gatewaysView.online') : $t('gatewaysView.offlineWaiting') }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="error" :label="$t('gatewaysView.collectionHint')" min-width="150" show-overflow-tooltip />
@@ -135,8 +193,7 @@
           <el-table-column :label="$t('designReview2.deadLetterSize')" width="90"><template #default="{ row }">{{ bytes(row.payloadBytes) }}</template></el-table-column>
           <el-table-column :label="$t('gatewaysView.actions2')" width="150"><template #default="{ row }">
             <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-view" @click="viewDeadLetter(row)">{{ $t('designReview2.deadLetterView') }}</el-button>
-            <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-preview" @click="previewLetter(row)">{{ $t('designReview2.deadLetterPreview') }}</el-button>
-            <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-replay" @click="replayLetter(row)">{{ $t('designReview2.deadLetterReplay') }}</el-button>
+            <el-button link type="primary" :disabled="!!letterBusy" data-test="gateway-dead-letter-replay" @click="openReplay(row)">{{ $t('designReview2.deadLetterReplay') }}</el-button>
             <el-button link type="danger" :disabled="!!letterBusy" :loading="letterBusy === letterKey(row)" data-test="gateway-dead-letter-discard" @click="discardDeadLetter(row)">{{ $t('designReview2.deadLetterDiscard') }}</el-button>
           </template></el-table-column>
         </el-table>
@@ -155,6 +212,38 @@
       </el-descriptions>
       <pre class="payload">{{ prettyPayload }}</pre>
     </el-dialog>
+
+    <el-dialog v-model="replayVisible" :title="$t('designReview2.deadLetterReplayPreview')" width="720px" :close-on-click-modal="false" append-to-body data-test="gateway-dead-letter-replay-dialog" @closed="resetReplay">
+      <el-alert v-if="replayError" :title="replayError" type="error" :closable="false" show-icon data-test="gateway-dead-letter-replay-error" />
+      <div v-else-if="replayLoading" v-loading="true" style="min-height: 140px" />
+      <template v-else-if="replayPreview">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item :label="$t('designReview2.deadLetterSeq')">{{ replayTarget?.streamId }} / {{ replayTarget?.sequence }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.device')">{{ replayDeviceName }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('designReview2.deadLetterFailedAt')">{{ time(replayTarget?.failedTs) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('designReview2.deadLetterAttempts')">{{ replayTarget?.attempts }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.collectionHint')" :span="2">{{ replayTarget?.error ?? '--' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert v-if="replayPreview.alreadyReplayed" type="info" :closable="false" :title="$t('designReview2.deadLetterAlready')" />
+        <el-alert v-else-if="!replayPreview.canReplay" type="warning" :closable="false" :title="$t('designReview2.deadLetterCannot', [replayPreview.reason || ''])" />
+        <template v-else>
+          <el-descriptions :column="2" border size="small" style="margin-top: 12px">
+            <el-descriptions-item :label="$t('designReview2.deadLetterPlannedWrite')">{{ replayPreview.writeCount }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('designReview2.deadLetterPlannedSkip')">{{ replayPreview.skipCount }}</el-descriptions-item>
+          </el-descriptions>
+          <ul v-if="replayPreview.notes.length" class="tiny muted replay-notes">
+            <li v-for="note in replayPreview.notes" :key="note">{{ note }}</li>
+          </ul>
+        </template>
+        <el-alert v-if="replayResult" :type="replayResult.alreadyReplayed && !replayResult.writeCount ? 'info' : 'success'" :closable="false" data-test="gateway-dead-letter-replay-result"
+          :title="replayResult.alreadyReplayed && !replayResult.writeCount ? $t('designReview2.deadLetterAlready') : $t('designReview2.deadLetterReplayOk', [replayResult.writeCount, replayResult.skipCount])" />
+      </template>
+      <template #footer>
+        <el-button :disabled="replaying" @click="replayVisible = false">{{ $t('gatewaysView.close') }}</el-button>
+        <el-button v-if="!replayResult" :disabled="replaying" :loading="replayLoading" data-test="gateway-dead-letter-replay-reload" @click="loadReplayPreview">{{ $t('designReview2.deadLetterPreview') }}</el-button>
+        <el-button v-if="!replayResult" type="primary" :loading="replaying" :disabled="!replayPreview?.canReplay || replayLoading" data-test="gateway-dead-letter-replay-confirm" @click="confirmReplay">{{ $t('designReview2.deadLetterReplay') }}</el-button>
+      </template>
+    </el-dialog>
     <GatewayAssignmentDialog v-if="assignmentId" v-model="assignmentVisible" :device-id="assignmentId" @changed="refresh()" />
   </div>
 </template>
@@ -162,7 +251,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { gatewayApi, type GatewayInfo, type GatewayDevice, type GatewayDeadLetter } from '../api/gateways'
+import { gatewayApi, type GatewayInfo, type GatewayDevice, type GatewayDeadLetter, type GatewayDeadLetterPreview, type GatewayImpactInfo } from '../api/gateways'
 import { errorMessage } from '../api/http'
 import { downloadBlob, formatTime } from '../utils'
 import GatewayAssignmentDialog from '../components/GatewayAssignmentDialog.vue'
@@ -172,8 +261,10 @@ import { useEditDialog } from '../composables/useEditDialog'
 import { protocolLabel } from '../protocols'
 import { tr } from '../i18n'
 const route = useRoute(), router = useRouter(), centreUrl = `${location.origin}/`
-const rows = ref<GatewayInfo[]>([]), assigned = ref<GatewayDevice[]>([]), keyword = ref(''), autoRefresh = ref(true)
-const loading = ref(false), busy = ref(false), readError = ref(''), actionError = ref(''), copyError = ref(''), mutationError = ref(''), lastRead = ref(0)
+const rows = ref<GatewayInfo[]>([]), assigned = ref<GatewayDevice[]>([]), assignedGatewayId = ref<number | null>(null)
+const keyword = ref(''), autoRefresh = ref(true)
+const loading = ref(false), deviceLoading = ref(false), busy = ref(false)
+const readError = ref(''), deviceError = ref(''), actionError = ref(''), copyError = ref(''), mutationError = ref(''), lastRead = ref(0)
 const { now: tick } = useNowTicker()
 const editVisible = ref(false), editing = ref<GatewayInfo | null>(null), name = ref('')
 const secret = ref<{ id: number; name: string; token: string } | null>(null)
@@ -183,6 +274,9 @@ const detail = computed(() => rows.value.find(x => x.id === detailId.value) ?? n
 const filtered = computed(() => rows.value.filter(x => `${x.id} ${x.name}`.toLocaleLowerCase().includes(keyword.value.trim().toLocaleLowerCase())))
 let alive = true, generation = 0, controller: AbortController | undefined, refreshedAt = 0, serverAtRead = 0
 const stale = computed(() => !lastRead.value || !!readError.value || tick.value - refreshedAt > 10000)
+// 设备明细有独立的读取结果：明细失败不能把网关连接、租约和积压一起判成旧数据。
+const deviceReadAt = ref(0)
+const deviceStale = computed(() => !detailId.value || assignedGatewayId.value !== detailId.value || !deviceReadAt.value || !!deviceError.value || tick.value - deviceReadAt.value > 10000)
 
 // 绝对时间用来对照日志，相对时间用来判断数据是否新鲜（tick 每秒推进）
 const lastReadAgo = computed(() => {
@@ -200,7 +294,16 @@ const filteredAssigned = computed(() => {
   if (!kw) return assigned.value
   return assigned.value.filter((d) => `${d.name} ${d.protocol} ${protocolLabel(d.protocol)}`.toLocaleLowerCase().includes(kw))
 })
+// 只有当前详情网关自己的清单才能上屏，切换网关的瞬间不显示上一台设备。
+const visibleAssigned = computed(() => assignedGatewayId.value === detail.value?.id ? filteredAssigned.value : [])
 const estimatedNow = () => serverAtRead + Math.max(0, tick.value - refreshedAt)
+function age(ts?: number | null): string {
+  if (!ts || ts <= 0) return ''
+  const seconds = Math.floor(Math.max(0, estimatedNow() - ts) / 1000)
+  if (seconds < 60) return tr('gatewaysView.agoSec', [seconds])
+  const minutes = Math.floor(seconds / 60)
+  return minutes < 60 ? tr('gatewaysView.agoMin', [minutes]) : tr('gatewaysView.agoHour', [Math.floor(minutes / 60)])
+}
 const connected = (gateway: GatewayInfo) => !stale.value && gateway.enabled && gateway.connected && gateway.leaseUntilTs > estimatedNow()
 const confirmed = (gateway: GatewayInfo) => connected(gateway) && gateway.appliedRevision === gateway.currentRevision
 function connectionLabel(gateway: GatewayInfo): string { return !gateway.enabled ? tr('gatewaysView.disable') : stale.value ? tr('gatewaysView.refresh') : connected(gateway) ? tr('gatewaysView.connected') : tr('gatewaysView.notConnected') }
@@ -210,16 +313,34 @@ function time(ts?: number | null): string { return ts && ts > 0 ? formatTime(ts)
 function bytes(value: number): string { return value < 1024 ? `${value} B` : value < 1048576 ? `${(value / 1024).toFixed(1)} KiB` : `${(value / 1048576).toFixed(1)} MiB` }
 async function refresh(force = false, background = false): Promise<void> {
   if (!alive || busy.value && !force) return
-  const current = ++generation; controller?.abort(); const request = controller = new AbortController(); if (!background) loading.value = true; const started = Date.now(), selected = detailId.value
-  try {
-    const [list, devices] = await Promise.all([gatewayApi.list(request.signal), selected ? gatewayApi.devices(selected, request.signal) : Promise.resolve([])])
-    if (!alive || current !== generation) return
-    rows.value = list; assigned.value = devices; readError.value = ''; lastRead.value = Date.now(); refreshedAt = Date.now()
-    serverAtRead = (list[0]?.serverTs ?? Date.now()) + Math.max(0, refreshedAt - started)
-  } catch (e) { if (alive && current === generation && !request.signal.aborted) readError.value = errorMessage(e, tr('gatewaysView.failedReadGatewayStatus')) }
-  finally { if (alive && current === generation && !background) loading.value = false }
+  const current = ++generation; controller?.abort(); const request = controller = new AbortController()
+  if (!background) loading.value = true
+  const started = Date.now(), selected = detailId.value
+  if (selected !== assignedGatewayId.value) { assigned.value = []; assignedGatewayId.value = null; deviceError.value = ''; deviceReadAt.value = 0 }
+  if (selected && !background) deviceLoading.value = true
+  // 网关列表与设备明细各自结算：任何一边失败都不影响另一边已经拿到的结果。
+  const listTask = gatewayApi.list(request.signal).then(list => ({ ok: true as const, list }), error => ({ ok: false as const, error }))
+  const deviceTask = selected == null ? Promise.resolve(null) : gatewayApi.devices(selected, request.signal)
+    .then(devices => ({ ok: true as const, devices }), error => ({ ok: false as const, error }))
+  const [listResult, deviceResult] = await Promise.all([listTask, deviceTask])
+  if (!alive || current !== generation) return
+  if (listResult.ok) {
+    rows.value = listResult.list; readError.value = ''; lastRead.value = Date.now(); refreshedAt = Date.now()
+    serverAtRead = (listResult.list[0]?.serverTs ?? Date.now()) + Math.max(0, refreshedAt - started)
+  } else if (!request.signal.aborted) {
+    readError.value = errorMessage(listResult.error, tr('gatewaysView.failedReadGatewayStatus'))
+  }
+  if (deviceResult && selected === detailId.value) {
+    if (deviceResult.ok) {
+      assigned.value = deviceResult.devices; assignedGatewayId.value = selected; deviceReadAt.value = Date.now(); deviceError.value = ''
+    } else if (!request.signal.aborted) {
+      deviceError.value = errorMessage(deviceResult.error, tr('gatewaysView.failedReadDevices'))
+      deviceReadAt.value = 0
+    }
+  }
+  if (!background) { loading.value = false; deviceLoading.value = false }
 }
-function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; mutationError.value = '' }
+function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; deviceLoading.value = false; mutationError.value = '' }
 function openCreate(): void { editing.value = null; name.value = ''; mutationError.value = ''; editVisible.value = true }
 function openEdit(gateway: GatewayInfo): void { editing.value = { ...gateway }; name.value = gateway.name; mutationError.value = ''; editVisible.value = true }
 function uncertain(e: unknown): string { return tr('gatewaysView.refreshVerifyActualStateWill', [errorMessage(e)]) }
@@ -241,23 +362,56 @@ async function saveName(): Promise<void> {
   } catch (e) { if (alive) { mutationError.value = uncertain(e); await refresh(true) } }
   finally { if (alive) busy.value = false }
 }
+const impactVisible = ref(false), impactCommand = ref<'toggle' | 'rotate'>('toggle'), impactTarget = ref<GatewayInfo | null>(null)
+const impact = ref<GatewayImpactInfo | null>(null), impactLoading = ref(false), impactError = ref('')
+let impactSeq = 0
+const impactActiveCount = computed(() => impact.value?.devices.filter(d => d.primary || d.takenOver).length ?? 0)
+const impactCriticalNames = computed(() => impact.value?.devices.filter(d => d.critical && (d.primary || d.takenOver)).map(d => d.name).join('、') ?? '')
+const impactStandbyCount = computed(() => impact.value?.devices.filter(d => d.standbyConfigured).length ?? 0)
+const impactTakenOverCount = computed(() => impact.value?.devices.filter(d => d.takenOver).length ?? 0)
+async function loadImpact(): Promise<void> {
+  const target = impactTarget.value
+  if (!target) return
+  const seq = ++impactSeq
+  impactLoading.value = true; impactError.value = ''
+  try {
+    const data = await gatewayApi.impact(target.id)
+    if (alive && seq === impactSeq) impact.value = data
+  } catch (e) {
+    if (alive && seq === impactSeq) { impact.value = null; impactError.value = errorMessage(e, tr('gatewaysView.impactReadFailed')) }
+  } finally { if (alive && seq === impactSeq) impactLoading.value = false }
+}
+function openImpact(gateway: GatewayInfo, command: 'toggle' | 'rotate'): void {
+  impactTarget.value = gateway; impactCommand.value = command
+  impact.value = null; impactError.value = ''
+  impactVisible.value = true
+  void loadImpact()
+}
+async function confirmImpact(): Promise<void> {
+  if (!impact.value || !impactTarget.value || impactLoading.value) return
+  const target = { ...impactTarget.value }, rotate = impactCommand.value === 'rotate'
+  impactVisible.value = false
+  await submitChange(target, rotate ? null : false, rotate)
+}
 async function action(gateway: GatewayInfo, command: unknown): Promise<void> {
   if (busy.value || command !== 'toggle' && command !== 'rotate' && command !== 'release') return
   const original = { ...gateway }
   if (command === 'release') { releaseTarget.value = original; stopped.value = false; mutationError.value = ''; releaseVisible.value = true; return }
+  if (command === 'rotate' || original.enabled) { openImpact(original, command === 'rotate' ? 'rotate' : 'toggle'); return }
+  try {
+    await ElMessageBox.confirm(tr('gatewaysView.gateway', [tr('gatewaysView.enable'), gateway.id, gateway.name, tr('gatewaysView.newControlAcceptedOnlyAfter')]),
+      tr('gatewaysView.enableGateway'), { type: 'warning', confirmButtonText: tr('gatewaysView.confirmOperation') })
+  } catch { return }
+  await submitChange(original, true, false)
+}
+async function submitChange(original: GatewayInfo, enabled: boolean | null, rotate: boolean): Promise<void> {
   begin(); let submitted = false
   try {
-    const rotate = command === 'rotate'
-    await ElMessageBox.confirm(rotate ? tr('gatewaysView.rotateKeyGatewayCenterRejects', [gateway.id, gateway.name])
-      : tr('gatewaysView.gateway', [gateway.enabled ? tr('gatewaysView.disable') : tr('gatewaysView.enable'), gateway.id, gateway.name, gateway.enabled ? tr('gatewaysView.centerWillRejectOldIdentity') : tr('gatewaysView.newControlAcceptedOnlyAfter')]),
-      rotate ? tr('gatewaysView.rotateGatewayKey') : gateway.enabled ? tr('gatewaysView.disableGateway') : tr('gatewaysView.enableGateway'), { type: 'warning', confirmButtonText: rotate ? tr('gatewaysView.confirmRotation') : tr('gatewaysView.confirmOperation') })
-    if (!alive) return
-    submitted = true
-    actionError.value = ''
+    submitted = true; actionError.value = ''
     if (rotate) { const result = await gatewayApi.rotate(original); validKey(original.id, result.token); if (alive) { copyError.value = ''; secret.value = { id: original.id, name: original.name, token: result.token } } }
-    else await gatewayApi.update(original, original.name, !original.enabled)
+    else if (enabled !== null) await gatewayApi.update(original, original.name, enabled)
     if (alive) { actionError.value = ''; ElMessage.success(rotate ? tr('gatewaysView.keyRotatedSaveNewKey') : tr('gatewaysView.gatewaySettingsUpdated')); await refresh(true) }
-  } catch (e) { if (e !== 'cancel' && e !== 'close' && alive) { actionError.value = submitted ? uncertain(e) : errorMessage(e, tr('gatewaysView.actionFailed')); await refresh(true) } }
+  } catch (e) { if (alive) { actionError.value = submitted ? uncertain(e) : errorMessage(e, tr('gatewaysView.actionFailed')); await refresh(true) } }
   finally { if (alive) busy.value = false }
 }
 async function release(): Promise<void> {
@@ -279,30 +433,45 @@ const prettyPayload = computed(() => {
 })
 let deadLetterSeq = 0
 
-async function previewLetter(letter: GatewayDeadLetter): Promise<void> {
+const replayVisible = ref(false), replayTarget = ref<GatewayDeadLetter | null>(null)
+const replayPreview = ref<GatewayDeadLetterPreview | null>(null), replayResult = ref<GatewayDeadLetterPreview | null>(null)
+const replayLoading = ref(false), replaying = ref(false), replayError = ref('')
+let replaySeq = 0
+const replayDeviceName = computed(() => {
+  const target = replayTarget.value
+  return target ? assigned.value.find(d => d.id === target.deviceId)?.name ?? `#${target.deviceId}` : ''
+})
+function openReplay(letter: GatewayDeadLetter): void {
+  replayTarget.value = letter; replayPreview.value = null; replayResult.value = null; replayError.value = ''
+  replayVisible.value = true
+  void loadReplayPreview()
+}
+async function loadReplayPreview(): Promise<void> {
+  const letter = replayTarget.value
+  if (!letter || replaying.value) return
+  const seq = ++replaySeq
+  replayLoading.value = true; replayError.value = ''
   try {
     const preview = await gatewayApi.previewDeadLetter(letter)
-    if (preview.alreadyReplayed) ElMessage.info(tr('designReview2.deadLetterAlready'))
-    else if (!preview.canReplay) ElMessage.warning(tr('designReview2.deadLetterCannot', [preview.reason || '']))
-    else ElMessage.success(`${tr('designReview2.deadLetterPreview')}: ${preview.writeCount} / ${preview.skipCount}`)
+    if (alive && seq === replaySeq) replayPreview.value = preview
   } catch (error) {
-    ElMessage.error(errorMessage(error, tr('designReview2.deadLetterCannot', [''])))
-  }
+    if (alive && seq === replaySeq) { replayPreview.value = null; replayError.value = errorMessage(error, tr('designReview2.deadLetterPreviewFailed')) }
+  } finally { if (alive && seq === replaySeq) replayLoading.value = false }
 }
-async function replayLetter(letter: GatewayDeadLetter): Promise<void> {
-  try {
-    await ElMessageBox.confirm(tr('designReview2.deadLetterReplayConfirm'), tr('designReview2.deadLetterReplay'), { type: 'warning' })
-  } catch { return }
+async function confirmReplay(): Promise<void> {
+  const letter = replayTarget.value, preview = replayPreview.value
+  if (!letter || !preview?.canReplay || replaying.value) return
+  replaying.value = true
   try {
     const result = await gatewayApi.replayDeadLetter(letter)
-    if (result.alreadyReplayed && result.writeCount === 0 && result.reason)
-      ElMessage.info(tr('designReview2.deadLetterAlready'))
-    else
-      ElMessage.success(tr('designReview2.deadLetterReplayOk', [result.writeCount, result.skipCount]))
-    await loadDeadLetters()
+    if (alive) { replayResult.value = result; replayPreview.value = result; await loadDeadLetters() }
   } catch (error) {
-    ElMessage.error(errorMessage(error, tr('designReview2.deadLetterCannot', [''])))
-  }
+    if (alive) replayError.value = errorMessage(error, tr('designReview2.deadLetterCannot', ['']))
+  } finally { if (alive) replaying.value = false }
+}
+function resetReplay(): void {
+  replayTarget.value = null; replayPreview.value = null; replayResult.value = null; replayError.value = ''
+  replayLoading.value = false; replaying.value = false; replaySeq++
 }
 
 async function loadDeadLetters(append = false): Promise<void> {

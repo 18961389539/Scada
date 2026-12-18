@@ -135,6 +135,8 @@ public class CollectorEngineGuardTests
 
             var empty = rig.Engine.GetChannelStatistics(7);
             Assert.Equal(7, empty.ChannelId);
+            Assert.False(empty.Observed);
+            Assert.False(string.IsNullOrWhiteSpace(empty.Observer));
             Assert.Equal(0, empty.Connections);
             Assert.Empty(empty.Members);
         }

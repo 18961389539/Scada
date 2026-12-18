@@ -337,7 +337,15 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         deadline.CancelAfter(Math.Clamp(timeoutMs, 50, 60_000));
         var id = Guid.NewGuid().ToString("N");
         IReadOnlyDictionary<string, SerialProfile>? profiles = _serialProfiles.Count == 0 ? null : _serialProfiles;
-        if (_catalog is not null) profiles = (await _catalog.GetAsync(ct)).Profiles;
+        IReadOnlyDictionary<string, SerialProfileVersion>? versions = profiles is null
+            ? null
+            : profiles.Keys.ToDictionary(name => name, _ => SerialProfileVersioning.Config, StringComparer.OrdinalIgnoreCase);
+        if (_catalog is not null)
+        {
+            var snapshot = await _catalog.GetAsync(ct);
+            profiles = snapshot.Profiles;
+            versions = snapshot.Versions;
+        }
         if (profiles is { Count: > 0 } && _slots.Length > 1)
             throw new CSharpScriptException("config", "串口配置要求 Scada:CSharpScripts:WorkerCount=1，请修改设置并重启。");
         request = request with
@@ -372,7 +380,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
                     || !double.IsFinite(use.ElapsedMs) || use.ElapsedMs < 0 || use.Error is { Length: > CSharpScriptLimits.MaxLogChars }) == true
                 || reply.Error is { Length: > CSharpScriptLimits.MaxLogChars } || !ValidDetail(reply.ErrorDetail))
                 throw new CSharpScriptException("protocol", "脚本工作进程响应无效。");
-            _telemetry?.Record(reply.SerialUses);
+            _telemetry?.Record(reply.SerialUses, versions);
             return reply;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
