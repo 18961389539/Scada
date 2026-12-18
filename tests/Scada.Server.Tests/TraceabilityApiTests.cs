@@ -205,10 +205,11 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         await using var runtime = await Runtime().CreateDbContextAsync();
         using var operatorA = await site.ClientAsync("opA");
         var now = ScadaTime.NowMs();
+        var missingId = Guid.NewGuid();
         runtime.TraceabilityAttempts.AddRange(
             new TraceabilityAttempt { Id = Guid.NewGuid(), JobId = 1, JobName = "A工位", AreaId = site.AreaA, Sn = "DUP-1", StartedTs = now - 1000, ClosedTs = now - 500, Reply = 3, FailureKind = TraceabilityFailureKind.Duplicate },
             new TraceabilityAttempt { Id = Guid.NewGuid(), JobId = 2, JobName = "B工位", AreaId = site.AreaB, Sn = "DUP-2", StartedTs = now - 2000, ClosedTs = now - 1500, Reply = 3, FailureKind = TraceabilityFailureKind.Duplicate },
-            new TraceabilityAttempt { Id = Guid.NewGuid(), JobId = 3, JobName = "A工位", AreaId = site.AreaA, Sn = null, StartedTs = now - 3000, ClosedTs = now - 2500, Reply = 3, FailureKind = TraceabilityFailureKind.MissingSn });
+            new TraceabilityAttempt { Id = missingId, JobId = 3, JobName = "A工位", AreaId = site.AreaA, Sn = null, StartedTs = now - 3000, ClosedTs = now - 2500, Reply = 3, FailureKind = TraceabilityFailureKind.MissingSn });
         await runtime.SaveChangesAsync();
         var duplicate = await operatorA.GetFromJsonAsync<JsonElement>("/api/traceability/attempts?kind=Duplicate");
         Assert.Equal(1, duplicate.GetProperty("total").GetInt32());
@@ -217,6 +218,9 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         Assert.Equal(1, missing.GetProperty("total").GetInt32());
         Assert.Equal("MissingSn", missing.GetProperty("items")[0].GetProperty("failureKind").GetString());
         Assert.Equal("未关联", missing.GetProperty("items")[0].GetProperty("sn").ValueKind == JsonValueKind.Null ? "未关联" : "有值");
+        var focused = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/attempts?attemptId={missingId}");
+        Assert.Equal(1, focused.GetProperty("total").GetInt32());
+        Assert.Equal(missingId, focused.GetProperty("items")[0].GetProperty("id").GetGuid());
     }
 
     [Fact]
@@ -367,5 +371,100 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         Assert.Equal("NoScanReceived", adminView.GetProperty("diagnosis").GetProperty("state").GetString());
         var limitedView = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{sn}/history");
         Assert.Equal("UnableToDetermine", limitedView.GetProperty("diagnosis").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task SnHistoryDiagnosisKeepsHistoricalCaptureAndLaterFailureTogether()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var operatorA = await site.ClientAsync("opA");
+        var now = ScadaTime.NowMs();
+        var sn = "SPLIT-" + Guid.NewGuid().ToString("N");
+        runtime.TraceabilityRecords.Add(new TraceabilityRecord
+        {
+            JobId = 1, JobName = "A工位", AreaId = site.AreaA, CycleId = Guid.NewGuid(), Sn = sn, Ts = now - 2000,
+            Outcome = TraceabilityOutcome.Passed, Acknowledged = true
+        });
+        runtime.TraceabilityAttempts.Add(new TraceabilityAttempt
+        {
+            Id = Guid.NewGuid(), JobId = 2, JobName = "B工位", AreaId = site.AreaA, Sn = sn, StartedTs = now - 1000,
+            ClosedTs = now - 900, Reply = 4, FailureKind = TraceabilityFailureKind.ReadFailed, Error = "读点超时"
+        });
+        await runtime.SaveChangesAsync();
+        var history = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{sn}/history");
+        Assert.Equal("CaptureFailed", history.GetProperty("diagnosis").GetProperty("state").GetString());
+        var facts = history.GetProperty("diagnosis").GetProperty("facts").EnumerateArray().ToList();
+        Assert.Contains(facts, item => item.GetProperty("kind").GetString() == "capture"
+            && item.GetProperty("state").GetString() == "Acknowledged" && item.GetProperty("jobName").GetString() == "A工位");
+        Assert.Contains(facts, item => item.GetProperty("kind").GetString() == "captureFailure"
+            && item.GetProperty("state").GetString() == "Failed" && item.GetProperty("jobName").GetString() == "B工位");
+    }
+
+    [Fact]
+    public async Task SnHistoryDiagnosisReportsHistoryOnlyForInspectionOrManualEvidence()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var operatorA = await site.ClientAsync("opA");
+        var now = ScadaTime.NowMs();
+        var inspected = "HIST-INSPECT-" + Guid.NewGuid().ToString("N");
+        var manual = "HIST-MANUAL-" + Guid.NewGuid().ToString("N");
+        runtime.QualityInspections.Add(new QualityInspection
+        {
+            Sn = inspected, AreaId = site.AreaA, Result = QualityResult.Passed, Inspector = "qc", Ts = now - 1000
+        });
+        runtime.TraceabilityManualRecords.Add(new TraceabilityManualRecord
+        {
+            Sn = manual, JobId = 1, JobName = "A工位", AreaId = site.AreaA, Ts = now - 500,
+            Outcome = TraceabilityOutcome.NotEvaluated, Source = "Manual", Reason = "设备恢复补录",
+            ValuesJson = "[]", Operator = "op"
+        });
+        await runtime.SaveChangesAsync();
+        var inspectedView = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{inspected}/history");
+        Assert.Equal("HistoryOnly", inspectedView.GetProperty("diagnosis").GetProperty("state").GetString());
+        Assert.Contains(inspectedView.GetProperty("diagnosis").GetProperty("facts").EnumerateArray(),
+            item => item.GetProperty("kind").GetString() == "inspection");
+        var manualView = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{manual}/history");
+        Assert.Equal("HistoryOnly", manualView.GetProperty("diagnosis").GetProperty("state").GetString());
+        Assert.Contains(manualView.GetProperty("diagnosis").GetProperty("facts").EnumerateArray(),
+            item => item.GetProperty("kind").GetString() == "manual");
+    }
+
+    [Fact]
+    public async Task SnHistoryPagesOlderEventsByStableCursor()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var operatorA = await site.ClientAsync("opA");
+        var now = ScadaTime.NowMs();
+        var sn = "PAGE-" + Guid.NewGuid().ToString("N");
+        for (var index = 0; index < 5; index++)
+            runtime.TraceabilityRecords.Add(new TraceabilityRecord
+            {
+                JobId = 1, JobName = "A工位", AreaId = site.AreaA, CycleId = Guid.NewGuid(), Sn = sn,
+                Ts = now - 5000 + index * 1000, Outcome = TraceabilityOutcome.Passed, Acknowledged = true
+            });
+        await runtime.SaveChangesAsync();
+        var first = await operatorA.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{sn}/history?limit=2");
+        Assert.Equal(2, first.GetProperty("events").GetArrayLength());
+        Assert.Equal(2, first.GetProperty("page").GetProperty("limit").GetInt32());
+        Assert.True(first.GetProperty("page").GetProperty("hasMore").GetBoolean());
+        var second = await FetchOlder(operatorA, sn, first);
+        Assert.Equal(2, second.GetProperty("events").GetArrayLength());
+        Assert.True(second.GetProperty("page").GetProperty("hasMore").GetBoolean());
+        var third = await FetchOlder(operatorA, sn, second);
+        Assert.Single(third.GetProperty("events").EnumerateArray());
+        Assert.False(third.GetProperty("page").GetProperty("hasMore").GetBoolean());
+        var keys = first.GetProperty("events").EnumerateArray().Concat(second.GetProperty("events").EnumerateArray())
+            .Concat(third.GetProperty("events").EnumerateArray())
+            .Select(item => item.GetProperty("eventKey").GetString()).ToList();
+        Assert.Equal(5, keys.Distinct().Count());
+    }
+
+    private static async Task<JsonElement> FetchOlder(HttpClient client, string sn, JsonElement page)
+    {
+        var cursor = page.GetProperty("page");
+        var query = $"?limit=2&beforeTs={cursor.GetProperty("nextBeforeTs").GetInt64()}"
+            + $"&beforeType={Uri.EscapeDataString(cursor.GetProperty("nextBeforeType").GetString()!)}"
+            + $"&beforeEventKey={Uri.EscapeDataString(cursor.GetProperty("nextBeforeEventKey").GetString()!)}";
+        return await client.GetFromJsonAsync<JsonElement>($"/api/traceability/sn/{sn}/history{query}");
     }
 }

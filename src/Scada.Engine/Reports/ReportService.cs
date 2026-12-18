@@ -13,9 +13,22 @@ public sealed class ReportSeries
 {
     public int TagId { get; init; }
     public List<ReportPoint> Points { get; init; } = new();
+
+    /// <summary>
+    /// 无有效样本时的可确认原因：<c>simulated</c>（仅仿真写入）、<c>badQuality</c>（仅坏质量样本）、
+    /// <c>empty</c>（无任何样本，不推断停机）；有数据时为 null。
+    /// </summary>
+    public string? NoDataReason { get; init; }
 }
 
-public sealed record ReportResult(string Type, long From, long To, IReadOnlyList<ReportSeries> Series);
+public sealed record ReportResult(string Type, long From, long To, IReadOnlyList<ReportSeries> Series)
+{
+    /// <summary>本次请求的测点数（含无有效样本的占位项）。</summary>
+    public int Selected => Series.Count;
+
+    /// <summary>其中有有效样本的测点数。</summary>
+    public int WithData => Series.Count(x => x.NoDataReason is null);
+}
 
 public sealed class ReportService
 {
@@ -53,22 +66,55 @@ public sealed class ReportService
     {
         var rows = (await _store.QueryHourAggregatePointsAsync(tagIds, from, to, cancellationToken)).ToList();
         rows.AddRange(await BuildRecentPartialHoursAsync(tagIds, from, to, rows, cancellationToken));
-        return BuildResult(type, from, to, rows);
+        return BuildResult(type, tagIds, from, to, rows, includeMissing: false);
+    }
+
+    /// <summary>
+    /// 与 <see cref="BuildAsync"/> 相同，但为请求中无有效样本的测点保留占位系列（含可确认的缺数原因），
+    /// 供报表页面明确列出“已选 N 个、有有效数据 M 个”。
+    /// </summary>
+    public async Task<ReportResult> BuildWithPlaceholdersAsync(
+        string type,
+        IReadOnlyCollection<int> tagIds,
+        long from,
+        long to,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = (await _store.QueryHourAggregatePointsAsync(tagIds, from, to, cancellationToken)).ToList();
+        rows.AddRange(await BuildRecentPartialHoursAsync(tagIds, from, to, rows, cancellationToken));
+        return BuildResult(type, tagIds, from, to, rows, includeMissing: true);
     }
 
     public async Task<ReportResult> BuildStoredAsync(string type, IReadOnlyCollection<int> tagIds,
         long from, long to, CancellationToken cancellationToken = default) =>
-        BuildResult(type, from, to, await _store.QueryHourAggregatePointsAsync(tagIds, from, to, cancellationToken));
+        BuildResult(type, tagIds, from, to, await _store.QueryHourAggregatePointsAsync(tagIds, from, to, cancellationToken), includeMissing: false);
 
-    private ReportResult BuildResult(string type, long from, long to, IReadOnlyList<AggregatePoint> rows)
+    private ReportResult BuildResult(string type, IReadOnlyCollection<int> tagIds, long from, long to, IReadOnlyList<AggregatePoint> rows, bool includeMissing)
     {
-        var seriesMap = rows
-            .GroupBy(x => x.TagId)
-            .ToDictionary(
-                g => g.Key,
-                g => new ReportSeries { TagId = g.Key, Points = BuildPoints(type, g) });
+        var byTag = rows.GroupBy(x => x.TagId).ToDictionary(g => g.Key, g => (IReadOnlyList<AggregatePoint>)g.ToList());
+        var series = new List<ReportSeries>();
+        foreach (var tagId in tagIds.Distinct().OrderBy(x => x))
+        {
+            var hasRows = byTag.TryGetValue(tagId, out var tagRows);
+            if (!includeMissing && !hasRows) continue;
+            var points = hasRows ? BuildPoints(type, tagRows!) : new List<ReportPoint>();
+            series.Add(new ReportSeries
+            {
+                TagId = tagId,
+                Points = points,
+                NoDataReason = points.Count > 0 ? null : NoDataReason(hasRows ? tagRows! : Array.Empty<AggregatePoint>())
+            });
+        }
 
-        return new ReportResult(type, from, to, seriesMap.Values.OrderBy(x => x.TagId).ToList());
+        return new ReportResult(type, from, to, series);
+    }
+
+    // 有行但全是零样本时，尽量给出可确认原因；无法确认时统一为 empty（无有效样本，不推断停机）。
+    private static string NoDataReason(IReadOnlyList<AggregatePoint> rows)
+    {
+        if (rows.Any(x => x.SimulatedCount > 0)) return "simulated";
+        if (rows.Any(x => x.BadCount > 0)) return "badQuality";
+        return "empty";
     }
 
     /// <summary>

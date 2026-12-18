@@ -649,12 +649,18 @@ export interface ReportPoint {
 export interface ReportSeries {
   tagId: number
   points: ReportPoint[]
+  /** 无有效样本时的可确认原因：simulated / badQuality / empty；有数据为 null。 */
+  noDataReason?: string | null
 }
 
 export interface ReportResult {
   type: string
   from: number
   to: number
+  /** 本次请求的测点数（含无有效样本的占位项）。 */
+  selected?: number
+  /** 其中有有效样本的测点数。 */
+  withData?: number
   series: ReportSeries[]
 }
 
@@ -854,13 +860,55 @@ export interface MaintenanceWorkOrder {
   completedTs: number | null
   downtimeMinutes: number
   resolution: string
+  planId: number | null
   createdTs: number
   updatedTs: number
   updatedBy: string
 }
 
 export type WorkOrderInput = Pick<MaintenanceWorkOrder,
-  'title' | 'assetId' | 'deviceId' | 'areaId' | 'type' | 'priority' | 'description' | 'assignee' | 'reporter' | 'plannedStartTs' | 'plannedEndTs'>
+  'title' | 'assetId' | 'deviceId' | 'areaId' | 'type' | 'priority' | 'description' | 'assignee' | 'reporter' | 'plannedStartTs' | 'plannedEndTs' | 'planId'>
+
+/** 按日历周期重复的保养计划：完成后推进下次到期日。 */
+export interface MaintenancePlan {
+  id: number
+  assetId: number
+  title: string
+  intervalDays: number
+  owner: string
+  lastCompletedTs: number | null
+  nextDueTs: number | null
+  enabled: boolean
+  createdTs: number
+  updatedTs: number
+  updatedBy: string
+}
+
+export type MaintenancePlanInput = Pick<MaintenancePlan, 'title' | 'intervalDays' | 'owner' | 'nextDueTs' | 'enabled'>
+
+export interface GeneratedWorkOrder {
+  orderId: number
+  reused: boolean
+}
+
+export interface AssetPartUsage {
+  ts: number
+  partId: number
+  partCode: string
+  partName: string
+  unit: string
+  quantity: number
+  orderNumber: string | null
+  operator: string
+  note: string
+}
+
+export interface AssetMaintenanceView {
+  openOrders: MaintenanceWorkOrder[]
+  recentOrders: MaintenanceWorkOrder[]
+  partUsages: AssetPartUsage[]
+  plans: MaintenancePlan[]
+}
 
 export interface SparePart {
   id: number
@@ -912,6 +960,9 @@ export interface SpcSample {
   ruleCodes: string
   cp: number | null
   cpk: number | null
+  gapBefore: boolean
+  rangeValid: boolean
+  limitsProvisional: boolean
 }
 
 export interface SpcChart {
@@ -942,8 +993,11 @@ export interface SpcChart {
   ruleFourOfFiveBeyond1Sigma: boolean
   ruleEightOnOneSide: boolean
   ruleRangeBeyondLimit: boolean
+  alarmDuringBaseline: boolean
+  formalAlarmLevel: 'Info' | 'Warning' | 'Critical' | null
   description: string
   revision: number
+  validSubgroups: number
   latestSample: SpcSample | null
   skipReason?: string | null
   activeRules: SpcViolationRule[]
@@ -971,6 +1025,8 @@ export interface SpcChartInput {
   ruleRangeBeyondLimit: boolean
   description: string
   revision: number
+  alarmDuringBaseline?: boolean
+  formalAlarmLevel?: 'Info' | 'Warning' | 'Critical' | null
 }
 
 export interface SpcViolation {
@@ -982,6 +1038,7 @@ export interface SpcViolation {
   alarmEventId: number | null
   recoveredTs: number | null
   message: string
+  isProvisional: boolean
 }
 
 export type QualityResult = NonNullable<ApiSchema['QualityResult']>
@@ -1069,6 +1126,8 @@ export interface QualityInspectionItem {
   measuredValue: number | null
   passed: boolean
   note: string
+  required: boolean
+  measured: boolean
 }
 
 export interface QualityInspectionItemInput {
@@ -1290,6 +1349,8 @@ export interface QualityDayPoint {
   rework: number
   scrap: number
   yield: number | null
+  startTs: number
+  endTs: number
 }
 
 export interface QualityDefectPoint {
@@ -1341,6 +1402,16 @@ export interface QualitySummary {
   defectRate: number | null
   pendingDispositions: number
   overdueDispositions: number
+  openDispositionsAll: number
+  overdueDispositionsAll: number
+  firstPassPassed: number
+  firstPassTotal: number
+  finalProductPassed: number
+  finalProductSettled: number
+  finalProductYield: number | null
+  pendingUnits: number
+  fromTs: number
+  toTs: number
   byDay: QualityDayPoint[]
   byDefect: QualityDefectPoint[]
   byArea: QualityAreaPoint[]

@@ -33,11 +33,11 @@ public sealed class AssetApiTests : IClassFixture<AuthorizationTests.Site>
         return created.GetProperty("id").GetInt32();
     }
 
-    private static object WorkOrderBody(string title, int? areaId, int? assetId) => new
+    private static object WorkOrderBody(string title, int? areaId, int? assetId, long? plannedEndTs = null) => new
     {
         title, assetId, deviceId = (int?)null, areaId, type = "Corrective", priority = "High",
         description = "测试工单", assignee = "opA", reporter = "opA",
-        plannedStartTs = (long?)null, plannedEndTs = (long?)null
+        plannedStartTs = (long?)null, plannedEndTs
     };
 
     private static object PartBody(string code, double stock, double minStock) => new
@@ -118,7 +118,7 @@ public sealed class AssetApiTests : IClassFixture<AuthorizationTests.Site>
         Assert.Equal(HttpStatusCode.BadRequest, (await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/status", new { status = "Completed" })).StatusCode);
         var completed = await Json(await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/status", new
         {
-            status = "Completed", resolution = "已更换密封并试运行", downtimeMinutes = 35
+            status = "Completed", resolution = "已更换密封并试运行", downtimeMinutes = 35, restoreStatus = "InService"
         }));
         Assert.Equal("Completed", completed.GetProperty("status").GetString());
         Assert.Equal(35, completed.GetProperty("downtimeMinutes").GetInt32());
@@ -267,5 +267,111 @@ public sealed class AssetApiTests : IClassFixture<AuthorizationTests.Site>
         // 报废是业务事件：只留专门文案，不能再有自动的「创建资产」凑成两行。
         Assert.Single(logs);
         Assert.Contains(logs, x => x.Action.Contains("资产报废") && x.Action.Contains("新建即报废，归档处理"));
+    }
+
+    [Fact]
+    public async Task HoldAndUnspecifiedCompletionDoNotRestoreAsset()
+    {
+        var opA = await _site.ClientAsync("opA");
+        var cfgA = await _site.ClientAsync("cfgA");
+        var assetId = await CreateAsset(cfgA, Unique("AST-H-"), _site.AreaA);
+
+        var order = await Json(await opA.PostAsJsonAsync("/api/work-orders", WorkOrderBody("等待备件", null, assetId)));
+        var orderId = order.GetProperty("id").GetInt32();
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/status", new { status = "InProgress" }));
+        await using (var db = await Factory().CreateDbContextAsync())
+            Assert.Equal(AssetStatus.Maintenance, (await db.Assets.AsNoTracking().SingleAsync(x => x.Id == assetId)).Status);
+
+        // 挂起（等备件）不代表设备修好了：不得自动复役。
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/status",
+            new { status = "OnHold", resolution = "等待备件到货" }));
+        await using (var db = await Factory().CreateDbContextAsync())
+            Assert.Equal(AssetStatus.Maintenance, (await db.Assets.AsNoTracking().SingleAsync(x => x.Id == assetId)).Status);
+
+        // 完工未显式选择目标状态，同样保留现状。
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/status",
+            new { status = "Completed", resolution = "备件到货后完成" }));
+        await using (var db = await Factory().CreateDbContextAsync())
+            Assert.Equal(AssetStatus.Maintenance, (await db.Assets.AsNoTracking().SingleAsync(x => x.Id == assetId)).Status);
+
+        // 明确选择「恢复备用」才复役。
+        var second = await Json(await opA.PostAsJsonAsync("/api/work-orders", WorkOrderBody("恢复备用", null, assetId)));
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{second.GetProperty("id").GetInt32()}/status",
+            new { status = "Completed", resolution = "检修完成", restoreStatus = "Standby" }));
+        await using (var db = await Factory().CreateDbContextAsync())
+            Assert.Equal(AssetStatus.Standby, (await db.Assets.AsNoTracking().SingleAsync(x => x.Id == assetId)).Status);
+    }
+
+    [Fact]
+    public async Task OverdueFilterRunsBeforePagingAndSortsByAge()
+    {
+        var opA = await _site.ClientAsync("opA");
+        var admin = await _site.ClientAsync("admin");
+        var assetId = await CreateAsset(admin, Unique("AST-O-"), _site.AreaA);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var day = 86_400_000L;
+        var oldest = await Json(await admin.PostAsJsonAsync("/api/work-orders",
+            WorkOrderBody("最旧的逾期工单", null, assetId, now - 3 * day)));
+        await admin.PostAsJsonAsync("/api/work-orders",
+            WorkOrderBody("较新的逾期工单", null, assetId, now - day));
+        await admin.PostAsJsonAsync("/api/work-orders",
+            WorkOrderBody("未到期工单", null, assetId, now + day));
+        var closed = await Json(await admin.PostAsJsonAsync("/api/work-orders",
+            WorkOrderBody("已完成的历史逾期工单", null, assetId, now - 10 * day)));
+        await admin.PostAsJsonAsync($"/api/work-orders/{closed.GetProperty("id").GetInt32()}/status",
+            new { status = "Completed", resolution = "历史完成" });
+
+        // 先筛逾期再取一条：拿到的必须是超期最久的旧单，而不是最近创建的。
+        var rows = await Json(await opA.GetAsync("/api/work-orders?overdue=true&take=1"));
+        Assert.Equal(oldest.GetProperty("id").GetInt32(),
+            Assert.Single(rows.EnumerateArray()).GetProperty("id").GetInt32());
+
+        // 关键词与逾期共同下推，旧单同样不会被最近 500 条截断。
+        var searched = await Json(await opA.GetAsync("/api/work-orders?overdue=true&take=1&search=" + Uri.EscapeDataString("最旧的")));
+        Assert.Equal(oldest.GetProperty("id").GetInt32(),
+            Assert.Single(searched.EnumerateArray()).GetProperty("id").GetInt32());
+
+        var noClosed = await Json(await opA.GetAsync("/api/work-orders?overdue=true&search=" + Uri.EscapeDataString("历史逾期")));
+        Assert.Empty(noClosed.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task AssetDetailAndMaintenancePlanReuseWork()
+    {
+        var opA = await _site.ClientAsync("opA");
+        var cfgA = await _site.ClientAsync("cfgA");
+        var assetId = await CreateAsset(cfgA, Unique("AST-P-"), _site.AreaA);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        var plan = await Json(await cfgA.PostAsJsonAsync($"/api/maintenance-plans/for-asset/{assetId}", new
+        {
+            // 已到期的计划也要能派工并显示为逾期工单。
+            title = "月度保养", intervalDays = 30, owner = "opA", nextDueTs = now - 86_400_000L, enabled = true
+        }));
+        var planId = plan.GetProperty("id").GetInt32();
+        var generated = await Json(await opA.PostAsJsonAsync($"/api/maintenance-plans/{planId}/order", new { }));
+        Assert.False(generated.GetProperty("reused").GetBoolean());
+        var orderId = generated.GetProperty("orderId").GetInt32();
+        var reused = await Json(await opA.PostAsJsonAsync($"/api/maintenance-plans/{planId}/order", new { }));
+        Assert.True(reused.GetProperty("reused").GetBoolean());
+        Assert.Equal(orderId, reused.GetProperty("orderId").GetInt32());
+
+        var part = await Json(await cfgA.PostAsJsonAsync("/api/spare-parts", PartBody(Unique("SP-P-"), 10, 1)));
+        await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/parts",
+            new { partId = part.GetProperty("id").GetInt32(), quantity = 1.0 });
+
+        var detail = await Json(await opA.GetAsync($"/api/assets/{assetId}/maintenance"));
+        Assert.Contains(detail.GetProperty("openOrders").EnumerateArray(), x => x.GetProperty("id").GetInt32() == orderId);
+        Assert.Single(detail.GetProperty("partUsages").EnumerateArray());
+        Assert.Contains(detail.GetProperty("plans").EnumerateArray(), x => x.GetProperty("id").GetInt32() == planId);
+
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{orderId}/status", new
+        {
+            status = "Completed", resolution = "保养完成", restoreStatus = "InService"
+        }));
+        await using var db = await Factory().CreateDbContextAsync();
+        var updated = await db.MaintenancePlans.AsNoTracking().SingleAsync(x => x.Id == planId);
+        Assert.NotNull(updated.LastCompletedTs);
+        Assert.True(updated.NextDueTs > now + 29 * 86_400_000L);
     }
 }

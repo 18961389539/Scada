@@ -28,19 +28,30 @@
           <span>{{ selectedChart.tagName }}<span v-if="selectedChart.unit" class="muted"> · {{ selectedChart.unit }}</span></span>
           <span class="muted">{{ selectedChart.chartType === 'Individuals' ? $t('spc.typeIndividuals') : $t('spc.typeXbarR') }}</span>
           <span class="muted">{{ $t('spc.samplesCount', [samples.length]) }}</span>
-          <el-tag v-for="rule in selectedChart.activeRules" :key="rule" type="danger" size="small">{{ ruleLabel(rule) }}</el-tag>
+          <span class="muted">{{ $t('spc.validSubgroups', [selectedChart.validSubgroups]) }}</span>
+          <el-tag v-for="rule in selectedChart.activeRules" :key="rule" :type="warningRules.includes(rule) ? 'warning' : 'danger'" size="small">{{ ruleLabel(rule) }}</el-tag>
           <span v-if="!selectedChart.activeRules.length" class="muted">{{ $t('spc.noActiveRules') }}</span>
           <span class="spacer" />
           <template v-if="selectedChart.latestSample">
             <span class="muted">{{ $t('spc.mean') }} {{ formatQty(selectedChart.latestSample.mean) }}</span>
-            <span class="muted">{{ $t('spc.rangeValue') }} {{ formatQty(selectedChart.latestSample.range) }}</span>
-            <span class="muted">Cp {{ selectedChart.latestSample.cp == null ? '-' : formatQty(selectedChart.latestSample.cp) }}</span>
-            <span class="muted">Cpk {{ selectedChart.latestSample.cpk == null ? '-' : formatQty(selectedChart.latestSample.cpk) }}</span>
+            <span class="muted">{{ $t('spc.rangeValue') }} {{ selectedChart.latestSample.rangeValid ? formatQty(selectedChart.latestSample.range) : '--' }}</span>
+            <span class="muted">{{ $t('spc.baselineCp') }} {{ selectedChart.latestSample.cp == null ? '-' : formatQty(selectedChart.latestSample.cp) }}</span>
+            <span class="muted">{{ $t('spc.baselineCpk') }} {{ selectedChart.latestSample.cpk == null ? '-' : formatQty(selectedChart.latestSample.cpk) }}</span>
           </template>
         </div>
+        <p class="tiny muted" data-test="spc-capability-hint">{{ $t('spc.capabilityHint') }}</p>
+        <p v-if="periodCapability" class="tiny muted" data-test="spc-period-capability">
+          {{ $t('spc.periodCapability') }}：Cp {{ formatQty(periodCapability.cp) }} · Cpk {{ formatQty(periodCapability.cpk) }} ·
+          {{ $t('spc.periodCapabilityMeta', [periodCapability.count, formatTime(periodCapability.from), formatTime(periodCapability.to)]) }} ·
+          {{ periodCapability.hasViolation ? $t('spc.periodHasViolation') : $t('spc.periodNoViolation') }}
+        </p>
+        <p v-else-if="selectedChart && selectedChart.specUpperLimit == null && selectedChart.specLowerLimit == null" class="tiny muted">{{ $t('spc.periodNeedSpec') }}</p>
+        <p v-if="sampleCoverage" class="tiny muted" data-test="spc-coverage">{{ $t('spc.coverageHint', [formatTime(sampleCoverage.from), formatTime(sampleCoverage.to)]) }}</p>
         <el-alert v-if="limitsHint" :title="limitsHint" type="warning" :closable="false" show-icon data-test="spc-limits-hint" />
-        <el-alert v-if="selectedChart.autoLimits && samples.length < selectedChart.baselineSubgroups" :title="$t('spc.sampleInsufficient', [samples.length, selectedChart.baselineSubgroups])" type="warning" :closable="false" show-icon data-test="spc-sample-insufficient" />
+        <el-alert v-if="baselineIncomplete" :title="$t('spc.sampleInsufficient', [selectedChart!.validSubgroups, selectedChart!.baselineSubgroups])" type="warning" :closable="false" show-icon data-test="spc-sample-insufficient" />
         <el-alert v-if="selectedChart.activeRules.length" :title="$t('spc.activeRulesHint')" type="error" :closable="false" show-icon data-test="spc-active-hint" />
+        <el-alert v-if="samplesTruncated" :title="$t('spc.samplesTruncated', [SAMPLE_TAKE])" type="warning" :closable="false" show-icon data-test="spc-samples-truncated" />
+        <el-alert v-if="violationsTruncated" :title="$t('spc.violationsTruncated', [VIOLATION_TAKE])" type="warning" :closable="false" show-icon data-test="spc-violations-truncated" />
 
         <div ref="meanChartRef" class="spc-chart" data-test="spc-mean-chart" />
         <div ref="rangeChartRef" class="spc-chart" data-test="spc-range-chart" />
@@ -53,7 +64,12 @@
           <el-table-column :label="$t('spc.violationRule')" width="220">
             <template #default="{ row }">{{ ruleLabel(row.rule) }}</template>
           </el-table-column>
-          <el-table-column prop="message" :label="$t('spc.violationMessage')" min-width="220" show-overflow-tooltip />
+          <el-table-column :label="$t('spc.violationType')" width="100">
+            <template #default="{ row }">
+              <el-tag :type="row.isProvisional ? 'warning' : 'danger'" size="small">{{ row.isProvisional ? $t('spc.provisionalWarning') : $t('spc.formalViolation') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="message" :label="$t('spc.violationMessage')" min-width="280" show-overflow-tooltip />
           <el-table-column :label="$t('spc.violationStatus')" width="100">
             <template #default="{ row }">
               <el-tag :type="row.recoveredTs ? 'info' : 'danger'" size="small">{{ row.recoveredTs ? $t('spc.recovered') : $t('spc.active') }}</el-tag>
@@ -124,6 +140,17 @@
               <el-checkbox v-for="option in ruleOptions" :key="option.rule" v-model="chartForm[option.key]">{{ ruleLabel(option.rule) }}</el-checkbox>
             </el-form-item>
           </el-col>
+          <el-col :span="12"><el-form-item :label="$t('spc.alarmDuringBaseline')"><el-switch v-model="chartForm.alarmDuringBaseline" /></el-form-item></el-col>
+          <el-col :span="12">
+            <el-form-item :label="$t('spc.formalAlarmLevel')">
+              <el-select v-model="chartForm.formalAlarmLevel" style="width: 100%" clearable>
+                <el-option :label="$t('spc.alarmLevelDefault')" :value="null" />
+                <el-option :label="$t('spc.alarmLevelWarning')" value="Warning" />
+                <el-option :label="$t('spc.alarmLevelCritical')" value="Critical" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="24"><el-alert :title="$t('spc.baselineAlarmHint')" type="info" :closable="false" show-icon /></el-col>
           <el-col :span="24">
             <el-form-item :label="$t('spc.description')"><el-input v-model="chartForm.description" type="textarea" :rows="2" /></el-form-item>
           </el-col>
@@ -133,6 +160,47 @@
         <el-button @click="chartDialog = false">{{ $t('spc.cancel') }}</el-button>
         <el-button type="primary" :loading="saving" data-test="spc-save" @click="saveChart">{{ $t('spc.save') }}</el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="detailOpen" :title="$t('spc.reviewTitle')" width="760px" data-test="spc-review-dialog">
+      <template v-if="detailSample">
+        <p class="tiny muted" data-test="spc-review-time">
+          {{ formatTime(detailSample.ts) }} · {{ detailSample.limitsProvisional ? $t('spc.reviewProvisional') : $t('spc.reviewFormal') }}
+        </p>
+        <div class="review-block">
+          <div class="panel-subtitle">{{ $t('spc.reviewValues') }}</div>
+          <p class="tiny">{{ detailValues.length ? detailValues.map(formatQty).join(' · ') : $t('spc.reviewNoValues') }}</p>
+        </div>
+        <div class="review-block">
+          <div class="panel-subtitle">{{ $t('spc.reviewRules') }}</div>
+          <p class="tiny" data-test="spc-review-rules">{{ detailRules.length ? detailRules.map(ruleLabel).join(' · ') : $t('spc.reviewNoRules') }}</p>
+        </div>
+        <div class="review-block">
+          <div class="panel-subtitle">{{ $t('spc.reviewLimits') }}</div>
+          <p class="tiny" data-test="spc-review-limits">
+            {{ $t('spc.reviewMeanLimits') }}: {{ formatLimit(detailSample.lowerControlLimit) }} / {{ formatQty(detailSample.centerLine) }} / {{ formatLimit(detailSample.upperControlLimit) }} ·
+            {{ $t('spc.reviewRangeLimits') }}: {{ formatLimit(detailSample.rangeLowerControlLimit) }} / {{ formatLimit(detailSample.rangeCenter) }} / {{ formatLimit(detailSample.rangeUpperControlLimit) }}
+          </p>
+        </div>
+        <div class="review-block">
+          <div class="panel-subtitle">{{ $t('spc.reviewParticipants') }}</div>
+          <el-table :data="detailParticipants" size="small" data-test="spc-review-participants">
+            <el-table-column :label="$t('spc.reviewTime')" width="160">
+              <template #default="{ row }">{{ formatTime(row.ts) }}</template>
+            </el-table-column>
+            <el-table-column :label="$t('spc.reviewMean')">
+              <template #default="{ row }">{{ formatQty(row.mean) }}</template>
+            </el-table-column>
+            <el-table-column :label="$t('spc.reviewRange')">
+              <template #default="{ row }">{{ row.rangeValid ? formatQty(row.range) : '--' }}</template>
+            </el-table-column>
+            <el-table-column :label="$t('spc.reviewCodes')" min-width="200">
+              <template #default="{ row }">{{ row.codes.length ? row.codes.map(ruleLabel).join('、') : '-' }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </template>
+      <template #footer><el-button @click="detailOpen = false">{{ $t('spc.cancel') }}</el-button></template>
     </el-dialog>
   </div>
 </template>
@@ -163,14 +231,29 @@ const violations = ref<SpcViolation[]>([])
 const selectedId = ref<number>()
 const rangeHours = ref(8)
 const rangeOptions = [2, 8, 24, 72, 168]
+// 服务端一次返回的条数上限：达到上限说明所选时段被截断，必须显式提示，避免误读为「完整时段」。
+const SAMPLE_TAKE = 2000, VIOLATION_TAKE = 200
 const loading = ref(false), saving = ref(false)
 const loadError = ref(''), dialogError = ref('')
 const chartDialog = ref(false)
+const detailOpen = ref(false)
+const detailSample = ref<SpcSample | null>(null)
+const detailValues = ref<number[]>([])
+const detailRules = ref<SpcViolationRule[]>([])
+const detailParticipants = ref<{ ts: number; mean: number; range: number; rangeValid: boolean; codes: SpcViolationRule[] }[]>([])
 const meanChartRef = ref<HTMLDivElement>()
 const rangeChartRef = ref<HTMLDivElement>()
 let meanChart: echarts.ECharts | null = null
 let rangeChart: echarts.ECharts | null = null
 let timer: number | null = null
+// 图表数据点 -> 样本序号；插入的断线点映射为 -1。
+let meanClickMap: number[] = []
+let rangeClickMap: number[] = []
+let meanClickBound = false, rangeClickBound = false
+const warningRules = computed<SpcViolationRule[]>(() => {
+  const provisional = new Set(violations.value.filter(row => row.isProvisional && !row.recoveredTs).map(row => row.rule))
+  return (selectedChart.value?.activeRules ?? []).filter(rule => provisional.has(rule))
+})
 
 const canConfigureAny = computed(() => can(auth.user, 'Configure'))
 const configurableAreas = computed(() => areas.value.filter(area => can(auth.user, 'Configure', area.id)))
@@ -179,8 +262,53 @@ const selectedChart = computed(() => charts.value.find(chart => chart.id === sel
 const limitsHint = computed(() => {
   const chart = selectedChart.value
   if (!chart || !chart.autoLimits || !chart.limitsProvisional) return ''
-  return tr('spc.limitsProvisional', [samples.value.length, chart.baselineSubgroups])
+  return tr('spc.limitsProvisional', [chart.validSubgroups, chart.baselineSubgroups])
 })
+const baselineIncomplete = computed(() => {
+  const chart = selectedChart.value
+  return !!chart && chart.autoLimits && !chart.limitsEstablishedTs && chart.validSubgroups < chart.baselineSubgroups
+})
+
+const D2: Record<number, number> = { 2: 1.128, 3: 1.693, 4: 2.059, 5: 2.326, 6: 2.534, 7: 2.704, 8: 2.847, 9: 2.970, 10: 3.078 }
+function sampleCodes(sample: SpcSample): SpcViolationRule[] {
+  return sample.ruleCodes.split(',').map(code => code.trim()).filter(Boolean) as SpcViolationRule[]
+}
+function formatLimit(value: number | null | undefined): string {
+  return value == null || !Number.isFinite(value) ? tr('spc.reviewNoLimits') : formatQty(value)
+}
+// 所选时段能力：用窗口内有效样本重新估计组内波动，并同时给出样本数、时段与失控信号。
+const periodCapability = computed(() => {
+  const chart = selectedChart.value
+  if (!chart || (chart.specUpperLimit == null && chart.specLowerLimit == null) || !samples.value.length) return null
+  const means = samples.value.map(row => row.mean)
+  const mean = means.reduce((sum, value) => sum + value, 0) / means.length
+  const rangeValues = chart.chartType === 'Individuals'
+    ? samples.value.filter((row, index) => index > 0 && !row.gapBefore && row.rangeValid).map(row => row.range)
+    : samples.value.filter(row => row.rangeValid).map(row => row.range)
+  if (!rangeValues.length) return null
+  const rBar = rangeValues.reduce((sum, value) => sum + value, 0) / rangeValues.length
+  const sigma = rBar / (chart.chartType === 'Individuals' ? D2[2] : (D2[chart.subgroupSize] ?? D2[2]))
+  if (!Number.isFinite(sigma) || sigma <= 0) return null
+  const usl = chart.specUpperLimit, lsl = chart.specLowerLimit
+  const cp = usl != null && lsl != null ? (usl - lsl) / (6 * sigma) : null
+  const cpk = usl != null && lsl != null
+    ? Math.min(usl - mean, mean - lsl) / (3 * sigma)
+    : usl != null ? (usl - mean) / (3 * sigma) : lsl != null ? (mean - lsl) / (3 * sigma) : null
+  const from = samples.value[0].ts, to = samples.value[samples.value.length - 1].ts
+  const hasViolation = samples.value.some(row => row.ruleCodes.length > 0) ||
+    violations.value.some(row => !row.recoveredTs && row.ts >= from && row.ts <= to)
+  return { cp, cpk, count: samples.value.length, from, to, hasViolation }
+})
+
+const sampleCoverage = computed(() => {
+  const rows = samples.value
+  if (!rows.length) return null
+  let from = rows[0].ts, to = rows[0].ts
+  for (const row of rows) { if (row.ts < from) from = row.ts; else if (row.ts > to) to = row.ts }
+  return { from, to }
+})
+const samplesTruncated = computed(() => samples.value.length >= SAMPLE_TAKE)
+const violationsTruncated = computed(() => violations.value.length >= VIOLATION_TAKE)
 
 const ruleOptions: { key: 'ruleBeyond3Sigma' | 'ruleTwoOfThreeBeyond2Sigma' | 'ruleFourOfFiveBeyond1Sigma' | 'ruleEightOnOneSide' | 'ruleRangeBeyondLimit'; rule: SpcViolationRule }[] = [
   { key: 'ruleBeyond3Sigma', rule: 'Beyond3Sigma' },
@@ -220,6 +348,8 @@ const chartForm = reactive({
   ruleFourOfFiveBeyond1Sigma: true,
   ruleEightOnOneSide: true,
   ruleRangeBeyondLimit: true,
+  alarmDuringBaseline: false,
+  formalAlarmLevel: null as 'Warning' | 'Critical' | null,
   description: ''
 })
 
@@ -278,8 +408,8 @@ async function loadSeries() {
     const to = Date.now()
     const from = to - rangeHours.value * 3600_000
     const [sampleRows, violationRows, chartView] = await Promise.all([
-      spcApi.samples(chart.id, { from, to, take: 2000 }),
-      spcApi.violations(chart.id, { from, to, take: 200 }),
+      spcApi.samples(chart.id, { from, to, take: SAMPLE_TAKE }),
+      spcApi.violations(chart.id, { from, to, take: VIOLATION_TAKE }),
       spcApi.chart(chart.id)
     ])
     if (seq !== seriesSeq || chart.id !== selectedId.value) return
@@ -299,38 +429,46 @@ async function loadSeries() {
   }
 }
 
-function chartLimits() {
-  const chart = selectedChart.value
-  const latest = chart?.latestSample
+type SeriesPoint = [number, number | null]
+// 缺口处插入空点断线；map 记录每个绘图点对应的样本序号，供点击复核定位。
+function buildPlotData(pick: (sample: SpcSample) => number | null): { data: SeriesPoint[]; map: number[] } {
+  const data: SeriesPoint[] = []
+  const map: number[] = []
+  samples.value.forEach((sample, index) => {
+    if (sample.gapBefore && index > 0) { data.push([sample.ts - 1, null]); map.push(-1) }
+    const value = pick(sample)
+    data.push([sample.ts, value])
+    map.push(index)
+  })
+  return { data, map }
+}
+function limitStepSeries(field: 'centerLine' | 'upperControlLimit' | 'lowerControlLimit' | 'rangeCenter' | 'rangeUpperControlLimit' | 'rangeLowerControlLimit',
+  name: string, color: string) {
   return {
-    center: latest?.centerLine ?? chart?.centerLine ?? null,
-    ucl: latest?.upperControlLimit ?? chart?.upperControlLimit ?? null,
-    lcl: latest?.lowerControlLimit ?? chart?.lowerControlLimit ?? null,
-    rangeCenter: latest?.rangeCenter ?? chart?.rangeCenter ?? null,
-    rangeUcl: latest?.rangeUpperControlLimit ?? chart?.rangeUpperControlLimit ?? null,
-    rangeLcl: latest?.rangeLowerControlLimit ?? chart?.rangeLowerControlLimit ?? null
+    name, type: 'line' as const, step: 'end' as const, showSymbol: false, silent: true,
+    data: samples.value.map(sample => [sample.ts, sample[field] ?? null]),
+    lineStyle: { color, type: 'dashed' as const, width: 1 }, tooltip: { show: false }, z: 1
   }
 }
 function renderCharts() {
   if (!meanChartRef.value || !rangeChartRef.value) return
   if (!meanChart) meanChart = echarts.init(meanChartRef.value)
   if (!rangeChart) rangeChart = echarts.init(rangeChartRef.value)
+  if (!meanClickBound && meanChart) { onChartClick(meanChart, 'mean'); meanClickBound = true }
+  if (!rangeClickBound && rangeChart) { onChartClick(rangeChart, 'range'); rangeClickBound = true }
   const p = chartPalette()
   const chart = selectedChart.value
-  const limits = chartLimits()
-  const meanData = samples.value.map(sample => [sample.ts, sample.mean])
-  const rangeData = samples.value.map(sample => [sample.ts, sample.range])
-  const violatingMeans = samples.value.filter(sample => sample.ruleCodes.length > 0).map(sample => ({ coord: [sample.ts, sample.mean], value: tr('spc.violationMark') }))
-  const violatingRanges = samples.value.filter(sample => sample.ruleCodes.includes('RangeBeyondLimit')).map(sample => ({ coord: [sample.ts, sample.range], value: tr('spc.violationMark') }))
-  const markLines = (center: number | null, ucl: number | null, lcl: number | null) => ({
-    silent: true, symbol: 'none', animation: false,
-    data: [
-      ...(ucl == null ? [] : [{ yAxis: ucl, name: 'UCL', lineStyle: { color: '#e03131', type: 'dashed' as const } }]),
-      ...(center == null ? [] : [{ yAxis: center, name: 'CL', lineStyle: { color: '#2f9e44', type: 'dashed' as const } }]),
-      ...(lcl == null ? [] : [{ yAxis: lcl, name: 'LCL', lineStyle: { color: '#e03131', type: 'dashed' as const } }])
-    ],
-    label: { formatter: '{b}', position: 'end' as const, fontSize: 10, color: p.text, backgroundColor: p.annotationBg, padding: [2, 4], borderRadius: 3 }
-  })
+  const meanPlot = buildPlotData(sample => sample.mean)
+  const rangePlot = buildPlotData(sample => sample.rangeValid ? sample.range : null)
+  meanClickMap = meanPlot.map
+  rangeClickMap = rangePlot.map
+  // 极差规则只标在极差图；两类规则同时命中时各自独立标记。
+  const violatingMeans = samples.value
+    .filter(sample => sampleCodes(sample).some(code => code !== 'RangeBeyondLimit'))
+    .map(sample => ({ coord: [sample.ts, sample.mean], value: tr('spc.violationMark') }))
+  const violatingRanges = samples.value
+    .filter(sample => sampleCodes(sample).includes('RangeBeyondLimit'))
+    .map(sample => ({ coord: [sample.ts, sample.range], value: tr('spc.violationMark') }))
   const axisStyle = { axisLabel: { color: p.muted }, splitLine: { lineStyle: { color: p.split } }, nameTextStyle: { color: p.muted } }
   const base = {
     textStyle: { color: p.text },
@@ -340,26 +478,75 @@ function renderCharts() {
     dataZoom: [{ type: 'inside' as const }, { type: 'slider' as const, height: 16, bottom: 8, ...p.zoom }],
     animation: false
   }
+  const markPoint = (data: { coord: number[]; value: string }[]) => ({
+    symbolSize: 34, data, itemStyle: { color: '#e03131' }, label: { fontSize: 9, color: '#fff' }
+  })
   meanChart.setOption({
     ...base,
     title: { text: tr('spc.meanChart'), left: 10, top: 2, textStyle: { fontSize: 13, fontWeight: 'normal', color: p.text } },
     yAxis: { type: 'value' as const, name: chart?.unit ?? '', scale: true, ...axisStyle },
-    series: [{
-      name: tr('spc.mean'), type: 'line' as const, showSymbol: true, symbolSize: 5, data: meanData,
-      lineStyle: { width: 1.5 }, markLine: markLines(limits.center, limits.ucl, limits.lcl),
-      markPoint: { symbolSize: 34, data: violatingMeans, itemStyle: { color: '#e03131' }, label: { fontSize: 9, color: '#fff' } }
-    }]
-  }, true)
+    series: [
+      limitStepSeries('upperControlLimit', 'UCL', '#e03131'),
+      limitStepSeries('centerLine', 'CL', '#2f9e44'),
+      limitStepSeries('lowerControlLimit', 'LCL', '#e03131'),
+      {
+        name: tr('spc.mean'), type: 'line' as const, showSymbol: true, symbolSize: 5, data: meanPlot.data,
+        lineStyle: { width: 1.5 }, z: 3, markPoint: markPoint(violatingMeans)
+      }
+    ]
+  } as echarts.EChartsOption, true)
   rangeChart.setOption({
     ...base,
     title: { text: tr('spc.rangeChart'), left: 10, top: 2, textStyle: { fontSize: 13, fontWeight: 'normal', color: p.text } },
     yAxis: { type: 'value' as const, name: chart?.unit ?? '', scale: true, ...axisStyle },
-    series: [{
-      name: tr('spc.rangeValue'), type: 'line' as const, showSymbol: true, symbolSize: 5, data: rangeData,
-      lineStyle: { width: 1.5 }, markLine: markLines(limits.rangeCenter, limits.rangeUcl, limits.rangeLcl),
-      markPoint: { symbolSize: 34, data: violatingRanges, itemStyle: { color: '#e03131' }, label: { fontSize: 9, color: '#fff' } }
-    }]
-  }, true)
+    series: [
+      limitStepSeries('rangeUpperControlLimit', 'R-UCL', '#e03131'),
+      limitStepSeries('rangeCenter', 'R-CL', '#2f9e44'),
+      limitStepSeries('rangeLowerControlLimit', 'R-LCL', '#e03131'),
+      {
+        name: tr('spc.rangeValue'), type: 'line' as const, showSymbol: true, symbolSize: 5, data: rangePlot.data,
+        lineStyle: { width: 1.5 }, z: 3, markPoint: markPoint(violatingRanges)
+      }
+    ]
+  } as echarts.EChartsOption, true)
+}
+
+function openReview(sample: SpcSample) {
+  detailSample.value = sample
+  detailValues.value = (() => {
+    try {
+      const parsed = JSON.parse(sample.valuesJson)
+      return Array.isArray(parsed) ? parsed.filter((value): value is number => typeof value === 'number' && Number.isFinite(value)) : []
+    } catch { return [] }
+  })()
+  const rules = sampleCodes(sample)
+  detailRules.value = rules
+  const index = samples.value.findIndex(row => row.id === sample.id)
+  const window = rules.includes('EightOnOneSide') ? 8 : rules.includes('FourOfFiveBeyond1Sigma') ? 5
+    : rules.includes('TwoOfThreeBeyond2Sigma') ? 3 : 1
+  const participants: { ts: number; mean: number; range: number; rangeValid: boolean; codes: SpcViolationRule[] }[] = []
+  for (let i = index; i >= 0 && participants.length < window; i--) {
+    const row = samples.value[i]
+    if (i !== index && row.gapBefore) break
+    participants.unshift({ ts: row.ts, mean: row.mean, range: row.range, rangeValid: row.rangeValid, codes: sampleCodes(row) })
+  }
+  detailParticipants.value = participants
+  detailOpen.value = true
+}
+function onChartClick(instance: echarts.ECharts, which: 'mean' | 'range') {
+  instance.on('click', params => {
+    const hit = params as { componentType?: string; dataIndex?: number; data?: { coord?: number[] } }
+    let sample: SpcSample | undefined
+    if (hit.componentType === 'markPoint' && hit.data?.coord?.length) {
+      const ts = hit.data.coord[0]
+      sample = samples.value.find(row => row.ts === ts)
+    } else {
+      const map = which === 'mean' ? meanClickMap : rangeClickMap
+      const index = map[hit.dataIndex ?? -1] ?? -1
+      if (index >= 0) sample = samples.value[index]
+    }
+    if (sample) openReview(sample)
+  })
 }
 
 function onAreaChange() {
@@ -392,6 +579,8 @@ function openChart(chart?: SpcChart) {
   chartForm.ruleFourOfFiveBeyond1Sigma = chart?.ruleFourOfFiveBeyond1Sigma ?? true
   chartForm.ruleEightOnOneSide = chart?.ruleEightOnOneSide ?? true
   chartForm.ruleRangeBeyondLimit = chart?.ruleRangeBeyondLimit ?? true
+  chartForm.alarmDuringBaseline = chart?.alarmDuringBaseline ?? false
+  chartForm.formalAlarmLevel = chart?.formalAlarmLevel === 'Info' ? null : (chart?.formalAlarmLevel ?? null)
   chartForm.description = chart?.description ?? ''
   dialogError.value = ''
   chartDialog.value = true
@@ -415,7 +604,8 @@ async function saveChart() {
       ruleBeyond3Sigma: chartForm.ruleBeyond3Sigma, ruleTwoOfThreeBeyond2Sigma: chartForm.ruleTwoOfThreeBeyond2Sigma,
       ruleFourOfFiveBeyond1Sigma: chartForm.ruleFourOfFiveBeyond1Sigma,
       ruleEightOnOneSide: chartForm.ruleEightOnOneSide, ruleRangeBeyondLimit: chartForm.ruleRangeBeyondLimit,
-      description: chartForm.description.trim(), revision: chartForm.revision
+      description: chartForm.description.trim(), revision: chartForm.revision,
+      alarmDuringBaseline: chartForm.alarmDuringBaseline, formalAlarmLevel: chartForm.formalAlarmLevel
     }
     const saved = chartForm.id ? await spcApi.update(chartForm.id, input) : await spcApi.create(input)
     chartDialog.value = false
@@ -481,6 +671,8 @@ onUnmounted(() => {
   rangeChart?.dispose()
   meanChart = null
   rangeChart = null
+  meanClickBound = false
+  rangeClickBound = false
 })
 </script>
 
@@ -489,5 +681,7 @@ onUnmounted(() => {
 .spc-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
 .panel-subtitle { margin: 14px 0 6px; font-weight: 600; }
 .spc-chart { width: 100%; height: 300px; margin-top: 6px; }
+.review-block { margin-top: 8px; }
+.review-block .panel-subtitle { margin: 6px 0 4px; font-size: 13px; }
 .link { color: var(--el-color-primary); text-decoration: none; }
 </style>

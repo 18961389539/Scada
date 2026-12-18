@@ -33,7 +33,9 @@ public static class ReportExcel
         for (var i = 0; i < table.Columns.Count; i++)
         {
             var c = table.Columns[i];
-            sheet.Cell(header, i + 2).Value = string.IsNullOrWhiteSpace(c.Unit) ? c.Title : $"{c.Title} ({c.Unit})";
+            var title = string.IsNullOrWhiteSpace(c.Unit) ? c.Title : $"{c.Title} ({c.Unit})";
+            // 计算快照列含估算/跳过：在列头明示，避免归档件把估算成分当成实测。
+            sheet.Cell(header, i + 2).Value = c.ContainsEstimate ? title + " · " + L("含估算/跳过") : title;
         }
         sheet.Row(header).Style.Font.Bold = true; sheet.Row(header).Style.Fill.BackgroundColor = XLColor.FromHtml("#E8EEF7");
         var row = header + 1;
@@ -142,7 +144,10 @@ public static class ReportPdf
                 canvas.DrawRect(margin, y, labelWidth + cols.Count * colWidth, rowHeight, fill);
                 Cell(L(table.Period == ReportPeriod.Month ? "日期" : "时段"), margin, labelWidth, y, bold, false);
                 for (var i = 0; i < cols.Count; i++)
-                    Cell(string.IsNullOrWhiteSpace(cols[i].Unit) ? cols[i].Title : $"{cols[i].Title}({cols[i].Unit})", margin + labelWidth + i * colWidth, colWidth, y, bold, false);
+                {
+                    var header = string.IsNullOrWhiteSpace(cols[i].Unit) ? cols[i].Title : $"{cols[i].Title}({cols[i].Unit})";
+                    Cell(cols[i].ContainsEstimate ? header + " · " + L("含估算/跳过") : header, margin + labelWidth + i * colWidth, colWidth, y, bold, false);
+                }
                 y += rowHeight;
                 foreach (var row in all.Skip(rs).Take(rowsPerPage))
                 {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Scada.Core.Entities;
 
 namespace Scada.Core.Models;
@@ -29,16 +30,20 @@ public static class SpcMath
     };
 
     public static SpcLimits? ComputeLimits(
-        IReadOnlyList<double> means, IReadOnlyList<double> ranges, SpcChartType chartType, int subgroupSize)
+        IReadOnlyList<double> means, IReadOnlyList<double> ranges, SpcChartType chartType, int subgroupSize,
+        IReadOnlyList<bool>? rangeValid = null)
     {
         if (means.Count == 0 || means.Count != ranges.Count) return null;
+        // 缺口恢复首点的移动极差没有可比前值；这类点既不进 MRbar，也不进 Rbar。
+        bool IsValid(int i) => rangeValid is null || (i < rangeValid.Count && rangeValid[i]);
         var center = means.Average();
         if (chartType == SpcChartType.Individuals)
         {
-            // 单值图用移动极差：第一个点没有前值，Range 为 0，不参与 MRbar。
             if (means.Count < 2) return null;
-            var moving = ranges.Skip(1).ToArray();
-            if (moving.Length == 0 || moving.Any(x => !double.IsFinite(x) || x < 0)) return null;
+            var moving = Enumerable.Range(1, means.Count - 1)
+                .Where(i => IsValid(i) && double.IsFinite(ranges[i]) && ranges[i] >= 0)
+                .Select(i => ranges[i]).ToArray();
+            if (moving.Length == 0) return null;
             var mrBar = moving.Average();
             if (mrBar <= 0) return null;
             var sigma = mrBar / D2(2);
@@ -48,7 +53,7 @@ public static class SpcMath
         else
         {
             if (means.Count < 2) return null;
-            var validRanges = ranges.Where(x => double.IsFinite(x) && x >= 0).ToArray();
+            var validRanges = ranges.Where((x, i) => IsValid(i) && double.IsFinite(x) && x >= 0).ToArray();
             if (validRanges.Length == 0) return null;
             var rBar = validRanges.Average();
             if (rBar <= 0) return null;
@@ -69,19 +74,24 @@ public static class SpcMath
         return (null, null);
     }
 
-    // 判异规则按“当前点”和最近若干点评估；返回当前样本命中的规则。
+    // 判异规则按“当前点”和最近若干点评估；gapBefore 标记采样缺口，连续型规则只在缺口后的当前段内计数。
     public static IReadOnlyList<SpcViolationRule> Evaluate(
-        IReadOnlyList<double> means, IReadOnlyList<double> ranges, SpcLimits limits, SpcChart chart)
+        IReadOnlyList<double> means, IReadOnlyList<double> ranges, SpcLimits limits, SpcChart chart,
+        IReadOnlyList<bool>? gapBefore = null, IReadOnlyList<bool>? rangeValid = null)
     {
         var result = new List<SpcViolationRule>();
         if (means.Count == 0) return result;
         var sigma = (limits.UpperControlLimit - limits.CenterLine) / 3;
         if (sigma <= 0) return result;
 
+        var runStart = 0;
+        if (gapBefore is not null)
+            for (var i = means.Count - 1; i >= 1; i--)
+                if (i < gapBefore.Count && gapBefore[i]) { runStart = i; break; }
         var current = means[^1];
-        var last3 = means.TakeLast(3).ToArray();
-        var last5 = means.TakeLast(5).ToArray();
-        var last8 = means.TakeLast(8).ToArray();
+        var last3 = means.Skip(runStart).TakeLast(3).ToArray();
+        var last5 = means.Skip(runStart).TakeLast(5).ToArray();
+        var last8 = means.Skip(runStart).TakeLast(8).ToArray();
 
         if (chart.RuleBeyond3Sigma && (current > limits.UpperControlLimit || current < limits.LowerControlLimit))
             result.Add(SpcViolationRule.Beyond3Sigma);
@@ -102,10 +112,13 @@ public static class SpcMath
             if (last8.All(x => x > limits.CenterLine) || last8.All(x => x < limits.CenterLine))
                 result.Add(SpcViolationRule.EightOnOneSide);
         }
-        if (chart.RuleRangeBeyondLimit && ranges.Count > 0 &&
+        var lastIndex = ranges.Count - 1;
+        var currentRangeValid = lastIndex >= 0 && (rangeValid is null ||
+            (lastIndex < rangeValid.Count && rangeValid[lastIndex]));
+        if (chart.RuleRangeBeyondLimit && currentRangeValid &&
             limits.RangeUpperControlLimit is double rangeUpper && limits.RangeLowerControlLimit is double rangeLower)
         {
-            var currentRange = ranges[^1];
+            var currentRange = ranges[lastIndex];
             if (currentRange > rangeUpper || currentRange < rangeLower)
                 result.Add(SpcViolationRule.RangeBeyondLimit);
         }
@@ -141,4 +154,43 @@ public static class SpcRuleText
         SpcViolationRule.RangeBeyondLimit => "Range beyond the control limit",
         _ => rule.ToString()
     };
+
+    private static string Num(double value) => value.ToString("0.####", CultureInfo.InvariantCulture);
+
+    // 报警详情必须显示真正触发规则的值：极差规则用极差与极差限，均值规则用均值与均值限。
+    public static string DetailZh(SpcViolationRule rule, double value, SpcLimits limits)
+    {
+        if (rule == SpcViolationRule.RangeBeyondLimit)
+        {
+            if (limits.RangeUpperControlLimit is double upper && value > upper)
+                return $"极差 {Num(value)}，上限 {Num(upper)}";
+            if (limits.RangeLowerControlLimit is double lower && value < lower)
+                return $"极差 {Num(value)}，下限 {Num(lower)}";
+            return $"极差 {Num(value)}";
+        }
+        if (rule == SpcViolationRule.Beyond3Sigma)
+        {
+            if (value > limits.UpperControlLimit) return $"均值 {Num(value)}，上限 {Num(limits.UpperControlLimit)}";
+            if (value < limits.LowerControlLimit) return $"均值 {Num(value)}，下限 {Num(limits.LowerControlLimit)}";
+        }
+        return $"均值 {Num(value)}";
+    }
+
+    public static string DetailEn(SpcViolationRule rule, double value, SpcLimits limits)
+    {
+        if (rule == SpcViolationRule.RangeBeyondLimit)
+        {
+            if (limits.RangeUpperControlLimit is double upper && value > upper)
+                return $"Range {Num(value)}, UCL {Num(upper)}";
+            if (limits.RangeLowerControlLimit is double lower && value < lower)
+                return $"Range {Num(value)}, LCL {Num(lower)}";
+            return $"Range {Num(value)}";
+        }
+        if (rule == SpcViolationRule.Beyond3Sigma)
+        {
+            if (value > limits.UpperControlLimit) return $"Mean {Num(value)}, UCL {Num(limits.UpperControlLimit)}";
+            if (value < limits.LowerControlLimit) return $"Mean {Num(value)}, LCL {Num(limits.LowerControlLimit)}";
+        }
+        return $"Mean {Num(value)}";
+    }
 }

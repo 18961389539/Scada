@@ -96,6 +96,50 @@ public class SpcMathTests
     }
 
     [Fact]
+    public void GapBreaksConsecutivePointRules()
+    {
+        var means = new double[] { 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8 };
+        var gaps = new bool[] { false, false, false, true, false, false, false, false };
+        var ranges = new double[8];
+        Assert.DoesNotContain(SpcViolationRule.EightOnOneSide,
+            SpcMath.Evaluate(means, ranges, Limits(), Chart(), gaps));
+        // 缺口后重新累计满 8 点时才恢复判定。
+        var resumed = new double[] { 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1 };
+        var resumedGaps = new bool[] { false, false, true, false, false, false, false, false, false, false, false };
+        Assert.Contains(SpcViolationRule.EightOnOneSide,
+            SpcMath.Evaluate(resumed, new double[9], Limits(), Chart(), resumedGaps));
+    }
+
+    [Fact]
+    public void GapMovingRangeIsExcludedFromLimits()
+    {
+        var means = new double[] { 10, 11, 12, 13 };
+        var ranges = new double[] { 0, 1, 100, 1 };
+        var valid = new[] { false, true, false, true };
+        var limits = SpcMath.ComputeLimits(means, ranges, SpcChartType.Individuals, 1, valid);
+        Assert.NotNull(limits);
+        // 缺口后的 100 不参与 MRbar；有效移动极差为 1 和 1。
+        Assert.Equal(1d, limits.RangeCenter);
+    }
+
+    [Fact]
+    public void InvalidRangeDoesNotTriggerRangeRule()
+    {
+        var rules = SpcMath.Evaluate(new double[] { 0 }, new double[] { 4 }, Limits(), Chart(),
+            null, new[] { false });
+        Assert.DoesNotContain(SpcViolationRule.RangeBeyondLimit, rules);
+    }
+
+    [Fact]
+    public void RangeRuleDetailUsesRangeAndRangeLimit()
+    {
+        var limits = Limits();
+        Assert.Contains("极差 4", SpcRuleText.DetailZh(SpcViolationRule.RangeBeyondLimit, 4, limits));
+        Assert.Contains("上限 3.267", SpcRuleText.DetailZh(SpcViolationRule.RangeBeyondLimit, 4, limits));
+        Assert.Contains("Range 4", SpcRuleText.DetailEn(SpcViolationRule.RangeBeyondLimit, 4, limits));
+    }
+
+    [Fact]
     public void DisabledRulesDoNotTrigger()
     {
         var chart = Chart();

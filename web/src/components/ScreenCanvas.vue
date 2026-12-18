@@ -427,11 +427,11 @@ function symbolSvg(node: ScreenNode): string {
   symbolCache.set(key, { raw, html }); return html
 }
 // 报警：按等级汇总（原来既然接了活动报警明细，条/统计/列表共用同一份数据）。
-function levelRank(level: string): number { return level === 'Critical' ? 3 : level === 'Warning' ? 2 : 1 }
-const alarmCounts = computed(() => { const counts: Record<string, number> = {}; for (const a of props.alarmEvents) counts[a.level] = (counts[a.level] ?? 0) + 1; return counts })
+function levelRank(level: string | null): number { return level === 'Critical' ? 3 : level === 'Warning' ? 2 : 1 }
+const alarmCounts = computed(() => { const counts: Record<string, number> = {}; for (const a of props.alarmEvents) counts[a.level ?? ''] = (counts[a.level ?? ''] ?? 0) + 1; return counts })
 const alarmTotal = computed(() => props.alarmEvents.length)
 const alarmTop = computed(() => alarmTotal.value === 0 ? '' : (['Critical', 'Warning', 'Info'].find(l => (alarmCounts.value[l] ?? 0) > 0) ?? ''))
-function alarmLevelColor(level: string): string { return level === 'Critical' ? '#e03131' : level === 'Warning' ? '#f59f00' : '#4c91ff' }
+function alarmLevelColor(level: string | null): string { return level === 'Critical' ? '#e03131' : level === 'Warning' ? '#f59f00' : '#4c91ff' }
 function formatTs(ts: number): string { return new Date(ts).toLocaleTimeString(locale.value, { hour12: false }) }
 function truncate(text: string, width: number): string { const max = Math.max(4, Math.floor((width - 40) / 7)); return text.length > max ? text.slice(0, max - 1) + '…' : text }
 function alarmRows(node: ScreenNode): AlarmEvent[] {

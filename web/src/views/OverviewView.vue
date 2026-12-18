@@ -489,7 +489,7 @@ function needsAttention(alarm: AlarmEvent): boolean {
 }
 const attentionAlarms = computed(() =>
   [...alarms.value.filter(needsAttention)]
-    .sort((a, b) => Number(!!a.ackTs) - Number(!!b.ackTs) || (levelRank[a.level] ?? 9) - (levelRank[b.level] ?? 9) || b.startTs - a.startTs)
+    .sort((a, b) => Number(!!a.ackTs) - Number(!!b.ackTs) || (levelRank[a.level ?? ''] ?? 9) - (levelRank[b.level ?? ''] ?? 9) || b.startTs - a.startTs)
     .slice(0, 10)
 )
 // 数字取服务端全量统计；summary 拉取失败时退回「已加载这部分」的估算，至少不会显示 0

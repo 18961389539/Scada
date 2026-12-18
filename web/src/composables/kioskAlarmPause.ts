@@ -6,7 +6,7 @@ const RELEASE_ACTIONS = new Set(['recover', 'ack', 'shelve', 'suppress'])
 /** 活动且未确认、未暂挂/抑制的紧急或警告，会让 Kiosk 保持横幅并暂停轮播。 */
 export function isBlockingKioskAlarm(alarm: Pick<AlarmEvent, 'level' | 'endTs' | 'ackTs' | 'shelved' | 'suppressed' | 'simulated'>): boolean {
   if (alarm.simulated) return false
-  if (!BLOCKING_LEVELS.has(alarm.level)) return false
+  if (!BLOCKING_LEVELS.has(alarm.level ?? '')) return false
   if (alarm.endTs != null || alarm.ackTs != null) return false
   if (alarm.shelved || alarm.suppressed) return false
   return true
@@ -27,7 +27,7 @@ export function emptyKioskAlarmPause(): KioskAlarmPauseState {
 /** 演练报警不阻断轮播，但可单独提示。 */
 export function isDrillKioskAlarm(alarm: Pick<AlarmEvent, 'level' | 'endTs' | 'ackTs' | 'shelved' | 'suppressed' | 'simulated'>): boolean {
   if (!alarm.simulated) return false
-  if (!BLOCKING_LEVELS.has(alarm.level)) return false
+  if (!BLOCKING_LEVELS.has(alarm.level ?? '')) return false
   if (alarm.endTs != null || alarm.ackTs != null) return false
   if (alarm.shelved || alarm.suppressed) return false
   return true

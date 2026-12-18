@@ -13,7 +13,9 @@ using Scada.Engine.History;
 
 namespace Scada.Engine.Reports;
 
-public sealed record ReportColumnHeader(string Key, string Title, string? Unit, int Decimals, ReportColumnKind Kind);
+// TagId/JobId 随表头一起归档：预览与归档查看时能把“哪一列缺数”直接定位到测点或计算任务。
+// ContainsEstimate 仅对计算快照列有意义：该列计入的周期里含估算（保持/按零）或跳过成分，报表据此在列上标注。
+public sealed record ReportColumnHeader(string Key, string Title, string? Unit, int Decimals, ReportColumnKind Kind, int? TagId = null, int? JobId = null, bool ContainsEstimate = false);
 public sealed record ReportRow(string Label, long From, long To, double?[] Values);
 public sealed record ReportColumnCoverage(string Key, double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours);
 public sealed record ReportRowCoverage(string Label, long From, long To, double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours);
@@ -259,7 +261,7 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var jobIds = columns.Where(c => c.Kind == ReportColumnKind.CalcSnapshot).Select(c => c.JobId!.Value).Distinct().ToArray();
         var snapshots = jobIds.Length == 0 ? [] : (await runtime.CalcJobSnapshots.AsNoTracking().Where(x => jobIds.Contains(x.JobId) && x.PeriodStartTs >= from && x.PeriodStartTs < to).ToListAsync(ct))
-            .Select(x => (x.JobId, x.PeriodStartTs, x.IncludesSimulation, Values: JsonSerializer.Deserialize<Dictionary<string, double>>(x.ValuesJson) ?? new())).ToList();
+            .Select(x => (x.JobId, x.PeriodStartTs, x.IncludesSimulation, x.HoldSec, x.ZeroSec, x.SkipSec, Values: JsonSerializer.Deserialize<Dictionary<string, double>>(x.ValuesJson) ?? new())).ToList();
         var snapshotsByJob = snapshots.GroupBy(snapshot => snapshot.JobId)
             .ToDictionary(group => group.Key, group => group.OrderBy(snapshot => snapshot.PeriodStartTs).ToList());
         List<(long StartTs, AlarmLevel Level, int? TagId, int? DeviceId, bool Simulated)> alarms = [];
@@ -343,6 +345,12 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
             };
         }
 
+        // 计算快照列：该列计入的周期里只要有一个含估算（保持/按零）或跳过成分，就在列头标注“含估算/跳过”。
+        bool ColumnContainsEstimate(ReportColumn c) => c.Kind == ReportColumnKind.CalcSnapshot
+            && (snapshotsByJob.GetValueOrDefault(c.JobId!.Value) ?? [])
+                .Any(s => s.Values.ContainsKey(c.Output!) && (c.IncludeSimulated || !s.IncludesSimulation)
+                    && (s.HoldSec > 0 || s.ZeroSec > 0 || s.SkipSec > 0));
+
         void ApplyFormulas(double?[] values)
         {
             for (var i = 0; i < columns.Count; i++)
@@ -385,7 +393,7 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
             _ => result.Any(r => r.Values[columns.IndexOf(c)] is not null) ? result.Sum(r => r.Values[columns.IndexOf(c)] ?? 0) : (double?)null
         }).ToArray();
         ApplyFormulas(summary);
-        var headers = columns.Select(c => new ReportColumnHeader(c.Key, c.Title, c.Unit, c.Decimals, c.Kind)).ToList();
+        var headers = columns.Select(c => new ReportColumnHeader(c.Key, c.Title, c.Unit, c.Decimals, c.Kind, c.TagId, c.JobId, ColumnContainsEstimate(c))).ToList();
         var coverage = MeasureCoverage(columns, result, from, to, zone, hourlyByTag, raw);
         var rawTagIds = gapSeries.Select(s => s.TagId).ToHashSet();
         var averageTags = columns.Where(c => c.TagId is int && c.Kind is ReportColumnKind.TagAvg or ReportColumnKind.TagMax or ReportColumnKind.TagMin)

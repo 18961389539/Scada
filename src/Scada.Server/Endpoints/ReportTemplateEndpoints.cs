@@ -16,6 +16,9 @@ namespace Scada.Server.Endpoints;
 public sealed record ReportTemplateRequest(string Name, ReportPeriod Period, int AreaId, string? ShiftStarts, List<ReportColumn>? Columns,
     bool ScheduleEnabled, int? ScheduleDelayMin, int? EmailChannelId, string? EmailRecipients, long Revision = 0);
 public sealed record ReportGenerateRequest(long? At);
+// 生成前预览：服务端解析出的目标周期起止与将产生的版本号，供确认框展示（周期与版本以服务端为准）。
+// FromText/ToText 按工厂时区格式化，异地查看时与实际划界一致。
+public sealed record ReportGeneratePreview(string PeriodKey, long FromTs, long ToTs, string FromText, string ToText, int Version, int ExistingVersions);
 
 // 报表模板与归档：模板按区域 Configure 管理（差分审计）；生成需 Configure；查看/下载需区域 View。
 // 已生成报表只追加不修改：无修改/删除接口，下载时校验 SHA256。
@@ -73,6 +76,20 @@ public static class ReportTemplateEndpoints
             }
             catch (ReportTemplateException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        // 生成前预览：目标周期（默认上一个完整周期）的起止与将产生的版本号由服务端解析并返回，
+        // 避免前端用“页面已加载的归档数”推断，异地/分页场景下与实际归档不一致。
+        templates.MapGet("/{id:int}/generate-preview", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ReportArchiveService archive, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var template = await db.ReportTemplates.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (template is null) return Results.NotFound();
+            if (!(await http.GetAccessAsync()).Has(Permission.Configure, template.AreaId))
+                return await Audit.ForbidAsync(http, $"预览生成报表 #{id}", "无权生成该区域的报表", "ReportTemplate", id);
+            var (key, from, to) = ReportPeriods.Previous(template.Period, template.ShiftStarts, ScadaTime.NowMs(), archive.Zone);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var existing = await runtime.ReportRuns.AsNoTracking().Where(x => x.TemplateId == id && x.PeriodKey == key).MaxAsync(x => (int?)x.Version, ct) ?? 0;
+            return Results.Ok(new ReportGeneratePreview(key, from, to, LocalText(from, archive.Zone), LocalText(to, archive.Zone), existing + 1, existing));
+        }).RequireAuthorization(AccessPolicies.Configure).Produces<ReportGeneratePreview>();
 
         var runs = app.MapGroup("/api/report-runs").RequireAuthorization();
         runs.MapGet("", async (int? templateId, int? take, long? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -127,6 +144,10 @@ public static class ReportTemplateEndpoints
     }
 
     internal static string FileName(ReportRun run, string ext) => $"{run.TemplateName}_{run.PeriodKey.Replace(':', '-').Replace(' ', '_')}_v{run.Version}.{ext}";
+
+    // 周期起止按工厂时区、中性数字格式呈现，异地查看时与后端划界一致。
+    private static string LocalText(long ts, TimeZoneInfo zone) =>
+        TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), zone).ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
     private static async Task<IResult> SaveAsync(int? id, ReportTemplateRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ReportTemplateCommandService commands, CancellationToken ct)
     {

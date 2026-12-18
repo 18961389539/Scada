@@ -23,10 +23,14 @@ import type {
   AlarmRuleInput,
   Asset,
   AssetInput,
+  AssetMaintenanceView,
   AssetStatus,
   AuthUser,
+  GeneratedWorkOrder,
   Device,
   DeviceInput,
+  MaintenancePlan,
+  MaintenancePlanInput,
   MaintenanceWorkOrder,
   QualityDefectCode,
   QualityDefectCodeInput,
@@ -451,9 +455,9 @@ export const commandApi = {
 }
 
 export const reportApi = {
-  query: async (params: { type: string; from?: number; to?: number; tagIds: number[] }) =>
+  query: async (params: { type: string; from?: string | number; to?: string | number; tagIds: number[] }) =>
     (await http.get<ReportResult>('/reports', { params: { ...params, tagIds: params.tagIds.join(',') } })).data,
-  export: async (params: { type: string; from?: number; to?: number; tagIds: number[] }) =>
+  export: async (params: { type: string; from?: string | number; to?: string | number; tagIds: number[] }) =>
     (
       await http.get('/reports/export', {
         params: { ...params, tagIds: params.tagIds.join(',') },
@@ -472,19 +476,21 @@ export const assetApi = {
     (await http.get<Asset[]>('/assets', { params })).data,
   create: async (input: AssetInput) => (await http.post<Asset>('/assets', input)).data,
   update: async (id: number, input: AssetInput) => (await http.put<Asset>(`/assets/${id}`, input)).data,
-  remove: async (id: number) => http.delete(`/assets/${id}`)
+  remove: async (id: number) => http.delete(`/assets/${id}`),
+  maintenance: async (id: number) => (await http.get<AssetMaintenanceView>(`/assets/${id}/maintenance`)).data
 }
 
 export const workOrderApi = {
   list: async (params?: {
     search?: string; status?: WorkOrderStatus; type?: WorkOrderType; priority?: WorkOrderPriority
-    assetId?: number; areaId?: number; take?: number
+    assetId?: number; areaId?: number; overdue?: boolean; take?: number
   }) => (await http.get<MaintenanceWorkOrder[]>('/work-orders', { params })).data,
   create: async (input: WorkOrderInput) => (await http.post<MaintenanceWorkOrder>('/work-orders', input)).data,
   update: async (id: number, input: WorkOrderInput) => (await http.put<MaintenanceWorkOrder>(`/work-orders/${id}`, input)).data,
   remove: async (id: number) => http.delete(`/work-orders/${id}`),
-  setStatus: async (id: number, input: { status: WorkOrderStatus; resolution?: string; downtimeMinutes?: number; note?: string }) =>
-    (await http.post<MaintenanceWorkOrder>(`/work-orders/${id}/status`, input)).data,
+  setStatus: async (id: number, input: {
+    status: WorkOrderStatus; resolution?: string; downtimeMinutes?: number; note?: string; restoreStatus?: AssetStatus
+  }) => (await http.post<MaintenanceWorkOrder>(`/work-orders/${id}/status`, input)).data,
   parts: async (id: number) => (await http.get<SparePartMovement[]>(`/work-orders/${id}/parts`)).data,
   issuePart: async (id: number, input: { partId: number; quantity: number; note?: string }) =>
     (await http.post<{ partId: number; stock: number }>(`/work-orders/${id}/parts`, input)).data
@@ -499,6 +505,16 @@ export const sparePartApi = {
   movements: async (id: number) => (await http.get<SparePartMovement[]>(`/spare-parts/${id}/movements`)).data,
   addMovement: async (id: number, input: { type: SparePartMovementType; quantity: number; note?: string; workOrderId?: number | null }) =>
     (await http.post<SparePart>(`/spare-parts/${id}/movements`, input)).data
+}
+
+export const maintenancePlanApi = {
+  createForAsset: async (assetId: number, input: MaintenancePlanInput) =>
+    (await http.post<MaintenancePlan>(`/maintenance-plans/for-asset/${assetId}`, input)).data,
+  update: async (id: number, input: MaintenancePlanInput) =>
+    (await http.put<MaintenancePlan>(`/maintenance-plans/${id}`, input)).data,
+  remove: async (id: number) => http.delete(`/maintenance-plans/${id}`),
+  generateOrder: async (id: number) =>
+    (await http.post<GeneratedWorkOrder>(`/maintenance-plans/${id}/order`)).data
 }
 
 export const spcApi = {
@@ -525,7 +541,8 @@ export const qualityApi = {
   inspections: async (params: {
     search?: string; sn?: string; batchNo?: string; product?: string; result?: QualityResult
     defectCodeId?: number; areaId?: number; deviceId?: number; productId?: number; processUnitId?: number
-    dispositionStatus?: QualityDispositionState; from?: number; to?: number
+    dispositionStatus?: QualityDispositionState; dispositionOpen?: boolean; dispositionOverdue?: boolean
+    allTime?: boolean; from?: number; to?: number
     page?: number; pageSize?: number; includeDeleted?: boolean
   }) => (await http.get<QualityInspectionPage>('/quality/inspections', { params })).data,
   createInspection: async (input: QualityInspectionInput) =>

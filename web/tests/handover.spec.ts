@@ -133,3 +133,29 @@ test('handover marks failed sections, keeps counts honest, and links alarm cohor
   expect(page.url()).toContain('simulated=false')
   await expect(page.locator('[data-test="alarm-simulated-filter"]')).toBeVisible()
 })
+test('capture exception links carry the attempt id so a missing SN can still be located', async ({ page, request }) => {
+  const session = await auth(request)
+  await page.route(url => url.pathname === '/api/alarms', route => route.fulfill({ json: [] }))
+  await page.route(url => url.pathname === '/api/alarms/summary', route => route.fulfill({
+    json: { unack: 0, rtnUnack: 0, shelved: 0, suppressed: 0, outOfServiceRules: 0, simulatedUnack: 0 }
+  }))
+  const attemptId = '11111111-1111-1111-1111-111111111111'
+  await page.route(url => url.pathname === '/api/traceability/attempts', route => route.fulfill({
+    json: {
+      total: 1, page: 1, pageSize: 200,
+      items: [{
+        id: attemptId, jobId: 1, jobName: 'A工位', areaId: 1, deviceId: null, sn: null,
+        startedAt: '2026-10-01T08:00:00Z', closedAt: null, reply: 0, acknowledged: false,
+        failureKind: 'MissingSn', awaitingPlc: true, duplicateOfRecordId: null, windowDays: null, error: '缺少 SN'
+      }]
+    }
+  }))
+  await signIn(page, session)
+  await page.goto('/handover')
+  const link = page.locator('[data-test="handover-capture-exception-link"]')
+  await expect(link).toBeVisible()
+  await expect(link).toContainText('缺少 SN')
+  const href = await link.getAttribute('href')
+  expect(href).toContain(`attemptId=${attemptId}`)
+  expect(href).toContain('tab=attempts')
+})

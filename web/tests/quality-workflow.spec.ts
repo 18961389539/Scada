@@ -83,6 +83,8 @@ test('dashboard device drill opens inspection records with the same filters', as
   await page.goto('/quality')
   await page.getByRole('tab', { name: '质量看板' }).click()
   await expect(page.locator('[data-test="quality-first-pass-yield"]')).toBeVisible()
+  await expect(page.locator('[data-test="quality-product-final-yield"]')).toBeVisible()
+  await expect(page.locator('[data-test="quality-open-all-kpi"]')).toBeVisible()
   await expect(page.locator('[data-test="quality-by-process-unit"]')).toBeVisible()
   const row = page.locator('[data-test="quality-by-device"] .el-table__row').filter({ hasText: device.name }).first()
   await expect(row).toBeVisible()
@@ -90,6 +92,69 @@ test('dashboard device drill opens inspection records with the same filters', as
   await expect(page.getByRole('tab', { name: '检验记录' })).toHaveClass(/is-active/)
   await expect(page.locator('[data-test="quality-device-filter"]')).toContainText(device.name)
   await expect(page.locator('[data-test="quality-records"]')).toContainText(device.name)
+})
+
+test('dashboard open and overdue cards drill into the same disposition scope', async ({ page, request }) => {
+  const { session, area, product } = await setup(page, request)
+  const defect = await createDefect(request, session.headers)
+  const recentSn = unique('OPEN-R')
+  const oldSn = unique('OPEN-O')
+  const recent = await apiPost(request, session.headers, '/api/quality/inspections', {
+    sn: recentSn, batchNo: 'B-OPEN', product: product.name, productId: product.id, areaId: area.id,
+    deviceId: null, tagId: null, result: 'Failed', defectCodeId: defect.id, inspector: 'admin', ts: Date.now(), note: ''
+  })
+  const old = await apiPost(request, session.headers, '/api/quality/inspections', {
+    sn: oldSn, batchNo: 'B-OPEN', product: product.name, productId: product.id, areaId: area.id,
+    deviceId: null, tagId: null, result: 'Failed', defectCodeId: defect.id, inspector: 'admin',
+    ts: Date.now() - 40 * 86400000, note: ''
+  })
+  for (const id of [recent.id, old.id]) {
+    await apiPost(request, session.headers, `/api/quality/inspections/${id}/disposition`, {
+      owner: 'admin', basis: '看板下钻试验', dueTs: Date.now() - 3600000
+    })
+  }
+
+  await page.goto('/quality')
+  await page.getByRole('tab', { name: '质量看板' }).click()
+  await page.locator('[data-test="quality-dashboard-product"]').click()
+  await page.locator('.el-select-dropdown:visible .el-select-dropdown__item').filter({ hasText: product.name }).click()
+  await expect(page.locator('[data-test="quality-pending-kpi"]')).toContainText('1')
+  await expect(page.locator('[data-test="quality-open-all-kpi"]')).toContainText('2')
+  await expect(page.locator('[data-test="quality-overdue-kpi"]')).toContainText('1')
+  await expect(page.locator('[data-test="quality-overdue-all-kpi"]')).toContainText('2')
+
+  await page.locator('[data-test="quality-pending-kpi"]').click()
+  await expect(page.getByRole('tab', { name: '检验记录' })).toHaveClass(/is-active/)
+  await expect(page.locator('[data-test="quality-open-filter"]')).toBeVisible()
+  await expect(page.locator('[data-test="quality-records"]')).toContainText(recentSn)
+  await expect(page.locator('[data-test="quality-records"]')).not.toContainText(oldSn)
+
+  await page.getByRole('tab', { name: '质量看板' }).click()
+  await page.locator('[data-test="quality-open-all-kpi"]').click()
+  await expect(page.locator('[data-test="quality-all-time-filter"]')).toBeVisible()
+  await expect(page.locator('[data-test="quality-records"]')).toContainText(recentSn)
+  await expect(page.locator('[data-test="quality-records"]')).toContainText(oldSn)
+})
+
+test('standard load failure keeps entered content and blocks a pass result', async ({ page, request }) => {
+  const { session, area, product, unit } = await setup(page, request)
+  const sn = unique('STD-FAIL')
+  await apiPost(request, session.headers, '/api/quality/sn-bindings', {
+    sn, batchNo: 'B-STD', product: product.name, productId: product.id,
+    areaId: area.id, deviceId: null, processUnitId: unit.id, active: true
+  })
+  await page.route('**/api/quality/standards/active**', route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ message: '标准服务暂时不可用' })
+  }))
+  await page.goto('/quality')
+  await page.locator('[data-test="quality-add"]').click()
+  await page.locator('[data-test="quality-scan"]').fill(sn)
+  await page.locator('[data-test="quality-scan"]').press('Enter')
+  await expect(page.locator('[data-test="quality-standard-load-error"]')).toBeVisible()
+  await page.locator('[data-test="quality-result"]').click()
+  await page.locator('.el-select-dropdown:visible').getByRole('option', { name: '合格', exact: true }).click()
+  await page.locator('[data-test="quality-save"]').click()
+  await expect(page.locator('[data-test="quality-save-error"]')).toContainText('检验标准加载失败')
 })
 
 test('nonconformance disposition flows to closure while the original result stays failed', async ({ page, request }) => {

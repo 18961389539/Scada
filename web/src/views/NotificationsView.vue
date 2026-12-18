@@ -537,16 +537,25 @@ async function retry(ids: number[] | null): Promise<void> {
   }
   retryError.value = ''
   retrying.value = true
+  let retried = 0, skipped = 0, unattempted = targets.length, failure = ''
   try {
-    let retried = 0, skipped = 0
     for (let index = 0; index < targets.length; index += FAILED_LIMIT) {
-      const result = await notificationApi.retry(targets.slice(index, index + FAILED_LIMIT))
+      const batch = targets.slice(index, index + FAILED_LIMIT)
+      const result = await notificationApi.retry(batch)
       retried += result.retried
       skipped += result.skipped
+      unattempted -= batch.length
     }
-    ElMessage.success(tr('designReview.retryOutboxSuccess', [retried, skipped])); await loadFailed()
-  } catch (e) { retryError.value = errorMessage(e, tr('designReview.retryOutboxAll')) }
-  finally { retrying.value = false }
+  } catch (e) {
+    // 批次中途失败：已完成批次计入统计，出错批次及其后条目结果未核实，需刷新后再决定是否重试。
+    failure = errorMessage(e, tr('designReview.retryOutboxAll'))
+  } finally {
+    retrying.value = false
+    // 无论成败都刷新列表：已提交只代表重新入队，不等于已送达。
+    await loadFailed()
+  }
+  if (!failure) ElMessage.success(tr('designReview.retryOutboxSuccess', [retried, skipped]))
+  else retryError.value = tr('designReview.retryOutboxPartial', [retried, skipped, unattempted]) + ' ' + failure
 }
 onMounted(() => { void load(); void loadFailed() })
 </script>

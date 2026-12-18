@@ -16,11 +16,29 @@ public sealed record AssetRequest(
 
 public sealed record WorkOrderRequest(
     string Title, int? AssetId, int? DeviceId, int? AreaId, WorkOrderType Type, WorkOrderPriority Priority,
-    string? Description, string? Assignee, string? Reporter, long? PlannedStartTs, long? PlannedEndTs);
+    string? Description, string? Assignee, string? Reporter, long? PlannedStartTs, long? PlannedEndTs,
+    int? PlanId = null);
 
-public sealed record WorkOrderStatusRequest(WorkOrderStatus Status, string? Resolution, int? DowntimeMinutes, string? Note);
+// RestoreStatus 只由「完工」显式传入：不传就保持当前资产状态，绝不由工单状态推断设备已恢复。
+public sealed record WorkOrderStatusRequest(
+    WorkOrderStatus Status, string? Resolution, int? DowntimeMinutes, string? Note, AssetStatus? RestoreStatus = null);
 
 public sealed record WorkOrderPartRequest(int PartId, double Quantity, string? Note);
+
+public sealed record MaintenancePlanRequest(
+    string Title, int IntervalDays, string? Owner, long? NextDueTs, bool Enabled = true);
+
+public sealed record AssetPartUsage(
+    long Ts, int PartId, string PartCode, string PartName, string Unit,
+    double Quantity, string? OrderNumber, string Operator, string Note);
+
+public sealed record AssetMaintenanceView(
+    List<MaintenanceWorkOrder> OpenOrders,
+    List<MaintenanceWorkOrder> RecentOrders,
+    List<AssetPartUsage> PartUsages,
+    List<MaintenancePlan> Plans);
+
+public sealed record GeneratedWorkOrder(int OrderId, bool Reused);
 
 public sealed record SparePartRequest(
     string Code, string Name, string? Specification, string? Unit, double Stock, double MinStock,
@@ -36,6 +54,7 @@ public static class AssetEndpoints
         MapAssets(app);
         MapWorkOrders(app);
         MapSpareParts(app);
+        MapMaintenancePlans(app);
     }
 
     private static void MapAssets(IEndpointRouteBuilder app)
@@ -148,6 +167,44 @@ public static class AssetEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+
+        // 资产只读详情：一次取回未结工单、最近维修、备件领用和保养计划，避免前端逐单 N+1 请求。
+        group.MapGet("/{id:int}/maintenance", async (
+            int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (asset is null || !access.Has(Permission.View, asset.AreaId)) return Results.NotFound();
+
+            var orders = await db.MaintenanceWorkOrders.AsNoTracking()
+                .Where(x => x.AssetId == id).ToListAsync(ct);
+            var open = orders.Where(x => x.Status is WorkOrderStatus.Open or WorkOrderStatus.InProgress or WorkOrderStatus.OnHold)
+                .OrderBy(x => x.PlannedEndTs ?? long.MaxValue).Take(20).ToList();
+            var recent = orders.Where(x => x.Status is WorkOrderStatus.Completed or WorkOrderStatus.Cancelled)
+                .OrderByDescending(x => x.CompletedTs ?? x.UpdatedTs).Take(20).ToList();
+
+            var orderIds = orders.Select(x => x.Id).ToHashSet();
+            var movements = await db.SparePartMovements.AsNoTracking()
+                .Where(x => x.WorkOrderId != null && orderIds.Contains(x.WorkOrderId.Value))
+                .OrderByDescending(x => x.Ts).Take(20).ToListAsync(ct);
+            var partIds = movements.Select(x => x.PartId).ToHashSet();
+            var partMap = await db.SpareParts.AsNoTracking().Where(x => partIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var orderMap = orders.ToDictionary(x => x.Id);
+            var usages = movements.Select(m =>
+            {
+                partMap.TryGetValue(m.PartId, out var part);
+                var number = m.WorkOrderId is int oid && orderMap.TryGetValue(oid, out var order) ? order.Number : null;
+                return new AssetPartUsage(m.Ts, m.PartId, part?.Code ?? "", part?.Name ?? $"#{m.PartId}",
+                    part?.Unit ?? "", m.Quantity, number, m.Operator, m.Note);
+            }).ToList();
+
+            var plans = await db.MaintenancePlans.AsNoTracking()
+                .Where(x => x.AssetId == id && x.Enabled)
+                .OrderBy(x => x.NextDueTs ?? long.MaxValue).ToListAsync(ct);
+            return Results.Ok(new AssetMaintenanceView(open, recent, usages, plans));
+        }).Produces<AssetMaintenanceView>();
     }
 
     private static void MapWorkOrders(IEndpointRouteBuilder app)
@@ -155,7 +212,8 @@ public static class AssetEndpoints
         var group = app.MapGroup("/api/work-orders").AddEndpointFilter<AuditFailuresFilter>().RequireAuthorization(AccessPolicies.View);
 
         group.MapGet("", async (
-            string? search, WorkOrderStatus? status, WorkOrderType? type, WorkOrderPriority? priority, int? assetId, int? areaId, int? take,
+            string? search, WorkOrderStatus? status, WorkOrderType? type, WorkOrderPriority? priority,
+            int? assetId, int? areaId, bool? overdue, int? take,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
@@ -166,11 +224,31 @@ public static class AssetEndpoints
             if (priority is WorkOrderPriority valuePriority) query = query.Where(x => x.Priority == valuePriority);
             if (assetId is int asset) query = query.Where(x => x.AssetId == asset);
             if (areaId is int area) query = query.Where(x => x.AreaId == area);
-            var rows = await query.OrderByDescending(x => x.CreatedTs).Take(Math.Clamp(take ?? 500, 1, 1000)).ToListAsync(ct);
+            // 关键词、权限与逾期全部下推 SQL：先筛完再分页，逾期最久的旧工单才不会被最近 500 条截断。
             var keyword = search?.Trim();
             if (keyword is { Length: > 0 })
-                rows = rows.Where(x => $"{x.Number} {x.Title} {x.Assignee} {x.Reporter}".Contains(keyword, StringComparison.OrdinalIgnoreCase)).ToList();
-            return Results.Ok(rows.Where(x => access.Has(Permission.View, x.AreaId)).ToList());
+            {
+                var lower = keyword.ToLower();
+                query = query.Where(x =>
+                    x.Number.ToLower().Contains(lower) || x.Title.ToLower().Contains(lower) ||
+                    x.Assignee.ToLower().Contains(lower) || x.Reporter.ToLower().Contains(lower));
+            }
+            if (overdue is true)
+            {
+                var now = ScadaTime.NowMs();
+                query = query.Where(x => x.PlannedEndTs != null && x.PlannedEndTs < now &&
+                    (x.Status == WorkOrderStatus.Open || x.Status == WorkOrderStatus.InProgress || x.Status == WorkOrderStatus.OnHold));
+            }
+            if (access.AreasWith(Permission.View) is { } areas)
+            {
+                var allowed = areas.ToHashSet();
+                query = query.Where(x => allowed.Contains(x.AreaId));
+            }
+            query = overdue is true
+                ? query.OrderBy(x => x.PlannedEndTs).ThenByDescending(x => x.CreatedTs)
+                : query.OrderByDescending(x => x.CreatedTs);
+            var rows = await query.Take(Math.Clamp(take ?? 500, 1, 1000)).ToListAsync(ct);
+            return Results.Ok(rows);
         }).Produces<List<MaintenanceWorkOrder>>();
 
         group.MapPost("", async (
@@ -189,7 +267,7 @@ public static class AssetEndpoints
                 AssetId = request.AssetId, DeviceId = request.DeviceId, AreaId = areaId, Type = request.Type, Priority = request.Priority,
                 Status = WorkOrderStatus.Open, Description = request.Description?.Trim() ?? "", Assignee = request.Assignee?.Trim() ?? "",
                 Reporter = request.Reporter?.Trim() ?? "", PlannedStartTs = request.PlannedStartTs, PlannedEndTs = request.PlannedEndTs,
-                CreatedTs = now, UpdatedTs = now, UpdatedBy = http.User.GetUserName()
+                PlanId = request.PlanId, CreatedTs = now, UpdatedTs = now, UpdatedBy = http.User.GetUserName()
             };
             var error = AssetValidation.WorkOrder(order);
             if (error is not null) return EndpointHelpers.BadRequest(error);
@@ -215,6 +293,7 @@ public static class AssetEndpoints
             order.Type = request.Type; order.Priority = request.Priority; order.Description = request.Description?.Trim() ?? "";
             order.Assignee = request.Assignee?.Trim() ?? ""; order.Reporter = request.Reporter?.Trim() ?? "";
             order.PlannedStartTs = request.PlannedStartTs; order.PlannedEndTs = request.PlannedEndTs;
+            order.PlanId = request.PlanId;
             order.UpdatedTs = ScadaTime.NowMs(); order.UpdatedBy = http.User.GetUserName();
             var error = AssetValidation.WorkOrder(order);
             if (error is not null) return EndpointHelpers.BadRequest(error);
@@ -265,7 +344,18 @@ public static class AssetEndpoints
             {
                 Audit.Enqueue(db, http, $"维护工单状态：{order.Number} → {order.Status}", "MaintenanceWorkOrder", order.Id, before, order);
                 await db.SaveChangesAsync(ct);
-                await SyncAssetStatusAsync(db, order.AssetId, ct);
+                if (request.Status == WorkOrderStatus.Completed)
+                {
+                    // 完工只按操作员明确选择改资产状态；未选择就保留现状（挂起后没修好仍是维护中）。
+                    if (request.RestoreStatus is AssetStatus restore && restore != AssetStatus.Retired)
+                        await ApplyAssetRestoreStatusAsync(db, order.AssetId, restore, now, ct);
+                    if (order.PlanId is int planId) await AdvancePlanAsync(db, planId, now, ct);
+                }
+                else
+                {
+                    // 开始/恢复：仅在确有进行中工单时置维护中；挂起、取消都不再自动复役。
+                    await SyncAssetStatusAsync(db, order.AssetId, ct);
+                }
                 await db.SaveChangesAsync(ct);
             }
             return Results.Ok(order);
@@ -483,6 +573,108 @@ public static class AssetEndpoints
         }).RequireAuthorization(AccessPolicies.Control).MarkConfigurationWrite().Produces<SparePart>();
     }
 
+    private static void MapMaintenancePlans(IEndpointRouteBuilder app)
+    {
+        var group = app.MapGroup("/api/maintenance-plans").AddEndpointFilter<AuditFailuresFilter>().RequireAuthorization(AccessPolicies.View);
+
+        // 创建入口挂在资产下：资产存在与区域权限一次校验，责任人/周期由计划自带。
+        group.MapPost("/for-asset/{assetId:int}", async (
+            int assetId, MaintenancePlanRequest request, HttpContext http,
+            IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == assetId, ct);
+            if (asset is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"新增保养计划：{request.Title}") is { } denied) return denied;
+            var title = request.Title?.Trim() ?? "";
+            if (title.Length == 0) return EndpointHelpers.BadRequest("保养计划名称不能为空");
+            if (request.IntervalDays <= 0 || request.IntervalDays > 3650) return EndpointHelpers.BadRequest("保养周期须在 1 到 3650 天之间");
+            var now = ScadaTime.NowMs();
+            var plan = new MaintenancePlan
+            {
+                AssetId = assetId, Title = title, IntervalDays = request.IntervalDays,
+                Owner = request.Owner?.Trim() ?? "",
+                NextDueTs = request.NextDueTs ?? now + (long)request.IntervalDays * 86_400_000L,
+                Enabled = request.Enabled, CreatedTs = now, UpdatedTs = now,
+                UpdatedBy = http.User.GetUserName()
+            };
+            db.MaintenancePlans.Add(plan);
+            await db.SaveChangesAsync(ct);
+            return Results.Created($"/api/maintenance-plans/{plan.Id}", plan);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<MaintenancePlan>(StatusCodes.Status201Created);
+
+        group.MapPut("/{id:int}", async (
+            int id, MaintenancePlanRequest request, HttpContext http,
+            IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var plan = await db.MaintenancePlans.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (plan is null) return Results.NotFound();
+            var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == plan.AssetId, ct);
+            if (asset is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"修改保养计划 #{id}") is { } denied) return denied;
+            var title = request.Title?.Trim() ?? "";
+            if (title.Length == 0) return EndpointHelpers.BadRequest("保养计划名称不能为空");
+            if (request.IntervalDays <= 0 || request.IntervalDays > 3650) return EndpointHelpers.BadRequest("保养周期须在 1 到 3650 天之间");
+            plan.Title = title; plan.IntervalDays = request.IntervalDays; plan.Owner = request.Owner?.Trim() ?? "";
+            plan.NextDueTs = request.NextDueTs; plan.Enabled = request.Enabled;
+            plan.UpdatedTs = ScadaTime.NowMs(); plan.UpdatedBy = http.User.GetUserName();
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(plan);
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<MaintenancePlan>();
+
+        group.MapDelete("/{id:int}", async (
+            int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var plan = await db.MaintenancePlans.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (plan is null) return Results.NotFound();
+            var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == plan.AssetId, ct);
+            if (asset is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"删除保养计划 #{id}") is { } denied) return denied;
+            db.MaintenancePlans.Remove(plan);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+
+        // 重复保养派工：同计划已有未结工单时返回原单，不重复建单。
+        group.MapPost("/{id:int}/order", async (
+            int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var plan = await db.MaintenancePlans.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (plan is null || !plan.Enabled) return Results.NotFound();
+            var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == plan.AssetId, ct);
+            if (asset is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Control, $"保养派工：{plan.Title}") is { } denied) return denied;
+
+            var existing = await db.MaintenanceWorkOrders.AsNoTracking()
+                .Where(x => x.PlanId == id && (x.Status == WorkOrderStatus.Open ||
+                            x.Status == WorkOrderStatus.InProgress || x.Status == WorkOrderStatus.OnHold))
+                .OrderByDescending(x => x.CreatedTs).FirstOrDefaultAsync(ct);
+            if (existing is not null) return Results.Ok(new GeneratedWorkOrder(existing.Id, true));
+
+            var now = ScadaTime.NowMs();
+            var order = new MaintenanceWorkOrder
+            {
+                Number = AssetValidation.NewWorkOrderNumber(now), Title = plan.Title,
+                AssetId = asset.Id, DeviceId = asset.DeviceId, AreaId = asset.AreaId,
+                Type = WorkOrderType.Preventive, Priority = WorkOrderPriority.Normal,
+                Description = $"保养计划自动生成（日历周期 {plan.IntervalDays} 天）",
+                Assignee = plan.Owner, Reporter = http.User.GetUserName(),
+                // 到期才派工是常态：开始时间留空，否则「结束早于开始」会挡掉逾期保养单。
+                PlannedStartTs = null, PlannedEndTs = plan.NextDueTs, PlanId = plan.Id,
+                Status = WorkOrderStatus.Open, CreatedTs = now, UpdatedTs = now,
+                UpdatedBy = http.User.GetUserName()
+            };
+            var error = AssetValidation.WorkOrder(order);
+            if (error is not null) return EndpointHelpers.BadRequest(error);
+            db.MaintenanceWorkOrders.Add(order);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new GeneratedWorkOrder(order.Id, false));
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession().Produces<GeneratedWorkOrder>();
+    }
+
     private static async Task<Microsoft.Data.Sqlite.SqliteTransaction> BeginWriteAsync(ConfigDbContext db, CancellationToken ct)
     {
         await db.Database.OpenConnectionAsync(ct);
@@ -510,14 +702,35 @@ public static class AssetEndpoints
         return (areaId ?? Area.DefaultId, null);
     }
 
+    // 只做「有进行中工单 → 维护中」的单向同步；恢复投用必须由完工人明确选择。
+    // 挂起、取消、查不到工单都不会让设备自动复役。
     private static async Task SyncAssetStatusAsync(ConfigDbContext db, int? assetId, CancellationToken ct)
     {
         if (assetId is not int id) return;
         var asset = await db.Assets.FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (asset is null || asset.Status == AssetStatus.Retired) return;
+        if (asset is null || asset.Status == AssetStatus.Retired || asset.Status == AssetStatus.Maintenance) return;
         var active = await db.MaintenanceWorkOrders.AnyAsync(x => x.AssetId == id && x.Status == WorkOrderStatus.InProgress, ct);
-        if (active) asset.Status = AssetStatus.Maintenance;
-        else if (asset.Status == AssetStatus.Maintenance) asset.Status = AssetStatus.InService;
+        if (!active) return;
+        asset.Status = AssetStatus.Maintenance;
         asset.UpdatedTs = ScadaTime.NowMs();
+    }
+
+    private static async Task ApplyAssetRestoreStatusAsync(
+        ConfigDbContext db, int? assetId, AssetStatus status, long now, CancellationToken ct)
+    {
+        if (assetId is not int id) return;
+        var asset = await db.Assets.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (asset is null || asset.Status == AssetStatus.Retired) return;
+        asset.Status = status;
+        asset.UpdatedTs = now;
+    }
+
+    private static async Task AdvancePlanAsync(ConfigDbContext db, int planId, long now, CancellationToken ct)
+    {
+        var plan = await db.MaintenancePlans.FirstOrDefaultAsync(x => x.Id == planId, ct);
+        if (plan is null) return;
+        plan.LastCompletedTs = now;
+        plan.NextDueTs = now + (long)Math.Max(1, plan.IntervalDays) * 86_400_000L;
+        plan.UpdatedTs = now;
     }
 }

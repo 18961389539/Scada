@@ -325,6 +325,9 @@ namespace Scada.Data.Migrations.Runtime
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<double>("HoldSec")
+                        .HasColumnType("REAL");
+
                     b.Property<bool>("IncludesSimulation")
                         .HasColumnType("INTEGER");
 
@@ -342,12 +345,18 @@ namespace Scada.Data.Migrations.Runtime
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<double>("SkipSec")
+                        .HasColumnType("REAL");
+
                     b.Property<long>("Ts")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("ValuesJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<double>("ZeroSec")
+                        .HasColumnType("REAL");
 
                     b.HasKey("Id");
 
@@ -2480,6 +2489,12 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<double?>("Cpk")
                         .HasColumnType("REAL");
 
+                    b.Property<bool>("GapBefore")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("LimitsProvisional")
+                        .HasColumnType("INTEGER");
+
                     b.Property<double?>("LowerControlLimit")
                         .HasColumnType("REAL");
 
@@ -2497,6 +2512,9 @@ namespace Scada.Data.Migrations.Runtime
 
                     b.Property<double?>("RangeUpperControlLimit")
                         .HasColumnType("REAL");
+
+                    b.Property<bool>("RangeValid")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Revision")
                         .HasColumnType("INTEGER");
@@ -2543,6 +2561,9 @@ namespace Scada.Data.Migrations.Runtime
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("ChartId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsProvisional")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Message")

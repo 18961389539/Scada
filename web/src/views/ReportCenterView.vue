@@ -13,7 +13,8 @@
       <el-radio-button value="archives" data-test="report-center-archives">{{ $t('ux.reports.archives') }}</el-radio-button>
       <el-radio-button value="templates" data-test="report-center-templates">{{ $t('ux.reports.templates') }}</el-radio-button>
     </el-radio-group>
-    <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="report-center-error" />
+    <el-alert v-if="templatesError" :title="templatesError" type="error" :closable="false" show-icon data-test="report-templates-error" />
+    <el-alert v-if="runsError" :title="runsError" type="error" :closable="false" show-icon data-test="report-runs-error" />
     <el-alert v-if="areasError" :title="areasError" type="error" :closable="false" show-icon data-test="report-areas-error" />
   </div>
   <div v-if="centerTab === 'templates'" class="panel" style="margin-top: 12px">
@@ -30,8 +31,8 @@
     <el-alert v-if="channelsError && !editor" :title="channelsError" type="error" :closable="false" show-icon data-test="report-channels-error" />
     <el-table :data="templates" v-loading="loading" row-key="id" data-test="report-template-table">
       <template #empty>
-        <el-empty :description="readError || $t('reportCenterView.noReportTemplatesYet')" :image-size="72">
-          <el-button v-if="configurableAreas.length && !readError" type="primary" @click="open(null)">{{ $t('reportCenterView.newReportTemplate') }}</el-button>
+        <el-empty :description="templatesError || $t('reportCenterView.noReportTemplatesYet')" :image-size="72">
+          <el-button v-if="configurableAreas.length && !templatesError" type="primary" @click="open(null)">{{ $t('reportCenterView.newReportTemplate') }}</el-button>
         </el-empty>
       </template>
       <el-table-column :label="$t('reportCenterView.template')" min-width="180" show-overflow-tooltip><template #default="{ row }"><strong>{{ row.name }}</strong>
@@ -57,8 +58,9 @@
         <el-option v-for="template in templates" :key="template.id" :value="template.id" :label="template.name" />
       </el-select>
       <el-button v-if="selected" link @click="selectTemplate(null)">{{ $t('reportCenterView.showAll') }}</el-button></div>
-    <el-table v-loading="loading" :data="runs" row-key="id" :empty-text="readError && !runs.length ? readError : $t('reportCenterView.noArchivedReportsYet')" data-test="report-run-table">
+    <el-table v-loading="loading" :data="runs" row-key="id" :empty-text="runsError && !runs.length ? runsError : $t('reportCenterView.noArchivedReportsYet')" data-test="report-run-table">
       <el-table-column :label="$t('reportCenterView.historyReports')" min-width="200" show-overflow-tooltip><template #default="{ row }"><strong>{{ row.templateName }}</strong> <el-tag class="tag-quiet" :type="undefined" size="small">v{{ row.version }}</el-tag>
+        <el-button v-if="previousVersion(row)" link type="primary" size="small" :data-test="`report-compare-${row.id}`" @click="openCompare(row)">{{ $t('reportCenterView.compareWithPrevious', [row.version - 1]) }}</el-button>
         <div class="tiny muted">{{ $t('reportCenterView.templateRevision', [row.periodKey, row.templateRevision]) }}</div></template></el-table-column>
       <el-table-column :label="$t('reportCenterView.generate')" min-width="200" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ formatTime(row.generatedTs) }} · {{ triggerLabels[row.trigger] ?? row.trigger }} · {{ row.generatedBy }}</span>
         <el-tag v-if="row.purgedTs" size="small" type="info">{{ $t('reportCenterView.fileDeletedByRetentionPolicy') }}</el-tag>
@@ -88,12 +90,22 @@
   <el-dialog v-model="viewer" :title="table?.title ?? $t('reportCenterView.historyReports')" width="960px">
     <div v-if="previewLoading" v-loading="true" style="min-height: 100px" data-test="report-preview-loading" />
     <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" show-icon data-test="report-preview-error" />
-    <el-alert v-if="table?.coverage?.incomplete" :title="coverageCaption(table)" type="warning" :closable="false" show-icon data-test="report-preview-incomplete" style="margin-bottom: 8px" />
+    <el-alert v-if="table?.coverage?.incomplete" :title="coverageCaption(table)" type="warning" :closable="false" show-icon data-test="report-preview-incomplete" style="margin-bottom: 8px">
+      <ul v-if="incompleteColumns(table).length" class="coverage-list" data-test="report-preview-incomplete-columns">
+        <li v-for="item in incompleteColumns(table)" :key="item.key">
+          <span>{{ tr('reportCenterView.incompleteColumn', [item.title, item.target, item.coveredHours, item.expectedHours]) }}</span>
+          <span class="muted">{{ $t('reportCenterView.missingWindow', [formatTime(item.from), formatTime(item.to)]) }}</span>
+          <el-button v-if="item.tagId != null" link type="primary" :data-test="`report-preview-trend-${item.key}`" @click="openTrend(item.tagId, item.from, item.to)">{{ $t('reportCenterView.viewRawTrend') }}</el-button>
+        </li>
+      </ul>
+      <div class="tiny">{{ $t('reportCenterView.backfillThenRegenerate') }}</div>
+    </el-alert>
     <div v-if="table?.gaps?.length" class="report-gaps" data-test="report-preview-gaps" style="margin-bottom: 8px">
       <strong>{{ $t('reportGaps.title') }}</strong>
       <ul>
         <li v-for="(gap, index) in table.gaps" :key="index">
-          {{ gapKindLabel(gap.kind) }} · {{ gap.tagId ? ('#' + gap.tagId) : '' }} {{ gap.detail || '' }}
+          {{ gapKindLabel(gap.kind) }} · {{ gap.tagId ? ('#' + gap.tagId) : '' }} {{ $t('reportCenterView.missingWindow', [formatTime(gap.from), formatTime(gap.to)]) }} {{ gap.detail || '' }}
+          <el-button v-if="gap.tagId != null" link type="primary" :data-test="`report-preview-gap-trend-${index}`" @click="openTrend(gap.tagId, gap.from, gap.to)">{{ $t('reportCenterView.viewRawTrend') }}</el-button>
         </li>
       </ul>
     </div>
@@ -101,8 +113,47 @@
       :row-class-name="summaryRowClass" data-test="report-preview">
       <el-table-column prop="label" :label="$t('reportCenterView.period2')" width="140" fixed show-overflow-tooltip />
       <el-table-column v-for="(c, i) in table.columns" :key="c.key" :label="c.unit ? `${c.title} (${c.unit})` : c.title" min-width="110" show-overflow-tooltip>
+        <template #header><span>{{ c.unit ? `${c.title} (${c.unit})` : c.title }}</span>
+          <el-tag v-if="c.containsEstimate" size="small" type="warning" effect="plain" class="tag-quiet" data-test="report-column-estimate">{{ $t('reportCenterView.includesEstimate') }}</el-tag></template>
         <template #default="{ row }">{{ reportCell(row.values[i], c.decimals) }}</template></el-table-column>
     </el-table>
+  </el-dialog>
+
+  <el-dialog v-model="compareVisible" :title="compareRun ? $t('reportCenterView.versionCompare', [compareRun.base.version, compareRun.current.version]) : ''" width="860px" data-test="report-compare-dialog">
+    <div v-if="compareLoading" v-loading="true" style="min-height: 100px" data-test="report-compare-loading" />
+    <el-alert v-if="compareError" :title="compareError" type="error" :closable="false" show-icon data-test="report-compare-error" />
+    <template v-if="compareDiff && !compareLoading">
+      <div class="tiny muted" style="margin-bottom: 8px">{{ $t('reportCenterView.compareSamePeriod', [compareRun?.current.periodKey ?? '', compareRun?.current.templateName ?? '']) }}</div>
+      <el-alert v-if="!hasCompareChanges" :title="$t('reportCenterView.compareNoChanges')" type="info" :closable="false" show-icon data-test="report-compare-empty" />
+      <template v-else>
+        <template v-if="compareDiff.columnAdded.length || compareDiff.columnRemoved.length || compareDiff.columnChanged.length">
+          <h4 style="margin: 8px 0 6px">{{ $t('reportCenterView.compareColumnChanges') }}</h4>
+          <ul class="coverage-list tiny" data-test="report-compare-columns">
+            <li v-for="c in compareDiff.columnAdded" :key="`a-${c.key}`">{{ $t('reportCenterView.compareColumnAdded', [c.title]) }}</li>
+            <li v-for="c in compareDiff.columnRemoved" :key="`r-${c.key}`">{{ $t('reportCenterView.compareColumnRemoved', [c.title]) }}</li>
+            <li v-for="c in compareDiff.columnChanged" :key="`c-${c.key}`">{{ $t('reportCenterView.compareColumnChanged', [c.title, c.base, c.current]) }}</li>
+          </ul>
+        </template>
+        <template v-if="compareDiff.coverageResolved.length || compareDiff.coverageNew.length || (compareDiff.baseRatio != null && compareDiff.currentRatio != null)">
+          <h4 style="margin: 8px 0 6px">{{ $t('reportCenterView.compareCoverage') }}</h4>
+          <div v-if="compareDiff.baseRatio != null && compareDiff.currentRatio != null" class="tiny muted" data-test="report-compare-coverage-ratio">{{ $t('reportCenterView.compareCoverageRatio', [percent(compareDiff.baseRatio), percent(compareDiff.currentRatio)]) }}</div>
+          <ul class="coverage-list tiny" data-test="report-compare-coverage">
+            <li v-for="c in compareDiff.coverageResolved" :key="`g-${c.key}`">{{ $t('reportCenterView.compareCoverageResolved', [c.title]) }}</li>
+            <li v-for="c in compareDiff.coverageNew" :key="`n-${c.key}`" class="warn">{{ $t('reportCenterView.compareCoverageNew', [c.title]) }}</li>
+          </ul>
+        </template>
+        <template v-if="compareDiff.valueChanges.length">
+          <h4 style="margin: 8px 0 6px">{{ $t('reportCenterView.compareValueChanges') }}</h4>
+          <el-table :data="compareDiff.valueChanges" size="small" max-height="360" data-test="report-compare-values">
+            <el-table-column prop="label" :label="$t('reportCenterView.period2')" width="140" show-overflow-tooltip />
+            <el-table-column prop="columnTitle" :label="$t('reportCenterView.column')" min-width="120" show-overflow-tooltip />
+            <el-table-column :label="$t('reportCenterView.compareBase')" width="110"><template #default="{ row }">{{ reportCell(row.base, row.decimals) }}</template></el-table-column>
+            <el-table-column :label="$t('reportCenterView.compareCurrent')" width="110"><template #default="{ row }">{{ reportCell(row.current, row.decimals) }}</template></el-table-column>
+            <el-table-column :label="$t('reportCenterView.compareDelta')" width="110"><template #default="{ row }">{{ compareDelta(row) }}</template></el-table-column>
+          </el-table>
+        </template>
+      </template>
+    </template>
   </el-dialog>
 
   <el-dialog
@@ -117,6 +168,14 @@
         :title="verification.ok ? $t('reportCenterView.verifiedFileIntactSignatureValid') : verification.signed ? $t('reportCenterView.verificationFailedFileSignatureRecord') : $t('reportCenterView.reportUnsignedGeneratedBeforeSigning')" />
       <el-alert v-if="signBlockReason && !verifyLoading" :title="signBlockReason" type="warning" :closable="false" show-icon data-test="report-sign-blocked" style="margin-top: 8px" />
       <div v-if="verifyCoverage && !verifyLoading" class="tiny muted" data-test="report-sign-coverage" style="margin-top: 6px">{{ coverageCaption(verifyCoverage) }}</div>
+      <ul v-if="verifyCoverage?.incomplete && !verifyLoading" class="coverage-list tiny" data-test="report-sign-incomplete-columns">
+        <li v-for="item in incompleteColumns(verifyTable)" :key="item.key">
+          <span>{{ tr('reportCenterView.incompleteColumn', [item.title, item.target, item.coveredHours, item.expectedHours]) }}</span>
+          <span class="muted">{{ $t('reportCenterView.missingWindow', [formatTime(item.from), formatTime(item.to)]) }}</span>
+          <el-button v-if="item.tagId != null" link type="primary" :data-test="`report-sign-trend-${item.key}`" @click="openTrend(item.tagId, item.from, item.to)">{{ $t('reportCenterView.viewRawTrend') }}</el-button>
+        </li>
+      </ul>
+      <div v-if="verifyCoverage?.incomplete && !verifyLoading" class="tiny muted" data-test="report-sign-backfill-hint">{{ $t('reportCenterView.backfillThenRegenerate') }}</div>
       <div class="tiny muted" style="margin: 8px 0">{{ $t('reportCenterView.signingCertificateFingerprint', [verification.signerSubject ?? '—']) }} <span class="mono">{{ verification.signerThumbprint ?? '—' }}</span>
         <span v-if="verification.signedTs"> {{ $t('reportCenterView.signed', [formatTime(verification.signedTs)]) }}</span>
         <span v-if="verification.signerThumbprint && verification.currentThumbprint !== verification.signerThumbprint"> {{ $t('reportCenterView.notCurrentCertificateCertificateReplaced') }}</span></div>
@@ -248,6 +307,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { InfoFilled, Loading } from '@element-plus/icons-vue'
 import { reportCenterApi, type ApprovalStatus, type ReportCoverageData, type ReportVerification, type ReportColumn, type ReportColumnKind, type ReportPeriod, type ReportRun, type ReportTableData, type ReportTemplate, type ReportTemplateInput } from '../api/reports'
@@ -256,6 +316,7 @@ import { calcJobApi, type CalcJobInfo } from '../api/calcJobs'
 import { areaApi, notificationApi, tagApi } from '../api'
 import { continueFrom, errorMessage, errorText } from '../api/http'
 import { formatTime } from '../utils'
+import { diffReportTables } from '../utils/reportDiff'
 import { can } from '../access/policies'
 import { useAuthStore } from '../stores/auth'
 import type { Area, NotificationChannel, Tag } from '../types'
@@ -265,6 +326,7 @@ import { tr } from '../i18n'
 import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
 
 const auth = useAuthStore()
+const router = useRouter()
 const canConfigure = computed(() => can(auth.user, 'Configure'))
 const canEditArea = (areaId: number) => can(auth.user, 'Configure', areaId)
 const configurableAreas = computed(() => areas.value.filter((a) => canEditArea(a.id)))
@@ -291,15 +353,21 @@ function addAlarmKpiPreset(): void {
 const templates = ref<ReportTemplate[]>([]), runs = ref<ReportRun[]>([]), areas = ref<Area[]>([]), tags = ref<Tag[]>([]), jobs = ref<CalcJobInfo[]>([]), channels = ref<NotificationChannel[]>([])
 const runsMore = ref(false), runsNext = ref<number | null>(null), runsLoadingOlder = ref(false)
 const actionError = ref('')
-const selected = ref<ReportTemplate | null>(null), loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), tagsError = ref(''), jobsError = ref(''), channelsError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
+const selected = ref<ReportTemplate | null>(null), loading = ref(false), saving = ref(false), templatesError = ref(''), runsError = ref(''), areasError = ref(''), tagsError = ref(''), jobsError = ref(''), channelsError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
 const centerTab = ref<'archives' | 'templates'>('archives')
 const viewer = ref(false), table = ref<ReportTableData | null>(null), previewError = ref('')
 const previewLoading = ref(false), verifyLoading = ref(false)
-let previewSeq = 0, verifySeq = 0, uploadSeq = 0, refreshSeq = 0, disposed = false
+// 同周期版本对比：两版归档件都不可改，读取两份快照在前端算差异即可。
+const compareVisible = ref(false), compareRun = ref<{ base: ReportRun; current: ReportRun } | null>(null)
+const compareBaseTable = ref<ReportTableData | null>(null), compareCurrentTable = ref<ReportTableData | null>(null)
+const compareLoading = ref(false), compareError = ref('')
+let previewSeq = 0, verifySeq = 0, uploadSeq = 0, refreshSeq = 0, compareSeq = 0, disposed = false
 const statusLabels: Record<ApprovalStatus, string> = { none: tr('reportCenterView.pendingReview'), reviewed: tr('reportCenterView.reviewedAwaitingApproval'), approved: tr('reportCenterView.approved'), rejected: tr('reportCenterView.rejected2') }
 const statusTypes: Record<ApprovalStatus, 'info' | 'warning' | 'danger' | undefined> = { none: 'info', reviewed: 'warning', approved: undefined, rejected: 'danger' }
 const verifier = ref(false), verifyRun = ref<ReportRun | null>(null), verification = ref<ReportVerification | null>(null), verifyError = ref('')
 const verifyCoverage = ref<ReportTableData['coverage'] | null>(null), coverageError = ref('')
+// 校验对话框也要能定位缺口：保留当次读取到的整张表（含列头 TagId/JobId 与缺口窗口）。
+const verifyTable = ref<ReportTableData | null>(null)
 const uploadResult = ref<{ ok: boolean; matched: string | null } | null>(null), fileError = ref('')
 const fileChecking = ref(false)
 const signForm = reactive({ decision: 'approved' as 'approved' | 'rejected', reason: '', password: '' }), signing = ref(false), signError = ref('')
@@ -336,10 +404,64 @@ function coverageCaption(current: ReportTableData | ReportCoverageData): string 
   const percent = `${(ratio * 100).toFixed(1)}%`
   return `${tr('reportCenterView.coverage', [percent])} · ${tr('reportCenterView.dataIncomplete')}`
 }
+interface CoverageTarget { key: string; title: string; target: string; tagId: number | null; coveredHours: number; expectedHours: number; from: number; to: number }
+// 覆盖不足时把原因落到「哪一列、哪个测点或任务、缺哪段时间」，并给出趋势定位入口（列头 TagId/JobId 随报表归档）。
+function incompleteColumns(current: ReportTableData | null): CoverageTarget[] {
+  if (!current?.coverage) return []
+  const headers = new Map(current.columns.map(c => [c.key, c]))
+  return current.coverage.columns.filter(c => c.incomplete).map((c) => {
+    const header = headers.get(c.key)
+    const tagId = header?.tagId ?? null
+    const name = tagId == null ? '' : tags.value.find(t => t.id === tagId)?.name ?? ''
+    const target = tagId != null ? ` · #${tagId}${name ? ' ' + name : ''}` : header?.jobId != null ? ` · ${tr('reportCenterView.job2', [header.jobId])}` : ''
+    // 优先用该测点的缺口窗口定位，没有具体缺口就退回整个报表周期。
+    const gap = tagId == null ? undefined : current.gaps?.find(g => g.tagId === tagId)
+    return { key: c.key, title: header?.title ?? c.key, target, tagId, coveredHours: c.coveredHours, expectedHours: c.expectedHours, from: gap?.from ?? current.from, to: gap?.to ?? current.to }
+  })
+}
+function openTrend(tagId: number | null, from: number, to: number): void {
+  if (tagId == null) return
+  void router.push({ path: '/trends', query: { tagId: String(tagId), from: String(from), to: String(to) } })
+}
 function reportCell(value: number | string | null | undefined, decimals: number): string {
   if (value == null || value === '') return '--'
   if (typeof value === 'string') return value
   return Number.isFinite(value) ? value.toFixed(decimals) : '--'
+}
+function percent(ratio: number): string {
+  return `${(ratio * 100).toFixed(1)}%`
+}
+// 对比里的数值列沿用报表单元格格式；非数值（字符串/空值）给 '-' 而不是算出伪增量。
+function compareDelta(row: { base: number | string | null; current: number | string | null; decimals: number }): string {
+  if (typeof row.base !== 'number' || typeof row.current !== 'number') return '-'
+  const delta = row.current - row.base
+  const text = delta.toFixed(row.decimals)
+  return delta > 0 ? `+${text}` : text
+}
+// 同一模板、同一周期的上一版本；不在已加载归档中就视为不可对比（按钮隐藏）。
+function previousVersion(run: ReportRun): ReportRun | null {
+  if (run.version <= 1) return null
+  return runs.value.find(r => r.templateId === run.templateId && r.periodKey === run.periodKey && r.version === run.version - 1) ?? null
+}
+const compareDiff = computed(() => compareBaseTable.value && compareCurrentTable.value ? diffReportTables(compareBaseTable.value, compareCurrentTable.value) : null)
+const hasCompareChanges = computed(() => {
+  const d = compareDiff.value
+  return !!d && (d.columnAdded.length > 0 || d.columnRemoved.length > 0 || d.columnChanged.length > 0 || d.coverageResolved.length > 0 || d.coverageNew.length > 0 || d.valueChanges.length > 0)
+})
+async function openCompare(run: ReportRun): Promise<void> {
+  if (disposed) return
+  const base = previousVersion(run)
+  if (!base) return
+  const seq = ++compareSeq
+  compareRun.value = { base, current: run }
+  compareBaseTable.value = null; compareCurrentTable.value = null; compareError.value = ''; compareLoading.value = true; compareVisible.value = true
+  try {
+    const [b, c] = await Promise.all([reportCenterApi.run(base.id), reportCenterApi.run(run.id)])
+    if (disposed || seq !== compareSeq) return
+    compareBaseTable.value = b.table; compareCurrentTable.value = c.table
+  } catch (e) {
+    if (!disposed && seq === compareSeq) compareError.value = errorMessage(e, tr('reportCenterView.compareFailed'))
+  } finally { if (!disposed && seq === compareSeq) compareLoading.value = false }
 }
 
 function loadCatalog<T>(load: Promise<T>, error: { value: string }, fallback: string, current: T, seq: number): Promise<T> {
@@ -350,8 +472,10 @@ async function refresh(): Promise<void> {
   const seq = ++refreshSeq
   loading.value = true
   try {
+    // 模板与历史归档各自容错：一方失败不影响另一方显示，失败时保留上次结果，不写成「暂无」。
     const [list, runPage, areaList, tagList, jobList, channelList] = await Promise.all([
-      reportCenterApi.templates(), reportCenterApi.runs(selected.value?.id),
+      loadCatalog(reportCenterApi.templates(), templatesError, tr('reportCenterView.failedReadReport'), templates.value, seq),
+      loadCatalog(reportCenterApi.runs(selected.value?.id), runsError, tr('reportCenterView.failedReadReport'), null as Awaited<ReturnType<typeof reportCenterApi.runs>> | null, seq),
       loadCatalog(areaApi.list(), areasError, tr('reportCenterView.areasLoadFailed'), areas.value, seq),
       loadCatalog(tagApi.list(), tagsError, tr('reportCenterView.tagsLoadFailed'), tags.value, seq),
       loadCatalog(calcJobApi.list(), jobsError, tr('reportCenterView.jobsLoadFailed'), jobs.value, seq),
@@ -360,10 +484,13 @@ async function refresh(): Promise<void> {
         : Promise.resolve(channels.value).then(list => { if (!disposed && seq === refreshSeq) channelsError.value = ''; return list })
     ])
     if (disposed || seq !== refreshSeq) return
-    templates.value = list; runs.value = runPage.items; areas.value = areaList; tags.value = tagList.filter(t => t.dataType !== 'String'); jobs.value = jobList; channels.value = channelList; readError.value = ''
-    const older = continueFrom(runPage, 200); runsMore.value = older.more; runsNext.value = older.next
-  } catch (e) { if (!disposed && seq === refreshSeq) readError.value = errorMessage(e, tr('reportCenterView.failedReadReport')) }
-  finally { if (!disposed && seq === refreshSeq) loading.value = false }
+    templates.value = list; areas.value = areaList; tags.value = tagList.filter(t => t.dataType !== 'String'); jobs.value = jobList; channels.value = channelList
+    // 归档请求失败时（runPage 为 null）保留上次列表，避免被误读为「暂无报表」。
+    if (runPage) {
+      runs.value = runPage.items
+      const older = continueFrom(runPage, 200); runsMore.value = older.more; runsNext.value = older.next
+    }
+  } finally { if (!disposed && seq === refreshSeq) loading.value = false }
 }
 async function loadOlderRuns(): Promise<void> {
   if (runsLoadingOlder.value || runsNext.value == null) return
@@ -373,8 +500,8 @@ async function loadOlderRuns(): Promise<void> {
     const ids = new Set(runs.value.map(row => row.id))
     runs.value = [...runs.value, ...page.items.filter(row => !ids.has(row.id))]
     const older = continueFrom(page, 200)
-    runsMore.value = older.more; runsNext.value = older.next; readError.value = ''
-  } catch (e) { readError.value = errorMessage(e, tr('designReview2.loadOlderFailed')) }
+    runsMore.value = older.more; runsNext.value = older.next; runsError.value = ''
+  } catch (e) { runsError.value = errorMessage(e, tr('designReview2.loadOlderFailed')) }
   finally { runsLoadingOlder.value = false }
 }
 async function selectTemplate(t: ReportTemplate | null): Promise<void> {
@@ -461,15 +588,23 @@ async function remove(t: ReportTemplate): Promise<void> {
 const generating = ref<number | null>(null)
 async function generate(t: ReportTemplate): Promise<void> {
   if (generating.value !== null) return
-  const existing = runs.value.filter(r => r.templateId === t.id).length
-  try {
-    await ElMessageBox.confirm(tr('reportCenterView.generateReportPreviousFullPeriod', [t.name, existing ? tr('reportCenterView.templateHasArchives', [existing]) : '']), tr('reportCenterView.confirmGeneration'), { type: 'warning', confirmButtonText: tr('reportCenterView.generate') })
-  } catch { return }
-  if (generating.value !== null) return
+  // 目标周期与将产生的版本号一律由服务端解析，不用页面已加载的归档数推断（分页/异地时不可靠）。
   generating.value = t.id
   actionError.value = ''
-  try { const run = await reportCenterApi.generate(t.id); actionError.value = ''; ElMessage.success(tr('reportCenterView.generatedV', [run.periodKey, run.version])); await selectTemplate(t) }
-  catch (e) { actionError.value = errorMessage(e, tr('reportCenterView.generationFailed')) }
+  try {
+    const preview = await reportCenterApi.generatePreview(t.id)
+    const versionText = preview.existingVersions > 0
+      ? tr('reportCenterView.generatePeriodNextVersion', [preview.existingVersions, preview.version])
+      : tr('reportCenterView.generatePeriodFirstVersion', [preview.version])
+    try {
+      await ElMessageBox.confirm(tr('reportCenterView.generatePeriodConfirm', [t.name, preview.periodKey, preview.fromText, preview.toText, versionText]), tr('reportCenterView.confirmGeneration'), { type: 'warning', confirmButtonText: tr('reportCenterView.generate') })
+    } catch { return }
+    // 传服务端确认的周期起点生成：确认期间跨过周期边界也不会生成到别的周期。
+    const run = await reportCenterApi.generate(t.id, preview.fromTs)
+    actionError.value = ''
+    ElMessage.success(tr('reportCenterView.generatedV', [run.periodKey, run.version]))
+    await selectTemplate(t)
+  } catch (e) { actionError.value = errorMessage(e, tr('reportCenterView.generationFailed')) }
   finally { generating.value = null }
 }
 async function preview(run: ReportRun): Promise<void> {
@@ -495,7 +630,7 @@ async function openVerify(run: ReportRun): Promise<void> {
   if (disposed || signing.value) return
   const seq = ++verifySeq
   uploadSeq++; fileChecking.value = false
-  verification.value = null; verifyCoverage.value = null; coverageError.value = ''; verifyLoading.value = true; verifier.value = true
+  verification.value = null; verifyCoverage.value = null; verifyTable.value = null; coverageError.value = ''; verifyLoading.value = true; verifier.value = true
   verifyRun.value = run; uploadResult.value = null; signError.value = ''; verifyError.value = ''; fileError.value = ''; Object.assign(signForm, { decision: 'approved', reason: '', password: '' })
   try {
     const [result, data] = await Promise.all([
@@ -508,6 +643,7 @@ async function openVerify(run: ReportRun): Promise<void> {
     if (!disposed && seq === verifySeq) {
       verification.value = result
       verifyCoverage.value = data?.coverage ?? null
+      verifyTable.value = data
     }
   } catch (e) { if (!disposed && seq === verifySeq) verifyError.value = errorMessage(e, tr('reportCenterView.verificationFailed')) }
   finally { if (!disposed && seq === verifySeq) verifyLoading.value = false }
@@ -558,12 +694,16 @@ async function submitSign(): Promise<void> {
   finally { signing.value = false }
 }
 watch(viewer, (visible) => { if (!visible) { previewSeq++; previewLoading.value = false; table.value = null } }, { flush: 'sync' })
-watch(verifier, (visible) => { if (!visible) { verifySeq++; uploadSeq++; verifyLoading.value = false; fileChecking.value = false; verification.value = null; signForm.password = '' } }, { flush: 'sync' })
+watch(verifier, (visible) => { if (!visible) { verifySeq++; uploadSeq++; verifyLoading.value = false; fileChecking.value = false; verification.value = null; verifyTable.value = null; signForm.password = '' } }, { flush: 'sync' })
+watch(compareVisible, (visible) => { if (!visible) { compareSeq++; compareLoading.value = false; compareRun.value = null; compareBaseTable.value = null; compareCurrentTable.value = null; compareError.value = '' } }, { flush: 'sync' })
 onMounted(refresh)
-onBeforeUnmount(() => { disposed = true; previewSeq++; verifySeq++; uploadSeq++; refreshSeq++; signForm.password = '' })
+onBeforeUnmount(() => { disposed = true; previewSeq++; verifySeq++; uploadSeq++; refreshSeq++; compareSeq++; signForm.password = '' })
 </script>
 <style scoped>
 .col-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.coverage-list { margin: 4px 0 0; padding-left: 18px; }
+.coverage-list > li { margin-top: 2px; }
+.warn { color: var(--el-color-warning); }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .info-icon { color: var(--scada-text-muted); cursor: help; }
 :deep(.report-summary-row) td { font-weight: 600; }

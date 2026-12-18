@@ -56,6 +56,7 @@ public class ConfigDbContext : DbContext
     public DbSet<ControlPoint> ControlPoints => Set<ControlPoint>();
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<MaintenanceWorkOrder> MaintenanceWorkOrders => Set<MaintenanceWorkOrder>();
+    public DbSet<MaintenancePlan> MaintenancePlans => Set<MaintenancePlan>();
     public DbSet<SparePart> SpareParts => Set<SparePart>();
     public DbSet<SparePartMovement> SparePartMovements => Set<SparePartMovement>();
     public DbSet<SpcChart> SpcCharts => Set<SpcChart>();

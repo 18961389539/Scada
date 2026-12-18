@@ -104,6 +104,10 @@ public class CalcJobSnapshot
     public string ValuesJson { get; set; } = "{}";
     // 本周期输入含仿真：官方报表默认不把该快照的周期量加进正式合计。
     public bool IncludesSimulation { get; set; }
+    // 本周期输入质量处理的累计时长（秒）：保持/按零为估算，跳过为缺失。报表计算快照列据此标注“含估算/跳过”。
+    public double HoldSec { get; set; }
+    public double ZeroSec { get; set; }
+    public double SkipSec { get; set; }
 }
 
 // 已发布脚本的历史。回退把其中一份同时写回草稿和已发布副本。

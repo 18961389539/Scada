@@ -20,7 +20,7 @@ import type { ObjectTemplateDocument } from './objectTemplates'
 import type { OeeThresholds } from './oee'
 import type { ProjectPackage } from './project'
 import type { RecipeParameter, RecipeValue } from './recipes'
-import type { ReportColumn } from './reports'
+import type { ReportColumn, ReportGeneratePreview } from './reports'
 import type {
   TraceabilityDiagnosis, TraceabilityDiagnosisFact, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch,
   TraceabilityHistoryBinding, TraceabilityHistoryEvent, TraceabilityHistoryPage, TraceabilityHistoryResponse,
@@ -44,8 +44,13 @@ import type {
   NotificationChannelInput,
   NotificationChannelSettings,
   NotificationRoute,
+  QualityAreaPoint,
+  QualityDayPoint,
   QualityDefectCodeInput,
+  QualityDefectPoint,
+  QualityDevicePoint,
   QualityInspectionInput,
+  QualityProcessUnitPoint,
   SparePart,
   SparePartInput,
   SparePartMovement,
@@ -114,6 +119,7 @@ export type ContractDrift = [
   NoDrift<Drift<RecipeParameter, Schema['RecipeParameter']>>,
   NoDrift<Drift<RecipeValue, Schema['RecipeValue']>>,
   NoDrift<Drift<ReportColumn, Schema['ReportColumn']>>,
+  NoDrift<Drift<ReportGeneratePreview, Schema['ReportGeneratePreview']>>,
   NoDrift<Drift<ScriptPreviewSample, Schema['ScriptPreviewSample']>>,
   NoDrift<Drift<TraceabilityField, Schema['TraceabilityField']>>,
   NoDrift<Drift<TraceabilityScannerOptions, Schema['TraceabilityScannerOptions']>>,
@@ -168,6 +174,11 @@ export type ContractDrift = [
   NoDrift<Drift<SpcChartInput, Schema['SpcChartRequest']>>,
   NoDrift<Drift<QualityDefectCodeInput, Schema['QualityDefectCodeRequest']>>,
   NoDrift<Drift<QualityInspectionInput, Schema['QualityInspectionRequest']>>,
+  NoDrift<Drift<QualityDayPoint, Schema['QualityDayPoint']>>,
+  NoDrift<Drift<QualityDefectPoint, Schema['QualityDefectPoint']>>,
+  NoDrift<Drift<QualityAreaPoint, Schema['QualityAreaPoint']>>,
+  NoDrift<Drift<QualityDevicePoint, Schema['QualityDevicePoint']>>,
+  NoDrift<Drift<QualityProcessUnitPoint, Schema['QualityProcessUnitPoint']>>,
 
   NoDrift<Drift<Omit<DutyShift, 'id'>, Schema['DutyShiftRequest']>>,
   NoDrift<Drift<AnnunciatorPanelInput, Schema['AnnunciatorPanelInput']>>,

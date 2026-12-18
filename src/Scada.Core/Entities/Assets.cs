@@ -57,6 +57,8 @@ public sealed class MaintenanceWorkOrder : IAuditedEntity
     public long? CompletedTs { get; set; }
     public int DowntimeMinutes { get; set; }
     public string Resolution { get; set; } = "";
+    /// <summary>关联的重复保养计划；完成时推进该计划的下次到期日。</summary>
+    public int? PlanId { get; set; }
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
@@ -101,4 +103,26 @@ public sealed class SparePartMovement
     public string Operator { get; set; } = "";
     public string Note { get; set; } = "";
     public long Ts { get; set; }
+}
+
+/// <summary>按日历周期重复的保养计划；完成关联工单后推进下次到期日。</summary>
+public sealed class MaintenancePlan : IAuditedEntity
+{
+    public int Id { get; set; }
+    public int AssetId { get; set; }
+    public string Title { get; set; } = "";
+    /// <summary>日历周期天数；完成后按下次完成时间加该天数计算到期。</summary>
+    public int IntervalDays { get; set; } = 30;
+    /// <summary>责任人（工单负责人默认值）。</summary>
+    public string Owner { get; set; } = "";
+    public long? LastCompletedTs { get; set; }
+    public long? NextDueTs { get; set; }
+    public bool Enabled { get; set; } = true;
+    public long CreatedTs { get; set; }
+    public long UpdatedTs { get; set; }
+    public string UpdatedBy { get; set; } = "";
+
+    [System.Text.Json.Serialization.JsonIgnore] public string AuditTargetType => "MaintenancePlan";
+    [System.Text.Json.Serialization.JsonIgnore] public string AuditLabel => "保养计划";
+    [System.Text.Json.Serialization.JsonIgnore] public string AuditName => Title;
 }

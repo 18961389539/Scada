@@ -36,7 +36,8 @@ public sealed record QualityDefectCodeView(int Id, string Code, string Name, str
 
 public sealed record QualityInspectionItemView(
     long Id, int? StandardItemId, int? TagId, int Seq, string Name, string Unit,
-    double? Nominal, double? LowerTolerance, double? UpperTolerance, double? MeasuredValue, bool Passed, string Note);
+    double? Nominal, double? LowerTolerance, double? UpperTolerance, double? MeasuredValue, bool Passed, string Note,
+    bool Required, bool Measured);
 
 public sealed record QualityInspectionView(
     int Id, string Sn, string BatchNo, string Product, int AreaId, int? DeviceId, int? TagId,
@@ -48,7 +49,8 @@ public sealed record QualityInspectionView(
     int? SnBindingId, QualityDispositionStatus? DispositionStatus, int? DispositionId,
     IReadOnlyList<QualityInspectionItemView> Items);
 
-public sealed record QualityDayPoint(string Date, int Total, int Passed, int Failed, int Rework, int Scrap, double? Yield);
+public sealed record QualityDayPoint(string Date, int Total, int Passed, int Failed, int Rework, int Scrap,
+    double? Yield, long StartTs, long EndTs);
 public sealed record QualityDefectPoint(int? DefectCodeId, string Code, string Name, string Category, int Count);
 public sealed record QualityAreaPoint(int AreaId, string AreaName, int Total, int Passed, int Failed, double? Yield);
 public sealed record QualityDevicePoint(int DeviceId, string DeviceName, int Total, int Passed, int Failed, double? Yield);
@@ -58,6 +60,10 @@ public sealed record QualitySummaryView(
     int Total, int Passed, int Failed, int Rework, int Scrap,
     double? Yield, double? FirstPassYield, double? FinalYield, double? ScrapRate, double? ReworkRate, double? DefectRate,
     int PendingDispositions, int OverdueDispositions,
+    int OpenDispositionsAll, int OverdueDispositionsAll,
+    int FirstPassPassed, int FirstPassTotal,
+    int FinalProductPassed, int FinalProductSettled, double? FinalProductYield, int PendingUnits,
+    long FromTs, long ToTs,
     IReadOnlyList<QualityDayPoint> ByDay, IReadOnlyList<QualityDefectPoint> ByDefect,
     IReadOnlyList<QualityAreaPoint> ByArea, IReadOnlyList<QualityDevicePoint> ByDevice,
     IReadOnlyList<QualityProcessUnitPoint> ByProcessUnit);
@@ -155,6 +161,7 @@ public static class QualityEndpoints
             string? search, string? sn, string? batchNo, string? product, QualityResult? result, int? defectCodeId,
             int? areaId, int? deviceId, int? productId, int? processUnitId, QualityDispositionStatus? dispositionStatus,
             long? from, long? to, int? page, int? pageSize, bool? includeDeleted,
+            bool? dispositionOpen, bool? dispositionOverdue, bool? allTime,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
             CancellationToken ct) =>
         {
@@ -163,9 +170,13 @@ public static class QualityEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var now = ScadaTime.NowMs();
             var filter = QualityQuery.From(search, sn, batchNo, product, result, defectCodeId, areaId, deviceId,
-                productId, processUnitId, from, to, includeDeleted, dispositionStatus, now);
-            if (filter.From >= filter.To) return EndpointHelpers.BadRequest("时间范围无效");
-            if (filter.To - filter.From > 365L * 24 * 3600_000) return EndpointHelpers.BadRequest("时间范围不能超过 365 天");
+                productId, processUnitId, from, to, includeDeleted, dispositionStatus, now, allTime == true);
+            if (!filter.AllTime)
+            {
+                if (filter.From >= filter.To) return EndpointHelpers.BadRequest("时间范围无效");
+                if (filter.To - filter.From > 365L * 24 * 3600_000)
+                    return EndpointHelpers.BadRequest("时间范围不能超过 365 天");
+            }
             var source = filter.IncludeDeleted ? runtime.QualityInspections.IgnoreQueryFilters() : runtime.QualityInspections;
             var query = QualityQuery.Apply(source.AsNoTracking(), filter);
             if (access.AreasWith(Permission.View) is { } visible)
@@ -177,6 +188,14 @@ public static class QualityEndpoints
             {
                 var ids = runtime.QualityDispositions.AsNoTracking().Where(x => x.Status == status).Select(x => x.InspectionId);
                 query = query.Where(x => ids.Contains(x.Id));
+            }
+            if (dispositionOpen == true || dispositionOverdue == true)
+            {
+                var openIds = runtime.QualityDispositions.AsNoTracking()
+                    .Where(x => x.Status != QualityDispositionStatus.Closed);
+                if (dispositionOverdue == true)
+                    openIds = openIds.Where(x => x.DueTs != null && x.DueTs < now);
+                query = query.Where(x => openIds.Any(d => d.InspectionId == x.Id));
             }
             var currentPage = Math.Clamp(page ?? 1, 1, 100000);
             var size = Math.Clamp(pageSize ?? 50, 1, 200);
@@ -241,104 +260,27 @@ public static class QualityEndpoints
             var filter = QualityQuery.From(null, null, batchNo, product, null, null, areaId, deviceId,
                 productId, processUnitId, from, to, false, null, now);
             if (filter.From >= filter.To) return EndpointHelpers.BadRequest("时间范围无效");
-            if (filter.To - filter.From > 365L * 24 * 3600_000) return EndpointHelpers.BadRequest("时间范围不能超过 365 天");
+            if (filter.To - filter.From > 365L * 24 * 3600_000)
+                return EndpointHelpers.BadRequest("时间范围不能超过 365 天");
             var query = QualityQuery.Apply(runtime.QualityInspections.AsNoTracking(), filter);
-            if (access.AreasWith(Permission.View) is { } visible)
+            var allScopeQuery = QualityQuery.Apply(runtime.QualityInspections.AsNoTracking(),
+                filter with { AllTime = true });
+            var visibleAreas = access.AreasWith(Permission.View)?.ToArray();
+            if (visibleAreas is not null)
             {
-                var visibleAreas = visible.ToArray();
                 query = query.Where(x => visibleAreas.Contains(x.AreaId));
+                allScopeQuery = allScopeQuery.Where(x => visibleAreas.Contains(x.AreaId));
             }
-            var resultCounts = await query.GroupBy(x => x.Result)
-                .Select(g => new { Result = g.Key, Count = g.Count() }).ToListAsync(ct);
-            var total = resultCounts.Sum(x => x.Count);
-            var passed = resultCounts.Where(x => x.Result == QualityResult.Passed).Sum(x => x.Count);
-            var failed = resultCounts.Where(x => x.Result == QualityResult.Failed).Sum(x => x.Count);
-            var rework = resultCounts.Where(x => x.Result == QualityResult.Rework).Sum(x => x.Count);
-            var scrap = resultCounts.Where(x => x.Result == QualityResult.Scrap).Sum(x => x.Count);
-            double? Rate(int count) => total > 0 ? count / (double)total : null;
-
             var zone = CalcJobEngine.ResolveZone(settings.Value.ShiftTimeZone);
-            var dayPoints = await query.Select(x => new { x.Ts, x.Result, x.RecheckOfId }).ToListAsync(ct);
-            var firstPassPoints = dayPoints.Where(x => x.RecheckOfId == null).ToList();
-            var firstPassYield = firstPassPoints.Count > 0
-                ? firstPassPoints.Count(x => x.Result == QualityResult.Passed) / (double)firstPassPoints.Count
-                : (double?)null;
-            var byDay = dayPoints
-                .GroupBy(x => ZoneTime.DayStart(x.Ts, zone))
-                .OrderBy(g => g.Key)
-                .Select(g =>
-                {
-                    var dayTotal = g.Count();
-                    var dayPassed = g.Count(x => x.Result == QualityResult.Passed);
-                    var dayFailed = g.Count(x => x.Result == QualityResult.Failed);
-                    var dayRework = g.Count(x => x.Result == QualityResult.Rework);
-                    var dayScrap = g.Count(x => x.Result == QualityResult.Scrap);
-                    var date = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(g.Key), zone).ToString("yyyy-MM-dd");
-                    return new QualityDayPoint(date, dayTotal, dayPassed, dayFailed, dayRework, dayScrap, dayTotal > 0 ? dayPassed / (double)dayTotal : null);
-                })
-                .ToList();
-
-            var codes = await db.QualityDefectCodes.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-            var defectRows = await query.Where(x => x.Result != QualityResult.Passed)
-                .GroupBy(x => x.DefectCodeId)
-                .Select(g => new { DefectCodeId = g.Key, Count = g.Count() })
-                .OrderByDescending(g => g.Count).ToListAsync(ct);
-            var byDefect = defectRows.Select(g =>
-            {
-                var code = g.DefectCodeId is int id ? codes.GetValueOrDefault(id) : null;
-                return new QualityDefectPoint(g.DefectCodeId, code?.Code ?? "", code?.Name ?? "未分类", code?.Category ?? "", g.Count);
-            }).ToList();
-
-            var areas = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var areaRows = await query.GroupBy(x => x.AreaId)
-                .Select(g => new
-                {
-                    AreaId = g.Key, Total = g.Count(),
-                    Passed = g.Count(x => x.Result == QualityResult.Passed),
-                    Failed = g.Count(x => x.Result == QualityResult.Failed)
-                })
-                .OrderByDescending(g => g.Total).ToListAsync(ct);
-            var byArea = areaRows.Select(g => new QualityAreaPoint(g.AreaId, areas.GetValueOrDefault(g.AreaId, $"#{g.AreaId}"),
-                g.Total, g.Passed, g.Failed, g.Total > 0 ? g.Passed / (double)g.Total : null)).ToList();
-
-            var devices = await db.Devices.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var deviceRows = await query.Where(x => x.DeviceId != null).GroupBy(x => x.DeviceId!.Value)
-                .Select(g => new
-                {
-                    DeviceId = g.Key, Total = g.Count(),
-                    Passed = g.Count(x => x.Result == QualityResult.Passed),
-                    Failed = g.Count(x => x.Result == QualityResult.Failed)
-                })
-                .OrderByDescending(g => g.Total).ToListAsync(ct);
-            var byDevice = deviceRows.Select(g => new QualityDevicePoint(g.DeviceId, devices.GetValueOrDefault(g.DeviceId, $"#{g.DeviceId}"),
-                g.Total, g.Passed, g.Failed, g.Total > 0 ? g.Passed / (double)g.Total : null)).ToList();
-            var processUnits = await db.ProcessUnits.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var unitRows = await query.Where(x => x.ProcessUnitId != null).GroupBy(x => x.ProcessUnitId!.Value)
-                .Select(g => new
-                {
-                    ProcessUnitId = g.Key, Total = g.Count(),
-                    Passed = g.Count(x => x.Result == QualityResult.Passed),
-                    Failed = g.Count(x => x.Result == QualityResult.Failed)
-                })
-                .OrderByDescending(g => g.Total).ToListAsync(ct);
-            var byProcessUnit = unitRows.Select(g => new QualityProcessUnitPoint(g.ProcessUnitId,
-                processUnits.GetValueOrDefault(g.ProcessUnitId, $"#{g.ProcessUnitId}"), g.Total, g.Passed, g.Failed,
-                g.Total > 0 ? g.Passed / (double)g.Total : null)).ToList();
-
-            var inspectionIds = query.Select(x => x.Id);
-            var openDispositions = runtime.QualityDispositions.AsNoTracking()
-                .Where(x => x.Status != QualityDispositionStatus.Closed && inspectionIds.Contains(x.InspectionId));
-            var pending = await openDispositions.CountAsync(ct);
-            var overdue = await openDispositions.CountAsync(x => x.DueTs != null && x.DueTs < now, ct);
-
-            return Results.Ok(new QualitySummaryView(total, passed, failed, rework, scrap,
-                Rate(passed), firstPassYield, Rate(passed), Rate(scrap), Rate(rework), Rate(failed + rework + scrap),
-                pending, overdue, byDay, byDefect, byArea, byDevice, byProcessUnit));
-        });
+            var summary = await QualitySummaryBuilder.BuildAsync(db, runtime, query, allScopeQuery,
+                filter.From, filter.To, zone, ct);
+            return Results.Ok(summary);
+        }).Produces<QualitySummaryView>();
 
         app.MapGet("/export", async (
             string? format, string? search, string? sn, string? batchNo, string? product, QualityResult? result, int? defectCodeId,
             int? areaId, int? deviceId, int? productId, int? processUnitId, long? from, long? to,
+            bool? dispositionOpen, bool? dispositionOverdue, bool? allTime,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
             IOptions<ScadaSettings> settings, CancellationToken ct) =>
         {
@@ -347,97 +289,35 @@ public static class QualityEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var now = ScadaTime.NowMs();
             var filter = QualityQuery.From(search, sn, batchNo, product, result, defectCodeId, areaId, deviceId,
-                productId, processUnitId, from, to, false, null, now);
-            if (filter.From >= filter.To) return EndpointHelpers.BadRequest("时间范围无效");
-            if (filter.To - filter.From > 365L * 24 * 3600_000) return EndpointHelpers.BadRequest("时间范围不能超过 365 天");
-            var query = QualityQuery.Apply(runtime.QualityInspections.AsNoTracking(), filter);
-            if (access.AreasWith(Permission.View) is { } visible)
+                productId, processUnitId, from, to, false, null, now, allTime == true);
+            if (!filter.AllTime)
             {
-                var visibleAreas = visible.ToArray();
+                if (filter.From >= filter.To) return EndpointHelpers.BadRequest("时间范围无效");
+                if (filter.To - filter.From > 365L * 24 * 3600_000)
+                    return EndpointHelpers.BadRequest("时间范围不能超过 365 天");
+            }
+            var query = QualityQuery.Apply(runtime.QualityInspections.AsNoTracking(), filter);
+            var allScopeQuery = QualityQuery.Apply(runtime.QualityInspections.AsNoTracking(),
+                filter with { AllTime = true });
+            var visibleAreas = access.AreasWith(Permission.View)?.ToArray();
+            if (visibleAreas is not null)
+            {
                 query = query.Where(x => visibleAreas.Contains(x.AreaId));
+                allScopeQuery = allScopeQuery.Where(x => visibleAreas.Contains(x.AreaId));
+            }
+            if (dispositionOpen == true || dispositionOverdue == true)
+            {
+                var openIds = runtime.QualityDispositions.AsNoTracking()
+                    .Where(x => x.Status != QualityDispositionStatus.Closed);
+                if (dispositionOverdue == true)
+                    openIds = openIds.Where(x => x.DueTs != null && x.DueTs < now);
+                query = query.Where(x => openIds.Any(d => d.InspectionId == x.Id));
             }
 
-            var resultCounts = await query.GroupBy(x => x.Result)
-                .Select(g => new { Result = g.Key, Count = g.Count() }).ToListAsync(ct);
-            var total = resultCounts.Sum(x => x.Count);
-            var passed = resultCounts.Where(x => x.Result == QualityResult.Passed).Sum(x => x.Count);
-            var failed = resultCounts.Where(x => x.Result == QualityResult.Failed).Sum(x => x.Count);
-            var rework = resultCounts.Where(x => x.Result == QualityResult.Rework).Sum(x => x.Count);
-            var scrap = resultCounts.Where(x => x.Result == QualityResult.Scrap).Sum(x => x.Count);
-            double? Rate(int count) => total > 0 ? count / (double)total : null;
             var zone = CalcJobEngine.ResolveZone(settings.Value.ShiftTimeZone);
-            var dayPoints = await query.Select(x => new { x.Ts, x.Result, x.RecheckOfId }).ToListAsync(ct);
-            var firstPassPoints = dayPoints.Where(x => x.RecheckOfId == null).ToList();
-            var firstPassYield = firstPassPoints.Count > 0
-                ? firstPassPoints.Count(x => x.Result == QualityResult.Passed) / (double)firstPassPoints.Count
-                : (double?)null;
-            var byDay = dayPoints
-                .GroupBy(x => ZoneTime.DayStart(x.Ts, zone))
-                .OrderBy(g => g.Key)
-                .Select(g =>
-                {
-                    var dayTotal = g.Count();
-                    var dayPassed = g.Count(x => x.Result == QualityResult.Passed);
-                    var dayFailed = g.Count(x => x.Result == QualityResult.Failed);
-                    var dayRework = g.Count(x => x.Result == QualityResult.Rework);
-                    var dayScrap = g.Count(x => x.Result == QualityResult.Scrap);
-                    var date = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(g.Key), zone).ToString("yyyy-MM-dd");
-                    return new QualityDayPoint(date, dayTotal, dayPassed, dayFailed, dayRework, dayScrap, dayTotal > 0 ? dayPassed / (double)dayTotal : null);
-                })
-                .ToList();
-            var codes = await db.QualityDefectCodes.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-            var defectRows = await query.Where(x => x.Result != QualityResult.Passed)
-                .GroupBy(x => x.DefectCodeId)
-                .Select(g => new { DefectCodeId = g.Key, Count = g.Count() })
-                .OrderByDescending(g => g.Count).ToListAsync(ct);
-            var byDefect = defectRows.Select(g =>
-            {
-                var code = g.DefectCodeId is int id ? codes.GetValueOrDefault(id) : null;
-                return new QualityDefectPoint(g.DefectCodeId, code?.Code ?? "", code?.Name ?? "未分类", code?.Category ?? "", g.Count);
-            }).ToList();
-            var areas = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var areaRows = await query.GroupBy(x => x.AreaId)
-                .Select(g => new
-                {
-                    AreaId = g.Key, Total = g.Count(),
-                    Passed = g.Count(x => x.Result == QualityResult.Passed),
-                    Failed = g.Count(x => x.Result == QualityResult.Failed)
-                })
-                .OrderByDescending(g => g.Total).ToListAsync(ct);
-            var byArea = areaRows.Select(g => new QualityAreaPoint(g.AreaId, areas.GetValueOrDefault(g.AreaId, $"#{g.AreaId}"),
-                g.Total, g.Passed, g.Failed, g.Total > 0 ? g.Passed / (double)g.Total : null)).ToList();
-            var devices = await db.Devices.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var deviceRows = await query.Where(x => x.DeviceId != null).GroupBy(x => x.DeviceId!.Value)
-                .Select(g => new
-                {
-                    DeviceId = g.Key, Total = g.Count(),
-                    Passed = g.Count(x => x.Result == QualityResult.Passed),
-                    Failed = g.Count(x => x.Result == QualityResult.Failed)
-                })
-                .OrderByDescending(g => g.Total).ToListAsync(ct);
-            var byDevice = deviceRows.Select(g => new QualityDevicePoint(g.DeviceId, devices.GetValueOrDefault(g.DeviceId, $"#{g.DeviceId}"),
-                g.Total, g.Passed, g.Failed, g.Total > 0 ? g.Passed / (double)g.Total : null)).ToList();
-            var processUnits = await db.ProcessUnits.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
-            var unitRows = await query.Where(x => x.ProcessUnitId != null).GroupBy(x => x.ProcessUnitId!.Value)
-                .Select(g => new
-                {
-                    ProcessUnitId = g.Key, Total = g.Count(),
-                    Passed = g.Count(x => x.Result == QualityResult.Passed),
-                    Failed = g.Count(x => x.Result == QualityResult.Failed)
-                })
-                .OrderByDescending(g => g.Total).ToListAsync(ct);
-            var byProcessUnit = unitRows.Select(g => new QualityProcessUnitPoint(g.ProcessUnitId,
-                processUnits.GetValueOrDefault(g.ProcessUnitId, $"#{g.ProcessUnitId}"), g.Total, g.Passed, g.Failed,
-                g.Total > 0 ? g.Passed / (double)g.Total : null)).ToList();
-            var inspectionIds = query.Select(x => x.Id);
-            var openDispositions = runtime.QualityDispositions.AsNoTracking()
-                .Where(x => x.Status != QualityDispositionStatus.Closed && inspectionIds.Contains(x.InspectionId));
-            var pending = await openDispositions.CountAsync(ct);
-            var overdue = await openDispositions.CountAsync(x => x.DueTs != null && x.DueTs < now, ct);
-            var summary = new QualitySummaryView(total, passed, failed, rework, scrap,
-                Rate(passed), firstPassYield, Rate(passed), Rate(scrap), Rate(rework), Rate(failed + rework + scrap),
-                pending, overdue, byDay, byDefect, byArea, byDevice, byProcessUnit);
-
+            var summary = await QualitySummaryBuilder.BuildAsync(db, runtime, query, allScopeQuery,
+                filter.From, filter.To, zone, ct);
+            var total = summary.Total;
             var truncated = total > QualityExport.MaxRecords;
             var rows = await query.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id)
                 .Take(QualityExport.MaxRecords).ToListAsync(ct);
@@ -482,6 +362,9 @@ public static class QualityEndpoints
             if (validation is not null) return EndpointHelpers.BadRequest(validation);
             var items = await BuildItemsAsync(db, request, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
+            if (await ValidateStandardItemsAsync(db, request.StandardId, request.ProductId, request.ProcessUnitId,
+                    inspection.Result, items.Rows, ct) is { } standardError)
+                return EndpointHelpers.BadRequest(standardError);
             if (items.Rows.Any(x => !x.Passed) && inspection.Result == QualityResult.Passed)
                 return EndpointHelpers.BadRequest("存在超差检验项，不能判为合格");
             await using var transaction = await runtime.Database.BeginTransactionAsync(ct);
@@ -524,8 +407,15 @@ public static class QualityEndpoints
                 return Conflict(inspection.Version);
             if (RequireReason(request.AmendmentReason) is { } reasonError) return EndpointHelpers.BadRequest(reasonError);
             if (await ValidateReferencesAsync(db, runtime, http, request, ct) is { } error) return error;
-            var items = await BuildItemsAsync(db, request, ct);
+            var existingItems = await runtime.QualityInspectionItems.AsNoTracking()
+                .Where(x => x.InspectionId == id).OrderBy(x => x.Seq).ToListAsync(ct);
+            (List<QualityInspectionItem> Rows, string? Error) items;
+            if (request.Items is null) items = (existingItems, null);
+            else items = await BuildItemsAsync(db, request, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
+            if (await ValidateStandardItemsAsync(db, request.StandardId, request.ProductId, request.ProcessUnitId,
+                    request.Result.Value, items.Rows, ct) is { } standardError)
+                return EndpointHelpers.BadRequest(standardError);
             if (items.Rows.Any(x => !x.Passed) && request.Result.Value == QualityResult.Passed)
                 return EndpointHelpers.BadRequest("存在超差检验项，不能判为合格");
             var before = EndpointHelpers.JsonCopy(inspection);
@@ -739,20 +629,76 @@ public static class QualityEndpoints
         return null;
     }
 
+    // 合格结论必须建立在“有适用标准时必检项全部实测”之上；非合格记录允许缺项，避免现场无法测量时被迫造假。
+    internal static async Task<string?> ValidateStandardItemsAsync(
+        ConfigDbContext db, int? standardId, int? productId, int? processUnitId, QualityResult result,
+        IReadOnlyList<QualityInspectionItem> rows, CancellationToken ct)
+    {
+        if (result != QualityResult.Passed) return null;
+        QualityStandard? standard = null;
+        if (standardId is int id)
+        {
+            standard = await db.QualityStandards.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        }
+        else if (productId is int product && processUnitId is int unit)
+        {
+            standard = await db.QualityStandards.AsNoTracking()
+                .Where(x => x.ProductId == product && x.ProcessUnitId == unit &&
+                    x.Status == QualityStandardStatus.Active)
+                .OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct);
+        }
+        if (standard is null) return null;
+
+        var rowItemIds = rows.Where(x => x.StandardItemId != null)
+            .Select(x => x.StandardItemId!.Value).ToArray();
+        if (rowItemIds.Length > 0)
+        {
+            var sources = await db.QualityStandardItems.AsNoTracking()
+                .Where(x => rowItemIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.StandardId, x.Name }).ToListAsync(ct);
+            var sourceById = sources.ToDictionary(x => x.Id);
+            foreach (var row in rows.Where(x => x.StandardItemId != null))
+            {
+                if (!sourceById.TryGetValue(row.StandardItemId!.Value, out var source))
+                    return "检验项目不存在";
+                if (source.StandardId != standard.Id)
+                    return $"检验项目「{source.Name}」不属于当前标准";
+            }
+        }
+
+        var required = await db.QualityStandardItems.AsNoTracking()
+            .Where(x => x.StandardId == standard.Id && x.Required)
+            .OrderBy(x => x.Seq).ToListAsync(ct);
+        if (required.Count == 0) return null;
+        var measured = rows.Where(x => x.StandardItemId != null && x.MeasuredValue != null)
+            .Select(x => x.StandardItemId!.Value).ToHashSet();
+        var missing = required.Where(x => !measured.Contains(x.Id)).Select(x => x.Name).ToList();
+        return missing.Count == 0 ? null : $"必检项未录入实测值：{string.Join("、", missing)}";
+    }
+
     internal static async Task<(List<QualityInspectionItem> Rows, string? Error)> BuildItemsAsync(
         ConfigDbContext db, QualityInspectionRequest request, CancellationToken ct)
     {
-        if (request.Items is null || request.Items.Count == 0) return ([], null);
-        var itemIds = request.Items.Where(x => x.StandardItemId != null).Select(x => x.StandardItemId!.Value).Distinct().ToArray();
+        var requestedItems = request.Items ?? [];
+        if (requestedItems.Count == 0 && request.StandardId is null) return ([], null);
+        var itemIds = requestedItems.Where(x => x.StandardItemId != null)
+            .Select(x => x.StandardItemId!.Value).Distinct().ToArray();
+        if (itemIds.Length != requestedItems.Count(x => x.StandardItemId != null))
+            return ([], "检验项目重复");
         var standardItems = new Dictionary<int, QualityStandardItem>();
-        if (itemIds.Length > 0)
+        if (request.StandardId is int selectedStandardId)
+        {
+            standardItems = await db.QualityStandardItems.AsNoTracking()
+                .Where(x => x.StandardId == selectedStandardId).ToDictionaryAsync(x => x.Id, ct);
+        }
+        else if (itemIds.Length > 0)
         {
             standardItems = await db.QualityStandardItems.AsNoTracking()
                 .Where(x => itemIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
         }
         var rows = new List<QualityInspectionItem>();
         var seq = 0;
-        foreach (var item in request.Items)
+        foreach (var item in requestedItems)
         {
             seq++;
             var source = item.StandardItemId is int id ? standardItems.GetValueOrDefault(id) : null;
@@ -776,6 +722,24 @@ public static class QualityEndpoints
                 ? !(source?.Required ?? false)
                 : InTolerance(row.MeasuredValue.Value, row.Nominal, row.LowerTolerance, row.UpperTolerance);
             rows.Add(row);
+        }
+        if (request.StandardId is int appendStandardId)
+        {
+            // 可选项目没测也要留下“未测”记录，避免报告里看起来像“通过”。
+            var used = rows.Where(x => x.StandardItemId != null)
+                .Select(x => x.StandardItemId!.Value).ToHashSet();
+            foreach (var source in standardItems.Values
+                         .Where(x => x.StandardId == appendStandardId && !used.Contains(x.Id))
+                         .OrderBy(x => x.Seq))
+            {
+                rows.Add(new QualityInspectionItem
+                {
+                    StandardItemId = source.Id, Seq = source.Seq, Name = source.Name, Unit = source.Unit,
+                    Nominal = source.Nominal, LowerTolerance = source.LowerTolerance,
+                    UpperTolerance = source.UpperTolerance, MeasuredValue = null, Note = "",
+                    Passed = !source.Required
+                });
+            }
         }
         return (rows, null);
     }
@@ -839,11 +803,15 @@ public static class QualityEndpoints
                 x.StandardId, x.StandardVersion, x.MatchSource.ToString(), x.SnBindingId,
                 disposition?.Status, disposition?.Id,
                 (itemsByInspection.GetValueOrDefault(x.Id) ?? []).Select(item =>
-                    new QualityInspectionItemView(item.Id, item.StandardItemId,
-                        item.StandardItemId is int standardItemId && standardItems.TryGetValue(standardItemId, out var standardItem)
-                            ? standardItem.TagId : null,
+                {
+                    var standardItem = item.StandardItemId is int standardItemId
+                        ? standardItems.GetValueOrDefault(standardItemId)
+                        : null;
+                    return new QualityInspectionItemView(item.Id, item.StandardItemId, standardItem?.TagId,
                         item.Seq, item.Name, item.Unit, item.Nominal, item.LowerTolerance, item.UpperTolerance,
-                        item.MeasuredValue, item.Passed, item.Note)).ToList());
+                        item.MeasuredValue, item.Passed, item.Note, standardItem?.Required ?? false,
+                        item.MeasuredValue != null);
+                }).ToList());
         }).ToList();
     }
 

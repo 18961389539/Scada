@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Scada.Core.Enums;
 
 namespace Scada.Core.Entities;
 
@@ -34,6 +35,10 @@ public sealed class SpcChart : IAuditedEntity
     public bool RuleFourOfFiveBeyond1Sigma { get; set; } = true;
     public bool RuleEightOnOneSide { get; set; } = true;
     public bool RuleRangeBeyondLimit { get; set; } = true;
+    // 基线建立中命中的判异只记预警，不生成正式报警；正式报警策略（级别）单独配置。
+    public bool AlarmDuringBaseline { get; set; }
+    // 正式报警级别；为空时按规则默认（超出 3σ 为严重，其余为警告）。
+    public AlarmLevel? FormalAlarmLevel { get; set; }
     public string Description { get; set; } = "";
     // 采样代次：采样、违规记录都带代次。测点/图类型/子组/周期/基线/控制限变化时递增，
     // 旧样本不参与新图计算；仅改名称、说明或启用状态时保持不变。
@@ -68,6 +73,12 @@ public sealed class SpcSample
     public double? RangeLowerControlLimit { get; set; }
     // 逗号分隔的规则编码，例如 Beyond3Sigma,RangeBeyondLimit。
     public string RuleCodes { get; set; } = "";
+    // 采样中断后的首个样本：曲线断线，连续型判异规则重新计数。
+    public bool GapBefore { get; set; }
+    // 单值图恢复首点/首点没有可比较的前值时，移动极差无效（显示 --、不参与 MR 均值与极差判异）。
+    public bool RangeValid { get; set; } = true;
+    // 本样本采用的控制限是否仍在基线建立阶段：预警与正式报警据此区分。
+    public bool LimitsProvisional { get; set; }
     public double? Cp { get; set; }
     public double? Cpk { get; set; }
 }
@@ -84,4 +95,6 @@ public sealed class SpcViolation
     public int? AlarmEventId { get; set; }
     public long? RecoveredTs { get; set; }
     public string Message { get; set; } = "";
+    // 基线建立中的预警：不带正式报警事件，确认/恢复策略与正式失控分开。
+    public bool IsProvisional { get; set; }
 }

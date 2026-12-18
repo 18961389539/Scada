@@ -17,12 +17,14 @@
     <p class="page-desc">{{ $t('calcJobsView.accumulatorsEquipmentRunningHoursEnergy') }}</p>
     <el-table :data="filtered" v-loading="loading" row-key="job.id" :empty-text="readError && !filtered.length ? readError : $t('calcJobsView.noCalculationJobsYet')" data-test="calc-job-table">
       <el-table-column :label="$t('calcJobsView.job')" min-width="170" show-overflow-tooltip><template #default="{ row }"><strong>#{{ row.job.id }} · {{ row.job.name }}</strong>
-        <div class="tiny muted">{{ $t('calcJobsView.revision', [kindLabels[row.job.kind as CalcJobKind], areaName(row.job.areaId), row.job.revision]) }}</div></template></el-table-column>
+        <div class="tiny" :class="row.subtitle.warn ? 'warn' : 'muted'" data-test="calc-job-version">{{ row.subtitle.text }}</div></template></el-table-column>
       <el-table-column :label="$t('calcJobsView.inputPeriod')" min-width="160" show-overflow-tooltip><template #default="{ row }">
         <span v-if="!isScript(row.job.kind)">#{{ row.job.inputTagId }} {{ tagName(row.job.inputTagId) }}</span><span v-else>{{ $t('calcJobsView.readWrite', [describeTags(row.job.readTags) || $t('calcJobsView.none'), describeTags(row.job.writeTags) || $t('calcJobsView.none')]) }}</span>
         <div class="tiny muted">{{ $t('calcJobsView.msReset', [row.job.enabled ? $t('calcJobsView.enable') : $t('calcJobsView.disable'), row.job.intervalMs, resetLabels[row.job.resetPeriod as CalcResetPeriod]]) }}</div></template></el-table-column>
       <el-table-column :label="$t('calcJobsView.currentResult')" min-width="260" show-overflow-tooltip><template #default="{ row }">
         <div v-for="output in row.outputs" :key="output.tagId" class="tiny"><code>{{ output.name }}</code> = <strong>{{ value(row, output.name) }}</strong> <span class="muted">#{{ output.tagId }}</span></div>
+        <template v-if="row.quality"><el-tag :type="row.quality.type" size="small" effect="plain" data-test="calc-job-quality">{{ row.quality.text }}</el-tag>
+          <div v-if="row.quality.lastTs" class="tiny muted" data-test="calc-job-last-input">{{ $t('calcJobsView.lastGoodInput', [formatTime(row.quality.lastTs)]) }}</div></template>
         <el-tag v-if="row.status?.values?.maintenanceDue === 1" type="danger" size="small">{{ $t('calcJobsView.maintenanceDue') }}</el-tag></template></el-table-column>
       <el-table-column :label="$t('calcJobsView.periodHint')" min-width="200" show-overflow-tooltip><template #default="{ row }"><div class="tiny">{{ row.status?.periodKey || '--' }}</div>
         <el-tag v-if="row.status?.isRunning" type="warning" size="small">{{ $t('calcJobsView.scriptRunning') }}</el-tag>
@@ -31,7 +33,7 @@
       <el-table-column :label="$t('calcJobsView.actions')" width="230"><template #default="{ row }">
         <el-button v-if="canEditArea(row.job.areaId)" link type="primary" @click="open(row.job)">{{ $t('calcJobsView.edit') }}</el-button>
         <el-button link @click="showSnapshots(row.job)">{{ $t('calcJobsView.snapshot') }}</el-button>
-        <el-button v-if="canControlArea(row.job.areaId) && !isScript(row.job.kind)" link @click="reset(row.job)">{{ $t('calcJobsView.reset') }}</el-button>
+        <el-button v-if="canControlArea(row.job.areaId) && !isScript(row.job.kind)" link @click="reset(row)">{{ $t('calcJobsView.reset') }}</el-button>
         <el-button v-if="canControlArea(row.job.areaId) && Object.keys(row.status?.pendingWrites ?? {}).length" link type="warning" :disabled="row.status?.isRunning" data-test="calc-job-acknowledge" @click="acknowledge(row.job)">{{ $t('calcJobsView.acknowledgeWrites') }}</el-button>
         <el-button v-if="canControlArea(row.job.areaId) && row.job.kind === 'RunHours'" link @click="maintenance(row.job)">{{ $t('calcJobsView.maintenanceDone') }}</el-button>
         <el-button v-if="canEditArea(row.job.areaId)" link type="danger" @click="remove(row.job)">{{ $t('calcJobsView.delete') }}</el-button></template></el-table-column>
@@ -375,6 +377,32 @@
       <el-table-column :label="$t('calcJobsView.valueBeforeReset')" show-overflow-tooltip><template #default="{ row }"><code class="tiny">{{ snapshotText(row.valuesJson) }}</code></template></el-table-column>
     </el-table>
   </el-dialog>
+
+  <el-dialog v-model="resetDialog" :title="$t('calcJobsView.confirmReset')" width="600px">
+    <p class="reset-intro">{{ $t('calcJobsView.manuallyResetCurrentPeriodValue', [resetRow?.job.name ?? '']) }}</p>
+    <div class="reset-section">
+      <div class="tiny muted">{{ $t('calcJobsView.resetCurrentPeriod') }}</div>
+      <div><code>{{ resetImpact.periodKey || '--' }}</code></div>
+    </div>
+    <div class="reset-section">
+      <div class="tiny muted">{{ $t('calcJobsView.resetWillZero') }}</div>
+      <div v-if="resetImpact.zeroed.length" class="tiny">
+        <div v-for="item in resetImpact.zeroed" :key="item.name"><code>{{ item.name }}</code> = <strong>{{ item.value }}</strong></div>
+      </div>
+      <div v-else class="tiny muted">{{ $t('calcJobsView.resetNoValues') }}</div>
+    </div>
+    <div class="reset-section">
+      <div class="tiny muted">{{ $t('calcJobsView.resetWillKeep') }}</div>
+      <div v-if="resetImpact.kept.length" class="tiny">
+        <div v-for="item in resetImpact.kept" :key="item.name"><code>{{ item.name }}</code> = {{ item.value }}</div>
+      </div>
+      <div v-else class="tiny muted">{{ $t('calcJobsView.resetNoValues') }}</div>
+    </div>
+    <template #footer>
+      <el-button @click="resetDialog = false">{{ $t('calcJobsView.cancel') }}</el-button>
+      <el-button type="primary" :loading="resetting" data-test="calc-job-reset-confirm" @click="confirmReset">{{ $t('calcJobsView.reset') }}</el-button>
+    </template>
+  </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
@@ -419,6 +447,13 @@ const referencesError = ref(''), referencesJobId = ref<number | null>(null), lib
 const rollbackDialog = ref(false), rollbackHistory = ref<CalcJobPublication[]>([])
 const loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), actionError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
 const snapshotDialog = ref(false), snapshots = ref<CalcJobSnapshot[]>([]), snapshotJob = ref<CalcJob | null>(null), snapshotError = ref('')
+// 复位影响预览：复位只清本周期量（键名以 period 开头的输出），终身累计保持不变。
+const resetDialog = ref(false), resetting = ref(false), resetRow = ref<CalcJobInfo | null>(null)
+const resetImpact = computed(() => {
+  const zeroed: { name: string; value: string }[] = [], kept: { name: string; value: string }[] = []
+  for (const [name, value] of Object.entries(resetRow.value?.status?.values ?? {})) (name.startsWith('period') ? zeroed : kept).push({ name, value: formatValue(value) })
+  return { periodKey: resetRow.value?.status?.periodKey ?? '', zeroed, kept }
+})
 const tou = ref<{ band: string; start: string; end: string }[]>([])
 const capabilities = ref<CSharpScriptCapabilities | null>(null), capabilitiesError = ref('')
 const checking = ref<'compile' | 'preview' | null>(null), checkResult = ref<CSharpScriptCheck | null>(null), diagnostics = ref<string[]>([]), spans = ref<ScriptDiagnosticSpan[]>([]), previewResult = ref(false)
@@ -464,21 +499,62 @@ function tokenSet(text: string): string {
 function nameSet(text: string): string {
   return text.split(/[,;\s]+/).map(item => item.trim()).filter(Boolean).sort().join(',')
 }
-const publishedDrift = computed(() => form.publishedRevision > 0 && (
-  form.script !== form.publishedScript
-  || tokenSet(form.readTags) !== tokenSet(form.publishedReadTags)
-  || tokenSet(form.writeTags) !== tokenSet(form.publishedWriteTags)
-  || form.historyWindowSec !== form.publishedHistoryWindowSec
-  || form.alarmSnapshot !== form.publishedAlarmSnapshot
-  || nameSet(form.libraries) !== nameSet(form.publishedLibraries)
-  || form.trigger !== form.publishedTrigger
-  || form.intervalMs !== form.publishedIntervalMs
-  || form.changeDeadband !== form.publishedChangeDeadband
-  || form.changeCooldownMs !== form.publishedChangeCooldownMs
-  || form.alarmMinLevel !== form.publishedAlarmMinLevel
-  || form.alarmOnRaise !== form.publishedAlarmOnRaise
-  || form.alarmOnAck !== form.publishedAlarmOnAck
-  || form.alarmOnRecover !== form.publishedAlarmOnRecover))
+// 草稿与已发布副本是否不一致。列表与编辑器共用同一套字段比较，避免两处漂移口径不同。
+// 参数只取比较用到的字段，草稿表单（CalcJobInput）与列表行（CalcJob）都能传入。
+type ScriptReleaseFields = Pick<CalcJob,
+  'script' | 'publishedScript' | 'readTags' | 'publishedReadTags' | 'writeTags' | 'publishedWriteTags'
+  | 'historyWindowSec' | 'publishedHistoryWindowSec' | 'alarmSnapshot' | 'publishedAlarmSnapshot'
+  | 'libraries' | 'publishedLibraries' | 'trigger' | 'publishedTrigger'
+  | 'intervalMs' | 'publishedIntervalMs' | 'changeDeadband' | 'publishedChangeDeadband'
+  | 'changeCooldownMs' | 'publishedChangeCooldownMs' | 'alarmMinLevel' | 'publishedAlarmMinLevel'
+  | 'alarmOnRaise' | 'publishedAlarmOnRaise' | 'alarmOnAck' | 'publishedAlarmOnAck'
+  | 'alarmOnRecover' | 'publishedAlarmOnRecover' | 'publishedRevision'>
+function hasScriptDrift(job: ScriptReleaseFields): boolean {
+  return job.publishedRevision > 0 && (
+    job.script !== job.publishedScript
+    || tokenSet(job.readTags) !== tokenSet(job.publishedReadTags)
+    || tokenSet(job.writeTags) !== tokenSet(job.publishedWriteTags)
+    || job.historyWindowSec !== job.publishedHistoryWindowSec
+    || job.alarmSnapshot !== job.publishedAlarmSnapshot
+    || nameSet(job.libraries) !== nameSet(job.publishedLibraries)
+    || job.trigger !== job.publishedTrigger
+    || job.intervalMs !== job.publishedIntervalMs
+    || job.changeDeadband !== job.publishedChangeDeadband
+    || job.changeCooldownMs !== job.publishedChangeCooldownMs
+    || job.alarmMinLevel !== job.publishedAlarmMinLevel
+    || job.alarmOnRaise !== job.publishedAlarmOnRaise
+    || job.alarmOnAck !== job.publishedAlarmOnAck
+    || job.alarmOnRecover !== job.publishedAlarmOnRecover)
+}
+// 列表副标题：脚本类优先说明现场实际运行的版本（已发布副本），草稿未发布时明确标注。
+// 非脚本任务没有发布机制，运行的就是当前定义，直接显示定义版本号。
+function jobSubtitle(job: CalcJob): { text: string; warn: boolean } {
+  const kind = kindLabels[job.kind]
+  const area = areaName(job.areaId)
+  if (!isScript(job.kind)) return { text: tr('calcJobsView.revision', [kind, area, job.revision]), warn: false }
+  if (!job.publishedRevision) return { text: tr('calcJobsView.versionUnpublished', [kind, area]), warn: true }
+  if (hasScriptDrift(job)) return { text: tr('calcJobsView.versionRunningDraft', [kind, area, job.publishedRevision, job.revision]), warn: true }
+  return { text: tr('calcJobsView.versionRunning', [kind, area, job.publishedRevision]), warn: false }
+}
+// 累计值的数据来源标注：本周期是否含估算（保持/按零）或跳过，并给出最后有效输入时间。脚本任务的值由脚本决定，不标注。
+function durationText(sec: number): string {
+  if (sec < 60) return `${Math.round(sec)}s`
+  if (sec < 3600) return `${Math.round(sec / 60)}min`
+  return `${(sec / 3600).toFixed(1)}h`
+}
+function qualityNote(row: CalcJobInfo): { text: string; type: 'success' | 'warning' | 'danger'; lastTs: number | null } | null {
+  const status = row.status
+  if (!status || isScript(row.job.kind)) return null
+  const hold = status.holdSec ?? 0, zero = status.zeroSec ?? 0, skip = status.skipSec ?? 0
+  const lastTs = status.lastGoodInputTs ?? null
+  if (hold <= 0 && zero <= 0 && skip <= 0) return { text: tr('calcJobsView.measured'), type: 'success', lastTs }
+  const parts: string[] = []
+  if (hold > 0) parts.push(tr('calcJobsView.heldFor', [durationText(hold)]))
+  if (zero > 0) parts.push(tr('calcJobsView.zeroedFor', [durationText(zero)]))
+  if (skip > 0) parts.push(tr('calcJobsView.skippedFor', [durationText(skip)]))
+  return { text: parts.join(' · '), type: skip > 0 ? 'danger' : 'warning', lastTs }
+}
+const publishedDrift = computed(() => hasScriptDrift(form))
 const scriptDiffLines = computed(() => diffDialog.value ? lineDiff(form.publishedScript || '', form.script || '') : [])
 const driftNotes = computed(() => {
   const notes: string[] = []
@@ -632,7 +708,9 @@ watch(() => form.kind, kind => {
 watch(fingerprint, () => { checkController?.abort(); checking.value = null; checkResult.value = null })
 watch(editor, visible => { if (!visible) checkController?.abort() })
 const inputLabel = computed(() => form.kind === 'RunHours' ? tr('calcJobsView.runningStateTag') : form.kind === 'Energy' ? tr('calcJobsView.powerTag') : form.mode === 'Pulse' ? tr('calcJobsView.pulseCountTag') : tr('calcJobsView.instantaneousFlowTag'))
-const filtered = computed(() => rows.value.filter(x => `${x.job.id} ${x.job.name} ${kindLabels[x.job.kind]}`.toLowerCase().includes(search.value.trim().toLowerCase())))
+const filtered = computed(() => rows.value
+  .map(row => ({ ...row, subtitle: jobSubtitle(row.job), quality: qualityNote(row) }))
+  .filter(x => `${x.job.id} ${x.job.name} ${kindLabels[x.job.kind]}`.toLowerCase().includes(search.value.trim().toLowerCase())))
 const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? tr('calcJobsView.area2', [id])
 const tagName = (id: number | null) => tags.value.find(t => t.id === id)?.name ?? ''
 const tagToken = (id: number) => {
@@ -795,10 +873,22 @@ async function remove(job: CalcJob): Promise<void> {
   actionError.value = ''
   try { await calcJobApi.remove(job); actionError.value = ''; ElMessage.success(tr('calcJobsView.deleted')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.deleteFailed')) }
 }
-async function reset(job: CalcJob): Promise<void> {
-  try { await ElMessageBox.confirm(tr('calcJobsView.manuallyResetCurrentPeriodValue', [job.name]), tr('calcJobsView.confirmReset'), { type: 'warning' }) } catch { return }
-  actionError.value = ''
-  try { await calcJobApi.reset(job.id); actionError.value = ''; ElMessage.success(tr('calcJobsView.reset2')); await refresh() } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.resetFailed')) }
+// 复位前先展示影响：当前周期、将被清零的本周期量与不受影响的终身累计；完成后打开本次快照。
+function reset(row: CalcJobInfo): void {
+  resetRow.value = row; resetDialog.value = true
+}
+async function confirmReset(): Promise<void> {
+  const row = resetRow.value
+  if (!row) return
+  resetting.value = true; actionError.value = ''
+  try {
+    await calcJobApi.reset(row.job.id)
+    resetDialog.value = false
+    ElMessage.success(tr('calcJobsView.reset2'))
+    await refresh()
+    await showSnapshots(row.job)
+  } catch (e) { actionError.value = errorMessage(e, tr('calcJobsView.resetFailed')) }
+  finally { resetting.value = false }
 }
 async function maintenance(job: CalcJob): Promise<void> {
   try { await ElMessageBox.confirm(tr('calcJobsView.confirmMaintenanceDoneMaintenanceTimer', [job.name]), tr('calcJobsView.maintenanceDone'), { type: 'info' }) } catch { return }
@@ -839,6 +929,9 @@ onBeforeUnmount(() => { alive = false; window.clearTimeout(compileTimer); window
 <style scoped>
 .tou-row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
 .danger { color: var(--el-color-danger); }
+.warn { color: var(--el-color-warning); }
+.reset-intro { margin: 0 0 12px; }
+.reset-section { margin-bottom: 12px; }
 .mono :deep(textarea) { font-family: ui-monospace, Consolas, monospace; }
 .script-check { min-width: 0; padding-block: 12px; border-top: 1px solid var(--el-border-color); }
 .script-check-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }

@@ -26,7 +26,9 @@ public sealed class MaintenanceWorkOrderConfiguration : IEntityTypeConfiguration
         entity.HasIndex(x => x.AssetId);
         entity.HasIndex(x => x.DeviceId);
         entity.HasIndex(x => new { x.AreaId, x.Status });
+        entity.HasIndex(x => x.PlanId);
         entity.HasOne<Asset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.SetNull);
         entity.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);
+        entity.HasOne<MaintenancePlan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.SetNull);
     }
 }

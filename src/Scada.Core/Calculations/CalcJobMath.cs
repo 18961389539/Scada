@@ -8,6 +8,9 @@ public readonly record struct JobSample(double Value, bool Good, long Ts, bool S
 public sealed record TouPeriod(string Band, string Start, string End);
 public sealed record PendingScriptWrite(Guid CommandId, double Value);
 
+// 本次采样输入的质量处理方式：Measured=当前好值实测；Hold=沿用最后好值（估算）；Zero=坏质量按 0；Skip=该区间不计算。
+public enum InputTreatment { Measured = 0, Hold = 1, Zero = 2, Skip = 3 }
+
 // 计算任务的持久化运行状态（序列化为 CalcJobState.StateJson）。
 public sealed class JobRuntimeState
 {
@@ -34,12 +37,23 @@ public sealed class JobRuntimeState
     public bool LastValueSimulated { get; set; }
     public bool LastGoodSimulated { get; set; }
     public bool LastRunningSimulated { get; set; }
+    // 最后一次好值输入的采样时刻（输入自身时间，不是引擎 tick 时间），用于在累计值旁标注“最后有效输入时间”。
+    public long? LastGoodInputTs { get; set; }
+    // 本周期输入质量处理的累计时长（秒）：保持=沿用好值估算，按零=坏质量按 0，跳过=该区间未计算。随周期复位清零。
+    public double PeriodHoldSec { get; set; }
+    public double PeriodZeroSec { get; set; }
+    public double PeriodSkipSec { get; set; }
 
     public double Get(string key) => Values.GetValueOrDefault(key);
     public void Add(string key, double delta) => Values[key] = Values.GetValueOrDefault(key) + delta;
 }
 
-public sealed record PeriodSnapshot(string PeriodKey, long PeriodStartTs, Dictionary<string, double> Values, bool IncludesSimulation = false);
+public sealed record PeriodSnapshot(string PeriodKey, long PeriodStartTs, Dictionary<string, double> Values, bool IncludesSimulation = false,
+    double HoldSec = 0, double ZeroSec = 0, double SkipSec = 0)
+{
+    // 该周期累计量是否含估算（保持/按零）或跳过成分；报表据此在列上标注。
+    public bool ContainsEstimate => HoldSec > 0 || ZeroSec > 0 || SkipSec > 0;
+}
 
 public static class CalcJobMath
 {
@@ -63,14 +77,33 @@ public static class CalcJobMath
         if (sample is { Good: true } s && double.IsFinite(s.Value) && now - s.Ts <= maxGap)
         {
             state.LastGood = s.Value; state.LastGoodTs = now; state.LastGoodSimulated = s.Simulated;
+            state.LastGoodInputTs = s.Ts;
+            TrackTreatment(job, state, InputTreatment.Measured, now);
             return s.Value;
         }
-        return job.BadQuality switch
+        switch (job.BadQuality)
         {
-            BadQualityPolicy.Hold => CanHold(state, sample, now, maxGap) ? state.LastGood : null,
-            BadQualityPolicy.Zero => 0,
-            _ => null
-        };
+            case BadQualityPolicy.Hold when CanHold(state, sample, now, maxGap):
+                TrackTreatment(job, state, InputTreatment.Hold, now);
+                return state.LastGood;
+            case BadQualityPolicy.Zero:
+                TrackTreatment(job, state, InputTreatment.Zero, now);
+                return 0;
+            default:
+                TrackTreatment(job, state, InputTreatment.Skip, now);
+                return null;
+        }
+    }
+
+    // 按两次采样间隔累计本周期各类质量处理的时长（秒）；间隔超过最大允许间隔（如断电中断）不计，避免把停机算成估算。
+    private static void TrackTreatment(CalcJob job, JobRuntimeState state, InputTreatment treatment, long now)
+    {
+        if (treatment == InputTreatment.Measured || state.LastTs is not long last) return;
+        var dt = (now - last) / 1000.0;
+        if (dt <= 0 || dt > Math.Max(1, job.MaxGapSec)) return;
+        if (treatment == InputTreatment.Hold) state.PeriodHoldSec += dt;
+        else if (treatment == InputTreatment.Zero) state.PeriodZeroSec += dt;
+        else state.PeriodSkipSec += dt;
     }
 
     // 仿真到正式的过渡不用上一笔仿真样本做 Hold；正式到仿真同样不桥接。样本缺失时也不保持仿真值。
@@ -259,9 +292,11 @@ public static class CalcJobMath
 
     public static PeriodSnapshot ResetPeriod(JobRuntimeState state, string key)
     {
-        var snapshot = new PeriodSnapshot(key, state.PeriodStartTs, new Dictionary<string, double>(state.Values), state.PeriodIncludesSimulation);
+        var snapshot = new PeriodSnapshot(key, state.PeriodStartTs, new Dictionary<string, double>(state.Values), state.PeriodIncludesSimulation,
+            state.PeriodHoldSec, state.PeriodZeroSec, state.PeriodSkipSec);
         foreach (var name in state.Values.Keys.Where(IsPeriodKey).ToList()) state.Values[name] = 0;
         state.PeriodIncludesSimulation = false;
+        state.PeriodHoldSec = 0; state.PeriodZeroSec = 0; state.PeriodSkipSec = 0;
         return snapshot;
     }
 }

@@ -38,13 +38,16 @@ export interface ReportCoverageData {
   columns: { key: string; ratio: number; incomplete: boolean; expectedHours: number; coveredHours: number }[]
   rows: { label: string; from: number; to: number; ratio: number; incomplete: boolean; expectedHours: number; coveredHours: number }[]
 }
-export interface ReportTableData { title: string; periodKey: string; columns: { key: string; title: string; unit: string | null; decimals: number }[]; rows: ReportRowData[]; summary: ReportRowData; coverage?: ReportCoverageData | null; gaps?: HistoryGap[] | null }
+export interface ReportTableData { title: string; periodKey: string; from: number; to: number; columns: { key: string; title: string; unit: string | null; decimals: number; kind?: string | null; tagId?: number | null; jobId?: number | null; containsEstimate?: boolean }[]; rows: ReportRowData[]; summary: ReportRowData; coverage?: ReportCoverageData | null; gaps?: HistoryGap[] | null }
+// 生成前预览：周期起止与将产生的版本号由服务端解析（见 ReportTemplateEndpoints.ReportGeneratePreview）。
+export interface ReportGeneratePreview { periodKey: string; fromTs: number; toTs: number; fromText: string; toText: string; version: number; existingVersions: number }
 
 export const reportCenterApi = {
   templates: async () => (await http.get<ReportTemplate[]>('/report-templates')).data,
   save: async (id: number | null, input: ReportTemplateInput) => (await (id === null ? http.post<ReportTemplate>('/report-templates', input) : http.put<ReportTemplate>(`/report-templates/${id}`, input))).data,
   remove: async (t: ReportTemplate) => http.delete(`/report-templates/${t.id}`, { params: { revision: t.revision } }),
   generate: async (id: number, at?: number) => (await http.post<ReportRun>(`/report-templates/${id}/generate`, { at: at ?? null })).data,
+  generatePreview: async (id: number) => (await http.get<ReportGeneratePreview>(`/report-templates/${id}/generate-preview`)).data,
   runs: async (templateId?: number, before?: number) => readPage(await http.get<ReportRun[]>('/report-runs', { params: { templateId, before } })),
   run: async (id: number) => (await http.get<{ run: ReportRun; table: ReportTableData }>(`/report-runs/${id}`)).data,
   download: async (id: number, format: 'xlsx' | 'pdf') => (await http.get(`/report-runs/${id}/download`, { params: { format }, responseType: 'blob' })).data as Blob,

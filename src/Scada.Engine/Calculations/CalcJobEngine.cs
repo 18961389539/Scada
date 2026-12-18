@@ -77,7 +77,12 @@ public sealed class ControlledCalcTagWriter(AccessModelProvider access, ControlC
     }
 }
 
-public sealed record CalcJobStatus(int JobId, IReadOnlyDictionary<string, double> Values, string PeriodKey, long PeriodStartTs, long? LastRunTs, string? LastError, string? LastEvent, long? LastScriptSteps, double? LastScriptMs, bool IsRunning = false, IReadOnlyDictionary<int, PendingScriptWrite>? PendingWrites = null);
+public sealed record CalcJobStatus(int JobId, IReadOnlyDictionary<string, double> Values, string PeriodKey, long PeriodStartTs, long? LastRunTs, string? LastError, string? LastEvent, long? LastScriptSteps, double? LastScriptMs, bool IsRunning = false, IReadOnlyDictionary<int, PendingScriptWrite>? PendingWrites = null,
+    long? LastGoodInputTs = null, double HoldSec = 0, double ZeroSec = 0, double SkipSec = 0)
+{
+    // 本周期累计量是否含估算（保持/按零）或跳过成分：列表与报表据此标注“含估算/跳过”。
+    public bool ContainsEstimate => HoldSec > 0 || ZeroSec > 0 || SkipSec > 0;
+}
 
 // 计算任务引擎：按周期采样输入、积分/累计、周期复位留快照、定期落盘以便断电续算，并执行受限脚本。
 public sealed class CalcJobEngine(
@@ -155,7 +160,8 @@ public sealed class CalcJobEngine(
         await _gate.WaitAsync(ct);
         try
         {
-            return _jobs.Values.Select(r => new CalcJobStatus(r.Job.Id, new Dictionary<string, double>(r.State.Values), r.State.PeriodKey, r.State.PeriodStartTs, r.LastRunTs, r.Error, r.State.LastEvent, r.Steps, r.Ms, r.Execution is not null, new Dictionary<int, PendingScriptWrite>(r.State.PendingWrites))).ToList();
+            return _jobs.Values.Select(r => new CalcJobStatus(r.Job.Id, new Dictionary<string, double>(r.State.Values), r.State.PeriodKey, r.State.PeriodStartTs, r.LastRunTs, r.Error, r.State.LastEvent, r.Steps, r.Ms, r.Execution is not null, new Dictionary<int, PendingScriptWrite>(r.State.PendingWrites),
+                r.State.LastGoodInputTs, r.State.PeriodHoldSec, r.State.PeriodZeroSec, r.State.PeriodSkipSec)).ToList();
         }
         finally { _gate.Release(); }
     }
@@ -606,7 +612,7 @@ public sealed class CalcJobEngine(
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-        runtime.CalcJobSnapshots.Add(new CalcJobSnapshot { JobId = jobId, Reason = reason, PeriodKey = snapshot.PeriodKey, PeriodStartTs = snapshot.PeriodStartTs, Ts = now, ValuesJson = JsonSerializer.Serialize(snapshot.Values), IncludesSimulation = snapshot.IncludesSimulation });
+        runtime.CalcJobSnapshots.Add(new CalcJobSnapshot { JobId = jobId, Reason = reason, PeriodKey = snapshot.PeriodKey, PeriodStartTs = snapshot.PeriodStartTs, Ts = now, ValuesJson = JsonSerializer.Serialize(snapshot.Values), IncludesSimulation = snapshot.IncludesSimulation, HoldSec = snapshot.HoldSec, ZeroSec = snapshot.ZeroSec, SkipSec = snapshot.SkipSec });
         await runtime.SaveChangesAsync(ct);
         // 复位前状态立即落盘，避免快照已写但周期量未清零时掉电导致重复计入。
         await PersistOneAsync(db, runtime, _jobs[jobId], now, ct);
@@ -663,7 +669,8 @@ public sealed class CalcJobEngine(
         if (_reload) await LoadAsync(ct);
         if (!_jobs.TryGetValue(jobId, out var running) || running.Job.Kind != CalcJobKind.RunHours || running.Execution is not null) return false;
         var now = ScadaTime.NowMs();
-        var before = new PeriodSnapshot(running.State.PeriodKey, running.State.PeriodStartTs, new Dictionary<string, double>(running.State.Values), running.State.PeriodIncludesSimulation);
+        var before = new PeriodSnapshot(running.State.PeriodKey, running.State.PeriodStartTs, new Dictionary<string, double>(running.State.Values), running.State.PeriodIncludesSimulation,
+            running.State.PeriodHoldSec, running.State.PeriodZeroSec, running.State.PeriodSkipSec);
         running.State.MaintenanceBase = running.State.Get("hours");
         running.State.Values["sinceMaintenance"] = 0; running.State.Values["maintenanceDue"] = 0;
         await SaveSnapshotAsync(jobId, "维护确认", before, now, ct);

@@ -35,7 +35,9 @@ public sealed class SpcMonitorService(
         public int Revision { get; set; }
         public List<double> Pending { get; } = [];
         public int MissingCount { get; set; }
-            public string? LastSkipReason { get; set; }
+        public string? LastSkipReason { get; set; }
+        // 服务刚启动、配置换代次或发生坏质量/仿真采样后，下一批样本与上一批之间断开。
+        public bool GapSinceLastSample { get; set; } = true;
     }
 
     public async Task SampleOnceAsync(long now, CancellationToken ct = default, bool forceReload = false)
@@ -73,6 +75,7 @@ public sealed class SpcMonitorService(
                 state.Pending.Clear();
                 state.Revision = chart.Revision;
                 state.NextDueTs = 0;
+                state.GapSinceLastSample = true;
             }
             if (now < state.NextDueTs) continue;
             state.NextDueTs = now + chart.SamplingIntervalSec * 1000L;
@@ -83,6 +86,7 @@ public sealed class SpcMonitorService(
                 // 质量无效或仿真的这一拍不计入子组；已有未完成样本作废，避免通讯恢复后把中断两端的值凑成同一组。
                 if (state.Pending.Count > 0) state.Pending.Clear();
                 state.MissingCount++;
+                state.GapSinceLastSample = true;
                 state.LastSkipReason = value is { Simulated: true }
                     ? "仿真采样已排除，不计入控制图"
                     : "测点质量无效，本拍已跳过";
@@ -96,11 +100,12 @@ public sealed class SpcMonitorService(
 
             var values = state.Pending.Take(size).ToArray();
             state.Pending.RemoveRange(0, size);
-            await AppendSampleAsync(chart, values, now, ct);
+            await AppendSampleAsync(chart, values, now, state.GapSinceLastSample, ct);
+            state.GapSinceLastSample = false;
         }
     }
 
-    private async Task AppendSampleAsync(SpcChart chart, double[] values, long now, CancellationToken ct)
+    private async Task AppendSampleAsync(SpcChart chart, double[] values, long now, bool gapBefore, CancellationToken ct)
     {
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var recent = await runtime.SpcSamples.AsNoTracking()
@@ -110,17 +115,24 @@ public sealed class SpcMonitorService(
 
         var size = chart.ChartType == SpcChartType.Individuals ? 1 : Math.Clamp(chart.SubgroupSize, 2, 10);
         var mean = values.Average();
+        // 单值图的移动极差依赖相邻点：缺口后的首点没有可比前值，标记为无效（显示 --，且不进 MRbar / 极差判异）。
+        var rangeValid = chart.ChartType != SpcChartType.Individuals || (!gapBefore && recent.Count > 0);
         var range = chart.ChartType == SpcChartType.Individuals
-            ? recent.Count > 0 ? Math.Abs(mean - recent[^1].Mean) : 0
+            ? rangeValid ? Math.Abs(mean - recent[^1].Mean) : 0
             : values.Max() - values.Min();
 
         var historicalMeans = recent.Select(x => x.Mean).ToArray();
         var historicalRanges = recent.Select(x => x.Range).ToArray();
+        var historicalRangeValid = recent.Select(x => x.RangeValid).ToArray();
+        var historicalGaps = recent.Select(x => x.GapBefore).ToArray();
         var means = historicalMeans.Append(mean).ToArray();
         var ranges = historicalRanges.Append(range).ToArray();
+        var rangeValidFlags = historicalRangeValid.Append(rangeValid).ToArray();
+        var gapFlags = historicalGaps.Append(gapBefore).ToArray();
 
         // 自动控制限按“最初 N 个样本”建立；不能用最近 40 个截断，否则基线 >40 时永远建立不起来。
         double[] limitMeans = historicalMeans, limitRanges = historicalRanges;
+        bool[] limitRangeValid = historicalRangeValid;
         if (chart.AutoLimits && chart.LimitsEstablishedTs is null)
         {
             var baseline = await runtime.SpcSamples.AsNoTracking()
@@ -128,10 +140,13 @@ public sealed class SpcMonitorService(
                 .OrderBy(x => x.Ts).Take(chart.BaselineSubgroups).ToListAsync(ct);
             limitMeans = baseline.Select(x => x.Mean).ToArray();
             limitRanges = baseline.Select(x => x.Range).ToArray();
+            limitRangeValid = baseline.Select(x => x.RangeValid).ToArray();
         }
 
-        var limits = await ResolveLimitsAsync(chart, limitMeans, limitRanges, size, now, ct);
-        var rules = limits is null ? Array.Empty<SpcViolationRule>() : SpcMath.Evaluate(means, ranges, limits, chart);
+        var limits = await ResolveLimitsAsync(chart, limitMeans, limitRanges, limitRangeValid, size, now, ct);
+        var rules = limits is null
+            ? Array.Empty<SpcViolationRule>()
+            : SpcMath.Evaluate(means, ranges, limits, chart, gapFlags, rangeValidFlags);
         var (cp, cpk) = limits is null
             ? (null, null)
             : SpcMath.Capability(limits.CenterLine, limits.SigmaWithin, chart.SpecUpperLimit, chart.SpecLowerLimit);
@@ -143,23 +158,26 @@ public sealed class SpcMonitorService(
             CenterLine = limits?.CenterLine, UpperControlLimit = limits?.UpperControlLimit,
             LowerControlLimit = limits?.LowerControlLimit, RangeCenter = limits?.RangeCenter,
             RangeUpperControlLimit = limits?.RangeUpperControlLimit, RangeLowerControlLimit = limits?.RangeLowerControlLimit,
-            RuleCodes = string.Join(",", rules.Select(SpcRuleText.Code)), Cp = cp, Cpk = cpk
+            RuleCodes = string.Join(",", rules.Select(SpcRuleText.Code)),
+            GapBefore = gapBefore, RangeValid = rangeValid, LimitsProvisional = limits?.Provisional ?? false,
+            Cp = cp, Cpk = cpk
         };
         runtime.SpcSamples.Add(sample);
         await SaveWithRetryAsync(runtime, ct);
 
-        await SyncViolationsAsync(runtime, chart, sample, rules, now, ct);
+        await SyncViolationsAsync(runtime, chart, sample, rules, limits, now, ct);
     }
 
     private async Task<SpcLimits?> ResolveLimitsAsync(SpcChart chart,
-        double[] historicalMeans, double[] historicalRanges, int size, long now, CancellationToken ct)
+        double[] historicalMeans, double[] historicalRanges, bool[] historicalRangeValid,
+        int size, long now, CancellationToken ct)
     {
         if (!chart.AutoLimits &&
             chart.CenterLine is double manualCenter && chart.UpperControlLimit is double manualUcl && chart.LowerControlLimit is double manualLcl)
         {
             var sigma = (manualUcl - manualLcl) / 6;
             if (sigma <= 0 || !double.IsFinite(sigma)) return null;
-            var rangeLimits = SpcMath.ComputeLimits(historicalMeans, historicalRanges, chart.ChartType, size);
+            var rangeLimits = SpcMath.ComputeLimits(historicalMeans, historicalRanges, chart.ChartType, size, historicalRangeValid);
             return new SpcLimits(manualCenter, manualUcl, manualLcl,
                 rangeLimits?.RangeCenter, rangeLimits?.RangeUpperControlLimit, rangeLimits?.RangeLowerControlLimit, sigma, false);
         }
@@ -178,9 +196,10 @@ public sealed class SpcMonitorService(
         // 自动控制限：基线子组足够时冻结并写入配置，之后不再随新样本漂移。
         var baselineMeans = historicalMeans.Take(chart.BaselineSubgroups).ToArray();
         var baselineRanges = historicalRanges.Take(chart.BaselineSubgroups).ToArray();
+        var baselineRangeValid = historicalRangeValid.Take(chart.BaselineSubgroups).ToArray();
         if (baselineMeans.Length >= chart.BaselineSubgroups)
         {
-            var computed = SpcMath.ComputeLimits(baselineMeans, baselineRanges, chart.ChartType, size);
+            var computed = SpcMath.ComputeLimits(baselineMeans, baselineRanges, chart.ChartType, size, baselineRangeValid);
             if (computed is null) return null;
             chart.CenterLine = computed.CenterLine; chart.UpperControlLimit = computed.UpperControlLimit;
             chart.LowerControlLimit = computed.LowerControlLimit; chart.RangeCenter = computed.RangeCenter;
@@ -199,19 +218,25 @@ public sealed class SpcMonitorService(
             return computed;
         }
 
-        var provisional = SpcMath.ComputeLimits(historicalMeans, historicalRanges, chart.ChartType, size);
+        var provisional = SpcMath.ComputeLimits(historicalMeans, historicalRanges, chart.ChartType, size, historicalRangeValid);
         return provisional is null ? null : provisional with { Provisional = true };
     }
 
     private async Task SyncViolationsAsync(RuntimeDbContext runtime, SpcChart chart, SpcSample sample,
-        IReadOnlyList<SpcViolationRule> currentRules, long now, CancellationToken ct)
+        IReadOnlyList<SpcViolationRule> currentRules, SpcLimits? limits, long now, CancellationToken ct)
     {
         var active = await runtime.SpcViolations.Where(x => x.ChartId == chart.Id && x.RecoveredTs == null).ToListAsync(ct);
-        var current = currentRules.ToHashSet();
+        // 基线建立中的命中默认只是预警；基线建立后同一规则若仍命中，则升级为正式报警。
+        var warningOnly = limits?.Provisional == true && !chart.AlarmDuringBaseline;
+        var stillActive = new List<SpcViolation>();
         var recover = new List<SpcViolation>();
         foreach (var violation in active)
         {
-            if (current.Contains(violation.Rule)) continue;
+            if (currentRules.Contains(violation.Rule) && !(violation.IsProvisional && !warningOnly))
+            {
+                stillActive.Add(violation);
+                continue;
+            }
             violation.RecoveredTs = now;
             recover.Add(violation);
             if (violation.AlarmEventId is int alarmId)
@@ -229,39 +254,68 @@ public sealed class SpcMonitorService(
             }
         }
 
-        var raise = new List<(SpcViolation Violation, AlarmEvent Alarm)>();
+        var raise = new List<AlarmEvent>();
+        var newViolations = 0;
         foreach (var rule in currentRules)
         {
-            if (active.Any(x => x.Rule == rule)) continue;
-            var message = $"SPC 失控：{chart.Name} · {SpcRuleText.Label(rule)}";
-            var messageEn = $"SPC out of control: {chart.Name} · {SpcRuleText.LabelEn(rule)}";
-            var alarm = new AlarmEvent
+            if (stillActive.Any(x => x.Rule == rule)) continue;
+            // 极差规则的越限值是极差，均值规则才是子组均值；报警详情带上当时的控制限。
+            var value = rule == SpcViolationRule.RangeBeyondLimit ? sample.Range : sample.Mean;
+            var detailZh = limits is null ? "" : SpcRuleText.DetailZh(rule, value, limits);
+            var detailEn = limits is null ? "" : SpcRuleText.DetailEn(rule, value, limits);
+            var label = SpcRuleText.Label(rule);
+            var labelEn = SpcRuleText.LabelEn(rule);
+            string message, messageEn;
+            if (warningOnly)
             {
-                TagId = chart.TagId,
-                Level = rule == SpcViolationRule.Beyond3Sigma ? AlarmLevel.Critical : AlarmLevel.Warning,
-                Category = AlarmCategory.Process, Consequence = AlarmConsequence.Major,
-                Value = sample.Mean, StartTs = sample.Ts, Message = Truncate(message, 500), MessageEn = Truncate(messageEn, 500)
-            };
-            runtime.AlarmEvents.Add(alarm);
-            await SaveWithRetryAsync(runtime, ct);
-            runtime.AlarmActivities.Add(new AlarmActivity
+                message = string.IsNullOrEmpty(detailZh)
+                    ? $"SPC 预警：{chart.Name} · {label}"
+                    : $"SPC 预警：{chart.Name} · {label}（{detailZh}）";
+                messageEn = string.IsNullOrEmpty(detailEn)
+                    ? $"SPC warning: {chart.Name} - {labelEn}"
+                    : $"SPC warning: {chart.Name} - {labelEn} ({detailEn})";
+            }
+            else
             {
-                AlarmEventId = alarm.Id, Ts = now, User = "spc-monitor", Action = "raise", Note = message
-            });
+                message = string.IsNullOrEmpty(detailZh)
+                    ? $"SPC 失控：{chart.Name} · {label}"
+                    : $"SPC 失控：{chart.Name} · {label}（{detailZh}）";
+                messageEn = string.IsNullOrEmpty(detailEn)
+                    ? $"SPC out of control: {chart.Name} - {labelEn}"
+                    : $"SPC out of control: {chart.Name} - {labelEn} ({detailEn})";
+            }
+            AlarmEvent? alarm = null;
+            if (!warningOnly)
+            {
+                alarm = new AlarmEvent
+                {
+                    TagId = chart.TagId,
+                    Level = chart.FormalAlarmLevel ?? (rule == SpcViolationRule.Beyond3Sigma ? AlarmLevel.Critical : AlarmLevel.Warning),
+                    Category = AlarmCategory.Process, Consequence = AlarmConsequence.Major,
+                    Value = value, StartTs = sample.Ts, Message = Truncate(message, 500), MessageEn = Truncate(messageEn, 500)
+                };
+                runtime.AlarmEvents.Add(alarm);
+                await SaveWithRetryAsync(runtime, ct);
+                runtime.AlarmActivities.Add(new AlarmActivity
+                {
+                    AlarmEventId = alarm.Id, Ts = now, User = "spc-monitor", Action = "raise", Note = message
+                });
+            }
             var violation = new SpcViolation
             {
                 ChartId = chart.Id, Revision = chart.Revision, SampleId = sample.Id, Rule = rule,
-                Ts = sample.Ts, AlarmEventId = alarm.Id, Message = Truncate(message, 300)
+                Ts = sample.Ts, AlarmEventId = alarm?.Id, Message = Truncate(message, 300), IsProvisional = warningOnly
             };
             runtime.SpcViolations.Add(violation);
-            raise.Add((violation, alarm));
+            newViolations++;
+            if (alarm is not null) raise.Add(alarm);
         }
-        if (recover.Count > 0 || raise.Count > 0) await SaveWithRetryAsync(runtime, ct);
+        if (recover.Count > 0 || raise.Count > 0 || newViolations > 0) await SaveWithRetryAsync(runtime, ct);
 
         foreach (var violation in recover)
             if (violation.AlarmEventId is int alarmId)
                 await NotifySafeAsync(violation.ChartId, alarmId, "recover", ct);
-        foreach (var (_, alarm) in raise)
+        foreach (var alarm in raise)
             await NotifySafeAsync(chart.Id, alarm.Id, "raise", ct);
     }
 

@@ -21,7 +21,7 @@ export interface CalcJob {
   runAsUserId: number | null; runAsUserName: string; updatedTs: number
 }
 export interface CalcJobInput extends Omit<CalcJob, 'id' | 'runAsUserId' | 'runAsUserName' | 'updatedTs'> { unit: string }
-export interface CalcJobStatus { jobId: number; values: Record<string, number>; periodKey: string; periodStartTs: number; lastRunTs: number | null; lastError: string | null; lastEvent: string | null; lastScriptSteps: number | null; lastScriptMs: number | null; isRunning?: boolean; pendingWrites?: Record<number, { commandId: string; value: number }> }
+export interface CalcJobStatus { jobId: number; values: Record<string, number>; periodKey: string; periodStartTs: number; lastRunTs: number | null; lastError: string | null; lastEvent: string | null; lastScriptSteps: number | null; lastScriptMs: number | null; isRunning?: boolean; pendingWrites?: Record<number, { commandId: string; value: number }>; lastGoodInputTs?: number | null; holdSec?: number; zeroSec?: number; skipSec?: number; containsEstimate?: boolean }
 export interface CalcJobInfo { job: CalcJob; outputs: { name: string; tagId: number }[]; status: CalcJobStatus | null }
 export interface CalcJobSnapshot { id: number; jobId: number; reason: string; periodKey: string; periodStartTs: number; ts: number; valuesJson: string }
 export interface CalcJobPublication { id: number; jobId: number; revision: number; script: string; readTags: string; writeTags: string; historyWindowSec: number; alarmSnapshot: boolean; trigger: CalcTrigger; intervalMs: number; ts: number; userName: string }

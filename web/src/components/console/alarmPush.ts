@@ -16,7 +16,7 @@ export function isConsoleLiveAlarm(alarm: AlarmEvent, now = Date.now()): boolean
 }
 
 export function rankConsoleAlarms(rows: AlarmEvent[]): AlarmEvent[] {
-  return [...rows].sort((a, b) => (levelRank[a.level] ?? 9) - (levelRank[b.level] ?? 9) || b.startTs - a.startTs)
+  return [...rows].sort((a, b) => (levelRank[a.level ?? ''] ?? 9) - (levelRank[b.level ?? ''] ?? 9) || b.startTs - a.startTs)
 }
 
 /** 用推送里的整条报警替换本地行。不再属于实时视图的条目删掉，并按操作台的优先级重新截断。 */

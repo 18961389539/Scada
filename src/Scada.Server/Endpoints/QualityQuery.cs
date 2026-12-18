@@ -5,13 +5,14 @@ namespace Scada.Server.Endpoints;
 public sealed record QualityFilter(
     string? Search, string? Sn, string? BatchNo, string? Product, QualityResult? Result,
     int? DefectCodeId, int? AreaId, int? DeviceId, int? ProductId, int? ProcessUnitId,
-    long From, long To, bool IncludeDeleted = false, QualityDispositionStatus? DispositionStatus = null);
+    long From, long To, bool IncludeDeleted = false, QualityDispositionStatus? DispositionStatus = null,
+    bool AllTime = false);
 
 public static class QualityQuery
 {
     public static IQueryable<QualityInspection> Apply(IQueryable<QualityInspection> query, QualityFilter filter)
     {
-        query = query.Where(x => x.Ts >= filter.From && x.Ts <= filter.To);
+        if (!filter.AllTime) query = query.Where(x => x.Ts >= filter.From && x.Ts <= filter.To);
         if (filter.AreaId is int area) query = query.Where(x => x.AreaId == area);
         if (filter.DeviceId is int device) query = query.Where(x => x.DeviceId == device);
         if (filter.Result is QualityResult result) query = query.Where(x => x.Result == result);
@@ -30,11 +31,11 @@ public static class QualityQuery
     public static QualityFilter From(
         string? search, string? sn, string? batchNo, string? product, QualityResult? result, int? defectCodeId,
         int? areaId, int? deviceId, int? productId, int? processUnitId, long? from, long? to,
-        bool? includeDeleted, QualityDispositionStatus? dispositionStatus, long now)
+        bool? includeDeleted, QualityDispositionStatus? dispositionStatus, long now, bool allTime = false)
     {
         var start = from ?? now - 7L * 24 * 3600_000;
         var end = to ?? now;
         return new QualityFilter(search, sn, batchNo, product, result, defectCodeId, areaId, deviceId,
-            productId, processUnitId, start, end, includeDeleted == true, dispositionStatus);
+            productId, processUnitId, start, end, includeDeleted == true, dispositionStatus, allTime);
     }
 }

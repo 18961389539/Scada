@@ -91,7 +91,14 @@ test('project versions keep a load failure on the page', async ({ page }) => {
 
 test('report center keeps a load failure on the page', async ({ page }) => {
   await signIn(page)
-  await expectLoadError(page, '/report-center', '/api/report-templates', '报表模板不可用', 'report-center-error', ['尚无报表模板', '尚无归档报表'])
+  await failGet(page, '/api/report-templates', '报表模板不可用')
+  await page.goto('/report-center')
+  // 模板与归档独立加载：模板失败必须在页面保留错误，且不能被当成「尚无模板」；归档请求未失败就不该冒出归档错误。
+  await expect(page.locator('[data-test="report-templates-error"]')).toContainText('报表模板不可用')
+  await expect(page.locator('[data-test="report-runs-error"]')).toHaveCount(0)
+  await page.locator('[data-test="report-center-templates"]').click()
+  await expect(page.locator('[data-test="report-template-table"]')).toContainText('报表模板不可用')
+  await expect(page.getByText('尚无报表模板', { exact: true })).toHaveCount(0)
 })
 
 test('calc jobs keep a load failure on the page', async ({ page }) => {

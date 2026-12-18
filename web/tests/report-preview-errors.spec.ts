@@ -156,7 +156,7 @@ for (const outcome of ['success', 'failure'] as const) {
       await page.evaluate(() => new Promise(requestAnimationFrame))
       await expect(page.locator('[data-test="report-run-table"]')).toContainText('归档报表 8')
       await expect(page.locator('[data-test="report-run-table"]')).not.toContainText('归档报表 7')
-      await expect(page.locator('[data-test="report-center-error"]')).toHaveCount(0)
+      await expect(page.locator('[data-test="report-templates-error"], [data-test="report-runs-error"]')).toHaveCount(0)
     } finally { pending.release() }
   })
 }

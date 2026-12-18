@@ -2010,6 +2010,61 @@ namespace Scada.Data.Migrations.Config
                     b.ToTable("KioskPlaylist", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.MaintenancePlan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AssetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("IntervalDays")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LastCompletedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("NextDueTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Owner")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssetId");
+
+                    b.HasIndex("AssetId", "NextDueTs");
+
+                    b.ToTable("MaintenancePlan", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.MaintenanceWorkOrder", b =>
                 {
                     b.Property<int>("Id")
@@ -2052,6 +2107,9 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("PlanId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<long?>("PlannedEndTs")
                         .HasColumnType("INTEGER");
@@ -2108,6 +2166,8 @@ namespace Scada.Data.Migrations.Config
 
                     b.HasIndex("Number")
                         .IsUnique();
+
+                    b.HasIndex("PlanId");
 
                     b.HasIndex("Status");
 
@@ -3264,6 +3324,9 @@ namespace Scada.Data.Migrations.Config
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AlarmDuringBaseline")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
@@ -3294,6 +3357,9 @@ namespace Scada.Data.Migrations.Config
                         .HasDefaultValue("");
 
                     b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("FormalAlarmLevel")
                         .HasColumnType("INTEGER");
 
                     b.Property<long?>("LimitsEstablishedTs")
@@ -3880,6 +3946,15 @@ namespace Scada.Data.Migrations.Config
                         .OnDelete(DeleteBehavior.SetNull);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.MaintenancePlan", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.Asset", null)
+                        .WithMany()
+                        .HasForeignKey("AssetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.MaintenanceWorkOrder", b =>
                 {
                     b.HasOne("Scada.Core.Entities.Asset", null)
@@ -3890,6 +3965,11 @@ namespace Scada.Data.Migrations.Config
                     b.HasOne("Scada.Core.Entities.Device", null)
                         .WithMany()
                         .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("Scada.Core.Entities.MaintenancePlan", null)
+                        .WithMany()
+                        .HasForeignKey("PlanId")
                         .OnDelete(DeleteBehavior.SetNull);
                 });
 

@@ -7,13 +7,21 @@ const tags = [
   { id: 911, name: '出口压力', deviceId: device.id },
   { id: 912, name: '出口压力', deviceId: null }
 ].map(tag => ({ ...tag, kind: 'Physical', area: 'HoldingRegister', dataType: 'Float', archiveMode: 'OnChange', unit: 'MPa', writable: false }))
-interface Query { type: string; from: number; to: number; tagIds: number[] }
+interface Query { type: string; from: string; to: string; tagIds: number[] }
 function params(url: string): Query {
   const q = new URL(url).searchParams
-  return { type: q.get('type')!, from: Number(q.get('from')), to: Number(q.get('to')), tagIds: q.get('tagIds')!.split(',').map(Number) }
+  return { type: q.get('type')!, from: q.get('from')!, to: q.get('to')!, tagIds: q.get('tagIds')!.split(',').map(Number) }
+}
+// 页面只传“工厂日期”，后端按工厂时区解析成绝对时刻；这里用本地零点模拟服务端返回的起止毫秒。
+function bounds(query: Query): { from: number; to: number } {
+  return { from: new Date(`${query.from}T00:00:00`).getTime(), to: new Date(`${query.to}T00:00:00`).getTime() }
 }
 function result(query: Query, value = 12): ReportResult {
-  return { ...query, series: query.tagIds.map(tagId => ({ tagId, points: [{ ts: query.from, avg: value, min: value - 1, max: value + 1, count: 8 }] })) }
+  const { from, to } = bounds(query)
+  return {
+    type: query.type, from, to, selected: query.tagIds.length, withData: query.tagIds.length,
+    series: query.tagIds.map(tagId => ({ tagId, points: [{ ts: from, avg: value, min: value - 1, max: value + 1, count: 8 }] }))
+  }
 }
 function gate() {
   let release!: () => void
@@ -117,15 +125,19 @@ test('daily and monthly shortcuts include complete local calendar periods', asyn
   await open(page)
   await shortcut(page, '近 7 天'); await generate(page)
   const expected = await page.evaluate(() => {
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
     const now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
-    return { from: start.getTime(), to: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - 1 }
+    return { from: ymd(start), to: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) }
   })
   expect(queries[0]).toMatchObject(expected)
   await monthly(page)
   await shortcut(page, '近 3 个月', true); await generate(page)
   const months = await page.evaluate(() => {
+    const pad = (n: number) => String(n).padStart(2, '0')
     const now = new Date()
-    return { from: new Date(now.getFullYear(), now.getMonth() - 2, 1).getTime(), to: new Date(now.getFullYear(), now.getMonth() + 1, 1).getTime() - 1 }
+    const start = new Date(now.getFullYear(), now.getMonth() - 2, 1), next = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    return { from: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-01`, to: `${next.getFullYear()}-${pad(next.getMonth() + 1)}-01` }
   })
   expect(queries[1]).toMatchObject({ type: 'monthly', ...months })
   await expect(page.locator('[data-test="reports-result-context"]')).toContainText('月报表')
@@ -228,7 +240,7 @@ test('export captures the displayed query, prevents duplicates, and retries with
     const download = page.waitForEvent('download')
     await button.click()
     const file = await download
-    const date = await page.evaluate(ts => { const d = new Date(ts); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}` }, queries[0].from)
+    const date = queries[0].from.replace(/-/g, '')
     expect(file.suggestedFilename()).toBe(`report_daily_${date}_${date}.xlsx`)
     expect(exports).toEqual([queries[0], queries[0]])
     await expect(page.locator('[data-test="reports-export-error"]')).toHaveCount(0)
@@ -240,7 +252,7 @@ test('time sorting uses timestamps instead of a missing field', async ({ page, r
   await prepare(page, request)
   await page.route(url => url.pathname === '/api/reports', route => {
     const query = params(route.request().url()), data = result({ ...query, tagIds: [911] })
-    data.series[0].points.push({ ts: query.from + 3600_000, avg: 21, min: 20, max: 22, count: 16 })
+    data.series[0].points.push({ ts: bounds(query).from + 3600_000, avg: 21, min: 20, max: 22, count: 16 })
     return route.fulfill({ json: data })
   })
   await open(page); await generate(page)

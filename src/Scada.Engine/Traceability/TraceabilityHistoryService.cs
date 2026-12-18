@@ -47,18 +47,18 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.Ts >= from) && (to == null || row.Ts <= to)
                 && (beforeTs == null || row.Ts <= beforeTs))
-            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 1).ToListAsync(ct);
+            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 2).ToListAsync(ct);
         var attempts = await runtime.TraceabilityAttempts.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.StartedTs >= from) && (to == null || row.StartedTs <= to)
                 && (beforeTs == null || row.StartedTs <= beforeTs)
                 && (row.Reply != 2 || row.Error != null))
-            .OrderByDescending(row => row.StartedTs).Take(pageSize + 1).ToListAsync(ct);
+            .OrderByDescending(row => row.StartedTs).Take(pageSize + 2).ToListAsync(ct);
         var inspections = await runtime.QualityInspections.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.Ts >= from) && (to == null || row.Ts <= to)
                 && (beforeTs == null || row.Ts <= beforeTs))
-            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 1).ToListAsync(ct);
+            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 2).ToListAsync(ct);
         var inspectionIds = inspections.Select(row => (long)row.Id).ToList();
         var dispositions = inspectionIds.Count == 0
             ? []
@@ -69,7 +69,7 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.Ts >= from) && (to == null || row.Ts <= to)
                 && (beforeTs == null || row.Ts <= beforeTs))
-            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 1).ToListAsync(ct);
+            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 2).ToListAsync(ct);
         var now = ScadaTime.NowMs();
         var pending = await runtime.TraceabilityPendingScans.AsNoTracking()
             .Where(row => row.Sn == value && row.ExpiresTs > now).ToListAsync(ct);
@@ -77,7 +77,7 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.Ts >= from) && (to == null || row.Ts <= to)
                 && (beforeTs == null || row.Ts <= beforeTs))
-            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 1).ToListAsync(ct);
+            .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(pageSize + 2).ToListAsync(ct);
 
         await using var db = await configFactory.CreateDbContextAsync(ct);
         var jobRows = await db.TraceabilityJobs.AsNoTracking().ToListAsync(ct);

@@ -9,6 +9,14 @@
         <el-input-number v-model="form.downtimeMinutes" :min="0" :max="100000" data-test="wo-downtime" />
       </el-form-item>
       <div class="hint">{{ $t('assets.workOrder.downtimeHint') }}</div>
+      <el-form-item :label="$t('assets.workOrder.restoreStatus')">
+        <el-radio-group v-model="form.restoreStatus" data-test="wo-restore-status">
+          <el-radio value="InService">{{ $t('assets.status.InService') }}</el-radio>
+          <el-radio value="Standby">{{ $t('assets.status.Standby') }}</el-radio>
+          <el-radio value="Maintenance">{{ $t('assets.status.Maintenance') }}</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <div class="hint">{{ $t('assets.workOrder.restoreHint') }}</div>
     </el-form>
     <template #footer>
       <el-button @click="visible = false">{{ $t('assets.cancel') }}</el-button>
@@ -23,19 +31,20 @@ import { ElMessage } from 'element-plus'
 import { workOrderApi } from '../../api'
 import { errorMessage } from '../../api/http'
 import { tr } from '../../i18n'
-import type { MaintenanceWorkOrder } from '../../types'
+import type { AssetStatus, MaintenanceWorkOrder } from '../../types'
 
 const emit = defineEmits<{ changed: [] }>()
 const visible = ref(false)
 const saving = ref(false)
 const error = ref('')
 const target = ref<MaintenanceWorkOrder | null>(null)
-const form = reactive({ resolution: '', downtimeMinutes: 0 })
+const form = reactive({ resolution: '', downtimeMinutes: 0, restoreStatus: 'InService' as AssetStatus })
 
 function open(row: MaintenanceWorkOrder): void {
   target.value = row
   form.resolution = ''
   form.downtimeMinutes = 0
+  form.restoreStatus = 'InService'
   error.value = ''
   visible.value = true
 }
@@ -50,7 +59,9 @@ async function submit(): Promise<void> {
   error.value = ''
   try {
     await workOrderApi.setStatus(target.value.id, {
-      status: 'Completed', resolution: form.resolution.trim(), downtimeMinutes: form.downtimeMinutes
+      status: 'Completed', resolution: form.resolution.trim(), downtimeMinutes: form.downtimeMinutes,
+      // 状态由操作员明确选择，不再由「没有进行中工单」推断设备已恢复。
+      restoreStatus: form.restoreStatus
     })
     visible.value = false
     emit('changed')

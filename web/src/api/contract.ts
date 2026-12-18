@@ -1924,6 +1924,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/{id}/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AssetMaintenanceView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/work-orders": {
         parameters: {
             query?: never;
@@ -1940,6 +1977,7 @@ export interface paths {
                     priority?: components["schemas"]["WorkOrderPriority"];
                     assetId?: number | string;
                     areaId?: number | string;
+                    overdue?: boolean;
                     take?: number | string;
                 };
                 header?: never;
@@ -2335,6 +2373,144 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance-plans/for-asset/{assetId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    assetId: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MaintenancePlanRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenancePlan"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance-plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MaintenancePlanRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenancePlan"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance-plans/{id}/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GeneratedWorkOrder"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/spc/charts": {
         parameters: {
             query?: never;
@@ -2720,6 +2896,9 @@ export interface paths {
                     page?: number | string;
                     pageSize?: number | string;
                     includeDeleted?: boolean;
+                    dispositionOpen?: boolean;
+                    dispositionOverdue?: boolean;
+                    allTime?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -2967,7 +3146,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["QualitySummaryView"];
+                    };
                 };
             };
         };
@@ -3002,6 +3183,9 @@ export interface paths {
                     processUnitId?: number | string;
                     from?: number | string;
                     to?: number | string;
+                    dispositionOpen?: boolean;
+                    dispositionOverdue?: boolean;
+                    allTime?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -6613,6 +6797,43 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-templates/{id}/generate-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportGeneratePreview"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -17404,7 +17625,7 @@ export interface components {
             groups: components["schemas"]["AlarmIncidentGroup"][];
         };
         /** @enum {unknown} */
-        AlarmLevel: "Info" | "Warning" | "Critical";
+        AlarmLevel: "Info" | "Warning" | "Critical" | null;
         AlarmNoteRequest: {
             note: null | string;
         };
@@ -17696,6 +17917,26 @@ export interface components {
             /** Format: int64 */
             updatedTs?: number | string;
             updatedBy?: string;
+        };
+        AssetMaintenanceView: {
+            openOrders: components["schemas"]["MaintenanceWorkOrder"][];
+            recentOrders: components["schemas"]["MaintenanceWorkOrder"][];
+            partUsages: components["schemas"]["AssetPartUsage"][];
+            plans: components["schemas"]["MaintenancePlan"][];
+        };
+        AssetPartUsage: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int32 */
+            partId: number | string;
+            partCode: string;
+            partName: string;
+            unit: string;
+            /** Format: double */
+            quantity: number | string;
+            orderNumber: null | string;
+            operator: string;
+            note: string;
         };
         AssetRequest: {
             code: string;
@@ -18623,6 +18864,11 @@ export interface components {
             name: string;
             enabled: boolean;
         };
+        GeneratedWorkOrder: {
+            /** Format: int32 */
+            orderId: number | string;
+            reused: boolean;
+        };
         HaActionRequest: {
             reason: null | string;
             /** @default false */
@@ -18947,6 +19193,36 @@ export interface components {
             userName: string;
             password: string;
         };
+        MaintenancePlan: {
+            /** Format: int32 */
+            id?: number | string;
+            /** Format: int32 */
+            assetId?: number | string;
+            title?: string;
+            /** Format: int32 */
+            intervalDays?: number | string;
+            owner?: string;
+            /** Format: int64 */
+            lastCompletedTs?: null | number | string;
+            /** Format: int64 */
+            nextDueTs?: null | number | string;
+            enabled?: boolean;
+            /** Format: int64 */
+            createdTs?: number | string;
+            /** Format: int64 */
+            updatedTs?: number | string;
+            updatedBy?: string;
+        };
+        MaintenancePlanRequest: {
+            title: string;
+            /** Format: int32 */
+            intervalDays: number | string;
+            owner: null | string;
+            /** Format: int64 */
+            nextDueTs: null | number | string;
+            /** @default true */
+            enabled: boolean;
+        };
         MaintenanceWorkOrder: {
             /** Format: int32 */
             id?: number | string;
@@ -18975,6 +19251,8 @@ export interface components {
             /** Format: int32 */
             downtimeMinutes?: number | string;
             resolution?: string;
+            /** Format: int32 */
+            planId?: null | number | string;
             /** Format: int64 */
             createdTs?: number | string;
             /** Format: int64 */
@@ -19368,6 +19646,38 @@ export interface components {
             endTs: null | number | string;
             state: string;
         };
+        QualityAreaPoint: {
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: double */
+            yield: null | number | string;
+        };
+        QualityDayPoint: {
+            date: string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int32 */
+            rework: number | string;
+            /** Format: int32 */
+            scrap: number | string;
+            /** Format: double */
+            yield: null | number | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: number | string;
+        };
         QualityDefectCodeRequest: {
             code: string;
             name: string;
@@ -19376,10 +19686,32 @@ export interface components {
             /** @default true */
             enabled: boolean;
         };
+        QualityDefectPoint: {
+            /** Format: int32 */
+            defectCodeId: null | number | string;
+            code: string;
+            name: string;
+            category: string;
+            /** Format: int32 */
+            count: number | string;
+        };
         QualityDeleteRequest: {
             reason: null | string;
             /** Format: int64 */
             expectedVersion?: null | number | string;
+        };
+        QualityDevicePoint: {
+            /** Format: int32 */
+            deviceId: number | string;
+            deviceName: string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: double */
+            yield: null | number | string;
         };
         QualityDispositionCloseRequest: {
             note: null | string;
@@ -19546,6 +19878,19 @@ export interface components {
             /** Format: int32 */
             recheckOfId?: null | number | string;
             items?: null | components["schemas"]["QualityInspectionItemRequest"][];
+        };
+        QualityProcessUnitPoint: {
+            /** Format: int32 */
+            processUnitId: number | string;
+            processUnitName: string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: double */
+            yield: null | number | string;
         };
         QualityRecheckRequest: {
             result: null | components["schemas"]["QualityResult"];
@@ -19718,6 +20063,59 @@ export interface components {
             updatedBy: string;
             items: components["schemas"]["QualityStandardItemView"][];
         };
+        QualitySummaryView: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int32 */
+            rework: number | string;
+            /** Format: int32 */
+            scrap: number | string;
+            /** Format: double */
+            yield: null | number | string;
+            /** Format: double */
+            firstPassYield: null | number | string;
+            /** Format: double */
+            finalYield: null | number | string;
+            /** Format: double */
+            scrapRate: null | number | string;
+            /** Format: double */
+            reworkRate: null | number | string;
+            /** Format: double */
+            defectRate: null | number | string;
+            /** Format: int32 */
+            pendingDispositions: number | string;
+            /** Format: int32 */
+            overdueDispositions: number | string;
+            /** Format: int32 */
+            openDispositionsAll: number | string;
+            /** Format: int32 */
+            overdueDispositionsAll: number | string;
+            /** Format: int32 */
+            firstPassPassed: number | string;
+            /** Format: int32 */
+            firstPassTotal: number | string;
+            /** Format: int32 */
+            finalProductPassed: number | string;
+            /** Format: int32 */
+            finalProductSettled: number | string;
+            /** Format: double */
+            finalProductYield: null | number | string;
+            /** Format: int32 */
+            pendingUnits: number | string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            byDay: components["schemas"]["QualityDayPoint"][];
+            byDefect: components["schemas"]["QualityDefectPoint"][];
+            byArea: components["schemas"]["QualityAreaPoint"][];
+            byDevice: components["schemas"]["QualityDevicePoint"][];
+            byProcessUnit: components["schemas"]["QualityProcessUnitPoint"][];
+        };
         RealtimeBatchRequest: {
             tagIds: (number | string)[];
         };
@@ -19819,6 +20217,19 @@ export interface components {
         };
         /** @enum {unknown} */
         ReportColumnKind: "TagAvg" | "TagMax" | "TagMin" | "TagDiff" | "TagSum" | "CalcSnapshot" | "AlarmCount" | "Formula" | "AlarmKpi" | "OeeKpi";
+        ReportGeneratePreview: {
+            periodKey: string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            fromText: string;
+            toText: string;
+            /** Format: int32 */
+            version: number | string;
+            /** Format: int32 */
+            existingVersions: number | string;
+        };
         ReportGenerateRequest: {
             /** Format: int64 */
             at: null | number | string;
@@ -20436,6 +20847,9 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+            /** @default false */
+            alarmDuringBaseline: boolean;
+            formalAlarmLevel?: null | components["schemas"]["AlarmLevel"];
         };
         /** @enum {unknown} */
         SpcChartType: "Individuals" | "XbarR";
@@ -21144,6 +21558,8 @@ export interface components {
             plannedStartTs: null | number | string;
             /** Format: int64 */
             plannedEndTs: null | number | string;
+            /** Format: int32 */
+            planId?: null | number | string;
         };
         /** @enum {unknown} */
         WorkOrderStatus: "Open" | "InProgress" | "OnHold" | "Completed" | "Cancelled";
@@ -21153,6 +21569,7 @@ export interface components {
             /** Format: int32 */
             downtimeMinutes: null | number | string;
             note: null | string;
+            restoreStatus?: null | components["schemas"]["AssetStatus"];
         };
         /** @enum {unknown} */
         WorkOrderType: "Corrective" | "Preventive" | "Inspection" | "Improvement";

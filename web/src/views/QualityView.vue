@@ -32,10 +32,13 @@
             <el-select v-model="recordProcessUnitId" clearable filterable :placeholder="$t('quality.processUnit')" style="width: 140px" data-test="quality-process-unit-filter" @change="queryRecords">
               <el-option v-for="unit in units" :key="unit.id" :label="unit.name" :value="unit.id" />
             </el-select>
-            <el-select v-model="recordDispositionStatus" clearable :placeholder="$t('quality.dispositionStatus')" style="width: 140px" data-test="quality-disposition-filter" @change="queryRecords">
+            <el-select v-model="recordDispositionStatus" clearable :placeholder="$t('quality.dispositionStatus')" style="width: 140px" data-test="quality-disposition-filter" @change="onRecordStatusChange">
               <el-option v-for="status in dispositionOptions" :key="status" :label="dispositionLabels[status]" :value="status" />
             </el-select>
-            <el-date-picker v-model="recordRange" type="datetimerange" :start-placeholder="$t('quality.from')" :end-placeholder="$t('quality.to')" :aria-label="$t('common.timeRange')" style="width: 320px" @change="queryRecords" />
+            <el-date-picker v-model="recordRange" type="datetimerange" :start-placeholder="$t('quality.from')" :end-placeholder="$t('quality.to')" :aria-label="$t('common.timeRange')" style="width: 320px" @change="onRecordRangeChange" />
+            <el-tag v-if="recordDispositionOpen" closable data-test="quality-open-filter" @close="clearOpenFilter">{{ $t('quality.openOnly') }}</el-tag>
+            <el-tag v-if="recordDispositionOverdue" closable data-test="quality-overdue-filter" @close="clearOverdueFilter">{{ $t('quality.overdueOnly') }}</el-tag>
+            <el-tag v-if="recordAllTime" closable data-test="quality-all-time-filter" @close="clearAllTimeFilter">{{ $t('quality.allTime') }}</el-tag>
             <el-checkbox v-model="includeDeleted" data-test="quality-include-deleted" @change="queryRecords">{{ $t('quality.includeDeleted') }}</el-checkbox>
             <span class="spacer" />
             <el-button :loading="exporting === 'records'" data-test="quality-export-records" @click="exportCurrent('records', 'xlsx')">{{ $t('quality.exportExcel') }}</el-button>
@@ -43,6 +46,7 @@
             <el-button v-if="canControlAny" type="primary" data-test="quality-add" @click="openInspection()">{{ $t('quality.addInspection') }}</el-button>
           </div>
           <el-alert v-if="recordError" :title="recordError" type="error" :closable="false" show-icon data-test="quality-record-error" />
+          <el-alert v-if="recordAllTime" :title="$t('quality.allTimeHint')" type="info" :closable="false" show-icon data-test="quality-all-time-hint" />
           <el-table :data="records" size="small" v-loading="recordLoading" :empty-text="$t('quality.empty')" data-test="quality-records">
             <el-table-column :label="$t('quality.time')" width="150">
               <template #default="{ row }">{{ formatTime(row.ts) }}</template>
@@ -131,19 +135,44 @@
               <div class="kpi-card" data-test="quality-first-pass-yield">
                 <span class="kpi-label">{{ $t('quality.firstPassYield') }} <el-tooltip :content="$t('quality.firstPassHint')"><span class="info-dot">i</span></el-tooltip></span>
                 <strong>{{ formatPercent(summary.firstPassYield) }}</strong>
+                <span class="tiny muted">{{ summary.firstPassPassed }}/{{ summary.firstPassTotal }}</span>
                 <span class="tiny muted">{{ $t('quality.firstPassHint') }}</span>
               </div>
               <div class="kpi-card" data-test="quality-pass-rate">
-                <span class="kpi-label">{{ $t('quality.finalYield') }} <el-tooltip :content="$t('quality.passRateHint')"><span class="info-dot">i</span></el-tooltip></span>
-                <strong>{{ formatPercent(summary.finalYield ?? summary.yield) }}</strong>
+                <span class="kpi-label">{{ $t('quality.yield') }} <el-tooltip :content="$t('quality.passRateHint')"><span class="info-dot">i</span></el-tooltip></span>
+                <strong>{{ formatPercent(summary.yield) }}</strong>
+                <span class="tiny muted">{{ summary.passed }}/{{ summary.total }}</span>
                 <span class="tiny muted">{{ $t('quality.passRateHint') }}</span>
               </div>
-              <div class="kpi-card"><span class="kpi-label">{{ $t('quality.defectRate') }}</span><strong>{{ formatPercent(summary.defectRate) }}</strong></div>
-              <div class="kpi-card"><span class="kpi-label">{{ $t('quality.scrapRate') }}</span><strong>{{ formatPercent(summary.scrapRate) }}</strong></div>
-              <div class="kpi-card clickable" data-test="quality-pending-kpi" @click="openPendingRecords">
-                <span class="kpi-label">{{ $t('quality.pendingDispositions') }}</span><strong>{{ summary.pendingDispositions }}</strong>
+              <div class="kpi-card" data-test="quality-product-final-yield">
+                <span class="kpi-label">{{ $t('quality.finalProductYield') }} <el-tooltip :content="$t('quality.finalProductHint')"><span class="info-dot">i</span></el-tooltip></span>
+                <strong>{{ formatPercent(summary.finalProductYield) }}</strong>
+                <span class="tiny muted">{{ summary.finalProductPassed }}/{{ summary.finalProductSettled }}</span>
+                <span class="tiny muted">{{ $t('quality.finalProductHint') }}</span>
               </div>
-              <div class="kpi-card"><span class="kpi-label">{{ $t('quality.overdueDispositions') }}</span><strong :class="{ danger: summary.overdueDispositions > 0 }">{{ summary.overdueDispositions }}</strong></div>
+              <div class="kpi-card" data-test="quality-pending-units-kpi">
+                <span class="kpi-label">{{ $t('quality.pendingUnits') }}</span><strong>{{ summary.pendingUnits }}</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">{{ $t('quality.defectRate') }}</span><strong>{{ formatPercent(summary.defectRate) }}</strong>
+                <span class="tiny muted">{{ summary.failed + summary.rework + summary.scrap }}/{{ summary.total }}</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">{{ $t('quality.scrapRate') }}</span><strong>{{ formatPercent(summary.scrapRate) }}</strong>
+                <span class="tiny muted">{{ summary.scrap }}/{{ summary.total }}</span>
+              </div>
+              <div class="kpi-card clickable" data-test="quality-pending-kpi" @click="openPendingRecords(false)">
+                <span class="kpi-label">{{ $t('quality.periodOpen') }}</span><strong :class="{ danger: summary.pendingDispositions > 0 }">{{ summary.pendingDispositions }}</strong>
+              </div>
+              <div class="kpi-card clickable" data-test="quality-open-all-kpi" @click="openPendingRecords(true)">
+                <span class="kpi-label">{{ $t('quality.allOpen') }}</span><strong :class="{ danger: summary.openDispositionsAll > 0 }">{{ summary.openDispositionsAll }}</strong>
+              </div>
+              <div class="kpi-card clickable" data-test="quality-overdue-kpi" @click="openOverdueRecords(false)">
+                <span class="kpi-label">{{ $t('quality.periodOverdue') }}</span><strong :class="{ danger: summary.overdueDispositions > 0 }">{{ summary.overdueDispositions }}</strong>
+              </div>
+              <div class="kpi-card clickable" data-test="quality-overdue-all-kpi" @click="openOverdueRecords(true)">
+                <span class="kpi-label">{{ $t('quality.allOverdue') }}</span><strong :class="{ danger: summary.overdueDispositionsAll > 0 }">{{ summary.overdueDispositionsAll }}</strong>
+              </div>
             </div>
             <div class="chart-grid">
               <div><div class="panel-subtitle">{{ $t('quality.yieldTrend') }}</div><div ref="trendChartRef" class="quality-chart" data-test="quality-trend-chart" /></div>
@@ -316,7 +345,7 @@
           </el-col>
           <el-col :span="8">
             <el-form-item :label="$t('quality.processUnit')">
-              <el-select v-model="inspectionForm.processUnitId" clearable filterable style="width: 100%" @change="loadStandard">
+              <el-select v-model="inspectionForm.processUnitId" clearable filterable style="width: 100%" @change="onProcessUnitChange">
                 <el-option v-for="unit in inspectionUnitOptions" :key="unit.id" :label="unit.name" :value="unit.id" />
               </el-select>
             </el-form-item>
@@ -372,12 +401,23 @@
         <div v-if="inspectionForm.productId && inspectionForm.processUnitId" class="standard-box">
           <div class="panel-subtitle">
             {{ $t('quality.standard') }}
-            <span v-if="inspectionStandard" class="muted tiny">v{{ inspectionStandard.version }} · {{ standardStatusLabel(inspectionStandard.status) }}</span>
+            <span v-if="standardLoadState === 'loading'" class="muted tiny">{{ $t('quality.standardLoading') }}</span>
+            <span v-else-if="inspectionStandard" class="muted tiny">v{{ inspectionStandard.version }} · {{ standardStatusLabel(inspectionStandard.status) }}</span>
+            <span v-else-if="standardLoadState === 'none'" class="muted tiny">{{ $t('quality.noApplicableStandard') }}</span>
+            <span v-else-if="standardLoadState === 'error'" class="muted tiny danger">{{ $t('quality.standardLoadFailed') }}</span>
             <span v-else class="muted tiny">{{ $t('quality.standardSelectProductUnit') }}</span>
           </div>
+          <el-alert v-if="standardLoadState === 'error'" :title="standardLoadError || $t('quality.standardLoadFailed')" type="error" :closable="false" show-icon data-test="quality-standard-load-error">
+            <template #default><el-button size="small" data-test="quality-standard-retry" @click="loadStandard">{{ $t('quality.retry') }}</el-button></template>
+          </el-alert>
           <el-table v-if="inspectionItems.length" :data="inspectionItems" size="small" data-test="quality-standard-items">
             <el-table-column prop="seq" :label="'#'" width="50" />
-            <el-table-column prop="name" :label="$t('quality.itemName')" min-width="130" />
+            <el-table-column :label="$t('quality.itemName')" min-width="150">
+              <template #default="{ row }">
+                {{ row.name }}
+                <el-tag v-if="row.required" type="warning" size="small">{{ $t('quality.requiredItem') }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column prop="unit" :label="$t('quality.itemUnit')" width="70" />
             <el-table-column :label="$t('quality.nominal')" width="80"><template #default="{ row }">{{ row.nominal ?? '-' }}</template></el-table-column>
             <el-table-column :label="$t('quality.lowerTolerance')" width="90"><template #default="{ row }">{{ row.lowerTolerance ?? '-' }}</template></el-table-column>
@@ -385,8 +425,11 @@
             <el-table-column :label="$t('quality.measuredValue')" width="150">
               <template #default="{ row, $index }"><el-input-number v-model="row.measuredValue" :controls="false" size="small" style="width: 110px" :data-test="`quality-item-measured-${$index}`" /></template>
             </el-table-column>
-            <el-table-column :label="$t('quality.result')" width="80">
-              <template #default="{ row }"><el-tag v-if="row.measuredValue != null" :type="itemPassed(row) ? 'success' : 'danger'" size="small">{{ itemPassed(row) ? $t('quality.itemPassed') : $t('quality.itemFailed') }}</el-tag></template>
+            <el-table-column :label="$t('quality.result')" width="90">
+              <template #default="{ row }">
+                <el-tag v-if="row.measuredValue == null" type="info" size="small" data-test="quality-item-not-measured">{{ $t('quality.itemNotMeasured') }}</el-tag>
+                <el-tag v-else :type="itemPassed(row) ? 'success' : 'danger'" size="small">{{ itemPassed(row) ? $t('quality.itemPassed') : $t('quality.itemFailed') }}</el-tag>
+              </template>
             </el-table-column>
             <el-table-column :label="$t('quality.note')" min-width="120"><template #default="{ row }"><el-input v-model="row.note" size="small" /></template></el-table-column>
             <el-table-column :label="$t('quality.actions')" width="100">
@@ -396,6 +439,7 @@
               </template>
             </el-table-column>
           </el-table>
+          <el-alert v-if="missingRequiredItems.length" :title="$t('quality.requiredItemsMissing', [missingRequiredItems.join('、')])" type="warning" :closable="false" show-icon data-test="quality-required-missing" />
           <el-alert v-if="inspectionItems.some(item => item.measuredValue != null && !itemPassed(item))" :title="$t('quality.outOfTolerance')" type="error" :closable="false" show-icon />
         </div>
       </el-form>
@@ -414,7 +458,8 @@
         <el-table-column prop="reason" :label="$t('quality.amendmentReason')" width="150" show-overflow-tooltip />
         <el-table-column :label="$t('quality.revisionBefore') + ' → ' + $t('quality.revisionAfter')" min-width="300">
           <template #default="{ row }">
-            <div v-if="diffRows(row).length" data-test="quality-revision-diff">
+            <div v-if="revisionCorrupt(row)" class="danger" data-test="quality-revision-corrupt">{{ $t('quality.revisionSnapshotCorrupt') }}</div>
+            <div v-else-if="diffRows(row).length" data-test="quality-revision-diff">
               <div v-for="diff in diffRows(row)" :key="diff.field" class="diff-row">{{ diff.field }}：{{ diff.before }} → {{ diff.after }}</div>
             </div>
             <span v-else class="muted">{{ $t('quality.revisionNoDiff') }}</span>
@@ -493,10 +538,24 @@
         <el-form-item :label="$t('quality.note')"><el-input v-model="recheckForm.note" type="textarea" :rows="2" /></el-form-item>
       </el-form>
       <el-table v-if="recheckItems.length" :data="recheckItems" size="small">
-        <el-table-column prop="name" :label="$t('quality.itemName')" min-width="140" />
+        <el-table-column :label="$t('quality.itemName')" min-width="150">
+          <template #default="{ row }">
+            {{ row.name }}
+            <el-tag v-if="row.required" type="warning" size="small">{{ $t('quality.requiredItem') }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="unit" :label="$t('quality.itemUnit')" width="70" />
+        <el-table-column :label="$t('quality.nominal')" width="80"><template #default="{ row }">{{ row.nominal ?? '-' }}</template></el-table-column>
+        <el-table-column :label="$t('quality.lowerTolerance')" width="90"><template #default="{ row }">{{ row.lowerTolerance ?? '-' }}</template></el-table-column>
+        <el-table-column :label="$t('quality.upperTolerance')" width="90"><template #default="{ row }">{{ row.upperTolerance ?? '-' }}</template></el-table-column>
         <el-table-column :label="$t('quality.measuredValue')" width="160">
           <template #default="{ row, $index }"><el-input-number v-model="row.measuredValue" :controls="false" size="small" :data-test="`quality-recheck-measured-${$index}`" /></template>
+        </el-table-column>
+        <el-table-column :label="$t('quality.result')" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.measuredValue == null" type="info" size="small">{{ $t('quality.itemNotMeasured') }}</el-tag>
+            <el-tag v-else :type="itemPassed(row) ? 'success' : 'danger'" size="small">{{ itemPassed(row) ? $t('quality.itemPassed') : $t('quality.itemFailed') }}</el-tag>
+          </template>
         </el-table-column>
       </el-table>
       <template #footer>
@@ -667,6 +726,7 @@ const recordBatchNo = ref('')
 const recordDeviceId = ref<number | null>(null)
 const recordProcessUnitId = ref<number | null>(null)
 const recordDispositionStatus = ref<QualityDispositionState | ''>('')
+const recordDispositionOpen = ref(false), recordDispositionOverdue = ref(false), recordAllTime = ref(false)
 const recordRange = ref<[Date, Date]>([new Date(Date.now() - 7 * 24 * 3600_000), new Date()])
 const recordPage = ref(1), recordPageSize = 50, recordTotal = ref(0)
 const includeDeleted = ref(false)
@@ -727,6 +787,10 @@ const inspectionForm = reactive({
   matchSource: 'Manual' as QualityInspection['matchSource'], snBindingId: null as number | null
 })
 const inspectionStandard = ref<QualityStandard | null>(null)
+const standardLoadState = ref<'idle' | 'loading' | 'none' | 'loaded' | 'error'>('idle')
+const standardLoadError = ref('')
+const missingRequiredItems = computed(() => inspectionItems.value
+  .filter(item => item.required && item.measuredValue == null).map(item => item.name))
 const inspectionItems = ref<Array<{
   standardItemId: number | null; tagId: number | null; seq: number; name: string; unit: string; nominal: number | null;
   lowerTolerance: number | null; upperTolerance: number | null; required: boolean;
@@ -743,7 +807,8 @@ const recheckForm = reactive({
 })
 const recheckItems = ref<Array<{
   standardItemId: number | null; seq: number; name: string; unit: string;
-  measuredValue: number | null; note: string
+  nominal: number | null; lowerTolerance: number | null; upperTolerance: number | null;
+  required: boolean; measuredValue: number | null; note: string
 }>>([])
 
 const defectForm = reactive({ id: 0, code: '', name: '', category: '', description: '', enabled: true })
@@ -841,6 +906,9 @@ async function loadRecords() {
       deviceId: recordDeviceId.value ?? undefined,
       processUnitId: recordProcessUnitId.value ?? undefined,
       dispositionStatus: recordDispositionStatus.value || undefined,
+      dispositionOpen: recordDispositionOpen.value || undefined,
+      dispositionOverdue: recordDispositionOverdue.value || undefined,
+      allTime: recordAllTime.value || undefined,
       from, to, page: recordPage.value, pageSize: recordPageSize,
       includeDeleted: includeDeleted.value || undefined
     })
@@ -854,6 +922,19 @@ async function loadRecords() {
   } finally { if (seq === recordsSeq) recordLoading.value = false }
 }
 function queryRecords() { recordPage.value = 1; void loadRecords() }
+function onRecordStatusChange() {
+  recordDispositionOpen.value = false
+  recordDispositionOverdue.value = false
+  recordAllTime.value = false
+  queryRecords()
+}
+function onRecordRangeChange() {
+  recordAllTime.value = false
+  queryRecords()
+}
+function clearOpenFilter() { recordDispositionOpen.value = false; queryRecords() }
+function clearOverdueFilter() { recordDispositionOverdue.value = false; queryRecords() }
+function clearAllTimeFilter() { recordAllTime.value = false; queryRecords() }
 function isRevised(row: QualityInspection): boolean {
   return !!row.amendmentReason || (!!row.updatedTs && row.updatedTs > (row.createdTs || 0) && !row.deletedTs)
 }
@@ -888,11 +969,22 @@ function diffValue(value: unknown, field: string): string {
   if (field === 'areaId' && typeof value === 'number') return areaName(value)
   return String(value)
 }
+// 区分「没有快照」与「快照损坏」：损坏时必须提示无法核对，不能把缺字段当成新增/删除。
+function parseSnapshotJson(raw?: string | null): { value: Record<string, unknown> | null; corrupt: boolean } {
+  if (!raw) return { value: null, corrupt: false }
+  try {
+    const parsed = JSON.parse(raw)
+    return { value: parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null, corrupt: false }
+  } catch { return { value: null, corrupt: true } }
+}
+function revisionCorrupt(row: QualityRevision): boolean {
+  return parseSnapshotJson(row.beforeJson).corrupt || parseSnapshotJson(row.afterJson).corrupt
+}
 function diffRows(row: QualityRevision): Array<{ field: string; before: string; after: string }> {
-  let before: Record<string, unknown> | null = null, after: Record<string, unknown> | null = null
-  try { before = row.beforeJson ? JSON.parse(row.beforeJson) as Record<string, unknown> : null } catch { before = null }
-  try { after = row.afterJson ? JSON.parse(row.afterJson) as Record<string, unknown> : null } catch { after = null }
-  if (!before && !after) return []
+  const before = parseSnapshotJson(row.beforeJson), after = parseSnapshotJson(row.afterJson)
+  // 任一侧快照损坏时不做字段级对比，避免生成推测性的差异。
+  if (before.corrupt || after.corrupt) return []
+  if (!before.value && !after.value) return []
   const fields: Array<[string, string]> = [
     ['sn', tr('quality.sn')], ['batchNo', tr('quality.batchNo')], ['product', tr('quality.product')],
     ['areaId', tr('quality.area')], ['result', tr('quality.result')], ['defectCodeId', tr('quality.defectCode')],
@@ -900,7 +992,7 @@ function diffRows(row: QualityRevision): Array<{ field: string; before: string; 
     ['standardVersion', tr('quality.standardVersion')], ['matchSource', tr('quality.scanMatchSource')]
   ]
   return fields.flatMap(([key, label]) => {
-    const oldValue = readField(before, key), newValue = readField(after, key)
+    const oldValue = readField(before.value, key), newValue = readField(after.value, key)
     if (JSON.stringify(oldValue ?? null) === JSON.stringify(newValue ?? null)) return []
     return [{ field: label, before: diffValue(oldValue, key), after: diffValue(newValue, key) }]
   })
@@ -922,12 +1014,15 @@ async function exportCurrent(scope: 'records' | 'dashboard', format: 'xlsx' | 'p
       params.batchNo = recordBatchNo.value.trim() || undefined
       params.deviceId = recordDeviceId.value ?? undefined
       params.processUnitId = recordProcessUnitId.value ?? undefined
+      params.dispositionOpen = recordDispositionOpen.value || undefined
+      params.dispositionOverdue = recordDispositionOverdue.value || undefined
+      params.allTime = recordAllTime.value || undefined
       params.from = recordRange.value?.[0]?.getTime()
       params.to = recordRange.value?.[1]?.getTime()
     } else {
-      const to = Date.now()
+      const to = summary.value?.toTs ?? Date.now()
       params.to = to
-      params.from = to - dashboardDays.value * 24 * 3600_000
+      params.from = summary.value?.fromTs ?? to - dashboardDays.value * 24 * 3600_000
       params.areaId = dashboardAreaId.value ?? undefined
       params.productId = dashboardProductId.value ?? undefined
       params.batchNo = dashboardBatchNo.value.trim() || undefined
@@ -978,13 +1073,25 @@ function renderSummary() {
   const p = chartPalette()
   const tooltip = { backgroundColor: p.annotationBg, borderColor: p.split, textStyle: { color: p.annotationText } }
   const split = { lineStyle: { color: p.split } }
+  const trendTooltip = {
+    trigger: 'axis',
+    ...tooltip,
+    formatter: (params: unknown) => {
+      const list = Array.isArray(params) ? params as Array<{ dataIndex?: number }> : [params as { dataIndex?: number }]
+      const day = list[0]?.dataIndex == null ? null : data.byDay[list[0].dataIndex]
+      if (!day) return ''
+      if (day.total === 0) return `${day.date}<br/>${tr('quality.noInspectionRecord')}`
+      return `${day.date}<br/>${tr('quality.passed')} ${day.passed} / ${tr('quality.total')} ${day.total}<br/>${tr('quality.yield')} ${formatPercent(day.yield)}`
+    }
+  }
   trendChart?.setOption({
     textStyle: { color: p.text },
-    tooltip: { trigger: 'axis', ...tooltip },
+    tooltip: trendTooltip,
     grid: { left: 50, right: 20, top: 20, bottom: 34 },
     xAxis: { type: 'category', data: data.byDay.map(day => day.date), axisLabel: { color: p.muted }, splitLine: split },
     yAxis: { type: 'value', min: 0, max: 100, axisLabel: { formatter: '{value}%', color: p.muted }, splitLine: split },
-    series: [{ name: tr('quality.yield'), type: 'line', smooth: true, showSymbol: true, data: data.byDay.map(day => day.yield == null ? null : Number((day.yield * 100).toFixed(2))) }]
+    series: [{ name: tr('quality.yield'), type: 'line', smooth: true, showSymbol: true, connectNulls: false,
+      data: data.byDay.map(day => day.yield == null ? null : Number((day.yield * 100).toFixed(2))) }]
   }, true)
   const totalDefects = data.byDefect.reduce((sum, point) => sum + point.count, 0)
   let running = 0
@@ -1020,11 +1127,12 @@ function renderSummary() {
     const event = params as ChartClickParams
     if (event.componentType !== 'series' || event.dataIndex == null) return
     const day = data.byDay[event.dataIndex]
-    if (!day) return
+    if (!day || day.total === 0) return
+    const start = Math.max(day.startTs, data.fromTs)
+    const end = Math.min(day.endTs, data.toTs)
+    if (start > end) return
     applyDashboardToRecords()
-    const start = new Date(`${day.date}T00:00:00`)
-    const end = new Date(start.getTime() + 24 * 3600_000)
-    recordRange.value = [start, end]
+    recordRange.value = [new Date(start), new Date(end)]
     recordDispositionStatus.value = ''
     tab.value = 'records'; queryRecords()
   })
@@ -1038,8 +1146,13 @@ function applyDashboardToRecords() {
   recordSearch.value = ''
   recordResult.value = ''
   recordDefectCodeId.value = null
-  const to = Date.now()
-  recordRange.value = [new Date(to - dashboardDays.value * 24 * 3600_000), new Date(to)]
+  recordDispositionStatus.value = ''
+  recordDispositionOpen.value = false
+  recordDispositionOverdue.value = false
+  recordAllTime.value = false
+  const to = summary.value?.toTs ?? Date.now()
+  const from = summary.value?.fromTs ?? to - dashboardDays.value * 24 * 3600_000
+  recordRange.value = [new Date(from), new Date(to)]
 }
 function drillDevice(row: { deviceId: number }) {
   applyDashboardToRecords()
@@ -1066,9 +1179,17 @@ function openContextTrend(): void {
   if (!value?.trendTagId) return
   void router.push({ path: '/trends', query: { tagId: String(value.trendTagId), from: String(value.trendFrom), to: String(value.trendTo) } })
 }
-function openPendingRecords() {
+function openPendingRecords(allTime: boolean) {
   applyDashboardToRecords()
-  recordDispositionStatus.value = 'Pending'
+  recordDispositionOpen.value = true
+  recordAllTime.value = allTime
+  tab.value = 'records'; queryRecords()
+}
+function openOverdueRecords(allTime: boolean) {
+  applyDashboardToRecords()
+  recordDispositionOpen.value = true
+  recordDispositionOverdue.value = true
+  recordAllTime.value = allTime
   tab.value = 'records'; queryRecords()
 }
 watch(tab, value => {
@@ -1134,6 +1255,8 @@ function openInspection(row?: QualityInspection) {
   inspectionForm.snBindingId = row?.snBindingId ?? null
   scanValue.value = ''; scanStatus.value = ''; scanCandidates.value = []; scanAttempted.value = false; manualConfirmed.value = false
   inspectionStandard.value = null
+  standardLoadState.value = row?.standardId ? 'loaded' : 'idle'
+  standardLoadError.value = ''
   inspectionItems.value = (row?.items ?? []).map(item => ({
     standardItemId: item.standardItemId, tagId: item.tagId, seq: item.seq, name: item.name, unit: item.unit,
     nominal: item.nominal, lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
@@ -1162,6 +1285,7 @@ function onInspectionAreaChange() {
     inspectionForm.processUnitId = null
     inspectionStandard.value = null
     inspectionItems.value = []
+    standardLoadState.value = 'idle'
   }
 }
 function onProductChange() {
@@ -1169,14 +1293,19 @@ function onProductChange() {
   if (product) inspectionForm.product = product.name
   inspectionStandard.value = null
   inspectionItems.value = []
+  standardLoadState.value = 'idle'
   if (inspectionForm.processUnitId) void loadStandard()
 }
 function onResultChange() {
   if (inspectionForm.result === 'Passed') inspectionForm.defectCodeId = null
 }
 async function loadStandard() {
-  inspectionStandard.value = null
-  if (!inspectionForm.productId || !inspectionForm.processUnitId) return
+  standardLoadError.value = ''
+  if (!inspectionForm.productId || !inspectionForm.processUnitId) {
+    standardLoadState.value = 'idle'
+    return
+  }
+  standardLoadState.value = 'loading'
   try {
     const standard = await qualityApi.activeStandard(inspectionForm.productId, inspectionForm.processUnitId)
     inspectionStandard.value = standard
@@ -1185,14 +1314,35 @@ async function loadStandard() {
       nominal: item.nominal, lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
       required: item.required, measuredValue: null, note: ''
     }))
-  } catch {
-    inspectionStandard.value = null
-    inspectionItems.value = []
+    standardLoadState.value = 'loaded'
+  } catch (e) {
+    const status = (e as { response?: { status?: number } }).response?.status
+    if (status === 404) {
+      inspectionStandard.value = null
+      standardLoadState.value = 'none'
+      // 新记录已确认没有适用标准；历史记录保留原检验项目作为证据。
+      if (inspectionForm.id === 0) inspectionItems.value = []
+    } else {
+      standardLoadState.value = 'error'
+      standardLoadError.value = errorMessage(e, tr('quality.standardLoadFailed'))
+    }
   }
+}
+function onProcessUnitChange() {
+  inspectionStandard.value = null
+  if (inspectionForm.id === 0) inspectionItems.value = []
+  void loadStandard()
 }
 async function saveInspection() {
   if (inspectionForm.areaId == null) { dialogError.value = tr('quality.noAreas'); return }
   if (!inspectionForm.result) { dialogError.value = tr('quality.resultRequired'); return }
+  if (inspectionForm.result === 'Passed') {
+    if (standardLoadState.value === 'loading') { dialogError.value = tr('quality.standardLoadingWait'); return }
+    if (standardLoadState.value === 'error') { dialogError.value = tr('quality.standardLoadFailedCannotPass'); return }
+    if (missingRequiredItems.value.length) {
+      dialogError.value = tr('quality.requiredItemsMissing', [missingRequiredItems.value.join('、')]); return
+    }
+  }
   if (inspectionForm.result !== 'Passed' && inspectionForm.defectCodeId == null) { dialogError.value = tr('quality.defectRequired'); return }
   if (scanAttempted.value && scanStatus.value === 'None' && !manualConfirmed.value) { dialogError.value = tr('quality.scanNone'); return }
   if (inspectionForm.id && !inspectionForm.amendmentReason.trim()) { dialogError.value = tr('quality.reasonRequired'); return }
@@ -1315,13 +1465,18 @@ function openRecheck() {
   recheckForm.tsDate = new Date(); recheckForm.note = ''; recheckError.value = ''
   recheckItems.value = (dispositionRow.value?.items ?? []).map(item => ({
     standardItemId: item.standardItemId, seq: item.seq, name: item.name, unit: item.unit,
-    measuredValue: null, note: ''
+    nominal: item.nominal, lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
+    required: item.required, measuredValue: null, note: ''
   }))
   recheckDialog.value = true
 }
 async function saveRecheck() {
   if (!disposition.value) return
   if (!recheckForm.result) { recheckError.value = tr('quality.resultRequired'); return }
+  if (recheckForm.result === 'Passed') {
+    const missing = recheckItems.value.filter(item => item.required && item.measuredValue == null).map(item => item.name)
+    if (missing.length) { recheckError.value = tr('quality.requiredItemsMissing', [missing.join('、')]); return }
+  }
   if (recheckForm.result !== 'Passed' && recheckForm.defectCodeId == null) { recheckError.value = tr('quality.defectRequired'); return }
   recheckSaving.value = true; recheckError.value = ''
   try {

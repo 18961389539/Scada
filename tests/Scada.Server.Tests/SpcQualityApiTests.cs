@@ -172,4 +172,157 @@ public sealed class SpcQualityApiTests : IClassFixture<AuthorizationTests.Site>
         Assert.Equal(11.0, sample.GetProperty("mean").GetDouble());
     }
 
+    [Fact]
+    public async Task SamplingGapBreaksMovingRangeAndConsecutiveRules()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var body = new
+        {
+            name = Unique("SPC-MRGAP-"), enabled = true, areaId = _site.AreaA, tagId = _site.TagA,
+            chartType = "Individuals", subgroupSize = 1, samplingIntervalSec = 5, baselineSubgroups = 5,
+            autoLimits = false, centerLine = 10.0, upperControlLimit = 13.0, lowerControlLimit = 7.0,
+            specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+            ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+            ruleEightOnOneSide = true, ruleRangeBeyondLimit = false, description = "", revision = 0
+        };
+        var created = await Json(await admin.PostAsJsonAsync("/api/spc/charts", body));
+        var chartId = created.GetProperty("id").GetInt32();
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var monitor = _site.Services.GetRequiredService<SpcMonitorService>();
+        var t0 = ScadaTime.NowMs() + 10L * 86_400_000;
+
+        async Task Feed(long ts, double value, TagQuality quality = TagQuality.Good)
+        {
+            cache.Set(new TagValue(_site.TagA, value, quality, ts));
+            await monitor.SampleOnceAsync(ts, default, forceReload: true);
+        }
+        await Feed(t0, 11);
+        await Feed(t0 + 5_000, 11.5);
+        await Feed(t0 + 10_000, 99, TagQuality.Bad);
+        await Feed(t0 + 15_000, 11.6);
+        for (var i = 0; i < 7; i++) await Feed(t0 + (20 + i * 5) * 1000L, 11.7 + i * 0.1);
+
+        var rows = (await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/samples?from={t0 - 1000}&to={t0 + 60_000}")))
+            .EnumerateArray().ToArray();
+        Assert.Equal(10, rows.Length);
+        Assert.True(rows[0].GetProperty("gapBefore").GetBoolean());
+        Assert.False(rows[0].GetProperty("rangeValid").GetBoolean());
+        var recovered = rows[2];
+        Assert.True(recovered.GetProperty("gapBefore").GetBoolean());
+        Assert.False(recovered.GetProperty("rangeValid").GetBoolean());
+        Assert.Equal(0d, recovered.GetProperty("range").GetDouble());
+        // 缺口前的两点不参与“连续 8 点同侧”计数：缺口后第 7 点未触发，第 8 点才触发。
+        Assert.DoesNotContain("EightOnOneSide", rows[8].GetProperty("ruleCodes").GetString());
+        Assert.Contains("EightOnOneSide", rows[9].GetProperty("ruleCodes").GetString());
+    }
+
+    [Fact]
+    public async Task ProvisionalHitsAreWarningsAndFormalAlarmsAreConfigurable()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var monitor = _site.Services.GetRequiredService<SpcMonitorService>();
+        var t0 = ScadaTime.NowMs() + 20L * 86_400_000;
+
+        async Task<int> CreateChart(bool alarmDuringBaseline)
+        {
+            var body = new
+            {
+                name = Unique("SPC-BASE-"), enabled = true, areaId = _site.AreaB, tagId = _site.TagB,
+                chartType = "Individuals", subgroupSize = 1, samplingIntervalSec = 5, baselineSubgroups = 5,
+                autoLimits = true, centerLine = (double?)null, upperControlLimit = (double?)null, lowerControlLimit = (double?)null,
+                specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+                ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+                ruleEightOnOneSide = false, ruleRangeBeyondLimit = false, description = "", revision = 0,
+                alarmDuringBaseline, formalAlarmLevel = "Critical"
+            };
+            return (await Json(await admin.PostAsJsonAsync("/api/spc/charts", body))).GetProperty("id").GetInt32();
+        }
+        async Task Feed(params double[] values)
+        {
+            for (var i = 0; i < values.Length; i++)
+            {
+                var ts = t0 + i * 5_000L;
+                cache.Set(new TagValue(_site.TagB, values[i], TagQuality.Good, ts));
+                await monitor.SampleOnceAsync(ts, default, forceReload: true);
+            }
+        }
+
+        var warningChart = await CreateChart(false);
+        await Feed(50, 51, 100);
+        var warningRows = (await Json(await admin.GetAsync($"/api/spc/charts/{warningChart}/samples?from={t0 - 1000}&to={t0 + 20_000}")))
+            .EnumerateArray().ToArray();
+        Assert.True(warningRows[2].GetProperty("limitsProvisional").GetBoolean());
+        Assert.Contains("Beyond3Sigma", warningRows[2].GetProperty("ruleCodes").GetString());
+        var warningViolations = (await Json(await admin.GetAsync($"/api/spc/charts/{warningChart}/violations?from={t0 - 1000}&to={t0 + 20_000}")))
+            .EnumerateArray().ToArray();
+        var warning = Assert.Single(warningViolations);
+        Assert.True(warning.GetProperty("isProvisional").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, warning.GetProperty("alarmEventId").ValueKind);
+        Assert.Contains("预警", warning.GetProperty("message").GetString());
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+            Assert.False(await runtime.AlarmEvents.AnyAsync(x => x.TagId == _site.TagB && x.Message.Contains("SPC 预警")));
+
+        var alarmChart = await CreateChart(true);
+        await Feed(50, 51, 100);
+        var alarmViolations = (await Json(await admin.GetAsync($"/api/spc/charts/{alarmChart}/violations?from={t0 - 1000}&to={t0 + 20_000}")))
+            .EnumerateArray().ToArray();
+        var formal = Assert.Single(alarmViolations);
+        Assert.False(formal.GetProperty("isProvisional").GetBoolean());
+        Assert.NotEqual(JsonValueKind.Null, formal.GetProperty("alarmEventId").ValueKind);
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+        {
+            var alarm = await runtime.AlarmEvents.FirstOrDefaultAsync(x => x.Id == formal.GetProperty("alarmEventId").GetInt32());
+            Assert.NotNull(alarm);
+            Assert.Equal(100d, alarm!.Value);
+            Assert.Contains("失控", alarm.Message);
+        }
+    }
+
+    [Fact]
+    public async Task RangeViolationAlarmUsesRangeValueAndLimit()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var body = new
+        {
+            name = Unique("SPC-RANGE-"), enabled = true, areaId = _site.AreaA, tagId = _site.TagA,
+            chartType = "XbarR", subgroupSize = 3, samplingIntervalSec = 5, baselineSubgroups = 5,
+            autoLimits = false, centerLine = 10.0, upperControlLimit = 20.0, lowerControlLimit = 0.0,
+            specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+            ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+            ruleEightOnOneSide = false, ruleRangeBeyondLimit = true, description = "", revision = 0
+        };
+        var created = await Json(await admin.PostAsJsonAsync("/api/spc/charts", body));
+        var chartId = created.GetProperty("id").GetInt32();
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var monitor = _site.Services.GetRequiredService<SpcMonitorService>();
+        var t0 = ScadaTime.NowMs() + 30L * 86_400_000;
+
+        var batches = new[] { new[] { 10.0, 11.0, 12.0 }, new[] { 10.0, 12.0, 11.0 }, new[] { 10.0, 18.0, 12.0 } };
+        for (var batch = 0; batch < batches.Length; batch++)
+            for (var i = 0; i < 3; i++)
+            {
+                var ts = t0 + (batch * 3 + i) * 5_000L;
+                cache.Set(new TagValue(_site.TagA, batches[batch][i], TagQuality.Good, ts));
+                await monitor.SampleOnceAsync(ts, default, forceReload: true);
+            }
+
+        var rows = (await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/samples?from={t0 - 1000}&to={t0 + 50_000}")))
+            .EnumerateArray().ToArray();
+        var rangeRows = rows.Where(row => row.GetProperty("ruleCodes").GetString()!.Contains("RangeBeyondLimit")).ToArray();
+        var last = Assert.Single(rangeRows);
+        Assert.Equal(8d, last.GetProperty("range").GetDouble());
+        Assert.DoesNotContain("Beyond3Sigma", last.GetProperty("ruleCodes").GetString());
+        var violation = Assert.Single((await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/violations?from={t0 - 1000}&to={t0 + 50_000}")))
+            .EnumerateArray().ToArray());
+        Assert.Contains("极差 8", violation.GetProperty("message").GetString());
+        Assert.Contains("上限", violation.GetProperty("message").GetString());
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+        {
+            var alarm = await runtime.AlarmEvents.FirstOrDefaultAsync(x => x.Id == violation.GetProperty("alarmEventId").GetInt32());
+            Assert.NotNull(alarm);
+            Assert.Equal(8d, alarm!.Value);
+        }
+    }
+
 }

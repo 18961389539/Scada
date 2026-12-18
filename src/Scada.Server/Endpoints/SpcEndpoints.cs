@@ -17,13 +17,15 @@ public sealed record SpcChartRequest(
     double? CenterLine, double? UpperControlLimit, double? LowerControlLimit,
     double? SpecUpperLimit, double? SpecLowerLimit,
     bool RuleBeyond3Sigma, bool RuleTwoOfThreeBeyond2Sigma, bool RuleFourOfFiveBeyond1Sigma,
-    bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, string? Description, int Revision = 0);
+    bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, string? Description, int Revision = 0,
+    bool AlarmDuringBaseline = false, AlarmLevel? FormalAlarmLevel = null);
 
 public sealed record SpcSampleView(
     long Id, long Ts, double Mean, double Range, int SubgroupSize, string ValuesJson,
     double? CenterLine, double? UpperControlLimit, double? LowerControlLimit,
     double? RangeCenter, double? RangeUpperControlLimit, double? RangeLowerControlLimit,
-    string RuleCodes, double? Cp, double? Cpk);
+    string RuleCodes, double? Cp, double? Cpk,
+    bool GapBefore = false, bool RangeValid = true, bool LimitsProvisional = false);
 
 public sealed record SpcChartView(
     int Id, string Name, bool Enabled, int AreaId, int TagId, string TagName, string? Unit,
@@ -32,11 +34,13 @@ public sealed record SpcChartView(
     double? RangeCenter, double? RangeUpperControlLimit, double? RangeLowerControlLimit,
     long? LimitsEstablishedTs, bool LimitsProvisional, double? SpecUpperLimit, double? SpecLowerLimit,
     bool RuleBeyond3Sigma, bool RuleTwoOfThreeBeyond2Sigma, bool RuleFourOfFiveBeyond1Sigma,
-    bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, string Description, int Revision,
+    bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, bool AlarmDuringBaseline, AlarmLevel? FormalAlarmLevel,
+    string Description, int Revision, int ValidSubgroups,
     SpcSampleView? LatestSample, IReadOnlyList<string> ActiveRules, string? SkipReason = null);
 
 public sealed record SpcViolationView(
-    long Id, int ChartId, long SampleId, string Rule, long Ts, int? AlarmEventId, long? RecoveredTs, string Message);
+    long Id, int ChartId, long SampleId, string Rule, long Ts, int? AlarmEventId, long? RecoveredTs,
+    string Message, bool IsProvisional = false);
 
 public static class SpcEndpoints
 {
@@ -68,13 +72,21 @@ public static class SpcEndpoints
                 ? new List<SpcSample>()
                 : await runtime.SpcSamples.AsNoTracking()
                     .Where(x => ids.Contains(x.ChartId) && tsSet.Contains(x.Ts)).ToListAsync(ct);
+            // 基线进度按累计有效子组数统计，不受当前查询时间窗口影响。
+            var validCounts = await runtime.SpcSamples.AsNoTracking()
+                .Where(x => ids.Contains(x.ChartId))
+                .GroupBy(x => new { x.ChartId, x.Revision })
+                .Select(g => new { g.Key.ChartId, g.Key.Revision, Count = g.Count() })
+                .ToListAsync(ct);
             var views = charts.Select(chart =>
             {
                 var latest = candidates
                     .Where(x => x.ChartId == chart.Id && x.Revision == chart.Revision)
                     .OrderByDescending(x => x.Ts).FirstOrDefault();
+                var validSubgroups = validCounts
+                    .FirstOrDefault(x => x.ChartId == chart.Id && x.Revision == chart.Revision)?.Count ?? 0;
                 return View(chart, tags.GetValueOrDefault(chart.TagId), latest,
-                    active.Where(x => x.ChartId == chart.Id && x.Revision == chart.Revision));
+                    active.Where(x => x.ChartId == chart.Id && x.Revision == chart.Revision), validSubgroups);
             }).Select(v => v with { SkipReason = monitor.GetSkipReason(v.Id) }).ToList();
             return Results.Ok(views);
         });
@@ -95,7 +107,9 @@ public static class SpcEndpoints
                 .OrderByDescending(x => x.Ts).FirstOrDefaultAsync(ct);
             var active = await runtime.SpcViolations.AsNoTracking()
                 .Where(x => x.ChartId == chart.Id && x.Revision == chart.Revision && x.RecoveredTs == null).ToListAsync(ct);
-            return Results.Ok(View(chart, tag, latest, active) with { SkipReason = monitor.GetSkipReason(chart.Id) });
+            var validSubgroups = await runtime.SpcSamples.AsNoTracking()
+                .CountAsync(x => x.ChartId == chart.Id && x.Revision == chart.Revision, ct);
+            return Results.Ok(View(chart, tag, latest, active, validSubgroups) with { SkipReason = monitor.GetSkipReason(chart.Id) });
         });
 
         group.MapGet("/charts/{id:int}/samples", async (
@@ -141,7 +155,7 @@ public static class SpcEndpoints
             if (activeOnly is true) query = query.Where(x => x.RecoveredTs == null);
             var rows = await query.OrderByDescending(x => x.Ts).Take(limit).ToListAsync(ct);
             return Results.Ok(rows.Select(x => new SpcViolationView(
-                x.Id, x.ChartId, x.SampleId, x.Rule.ToString(), x.Ts, x.AlarmEventId, x.RecoveredTs, x.Message)).ToList());
+                x.Id, x.ChartId, x.SampleId, x.Rule.ToString(), x.Ts, x.AlarmEventId, x.RecoveredTs, x.Message, x.IsProvisional)).ToList());
         });
 
         group.MapPost("/charts", async (SpcChartRequest request, HttpContext http,
@@ -279,6 +293,8 @@ public static class SpcEndpoints
         chart.RuleFourOfFiveBeyond1Sigma = request.RuleFourOfFiveBeyond1Sigma;
         chart.RuleEightOnOneSide = request.RuleEightOnOneSide;
         chart.RuleRangeBeyondLimit = request.RuleRangeBeyondLimit;
+        chart.AlarmDuringBaseline = request.AlarmDuringBaseline;
+        chart.FormalAlarmLevel = request.FormalAlarmLevel;
         chart.Description = request.Description?.Trim() ?? "";
         chart.UpdatedTs = now;
         chart.UpdatedBy = user;
@@ -294,10 +310,13 @@ public static class SpcEndpoints
             .OrderByDescending(x => x.Ts).FirstOrDefaultAsync(ct);
         var active = await runtime.SpcViolations.AsNoTracking()
             .Where(x => x.ChartId == chart.Id && x.Revision == chart.Revision && x.RecoveredTs == null).ToListAsync(ct);
-        return View(chart, tag, latest, active);
+        var validSubgroups = await runtime.SpcSamples.AsNoTracking()
+            .CountAsync(x => x.ChartId == chart.Id && x.Revision == chart.Revision, ct);
+        return View(chart, tag, latest, active, validSubgroups);
     }
 
-    private static SpcChartView View(SpcChart chart, Tag? tag, SpcSample? latest, IEnumerable<SpcViolation> active) =>
+    private static SpcChartView View(SpcChart chart, Tag? tag, SpcSample? latest,
+        IEnumerable<SpcViolation> active, int validSubgroups) =>
         new(chart.Id, chart.Name, chart.Enabled, chart.AreaId, chart.TagId,
             tag?.Name ?? $"#{chart.TagId}", tag?.Unit, chart.ChartType.ToString(), chart.SubgroupSize,
             chart.SamplingIntervalSec, chart.BaselineSubgroups, chart.AutoLimits,
@@ -306,12 +325,15 @@ public static class SpcEndpoints
             chart.LimitsEstablishedTs, chart.AutoLimits && chart.LimitsEstablishedTs is null,
             chart.SpecUpperLimit, chart.SpecLowerLimit, chart.RuleBeyond3Sigma, chart.RuleTwoOfThreeBeyond2Sigma,
             chart.RuleFourOfFiveBeyond1Sigma, chart.RuleEightOnOneSide, chart.RuleRangeBeyondLimit,
-            chart.Description, chart.ConfigVersion, latest is null ? null : SampleView(latest),
+            chart.AlarmDuringBaseline, chart.FormalAlarmLevel,
+            chart.Description, chart.ConfigVersion, validSubgroups,
+            latest is null ? null : SampleView(latest),
             active.OrderBy(x => x.Rule).Select(x => x.Rule.ToString()).Distinct().ToList());
 
     private static SpcSampleView SampleView(SpcSample sample) =>
         new(sample.Id, sample.Ts, sample.Mean, sample.Range, sample.SubgroupSize, sample.ValuesJson,
             sample.CenterLine, sample.UpperControlLimit, sample.LowerControlLimit,
             sample.RangeCenter, sample.RangeUpperControlLimit, sample.RangeLowerControlLimit,
-            sample.RuleCodes, sample.Cp, sample.Cpk);
+            sample.RuleCodes, sample.Cp, sample.Cpk,
+            sample.GapBefore, sample.RangeValid, sample.LimitsProvisional);
 }

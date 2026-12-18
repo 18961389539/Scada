@@ -26,6 +26,11 @@
     <p v-if="!canOperate" class="tiny muted no-print" data-test="handover-readonly-note">{{ $t('dutyHandover.readonlyNote') }}</p>
     <el-alert v-if="actionError" class="no-print" :title="actionError" type="error" :closable="false" show-icon data-test="handover-action-error" />
     <el-alert v-if="error" class="no-print" :title="error" type="error" :closable="false" show-icon data-test="handover-error" />
+    <el-alert v-if="areasError" class="no-print" type="warning" :closable="false" show-icon data-test="handover-areas-error"
+      :title="areas.length ? $t('dutyHandover.areasStale') : $t('dutyHandover.areasLoadFailed')">
+      <span class="tiny">{{ areasError }}</span>
+      <el-button link type="primary" size="small" data-test="handover-areas-retry" @click="loadAreas">{{ $t('common.retry') }}</el-button>
+    </el-alert>
     <el-alert v-if="sectionErrorList.length" class="no-print" :title="$t('dutyHandover.sectionsFailed')" type="error" :closable="false" show-icon data-test="handover-section-errors">
       <ul class="section-errors">
         <li v-for="item in sectionErrorList" :key="item.key" :data-test="'handover-' + item.key + '-error'">{{ item.label }}：{{ item.message }}</li>
@@ -493,6 +498,7 @@ const shiftName = ref(readStored(SHIFT_KEY))
 const areaName = ref(readStored(AREA_KEY))
 const handoverBy = ref(operator.value)
 const areas = ref<Area[]>([])
+const areasError = ref('')
 
 function readStored(key: string): string {
   try { return localStorage.getItem(key) ?? '' } catch { return '' }
@@ -563,7 +569,7 @@ const lastCompleteRefreshText = computed(() => lastCompleteRefreshTs.value
   : tr('dutyHandover.neverComplete'))
 
 // ---- 数据区 ----
-const unackedByLevel = ref<{ level: AlarmLevel; label: string; total: number | null }[]>([
+const unackedByLevel = ref<{ level: NonNullable<AlarmLevel>; label: string; total: number | null }[]>([
   { level: 'Critical', label: levelLabel('Critical'), total: null },
   { level: 'Warning', label: levelLabel('Warning'), total: null },
   { level: 'Info', label: levelLabel('Info'), total: null }
@@ -764,7 +770,7 @@ function markFailed(key: LoadKey, err: unknown): void {
 }
 
 async function loadAlarmLevels(): Promise<void> {
-  const levels: AlarmLevel[] = ['Critical', 'Warning', 'Info']
+  const levels: NonNullable<AlarmLevel>[] = ['Critical', 'Warning', 'Info']
   const results = await Promise.all(levels.map(async level => {
     try {
       const page = await alarmApi.queryPage({ live: true, state: 'unack', level, simulated: false, limit: 1, offset: 0 })
@@ -993,7 +999,13 @@ async function loadExternalWrites(): Promise<void> {
 }
 
 async function loadAreas(): Promise<void> {
-  try { areas.value = await areaApi.list() } catch { areas.value = [] }
+  try {
+    areas.value = await areaApi.list()
+    areasError.value = ''
+  } catch (err) {
+    // 加载失败时保留上次的区域选项：清空会被误读成「没有配置区域」，实际只是暂时读不到。
+    areasError.value = errorMessage(err, tr('dutyHandover.areasLoadFailed'))
+  }
 }
 
 // ---- 交班记录 / 跟进事项 ----

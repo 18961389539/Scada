@@ -168,7 +168,7 @@ describe('critical raise presentation', () => {
 
   it('notifies local surfaces so the console or kiosk can focus an in-page banner', () => {
     const seen: string[] = []
-    const stop = onCriticalAlarmRaise(alarm => { seen.push(alarm.level) })
+    const stop = onCriticalAlarmRaise(alarm => { seen.push(alarm.level ?? '') })
     window.history.pushState({}, '', '/console')
     raiseCritical()
     expect(seen).toEqual(['Critical'])
@@ -177,7 +177,7 @@ describe('critical raise presentation', () => {
 
   it('does not treat a simulated raise as an official critical toast or banner', () => {
     const seen: string[] = []
-    const stop = onCriticalAlarmRaise(alarm => { seen.push(alarm.level) })
+    const stop = onCriticalAlarmRaise(alarm => { seen.push(alarm.level ?? '') })
     const session = useAlarmSession()
     session.start()
     const handler = onHubEvent.mock.calls[0]?.[1] as ((payload: { action: string; alarm: ReturnType<typeof criticalAlarm> & { simulated?: boolean } }) => void) | undefined

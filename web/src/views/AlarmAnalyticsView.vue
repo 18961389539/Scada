@@ -260,7 +260,7 @@ import {
   type AlarmSuggestion, type AlarmThresholds, type AlarmTrendPoint, type AlarmVerifyReport
 } from '../api/alarmAnalytics'
 import { errorMessage, errorText } from '../api/http'
-import type { AlarmRule, Area } from '../types'
+import type { AlarmLevel, AlarmRule, Area } from '../types'
 import { downloadBlob, alarmCategoryLabels, formatTime, levelLabel, levelType } from '../utils'
 import { canGlobal } from '../access/policies'
 import { useAuthStore } from '../stores/auth'
@@ -276,6 +276,8 @@ const canConfigure = computed(() => canGlobal(auth.user, 'Configure'))
 const H = 3600_000
 const LEVELS = ['Info', 'Warning', 'Critical'] as const
 const COLORS = ['#909399', '#e6a23c', '#d9534f']
+// 报警等级可空（未分级）：未分级不落在三个固定档内，索引记 -1，与按值 indexOf(null) 的结果一致。
+function levelIndex(level: AlarmLevel): number { return level ? LEVELS.indexOf(level) : -1 }
 const range = ref<[Date, Date] | null>([new Date(Date.now() - 24 * H), new Date()])
 const quick = [{ hours: 24, label: tr('alarmAnalytics.q24h') }, { hours: 24 * 7, label: tr('alarmAnalytics.q7d') }, { hours: 24 * 30, label: tr('alarmAnalytics.q30d') }]
 const areaId = ref<number | null>(null), levels = ref<number[]>([]), rules = ref<number[]>([]), categories = ref<number[]>([]), top = ref(10)
@@ -443,9 +445,9 @@ function render(): void {
     tooltip: { trigger: 'item' }, legend: { bottom: 0 },
     series: [
       { type: 'pie', name: tr('alarmAnalytics.actual'), radius: ['35%', '60%'], center: ['50%', '45%'], label: { formatter: '{b}\n{d}%' },
-        data: k.priority.map(item => ({ name: levelLabel(item.level), value: item.count, level: LEVELS.indexOf(item.level), itemStyle: { color: COLORS[LEVELS.indexOf(item.level)] } })) },
+        data: k.priority.map(item => ({ name: levelLabel(item.level), value: item.count, level: levelIndex(item.level), itemStyle: { color: COLORS[levelIndex(item.level)] } })) },
       { type: 'pie', name: tr('alarmAnalytics.target'), radius: ['0%', '25%'], center: ['50%', '45%'], label: { show: false }, silent: true,
-        data: k.priority.map(item => ({ name: `${levelLabel(item.level)} ${tr('alarmAnalytics.target')}`, value: item.targetPercent, itemStyle: { color: ['#c0c4cc', '#f3d19e', '#f0a8a6'][LEVELS.indexOf(item.level)] } })) }
+        data: k.priority.map(item => ({ name: `${levelLabel(item.level)} ${tr('alarmAnalytics.target')}`, value: item.targetPercent, itemStyle: { color: ['#c0c4cc', '#f3d19e', '#f0a8a6'][levelIndex(item.level)] } })) }
     ]
   }, true)
   pc?.on('click', (p: ECElementEvent) => { if (p.seriesIndex !== 0) return; const level = (p.data as { level?: number } | undefined)?.level; if (typeof level === 'number') void drill({}, String(p.name ?? ''), { levels: [level] }) })

@@ -65,7 +65,7 @@ export function withSimulationLabel(label: string, simulated?: boolean | null): 
   return simulated ? `${label} · ${tr('utils.simulation')}` : label
 }
 
-export const levelLabels: Record<AlarmLevel, string> = {
+export const levelLabels: Record<NonNullable<AlarmLevel>, string> = {
   Info: tr('utils.hint'),
   Warning: tr('utils.warning'),
   Critical: tr('utils.critical')
@@ -78,7 +78,7 @@ export function levelType(level: AlarmLevel): 'info' | 'warning' | 'danger' {
 }
 
 export function levelLabel(level?: string | null): string {
-  return level ? (levelLabels[level as AlarmLevel] ?? level) : '-'
+  return level ? (levelLabels[level as NonNullable<AlarmLevel>] ?? level) : '-'
 }
 
 // 报警消息按当前界面语言取快照：英文界面优先 messageEn，缺失时回退中文。

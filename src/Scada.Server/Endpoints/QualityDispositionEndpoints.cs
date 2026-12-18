@@ -194,6 +194,9 @@ public static class QualityDispositionEndpoints
                 original.StandardVersion, original.MatchSource.ToString(), original.SnBindingId, original.Id, request.Items);
             var items = await BuildItems(db, requestForItems, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
+            if (await QualityEndpoints.ValidateStandardItemsAsync(db, original.StandardId, original.ProductId,
+                    original.ProcessUnitId, request.Result.Value, items.Rows, ct) is { } standardError)
+                return EndpointHelpers.BadRequest(standardError);
             if (items.Rows.Any(x => !x.Passed) && request.Result == QualityResult.Passed)
                 return EndpointHelpers.BadRequest("存在超差检验项，不能判为合格");
             var now = ScadaTime.NowMs();

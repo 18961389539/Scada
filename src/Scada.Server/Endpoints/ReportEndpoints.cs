@@ -1,4 +1,5 @@
 using ClosedXML.Excel;
+using System.Globalization;
 using Scada.Core.Interfaces;
 using Scada.Core.Security;
 using Scada.Engine.Reports;
@@ -20,7 +21,7 @@ public static class ReportEndpoints
             ReportService reportService,
             CancellationToken cancellationToken) =>
         {
-            var error = ResolveRange(type, from, to, out var reportType, out var fromMs, out var toMs);
+            var error = ResolveRange(reportService.Zone, type, from, to, out var reportType, out var fromMs, out var toMs);
             if (error is not null)
             {
                 return EndpointHelpers.BadRequest(error);
@@ -33,7 +34,7 @@ public static class ReportEndpoints
             }
 
             if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "查询报表") is { } denied) return denied;
-            var report = await reportService.BuildAsync(reportType, ids, fromMs, toMs, cancellationToken);
+            var report = await reportService.BuildWithPlaceholdersAsync(reportType, ids, fromMs, toMs, cancellationToken);
             return Results.Ok(report);
         });
 
@@ -47,7 +48,7 @@ public static class ReportEndpoints
             IConfigSnapshot config,
             CancellationToken cancellationToken) =>
         {
-            var error = ResolveRange(type, from, to, out var reportType, out var fromMs, out var toMs);
+            var error = ResolveRange(reportService.Zone, type, from, to, out var reportType, out var fromMs, out var toMs);
             if (error is not null)
             {
                 return EndpointHelpers.BadRequest(error);
@@ -75,7 +76,7 @@ public static class ReportEndpoints
         CancellationToken cancellationToken)
     {
         string L(string text) => Scada.Server.Localization.Localizer.T(text, locale);
-        var report = await reportService.BuildAsync(type, ids, from, to, cancellationToken);
+        var report = await reportService.BuildWithPlaceholdersAsync(type, ids, from, to, cancellationToken);
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add(L("报表"));
         var headers = new[] { "时间", "测点", "平均值", "最小值", "最大值", "样本数" }.Select(L).ToArray();
@@ -90,10 +91,16 @@ public static class ReportEndpoints
         var row = 2;
         foreach (var series in report.Series)
         {
-            string name;
-            if (!config.TryGetTag(series.TagId, out var tag)) name = $"#{series.TagId}";
-            else if (tag.DeviceId is int deviceId && config.TryGetDevice(deviceId, out var device)) name = $"{device.Name} / {tag.Name}";
-            else name = tag.Name;
+            var name = TagName(config, series.TagId);
+            // 无有效样本的测点也保留一行：数值留空，样本数写明原因，避免“测点被静默丢掉”。
+            if (series.Points.Count == 0)
+            {
+                sheet.Cell(row, 2).Value = name;
+                sheet.Cell(row, 6).Value = NoDataText(series.NoDataReason, L);
+                row++;
+                continue;
+            }
+
             foreach (var point in series.Points)
             {
                 sheet.Cell(row, 1).Value = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(point.Ts), reportService.Zone).DateTime;
@@ -116,22 +123,50 @@ public static class ReportEndpoints
             $"report_{type}_{DateTime.Now:yyyyMMddHHmmss}.xlsx");
     }
 
-    private static string? ResolveRange(string? type, string? from, string? to, out string reportType, out long fromMs, out long toMs)
+    private static string TagName(IConfigSnapshot config, int tagId)
+    {
+        if (!config.TryGetTag(tagId, out var tag)) return $"#{tagId}";
+        if (tag.DeviceId is int deviceId && config.TryGetDevice(deviceId, out var device)) return $"{device.Name} / {tag.Name}";
+        return tag.Name;
+    }
+
+    private static string NoDataText(string? reason, Func<string, string> localize) => reason switch
+    {
+        "simulated" => localize("仅仿真写入，无有效样本"),
+        "badQuality" => localize("仅坏质量样本"),
+        _ => localize("无有效样本")
+    };
+
+    private static string? ResolveRange(TimeZoneInfo zone, string? type, string? from, string? to, out string reportType, out long fromMs, out long toMs)
     {
         reportType = string.Equals(type, "monthly", StringComparison.OrdinalIgnoreCase) ? "monthly" : "daily";
-        var now = DateTimeOffset.UtcNow;
-        var defaultFrom = reportType == "monthly"
-            ? new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero)
-            : new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
+        // 默认范围按工厂时区（ShiftTimeZone）的本地零点划界，与页面、Excel、报表中心归日口径一致。
+        var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone).DateTime;
+        var defaultFrom = reportType == "monthly" ? new DateTime(localNow.Year, localNow.Month, 1) : localNow.Date;
         var defaultTo = reportType == "monthly" ? defaultFrom.AddMonths(1) : defaultFrom.AddDays(1);
 
-        fromMs = EndpointHelpers.ParseTime(from, defaultFrom.ToUnixTimeMilliseconds());
-        toMs = EndpointHelpers.ParseTime(to, defaultTo.ToUnixTimeMilliseconds());
+        fromMs = ParseFactoryTime(from, zone, ReportPeriods.ToUtc(defaultFrom, zone));
+        toMs = ParseFactoryTime(to, zone, ReportPeriods.ToUtc(defaultTo, zone));
         if (toMs <= fromMs)
         {
             return "结束时间必须晚于开始时间";
         }
 
         return null;
+    }
+
+    // 页面传来的日期按工厂时区解释（yyyy-MM-dd / yyyy-MM / yyyy-MM-ddTHH:mm），
+    // 显式时刻（毫秒数或带 Z/偏移的 ISO）按其本身含义处理，保证两端对“同一天”理解一致。
+    private static long ParseFactoryTime(string? value, TimeZoneInfo zone, long fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms)) return ms;
+        if (value.EndsWith('Z') || value.Contains('+') || value.Contains("GMT", StringComparison.OrdinalIgnoreCase))
+            return DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant)
+                ? instant.ToUnixTimeMilliseconds()
+                : fallback;
+        return DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local)
+            ? ReportPeriods.ToUtc(local, zone)
+            : fallback;
     }
 }

@@ -63,6 +63,11 @@
                   <!-- 分子/分母同屏：让用户一眼看出这个百分比是怎么来的，而不是只能接受一个数。 -->
                   <div v-if="metric.detail" class="metric-detail" :data-test="`kpi-${metric.id}-basis`">{{ metric.detail }}</div>
                   <span class="metric-status" :class="pctClass(metric.value, metric.target)" data-test="oee-target-status">{{ metricStatus(metric.value, metric.target) }}</span>
+                  <!-- 因果下钻：可用率直接进停机事件明细（沿用当前筛选），性能率定位到本页趋势，省去返回后重新筛选。 -->
+                  <div v-if="hasProduction && (metric.id === 'a' || metric.id === 'p')" class="metric-drill">
+                    <router-link v-if="metric.id === 'a' && can(auth.user, 'Control')" :to="productionEventsLocation" data-test="kpi-a-drill">{{ $t('oeeHierarchy.drillDowntime') }}</router-link>
+                    <el-button v-else-if="metric.id === 'p'" link type="primary" size="small" data-test="kpi-p-drill" @click="focusTrend">{{ $t('oeeHierarchy.drillTrend') }}</el-button>
+                  </div>
                 </article>
               </div>
             </section>
@@ -87,7 +92,8 @@
               <el-col :span="12"><h4 id="oee-pareto-title">{{ $t('oee.pareto') }}<span v-if="report?.usedRollups"> {{ $t('oee.approximate') }}</span></h4>
                 <div class="chart-wrap">
                   <div ref="paretoRef" class="chart" role="img" aria-labelledby="oee-pareto-title" data-test="oee-pareto-chart" />
-                  <div v-if="!hasProduction" class="chart-empty">{{ $t('oee.chartEmpty') }}</div>
+                  <!-- 停机图按「是否有停机记录」判断空态：零产量不代表零停机，两者不能共用一个条件。 -->
+                  <div v-if="!hasDowntime" class="chart-empty">{{ $t('oee.downtimeEmpty') }}</div>
                 </div>
               </el-col>
             </el-row>
@@ -210,6 +216,8 @@ watch(filteredLines, available => { if (lineId.value != null && !available.some(
 const trendRef = ref<HTMLDivElement>(), paretoRef = ref<HTMLDivElement>()
 // 没有计划时间与产量时后端仍返回全 0 的 kpi；图表只剩坐标轴，需要盖一层说明
 const hasProduction = computed(() => !!kpi.value && (kpi.value.plannedMs > 0 || kpi.value.total > 0))
+// 停机图是否有记录，只取决于当前停机口径下的明细；与产量、计划时间无关，零产量也可能有停机。
+const hasDowntime = computed(() => pareto.value.length > 0)
 let trendChart: echarts.ECharts | null = null, paretoChart: echarts.ECharts | null = null
 let querySeq = 0, metaSeq = 0, disposed = false
 const lastFilter = ref<ReturnType<typeof filter>>(null), displayedKey = ref(''), exporting = ref(false)
@@ -342,6 +350,8 @@ function restoreRange() {
   drillOrigin.value = null
   void load()
 }
+// 性能率下钻到本页产量/OEE 趋势：不跳转、不改筛选，返回后无需重设条件。
+function focusTrend() { trendRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }
 async function exportAs(format: 'xlsx' | 'pdf') {
   if (disposed || !canExport.value || !lastFilter.value) return
   const url = oeeApi.exportUrl({ ...lastFilter.value, format })

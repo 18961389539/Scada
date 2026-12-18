@@ -239,7 +239,7 @@
                   {{ $t(`traceability.captureStates.${event.status}`) }}
                 </el-tag>
                 <el-tag v-if="event.outcome != null" size="small" :type="outcomeType(event.outcome)" data-test="trace-history-outcome">
-                  {{ outcomeLabel(event.outcome) }}
+                  {{ historyOutcomeLabel(event.outcome) }}
                 </el-tag>
               </div>
               <div class="tiny muted">{{ event.detail }}</div>
@@ -357,7 +357,7 @@ import { errorMessage } from '../api/http'
 import { useEditDialog } from '../composables/useEditDialog'
 import { createQuerySync, queryNumber, queryRange, replaceQuery } from '../composables/routeQuery'
 import {
-  traceabilityApi, type SnSource, type TraceabilityAttempt, type TraceabilityAttemptQuery, type TraceabilityDiagnosis,
+  traceabilityApi, type SnSource, type TraceabilityAttempt, type TraceabilityDiagnosis,
   type TraceabilityDiagnosisFact, type TraceabilityFailureKind, type TraceabilityHistoryResponse, type TraceabilityJob, type TraceabilityJobInput,
   type TraceabilityPendingScan, type TraceabilityRecord, type TraceabilityRunKind, type TraceabilityScannerOptions,
   type TraceabilityOutcome, type TraceabilityQuery
@@ -384,6 +384,7 @@ const outcomeFieldIndex = ref<number>()
 const outcomePassValue = ref<number | undefined>(1), outcomeFailValue = ref<number | undefined>(2)
 const outcomeLabel = (outcome: TraceabilityOutcome) => tr(`ux.trace.outcomes.${outcome}`)
 const outcomeType = (outcome?: TraceabilityOutcome | null) => outcome === 'Passed' ? 'success' : outcome === 'Failed' ? 'danger' : outcome === 'Unknown' ? 'warning' : 'info'
+const historyOutcomeLabel = (outcome: TraceabilityOutcome) => tr(`traceability.historyOutcomes.${outcome}`)
 const runKindLabel = (kind: string) => tr(`traceability.runKinds.${kind}`)
 const shortId = (id: string) => id.replace(/-/g, '').slice(0, 8)
 const failureKindLabel = (kind: TraceabilityFailureKind) => tr(`traceability.failureKinds.${kind}`)
@@ -397,8 +398,8 @@ const diagnosisFactType = (fact: TraceabilityDiagnosisFact): 'success' | 'warnin
 const diagnosisFactLabel = (fact: TraceabilityDiagnosisFact): string => {
   if (fact.kind === 'capture') return tr(`traceability.factStates.capture.${fact.state}`)
   if (fact.kind === 'captureFailure') return tr(`traceability.factStates.captureFailure.${fact.state}`)
-  if (fact.kind === 'inspection') return tr('traceability.factInspection', [outcomeLabel(fact.outcome ?? 'Unknown')])
-  if (fact.kind === 'manual') return tr('traceability.factManual', [outcomeLabel(fact.outcome ?? 'NotEvaluated')])
+  if (fact.kind === 'inspection') return tr('traceability.factInspection', [historyOutcomeLabel(fact.outcome ?? 'Unknown')])
+  if (fact.kind === 'manual') return tr('traceability.factManual', [historyOutcomeLabel(fact.outcome ?? 'NotEvaluated')])
   return fact.title ?? fact.state
 }
 async function openHistory(sn: string): Promise<void> {
@@ -411,7 +412,9 @@ async function openHistory(sn: string): Promise<void> {
     history.value = result
   } catch (error) {
     if (disposed || version !== historyVersion) return
-    historyError.value = errorMessage(error, tr('traceability.historyFailedFor', [sn]))
+    const detail = errorMessage(error, '')
+    const title = tr('traceability.historyFailedFor', [sn])
+    historyError.value = detail ? `${title}：${detail}` : title
   } finally {
     if (!disposed && version === historyVersion) historyLoading.value = false
   }

@@ -15,7 +15,7 @@ export function isOverviewLiveAlarm(alarm: AlarmEvent, now = Date.now()): boolea
 
 /** 与总览待关注列表一致：未确认在前，其次按优先级，同级保留较新的。 */
 export function rankOverviewAlarms(rows: AlarmEvent[]): AlarmEvent[] {
-  return [...rows].sort((a, b) => Number(!!a.ackTs) - Number(!!b.ackTs) || (levelRank[a.level] ?? 9) - (levelRank[b.level] ?? 9) || b.startTs - a.startTs)
+  return [...rows].sort((a, b) => Number(!!a.ackTs) - Number(!!b.ackTs) || (levelRank[a.level ?? ''] ?? 9) - (levelRank[b.level ?? ''] ?? 9) || b.startTs - a.startTs)
 }
 
 export function applyOverviewAlarmPush(current: readonly AlarmEvent[], alarm: AlarmEvent, limit = OVERVIEW_ALARM_LIMIT, now = Date.now()): AlarmEvent[] {

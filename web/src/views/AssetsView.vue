@@ -25,10 +25,18 @@
             <span class="spacer" />
             <el-button v-if="canConfigureAny" type="primary" data-test="asset-add" @click="openAsset()">{{ $t('assets.addAsset') }}</el-button>
           </div>
-          <el-alert v-if="assetError" :title="assetError" type="error" :closable="false" show-icon data-test="asset-error" />
+          <div v-if="assetError || assetStale" class="error-row">
+            <el-alert v-if="assetError" :title="assetError" type="error" :closable="false" show-icon data-test="asset-error" />
+            <el-alert v-else :title="$t('assets.staleData', [formatTime(assetMeta.at)])" type="warning" :closable="false" show-icon data-test="asset-stale" />
+            <el-button size="small" data-test="asset-retry" @click="loadAssets">{{ $t('assets.retry') }}</el-button>
+          </div>
           <el-table :data="assets" size="small" v-loading="assetLoading" :empty-text="$t('assets.asset.empty')" data-test="asset-table">
             <el-table-column prop="code" :label="$t('assets.asset.code')" min-width="120" show-overflow-tooltip />
-            <el-table-column prop="name" :label="$t('assets.asset.name')" min-width="150" show-overflow-tooltip />
+            <el-table-column :label="$t('assets.asset.name')" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">
+                <el-button link type="primary" data-test="asset-open-detail" @click="openAssetDetail(row)">{{ row.name }}</el-button>
+              </template>
+            </el-table-column>
             <el-table-column prop="category" :label="$t('assets.asset.category')" width="110" show-overflow-tooltip />
             <el-table-column prop="model" :label="$t('assets.asset.model')" width="130" show-overflow-tooltip />
             <el-table-column prop="location" :label="$t('assets.asset.location')" width="130" show-overflow-tooltip />
@@ -80,12 +88,16 @@
               data-test="wo-area-filter" @change="loadOrders">
               <el-option v-for="a in areas" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
-            <el-checkbox v-model="orderOverdueOnly" data-test="wo-overdue-filter">{{ $t('assets.workOrder.overdueFilter') }}</el-checkbox>
+            <el-checkbox v-model="orderOverdueOnly" data-test="wo-overdue-filter" @change="loadOrders">{{ $t('assets.workOrder.overdueFilter') }}</el-checkbox>
             <span class="spacer" />
             <el-button v-if="canControlAny" type="primary" data-test="wo-add" @click="openOrder()">{{ $t('assets.addWorkOrder') }}</el-button>
           </div>
-          <el-alert v-if="orderError" :title="orderError" type="error" :closable="false" show-icon data-test="wo-error" />
-          <el-table :data="displayedOrders" size="small" v-loading="orderLoading" :empty-text="$t('assets.workOrder.empty')" data-test="wo-table" :row-class-name="workOrderRowClass">
+          <div v-if="orderError || orderStale" class="error-row">
+            <el-alert v-if="orderError" :title="orderError" type="error" :closable="false" show-icon data-test="wo-error" />
+            <el-alert v-else :title="$t('assets.staleData', [formatTime(orderMeta.at)])" type="warning" :closable="false" show-icon data-test="wo-stale" />
+            <el-button size="small" data-test="wo-retry" @click="loadOrders">{{ $t('assets.retry') }}</el-button>
+          </div>
+          <el-table :data="orders" size="small" v-loading="orderLoading" :empty-text="$t('assets.workOrder.empty')" data-test="wo-table" :row-class-name="workOrderRowClass">
             <el-table-column prop="number" :label="$t('assets.workOrder.number')" width="170" show-overflow-tooltip />
             <el-table-column prop="title" :label="$t('assets.workOrder.title')" min-width="160" show-overflow-tooltip />
             <el-table-column :label="$t('assets.workOrder.asset')" min-width="130" show-overflow-tooltip>
@@ -148,7 +160,11 @@
             <span class="spacer" />
             <el-button v-if="canConfigureAny" type="primary" data-test="part-add" @click="openPart()">{{ $t('assets.addPart') }}</el-button>
           </div>
-          <el-alert v-if="partError" :title="partError" type="error" :closable="false" show-icon data-test="part-error" />
+          <div v-if="partError || partStale" class="error-row">
+            <el-alert v-if="partError" :title="partError" type="error" :closable="false" show-icon data-test="part-error" />
+            <el-alert v-else :title="$t('assets.staleData', [formatTime(partMeta.at)])" type="warning" :closable="false" show-icon data-test="part-stale" />
+            <el-button size="small" data-test="part-retry" @click="loadParts">{{ $t('assets.retry') }}</el-button>
+          </div>
           <el-table :data="parts" size="small" v-loading="partLoading" :empty-text="$t('assets.part.empty')" data-test="part-table">
             <el-table-column prop="code" :label="$t('assets.part.code')" min-width="120" show-overflow-tooltip />
             <el-table-column prop="name" :label="$t('assets.part.name')" min-width="150" show-overflow-tooltip />
@@ -314,11 +330,15 @@
     <StockMovementDialog ref="movementDialog" :open-orders="openOrders" @changed="loadParts" />
 
     <PartMovementsDialog ref="movementsDialog" :order-number="orderNumber" :format-qty="formatQty" />
+
+    <AssetDetailDialog ref="detailDialog" :areas="areas" :can-control-area="canControlArea" :can-configure-area="canConfigureArea"
+      @changed="loadOrdersAndAssets" @report="openOrderFromAsset" @open-order="showOrderByNumber" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import type { Ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { areaApi, assetApi, deviceApi, sparePartApi, workOrderApi } from '../api'
@@ -327,6 +347,7 @@ import { can } from '../access/policies'
 import { currentLocale, tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
 import { formatTime } from '../utils'
+import AssetDetailDialog from '../components/assets/AssetDetailDialog.vue'
 import WorkOrderCompleteDialog from '../components/assets/WorkOrderCompleteDialog.vue'
 import WorkOrderPartsDialog from '../components/assets/WorkOrderPartsDialog.vue'
 import SparePartDialog from '../components/assets/SparePartDialog.vue'
@@ -352,6 +373,33 @@ const assetError = ref('')
 const orderError = ref('')
 const partError = ref('')
 const dialogError = ref('')
+const assetStale = ref(false), orderStale = ref(false), partStale = ref(false)
+// 每个列表记住「上次成功加载」的筛选条件与时间：条件变了就不再展示旧行，同条件失败才标注旧数据。
+interface RefreshMeta { key: string; at: number | null }
+const assetMeta: RefreshMeta = { key: '', at: null }
+const orderMeta: RefreshMeta = { key: '', at: null }
+const partMeta: RefreshMeta = { key: '', at: null }
+
+async function runRefresh<T>(
+  params: unknown, meta: RefreshMeta, rows: Ref<T[]>, error: Ref<string>,
+  stale: Ref<boolean>, fetch: () => Promise<T[]>
+): Promise<void> {
+  const key = JSON.stringify(params)
+  if (meta.key !== key) {
+    rows.value = []
+    stale.value = false
+  }
+  try {
+    rows.value = await fetch()
+    meta.key = key
+    meta.at = Date.now()
+    stale.value = false
+    error.value = ''
+  } catch (e) {
+    stale.value = meta.key === key && meta.at != null
+    error.value = errorMessage(e, tr('assets.loadFailed'))
+  }
+}
 
 const assetLoading = ref(false), orderLoading = ref(false), partLoading = ref(false)
 const assetSaving = ref(false), orderSaving = ref(false)
@@ -394,13 +442,13 @@ function isOverdueOrder(row: MaintenanceWorkOrder): boolean {
   if (!row.plannedEndTs || isClosed(row.status)) return false
   return row.plannedEndTs < Date.now()
 }
-const displayedOrders = computed(() => orderOverdueOnly.value ? orders.value.filter(isOverdueOrder) : orders.value)
 function workOrderRowClass({ row }: { row: MaintenanceWorkOrder }): string {
   return isOverdueOrder(row) ? 'wo-overdue' : ''
 }
 
 const assetDialog = ref(false)
 const orderDialog = ref(false)
+const detailDialog = ref<InstanceType<typeof AssetDetailDialog>>()
 const completeDialog = ref<InstanceType<typeof WorkOrderCompleteDialog>>()
 const orderPartsDialog = ref<InstanceType<typeof WorkOrderPartsDialog>>()
 const partDialog = ref<InstanceType<typeof SparePartDialog>>()
@@ -431,7 +479,8 @@ const orderForm = reactive({
   assignee: '',
   reporter: '',
   plannedStart: null as Date | null,
-  plannedEnd: null as Date | null
+  plannedEnd: null as Date | null,
+  planId: null as number | null
 })
 
 const orderAreaOptions = computed(() => areas.value.filter(a =>
@@ -504,51 +553,38 @@ function priorityType(priority: WorkOrderPriority): string {
 
 async function loadAssets() {
   assetLoading.value = true
-  try {
-    assets.value = await assetApi.list({
-      search: assetSearch.value.trim() || undefined,
-      status: assetStatus.value || undefined,
-      areaId: assetArea.value ?? undefined,
-      enabled: assetEnabledOnly.value || undefined
-    })
-    assetError.value = ''
-  } catch (e) {
-    assetError.value = errorMessage(e, tr('assets.loadFailed'))
-  } finally {
-    assetLoading.value = false
+  const params = {
+    search: assetSearch.value.trim() || undefined,
+    status: assetStatus.value || undefined,
+    areaId: assetArea.value ?? undefined,
+    enabled: assetEnabledOnly.value || undefined
   }
+  try { await runRefresh(params, assetMeta, assets, assetError, assetStale, () => assetApi.list(params)) }
+  finally { assetLoading.value = false }
 }
 async function loadOrders() {
   orderLoading.value = true
-  try {
-    orders.value = await workOrderApi.list({
-      search: orderSearch.value.trim() || undefined,
-      status: orderStatus.value || undefined,
-      type: orderType.value || undefined,
-      priority: orderPriority.value || undefined,
-      areaId: orderArea.value ?? undefined
-    })
-    orderError.value = ''
-  } catch (e) {
-    orderError.value = errorMessage(e, tr('assets.loadFailed'))
-  } finally {
-    orderLoading.value = false
+  const params = {
+    search: orderSearch.value.trim() || undefined,
+    status: orderStatus.value || undefined,
+    type: orderType.value || undefined,
+    priority: orderPriority.value || undefined,
+    areaId: orderArea.value ?? undefined,
+    // 逾期下推数据库：旧工单也能进入结果，并按超期时长排序。
+    overdue: orderOverdueOnly.value || undefined
   }
+  try { await runRefresh(params, orderMeta, orders, orderError, orderStale, () => workOrderApi.list(params)) }
+  finally { orderLoading.value = false }
 }
 async function loadParts() {
   partLoading.value = true
-  try {
-    parts.value = await sparePartApi.list({
-      search: partSearch.value.trim() || undefined,
-      lowStock: partLowStock.value || undefined,
-      enabled: partEnabledOnly.value || undefined
-    })
-    partError.value = ''
-  } catch (e) {
-    partError.value = errorMessage(e, tr('assets.loadFailed'))
-  } finally {
-    partLoading.value = false
+  const params = {
+    search: partSearch.value.trim() || undefined,
+    lowStock: partLowStock.value || undefined,
+    enabled: partEnabledOnly.value || undefined
   }
+  try { await runRefresh(params, partMeta, parts, partError, partStale, () => sparePartApi.list(params)) }
+  finally { partLoading.value = false }
 }
 async function loadAll() {
   await Promise.all([loadAssets(), loadOrders(), loadParts()])
@@ -664,6 +700,7 @@ function openOrder(row?: MaintenanceWorkOrder) {
   orderForm.reporter = row?.reporter ?? ''
   orderForm.plannedStart = row?.plannedStartTs ? new Date(row.plannedStartTs) : null
   orderForm.plannedEnd = row?.plannedEndTs ? new Date(row.plannedEndTs) : null
+  orderForm.planId = row?.planId ?? null
   dialogError.value = ''
   orderDialog.value = true
 }
@@ -698,7 +735,8 @@ async function saveOrder() {
       title: orderForm.title.trim(), assetId: orderForm.assetId, deviceId: orderForm.deviceId, areaId,
       type: orderForm.type, priority: orderForm.priority, description: orderForm.description.trim(),
       assignee: orderForm.assignee.trim(), reporter: orderForm.reporter.trim(),
-      plannedStartTs: orderForm.plannedStart?.getTime() ?? null, plannedEndTs: orderForm.plannedEnd?.getTime() ?? null
+      plannedStartTs: orderForm.plannedStart?.getTime() ?? null, plannedEndTs: orderForm.plannedEnd?.getTime() ?? null,
+      planId: orderForm.planId
     }
     if (orderForm.id) await workOrderApi.update(orderForm.id, input)
     else await workOrderApi.create(input)
@@ -807,6 +845,32 @@ function openPartMovements(row: SparePart): void {
   void movementsDialog.value?.open(row)
 }
 
+function openAssetDetail(row: Asset): void {
+  void detailDialog.value?.open(row)
+}
+
+// 从资产详情报修：直接带入资产、区域与关联设备，不再让人二次查找。
+function openOrderFromAsset(asset: Asset): void {
+  openOrder()
+  orderForm.title = tr('assets.detail.reportTitle', [asset.name])
+  orderForm.assetId = asset.id
+  orderForm.areaId = asset.areaId
+  orderForm.deviceId = asset.deviceId
+  orderForm.type = 'Corrective'
+}
+
+// 保养计划复用原单时，切到工单页并清空其他筛选，保证这张旧工单一定查得到。
+function showOrderByNumber(number: string): void {
+  tab.value = 'workOrders'
+  orderStatus.value = ''
+  orderType.value = ''
+  orderPriority.value = ''
+  orderArea.value = null
+  orderOverdueOnly.value = false
+  orderSearch.value = number
+  void loadOrders()
+}
+
 onMounted(async () => {
   try {
     const [areaList, deviceList] = await Promise.all([areaApi.list(), deviceApi.list()])
@@ -837,4 +901,6 @@ onMounted(async () => {
 
 .wo-overdue td { background: var(--el-color-danger-light-9); }
 .wo-overdue-text { color: var(--el-color-danger); font-weight: 600; }
+.error-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.error-row :deep(.el-alert) { flex: 1; }
 </style>
