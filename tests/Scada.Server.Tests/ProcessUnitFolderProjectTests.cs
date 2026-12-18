@@ -68,7 +68,7 @@ public sealed class ProcessUnitFolderProjectTests : IClassFixture<AuthorizationT
             var other = await target.ClientAsync("admin");
             var preview = await Ok(await other.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Skip" }));
             Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-            var applied = await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+            var applied = await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
             Assert.True(applied.GetProperty("versionId").GetInt32() > 0);
 
             await using var check = await Factory(target).CreateDbContextAsync();

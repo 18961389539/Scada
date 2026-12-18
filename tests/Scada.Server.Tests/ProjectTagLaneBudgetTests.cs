@@ -100,7 +100,7 @@ public sealed class ProjectTagLaneBudgetTests : IClassFixture<AuthorizationTests
         var preview = await PreviewAsync(admin, package);
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), x =>
             x.GetString()!.Contains(name) && x.GetString()!.Contains("1000ms（设备默认）") && x.GetString()!.Contains("5 档"));
-        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() });
+        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, failed.StatusCode);
         Assert.Contains("5 档", await failed.Content.ReadAsStringAsync());
 
@@ -127,7 +127,7 @@ public sealed class ProjectTagLaneBudgetTests : IClassFixture<AuthorizationTests
 
         var preview = await PreviewAsync(admin, package);
         Assert.DoesNotContain(preview.GetProperty("errors").EnumerateArray(), x => x.GetString()!.Contains(name) && x.GetString()!.Contains("档位"));
-        var applied = await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+        var applied = await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
         Assert.True(applied.GetProperty("versionId").GetInt32() > 0);
 
         await using var db = await Factory.CreateDbContextAsync();
@@ -150,7 +150,7 @@ public sealed class ProjectTagLaneBudgetTests : IClassFixture<AuthorizationTests
         var preview = await Ok(await admin.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Overwrite" }));
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), x =>
             x.GetString()!.Contains(name) && x.GetString()!.Contains("500ms（设备默认）") && x.GetString()!.Contains("5 档"));
-        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString() });
+        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, failed.StatusCode);
 
         await using var db = await Factory.CreateDbContextAsync();

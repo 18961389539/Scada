@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
@@ -13,7 +15,8 @@ using Scada.Server.Services;
 
 namespace Scada.Server.Projects;
 
-public sealed record ProjectApplyResult(ProjectPlan Plan, string BaseSha, IReadOnlyList<string> Errors, IReadOnlyList<string> Forbidden, IReadOnlyList<string> Warnings, int? VersionId);
+public sealed record ProjectPublishInfo(string Stage, string? Error);
+public sealed record ProjectApplyResult(ProjectPlan Plan, string BaseSha, IReadOnlyList<string> Errors, IReadOnlyList<string> Forbidden, IReadOnlyList<string> Warnings, int? VersionId, string? PreviewToken = null, ProjectPublishInfo? Publish = null);
 
 // 工程管理：导出、导入（预览/应用）、版本快照、版本比较与回滚。
 // 预览与应用走同一段代码：预览在事务内完整执行后回滚，因此预览通过即应用通过（除非期间配置被他人修改，用 baseSha 检测）。
@@ -84,10 +87,12 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
     }
 
     // mirror=false：导入；mirror=true：回滚到目标包。dryRun=true 只预览。
-    public async Task<ProjectApplyResult> RunAsync(ProjectPackage target, bool mirror, ConflictResolution resolution, IReadOnlyDictionary<string, ConflictResolution>? overrides,
-        string? expectedBaseSha, bool dryRun, AccessContext access, int? userId, string userName, string label, CancellationToken ct)
+    // 预览会完整执行事务后回滚，彼此并发不会改变最终配置；只有正式发布需要串行，避免两个发布同时改同一份配置。
+    public async Task<ProjectApplyResult> RunAsync(ProjectPackage target, bool mirror, ConflictResolution resolution,
+        IReadOnlyDictionary<string, ConflictResolution>? overrides, string? expectedBaseSha, string? expectedPreviewToken,
+        bool dryRun, AccessContext access, int? userId, string userName, string label, CancellationToken ct)
     {
-        await Gate.WaitAsync(ct);
+        if (!dryRun) await Gate.WaitAsync(ct);
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -96,9 +101,17 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
             var current = await ProjectExporter.ExportAsync(db, model, null, userName, ct);
             var baseSha = ProjectFormat.ContentHash(current);
             ProjectFormat.UpgradeLegacyRules(target, await ProjectExporter.LegacyRuleKeysAsync(db, ct));
-            if (!dryRun && expectedBaseSha is not null && expectedBaseSha != baseSha) throw new ProjectException("预览之后工程配置已被修改，请重新预览", 409);
+            var previewToken = PreviewToken(baseSha, target, mirror, resolution, overrides);
+            if (!dryRun)
+            {
+                if (string.IsNullOrWhiteSpace(expectedPreviewToken)) throw new ProjectException("请先预览再发布（缺少预览凭据）", 400);
+                if (expectedBaseSha is not null && expectedBaseSha != baseSha) throw new ProjectException("预览之后工程配置已被修改，请重新预览", 409);
+                if (!string.Equals(expectedPreviewToken, previewToken, StringComparison.OrdinalIgnoreCase))
+                    throw new ProjectException("预览之后工程包或冲突策略已变化，请重新预览", 409);
+            }
             var plan = ProjectPlanner.Build(current, target, mirror, resolution, overrides);
-            var applier = new ProjectApplier(db, jobs, access, userId, userName, runtime, settings.Value, drivers, serialProfiles, momentary, dryRun);
+            var applier = new ProjectApplier(db, jobs, access, userId, userName, runtime, settings.Value, drivers,
+                serialProfiles, momentary, dryRun);
             var errors = new List<string>(); var forbidden = new List<string>();
             if (plan.Effective.Any())
                 try { await applier.ApplyAsync(plan, ct); }
@@ -107,13 +120,15 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
             if (dryRun || errors.Count > 0 || forbidden.Count > 0 || !plan.Effective.Any())
             {
                 await transaction.RollbackAsync(ct);
-                return new(plan, baseSha, errors, forbidden, warnings, null);
+                return new(plan, baseSha, errors, forbidden, warnings, null, previewToken);
             }
             // 发布：同一事务内记录“变更前”与“变更后”两个快照，并写差分审计。
             db.ChangeTracker.Clear();
             var after = await ProjectExporter.ExportAsync(db, model, null, userName, ct);
-            var latest = await db.ConfigVersions.AsNoTracking().OrderByDescending(x => x.Id).Select(x => x.ContentSha256).FirstOrDefaultAsync(ct);
-            if (latest != baseSha) db.ConfigVersions.Add(NewVersion(mirror ? "pre-rollback" : "pre-import", $"{label}之前", userId, userName, current));
+            var latest = await db.ConfigVersions.AsNoTracking().OrderByDescending(x => x.Id)
+                .Select(x => x.ContentSha256).FirstOrDefaultAsync(ct);
+            if (latest != baseSha)
+                db.ConfigVersions.Add(NewVersion(mirror ? "pre-rollback" : "pre-import", $"{label}之前", userId, userName, current));
             var version = NewVersion(mirror ? "rollback" : "import", label, userId, userName, after);
             db.ConfigVersions.Add(version);
             AuditOutbox.Enqueue(db, new OperationLog
@@ -122,18 +137,91 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
                 Details = JsonSerializer.Serialize(new
                 {
                     baseSha, afterSha = version.ContentSha256,
-                    changes = plan.Effective.Take(1000).Select(x => new { section = x.Section, key = x.FinalKey, action = x.Action, changes = x.Changes.ToDictionary(c => c.Field, c => new { old = c.Old, @new = c.New }) }),
+                    changes = plan.Effective.Take(1000).Select(x => new
+                    {
+                        section = x.Section, key = x.FinalKey, action = x.Action,
+                        changes = x.Changes.ToDictionary(c => c.Field, c => new { old = c.Old, @new = c.New })
+                    }),
                     truncated = plan.Effective.Count() > 1000
                 }, ProjectFormat.Json)
             });
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            await applier.ClosePendingAlarmsAsync(ct);
             _snapshotFailure = null;
             logger.LogInformation("{Label}：{Count} 项变更", label, plan.Effective.Count());
-            await PublishRuntimeAsync();
-            return new(plan, baseSha, [], [], warnings, version.Id);
+            var publish = await ApplyPublishedAsync(applier, ct);
+            return new(plan, baseSha, [], [], warnings, version.Id, previewToken, publish);
+        }
+        finally { if (!dryRun) Gate.Release(); }
+    }
+
+    // 配置事务已经提交，后续运行时步骤失败不能再说“全部回滚”：返回已保存的版本与失败阶段，供页面重试。
+    private async Task<ProjectPublishInfo> ApplyPublishedAsync(ProjectApplier applier, CancellationToken ct)
+    {
+        try { await applier.ClosePendingAlarmsAsync(ct); }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "配置已保存，但关闭待处理告警失败");
+            return new("alarms", ex.Message);
+        }
+        try { await PublishRuntimeAsync(); }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "配置已保存，但运行时重载失败");
+            return new("runtime", ex.Message);
+        }
+        return new("done", null);
+    }
+
+    // 重试生效步骤：配置版本已保存，只需重新收尾运行时。关闭孤儿报警可重复执行，服务重启后仍能按当前测点集合推导。
+    public async Task<ProjectPublishInfo> RetryPublishAsync(int versionId, CancellationToken ct)
+    {
+        await Gate.WaitAsync(ct);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            if (!await db.ConfigVersions.AsNoTracking().AnyAsync(x => x.Id == versionId, ct))
+                throw new ProjectException("版本不存在", 404);
+            try { await CloseOrphanedAlarmsAsync(ct); }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "重试版本 #{VersionId}：关闭待处理告警失败", versionId);
+                return new("alarms", ex.Message);
+            }
+            try { await PublishRuntimeAsync(); }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "重试版本 #{VersionId}：运行时重载失败", versionId);
+                return new("runtime", ex.Message);
+            }
+            return new("done", null);
         }
         finally { Gate.Release(); }
+    }
+
+    private async Task CloseOrphanedAlarmsAsync(CancellationToken ct)
+    {
+        await using var config = await factory.CreateDbContextAsync(ct);
+        var live = (await config.Tags.AsNoTracking().Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+        await using var runtimeDb = await runtime.CreateDbContextAsync(ct);
+        var active = await runtimeDb.AlarmEvents.AsNoTracking().Where(x => x.EndTs == null)
+            .Select(x => new { x.Id, x.TagId }).ToListAsync(ct);
+        var orphanIds = active.Where(x => x.TagId is int tagId && !live.Contains(tagId)).Select(x => x.Id).ToList();
+        if (orphanIds.Count == 0) return;
+        var now = ScadaTime.NowMs();
+        foreach (var ids in orphanIds.Chunk(500))
+            await runtimeDb.AlarmEvents.Where(x => ids.Contains(x.Id)).ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.EndTs, now).SetProperty(x => x.EndReason, "发布重试：测点已不存在"), ct);
+    }
+
+    // 预览凭据同时绑定现场基线、工程包内容、方向与冲突策略；任一项变化都必须重新预览。
+    public static string PreviewToken(string baseSha, ProjectPackage target, bool mirror, ConflictResolution resolution,
+        IReadOnlyDictionary<string, ConflictResolution>? overrides)
+    {
+        var overrideText = overrides is null ? "" : string.Join("\n",
+            overrides.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => $"{x.Key}={x.Value}"));
+        var raw = string.Join("\n", "scada-project-preview-v1", mirror ? "mirror" : "import",
+            resolution.ToString(), overrideText, baseSha, ProjectFormat.ContentHash(target));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
     }
 }

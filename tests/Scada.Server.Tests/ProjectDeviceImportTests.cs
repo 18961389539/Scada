@@ -116,7 +116,7 @@ public sealed class ProjectDeviceImportTests : IClassFixture<AuthorizationTests.
     {
         var preview = await PreviewAsync(client, package);
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), x => x.GetString()!.Contains(expected));
-        var failed = await client.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() });
+        var failed = await client.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, failed.StatusCode);
         var body = await failed.Content.ReadAsStringAsync();
         Assert.Contains(expected, body);
@@ -197,7 +197,7 @@ public sealed class ProjectDeviceImportTests : IClassFixture<AuthorizationTests.
             var other = await target.ClientAsync("admin");
             var preview = await PreviewAsync(other, package);
             Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-            var applied = await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+            var applied = await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
             Assert.True(applied.GetProperty("versionId").GetInt32() > 0);
 
             await using var db = await Factory(target).CreateDbContextAsync();

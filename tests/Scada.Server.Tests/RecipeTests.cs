@@ -236,7 +236,7 @@ public sealed class RecipeTests : IClassFixture<ControlTests.ControlSite>
         var diff = await Ok(await admin.GetAsync($"/api/project/diff?from={v1}&to=current"));
         Assert.Contains("recipeTemplates", diff.GetRawText());
         var impact = await Ok(await admin.PostAsync($"/api/project/versions/{v1}/rollback/preview", null));
-        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString(), previewToken = impact.GetProperty("previewToken").GetString() }));
         await using var db = await Db.CreateDbContextAsync();
         var recipe = await db.Recipes.AsNoTracking().SingleAsync(x => x.Id == rid);
         Assert.Equal(3, recipe.CurrentVersion); // 回滚追加新版本，历史保留

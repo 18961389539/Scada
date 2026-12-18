@@ -90,7 +90,7 @@ test('legacy library publication explains republishing and configuration can rep
   expect(previewResponse.ok(), await previewResponse.text()).toBeTruthy()
   const preview = await previewResponse.json()
   expect(preview.errors).toEqual([])
-  const imported = await request.post('/api/project/import', { headers, data: { package: project, resolution: 'Overwrite', baseSha: preview.baseSha } })
+  const imported = await request.post('/api/project/import', { headers, data: { package: project, resolution: 'Overwrite', baseSha: preview.baseSha, previewToken: preview.previewToken } })
   expect(imported.ok(), await imported.text()).toBeTruthy()
   const blocked = await request.get(`/api/screens/${screen.id}`, { headers })
   expect(blocked.status()).toBe(200)

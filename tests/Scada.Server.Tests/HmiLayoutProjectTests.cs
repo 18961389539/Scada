@@ -33,7 +33,7 @@ public sealed class HmiLayoutProjectTests(AuthorizationTests.Site site) : IClass
     {
         var preview = await Preview(client, package);
         Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-        await Ok(await client.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString() }));
+        await Ok(await client.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
     }
     private async Task<(int ScreenId, int LayoutId, string Name, string PublishedName, string DraftOnly)> Seed()
     {
@@ -183,7 +183,7 @@ public sealed class HmiLayoutProjectTests(AuthorizationTests.Site site) : IClass
         }
         var preview = await Ok(await admin.PostAsync($"/api/project/versions/{versionId}/rollback/preview", null));
         Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{versionId}/rollback", new { baseSha = preview.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{versionId}/rollback", new { baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
         await using (var db = await Factory().CreateDbContextAsync())
         {
             var restored = await db.HmiLayouts.SingleAsync(x => x.Id == seeded.LayoutId);
@@ -212,7 +212,7 @@ public sealed class HmiLayoutProjectTests(AuthorizationTests.Site site) : IClass
         // 布局本身未变，最终整体校验仍须保护已发布布局。
         var preview = await Preview(admin, package);
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), x => x.GetString()!.Contains("已发布的画面"));
-        var response = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString() });
+        var response = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         await using var db = await Factory().CreateDbContextAsync();
         Assert.NotNull((await db.ProcessScreens.SingleAsync(x => x.Id == seeded.ScreenId)).PublishedJson);

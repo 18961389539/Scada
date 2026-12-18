@@ -43,9 +43,10 @@ public sealed class IndustryPackTests
         Assert.True(preview.IsSuccessStatusCode, await preview.Content.ReadAsStringAsync());
         var previewBody = await preview.Content.ReadFromJsonAsync<JsonElement>();
         var baseSha = previewBody.GetProperty("baseSha").GetString();
+        var previewToken = previewBody.GetProperty("previewToken").GetString();
         Assert.False(string.IsNullOrWhiteSpace(baseSha));
 
-        var install = await admin.PostAsJsonAsync("/api/industry-packs/install", new { manifest, baseSha });
+        var install = await admin.PostAsJsonAsync("/api/industry-packs/install", new { manifest, baseSha, previewToken });
         Assert.True(install.IsSuccessStatusCode, await install.Content.ReadAsStringAsync());
         Assert.Contains((await admin.GetFromJsonAsync<JsonElement[]>("/api/hmi/library"))!, x => x.GetProperty("key").GetString() == "pack-pump");
         Assert.Contains((await admin.GetFromJsonAsync<JsonElement[]>("/api/industry-packs"))!, x => x.GetProperty("packId").GetString() == "pump-station-demo");
@@ -61,7 +62,7 @@ public sealed class IndustryPackTests
         var manifest = new IndustryPackManifest { PackId = "bad-pack", Name = "坏包", Version = "1.0.0", Checksum = "deadbeef", Payload = payload };
         var preview = await admin.PostAsJsonAsync("/api/industry-packs/preview", new { manifest });
         Assert.Equal(HttpStatusCode.BadRequest, preview.StatusCode);
-        var install = await admin.PostAsJsonAsync("/api/industry-packs/install", new { manifest, baseSha = "x" });
+        var install = await admin.PostAsJsonAsync("/api/industry-packs/install", new { manifest, baseSha = "x", previewToken = "x" });
         Assert.Equal(HttpStatusCode.BadRequest, install.StatusCode);
     }
 }

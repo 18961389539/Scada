@@ -7464,7 +7464,16 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    page?: number | string;
+                    pageSize?: number | string;
+                    version?: number | string;
+                    note?: string;
+                    createdBy?: string;
+                    fromTs?: number | string;
+                    toTs?: number | string;
+                    kind?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -7645,6 +7654,43 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project/versions/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectPublishInfo"];
+                    };
                 };
             };
         };
@@ -19545,6 +19591,7 @@ export interface components {
         IndustryPackRequest: {
             manifest: components["schemas"]["IndustryPackManifest"];
             baseSha: null | string;
+            previewToken?: null | string;
         };
         JsonElement: unknown;
         JsonObject: Record<string, never>;
@@ -20005,6 +20052,7 @@ export interface components {
                 [key: string]: components["schemas"]["ConflictResolution"];
             };
             baseSha?: null | string;
+            previewToken?: null | string;
         };
         ProjectItem: {
             key?: string;
@@ -20023,8 +20071,13 @@ export interface components {
                 [key: string]: components["schemas"]["ProjectItem"][];
             };
         };
+        ProjectPublishInfo: {
+            stage: string;
+            error: null | string;
+        };
         ProjectRollbackRequest: {
             baseSha: null | string;
+            previewToken?: null | string;
         };
         ProjectSnapshotRequest: {
             note: null | string;

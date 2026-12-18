@@ -180,7 +180,7 @@ public sealed class ProtocolDeviceApiTests
             var other = await target.ClientAsync("admin");
             var preview = await Ok(await other.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Skip" }));
             Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-            await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+            await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
             await using var db = await target.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>().CreateDbContextAsync();
             var imported = await db.Devices.SingleAsync(x => x.Name == protocol + u);
             Assert.Equal(options, imported.ProtocolOptions);

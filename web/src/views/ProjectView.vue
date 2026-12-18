@@ -10,6 +10,11 @@
       <ShiftTimeZoneBar />
     </section>
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="project-action-error" />
+    <div v-if="publishIssue" class="publish-issue" data-test="project-publish-issue">
+      <el-alert :title="$t('projectView.savedNotApplied', [publishIssue.versionId, publishStageLabels[publishIssue.stage] ?? publishIssue.stage])" type="warning" :closable="true" show-icon @close="publishIssue = null" />
+      <span v-if="publishIssue.error" class="tiny muted">{{ publishIssue.error }}</span>
+      <el-button size="small" :loading="busy" data-test="project-publish-retry" @click="retryPublish()">{{ $t('projectView.retryPublish') }}</el-button>
+    </div>
     <el-tabs v-model="tab">
       <el-tab-pane :label="$t('projectView.versionSnapshots')" name="versions">
         <div class="toolbar">
@@ -17,13 +22,23 @@
           <el-button type="primary" :loading="busy" data-test="project-snapshot" @click="snapshot()">{{ $t('projectView.takeSnapshot') }}</el-button>
           <span class="spacer" />
           <span class="tiny">{{ $t('projectView.compare') }}</span>
-          <el-select v-model="compareFrom" style="width: 160px" :aria-label="$t('common.compareFrom')" data-test="project-from"><el-option v-for="v in versions" :key="v.id" :value="String(v.id)" :label="`#${v.id} ${v.note}`" /></el-select>
+          <el-select v-model="compareFrom" filterable remote :remote-method="searchCompareVersions" :loading="compareLoading" style="width: 210px" :aria-label="$t('common.compareFrom')" data-test="project-from">
+            <el-option v-for="v in compareOptions" :key="v.id" :value="String(v.id)" :label="`#${v.id} ${v.note}`" />
+          </el-select>
           <span class="tiny">→</span>
-          <el-select v-model="compareTo" style="width: 160px" :aria-label="$t('common.compareTo')" data-test="project-to">
+          <el-select v-model="compareTo" filterable remote :remote-method="searchCompareVersions" :loading="compareLoading" style="width: 210px" :aria-label="$t('common.compareTo')" data-test="project-to">
             <el-option value="current" :label="$t('projectView.currentConfiguration')" />
-            <el-option v-for="v in versions" :key="v.id" :value="String(v.id)" :label="`#${v.id} ${v.note}`" />
+            <el-option v-for="v in compareOptions" :key="v.id" :value="String(v.id)" :label="`#${v.id} ${v.note}`" />
           </el-select>
           <el-button :disabled="!compareFrom" data-test="project-compare" @click="compare()">{{ $t('projectView.compare') }}</el-button>
+        </div>
+        <div class="toolbar">
+          <el-input v-model="versionIdQuery" :placeholder="$t('projectView.versionIdPlaceholder')" :aria-label="$t('projectView.versionIdPlaceholder')" style="width: 110px" data-test="project-version-id" />
+          <el-input v-model="versionNoteQuery" :placeholder="$t('projectView.versionNotePlaceholder')" :aria-label="$t('projectView.versionNotePlaceholder')" style="width: 170px" data-test="project-version-note" />
+          <el-input v-model="versionUserQuery" :placeholder="$t('projectView.versionUserPlaceholder')" :aria-label="$t('projectView.versionUserPlaceholder')" style="width: 120px" data-test="project-version-user" />
+          <el-date-picker v-model="versionRange" type="daterange" value-format="x" :range-separator="$t('projectView.versionRangeSeparator')" :start-placeholder="$t('projectView.versionRangeStart')" :end-placeholder="$t('projectView.versionRangeEnd')" style="width: 250px" data-test="project-version-range" />
+          <el-button data-test="project-version-search" @click="searchVersions()">{{ $t('projectView.searchVersions') }}</el-button>
+          <el-button data-test="project-version-reset" @click="resetVersionQuery()">{{ $t('projectView.resetFilters') }}</el-button>
         </div>
         <el-alert v-if="readError" :title="readError" type="error" :closable="false" show-icon data-test="project-read-error" />
         <el-button v-if="readError" data-test="project-retry" @click="refresh()">{{ $t('common.retry') }}</el-button>
@@ -38,6 +53,7 @@
             <el-button link type="warning" :data-test="`project-rollback-${row.id}`" @click="previewRollback(row as ConfigVersion)">{{ $t('projectView.rollBackHere') }}</el-button>
             <el-button v-if="globalConfigure" link @click="downloadVersion(row as ConfigVersion)">{{ $t('projectView.download') }}</el-button></template></el-table-column>
         </el-table>
+        <el-pagination :current-page="versionPage" :page-size="versionPageSize" :total="versionTotal" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="project-version-pagination" @current-change="changeVersionPage" />
         <template v-if="diff">
           <h4>{{ $t('projectView.differences', [diffTitle]) }}</h4>
           <plan-table :plan="diff" />
@@ -47,11 +63,12 @@
         <div class="toolbar">
           <input ref="fileInput" type="file" accept=".json,application/json" data-test="project-file" @change="loadFile" />
           <span class="tiny">{{ $t('projectView.defaultConflictHandling') }}</span>
-          <el-select v-model="resolution" style="width: 120px" :disabled="busy" data-test="project-resolution" @change="previewImport()">
+          <el-select v-model="resolution" style="width: 120px" :disabled="busy" data-test="project-resolution" @change="markPlanStale()">
             <el-option value="Skip" :label="$t('projectView.skip')" /><el-option value="Overwrite" :label="$t('projectView.overwrite')" /><el-option value="Rename" :label="$t('projectView.importWithRename')" /></el-select>
           <el-button :disabled="!pkg" :loading="busy" data-test="project-preview" @click="previewImport()">{{ $t('projectView.previewDifferences') }}</el-button>
           <el-button type="primary" :disabled="!canApply" :loading="busy" data-test="project-apply" @click="applyImport()">{{ $t('projectView.importPublish2') }}</el-button>
         </div>
+        <el-alert v-if="planStale" :title="$t('projectView.planStale')" type="info" :closable="false" show-icon data-test="project-plan-stale" />
         <el-alert v-if="importError" :title="importError" type="error" :closable="false" show-icon data-test="project-import-error" />
         <p v-if="pkg" class="tiny muted">{{ $t('projectView.projectPackageExported', [fileName, formatTime(pkg.exportedTs), pkg.exportedBy, pkg.partial ? $t('projectView.partialExportByPermission') : '']) }}</p>
         <plan-table v-if="importPlan" :plan="importPlan" :resolutions="resolutions" @resolve="resolveOne" />
@@ -61,17 +78,18 @@
 
   <el-dialog v-model="rollbackDialog" :title="$t('projectView.rollBackConfigVersion', [rollbackTarget?.id])" width="1000px">
     <p class="tiny">{{ $t('projectView.impactRollbackCurrentConfigAdd') }}</p>
+    <el-alert v-if="rollbackDeleteSummary" type="warning" :closable="false" show-icon :title="$t('projectView.willDeleteItems', [rollbackDeleteSummary])" data-test="project-rollback-deletions" />
     <el-alert v-if="rollbackError" :title="rollbackError" type="error" :closable="false" show-icon data-test="project-rollback-error" />
     <plan-table v-if="rollbackPlan" :plan="rollbackPlan" />
     <template #footer><el-button @click="rollbackDialog = false">{{ $t('projectView.cancel') }}</el-button>
-      <el-button type="danger" :disabled="!rollbackPlan || rollbackPlan.errors.length > 0 || rollbackPlan.forbidden.length > 0 || rollbackPlan.entries.length === 0" :loading="busy" data-test="project-rollback-confirm" @click="rollback()">{{ $t('projectView.confirmRollback') }}</el-button></template>
+      <el-button type="danger" :disabled="!rollbackPlan || rollbackPlan.errors.length > 0 || rollbackPlan.forbidden.length > 0 || rollbackPlan.entries.length === 0 || !rollbackPlan.previewToken" :loading="busy" data-test="project-rollback-confirm" @click="rollback()">{{ $t('projectView.confirmRollback') }}</el-button></template>
   </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, defineComponent, h, onMounted, ref, type PropType } from 'vue'
-import { ElAlert, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
-import { projectApi, type ConfigVersion, type ConflictResolution, type PlanEntry, type PlanView, type ProjectPackage } from '../api/project'
+import { ElAlert, ElCheckbox, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
+import { projectApi, type ConfigVersion, type ConflictResolution, type PlanEntry, type PlanView, type ProjectPackage, type VersionQuery } from '../api/project'
 import { errorMessage, errorText } from '../api/http'
 import { formatTime } from '../utils'
 import { canGlobal } from '../access/policies'
@@ -90,12 +108,23 @@ const sectionLabels: Record<string, string> = {
   productionShifts: tr('projectView.section.productionShifts'), downtimeReasons: tr('projectView.section.downtimeReasons'),
   annunciatorPanels: tr('projectView.section.annunciatorPanels')
 }
+const highImpactSections = new Set(['controlPoints', 'alarmRules'])
 
 // 差异/计划表：按条目展示动作与字段级变化；导入时冲突条目可单独选择处理方式。
+// 高影响筛选只改变表格可见行，不改变发布内容，发布仍提交完整计划。
 const PlanTable = defineComponent({
   props: { plan: { type: Object as PropType<PlanView>, required: true }, resolutions: { type: Object as PropType<Record<string, ConflictResolution>>, default: null } },
   emits: ['resolve'],
   setup(props, { emit }) {
+    const onlyDelete = ref(false)
+    const onlyHighImpact = ref(false)
+    const areaFilter = ref('')
+    const areaOptions = computed(() => [...new Set(props.plan.entries.flatMap(x => x.areas))].sort())
+    const rows = computed(() => props.plan.entries.filter(row =>
+      (!onlyDelete.value || row.action === 'delete') &&
+      (!onlyHighImpact.value || highImpactSections.has(row.section)) &&
+      (!areaFilter.value || (areaFilter.value === '__global__' ? row.areas.length === 0 : row.areas.includes(areaFilter.value)))
+    ))
     return () => {
       const p = props.plan
       const counts = Object.entries(p.counts).map(([k, v]) => tr('projectView.text3', [actionLabels[k] ?? tr('projectView.unchanged'), v])).join(' · ')
@@ -108,7 +137,16 @@ const PlanTable = defineComponent({
       return h('div', { class: 'plan', 'data-test': 'plan-table' }, [
         h('p', { class: 'tiny' }, tr('projectView.text2', [counts || tr('projectView.noDifferences'), p.hidden ? tr('projectView.moreOutsideYourPermissions', [p.hidden]) : ''])),
         ...alerts,
-        h(ElTable, { data: p.entries, size: 'small', maxHeight: 420, rowKey: ((r: PlanEntry) => `${r.section}:${r.key}:${r.action}`) as never, emptyText: tr('projectView.noDifferences') }, () => [
+        h('div', { class: 'plan-filters' }, [
+          h(ElCheckbox, { modelValue: onlyDelete.value, 'onUpdate:modelValue': (v: boolean | string | number) => { onlyDelete.value = v === true }, 'data-test': 'plan-only-delete' }, () => tr('projectView.onlyDeletes')),
+          h(ElCheckbox, { modelValue: onlyHighImpact.value, 'onUpdate:modelValue': (v: boolean | string | number) => { onlyHighImpact.value = v === true }, 'data-test': 'plan-only-high-impact' }, () => tr('projectView.onlyHighImpact')),
+          h(ElSelect, {
+            modelValue: areaFilter.value, clearable: true, placeholder: tr('projectView.allAreas'), style: 'width: 160px', 'data-test': 'plan-area-filter',
+            'onUpdate:modelValue': (v: string | null) => { areaFilter.value = v ?? '' }
+          }, () => [h(ElOption, { value: '__global__', label: tr('projectView.global') }), ...areaOptions.value.map(area => h(ElOption, { value: area, label: area }))]),
+          h('span', { class: 'tiny muted' }, tr('projectView.showingItems', [rows.value.length, p.entries.length]))
+        ]),
+        h(ElTable, { data: rows.value, size: 'small', maxHeight: 420, rowKey: ((r: PlanEntry) => `${r.section}:${r.key}:${r.action}`) as never, emptyText: tr('projectView.noDifferences') }, () => [
           h(ElTableColumn, { type: 'expand' }, { default: ({ row }: { row: PlanEntry }) => h('table', { class: 'changes' }, row.changes.map(c => h('tr', [h('td', { class: 'mono' }, c.field), h('td', { class: 'old' }, c.old ?? '—'), h('td', { class: 'new' }, c.new ?? '—')]))) }),
           h(ElTableColumn, { label: tr('projectView.category'), width: 100 }, { default: ({ row }: { row: PlanEntry }) => sectionLabels[row.section] ?? row.section }),
           h(ElTableColumn, { label: tr('projectView.object'), minWidth: 220 }, { default: ({ row }: { row: PlanEntry }) => row.finalKey !== row.key ? `${row.key} → ${row.finalKey}` : row.key }),
@@ -128,19 +166,57 @@ const PlanTable = defineComponent({
 const auth = useAuthStore()
 const globalConfigure = computed(() => canGlobal(auth.user, 'Configure'))
 const kindLabels: Record<string, string> = { manual: tr('projectView.manual'), import: tr('projectView.importPublish'), 'pre-import': tr('projectView.beforeImport'), rollback: tr('projectView.afterRollback'), 'pre-rollback': tr('projectView.beforeRollback'), 'screen-publish': tr('projectView.screenPublishing') }
+const publishStageLabels: Record<string, string> = { alarms: tr('projectView.publishStageAlarms'), runtime: tr('projectView.publishStageRuntime'), done: tr('projectView.publishStageDone') }
 const tab = ref('versions'), versions = ref<ConfigVersion[]>([]), note = ref(''), busy = ref(false), loading = ref(true), readError = ref('')
-const compareFrom = ref(''), compareTo = ref('current'), diff = ref<PlanView | null>(null), diffTitle = ref(''), compareError = ref('')
+const compareFrom = ref(''), compareTo = ref('current'), compareOptions = ref<ConfigVersion[]>([]), compareLoading = ref(false), diff = ref<PlanView | null>(null), diffTitle = ref(''), compareError = ref('')
+const versionPage = ref(1), versionPageSize = ref(50), versionTotal = ref(0)
+const versionIdQuery = ref(''), versionNoteQuery = ref(''), versionUserQuery = ref(''), versionRange = ref<[string, string] | null>(null)
 const rollbackDialog = ref(false), rollbackTarget = ref<ConfigVersion | null>(null), rollbackPlan = ref<PlanView | null>(null), rollbackError = ref('')
 const fileInput = ref<HTMLInputElement | null>(null), fileName = ref(''), pkg = ref<ProjectPackage | null>(null)
 const resolution = ref<ConflictResolution>('Skip'), resolutions = ref<Record<string, ConflictResolution>>({}), importPlan = ref<PlanView | null>(null), importError = ref(''), actionError = ref('')
-const canApply = computed(() => !!importPlan.value?.baseSha && importPlan.value.errors.length === 0 && importPlan.value.forbidden.length === 0 && importPlan.value.entries.some(x => x.action !== 'skip'))
+const planStale = ref(false)
+const publishIssue = ref<{ versionId: number; stage: string; error: string } | null>(null)
+const canApply = computed(() => !!importPlan.value?.baseSha && !!importPlan.value.previewToken && !planStale.value && importPlan.value.errors.length === 0 && importPlan.value.forbidden.length === 0 && importPlan.value.entries.some(x => x.action !== 'skip'))
 const summaryText = (s: Record<string, number>) => Object.entries(s).filter(([, v]) => v > 0).map(([k, v]) => `${sectionLabels[k] ?? k} ${v}`).join(' · ')
+const rollbackDeleteSummary = computed(() => {
+  if (!rollbackPlan.value) return ''
+  const groups = new Map<string, number>()
+  for (const entry of rollbackPlan.value.entries) if (entry.action === 'delete') groups.set(entry.section, (groups.get(entry.section) ?? 0) + 1)
+  return [...groups.entries()].map(([section, count]) => tr('projectView.deleteCount', [count, sectionLabels[section] ?? section])).join('、')
+})
 
+function versionParams(): VersionQuery {
+  const params: VersionQuery = { page: versionPage.value, pageSize: versionPageSize.value }
+  const id = Number(versionIdQuery.value)
+  if (Number.isInteger(id) && id > 0) params.version = id
+  if (versionNoteQuery.value.trim()) params.note = versionNoteQuery.value.trim()
+  if (versionUserQuery.value.trim()) params.createdBy = versionUserQuery.value.trim()
+  if (versionRange.value?.[0]) params.fromTs = Number(versionRange.value[0])
+  if (versionRange.value?.[1]) params.toTs = Number(versionRange.value[1])
+  return params
+}
 async function refresh(): Promise<void> {
   loading.value = true
-  try { versions.value = await projectApi.versions(); readError.value = ''; if (!compareFrom.value && versions.value[0]) compareFrom.value = String(versions.value[0].id) }
-  catch (e) { readError.value = errorMessage(e, tr('projectView.failedReadVersion')) }
+  try {
+    const data = await projectApi.versions(versionParams())
+    versions.value = data.items; versionTotal.value = data.total
+    if (!compareFrom.value && data.items[0]) compareFrom.value = String(data.items[0].id)
+    if (!compareOptions.value.length) compareOptions.value = data.items
+    readError.value = ''
+  } catch (e) { readError.value = errorMessage(e, tr('projectView.failedReadVersion')) }
   finally { loading.value = false }
+}
+function changeVersionPage(page: number): void { versionPage.value = page; void refresh() }
+function searchVersions(): void { versionPage.value = 1; void refresh() }
+function resetVersionQuery(): void { versionIdQuery.value = ''; versionNoteQuery.value = ''; versionUserQuery.value = ''; versionRange.value = null; versionPage.value = 1; void refresh() }
+async function searchCompareVersions(keyword: string): Promise<void> {
+  compareLoading.value = true
+  try {
+    const id = Number(keyword)
+    const data = await projectApi.versions({ page: 1, pageSize: 50, note: keyword.trim() || undefined, version: Number.isInteger(id) && id > 0 ? id : undefined })
+    compareOptions.value = data.items
+  } catch { /* 保留上次候选，避免远程检索失败把比较框清空 */ }
+  finally { compareLoading.value = false }
 }
 function save(blob: Blob, name: string): void { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href) }
 async function exportProject(): Promise<void> {
@@ -155,8 +231,15 @@ async function snapshot(): Promise<void> {
   if (!note.value.trim()) { actionError.value = tr('projectView.enterSnapshotNote'); return }
   busy.value = true
   actionError.value = ''
-  try { const v = await projectApi.snapshot(note.value.trim()); note.value = ''; ElMessage.success(tr('projectView.snapshotCreated', [v.id])); await refresh() }
-  catch (e) { actionError.value = errorMessage(e, tr('projectView.snapshotCreationFailed')) } finally { busy.value = false }
+  try {
+    const v = await projectApi.snapshot(note.value.trim())
+    note.value = ''
+    versionIdQuery.value = ''; versionNoteQuery.value = ''; versionUserQuery.value = ''; versionRange.value = null; versionPage.value = 1
+    ElMessage.success(tr('projectView.snapshotCreated', [v.id]))
+    compareOptions.value = []
+    await refresh()
+    await searchCompareVersions('')
+  } catch (e) { actionError.value = errorMessage(e, tr('projectView.snapshotCreationFailed')) } finally { busy.value = false }
 }
 let compareSeq = 0
 async function compare(): Promise<void> {
@@ -181,13 +264,20 @@ async function previewRollback(v: ConfigVersion): Promise<void> {
   } catch (e) { if (seq !== rollbackSeq) return; rollbackError.value = errorMessage(e, tr('projectView.impactPreviewFailed')) }
 }
 async function rollback(): Promise<void> {
-  if (!rollbackTarget.value || !rollbackPlan.value?.baseSha) return
+  if (!rollbackTarget.value || !rollbackPlan.value?.baseSha || !rollbackPlan.value.previewToken) return
   const n = rollbackPlan.value.entries.length
-  try { await ElMessageBox.confirm(tr('projectView.rollBackConfigItemsVersion', [n, rollbackTarget.value.id]), tr('projectView.confirmRollback'), { type: 'warning', confirmButtonText: tr('projectView.rollback') }) } catch { return }
+  const message = tr('projectView.rollBackConfigItemsVersion', [n, rollbackTarget.value.id]) + (rollbackDeleteSummary.value ? tr('projectView.willDeleteSuffix', [rollbackDeleteSummary.value]) : '')
+  try { await ElMessageBox.confirm(message, tr('projectView.confirmRollback'), { type: 'warning', confirmButtonText: tr('projectView.rollback') }) } catch { return }
   busy.value = true; rollbackError.value = ''
   try {
-    const result = await projectApi.rollback(rollbackTarget.value.id, rollbackPlan.value.baseSha)
-    ElMessage.success(tr('projectView.rolledBackVersionCreated', [result.versionId])); rollbackDialog.value = false; await refresh()
+    const result = await projectApi.rollback(rollbackTarget.value.id, rollbackPlan.value.baseSha, rollbackPlan.value.previewToken)
+    if (result.versionId && result.publish && result.publish.stage !== 'done') {
+      publishIssue.value = { versionId: result.versionId, stage: result.publish.stage, error: result.publish.error ?? '' }
+      ElMessage.warning(tr('projectView.savedNotAppliedShort', [result.versionId]))
+    } else {
+      ElMessage.success(tr('projectView.rolledBackVersionCreated', [result.versionId]))
+    }
+    rollbackDialog.value = false; await refresh()
   } catch (e) {
     const message = errorMessage(e, tr('projectView.rollbackFailed'))
     await previewRollback(rollbackTarget.value)
@@ -196,12 +286,13 @@ async function rollback(): Promise<void> {
 }
 async function loadFile(event: Event): Promise<void> {
   const file = (event.target as HTMLInputElement).files?.[0]; if (!file) return
-  try { pkg.value = JSON.parse(await file.text()); fileName.value = file.name; resolutions.value = {}; importError.value = ''; await previewImport() }
+  try { pkg.value = JSON.parse(await file.text()); fileName.value = file.name; resolutions.value = {}; importError.value = ''; planStale.value = false; await previewImport() }
   catch { importError.value = tr('projectView.fileNotValidProjectPackage'); pkg.value = null; importPlan.value = null }
 }
+function markPlanStale(): void { if (importPlan.value) planStale.value = true }
 function resolveOne(key: string, value: string): void {
   if (value) resolutions.value[key] = value as ConflictResolution; else delete resolutions.value[key]
-  void previewImport()
+  markPlanStale()
 }
 const resolutionLabel = (value: ConflictResolution): string =>
   ({ Skip: tr('projectView.skip'), Overwrite: tr('projectView.overwrite'), Rename: tr('projectView.importWithRename') })[value]
@@ -216,14 +307,14 @@ async function previewImport(): Promise<void> {
   try {
     const plan = await projectApi.importPreview(pkg.value, request.resolution, request.resolutions)
     if (seq !== previewSeq) return
-    importPlan.value = plan; plannedWith = request; importError.value = ''
+    importPlan.value = plan; plannedWith = request; importError.value = ''; planStale.value = false
   } catch (e) {
     if (seq !== previewSeq) return
     importError.value = errorMessage(e, tr('projectView.previewFailed')); importPlan.value = null; plannedWith = null
   } finally { if (seq === previewSeq) busy.value = false }
 }
 async function applyImport(): Promise<void> {
-  if (!pkg.value || !importPlan.value?.baseSha || !plannedWith) return
+  if (!pkg.value || !importPlan.value?.baseSha || !importPlan.value.previewToken || !plannedWith) return
   const planned = plannedWith
   const counts = { add: 0, update: 0, rename: 0, delete: 0 }
   for (const entry of importPlan.value.entries) if (entry.action in counts) counts[entry.action as keyof typeof counts]++
@@ -232,13 +323,35 @@ async function applyImport(): Promise<void> {
   try { await ElMessageBox.confirm(`${tr('projectView.publishImportedChangesIfAny', [n])}${detail}`, tr('projectView.confirmPublish'), { type: 'warning', confirmButtonText: tr('projectView.publish') }) } catch { return }
   busy.value = true; importError.value = ''
   try {
-    const result = await projectApi.importApply(pkg.value, planned.resolution, planned.resolutions, importPlan.value.baseSha)
-    ElMessage.success(tr('projectView.publishedVersionCreated', [result.versionId])); importPlan.value = null; pkg.value = null; if (fileInput.value) fileInput.value.value = ''; await refresh()
+    const result = await projectApi.importApply(pkg.value, planned.resolution, planned.resolutions, importPlan.value.baseSha, importPlan.value.previewToken)
+    if (result.versionId && result.publish && result.publish.stage !== 'done') {
+      publishIssue.value = { versionId: result.versionId, stage: result.publish.stage, error: result.publish.error ?? '' }
+      ElMessage.warning(tr('projectView.savedNotAppliedShort', [result.versionId]))
+    } else {
+      ElMessage.success(tr('projectView.publishedVersionCreated', [result.versionId]))
+    }
+    importPlan.value = null; pkg.value = null; planStale.value = false; if (fileInput.value) fileInput.value.value = ''; await refresh()
   } catch (e) {
     const message = errorMessage(e, tr('projectView.importFailedEverythingWasRolled'))
     await previewImport()
     if (!importError.value) importError.value = message
   } finally { busy.value = false }
+}
+async function retryPublish(): Promise<void> {
+  const issue = publishIssue.value
+  if (!issue) return
+  busy.value = true
+  try {
+    const result = await projectApi.retryPublish(issue.versionId)
+    if (result.stage === 'done') {
+      publishIssue.value = null
+      ElMessage.success(tr('projectView.publishRetried', [issue.versionId]))
+    } else {
+      publishIssue.value = { versionId: issue.versionId, stage: result.stage, error: result.error ?? '' }
+      ElMessage.warning(tr('projectView.savedNotApplied', [issue.versionId, publishStageLabels[result.stage] ?? result.stage]))
+    }
+  } catch (e) { actionError.value = errorMessage(e, tr('projectView.publishRetryFailed')) }
+  finally { busy.value = false; await refresh() }
 }
 onMounted(refresh)
 </script>
@@ -248,5 +361,7 @@ onMounted(refresh)
 :deep(.changes .old) { color: var(--el-color-danger); }
 :deep(.changes .new) { color: var(--el-color-success); }
 :deep(.mono) { font-family: ui-monospace, Consolas, monospace; }
+.plan-filters { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; flex-wrap: wrap; }
+.publish-issue { display: flex; align-items: center; gap: 12px; margin: 8px 0; flex-wrap: wrap; }
 h4 { margin: 16px 0 6px; }
 </style>

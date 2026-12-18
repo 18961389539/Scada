@@ -4,7 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Scada.Core.Entities;
+using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Data;
 
@@ -70,7 +72,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
             Assert.Empty(preview.GetProperty("errors").EnumerateArray());
             Assert.Contains(preview.GetProperty("entries").EnumerateArray(), x => x.GetProperty("section").GetString() == "screens" && x.GetProperty("action").GetString() == "add");
             await using (var db = await Factory(target).CreateDbContextAsync()) Assert.False(await db.Devices.AnyAsync(x => x.Name == "泵站" + u)); // 预览不落库
-            var applied = await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+            var applied = await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
             Assert.True(applied.GetProperty("versionId").GetInt32() > 0);
 
             await using var check = await Factory(target).CreateDbContextAsync();
@@ -222,7 +224,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
             }
             var preview = await PreviewAsync(other, package);
             Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-            await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+            await Ok(await other.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
             ProcessScreen imported;
             int importedCommandId, importedDestinationId;
             HmiLibraryItem importedTemplate, importedSymbol;
@@ -251,7 +253,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
                 AssertPublication(await db.ProcessScreens.AsNoTracking().SingleAsync(x => x.Id == imported.Id), importedCommandId, importedDestinationId, 33, "再改图库", latestSvg);
             var rollback = await Ok(await other.PostAsync($"/api/project/versions/{snapshotId}/rollback/preview", null));
             Assert.Empty(rollback.GetProperty("errors").EnumerateArray());
-            await Ok(await other.PostAsJsonAsync($"/api/project/versions/{snapshotId}/rollback", new { baseSha = rollback.GetProperty("baseSha").GetString() }));
+            await Ok(await other.PostAsJsonAsync($"/api/project/versions/{snapshotId}/rollback", new { baseSha = rollback.GetProperty("baseSha").GetString(), previewToken = rollback.GetProperty("previewToken").GetString() }));
             await using (var db = await Factory(target).CreateDbContextAsync())
             {
                 var restored = await db.ProcessScreens.AsNoTracking().SingleAsync(x => x.Id == imported.Id);
@@ -325,7 +327,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), error => error.GetString()!.Contains("符号快照") && error.GetString()!.Contains("script", StringComparison.OrdinalIgnoreCase));
         Assert.Equal(before, await PersistedStateAsync());
         await using (var db = await Factory().CreateDbContextAsync()) Assert.Equal(originalLogs, await runtime.OperationLogs.CountAsync());
-        var refused = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() });
+        var refused = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Equal(before, await PersistedStateAsync());
         await using var check = await Factory().CreateDbContextAsync();
@@ -349,7 +351,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         Assert.Equal("update", actions["泵站" + u]); Assert.Equal("rename", actions["日报" + u]); Assert.Equal("skip", actions.Single(x => x.Key.StartsWith($"@双倍流量{u}|")).Value);
         var change = preview.GetProperty("entries").EnumerateArray().Single(x => x.GetProperty("key").GetString() == "泵站" + u).GetProperty("changes")[0];
         Assert.Equal("pollIntervalMs", change.GetProperty("field").GetString()); Assert.Equal("4321", change.GetProperty("new").GetString());
-        await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", resolutions, baseSha = preview.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", resolutions, baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
         await using (var db = await Factory().CreateDbContextAsync())
         {
             Assert.Equal(4321, (await db.Devices.SingleAsync(x => x.Name == "泵站" + u)).PollIntervalMs);
@@ -365,11 +367,11 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         var badRule = (JsonObject)bad["sections"]!["alarmRules"]![0]!.DeepClone(); badRule["key"] = "x|High|9"; badRule["data"]!["tagRef"] = "不存在/测点"; bad["sections"]!["alarmRules"]!.AsArray().Add(badRule);
         var badPreview = await PreviewAsync(admin, bad);
         Assert.Contains(badPreview.GetProperty("errors").EnumerateArray(), x => x.GetString()!.Contains("不存在/测点"));
-        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package = bad, resolution = "Skip", baseSha = badPreview.GetProperty("baseSha").GetString() });
+        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package = bad, resolution = "Skip", baseSha = badPreview.GetProperty("baseSha").GetString(), previewToken = badPreview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, failed.StatusCode);
         await using (var db = await Factory().CreateDbContextAsync()) Assert.False(await db.Devices.AnyAsync(x => x.Name == "新设备" + u));
         // 预览后配置被改动：拒绝应用。
-        var stale = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = "0000" });
+        var stale = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = "0000", previewToken = "stale" });
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
@@ -388,7 +390,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         Item(full, "devices", "B区设备")["data"]!["pollIntervalMs"] = 2222;
         var preview = await PreviewAsync(cfg, full, "Overwrite");
         Assert.Contains(preview.GetProperty("forbidden").EnumerateArray(), x => x.GetString()!.Contains("B区设备"));
-        var denied = await cfg.PostAsJsonAsync("/api/project/import", new { package = full, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString() });
+        var denied = await cfg.PostAsJsonAsync("/api/project/import", new { package = full, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.StartsWith("拒绝", (await _site.LastLogAsync(x => x.UserName == "cfgA" && x.Action == "导入工程"))!.Result);
         await using var db = await Factory().CreateDbContextAsync();
@@ -422,8 +424,8 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         var actions = impact.GetProperty("entries").EnumerateArray().ToDictionary(x => x.GetProperty("finalKey").GetString()!, x => x.GetProperty("action").GetString());
         Assert.Equal("delete", actions["临时" + u]); Assert.Equal("delete", actions[$"临时{u}/临时点"]); Assert.Equal("update", actions["A区设备"]);
         Assert.Empty(impact.GetProperty("errors").EnumerateArray());
-        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = "stale" })).StatusCode);
-        var rolled = await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString() }));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = "stale", previewToken = "stale" })).StatusCode);
+        var rolled = await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString(), previewToken = impact.GetProperty("previewToken").GetString() }));
 
         await using (var db = await Factory().CreateDbContextAsync())
         {
@@ -439,7 +441,8 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         }
         var after = await Ok(await admin.GetAsync($"/api/project/diff?from={v1}&to=current"));
         Assert.Empty(after.GetProperty("entries").EnumerateArray());
-        Assert.Equal(rolled.GetProperty("versionId").GetInt32(), (await admin.GetFromJsonAsync<JsonElement[]>("/api/project/versions"))![0].GetProperty("id").GetInt32());
+        var versionPage = await admin.GetFromJsonAsync<JsonElement>("/api/project/versions?pageSize=1");
+        Assert.Equal(rolled.GetProperty("versionId").GetInt32(), versionPage.GetProperty("items")[0].GetProperty("id").GetInt32());
         var log = await _site.LastLogAsync(x => x.Action == $"回滚到配置版本 #{v1}");
         Assert.Contains("pollIntervalMs", log!.Details);
         Assert.Equal(HttpStatusCode.Forbidden, (await cfg.GetAsync($"/api/project/versions/{v1}/download")).StatusCode);
@@ -542,7 +545,7 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
         var preview = await PreviewAsync(admin, package, "Overwrite");
         // 预览之后有人把规则停用：停用状态不入包也不入冲突哈希，发布不报 409，且停用状态被保留。
         await Ok(await admin.PostAsJsonAsync($"/api/alarm-rules/{rule}/out-of-service", new { outOfService = true, reason = "检修" }));
-        await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
         await using var db = await Factory().CreateDbContextAsync();
         var saved = await db.AlarmRules.SingleAsync(x => x.Id == rule);
         Assert.Equal(-6, saved.Threshold); Assert.True(saved.OutOfService); Assert.Equal("检修", saved.OutOfServiceReason);
@@ -568,5 +571,160 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
             Assert.DoesNotContain(health.GetProperty("warnings").EnumerateArray(), x => x.GetProperty("code").GetString() == "config_snapshot_failed");
         }
         finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task PreviewTokenBindsPackageAndConflictStrategy()
+    {
+        var site = new AuthorizationTests.Site(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var package = JsonNode.Parse(await (await admin.GetAsync("/api/project/export")).Content.ReadAsStringAsync())!.AsObject();
+            Item(package, "devices", "A区设备")["data"]!["pollIntervalMs"] = 1234;
+            var preview = await Ok(await admin.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Overwrite" }));
+            var baseSha = preview.GetProperty("baseSha").GetString();
+            var token = preview.GetProperty("previewToken").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(token));
+
+            // 换冲突策略：凭据不再匹配。
+            var changedStrategy = await admin.PostAsJsonAsync("/api/project/import",
+                new { package, resolution = "Skip", baseSha, previewToken = token });
+            Assert.Equal(HttpStatusCode.Conflict, changedStrategy.StatusCode);
+
+            // 换工程包：凭据不再匹配。
+            var other = JsonNode.Parse(await (await admin.GetAsync("/api/project/export")).Content.ReadAsStringAsync())!.AsObject();
+            Item(other, "devices", "A区设备")["data"]!["pollIntervalMs"] = 4321;
+            var changedPackage = await admin.PostAsJsonAsync("/api/project/import",
+                new { package = other, resolution = "Overwrite", baseSha, previewToken = token });
+            Assert.Equal(HttpStatusCode.Conflict, changedPackage.StatusCode);
+
+            // 与预览一致时才允许发布。
+            var applied = await Ok(await admin.PostAsJsonAsync("/api/project/import",
+                new { package, resolution = "Overwrite", baseSha, previewToken = token }));
+            Assert.Equal("done", applied.GetProperty("publish").GetProperty("stage").GetString());
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task VersionHistorySupportsPagingAndFilters()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var note = "分页检索" + U();
+        var ids = new List<int>();
+        for (var i = 0; i < 3; i++)
+            ids.Add((await Ok(await admin.PostAsJsonAsync("/api/project/versions", new { note = $"{note}-{i}" }))).GetProperty("id").GetInt32());
+
+        var page = await Ok(await admin.GetAsync($"/api/project/versions?page=2&pageSize=2&note={Uri.EscapeDataString(note)}"));
+        Assert.Equal(3, page.GetProperty("total").GetInt32());
+        Assert.Equal(1, page.GetProperty("items").GetArrayLength());
+        Assert.Equal(ids[0], page.GetProperty("items")[0].GetProperty("id").GetInt32());
+
+        var exact = await Ok(await admin.GetAsync($"/api/project/versions?version={ids[1]}"));
+        Assert.Equal(ids[1], Assert.Single(exact.GetProperty("items").EnumerateArray()).GetProperty("id").GetInt32());
+
+        var byUser = await Ok(await admin.GetAsync($"/api/project/versions?createdBy=admin&note={Uri.EscapeDataString(note)}"));
+        Assert.Equal(3, byUser.GetProperty("total").GetInt32());
+
+        var tomorrow = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeMilliseconds();
+        var future = await Ok(await admin.GetAsync($"/api/project/versions?fromTs={tomorrow}&note={Uri.EscapeDataString(note)}"));
+        Assert.Equal(0, future.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task PublishRuntimeFailureReportsSavedVersionAndRetryApplies()
+    {
+        var site = new FailingReloadSite(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var u = U();
+            var snapshotId = (await Ok(await admin.PostAsJsonAsync("/api/project/versions", new { note = "运行失败基线" + u }))).GetProperty("id").GetInt32();
+            await Ok(await admin.PostAsJsonAsync("/api/devices", AuthorizationTests.Site.DeviceRequest("重载失败设备" + u, site.AreaA)));
+            var preview = await Ok(await admin.PostAsync($"/api/project/versions/{snapshotId}/rollback/preview", null));
+            var failing = (FailingReloadSnapshot)site.Services.GetRequiredService<IConfigSnapshot>();
+            failing.FailReload = true;
+            var applied = await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{snapshotId}/rollback",
+                new { baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
+            var versionId = applied.GetProperty("versionId").GetInt32();
+            Assert.True(versionId > 0);
+            Assert.Equal("runtime", applied.GetProperty("publish").GetProperty("stage").GetString());
+            Assert.Contains("模拟运行时重载失败", applied.GetProperty("publish").GetProperty("error").GetString());
+            await using (var db = await Factory(site).CreateDbContextAsync())
+                Assert.False(await db.Devices.AnyAsync(x => x.Name == "重载失败设备" + u));
+
+            failing.FailReload = false;
+            var retried = await Ok(await admin.PostAsync($"/api/project/versions/{versionId}/publish", null));
+            Assert.Equal("done", retried.GetProperty("stage").GetString());
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task AlarmCloseFailureReportsSavedVersionAndRetryClosesOrphans()
+    {
+        var site = new AuthorizationTests.Site(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var u = U();
+            var snapshotId = (await Ok(await admin.PostAsJsonAsync("/api/project/versions", new { note = "告警失败基线" + u }))).GetProperty("id").GetInt32();
+            var deviceId = (await Ok(await admin.PostAsJsonAsync("/api/devices", AuthorizationTests.Site.DeviceRequest("告警失败设备" + u, site.AreaA)))).GetProperty("id").GetInt32();
+            await Ok(await admin.PostAsJsonAsync("/api/tags", site.TagBody(deviceId, "告警失败点")));
+            var preview = await Ok(await admin.PostAsync($"/api/project/versions/{snapshotId}/rollback/preview", null));
+            var runtimeFactory = site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>();
+            await using (var runtime = await runtimeFactory.CreateDbContextAsync())
+                await runtime.Database.ExecuteSqlRawAsync("ALTER TABLE AlarmEvent RENAME TO AlarmEventBroken");
+            var applied = await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{snapshotId}/rollback",
+                new { baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
+            var versionId = applied.GetProperty("versionId").GetInt32();
+            Assert.True(versionId > 0);
+            Assert.Equal("alarms", applied.GetProperty("publish").GetProperty("stage").GetString());
+            await using (var runtime = await runtimeFactory.CreateDbContextAsync())
+                await runtime.Database.ExecuteSqlRawAsync("ALTER TABLE AlarmEventBroken RENAME TO AlarmEvent");
+
+            var retried = await Ok(await admin.PostAsync($"/api/project/versions/{versionId}/publish", null));
+            Assert.Equal("done", retried.GetProperty("stage").GetString());
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task RetryPublishRejectsMissingVersion()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var response = await admin.PostAsync("/api/project/versions/999999/publish", null);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    private sealed class FailingReloadSite : AuthorizationTests.Site
+    {
+        protected override void ConfigureServices(IServiceCollection services)
+        {
+            services.RemoveAll<IConfigSnapshot>();
+            services.AddSingleton<IConfigSnapshot>(sp => new FailingReloadSnapshot(
+                new ConfigSnapshot(sp.GetRequiredService<IDbContextFactory<ConfigDbContext>>())));
+        }
+    }
+
+    private sealed class FailingReloadSnapshot(IConfigSnapshot inner) : IConfigSnapshot
+    {
+        public bool FailReload { get; set; }
+        public IReadOnlyList<Device> Devices => inner.Devices;
+        public IReadOnlyList<Tag> Tags => inner.Tags;
+        public IReadOnlyList<Area> Areas => inner.Areas;
+        public IReadOnlyList<AlarmRule> AlarmRules => inner.AlarmRules;
+        public int Version => inner.Version;
+        public int CollectionVersion => inner.CollectionVersion;
+        public int AlarmVersion => inner.AlarmVersion;
+        public int AddressSpaceVersion => inner.AddressSpaceVersion;
+        public long LoadedAt => inner.LoadedAt;
+        public Task ReloadAsync(CancellationToken cancellationToken = default) =>
+            FailReload ? throw new InvalidOperationException("模拟运行时重载失败") : inner.ReloadAsync(cancellationToken);
+        public bool TryGetTag(int tagId, out Tag tag) => inner.TryGetTag(tagId, out tag);
+        public bool TryGetDevice(int deviceId, out Device device) => inner.TryGetDevice(deviceId, out device);
+        public IReadOnlyList<Tag> TagsOfDevice(int deviceId) => inner.TagsOfDevice(deviceId);
+        public bool TryGetArea(int areaId, out Area area) => inner.TryGetArea(areaId, out area);
     }
 }

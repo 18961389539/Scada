@@ -10,7 +10,10 @@ test('project management: snapshot, compare, rollback with impact preview, and o
   await page.locator('[data-test="project-note"]').fill(`基线-${u}`)
   await page.locator('[data-test="project-snapshot"]').click()
   await expect(page.locator('[data-test="project-versions"]')).toContainText(`基线-${u}`)
-  const baseline = (await (await request.get('/api/project/versions', { headers })).json())[0]
+  await page.locator('[data-test="project-version-note"]').fill(`基线-${u}`)
+  await page.locator('[data-test="project-version-search"]').click()
+  await expect(page.locator('[data-test="project-versions"]')).toContainText(`基线-${u}`)
+  const baseline = (await (await request.get('/api/project/versions', { headers })).json()).items[0]
 
   // 快照之后新增设备：比较与回滚预览都能看到，确认后设备被删除。
   const created = await request.post('/api/devices', { headers, data: device(`临时-${u}`) }); expect(created.status(), await created.text()).toBe(201)
@@ -25,8 +28,10 @@ test('project management: snapshot, compare, rollback with impact preview, and o
   await page.locator(`[data-test="project-rollback-${baseline.id}"]`).click()
   const dialog = page.locator('.el-dialog:visible')
   await expect(dialog).toContainText(`临时-${u}`); await expect(dialog).toContainText('删除')
+  await expect(dialog.locator('[data-test="project-rollback-deletions"]')).toContainText('将删除')
   await page.screenshot({ path: test.info().outputPath('project-rollback.png'), animations: 'disabled' })
   await page.locator('[data-test="project-rollback-confirm"]').click()
+  await expect(page.locator('.el-message-box')).toContainText('将删除')
   await page.locator('.el-message-box').getByRole('button', { name: '回滚' }).click()
   await expect(dialog).toBeHidden({ timeout: 20000 })
   const devices = await (await request.get('/api/devices', { headers })).json()
@@ -45,13 +50,17 @@ test('project management: snapshot, compare, rollback with impact preview, and o
   const row = plan.locator('.el-table__row', { hasText: `编辑-${u}` })
   await row.locator('.el-select').click()
   await page.locator('.el-select-dropdown:visible').getByRole('option', { name: '覆盖', exact: true }).click()
+  await expect(page.locator('[data-test="project-plan-stale"]')).toBeVisible()
+  await expect(page.locator('[data-test="project-apply"]')).toBeDisabled()
+  await page.locator('[data-test="project-preview"]').click()
   await expect(row).toContainText('pollIntervalMs')
+  await expect(page.locator('[data-test="project-apply"]')).toBeEnabled()
   await page.locator('[data-test="project-apply"]').click()
   await page.locator('.el-message-box').getByRole('button', { name: '发布' }).click()
   await expect(page.locator('.el-message--success')).toContainText('已发布', { timeout: 20000 })
   const after = await (await request.get('/api/devices', { headers })).json()
   expect(after.find((d: any) => d.name === `编辑-${u}`).pollIntervalMs).toBe(2500)
   expect(after.some((d: any) => d.name === `离线-${u}`)).toBe(true)
-  const versions = await (await request.get('/api/project/versions', { headers })).json()
+  const versions = (await (await request.get('/api/project/versions', { headers })).json()).items
   expect(versions[0].kind).toBe('import')
 })

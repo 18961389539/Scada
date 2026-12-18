@@ -73,10 +73,12 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
         if (await CheckDependenciesAsync(manifest, ct) is string dependencyError) throw new ProjectException(dependencyError);
         if (!string.IsNullOrWhiteSpace(manifest.Checksum) && !manifest.Checksum.Equals(Checksum(manifest.Payload!), StringComparison.OrdinalIgnoreCase))
             throw new ProjectException("资源包校验和不匹配，文件可能已损坏");
-        return await projects.RunAsync(manifest.Payload!, false, ConflictResolution.Skip, null, null, true, access, userId, userName, $"预览资源包 {manifest.Name} {manifest.Version}", ct);
+        return await projects.RunAsync(manifest.Payload!, false, ConflictResolution.Skip, null, null, null, true,
+            access, userId, userName, $"预览资源包 {manifest.Name} {manifest.Version}", ct);
     }
 
-    public async Task<ProjectApplyResult> InstallAsync(IndustryPackManifest manifest, string? expectedBaseSha, AccessContext access, int? userId, string userName, CancellationToken ct)
+    public async Task<ProjectApplyResult> InstallAsync(IndustryPackManifest manifest, string? expectedBaseSha,
+        string? previewToken, AccessContext access, int? userId, string userName, CancellationToken ct)
     {
         if (Validate(manifest) is string error) throw new ProjectException(error);
         if (await CheckDependenciesAsync(manifest, ct) is string dependencyError) throw new ProjectException(dependencyError);
@@ -84,7 +86,9 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
         if (!string.IsNullOrWhiteSpace(manifest.Checksum) && !manifest.Checksum.Equals(checksum, StringComparison.OrdinalIgnoreCase))
             throw new ProjectException("资源包校验和不匹配，文件可能已损坏");
         if (string.IsNullOrWhiteSpace(expectedBaseSha)) throw new ProjectException("请先预览再安装（缺少 baseSha）");
-        var result = await projects.RunAsync(manifest.Payload!, false, ConflictResolution.Skip, null, expectedBaseSha, false, access, userId, userName, $"安装资源包 {manifest.Name} {manifest.Version}", ct);
+        if (string.IsNullOrWhiteSpace(previewToken)) throw new ProjectException("请先预览再安装（缺少预览凭据）");
+        var result = await projects.RunAsync(manifest.Payload!, false, ConflictResolution.Skip, null, expectedBaseSha,
+            previewToken, false, access, userId, userName, $"安装资源包 {manifest.Name} {manifest.Version}", ct);
         if (result.Errors.Count > 0) return result;
         await using var db = await factory.CreateDbContextAsync(ct);
         var existing = await db.InstalledIndustryPacks.FirstOrDefaultAsync(x => x.PackId == manifest.PackId && x.Version == manifest.Version, ct);

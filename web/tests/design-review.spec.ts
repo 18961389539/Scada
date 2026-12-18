@@ -163,7 +163,7 @@ test('工程导入：预览进行中锁定冲突策略，发布确认写明策�
   const session = await loginApi(request)
   await applySession(page, session)
   const plan = {
-    baseSha: 'sha-1', versionId: null, counts: { add: 1, update: 1 }, hidden: 0, errors: [], forbidden: [], warnings: [],
+    baseSha: 'sha-1', versionId: null, previewToken: 'pt-1', counts: { add: 1, update: 1 }, hidden: 0, errors: [], forbidden: [], warnings: [],
     entries: [
       { section: 'devices', sectionLabel: '设备', key: 'D1', finalKey: 'D1', action: 'add', areas: [], changes: [] },
       { section: 'devices', sectionLabel: '设备', key: 'D2', finalKey: 'D2', action: 'update', areas: [], changes: [] }
@@ -193,6 +193,28 @@ test('工程导入：预览进行中锁定冲突策略，发布确认写明策�
   await box.getByRole('button', { name: '发布' }).click()
   await expect.poll(() => applied.length).toBe(1)
   expect(applied[0].resolution).toBe('Skip')
+})
+
+test('工程导入：运行时重载失败保留已保存版本并可重试生效', async ({ page, request }) => {
+  const session = await loginApi(request)
+  await applySession(page, session)
+  const plan = {
+    baseSha: 'sha-1', versionId: null, previewToken: 'pt-1', counts: { add: 1 }, hidden: 0, errors: [], forbidden: [], warnings: [],
+    entries: [{ section: 'devices', sectionLabel: '设备', key: 'D1', finalKey: 'D1', action: 'add', areas: [], changes: [] }]
+  }
+  await page.route(url => url.pathname === '/api/project/import/preview', route => route.fulfill({ json: plan }))
+  await page.route(url => url.pathname === '/api/project/import', route => route.fulfill({ json: {
+    ...plan, versionId: 9, saved: true, publish: { stage: 'runtime', error: '模拟运行时重载失败' }
+  } }))
+  await page.route(url => url.pathname === '/api/project/versions/9/publish', route => route.fulfill({ json: { stage: 'done', error: null } }))
+  await page.goto('/config/project')
+  await page.getByRole('tab', { name: '导入发布' }).click()
+  await page.locator('[data-test="project-file"]').setInputFiles({ name: 'pkg.json', mimeType: 'application/json', buffer: Buffer.from('{"devices":[]}') })
+  await page.locator('[data-test="project-apply"]').click()
+  await page.locator('.el-message-box').getByRole('button', { name: '发布' }).click()
+  await expect(page.locator('[data-test="project-publish-issue"]')).toContainText('已保存')
+  await page.locator('[data-test="project-publish-retry"]').click()
+  await expect(page.locator('.el-message--success')).toContainText('已生效')
 })
 
 test('系统管理：磁盘读不到显示未知、展示累计丢弃、日志默认范围写明、改角色前说明会断开会话', async ({ page, request }) => {

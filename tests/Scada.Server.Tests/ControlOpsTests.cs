@@ -64,7 +64,7 @@ public sealed class ControlOpsTests : IClassFixture<ControlTests.ControlSite>
         Assert.Contains("controlSequences", diff.GetRawText()); Assert.Contains("controlPoints", diff.GetRawText());
 
         var impact = await Ok(await admin.PostAsync($"/api/project/versions/{v1}/rollback/preview", null));
-        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString(), previewToken = impact.GetProperty("previewToken").GetString() }));
         await using var db = await _site.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>().CreateDbContextAsync();
         var restored = await db.ControlPoints.AsNoTracking().SingleAsync(x => x.TagId == valve);
         Assert.Equal(80, restored.LimitMax); Assert.Equal($"#{permit} > 0", restored.PermitExpression);

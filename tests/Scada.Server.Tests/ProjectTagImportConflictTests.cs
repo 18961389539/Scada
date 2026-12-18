@@ -101,7 +101,7 @@ public sealed class ProjectTagImportConflictTests : IClassFixture<AuthorizationT
 
         var preview = await Ok(await admin.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Skip" }));
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), x => x.GetString()!.Contains("冲突") || x.GetString()!.Contains("重叠"));
-        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() });
+        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, failed.StatusCode);
 
         await using var db = await Factory.CreateDbContextAsync();
@@ -127,7 +127,7 @@ public sealed class ProjectTagImportConflictTests : IClassFixture<AuthorizationT
 
         var preview = await Ok(await admin.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Skip" }));
         Assert.DoesNotContain(preview.GetProperty("errors").EnumerateArray(), x => (x.GetString() ?? "").Contains("冲突") || (x.GetString() ?? "").Contains("重叠"));
-        await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
 
         await using var db = await Factory.CreateDbContextAsync();
         Assert.Equal(2, await db.Tags.CountAsync(x => x.DeviceId == deviceId));
@@ -152,7 +152,7 @@ public sealed class ProjectTagImportConflictTests : IClassFixture<AuthorizationT
 
         var preview = await Ok(await admin.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Skip" }));
         Assert.Contains(preview.GetProperty("errors").EnumerateArray(), x => x.GetString()!.Contains("相同 OPC 变量"));
-        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() });
+        var failed = await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() });
         Assert.Equal(HttpStatusCode.BadRequest, failed.StatusCode);
 
         await using var db = await Factory.CreateDbContextAsync();

@@ -515,7 +515,7 @@ public sealed class ScreenVersionHistoryTests(ControlTests.ControlSite site) : I
             using var client = await target.ClientAsync("admin");
             var preview = await Ok(await client.PostAsJsonAsync("/api/project/import/preview", new { package, resolution = "Skip" }));
             Assert.Empty(preview.GetProperty("errors").EnumerateArray());
-            await Ok(await client.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString() }));
+            await Ok(await client.PostAsJsonAsync("/api/project/import", new { package, resolution = "Skip", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
             var targetDb = target.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>();
             ProcessScreen imported;
             ProcessScreenVersion importedVersion;
@@ -539,7 +539,7 @@ public sealed class ScreenVersionHistoryTests(ControlTests.ControlSite site) : I
             Assert.Equal(2, beforeRollback.Length);
             var rollback = await Ok(await client.PostAsync($"/api/project/versions/{snapshotId}/rollback/preview", null));
             Assert.Empty(rollback.GetProperty("errors").EnumerateArray());
-            await Ok(await client.PostAsJsonAsync($"/api/project/versions/{snapshotId}/rollback", new { baseSha = rollback.GetProperty("baseSha").GetString() }));
+            await Ok(await client.PostAsJsonAsync($"/api/project/versions/{snapshotId}/rollback", new { baseSha = rollback.GetProperty("baseSha").GetString(), previewToken = rollback.GetProperty("previewToken").GetString() }));
             string persistentState;
             await using (var db = await targetDb.CreateDbContextAsync())
             {

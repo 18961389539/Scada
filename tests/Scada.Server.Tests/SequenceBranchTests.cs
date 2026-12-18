@@ -197,7 +197,7 @@ public sealed class SequenceBranchTests : IClassFixture<ControlTests.ControlSite
         var seq = (await Ok(await admin.GetAsync("/api/control/sequences"))).EnumerateArray().Single(x => x.GetProperty("name").GetString() == name);
         await Ok(await admin.DeleteAsync($"/api/control/sequences/{seq.GetProperty("id").GetInt32()}"));
         var impact = await Ok(await admin.PostAsync($"/api/project/versions/{v1}/rollback/preview", null));
-        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString() }));
+        await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{v1}/rollback", new { baseSha = impact.GetProperty("baseSha").GetString(), previewToken = impact.GetProperty("previewToken").GetString() }));
         var back = (await Ok(await admin.GetAsync("/api/control/sequences"))).EnumerateArray().Single(x => x.GetProperty("name").GetString() == name);
         var steps = back.GetProperty("steps");
         Assert.Equal("condition", steps[0].GetProperty("type").GetString()); Assert.Equal("wb", steps[0].GetProperty("else").GetString());
