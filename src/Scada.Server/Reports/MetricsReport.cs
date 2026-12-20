@@ -44,7 +44,7 @@ public sealed class MetricsReport(
         var w = new Writer();
         var now = ScadaTime.NowMs();
         w.Gauge("scada_up", "服务存活", 1);
-        w.Gauge("scada_uptime_seconds", "进程运行秒数", (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalSeconds);
+        w.Gauge("scada_uptime_seconds", "进程运行秒数", (DateTime.UtcNow - System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime()).TotalSeconds);
         w.Gauge("scada_process_working_set_bytes", "进程工作集", Environment.WorkingSet);
 
         var status = ha.Status();

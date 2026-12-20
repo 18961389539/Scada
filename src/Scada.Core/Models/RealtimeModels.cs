@@ -3,7 +3,26 @@ using Scada.Core.Enums;
 
 namespace Scada.Core.Models;
 
-public sealed record TagValue(int TagId, double Value, TagQuality Quality, long Ts, long? SourceTs = null, string? Error = null, long? DefinitionRevision = null, string? Text = null, bool Simulated = false)
+/// <summary>
+/// 一个测点值的统一快照：值、数据类型、质量码、时间戳、来源、序号与单位。
+/// 质量码沿用 <see cref="TagQuality"/>；<see cref="Ts"/> 为 UTC Unix 毫秒（ScadaTime.NowMs）。
+/// 可选字段（DataType/Unit/Source/Sequence）使消费方不必回查测点表也能解释这个值；
+/// 旧调用方不传时保持 null，语义与扩展前一致。
+/// </summary>
+public sealed record TagValue(
+    int TagId,
+    double Value,
+    TagQuality Quality,
+    long Ts,
+    long? SourceTs = null,
+    string? Error = null,
+    long? DefinitionRevision = null,
+    string? Text = null,
+    bool Simulated = false,
+    TagDataType? DataType = null,
+    string? Unit = null,
+    string? Source = null,
+    long? Sequence = null)
 {
     public bool IsText => Text is not null;
 }

@@ -51,9 +51,12 @@ export function isMonitorOnlyClient(): boolean {
 }
 
 
+export const API_VERSION = '1'
+
 export const http = axios.create({
   baseURL: '/api',
-  timeout: 30000
+  timeout: 30000,
+  headers: { 'X-Scada-Api-Version': API_VERSION }
 })
 
 // 令牌到期前 5 分钟主动续期：控制台跨班运行不应该在班中被踢回登录页、丢掉区域与面板状态。

@@ -514,6 +514,14 @@ export interface TagValue {
   text?: string | null
   /** 来自仿真设备的值，质量仍可为 Good。 */
   simulated?: boolean
+  /** 测点数据类型快照；值来自采集/计算侧时由后端填写，旧数据可能为 null。 */
+  dataType?: ApiSchema['TagDataType'] | null
+  /** 工程量单位快照（换算后的值对应 Unit）。 */
+  unit?: string | null
+  /** 数据来源标识，如 device:3 / calc:12。 */
+  source?: string | null
+  /** 每测点单调递增的样本序号。 */
+  sequence?: number | null
 }
 
 export interface HistoryPoint {

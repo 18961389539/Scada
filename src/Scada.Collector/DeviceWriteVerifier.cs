@@ -17,7 +17,8 @@ internal sealed class DeviceWriteVerifier(
     IRealtimeCache cache,
     ICollectorJournal? journal,
     DeviceDiagnostics diagnostics,
-    Action<TagValue> publish)
+    Action<TagValue> publish,
+    Func<int, long>? nextSequence = null)
 {
     public async Task<double> WriteAndVerifyAsync(Tag tag, double value, CancellationToken cancellationToken)
     {
@@ -37,7 +38,9 @@ internal sealed class DeviceWriteVerifier(
         if (!double.IsFinite(engineering)) throw CommandFailure.Tag(new IOException("写入已发送，回读工程量无效，结果未知"), GatewayCommandOutcome.Unknown);
 
         var ts = ScadaTime.NowMs();
-        var tagValue = new TagValue(tag.Id, engineering, TagQuality.Good, ts, feedback.SourceTs, DefinitionRevision: tag.CalculationRevision);
+        var tagValue = new TagValue(tag.Id, engineering, TagQuality.Good, ts, feedback.SourceTs,
+            DefinitionRevision: tag.CalculationRevision, DataType: tag.DataType, Unit: tag.Unit,
+            Source: $"device:{device.Id}", Sequence: nextSequence?.Invoke(tag.Id));
         if (journal is not null)
         {
             try { await journal.AppendAsync(device.Id, new[] { tagValue }, cancellationToken); }
@@ -65,7 +68,9 @@ internal sealed class DeviceWriteVerifier(
             throw CommandFailure.Tag(new IOException($"写入已发送，回读质量无效，结果未知：{feedback.Error ?? feedback.Quality.ToString()}"), GatewayCommandOutcome.Unknown);
 
         var ts = ScadaTime.NowMs();
-        var tagValue = new TagValue(tag.Id, 0, TagQuality.Good, ts, feedback.SourceTs, DefinitionRevision: tag.CalculationRevision, Text: feedback.Text);
+        var tagValue = new TagValue(tag.Id, 0, TagQuality.Good, ts, feedback.SourceTs,
+            DefinitionRevision: tag.CalculationRevision, Text: feedback.Text, DataType: tag.DataType, Unit: tag.Unit,
+            Source: $"device:{device.Id}", Sequence: nextSequence?.Invoke(tag.Id));
         if (journal is not null)
         {
             try { await journal.AppendAsync(device.Id, new[] { tagValue }, cancellationToken); }

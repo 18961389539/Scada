@@ -65,4 +65,26 @@ public sealed class CollectorErrorClassifierTests
     [Fact]
     public void NullIsNone()
         => Assert.Equal(CollectorErrorKind.None, CollectorErrorClassifier.Classify(null));
+
+    [Fact]
+    public void ClassifiedErrorsMapToUnifiedErrorCategories()
+    {
+        var timeout = CollectorErrorClassifier.ToScadaError(new TimeoutException("读取超时"));
+        Assert.Equal(ScadaErrorCategory.Communication, timeout.Category);
+        Assert.Equal("collector.timeout", timeout.Code);
+        Assert.Equal("读取超时", timeout.Message);
+        Assert.True(timeout.Retryable);
+        Assert.Equal("communication", timeout.CategoryName);
+
+        var configuration = CollectorErrorClassifier.ToScadaError(new FormatException("地址格式无效"));
+        Assert.Equal(ScadaErrorCategory.Configuration, configuration.Category);
+        Assert.Equal("collector.configuration", configuration.Code);
+        Assert.False(configuration.Retryable);
+
+        // 未映射异常按采集失败处理：归通信大类且允许重试，与原有 Unknown 口径一致。
+        var unknown = CollectorErrorClassifier.ToScadaError(new InvalidOperationException("未知状态"));
+        Assert.Equal(ScadaErrorCategory.Communication, unknown.Category);
+        Assert.Equal("collector.unknown", unknown.Code);
+        Assert.True(unknown.Retryable);
+    }
 }

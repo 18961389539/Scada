@@ -36,6 +36,26 @@ internal static class CollectorErrorClassifier
         return exception is null ? CollectorErrorKind.None : sawIo ? CollectorErrorKind.Io : CollectorErrorKind.Unknown;
     }
 
+    /// <summary>
+    /// 采集层错误归入统一的四类错误大类的规则：配置类异常归配置错误，其余采集失败（超时、连接、
+    /// 协议、认证、IO、未知）都属于通信错误；未知一律按可重试处理，由上层重试策略决定是否退避。
+    /// </summary>
+    public static ScadaErrorCategory ToErrorCategory(CollectorErrorKind kind) => kind switch
+    {
+        CollectorErrorKind.Configuration => ScadaErrorCategory.Configuration,
+        _ => ScadaErrorCategory.Communication,
+    };
+
+    public static ScadaError ToScadaError(Exception? exception)
+    {
+        var kind = Classify(exception);
+        return new ScadaError(
+            ToErrorCategory(kind),
+            "collector." + kind.ToString().ToLowerInvariant(),
+            exception?.Message ?? "采集失败",
+            Retryable: kind is CollectorErrorKind.Timeout or CollectorErrorKind.Connection or CollectorErrorKind.Io or CollectorErrorKind.Unknown or CollectorErrorKind.None);
+    }
+
     private static CollectorErrorKind ClassifyOne(Exception exception) => exception switch
     {
         // 设备返回的协议异常码：属于"设备在线但拒绝了这次请求"，与链路故障分开统计。

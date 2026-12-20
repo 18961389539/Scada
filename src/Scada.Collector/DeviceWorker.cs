@@ -83,6 +83,18 @@ internal sealed class DeviceWorker
     private string? _stopReason;
     private long _lastPollTs;
     private double _lastCycleMs;
+    // 每测点单调递增的样本序号：缓存、历史与总线上的同一条值携带同一序号，供去重与排查使用。
+    private readonly Dictionary<int, long> _sequences = new();
+
+    private long NextSequence(int tagId) => _sequences[tagId] = _sequences.GetValueOrDefault(tagId) + 1;
+
+    private string PointSource => $"device:{_device.Id}";
+
+    // 采集侧测点值统一从这里产出，保证 DataType/Unit/Source/Sequence 四个解释字段不遗漏。
+    // advanceSequence=false 用于即时读取/探针：它们不进入缓存与历史，沿用缓存里的最后一个序号。
+    private TagValue NewPoint(Tag tag, double value, TagQuality quality, long ts, long? sourceTs, string? error, string? text = null, bool advanceSequence = true) =>
+        new(tag.Id, value, quality, ts, sourceTs, error, tag.CalculationRevision, text, _device.SimulationEnabled,
+            tag.DataType, tag.Unit, PointSource, advanceSequence ? NextSequence(tag.Id) : _cache.Get(tag.Id)?.Sequence);
 
     public DeviceWorker(
         DeviceWorkerContext context,
@@ -105,7 +117,7 @@ internal sealed class DeviceWorker
         _plan = _planBuilder.Build(_device, _tags);
         _lanes = BuildLanes(_device, _tags, _planBuilder);
         _diagnostics = new DeviceDiagnostics(_device, _tags, _plan, context.ConfigVersion);
-        _writeVerifier = new DeviceWriteVerifier(_device, _driver, _planBuilder, _cache, _journal, _diagnostics, PublishIfChanged);
+        _writeVerifier = new DeviceWriteVerifier(_device, _driver, _planBuilder, _cache, _journal, _diagnostics, PublishIfChanged, NextSequence);
     }
 
     public CollectorDeviceDiagnostics Diagnostics(bool pending) => _diagnostics.Snapshot(_commands.Reader.Count, pending);
@@ -371,7 +383,7 @@ internal sealed class DeviceWorker
                         var textQuality = raw.Quality == TagQuality.Good && raw.Text is null ? TagQuality.Bad : raw.Quality;
                         var text = textQuality == TagQuality.Good ? raw.Text : previous?.Text;
                         if (textQuality != TagQuality.Good) badPoints++;
-                        updates.Add(new TagValue(tag.Id, 0, textQuality, ts, raw.SourceTs, raw.Error, tag.CalculationRevision, text, _device.SimulationEnabled));
+                        updates.Add(NewPoint(tag, 0, textQuality, ts, raw.SourceTs, raw.Error, text));
                         continue;
                     }
 
@@ -382,7 +394,7 @@ internal sealed class DeviceWorker
                     var pointError = raw.Error;
                     if (!double.IsFinite(value)) { value = _cache.Get(tag.Id)?.Value ?? 0; quality = TagQuality.Bad; pointError = "工程量换算结果不是有限数值"; }
                     if (quality != TagQuality.Good) badPoints++;
-                    var tagValue = new TagValue(tag.Id, value, quality, ts, raw.SourceTs, pointError, tag.CalculationRevision, Simulated: _device.SimulationEnabled);
+                    var tagValue = NewPoint(tag, value, quality, ts, raw.SourceTs, pointError);
                     updates.Add(tagValue);
                 }
                 if (!await TryAppendJournalAsync(updates, cancellationToken))
@@ -633,9 +645,9 @@ internal sealed class DeviceWorker
                 {
                     if (!map.TryGetValue(tag.Id, out var value)) throw new IOException($"设备未返回测点 #{tag.Id}");
                     if (tag.DataType == TagDataType.String)
-                        return new TagValue(tag.Id, 0, value.Quality, now, value.SourceTs, value.Error, tag.CalculationRevision, value.Text, _device.SimulationEnabled);
+                        return NewPoint(tag, 0, value.Quality, now, value.SourceTs, value.Error, value.Text, advanceSequence: false);
                     var engineering = tag.DataType == TagDataType.Bool ? value.Value : value.Value * tag.Scale + tag.Offset;
-                    return new TagValue(tag.Id, engineering, double.IsFinite(engineering) ? value.Quality : TagQuality.Bad, now, value.SourceTs, value.Error, tag.CalculationRevision, Simulated: _device.SimulationEnabled);
+                    return NewPoint(tag, engineering, double.IsFinite(engineering) ? value.Quality : TagQuality.Bad, now, value.SourceTs, value.Error, advanceSequence: false);
                 }).ToArray();
                 read.Completion.TrySetResult(values);
             }
@@ -699,7 +711,7 @@ internal sealed class DeviceWorker
         {
             var previous = _cache.Get(tag.Id);
             if (previous?.Quality == TagQuality.Uncertain && previous.Error == error) continue;
-            var update = new TagValue(tag.Id, previous?.Value ?? 0, TagQuality.Uncertain, ts, previous?.SourceTs, error, tag.CalculationRevision, previous?.Text, _device.SimulationEnabled);
+            var update = NewPoint(tag, previous?.Value ?? 0, TagQuality.Uncertain, ts, previous?.SourceTs, error, previous?.Text);
             _cache.Set(update);
             _diagnostics.Point(update, null);
             if (!_lastPublished.TryGetValue(tag.Id, out var published) || published.Quality != TagQuality.Uncertain)
@@ -718,7 +730,7 @@ internal sealed class DeviceWorker
         foreach (var tag in _tags)
         {
             var previous = _cache.Get(tag.Id);
-            var bad = new TagValue(tag.Id, previous?.Value ?? 0, TagQuality.CommFailure, ts, previous?.SourceTs, error, tag.CalculationRevision, previous?.Text, _device.SimulationEnabled);
+            var bad = NewPoint(tag, previous?.Value ?? 0, TagQuality.CommFailure, ts, previous?.SourceTs, error, previous?.Text);
             _cache.Set(bad);
             _diagnostics.Point(bad, null);
             if (!_lastPublished.TryGetValue(tag.Id, out var published) || published.Quality != TagQuality.CommFailure)

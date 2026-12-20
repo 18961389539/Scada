@@ -89,6 +89,25 @@ public class CollectorResilienceTests
         await rig.Engine.StopAsync(CancellationToken.None);
     }
 
+    [Fact]
+    public async Task PolledValuesCarryDataTypeUnitSourceAndMonotonicSequence()
+    {
+        using var rig = new Rig(devices: [1]);
+        rig.Config.Tags[0].Unit = "kPa";
+        await rig.Engine.StartAsync(CancellationToken.None);
+
+        await UntilAsync(() => rig.Cache.Get(1)?.Sequence is >= 1, seconds: 8);
+        var first = rig.Cache.Get(1)!;
+        Assert.Equal(TagDataType.UInt16, first.DataType);
+        Assert.Equal("kPa", first.Unit);
+        Assert.Equal("device:1", first.Source);
+        Assert.True(first.Sequence >= 1);
+
+        await UntilAsync(() => (rig.Cache.Get(1)?.Sequence ?? 0) > first.Sequence, seconds: 8);
+        Assert.True(rig.Cache.Get(1)!.Sequence > first.Sequence);
+        await rig.Engine.StopAsync(CancellationToken.None);
+    }
+
     private static async Task UntilAsync(Func<bool> condition, int seconds = 5)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));

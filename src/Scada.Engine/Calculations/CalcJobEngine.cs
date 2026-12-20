@@ -106,6 +106,8 @@ public sealed class CalcJobEngine(
         public CalcScript? Script;
         public IReadOnlyList<TouPeriod> Tou = [];
         public Dictionary<string, int> Outputs = new();
+  // 每个输出测点单调递增的样本序号（只在 gate 内访问）。
+  public readonly Dictionary<int, long> Sequences = new();
         public Dictionary<string, int> TagNames = new(StringComparer.Ordinal);
         public long StartupGeneration = -1;
         public long StartupRevision = -1;
@@ -602,8 +604,10 @@ public sealed class CalcJobEngine(
         {
             var hasValue = running.State.Values.TryGetValue(name, out var value);
             var q = hasValue ? quality : TagQuality.Uncertain;
-            var current = new TagValue(tagId, hasValue ? value : 0, q, now, null, quality == TagQuality.Good ? null : running.Error, Simulated: simulated);
             var old = cache.Get(tagId); if (old is not null && old.Ts >= now) continue;
+            var sequence = running.Sequences[tagId] = running.Sequences.GetValueOrDefault(tagId) + 1;
+            var current = new TagValue(tagId, hasValue ? value : 0, q, now, null, quality == TagQuality.Good ? null : running.Error,
+                DataType: TagDataType.Float, Source: $"calc:{running.Job.Id}", Sequence: sequence, Simulated: simulated);
             cache.Set(current); bus.Publish(current);
         }
     }

@@ -159,7 +159,8 @@ public sealed class DeviceAcquisitionPathService(
         foreach (var tag in config.TagsOfDevice(deviceId))
         {
             var previous = cache.Get(tag.Id);
-            var value = new TagValue(tag.Id, previous?.Value ?? 0, TagQuality.Uncertain, now, previous?.SourceTs, reason, tag.CalculationRevision, previous?.Text, previous?.Simulated ?? false);
+            var value = new TagValue(tag.Id, previous?.Value ?? 0, TagQuality.Uncertain, now, previous?.SourceTs, reason, tag.CalculationRevision, previous?.Text, previous?.Simulated ?? false,
+                previous?.DataType ?? tag.DataType, previous?.Unit ?? tag.Unit, previous?.Source ?? $"device:{deviceId}", previous?.Sequence);
             cache.Set(value);
             Bus?.Publish(value);
         }

@@ -48,6 +48,8 @@ jobs:
         run: dotnet build Scada.sln -c Release --no-restore --nologo
       - name: 测试项目清单一致性
         run: node tools/ci/check-test-projects.mjs
+      - name: 架构依赖与时间规则检查
+        run: node tools/ci/check-architecture.mjs
       - name: EF 模型漂移检查
         # 改了实体却忘记 dotnet ef migrations add 时，构建与单测都可能是绿的，
         # 直到现场升级才在 DatabaseInitializer 里炸。这里对比实体模型与 ModelSnapshot，

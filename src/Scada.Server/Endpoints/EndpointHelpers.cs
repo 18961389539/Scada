@@ -23,8 +23,7 @@ public static class EndpointHelpers
     // 审计留痕用的实体快照：按运行时类型序列化，枚举转字符串、放宽中文转义。
     public static JsonElement JsonCopy<T>(T value) => JsonSerializer.SerializeToElement(value, value!.GetType(), CopyOptions);
 
-    public static IResult BadRequest(string message) =>
-        Results.BadRequest(new { message });
+    public static IResult BadRequest(string message) => ApiProblem.BadRequest(message);
 
     /// <summary>
     /// 校验失败中的单条问题。与 <see cref="ValidationIssue"/> 相比多一个 <c>Row</c>，
@@ -43,7 +42,7 @@ public static class EndpointHelpers
     public static IResult ValidationProblem(IReadOnlyList<ApiIssue> issues, string? message = null)
     {
         if (issues.Count == 0) return BadRequest(message ?? "请求无效");
-        return Results.BadRequest(new { message = message ?? issues[0].Message, issues });
+        return ApiProblem.ValidationFailed(issues, message ?? issues[0].Message);
     }
 
     public static ApiIssue ToApiIssue(this ValidationIssue issue, int? row = null) =>

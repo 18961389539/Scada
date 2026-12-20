@@ -214,8 +214,8 @@ public sealed class HealthSnapshotService(
     {
         try
         {
-            var start = System.Diagnostics.Process.GetCurrentProcess().StartTime;
-            return Math.Max(0, (long)(DateTime.Now - start).TotalSeconds);
+            var start = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+            return Math.Max(0, (long)(DateTime.UtcNow - start).TotalSeconds);
         }
         catch
         {

@@ -30,6 +30,8 @@ internal static class ScadaApiPipeline
         app.UseSerilogRequestLogging();
         // 安全头紧随其后：静态资源、API 与异常响应都要带上同一套，晚于静态文件就漏掉了首屏。
         app.UseMiddleware<Scada.Server.Middleware.SecurityHeaders>();
+        // API 版本：/api 请求统一声明/校验 X-Scada-Api-Version，不支持的版本返回统一 ProblemDetails。
+        app.UseMiddleware<Scada.Server.Middleware.ApiVersionMiddleware>();
         // 压缩必须在本地化外层：本地化要读取明文 JSON 再翻译，翻译后的结果再交给压缩。
         app.UseResponseCompression();
         // 英文界面：翻译 /api 响应中的提示文字（异常处理产生的提示也会被翻译）。
