@@ -58,6 +58,8 @@
 | `Scada.Server.Tests` `ApiContractTests` | 2 通过 / 0 失败，134 ms |
 | `Scada.Engine.Tests`（`CalcJob*` + `DeviceAcquisitionPath*`） | 31 通过 / 0 失败，约 9 s |
 | `Scada.Server.Tests`（`LocalizationTests` + `HardeningTests` + `AuthorizationTests` + `Validation*`） | 49 通过 / 0 失败，3 m 50 s |
+| `Scada.Server.Tests` 全量（错误体统一迁移后） | 872 通过 / 1 失败（既有 `EndpointWriteClassificationTests` 元数据缺口，已修复）/ 0 跳过，873 总计，30 m 38 s |
+| 迁移后定向回归（`EndpointWriteClassificationTests` + `TraceabilityApiTests` + `KioskPlaylistTests` + `ApiContractTests`） | 22 通过 / 0 失败，15 s |
 | `node tools/ci/check-architecture.mjs` | 通过（10 个 src 项目引用白名单 + 3 个项目 UTC 检查） |
 | `node tools/ci/check-test-projects.mjs` | 通过 |
 | i18n 对照表 | 补齐 54 条后端提示英文翻译（含本次新增的 API 版本提示，其余 53 条为对照表门禁暴露的历史欠账），`EveryUserFacingBackendMessageHasAnEnglishTranslation` 通过，`i18n-baseline.json` 维持 632 条上限不变 |

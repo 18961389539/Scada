@@ -62,7 +62,7 @@ public static class KioskPlaylistEndpoints
             // 回执是运行状态，不改 UpdatedTs/UpdatedBy，也不生成“保存播放列表”审计。
             using (AuditContext.Suppress()) await db.SaveChangesAsync(ct);
             return Results.Ok(new KioskPlaylistAckView(row.Id, row.AckRevision.Value, row.AckTs.Value, row.AckBy ?? ""));
-        }).Produces<KioskPlaylistAckView>(200);
+        }).Produces<KioskPlaylistAckView>(200).MarkConfigurationWrite();
         group.MapPost("", (KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
             SaveAsync(null, request, http, factory, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         group.MapPut("/{id:int}", (int id, KioskPlaylistRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
