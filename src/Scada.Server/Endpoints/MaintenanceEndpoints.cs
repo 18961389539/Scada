@@ -35,7 +35,7 @@ public static class MaintenanceEndpoints
             }
             catch (AggregationStandbyException ex)
             {
-                return Results.Conflict(new { message = ex.Message, code = AggregationStandbyException.Code });
+                return ApiProblem.Conflict(ex.Message, code: AggregationStandbyException.Code);
             }
             catch (ArgumentOutOfRangeException ex)
             {
@@ -78,7 +78,7 @@ public static class MaintenanceEndpoints
         {
             try { backups.Resolve(fileName); }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-            catch (FileNotFoundException ex) { return Results.NotFound(new { message = ex.Message }); }
+            catch (FileNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
             var drill = await backups.DrillAsync(fileName, cancellationToken);
             await LogAsync(factory, runtimeFactory, http, "备份恢复演练", fileName, drill.Ok ? "通过" : "失败：" + string.Join("；", drill.Problems));
             return Results.Ok(drill);
@@ -96,7 +96,7 @@ public static class MaintenanceEndpoints
             }
             catch (FileNotFoundException ex)
             {
-                return Results.NotFound(new { message = ex.Message });
+                return ApiProblem.NotFound(ex.Message);
             }
         }).MarkReadOnlyQuery();
 
@@ -117,7 +117,7 @@ public static class MaintenanceEndpoints
             }
             catch (FileNotFoundException ex)
             {
-                return Results.NotFound(new { message = ex.Message });
+                return ApiProblem.NotFound(ex.Message);
             }
         });
     }

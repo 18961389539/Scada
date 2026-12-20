@@ -388,7 +388,7 @@ public static class DeviceEndpoints
 
             var result = await deviceCommands.UpdateAsync(db, device, cancellationToken, request.Revision);
             if (result.Error == DeviceCommandError.Conflict)
-                return Results.Conflict(new { message = result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() });
+                return ApiProblem.Conflict(result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, result.Issues.Select(issue => issue.ToApiIssue()).ToArray());
             return result.Success
                 ? Results.Ok(device)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
@@ -409,7 +409,7 @@ public static class DeviceEndpoints
             if (await EndpointHelpers.RequireDeviceAsync(http, id, Permission.Configure, $"{(request.Enabled ? "启用" : "停用")}设备 #{id}") is { } denied) return denied;
             var result = await deviceCommands.SetEnabledAsync(db, device, request.Enabled, cancellationToken, request.Revision);
             if (result.Error == DeviceCommandError.Conflict)
-                return Results.Conflict(new { message = result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() });
+                return ApiProblem.Conflict(result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, result.Issues.Select(issue => issue.ToApiIssue()).ToArray());
             return result.Success
                 ? Results.Ok(device)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
@@ -448,7 +448,7 @@ public static class DeviceEndpoints
             var result = await deviceCommands.DeleteAsync(db, device, cancellationToken);
             if (result.Success) return Results.NoContent();
             return result.Error == DeviceCommandError.Conflict
-                ? Results.Conflict(new { message = result.Message, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() })
+                ? ApiProblem.Conflict(result.Message, result.Issues.Select(issue => issue.ToApiIssue()).ToArray())
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
         }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -475,7 +475,7 @@ public static class DeviceEndpoints
             var live = paths.Apply(device);
             if (paths.Resolve(device).GatewayId != null) return Results.Ok(await gateways.EngineerAsync<DeviceProbeResult>(id, GatewayEngineeringOperation.Probe, request ?? new DeviceProbeRequest(), http.User.GetUserId()!.Value, cancellationToken));
             if (Settings(http) is { LocalCollectionEnabled: false })
-                return Results.Conflict(new { message = LocalCollection.DisabledMessage });
+                return ApiProblem.Conflict(LocalCollection.DisabledMessage);
             try
             {
                 return Results.Ok(await DeviceProbe.ReadAsync(live, request, driverFactory, planBuilder, cancellationToken, collector));
@@ -517,7 +517,7 @@ public static class DeviceEndpoints
             if (await EndpointHelpers.RequireAreaAsync(http, areaId, Permission.Control, $"测试未保存设备：{request.Device.Name}") is { } deniedControl) return deniedControl;
 
             if (Settings(http) is { LocalCollectionEnabled: false })
-                return Results.Conflict(new { message = LocalCollection.DisabledMessage });
+                return ApiProblem.Conflict(LocalCollection.DisabledMessage);
 
             var device = new Device
             {

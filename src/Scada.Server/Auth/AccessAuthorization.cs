@@ -6,6 +6,7 @@ using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Data.Auditing;
+using Scada.Server.Endpoints;
 
 namespace Scada.Server.Auth;
 
@@ -194,6 +195,6 @@ public static class Audit
             catch (Exception ex) { AuditFailures.Report(http.RequestServices, "authorization-result", ex); }
         }
 
-        return Results.Json(new { message = reason }, statusCode: StatusCodes.Status403Forbidden);
+        return ApiProblem.FromStatus(403, reason);
     }
 }

@@ -20,10 +20,10 @@ internal static class ScreenActions
         var screen = await db.ProcessScreens.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (screen?.PublishedJson is null) return Results.NotFound();
         if (screen.PublishedRevision != request.PublishedRevision)
-            return Results.Conflict(new { message = "画面已更新，请刷新后再操作" });
+            return ApiProblem.Conflict("画面已更新，请刷新后再操作");
         var published = JsonSerializer.Deserialize<ScreenDocument>(screen.PublishedJson, Json)!;
         if (ScreenPublication.RequiresRepublish(published))
-            return Results.Conflict(new { message = ScreenPublication.RepublishMessage });
+            return ApiProblem.Conflict(ScreenPublication.RepublishMessage);
         var node = published.Nodes.FirstOrDefault(x => x.Id == nodeId);
         var action = node?.Action;
         if (node?.Type == "equipment-panel" && request.Operation is null) return EndpointHelpers.BadRequest("请选择设备面板操作");

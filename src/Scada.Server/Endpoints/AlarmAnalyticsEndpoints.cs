@@ -210,7 +210,7 @@ public static class AlarmAnalyticsEndpoints
             if (request.Thresholds.Validate() is string error) return EndpointHelpers.BadRequest(error);
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.AlarmAnalyticsConfigs.SingleOrDefaultAsync(x => x.Id == 1, ct);
-            if ((row?.Revision ?? 0) != request.Revision) return Results.Conflict(new { message = "阈值已被他人修改，请刷新后重试" });
+            if ((row?.Revision ?? 0) != request.Revision) return ApiProblem.Conflict("阈值已被他人修改，请刷新后重试");
             var before = analytics.Parse(row?.ThresholdsJson);
             if (row is null) { row = new AlarmAnalyticsConfig { Id = 1, Revision = 0 }; db.AlarmAnalyticsConfigs.Add(row); }
             row.ThresholdsJson = AlarmAnalyticsService.Serialize(request.Thresholds);

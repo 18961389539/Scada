@@ -19,7 +19,7 @@ public static class IndustryPackEndpoints
                 var result = await service.PreviewAsync(request.Manifest, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), ct);
                 return Results.Ok(View(result));
             }
-            catch (ProjectException ex) { return Results.Problem(ex.Message, statusCode: ex.Status); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).Produces<object>(200).MarkReadOnlyQuery();
         group.MapPost("/install", async (IndustryPackRequest request, HttpContext http, IndustryPackService service, CancellationToken ct) =>
         {
@@ -29,7 +29,7 @@ public static class IndustryPackEndpoints
                     await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), ct);
                 return Results.Ok(View(result));
             }
-            catch (ProjectException ex) { return Results.Problem(ex.Message, statusCode: ex.Status); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).Produces<object>(200).MarkConfigurationWrite();
     }
 

@@ -7,6 +7,7 @@ namespace Scada.Server.Endpoints;
 /// 统一的 API 错误响应：RFC 9457 ProblemDetails（type/title/status/detail）+ 稳定错误码（code）、
 /// 错误大类（category）与追踪号（traceId）。
 /// 同时保留历史字段 message / issues：前端 serverMessage 与既有测试按它们读取，旧调用方无需同步升级。
+/// 额外扩展字段（如 revision、errors、references）通过 <c>extra</c> 保留原字段名与值。
 /// </summary>
 public static class ApiProblem
 {
@@ -20,7 +21,8 @@ public static class ApiProblem
         string message,
         ScadaErrorCategory category,
         object? issues = null,
-        string? traceId = null)
+        string? traceId = null,
+        params (string Key, object? Value)[] extra)
     {
         var problem = new ProblemDetails
         {
@@ -34,15 +36,73 @@ public static class ApiProblem
         problem.Extensions["message"] = message;
         if (issues is not null) problem.Extensions["issues"] = issues;
         if (!string.IsNullOrWhiteSpace(traceId)) problem.Extensions["traceId"] = traceId;
+        foreach (var (key, value) in extra) problem.Extensions[key] = value;
         return Results.Json(problem, statusCode: status, contentType: ContentType);
     }
 
-    public static IResult BadRequest(string message, string code = "bad_request") =>
-        Create(StatusCodes.Status400BadRequest, code, message, ScadaErrorCategory.Business);
+    public static IResult BadRequest(string message, object? issues = null, string code = "bad_request", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status400BadRequest, code, message, ScadaErrorCategory.Business, issues, extra: extra);
 
     public static IResult ValidationFailed(object issues, string message) =>
         Create(StatusCodes.Status400BadRequest, "validation_failed", message, ScadaErrorCategory.Business, issues);
 
-    public static IResult Conflict(string message, object? issues = null, string code = "conflict") =>
-        Create(StatusCodes.Status409Conflict, code, message, ScadaErrorCategory.Business, issues);
+    public static IResult Unauthorized(string message, string code = "unauthorized", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status401Unauthorized, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult Forbidden(string message, string code = "forbidden", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status403Forbidden, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult NotFound(string message, string code = "not_found", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status404NotFound, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult MethodNotAllowed(string message, string code = "method_not_allowed", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status405MethodNotAllowed, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult Conflict(string message, object? issues = null, string code = "conflict", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status409Conflict, code, message, ScadaErrorCategory.Business, issues, extra: extra);
+
+    public static IResult Gone(string message, string code = "gone", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status410Gone, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult TooManyRequests(string message, string code = "rate_limited", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status429TooManyRequests, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult InternalError(string message, string code = "internal_error", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status500InternalServerError, code, message, ScadaErrorCategory.Business, extra: extra);
+
+    public static IResult BadGateway(string message, string code = "bad_gateway", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status502BadGateway, code, message, ScadaErrorCategory.Communication, extra: extra);
+
+    public static IResult ServiceUnavailable(string message, string code = "service_unavailable", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status503ServiceUnavailable, code, message, ScadaErrorCategory.Communication, extra: extra);
+
+    public static IResult GatewayTimeout(string message, string code = "gateway_timeout", params (string Key, object? Value)[] extra) =>
+        Create(StatusCodes.Status504GatewayTimeout, code, message, ScadaErrorCategory.Communication, extra: extra);
+
+    /// <summary>按 HTTP 状态码给出默认稳定错误码；调用方显式传入 code 时以传入值为准。</summary>
+    public static string CodeForStatus(int status) => status switch
+    {
+        StatusCodes.Status400BadRequest => "bad_request",
+        StatusCodes.Status401Unauthorized => "unauthorized",
+        StatusCodes.Status403Forbidden => "forbidden",
+        StatusCodes.Status404NotFound => "not_found",
+        StatusCodes.Status405MethodNotAllowed => "method_not_allowed",
+        StatusCodes.Status409Conflict => "conflict",
+        StatusCodes.Status410Gone => "gone",
+        StatusCodes.Status422UnprocessableEntity => "unprocessable_entity",
+        StatusCodes.Status429TooManyRequests => "rate_limited",
+        StatusCodes.Status500InternalServerError => "internal_error",
+        StatusCodes.Status502BadGateway => "bad_gateway",
+        StatusCodes.Status503ServiceUnavailable => "service_unavailable",
+        StatusCodes.Status504GatewayTimeout => "gateway_timeout",
+        _ => "error",
+    };
+
+    /// <summary>状态码为运行期表达式（如 ex.Status）时使用：按状态码推导错误码与错误大类。</summary>
+    public static IResult FromStatus(int status, string message, string? code = null, object? issues = null, params (string Key, object? Value)[] extra)
+    {
+        var effectiveCode = string.IsNullOrWhiteSpace(code) ? CodeForStatus(status) : code!;
+        var category = status >= 500 ? ScadaErrorCategory.Communication : ScadaErrorCategory.Business;
+        return Create(status, effectiveCode, message, category, issues, extra: extra);
+    }
 }

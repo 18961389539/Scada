@@ -243,7 +243,7 @@ public static class AiEndpoints
             }
             catch (HistoryQueryException ex)
             {
-                return Results.Json(new { message = ex.Message, code = ex.Code.ToString() }, statusCode: StatusCodes.Status429TooManyRequests);
+                return ApiProblem.FromStatus(429, ex.Message, code: ex.Code.ToString());
             }
         })
             .WithSummary("查询历史趋势")
@@ -514,7 +514,7 @@ public static class AiEndpoints
             var method = context.HttpContext.Request.Method;
             if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
             {
-                return Results.Json(new { message = "AI 只读接口仅支持 GET 请求" }, statusCode: StatusCodes.Status405MethodNotAllowed);
+                return ApiProblem.FromStatus(405, "AI 只读接口仅支持 GET 请求");
             }
             return await next(context);
         }

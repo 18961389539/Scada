@@ -95,11 +95,7 @@ public static class HmiLayoutEndpoints
             {
                 var current = await db.HmiWorkstations.AsNoTracking().Where(x => x.LayoutId == id).OrderBy(x => x.Name)
                     .Select(x => new HmiLayoutDeleteImpactStation(x.Id, x.Name, x.UpdatedTs, x.AllowControl)).ToListAsync(ct);
-                return Results.Conflict(new
-                {
-                    message = "工作站分配在核对后已变化，请重新核对受影响名单后再删除",
-                    workstations = current
-                });
+                return ApiProblem.Conflict("工作站分配在核对后已变化，请重新核对受影响名单后再删除", extra: [("workstations", current)]);
             }
             // Invalidate workstation edit snapshots when deletion clears their assignment.
             var assigned = await db.HmiWorkstations.Where(x => x.LayoutId == id).ToListAsync(ct);
@@ -131,7 +127,7 @@ public static class HmiLayoutEndpoints
             var station = id is int stableId
                 ? await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == stableId, ct)
                 : await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Name == name, ct);
-            if (station is null) return Results.NotFound(new { message = "工作站未登记" });
+            if (station is null) return ApiProblem.NotFound("工作站未登记");
             await presence.StampAsync(db, [station], ct);
             var layout = station.LayoutId is int lid ? await db.HmiLayouts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == lid && x.PublishedJson != null, ct) : null;
             return Results.Ok(new { workstation = station, layout = layout is null ? null : View(layout, false) });
@@ -154,7 +150,7 @@ public static class HmiLayoutEndpoints
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiWorkstations.SingleOrDefaultAsync(x => x.Id == id, ct);
-            if (row is null) return Results.NotFound(new { message = "工作站未登记" });
+            if (row is null) return ApiProblem.NotFound("工作站未登记");
             row.MonitorMapJson = HmiWorkstationPresence.SerializeMap(mappings);
             row.LastSeenTs = ScadaTime.NowMs();
             row.UpdatedTs = Math.Max(ScadaTime.NowMs(), row.UpdatedTs + 1);
@@ -167,7 +163,7 @@ public static class HmiLayoutEndpoints
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-            if (row is null) return Results.NotFound(new { message = "工作站未登记" });
+            if (row is null) return ApiProblem.NotFound("工作站未登记");
             await presence.TouchAsync(id, ct);
             await presence.StampAsync(db, [row], ct);
             return Results.Ok(row);
@@ -194,7 +190,7 @@ public static class HmiLayoutEndpoints
         return result.Error switch
         {
             HmiLayoutCommandError.NotFound => Results.NotFound(),
-            HmiLayoutCommandError.VersionNotFound => Results.NotFound(new { message = result.Message }),
+            HmiLayoutCommandError.VersionNotFound => ApiProblem.NotFound(result.Message),
             HmiLayoutCommandError.Conflict => Conflict(),
             _ => EndpointHelpers.BadRequest(result.Message ?? "")
         };
@@ -230,8 +226,8 @@ public static class HmiLayoutEndpoints
         return Results.Ok(row);
     }
 
-    private static IResult Conflict() => Results.Conflict(new { message = "布局已被他人修改，请刷新并合并修改" });
-    private static IResult StationConflict() => Results.Conflict(new { message = "工作站已被他人修改，请重新加载后核对分配和控制权限" });
+    private static IResult Conflict() => ApiProblem.Conflict("布局已被他人修改，请刷新并合并修改");
+    private static IResult StationConflict() => ApiProblem.Conflict("工作站已被他人修改，请重新加载后核对分配和控制权限");
 
     private static bool TryParseWorkstationIds(string? text, out List<int> ids)
     {

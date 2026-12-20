@@ -56,7 +56,7 @@ public static class ReportTemplateEndpoints
             if (template is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, template.AreaId))
                 return await Audit.ForbidAsync(http, $"删除报表模板 #{id}", "无权配置该区域的报表", "ReportTemplate", id);
-            if (template.Revision != revision) return Results.Conflict(new { message = "模板已被修改，请重新读取后核对" });
+            if (template.Revision != revision) return ApiProblem.Conflict("模板已被修改，请重新读取后核对");
             db.ReportTemplates.Remove(template); await db.SaveChangesAsync(ct);
             return Results.NoContent(); // 已生成报表保留
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -126,14 +126,14 @@ public static class ReportTemplateEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var run = await runtime.ReportRuns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
             if (run is null || !(await http.GetAccessAsync()).Has(Permission.View, run.AreaId)) return Results.NotFound();
-            if (run.PurgedTs is not null) return Results.Problem("归档文件已按保留期删除，仅保留记录与数据快照", statusCode: 410);
+            if (run.PurgedTs is not null) return ApiProblem.FromStatus(410, "归档文件已按保留期删除，仅保留记录与数据快照");
             var pdf = string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase);
             var (bytes, exists, hashOk, signature) = await archive.ReadCheckedAsync(run, pdf ? "pdf" : "xlsx", ct);
             if (bytes is null)
             {
                 var reason = !exists ? "归档文件缺失" : !hashOk ? "SHA256 校验不一致" : "数字签名无效：" + signature.Error;
                 await Audit.FailedAsync(runtimeFactory, http, $"下载报表 #{id}", reason, ct, "ReportRun", id);
-                return Results.Problem(reason + "，可能已被篡改", statusCode: 409);
+                return ApiProblem.FromStatus(409, reason + "，可能已被篡改");
             }
             // 验证结果随响应头返回（未签名的旧报表照常下载，但标明 unsigned）。
             http.Response.Headers["X-Report-Signature"] = signature.Present ? "valid" : "unsigned";
@@ -181,7 +181,7 @@ public static class ReportTemplateEndpoints
         return result.Error switch
         {
             ReportTemplateCommandError.NotFound => Results.NotFound(),
-            ReportTemplateCommandError.Conflict or ReportTemplateCommandError.DuplicateName => Results.Conflict(new { message = result.Message }),
+            ReportTemplateCommandError.Conflict or ReportTemplateCommandError.DuplicateName => ApiProblem.Conflict(result.Message),
             _ => EndpointHelpers.BadRequest(result.Message ?? "报表模板无效")
         };
     }

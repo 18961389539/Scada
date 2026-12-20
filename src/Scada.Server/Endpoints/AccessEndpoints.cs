@@ -46,7 +46,7 @@ public static class AccessEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var updated = await areasCommand.UpdateAsync(db, id, request.Name, true, request.Description, true, ct, request.Revision);
             if (updated.Error == AreaCommandError.Conflict)
-                return Results.Conflict(new { message = AreaCommandService.ConflictMessage, issues = new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, AreaCommandService.ConflictMessage).ToApiIssue() } });
+                return ApiProblem.Conflict(AreaCommandService.ConflictMessage, new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, AreaCommandService.ConflictMessage).ToApiIssue() });
             return MapArea(updated);
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         areas.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AreaCommandService areasCommand, CancellationToken ct) =>
@@ -177,7 +177,7 @@ public static class AccessEndpoints
         return result.Error switch
         {
             AreaCommandError.NotFound => Results.NotFound(),
-            AreaCommandError.Conflict => Results.Conflict(new { message = AreaCommandService.ConflictMessage, issues = new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, AreaCommandService.ConflictMessage).ToApiIssue() } }),
+            AreaCommandError.Conflict => ApiProblem.Conflict(AreaCommandService.ConflictMessage, new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, AreaCommandService.ConflictMessage).ToApiIssue() }),
             _ => EndpointHelpers.BadRequest(result.Message ?? "区域写入失败")
         };
     }

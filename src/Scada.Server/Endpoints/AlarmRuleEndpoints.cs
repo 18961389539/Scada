@@ -152,7 +152,7 @@ public static class AlarmRuleEndpoints
             if (await CheckExpressionTagAccessAsync(http, updated!, $"修改报警规则 #{id}") is { } expressionError) return expressionError;
 
             if (!ConfigRevision.TryAccept(rule.Revision, request.Revision, out var revisionIssue))
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage, issues = new[] { revisionIssue!.Value.ToApiIssue() } });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { revisionIssue!.Value.ToApiIssue() });
 
             rule.ApplyEditableFrom(updated!);
             rule.Revision = ConfigRevision.Next(rule.Revision);
@@ -160,7 +160,7 @@ public static class AlarmRuleEndpoints
             try { await commands.SaveAsync(db, cancellationToken); }
             catch (DbUpdateConcurrencyException)
             {
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage);
             }
             return Results.Ok(rule);
         }).Produces<AlarmRule>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
@@ -349,7 +349,7 @@ public static class AlarmRuleEndpoints
             }
                         catch (Scada.Core.Configuration.ConfigRevisionConflictException ex)
             {
-                return Results.Conflict(new { message = ex.Message, issues = new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, ex.Message).ToApiIssue() } });
+                return ApiProblem.Conflict(ex.Message, new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, ex.Message).ToApiIssue() });
             }
 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {

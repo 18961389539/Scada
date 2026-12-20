@@ -78,13 +78,13 @@ public static class CalculatedTagEndpoints
     {
         http.Response.Headers.CacheControl = "no-store";
         try { return await action(); }
-        catch (CalculationRequestException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+        catch (CalculationRequestException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         catch (TagExpressionException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        catch (DbUpdateException) { return Results.Json(new { message = "计算名称、引用或版本已变化，请重新读取后核对" }, statusCode: 409); }
+        catch (DbUpdateException) { return ApiProblem.FromStatus(409, "计算名称、引用或版本已变化，请重新读取后核对"); }
         catch (Microsoft.Data.Sqlite.SqliteException ex)
         {
             EndpointHelpers.LogFailure(http, "Scada.Server.Endpoints.CalculatedTagEndpoints", ex);
-            return Results.Problem("配置数据库暂不可用，请核对实际状态后重试", statusCode: 503);
+            return ApiProblem.FromStatus(503, "配置数据库暂不可用，请核对实际状态后重试");
         }
     }
 }

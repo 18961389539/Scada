@@ -87,11 +87,11 @@ public static class OpcEndpoints
     private static async Task<IResult> Run(Func<Task<IResult>> action)
     {
         try { return await action(); }
-        catch (GatewayRequestException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.StatusCode); }
+        catch (GatewayRequestException ex) { return ApiProblem.FromStatus(ex.StatusCode, ex.Message); }
         catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        catch (KeyNotFoundException ex) { return Results.NotFound(new { message = ex.Message }); }
-        catch (InvalidOperationException ex) { return Results.Conflict(new { message = ex.Message }); }
-        catch (OperationCanceledException) { return Results.Problem("OPC UA 操作取消或超时", statusCode: 504); }
-        catch (Exception ex) when (ex is IOException or ServiceResultException or TimeoutException) { return Results.Problem(ex.Message, statusCode: 502); }
+        catch (KeyNotFoundException ex) { return ApiProblem.NotFound(ex.Message); }
+        catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
+        catch (OperationCanceledException) { return ApiProblem.FromStatus(504, "OPC UA 操作取消或超时"); }
+        catch (Exception ex) when (ex is IOException or ServiceResultException or TimeoutException) { return ApiProblem.FromStatus(502, ex.Message); }
     }
 }

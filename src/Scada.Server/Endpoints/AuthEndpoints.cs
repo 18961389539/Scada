@@ -54,7 +54,7 @@ public static class AuthEndpoints
             {
                 var seconds = (int)Math.Ceiling(retryAfter.TotalSeconds);
                 http.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
-                return Results.Json(new { message = $"登录失败次数过多，请在 {seconds} 秒后重试" }, statusCode: StatusCodes.Status429TooManyRequests);
+                return ApiProblem.FromStatus(429, $"登录失败次数过多，请在 {seconds} 秒后重试");
             }
 
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -84,7 +84,7 @@ public static class AuthEndpoints
                     loggerFactory.CreateLogger(nameof(AuthEndpoints)).LogWarning("登录失败：用户名 {UserName} 不存在，来源 {Address}", request.UserName, key);
                 }
 
-                return Results.Json(new { message = "用户名或密码错误" }, statusCode: StatusCodes.Status401Unauthorized);
+                return ApiProblem.FromStatus(401, "用户名或密码错误");
             }
 
             throttle.Reset(key);
@@ -137,7 +137,7 @@ public static class AuthEndpoints
             var user = await db.Users.FirstOrDefaultAsync(x => x.UserName == "admin" && x.Enabled, cancellationToken);
             if (user is null || user.Role != Scada.Core.Enums.UserRole.Admin)
             {
-                return Results.Json(new { message = "演示环境未找到可用的默认管理员账号" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+                return ApiProblem.FromStatus(503, "演示环境未找到可用的默认管理员账号");
             }
 
             if (user.MustChangePassword)

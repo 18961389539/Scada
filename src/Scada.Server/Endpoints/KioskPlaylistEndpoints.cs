@@ -72,12 +72,12 @@ public static class KioskPlaylistEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.KioskPlaylists.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
-            if (revision is long expected && expected != row.UpdatedTs) return Results.Conflict(new { message = "播放列表已被他人修改，请刷新后重试" });
+            if (revision is long expected && expected != row.UpdatedTs) return ApiProblem.Conflict("播放列表已被他人修改，请刷新后重试");
             var before = View(row);
             db.KioskPlaylists.Remove(row);
             Audit.Enqueue(db, http, $"删除 Kiosk 播放列表 {row.Name}", "KioskPlaylist", row.Id, before, null);
             try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "播放列表已被他人修改，请刷新后重试" }); }
+            catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("播放列表已被他人修改，请刷新后重试"); }
             return Results.NoContent();
         }).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
     }
@@ -107,7 +107,7 @@ public static class KioskPlaylistEndpoints
             if (existing is null) return Results.NotFound();
             row = existing;
             if (request.Revision is long expected && expected != row.UpdatedTs)
-                return Results.Conflict(new { message = "播放列表已被他人修改，请刷新后重试" });
+                return ApiProblem.Conflict("播放列表已被他人修改，请刷新后重试");
             before = View(row);
         }
         else

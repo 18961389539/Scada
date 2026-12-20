@@ -49,7 +49,7 @@ public static partial class HmiLibraryEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var existing = await db.HmiLibrary.ToDictionaryAsync(x => x.Key, ct);
             var stale = items.Where(item => existing.TryGetValue(item.Key, out var row) && row.Revision != item.Revision).Select(item => item.Key).ToList();
-            if (stale.Count > 0) return Results.Conflict(new { message = $"图库项已被他人修改，请刷新：{string.Join("、", stale.Take(8))}", keys = stale });
+            if (stale.Count > 0) return ApiProblem.Conflict($"图库项已被他人修改，请刷新：{string.Join("、", stale.Take(8))}", extra: [("keys", stale)]);
             int added = 0, updated = 0;
             foreach (var item in items)
             {
@@ -90,7 +90,7 @@ public static partial class HmiLibraryEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiLibrary.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
-            if (row.Revision != request.Revision) return Results.Conflict(new { message = "图库项已被他人修改，请刷新" });
+            if (row.Revision != request.Revision) return ApiProblem.Conflict("图库项已被他人修改，请刷新");
             if ((request.ChangeNote ?? "").Length > 500) return EndpointHelpers.BadRequest("变更说明最多 500 个字符");
             var checksum = Checksum(row);
             var latest = await db.HmiLibraryVersions.Where(x => x.ItemId == id).OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct);
@@ -117,7 +117,7 @@ public static partial class HmiLibraryEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiLibrary.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
-            if (row.Revision != request.Revision) return Results.Conflict(new { message = "图库项已被他人修改，请刷新" });
+            if (row.Revision != request.Revision) return ApiProblem.Conflict("图库项已被他人修改，请刷新");
             var snapshot = await db.HmiLibraryVersions.AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id && x.Version == version, ct);
             if (snapshot is null) return Results.NotFound();
             var before = View(row);
@@ -154,7 +154,7 @@ public static partial class HmiLibraryEndpoints
         if (await db.HmiLibrary.AnyAsync(x => x.Key == request.Key && x.Id != (id ?? 0), ct)) return EndpointHelpers.BadRequest("键已存在");
         if (row is not null && row.Key != request.Key && (await UsersAsync(db, row, ct)).Count > 0) return EndpointHelpers.BadRequest("已被画面引用的图库项不能改键");
         if (row is not null && row.Kind != request.Kind) return EndpointHelpers.BadRequest("不能改变图库项类型");
-        if (row is not null && row.Revision != request.Revision) return Results.Conflict(new { message = "图库项已被他人修改，请刷新" });
+        if (row is not null && row.Revision != request.Revision) return ApiProblem.Conflict("图库项已被他人修改，请刷新");
         var before = row is null ? null : View(row);
         row ??= db.HmiLibrary.Add(new HmiLibraryItem()).Entity;
         if (before is not null) row.Revision++;

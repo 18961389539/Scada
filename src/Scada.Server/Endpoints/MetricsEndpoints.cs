@@ -17,7 +17,7 @@ public static class MetricsEndpoints
     {
         app.MapGet("/metrics", async (HttpContext http, IOptions<ScadaSettings> settings, Reports.MetricsReport report, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct) =>
         {
-            if (!await AllowedAsync(http, settings.Value)) return Results.Json(new { message = "需要指标令牌或系统权限" }, statusCode: 401);
+            if (!await AllowedAsync(http, settings.Value)) return ApiProblem.FromStatus(401, "需要指标令牌或系统权限");
             return Results.Text(await report.RenderAsync(settings.Value, runtime, ct), "text/plain; version=0.0.4; charset=utf-8");
         }).AllowAnonymous();
     }

@@ -138,13 +138,13 @@ public static class ObjectTemplateEndpoints
         ObjectTemplateCommandError.NotFound => Results.NotFound(),
         ObjectTemplateCommandError.Conflict or ObjectTemplateCommandError.DuplicateName => Collision(),
         ObjectTemplateCommandError.InvalidName => EndpointHelpers.BadRequest(result.Message ?? ObjectTemplateCommandService.InvalidNameMessage),
-        _ => Results.BadRequest(new { message = result.Message ?? ObjectTemplateCommandService.InvalidDraftMessage, errors = result.Errors })
+        _ => ApiProblem.BadRequest(result.Message ?? ObjectTemplateCommandService.InvalidDraftMessage, extra: [("errors", result.Errors)])
     };
-    private static IResult Collision() => Results.Conflict(new { message = "名称冲突或版本已变化，请重新打开并预览" });
+    private static IResult Collision() => ApiProblem.Conflict("名称冲突或版本已变化，请重新打开并预览");
     private static async Task<IResult> Run(Func<Task<object>> action)
     {
         try { return Results.Ok(await action()); }
-        catch (TemplateOperationException ex) { return Results.Json(new { message = ex.Message, details = ex.Details }, statusCode: ex.Status); }
+        catch (TemplateOperationException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, extra: [("details", ex.Details)]); }
         catch (DbUpdateException) { return Collision(); }
     }
 }

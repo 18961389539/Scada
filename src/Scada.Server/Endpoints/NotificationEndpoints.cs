@@ -121,7 +121,7 @@ public static class NotificationEndpoints
             var channel = await db.NotificationChannels.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (channel is null) return Results.NotFound();
             if (!ConfigRevision.TryAccept(channel.Revision, request.Revision, out var channelRevisionIssue))
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage, issues = new[] { channelRevisionIssue!.Value.ToApiIssue() } });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { channelRevisionIssue!.Value.ToApiIssue() });
             var before = AuditView(channel);
             if (Apply(channel, request, secrets) is { } error) return EndpointHelpers.BadRequest(error);
             channel.Revision = ConfigRevision.Next(channel.Revision);
@@ -240,14 +240,14 @@ public static class NotificationEndpoints
             if (await RequireRouteAreaAsync(http, request.AreaId, $"修改通知路由 #{id}") is { } denied2) return denied2;
             var before = CopyRoute(route);
             if (!ConfigRevision.TryAccept(route.Revision, request.Revision, out var revisionIssue))
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage, issues = new[] { revisionIssue!.Value.ToApiIssue() } });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { revisionIssue!.Value.ToApiIssue() });
             if (await ApplyAsync(db, route, request, ct) is { } error) return EndpointHelpers.BadRequest(error);
             route.Revision = ConfigRevision.Next(before.Revision);
             Audit.Enqueue(db, http, $"修改通知路由：{route.Name}", "NotificationRoute", route.Id, before, route);
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateConcurrencyException)
             {
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage);
             }
             return Results.Ok(route);
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite().Produces<NotificationRoute>();

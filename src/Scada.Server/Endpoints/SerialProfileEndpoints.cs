@@ -186,7 +186,7 @@ public static class SerialProfileEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var entity = await db.SerialProfiles.FirstOrDefaultAsync(row => row.Id == id, ct);
             if (entity is null) return Results.NotFound();
-            if (request.Revision != 0 && request.Revision != entity.Revision) return Results.Conflict(new { message = "配置已被修改，请刷新后重试" });
+            if (request.Revision != 0 && request.Revision != entity.Revision) return ApiProblem.Conflict("配置已被修改，请刷新后重试");
             var newName = request.Name?.Trim() ?? "";
             var renamed = !string.Equals(entity.Name, newName, StringComparison.OrdinalIgnoreCase);
             if (renamed)
@@ -194,12 +194,12 @@ public static class SerialProfileEndpoints
                 var references = await SerialProfileReferenceSnapshot.LoadAsync(db, ct);
                 var refs = references.For(entity.Name);
                 if (refs.PublishedReferenced)
-                    return Results.Conflict(new { message = BlockedMessage(entity.Name, "改名", refs), references = refs });
+                    return ApiProblem.Conflict(BlockedMessage(entity.Name, "改名", refs), extra: [("references", refs)]);
             }
             Apply(entity, request);
             entity.Revision++;
             try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "配置已被修改，请刷新后重试" }); }
+            catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("配置已被修改，请刷新后重试"); }
             catch (DbUpdateException) { return EndpointHelpers.BadRequest("串口配置名称已存在"); }
             if (renamed) telemetry.Remove(entity.Name);
             catalog.Invalidate();
@@ -215,7 +215,7 @@ public static class SerialProfileEndpoints
             var references = await SerialProfileReferenceSnapshot.LoadAsync(db, ct);
             var refs = references.For(entity.Name);
             if (refs.PublishedReferenced)
-                return Results.Conflict(new { message = BlockedMessage(entity.Name, "删除", refs), references = refs });
+                return ApiProblem.Conflict(BlockedMessage(entity.Name, "删除", refs), extra: [("references", refs)]);
             db.SerialProfiles.Remove(entity);
             await db.SaveChangesAsync(ct);
             telemetry.Remove(entity.Name);

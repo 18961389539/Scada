@@ -47,7 +47,7 @@ public static class CollectorDiagnosticEndpoints
                 return Results.Accepted(value: result);
             }
             var snapshot = collector.GetDiagnostics(id); if (snapshot is null) return Results.NotFound();
-            if (!snapshot.Enabled || snapshot.PointCount == 0) return Results.Conflict(new { message = "设备停用或没有测点，无可重连的采集任务" });
+            if (!snapshot.Enabled || snapshot.PointCount == 0) return ApiProblem.Conflict("设备停用或没有测点，无可重连的采集任务");
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             runtime.OperationLogs.Add(new OperationLog { UserId = http.User.GetUserId(), UserName = http.User.GetUserName(), Ts = ScadaTime.NowMs(), Action = $"请求采集重连：设备 #{id} {snapshot.Name}", Result = "管理员请求" });
@@ -56,7 +56,7 @@ public static class CollectorDiagnosticEndpoints
             var reconnect = collector.RequestReconnect(id);
             return reconnect.Accepted
                 ? Results.Accepted(value: new { message = "已请求重连，将在当前采集及排队命令结束后执行" })
-                : Results.Conflict(new { message = reconnect.Message });
+                : ApiProblem.Conflict(reconnect.Message);
         })).RequireControlSession();
     }
     private static int? ActiveGatewayId(HttpContext http, Device device) =>

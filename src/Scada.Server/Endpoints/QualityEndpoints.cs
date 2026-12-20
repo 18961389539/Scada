@@ -541,7 +541,7 @@ public static class QualityEndpoints
     }
 
     internal static IResult Conflict(long version) =>
-        Results.Conflict(new { message = "记录已被他人修改，请刷新后重试", currentVersion = version });
+        ApiProblem.Conflict("记录已被他人修改，请刷新后重试", extra: [("currentVersion", version)]);
 
     internal static string? RequireReason(string? reason)
     {

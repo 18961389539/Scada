@@ -190,8 +190,8 @@ public static class CalcJobEndpoints
     }
 
     private static IResult? CSharpLicense(LicenseService license) =>
-        license.Current.Blocked ? Results.Json(new { message = string.IsNullOrWhiteSpace(license.Current.Message) ? "授权已锁定，不能运行 C# 脚本" : license.Current.Message }, statusCode: 403)
-        : license.Current.Features.Contains(LicenseFeatures.CSharpScripts) ? null : Results.Json(new { message = "授权未包含 C# 脚本" }, statusCode: 403);
+        license.Current.Blocked ? ApiProblem.FromStatus(403, string.IsNullOrWhiteSpace(license.Current.Message) ? "授权已锁定，不能运行 C# 脚本" : license.Current.Message)
+        : license.Current.Features.Contains(LicenseFeatures.CSharpScripts) ? null : ApiProblem.FromStatus(403, "授权未包含 C# 脚本");
 
     private static Task<IResult> Operate(HttpContext http, CalcJobConfiguration service, int id, string action, Func<CalcJob, Task<bool>> operation, CancellationToken ct) => Run(http, async () =>
     {
@@ -246,14 +246,14 @@ public static class CalcJobEndpoints
     {
         http.Response.Headers.CacheControl = "no-store";
         try { return await action(); }
-        catch (CalculationRequestException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+        catch (CalculationRequestException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         catch (TagExpressionException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        catch (CSharpScriptException ex) { return Results.Json(new { message = ex.Message, code = ex.Code }, statusCode: ex.Code == "timeout" ? 504 : 503); }
-        catch (DbUpdateException) { return Results.Json(new { message = "名称、引用或版本已变化，请重新读取后核对" }, statusCode: 409); }
+        catch (CSharpScriptException ex) { return ApiProblem.FromStatus(ex.Code == "timeout" ? 504 : 503, ex.Message, code: ex.Code); }
+        catch (DbUpdateException) { return ApiProblem.FromStatus(409, "名称、引用或版本已变化，请重新读取后核对"); }
         catch (Microsoft.Data.Sqlite.SqliteException ex)
         {
             EndpointHelpers.LogFailure(http, "Scada.Server.Endpoints.CalcJobEndpoints", ex);
-            return Results.Problem("配置数据库暂不可用，请核对实际状态后重试", statusCode: 503);
+            return ApiProblem.FromStatus(503, "配置数据库暂不可用，请核对实际状态后重试");
         }
     }
 }

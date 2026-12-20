@@ -191,7 +191,7 @@ public static class SpcEndpoints
             if (request.AreaId != chart.AreaId &&
                 await EndpointHelpers.RequireAreaAsync(http, request.AreaId, Permission.Configure, $"移动 SPC 控制图 #{id}") is { } deniedMove)
                 return deniedMove;
-            if (request.Revision > 0 && chart.ConfigVersion != request.Revision) return Results.Conflict(new { message = "控制图已被修改，请刷新后重试" });
+            if (request.Revision > 0 && chart.ConfigVersion != request.Revision) return ApiProblem.Conflict("控制图已被修改，请刷新后重试");
             var tag = await db.Tags.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.TagId, ct);
             if (tag is null) return EndpointHelpers.BadRequest("测点不存在");
             if (tag.DataType is TagDataType.Bool or TagDataType.String) return EndpointHelpers.BadRequest("布尔或字符串测点不能用于 SPC");
@@ -216,7 +216,7 @@ public static class SpcEndpoints
             if (error is not null) return EndpointHelpers.BadRequest(error);
             // 审计行由 AuditInterceptor 自动写（SpcChart 实现了 IAuditedEntity）。
             try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "控制图已被修改，请刷新后重试" }); }
+            catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("控制图已被修改，请刷新后重试"); }
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -244,7 +244,7 @@ public static class SpcEndpoints
                     await db.SaveChangesAsync(ct);
                 }
             }
-            catch (DbUpdateConcurrencyException) { return Results.Conflict(new { message = "控制图已被修改，请刷新后重试" }); }
+            catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("控制图已被修改，请刷新后重试"); }
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 

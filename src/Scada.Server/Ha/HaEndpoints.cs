@@ -34,7 +34,7 @@ public static class HaEndpoints
             var options = context.HttpContext.RequestServices.GetRequiredService<IOptions<HaOptions>>().Value;
             var key = context.HttpContext.Request.Headers[HaPeerClient.KeyHeader].ToString();
             if (!options.Enabled || string.IsNullOrEmpty(key) || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(options.SharedKey)))
-                return Results.Json(new { message = "节点密钥无效" }, statusCode: 401);
+                return ApiProblem.FromStatus(401, "节点密钥无效");
             return await next(context);
         });
         peer.MapGet("/status", (HaCoordinator ha) => Results.Ok(ha.Self()));
@@ -63,12 +63,12 @@ public static class HaEndpoints
         peer.MapGet("/history", (string file, string table, long after, int? limit, HaReplication replication) =>
         {
             try { return Results.Ok(replication.ReadHistory(file, table, after, limit ?? 5000)); }
-            catch (HaException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+            catch (HaException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         });
         peer.MapGet("/runtime-changes", (long after, int? limit, HaReplication replication) =>
         {
             try { return Results.Ok(replication.ReadRuntimeChanges(after, limit ?? 2000)); }
-            catch (HaException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+            catch (HaException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         });
         peer.MapGet("/secrets", (HaCoordinator ha, HaReplication replication) =>
         {
@@ -107,12 +107,12 @@ public static class HaEndpoints
         peer.MapPost("/handover", async (HaHandoverRequest request, HaCoordinator ha, CancellationToken ct) =>
         {
             try { await ha.AcceptHandoverAsync(request, ct); return Results.Ok(ha.Self()); }
-            catch (Exception ex) when (ex is HaException or HttpRequestException) { return Results.Json(new { message = ex.Message }, statusCode: 409); }
+            catch (Exception ex) when (ex is HaException or HttpRequestException) { return ApiProblem.FromStatus(409, ex.Message); }
         }).MarkConfigurationWrite();
         peer.MapPost("/switchover", async (HaForwardRequest request, HaCoordinator ha, CancellationToken ct) =>
         {
             try { await ha.SwitchoverAsync(null, request.Actor + "（经备机）", request.Reason, ct); return Results.Ok(ha.Self()); }
-            catch (HaException ex) { return Results.Json(new { message = ex.Message }, statusCode: 409); }
+            catch (HaException ex) { return ApiProblem.FromStatus(409, ex.Message); }
         }).MarkConfigurationWrite();
     }
 
@@ -130,7 +130,7 @@ public static class HaEndpoints
         catch (HaException ex)
         {
             await Audit.FailedAsync(runtimeFactory, http, action, ex.Message, CancellationToken.None, "HaNode");
-            return Results.Json(new { message = ex.Message }, statusCode: ex.Status);
+            return ApiProblem.FromStatus(ex.Status, ex.Message);
         }
     }
 }

@@ -196,7 +196,7 @@ public static class ChannelEndpoints
 
             var before = channel.Clone();
             if (!ConfigRevision.TryAccept(channel.Revision, request.Revision, out var revisionIssue))
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage, issues = new[] { revisionIssue!.Value.ToApiIssue() } });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { revisionIssue!.Value.ToApiIssue() });
             Map(channel, request);
             channel.Revision = ConfigRevision.Next(before.Revision);
             var error = ConfigurationValidator.Channel(channel, DeviceEndpoints.Settings(http));
@@ -238,7 +238,7 @@ public static class ChannelEndpoints
             try { await db.SaveChangesAsync(cancellationToken); }
             catch (DbUpdateConcurrencyException)
             {
-                return Results.Conflict(new { message = ConfigRevision.ConflictMessage });
+                return ApiProblem.Conflict(ConfigRevision.ConflictMessage);
             }
             await reloader.ReloadAsync(cancellationToken);
             return Results.Ok(channel);

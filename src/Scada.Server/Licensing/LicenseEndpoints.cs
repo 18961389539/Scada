@@ -54,7 +54,7 @@ public static class LicenseEndpoints
 
                 return ok
                     ? Results.Ok(license.Current)
-                    : Results.BadRequest(new { message = error });
+                    : ApiProblem.BadRequest(error);
             })
             .RequireAuthorization(AccessPolicies.GlobalManageUsers)
             .AddEndpointFilter<AuditFailuresFilter>().MarkConfigurationWrite();

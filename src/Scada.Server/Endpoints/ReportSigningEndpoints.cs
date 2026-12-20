@@ -76,7 +76,7 @@ public static class ReportSigningEndpoints
             if (run is null || !(await http.GetAccessAsync()).Has(Permission.View, run.AreaId)) return Results.NotFound();
             var pdf = string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase);
             var sig = pdf ? run.PdfSignature : run.XlsxSignature;
-            if (sig is null) return Results.Problem("该报表未签名", statusCode: 404);
+            if (sig is null) return ApiProblem.FromStatus(404, "该报表未签名");
             return Results.File(Convert.FromBase64String(sig), "application/pkcs7-signature", ReportTemplateEndpoints.FileName(run, (pdf ? "pdf" : "xlsx") + ".p7s"));
         });
 
@@ -123,7 +123,7 @@ public static class ReportSigningEndpoints
             if (decision is not ("approved" or "rejected")) return EndpointHelpers.BadRequest("结论须为 approved 或 rejected");
             var reason = request.Reason?.Trim() ?? "";
             if (reason.Length is 0 or > 500) return EndpointHelpers.BadRequest("请填写签名理由（不超过 500 字）");
-            if (!signer.Enabled) return Results.Problem("未启用报表签名", statusCode: 409);
+            if (!signer.Enabled) return ApiProblem.FromStatus(409, "未启用报表签名");
 
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -140,13 +140,13 @@ public static class ReportSigningEndpoints
             if (throttle.IsLocked(key, out var retry))
             {
                 await Audit.DeniedAsync(runtimeFactory, http, action, "密码错误次数过多，已锁定", ct, "ReportRun", id);
-                return Results.Json(new { message = $"密码错误次数过多，请在 {(int)Math.Ceiling(retry.TotalSeconds)} 秒后重试" }, statusCode: StatusCodes.Status429TooManyRequests);
+                return ApiProblem.FromStatus(429, $"密码错误次数过多，请在 {(int)Math.Ceiling(retry.TotalSeconds)} 秒后重试");
             }
             if (user is null || !user.Enabled || string.IsNullOrEmpty(request.Password) || !PasswordHasher.Verify(request.Password, user.PasswordHash))
             {
                 throttle.RecordFailure(key);
                 await Audit.DeniedAsync(runtimeFactory, http, action, "签名密码验证失败", ct, "ReportRun", id);
-                return Results.Json(new { message = "密码不正确" }, statusCode: StatusCodes.Status403Forbidden);
+                return ApiProblem.FromStatus(403, "密码不正确");
             }
 
             throttle.Reset(key);
@@ -164,10 +164,10 @@ public static class ReportSigningEndpoints
             if (conflict is not null)
             {
                 await Audit.DeniedAsync(runtimeFactory, http, action, conflict, ct, "ReportRun", id);
-                return Results.Problem(conflict, statusCode: 409);
+                return ApiProblem.FromStatus(409, conflict);
             }
             // 只能对完好的归档签名：文件存在、哈希一致、归档签名有效。
-            if (run.PurgedTs is not null) return Results.Problem("归档文件已删除，不能签名", statusCode: 409);
+            if (run.PurgedTs is not null) return ApiProblem.FromStatus(409, "归档文件已删除，不能签名");
             try
             {
                 using var snapshot = JsonDocument.Parse(run.DataJson);
@@ -176,13 +176,13 @@ public static class ReportSigningEndpoints
                     && incomplete.ValueKind == JsonValueKind.True)
                 {
                     await Audit.FailedAsync(runtimeFactory, http, action, "报表数据完整性未达标", ct, "ReportRun", id);
-                    return Results.Problem("报表数据完整性未达标，不能签署", statusCode: 409);
+                    return ApiProblem.FromStatus(409, "报表数据完整性未达标，不能签署");
                 }
             }
             catch (JsonException)
             {
                 await Audit.FailedAsync(runtimeFactory, http, action, "报表数据快照损坏", ct, "ReportRun", id);
-                return Results.Problem("报表数据快照损坏，不能签署", statusCode: 409);
+                return ApiProblem.FromStatus(409, "报表数据快照损坏，不能签署");
             }
             foreach (var format in new[] { "xlsx", "pdf" })
             {
@@ -191,7 +191,7 @@ public static class ReportSigningEndpoints
                 {
                     var why = !r.Exists ? "归档文件缺失" : !r.HashOk ? "SHA256 校验不一致" : r.Signature.Error ?? "未签名";
                     await Audit.FailedAsync(runtimeFactory, http, action, $"{format} {why}", ct, "ReportRun", id);
-                    return Results.Problem($"归档文件校验未通过（{format}：{why}），不能签名", statusCode: 409);
+                    return ApiProblem.FromStatus(409, $"归档文件校验未通过（{format}：{why}），不能签名");
                 }
             }
 
@@ -209,7 +209,7 @@ public static class ReportSigningEndpoints
             catch (Exception ex)
             {
                 await Audit.FailedAsync(runtimeFactory, http, action, "服务器签名失败：" + ex.Message, ct, "ReportRun", id);
-                return Results.Problem("服务器签名证书不可用：" + ex.Message, statusCode: 500);
+                return ApiProblem.FromStatus(500, "服务器签名证书不可用：" + ex.Message);
             }
             runtime.ReportApprovals.Add(approval);
             var log = Audit.Change(http, action, "ReportRun", id, null, null);

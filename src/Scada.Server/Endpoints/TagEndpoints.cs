@@ -194,14 +194,14 @@ public static class TagEndpoints
             {
                 await transaction.RollbackAsync(cancellationToken);
                 return ex.Forbidden
-                    ? Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status403Forbidden)
+                    ? ApiProblem.FromStatus(403, ex.Message)
                     : EndpointHelpers.ValidationProblem(
                         [EndpointHelpers.Issue("tag.rebind.invalid", null, ex.Message)]);
             }
             catch (DbUpdateConcurrencyException)
             {
                 await transaction.RollbackAsync(cancellationToken);
-                return Results.Conflict(new { message = "配置已被其他用户修改，请刷新后重试" });
+                return ApiProblem.Conflict("配置已被其他用户修改，请刷新后重试");
             }
         }).Produces<TagRebindResult>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -444,7 +444,7 @@ public static class TagEndpoints
             updated.Id = id;
             var result = await tags.UpdateAsync(db, tag, updated, device, cancellationToken, request.Revision);
             if (result.Error == TagCommandError.Conflict)
-                return Results.Conflict(new { message = result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() });
+                return ApiProblem.Conflict(result.Message ?? Scada.Core.Configuration.ConfigRevision.ConflictMessage, result.Issues.Select(issue => issue.ToApiIssue()).ToArray());
             return result.Success
                 ? Results.Ok(result.Tag)
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
@@ -470,7 +470,7 @@ public static class TagEndpoints
             var result = await tags.DeleteAsync(db, tag, cancellationToken);
             if (result.Success) return Results.NoContent();
             return result.Error == TagCommandError.Conflict
-                ? Results.Conflict(new { message = result.Message, issues = result.Issues.Select(issue => issue.ToApiIssue()).ToArray() })
+                ? ApiProblem.Conflict(result.Message, result.Issues.Select(issue => issue.ToApiIssue()).ToArray())
                 : EndpointHelpers.ValidationProblem(result.Issues.Select(issue => issue.ToApiIssue()).ToArray(), result.Message);
         }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
@@ -564,7 +564,7 @@ public static class TagEndpoints
             }
                         catch (Scada.Core.Configuration.ConfigRevisionConflictException ex)
             {
-                return Results.Conflict(new { message = ex.Message, issues = new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, ex.Message).ToApiIssue() } });
+                return ApiProblem.Conflict(ex.Message, new[] { new Scada.Core.Models.ValidationIssue(Scada.Core.Configuration.ConfigRevision.ConflictCode, Scada.Core.Configuration.ConfigRevision.Field, ex.Message).ToApiIssue() });
             }
 catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             {

@@ -207,7 +207,7 @@ public static class ControlEndpoints
                 ControlLockoutCommandError.None => Results.Ok(result.Lockout),
                 ControlLockoutCommandError.InvalidReason => EndpointHelpers.BadRequest(result.Message!),
                 ControlLockoutCommandError.LockoutNotFound => Results.NotFound(),
-                ControlLockoutCommandError.AlreadyRemoved => Results.Conflict(new { message = ControlLockoutCommandService.AlreadyRemovedMessage }),
+                ControlLockoutCommandError.AlreadyRemoved => ApiProblem.Conflict(ControlLockoutCommandService.AlreadyRemovedMessage),
                 ControlLockoutCommandError.Forbidden or ControlLockoutCommandError.PolicyDenied =>
                     await Audit.ForbidAsync(http, $"摘牌 #{id}", result.Message ?? ControlLockoutCommandService.OwnerOrAdminMessage, "ControlLockout", id),
                 _ => throw new InvalidOperationException(result.Message ?? result.Error.ToString())
@@ -292,7 +292,7 @@ public static class ControlEndpoints
             var sequence = await db.ControlSequences.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (sequence is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, sequence.AreaId)) return await Audit.ForbidAsync(http, $"删除顺控 {sequence.Name}", "无该区域的配置权限", "ControlSequence", id);
-            if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == id && x.Status == ControlRunStatus.Running, ct)) return Results.Conflict(new { message = "顺控正在运行" });
+            if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == id && x.Status == ControlRunStatus.Running, ct)) return ApiProblem.Conflict("顺控正在运行");
             db.ControlSequences.Remove(sequence);
             Audit.Enqueue(db, http, $"删除顺控 {sequence.Name}", "ControlSequence", id, View(sequence), null);
             await db.SaveChangesAsync(ct);
@@ -334,7 +334,7 @@ public static class ControlEndpoints
                 var run = await workflow.StartAsync(sequence, Actor(http), null, ct);
                 return Results.Ok(new { pending = false, approvalId = (Guid?)null, runId = (int?)run.Id });
             }
-            catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/runs", async (int? sequenceId, int? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -365,7 +365,7 @@ public static class ControlEndpoints
             var run = await runtime.ControlSequenceRuns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
             if (run is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Control, run.AreaId)) return await Audit.ForbidAsync(http, $"中止顺控运行 #{id}", "无该区域的控制权限", "ControlSequenceRun", id);
-            return await workflow.AbortAsync(id, Actor(http), ct) ? Results.Accepted() : Results.Conflict(new { message = "运行已结束" });
+            return await workflow.AbortAsync(id, Actor(http), ct) ? Results.Accepted() : ApiProblem.Conflict("运行已结束");
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         // 操作许可审计：集中查询挂牌/摘牌、控制权切换、复核结果、顺控与写入审计，支持按区域与时间筛选。
@@ -617,7 +617,7 @@ public static class ControlEndpoints
         catch (ControlWorkflowException ex)
         {
             if (ex.Status == 403) return await Audit.ForbidAsync(http, $"批准控制申请 {id}", ex.Message, "ControlRequest", id);
-            return Results.Json(new { message = ex.Message }, statusCode: ex.Status);
+            return ApiProblem.FromStatus(ex.Status, ex.Message);
         }
     }
 
@@ -645,8 +645,8 @@ public static class ControlEndpoints
         var sequence = existing ?? db.ControlSequences.Add(new ControlSequence()).Entity;
         if (existing is not null)
         {
-            if (existing.Revision != request.Revision) return Results.Conflict(new { message = "顺控已被他人修改，请刷新" });
-            if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == existing.Id && x.Status == ControlRunStatus.Running, ct)) return Results.Conflict(new { message = "顺控正在运行，不能修改" });
+            if (existing.Revision != request.Revision) return ApiProblem.Conflict("顺控已被他人修改，请刷新");
+            if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == existing.Id && x.Status == ControlRunStatus.Running, ct)) return ApiProblem.Conflict("顺控正在运行，不能修改");
             sequence.Revision++;
         }
         var (_, unitError) = await ProcessUnitRules.LoadBoundAsync(db, request.UnitId, request.AreaId, ct);

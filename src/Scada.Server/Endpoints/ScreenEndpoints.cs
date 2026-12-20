@@ -43,7 +43,7 @@ public static class ScreenEndpoints
         group.MapGet("", async (bool? draft, bool? refs, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IOptions<ScadaSettings> settings, CancellationToken ct) =>
         {
             var access = await http.GetAccessAsync();
-            if (draft == true && !access.HasAny(Permission.Configure)) return Results.Json(new { message = "需要至少一个区域的配置权限，请联系管理员授权" }, statusCode: StatusCodes.Status403Forbidden);
+            if (draft == true && !access.HasAny(Permission.Configure)) return ApiProblem.FromStatus(403, "需要至少一个区域的配置权限，请联系管理员授权");
             await using var db = await factory.CreateDbContextAsync(ct);
             var query = db.ProcessScreens.AsNoTracking();
             if (draft != true)
@@ -188,7 +188,7 @@ public static class ScreenEndpoints
                 }
             }
             if (screens.Count > 0 && parsed == 0)
-                return Results.Json(new { message = "已发布画面都无法解析" }, statusCode: StatusCodes.Status500InternalServerError);
+                return ApiProblem.FromStatus(500, "已发布画面都无法解析");
             return Results.Ok(index.OrderBy(x => x.Key).Select(x => new ScreenTagIndexEntry(x.Key, x.Value)).ToList());
         }).Produces<IReadOnlyList<ScreenTagIndexEntry>>();
 
@@ -197,7 +197,7 @@ public static class ScreenEndpoints
         {
             var access = await http.GetAccessAsync();
             if (draft == true && !access.HasAny(Permission.Configure))
-                return Results.Json(new { message = "需要至少一个区域的配置权限，请联系管理员授权" }, statusCode: StatusCodes.Status403Forbidden);
+                return ApiProblem.FromStatus(403, "需要至少一个区域的配置权限，请联系管理员授权");
             await using var db = await factory.CreateDbContextAsync(ct);
             var query = db.ProcessScreens.AsNoTracking();
             if (draft != true)
@@ -578,11 +578,7 @@ public static class ScreenEndpoints
     private static ScreenFolderView FolderView(ProcessScreenFolder x) => new(x.Id, x.AreaId, x.ParentId, x.Name, x.SortOrder, x.Revision);
 
     private static IResult FolderConflict(ValidationIssue? issue) =>
-        Results.Conflict(new
-        {
-            message = ConfigRevision.ConflictMessage,
-            issues = new[] { (issue ?? new ValidationIssue(ConfigRevision.ConflictCode, ConfigRevision.Field, ConfigRevision.ConflictMessage)).ToApiIssue() }
-        });
+        ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { (issue ?? new ValidationIssue(ConfigRevision.ConflictCode, ConfigRevision.Field, ConfigRevision.ConflictMessage)).ToApiIssue() });
 
     private static IResult MapWrite(ScreenCommandResult result, bool created = false)
     {
@@ -595,20 +591,20 @@ public static class ScreenEndpoints
         {
             ScreenCommandError.InvalidName => EndpointHelpers.BadRequest("画面名称须为 1～100 个字符"),
             ScreenCommandError.InvalidNote => EndpointHelpers.BadRequest(result.Message ?? "说明无效"),
-            ScreenCommandError.InvalidDocument => Results.BadRequest(new { message = "画面格式无效", issues = result.Issues }),
+            ScreenCommandError.InvalidDocument => ApiProblem.BadRequest("画面格式无效", result.Issues),
             ScreenCommandError.EmptyDocument => EndpointHelpers.BadRequest("画面内容不能为空"),
             ScreenCommandError.Unreadable => EndpointHelpers.BadRequest("画面内容无法解析"),
             ScreenCommandError.AreaMissing => EndpointHelpers.BadRequest("区域不存在"),
             ScreenCommandError.AreaMismatch => EndpointHelpers.BadRequest(result.Message ?? "画面绑定了其他区域的测点"),
             ScreenCommandError.NotFound or ScreenCommandError.VersionNotFound => Results.NotFound(),
             ScreenCommandError.Conflict => Conflict(),
-            ScreenCommandError.ValidationFailed => Results.BadRequest(new { message = result.Message ?? "发布校验未通过", issues = result.Issues, warnings = result.Warnings }),
+            ScreenCommandError.ValidationFailed => ApiProblem.BadRequest(result.Message ?? "发布校验未通过", result.Issues, extra: [("warnings", result.Warnings)]),
             ScreenCommandError.FolderInvalid => EndpointHelpers.BadRequest(result.Message ?? "文件夹无效"),
             _ => EndpointHelpers.BadRequest(result.Message ?? "画面写入失败")
         };
     }
 
-    private static IResult Denied() => Results.Json(new { message = "需要该画面所属区域的配置权限" }, statusCode: StatusCodes.Status403Forbidden);
+    private static IResult Denied() => ApiProblem.FromStatus(403, "需要该画面所属区域的配置权限");
     private static async Task<IResult?> GuardAsync(HttpContext http, ConfigDbContext db, int id, CancellationToken ct)
     {
         var screen = await db.ProcessScreens.AsNoTracking().Where(x => x.Id == id).Select(x => new { x.AreaId }).FirstOrDefaultAsync(ct);
@@ -656,7 +652,7 @@ public static class ScreenEndpoints
         return layout?.Monitors.SelectMany(m => m.Regions)
             .Where(r => r.Kind == "screen" && r.ScreenId is > 0).Select(r => r.ScreenId!.Value).ToArray() ?? [];
     }
-    private static IResult Conflict() => Results.Conflict(new { message = "画面已被其他窗口修改，请重新打开并合并修改" });
+    private static IResult Conflict() => ApiProblem.Conflict("画面已被其他窗口修改，请重新打开并合并修改");
     internal static async Task<(IReadOnlyList<ScreenIssue> Issues, IReadOnlyList<ScreenIssue> Warnings)> ValidateReferencesAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct)
     {
         var publication = await Screens.ScreenPublication.PrepareAsync(db, document, selfId, ct);

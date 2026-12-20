@@ -6,6 +6,7 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
 using Scada.Server.External;
+using Scada.Server.Endpoints;
 
 namespace Scada.Server.Ai;
 
@@ -28,7 +29,7 @@ public static class AiScopeGuard
         {
             if (!ExternalApiKeyService.HasScope(scopes, need))
             {
-                return Results.Json(new { message = $"API 密钥缺少权限：{need}" }, statusCode: StatusCodes.Status403Forbidden);
+                return ApiProblem.FromStatus(403, $"API 密钥缺少权限：{need}");
             }
             return null;
         }
@@ -39,7 +40,7 @@ public static class AiScopeGuard
         http.Items[ApiKeyAuthenticationHandler.ScopesItemKey] = mapped;
         if (!ExternalApiKeyService.HasScope(mapped, need))
         {
-            return Results.Json(new { message = $"当前用户缺少权限：{need}" }, statusCode: StatusCodes.Status403Forbidden);
+            return ApiProblem.FromStatus(403, $"当前用户缺少权限：{need}");
         }
         return null;
     }
@@ -65,7 +66,7 @@ public sealed class AiRateLimitFilter(
             if (!keys.TryAcquire(key, out var retryAfter))
             {
                 http.Response.Headers.RetryAfter = retryAfter.ToString();
-                return Results.Json(new { message = "请求过于频繁" }, statusCode: StatusCodes.Status429TooManyRequests);
+                return ApiProblem.FromStatus(429, "请求过于频繁");
             }
             return await next(context);
         }
@@ -80,7 +81,7 @@ public sealed class AiRateLimitFilter(
             if (!Buckets.GetOrAdd(partition, _ => new Bucket()).TryAcquire(limit, out var retryAfter))
             {
                 http.Response.Headers.RetryAfter = retryAfter.ToString();
-                return Results.Json(new { message = "请求过于频繁" }, statusCode: StatusCodes.Status429TooManyRequests);
+                return ApiProblem.FromStatus(429, "请求过于频繁");
             }
         }
 

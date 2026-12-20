@@ -37,7 +37,7 @@ public static class ProcessUnitEndpoints
             var row = await db.ProcessUnits.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, row.AreaId))
-                return Results.Json(new { message = "需要该过程单元所属区域的配置权限" }, statusCode: StatusCodes.Status403Forbidden);
+                return ApiProblem.FromStatus(403, "需要该过程单元所属区域的配置权限");
             if (await db.RecipeTemplates.AnyAsync(x => x.UnitId == id, ct) || await db.ControlSequences.AnyAsync(x => x.UnitId == id, ct))
                 return EndpointHelpers.BadRequest("过程单元仍被配方模板或顺控绑定，不能删除");
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -64,7 +64,7 @@ public static class ProcessUnitEndpoints
         var areaId = request.AreaId;
         if (row is not null && row.AreaId != areaId) return EndpointHelpers.BadRequest("过程单元所属区域不能修改");
         if (!access.Has(Permission.Configure, areaId))
-            return Results.Json(new { message = "需要该过程单元所属区域的配置权限" }, statusCode: StatusCodes.Status403Forbidden);
+            return ApiProblem.FromStatus(403, "需要该过程单元所属区域的配置权限");
         if (!await db.Areas.AnyAsync(x => x.Id == areaId, ct)) return EndpointHelpers.BadRequest("区域不存在");
         var name = request.Name.Trim();
         if (await db.ProcessUnits.AnyAsync(x => x.AreaId == areaId && x.Name == name && x.Id != (id ?? 0), ct))
@@ -83,11 +83,7 @@ public static class ProcessUnitEndpoints
     }
 
     private static IResult RevisionConflict(ValidationIssue? issue) =>
-        Results.Conflict(new
-        {
-            message = ConfigRevision.ConflictMessage,
-            issues = new[] { (issue ?? new ValidationIssue(ConfigRevision.ConflictCode, ConfigRevision.Field, ConfigRevision.ConflictMessage)).ToApiIssue() }
-        });
+        ApiProblem.Conflict(ConfigRevision.ConflictMessage, new[] { (issue ?? new ValidationIssue(ConfigRevision.ConflictCode, ConfigRevision.Field, ConfigRevision.ConflictMessage)).ToApiIssue() });
 
     public static ProcessUnitView View(ProcessUnit x) => new(
         x.Id, x.AreaId, x.Name, x.Description, ProcessUnitRules.ParseModules(x.EquipmentModulesJson),

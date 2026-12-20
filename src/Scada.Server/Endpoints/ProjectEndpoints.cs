@@ -91,7 +91,7 @@ public static class ProjectEndpoints
                 var plan = ProjectPlanner.Build(a, b, mirror: true, ConflictResolution.Overwrite);
                 return Results.Ok(await ViewAsync(plan, null, http, factory, runtimeFactory, ct));
             }
-            catch (ProjectException ex) { return Results.Problem(ex.Message, statusCode: ex.Status); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         });
 
         group.MapPost("/versions/{id:int}/rollback/preview", (int id, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -102,7 +102,7 @@ public static class ProjectEndpoints
         group.MapPost("/versions/{id:int}/publish", async (int id, ProjectService service, CancellationToken ct) =>
         {
             try { return Results.Ok(await service.RetryPublishAsync(id, ct)); }
-            catch (ProjectException ex) { return Results.Problem(ex.Message, statusCode: ex.Status); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).Produces<ProjectPublishInfo>(200).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
     }
 
@@ -123,7 +123,7 @@ public static class ProjectEndpoints
                 request.PreviewToken, dryRun, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), "导入工程并发布", ct);
             return await RespondAsync(result, dryRun, "导入工程", http, factory, runtimeFactory, ct);
         }
-        catch (ProjectException ex) { return Results.Problem(ex.Message, statusCode: ex.Status); }
+        catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
     }
 
     private static async Task<IResult> RollbackAsync(int id, string? baseSha, string? previewToken, bool dryRun, HttpContext http,
@@ -140,7 +140,7 @@ public static class ProjectEndpoints
                 dryRun, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), $"回滚到配置版本 #{id}", ct);
             return await RespondAsync(result, dryRun, $"回滚到配置版本 #{id}", http, factory, runtimeFactory, ct);
         }
-        catch (ProjectException ex) { return Results.Problem(ex.Message, statusCode: ex.Status); }
+        catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
     }
 
     private static async Task<IResult> RespondAsync(ProjectApplyResult result, bool dryRun, string action, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)

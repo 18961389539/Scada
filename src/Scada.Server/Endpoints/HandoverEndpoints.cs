@@ -86,11 +86,11 @@ public static class HandoverEndpoints
                 var found = await db.ShiftHandovers.FirstOrDefaultAsync(x => x.Id == id, ct);
                 if (found is null) return Results.NotFound();
                 if (found.Status != ShiftHandoverStatus.Draft)
-                    return Results.Conflict(new { message = "该交班记录已提交，不能再覆盖为草稿" });
+                    return ApiProblem.Conflict("该交班记录已提交，不能再覆盖为草稿");
                 if (found.CreatedBy.Length > 0 && found.CreatedBy != user)
-                    return Results.Conflict(new { message = "只能编辑自己创建的草稿" });
+                    return ApiProblem.Conflict("只能编辑自己创建的草稿");
                 if (request.Version is long version && version != found.Version)
-                    return Results.Conflict(new { message = "草稿已被其他窗口更新，请刷新后重试" });
+                    return ApiProblem.Conflict("草稿已被其他窗口更新，请刷新后重试");
                 record = found;
                 record.Version += 1;
                 record.UpdatedTs = now;
@@ -134,11 +134,11 @@ public static class HandoverEndpoints
             var record = await db.ShiftHandovers.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (record is null) return Results.NotFound();
             if (record.Status != ShiftHandoverStatus.Draft)
-                return Results.Conflict(new { message = "该交班记录已提交，不能重复提交" });
+                return ApiProblem.Conflict("该交班记录已提交，不能重复提交");
             if (record.CreatedBy.Length > 0 && record.CreatedBy != user)
-                return Results.Conflict(new { message = "只能提交自己创建的草稿" });
+                return ApiProblem.Conflict("只能提交自己创建的草稿");
             if (record.Version != request.Version)
-                return Results.Conflict(new { message = "交班记录版本已变化，请刷新后重试" });
+                return ApiProblem.Conflict("交班记录版本已变化，请刷新后重试");
 
             var shiftName = Clean(request.ShiftName, 100);
             var areaName = Clean(request.AreaName, 100);
@@ -175,11 +175,11 @@ public static class HandoverEndpoints
             var record = await db.ShiftHandovers.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (record is null) return Results.NotFound();
             if (record.Status == ShiftHandoverStatus.Draft)
-                return Results.Conflict(new { message = "草稿尚未提交，不能签收" });
+                return ApiProblem.Conflict("草稿尚未提交，不能签收");
             if (record.Status == ShiftHandoverStatus.Accepted)
-                return Results.Conflict(new { message = "该交班记录已签收，不能重复签收" });
+                return ApiProblem.Conflict("该交班记录已签收，不能重复签收");
             if (record.Version != request.Version)
-                return Results.Conflict(new { message = "交班记录已有新版本，请刷新后按最新版本签收" });
+                return ApiProblem.Conflict("交班记录已有新版本，请刷新后按最新版本签收");
 
             var now = ScadaTime.NowMs();
             record.Status = ShiftHandoverStatus.Accepted;
@@ -220,7 +220,7 @@ public static class HandoverEndpoints
                 var found = await db.ShiftHandoverFollowUps.FirstOrDefaultAsync(x => x.Id == id, ct);
                 if (found is null) return Results.NotFound();
                 if (found.Status == ShiftHandoverFollowUpStatus.Closed)
-                    return Results.Conflict(new { message = "已关闭的跟进事项不能修改" });
+                    return ApiProblem.Conflict("已关闭的跟进事项不能修改");
                 record = found;
                 record.UpdatedBy = user;
                 record.UpdatedTs = now;
@@ -260,7 +260,7 @@ public static class HandoverEndpoints
             var record = await db.ShiftHandoverFollowUps.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (record is null) return Results.NotFound();
             if (record.Status == ShiftHandoverFollowUpStatus.Closed)
-                return Results.Conflict(new { message = "该跟进事项已关闭" });
+                return ApiProblem.Conflict("该跟进事项已关闭");
             var now = ScadaTime.NowMs();
             record.Status = ShiftHandoverFollowUpStatus.Closed;
             record.ClosedTs = now;

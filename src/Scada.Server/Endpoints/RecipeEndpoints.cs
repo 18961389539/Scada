@@ -46,7 +46,7 @@ public static class RecipeEndpoints
             var template = await db.RecipeTemplates.SingleOrDefaultAsync(x => x.Id == id, ct);
             if (template is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, template.AreaId)) return await Audit.ForbidAsync(http, $"删除配方模板 {template.Name}", "无该区域的配置权限", "RecipeTemplate", id);
-            if (await Busy(runtime, id, ct)) return Results.Conflict(new { message = "该模板的配方正在下发或待复核" });
+            if (await Busy(runtime, id, ct)) return ApiProblem.Conflict("该模板的配方正在下发或待复核");
             var count = await db.Recipes.CountAsync(x => x.TemplateId == id, ct);
             db.RecipeTemplates.Remove(template); // 配方与版本级联删除；下发记录保留
             Audit.Enqueue(db, http, $"删除配方模板 {template.Name}（含 {count} 个配方）", "RecipeTemplate", id, View(template), null);
@@ -85,7 +85,7 @@ public static class RecipeEndpoints
             if (recipe is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, template!.AreaId)) return await Audit.ForbidAsync(http, $"删除配方 {recipe.Name}", "无该区域的配置权限", "Recipe", id);
             if (await runtime.RecipeDownloads.AnyAsync(x => x.RecipeId == id && (x.Status == RecipeDownloadStatus.Running || x.Status == RecipeDownloadStatus.Pending), ct))
-                return Results.Conflict(new { message = "配方正在下发或待复核" });
+                return ApiProblem.Conflict("配方正在下发或待复核");
             db.Recipes.Remove(recipe);
             Audit.Enqueue(db, http, $"删除配方 {template.Name}/{recipe.Name}", "Recipe", id, new { recipe.Name, recipe.CurrentVersion }, null);
             await db.SaveChangesAsync(ct);
@@ -114,7 +114,7 @@ public static class RecipeEndpoints
                 return await Audit.ForbidAsync(http, $"发布配方 {recipe.Name} v{version}", "无该区域的配置权限", "Recipe", id);
             var row = await db.RecipeVersions.SingleOrDefaultAsync(x => x.RecipeId == id && x.Version == version, ct);
             if (row is null) return Results.NotFound();
-            if (row.Status != RecipeVersionStatus.Draft) return Results.Conflict(new { message = "仅草稿版本可发布" });
+            if (row.Status != RecipeVersionStatus.Draft) return ApiProblem.Conflict("仅草稿版本可发布");
             var parameters = RecipeService.Parameters(row, template);
             var tags = await db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
             if (ValidateParameters(parameters, tags) is string parameterError) return EndpointHelpers.BadRequest("发布失败：" + parameterError);
@@ -144,11 +144,11 @@ public static class RecipeEndpoints
             var access = await http.GetAccessAsync();
             if (!access.Has(Permission.Configure, template!.AreaId))
                 return await Audit.ForbidAsync(http, $"停用配方 {recipe.Name}", "无该区域的配置权限", "Recipe", id);
-            if (recipe.PublishedVersion is not int published) return Results.Conflict(new { message = "配方没有已发布版本" });
+            if (recipe.PublishedVersion is not int published) return ApiProblem.Conflict("配方没有已发布版本");
             if (await runtime.RecipeDownloads.AnyAsync(x => x.RecipeId == id && (x.Status == RecipeDownloadStatus.Running || x.Status == RecipeDownloadStatus.Pending), ct))
-                return Results.Conflict(new { message = "配方正在下发或待复核，不能停用" });
+                return ApiProblem.Conflict("配方正在下发或待复核，不能停用");
             if (await runtime.ProductionBatches.AnyAsync(x => x.RecipeId == id && (x.Status == ProductionBatchStatus.Starting || x.Status == ProductionBatchStatus.Running), ct))
-                return Results.Conflict(new { message = "配方有进行中的批次，不能停用" });
+                return ApiProblem.Conflict("配方有进行中的批次，不能停用");
             var now = ScadaTime.NowMs(); var user = http.User.GetUserName();
             var row = await db.RecipeVersions.SingleOrDefaultAsync(x => x.RecipeId == id && x.Version == published, ct);
             if (row is not null) { row.Status = RecipeVersionStatus.Retired; row.RetiredTs = now; row.RetiredBy = user; }
@@ -252,7 +252,7 @@ public static class RecipeEndpoints
             if (simulated.Count > 0 && !request.ConfirmSimulated)
             {
                 var names = string.Join("、", simulated);
-                return Results.BadRequest(new { message = $"以下参数当前为仿真值，无法作为正式配方上载：{names}", code = "recipe.simulated", parameters = simulated });
+                return ApiProblem.BadRequest($"以下参数当前为仿真值，无法作为正式配方上载：{names}", code: "recipe.simulated", extra: [("parameters", simulated)]);
             }
             var note = request.Note ?? "从现场上载";
             if (simulated.Count > 0)
@@ -279,7 +279,7 @@ public static class RecipeEndpoints
                 var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "recipe", id, RecipeFingerprint(template, recipe, version), RecipeService.Observation(check));
                 return Results.Ok(new { check.RecipeId, check.Version, check.DualApproval, ok = check.Ok, refusals = check.Refusals.ToList(), check.Parameters, check.LastDownload, confirmationChallenge = grant.Challenge, confirmationExpiresTs = grant.ExpiresTs });
             }
-            catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
         group.MapPost("/{id:int}/download", async (int id, RecipeDownloadRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, RecipeService recipes, BatchConfirmationStore confirmations, CancellationToken ct) =>
         {
@@ -295,7 +295,7 @@ public static class RecipeEndpoints
                 var download = await recipes.RequestAsync(id, version.Version, ControlEndpoints.Actor(http), ct, consumed.Observation);
                 return Results.Ok(DownloadView(download));
             }
-            catch (ControlWorkflowException ex) { return Results.Json(new { message = ex.Message }, statusCode: ex.Status); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/downloads", async (int? recipeId, int? before, bool? attentionOnly, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -334,11 +334,11 @@ public static class RecipeEndpoints
             var access = await http.GetAccessAsync();
             if (!access.Has(Permission.Control, d.AreaId))
                 return await Audit.ForbidAsync(http, $"核对配方下发 #{id}", "无该区域的控制权限", "RecipeDownload", id);
-            if (d.VerifyResolvedTs is not null) return Results.Conflict(new { message = "该下发记录的问题已关闭" });
+            if (d.VerifyResolvedTs is not null) return ApiProblem.Conflict("该下发记录的问题已关闭");
             var results = RecipeService.Results(d);
             var partiallyWritten = d.Status is RecipeDownloadStatus.Failed or RecipeDownloadStatus.Aborted && d.Written > 0;
             if (d.Status != RecipeDownloadStatus.PartiallyApplied && !partiallyWritten && !results.Any(x => x.Status == "unknown"))
-                return Results.Conflict(new { message = "仅部分下发或结果未知的记录需要人工核对" });
+                return ApiProblem.Conflict("仅部分下发或结果未知的记录需要人工核对");
             if (request.Result is not (RecipeVerifyResult.Matched or RecipeVerifyResult.Adjusted or RecipeVerifyResult.Unresolved or RecipeVerifyResult.Pending))
                 return EndpointHelpers.BadRequest("请选择核对结果");
             var note = request.Note?.Trim();
@@ -381,7 +381,7 @@ public static class RecipeEndpoints
             var d = await runtime.RecipeDownloads.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
             if (d is null) return Results.NotFound();
             if (!(await http.GetAccessAsync()).Has(Permission.Control, d.AreaId)) return await Audit.ForbidAsync(http, $"中止配方下发 #{id}", "无该区域的控制权限", "RecipeDownload", id);
-            return await recipes.AbortAsync(id, ControlEndpoints.Actor(http), ct) ? Results.Accepted() : Results.Conflict(new { message = "下发已结束" });
+            return await recipes.AbortAsync(id, ControlEndpoints.Actor(http), ct) ? Results.Accepted() : ApiProblem.Conflict("下发已结束");
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession().Produces<Dictionary<string, object?>>();
     }
 
@@ -454,8 +454,8 @@ public static class RecipeEndpoints
         var before = existing is null ? null : View(existing);
         if (existing is not null)
         {
-            if (existing.Revision != request.Revision) return Results.Conflict(new { message = "模板已被他人修改，请刷新" });
-            if (await Busy(runtime, existing.Id, ct)) return Results.Conflict(new { message = "该模板的配方正在下发或待复核，不能修改" });
+            if (existing.Revision != request.Revision) return ApiProblem.Conflict("模板已被他人修改，请刷新");
+            if (await Busy(runtime, existing.Id, ct)) return ApiProblem.Conflict("该模板的配方正在下发或待复核，不能修改");
             existing.Revision++;
         }
         var template = existing ?? db.RecipeTemplates.Add(new RecipeTemplate()).Entity;
@@ -497,7 +497,7 @@ public static class RecipeEndpoints
         object? before = null;
         if (existing is not null)
         {
-            if (existing.CurrentVersion != request.Version) return Results.Conflict(new { message = "配方已被他人修改，请刷新" });
+            if (existing.CurrentVersion != request.Version) return ApiProblem.Conflict("配方已被他人修改，请刷新");
             var prev = await db.RecipeVersions.AsNoTracking().SingleAsync(x => x.RecipeId == existing.Id && x.Version == existing.CurrentVersion, ct);
             before = new { existing.Name, existing.Description, version = prev.Version, values = RecipeService.Values(prev).ToDictionary(x => x.Key, x => x.Value) };
         }
