@@ -190,7 +190,7 @@ public static class HmiLayoutEndpoints
         return result.Error switch
         {
             HmiLayoutCommandError.NotFound => Results.NotFound(),
-            HmiLayoutCommandError.VersionNotFound => ApiProblem.NotFound(result.Message),
+            HmiLayoutCommandError.VersionNotFound => ApiProblem.NotFound(result.Message!),
             HmiLayoutCommandError.Conflict => Conflict(),
             _ => EndpointHelpers.BadRequest(result.Message ?? "")
         };

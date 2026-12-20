@@ -181,7 +181,7 @@ public static class ReportTemplateEndpoints
         return result.Error switch
         {
             ReportTemplateCommandError.NotFound => Results.NotFound(),
-            ReportTemplateCommandError.Conflict or ReportTemplateCommandError.DuplicateName => ApiProblem.Conflict(result.Message),
+            ReportTemplateCommandError.Conflict or ReportTemplateCommandError.DuplicateName => ApiProblem.Conflict(result.Message!),
             _ => EndpointHelpers.BadRequest(result.Message ?? "报表模板无效")
         };
     }

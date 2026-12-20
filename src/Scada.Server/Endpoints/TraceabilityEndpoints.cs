@@ -95,7 +95,7 @@ public static class TraceabilityEndpoints
                 await runtime.SaveChangesAsync(ct);
                 return TypedResults.Ok(status);
             }
-            catch (InvalidOperationException ex) { return TypedResults.Conflict(new { message = ex.Message }); }
+            catch (InvalidOperationException ex) { return ApiProblem.Conflict(ex.Message); }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapDelete("/jobs/{id:int}/scan", async Task<IResult> (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, TraceabilityService service, CancellationToken ct) =>
         {
@@ -114,8 +114,8 @@ public static class TraceabilityEndpoints
             bool? includeSimulated, bool? duplicateOnly, bool? repeatedOnly,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
-            if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
-            if (outcome.HasValue && !Enum.IsDefined(outcome.Value)) return TypedResults.BadRequest(new { message = "检验结果无效。" });
+            if (sn?.Length > 200 || from > to) return ApiProblem.BadRequest("序列号或时间范围无效。");
+            if (outcome.HasValue && !Enum.IsDefined(outcome.Value)) return ApiProblem.BadRequest("检验结果无效。");
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -154,8 +154,8 @@ public static class TraceabilityEndpoints
             Guid? attemptId, bool? pendingOnly, int? page, int? pageSize,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
-            if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
-            if (kind.HasValue && !Enum.IsDefined(kind.Value)) return TypedResults.BadRequest(new { message = "采集异常原因无效。" });
+            if (sn?.Length > 200 || from > to) return ApiProblem.BadRequest("序列号或时间范围无效。");
+            if (kind.HasValue && !Enum.IsDefined(kind.Value)) return ApiProblem.BadRequest("采集异常原因无效。");
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -205,9 +205,9 @@ public static class TraceabilityEndpoints
             IDbContextFactory<ConfigDbContext> factory, TraceabilityHistoryService history, CancellationToken ct) =>
         {
             if (sn.Length is < 1 or > 200 || from > to)
-                return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
+                return ApiProblem.BadRequest("序列号或时间范围无效。");
             if (beforeType?.Length > 50 || beforeEventKey?.Length > 100 || limit is < 1 or > TraceabilityHistoryService.MaxPageSize)
-                return TypedResults.BadRequest(new { message = "履历分页参数无效。" });
+                return ApiProblem.BadRequest("履历分页参数无效。");
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             var areas = (await db.Areas.AsNoTracking().ToListAsync(ct))
@@ -220,7 +220,7 @@ public static class TraceabilityEndpoints
         group.MapPost("/manual-records", async Task<IResult> (TraceabilityManualRecordRequest request, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
-            if (ValidateManual(request) is { } message) return TypedResults.BadRequest(new { message });
+            if (ValidateManual(request) is { } message) return ApiProblem.BadRequest(message);
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -233,13 +233,13 @@ public static class TraceabilityEndpoints
             {
                 var original = await runtime.TraceabilityRecords.AsNoTracking().SingleOrDefaultAsync(row => row.Id == originalId, ct);
                 if (original is null || original.Sn != sn)
-                    return TypedResults.BadRequest(new { message = "补录关联的原始记录不存在或 SN 不匹配。" });
+                    return ApiProblem.BadRequest("补录关联的原始记录不存在或 SN 不匹配。");
             }
             if (request.AttemptId is Guid attemptId)
             {
                 var attempt = await runtime.TraceabilityAttempts.AsNoTracking().SingleOrDefaultAsync(row => row.Id == attemptId, ct);
                 if (attempt is null || attempt.JobId != request.JobId || attempt.Sn is not null && attempt.Sn != sn)
-                    return TypedResults.BadRequest(new { message = "补录关联的采集尝试不存在或与任务/SN 不匹配。" });
+                    return ApiProblem.BadRequest("补录关联的采集尝试不存在或与任务/SN 不匹配。");
             }
             var row = new TraceabilityManualRecord
             {
@@ -261,7 +261,7 @@ public static class TraceabilityEndpoints
         group.MapGet("/manual-records", async Task<IResult> (string? sn, int? jobId, long? from, long? to, int? page, int? pageSize,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
-            if (sn?.Length > 200 || from > to) return TypedResults.BadRequest(new { message = "序列号或时间范围无效。" });
+            if (sn?.Length > 200 || from > to) return ApiProblem.BadRequest("序列号或时间范围无效。");
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -314,7 +314,7 @@ public static class TraceabilityEndpoints
         IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, TraceabilityService service, TraceabilityScannerHost scanners, IConfiguredSerialProfiles serialProfiles, CancellationToken ct)
     {
         if (request.SnTagIds is null || request.Fields is null || request.Fields.Any(field => field is null))
-            return TypedResults.BadRequest(new { message = "请选择 SN 寄存器并至少配置一个采集字段" });
+            return ApiProblem.BadRequest("请选择 SN 寄存器并至少配置一个采集字段");
         return await service.ExclusiveAsync<IResult>(async () =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -325,9 +325,9 @@ public static class TraceabilityEndpoints
             if (id.HasValue && !access.CanTag(Permission.Configure, job.TriggerTagId)) return await Audit.ForbidAsync(http, "配置追溯任务", "无权配置该追溯任务", "TraceabilityJob", id);
             if (!access.CanTag(Permission.Configure, request.TriggerTagId) || !access.CanTag(Permission.Control, request.TriggerTagId))
                 return await Audit.ForbidAsync(http, "配置追溯任务", "触发测点需要配置权限和控制权限", "Tag", request.TriggerTagId);
-            if (id.HasValue && job.Revision != request.Revision) return TypedResults.Conflict(new { message = "配置已变化，请重新加载后再保存。" });
+            if (id.HasValue && job.Revision != request.Revision) return ApiProblem.Conflict("配置已变化，请重新加载后再保存。");
             if (id.HasValue && await runtime.TraceabilityAttempts.AnyAsync(attempt => attempt.JobId == job.Id && attempt.ClosedTs == null, ct))
-                return TypedResults.Conflict(new { message = "有一次采集正在等待确认，不能更改其配置。" });
+                return ApiProblem.Conflict("有一次采集正在等待确认，不能更改其配置。");
             job.Name = request.Name?.Trim() ?? ""; job.Enabled = request.Enabled; job.TriggerTagId = request.TriggerTagId;
             job.SnSource = request.SnSource; job.SnFormat = request.SnFormat; job.ScanExpirySeconds = request.ScanExpirySeconds;
             job.DuplicateCheckEnabled = request.DuplicateCheckEnabled;
@@ -337,11 +337,11 @@ public static class TraceabilityEndpoints
             job.FieldsJson = JsonSerializer.Serialize(request.Fields, TraceabilityService.Json);
             job.ScannerOptionsJson = JsonSerializer.Serialize(request.Scanner ?? new(), TraceabilityService.Json);
             var errors = service.Validate(job);
-            if (errors.Count > 0) return TypedResults.BadRequest(new { message = string.Join(" ", errors) });
+            if (errors.Count > 0) return ApiProblem.BadRequest(string.Join(" ", errors));
             if (request.SnTagIds.Concat(request.Fields.Select(field => field.TagId)).Any(tagId => !access.CanTag(Permission.View, tagId)))
                 return await Audit.ForbidAsync(http, "配置追溯任务", "每个采集字段都需要查看权限", "TraceabilityJob", id);
             if (await db.TraceabilityJobs.AnyAsync(other => other.TriggerTagId == job.TriggerTagId && other.Id != job.Id, ct))
-                return TypedResults.Conflict(new { message = "该触发测点已分配给另一个追溯任务。" });
+                return ApiProblem.Conflict("该触发测点已分配给另一个追溯任务。");
             if (job.Enabled && job.SnSource is TraceabilitySnSource.Tcp or TraceabilitySnSource.Serial)
             {
                 var options = TraceabilityService.ScannerOptions(job);
@@ -353,13 +353,13 @@ public static class TraceabilityEndpoints
                         ? string.Equals(options.SerialPort, existing.SerialPort, StringComparison.OrdinalIgnoreCase)
                         : options.Port == existing.Port && options.TcpMode == existing.TcpMode &&
                             (options.TcpMode == TraceabilityTcpMode.Server || string.Equals(options.Host, existing.Host, StringComparison.OrdinalIgnoreCase));
-                    if (conflict) return TypedResults.Conflict(new { message = "该扫码枪连接已分配给另一个已启用的任务。" });
+                    if (conflict) return ApiProblem.Conflict("该扫码枪连接已分配给另一个已启用的任务。");
                 }
                 if (job.SnSource == TraceabilitySnSource.Serial)
                 {
                     var owners = await SerialPortOccupancyQuery.LoadAsync(db, serialProfiles, ct, exceptJobId: job.Id);
                     if (SerialPortOccupancy.Conflict(owners, options.SerialPort) is { } occupied)
-                        return TypedResults.Conflict(new { message = occupied });
+                        return ApiProblem.Conflict(occupied);
                 }
             }
             job.Revision = id.HasValue ? job.Revision + 1 : 1;
@@ -382,7 +382,7 @@ public static class TraceabilityEndpoints
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
             }
-            catch (DbUpdateConcurrencyException) { return TypedResults.Conflict(new { message = "配置已变化，请重新加载后再保存。" }); }
+            catch (DbUpdateConcurrencyException) { return ApiProblem.Conflict("配置已变化，请重新加载后再保存。"); }
             service.ResetScan(job.Id);
             var response = View(job, service, scanners, access);
             return id.HasValue ? TypedResults.Ok(response) : TypedResults.Created($"/api/traceability/jobs/{job.Id}", response);
