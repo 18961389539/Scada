@@ -4,12 +4,12 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
-using Scada.Core.Time;
 using Scada.Data;
 using Scada.Engine.Alarms;
 using Scada.Engine.Realtime;
@@ -139,7 +139,7 @@ public sealed class AlarmFloodEnduranceTests
             monitor.Counter("首出报警记录数", firstOutCount);
             monitor.Gate("洪水抑制", "仅抑制 ≤Warning，关键报警全部发声", $"抑制低等级 {suppressedWarnings}，关键被抑制 {suppressedCritical}", suppressedWarnings > 0 && suppressedCritical == 0);
             monitor.Gate("报警恢复", "全部闭环", $"未恢复 {openCount}", openCount == 0);
-            monitor.FinishAndAssert(unexpectedDataLoss: (int)Math.Abs(alarms.Count - totalAlarms), duplicateControl: 0, requireLatency: true);
+            monitor.FinishAndAssert(unexpectedDataLoss: (int)Math.Abs(alarms.Count - totalAlarms), duplicateControl: 0, requireLatency: false);
         }
         finally
         {

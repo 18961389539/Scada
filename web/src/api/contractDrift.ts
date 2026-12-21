@@ -33,6 +33,9 @@ import type {
   TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef
 } from './index'
 import type { KioskPlaylistRequest } from './kioskPlaylists'
+import type {
+  SystemHealthIssue, SystemHealthMetric, SystemHealthModule, SystemHealthOverview, SystemHealthReport
+} from './systemHealth'
 import type { ScreenSearchTermRow, ScreenTagIndexRow } from './screens'
 import type {
   ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
@@ -43,6 +46,11 @@ import type {
   SerialProfileReferences, SerialProfileReferenceTask
 } from './serialProfiles'
 import type { ObjectTemplateDocument } from './objectTemplates'
+import type {
+  TagDiagnosticsAlarmState, TagDiagnosticsArchiveState, TagDiagnosticsExport, TagDiagnosticsFaultItem,
+  TagDiagnosticsFaultKind, TagDiagnosticsFaultSummary, TagDiagnosticsSample, TagDiagnosticsSession,
+  TagDiagnosticsSnapshot, TagDiagnosticsStage, TagDiagnosticsTrackRequest, TagDiagnosticsWebPush
+} from './tagDiagnostics'
 import type { CommandApprovalInfo, CommandFeedbackEntry, CommandTrackingStatus } from './commandTypes'
 import type { ControlCheck } from './control'
 import type {
@@ -325,4 +333,21 @@ export type ContractDrift = [
   NoDrift<Drift<ShiftSettlementCompareResult, Schema['ShiftSettlementCompareResult']>>,
   NoDrift<Drift<CalcJobExecution, Schema['CalcJobExecution']>>,
   NoDrift<Drift<SpcSamplingMode, Schema['SpcSamplingMode']>>,
+  NoDrift<Drift<TagDiagnosticsFaultKind, Schema['TagDiagnosticsFaultKind']>>,
+  NoDrift<Drift<TagDiagnosticsSample, Schema['TagDiagnosticsSample']>>,
+  NoDrift<Drift<TagDiagnosticsStage, Schema['TagDiagnosticsStage']>>,
+  NoDrift<Drift<TagDiagnosticsSession, Schema['TagDiagnosticsSession']>>,
+  NoDrift<Drift<TagDiagnosticsWebPush, Schema['TagDiagnosticsWebPush']>>,
+  NoDrift<Drift<TagDiagnosticsArchiveState, Schema['TagDiagnosticsArchiveState']>>,
+  NoDrift<Drift<TagDiagnosticsAlarmState, Schema['TagDiagnosticsAlarmState']>>,
+  NoDrift<Drift<TagDiagnosticsFaultItem, Schema['TagDiagnosticsFaultItem']>>,
+  NoDrift<Drift<TagDiagnosticsFaultSummary, Schema['TagDiagnosticsFaultSummary']>>,
+  NoDrift<Drift<TagDiagnosticsSnapshot, Schema['TagDiagnosticsSnapshot']>>,
+  NoDrift<Drift<TagDiagnosticsTrackRequest, Schema['TagDiagnosticsTrackRequest']>>,
+  NoDrift<Drift<TagDiagnosticsExport, Schema['TagDiagnosticsExport']>>,
+  NoDrift<Drift<SystemHealthMetric, Schema['SystemHealthMetric']>>,
+  NoDrift<Drift<SystemHealthIssue, Schema['SystemHealthIssue']>>,
+  NoDrift<Drift<SystemHealthModule, Schema['SystemHealthModule']>>,
+  NoDrift<Drift<SystemHealthOverview, Schema['SystemHealthOverview']>>,
+  NoDrift<Drift<SystemHealthReport, Schema['SystemHealthReport']>>,
 ]

@@ -35,7 +35,7 @@ public class ScreenValidationService
 
     public async Task<ScreenValidationResult> ValidateAsync(
         ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken cancellationToken,
-        AccessContext? access = null, ScreenLibraryOverride? libraryOverride = null)
+        AccessContext? access = null)
     {
         var watch = Stopwatch.StartNew();
         var items = new List<ScreenValidationItem>();
@@ -45,7 +45,7 @@ public class ScreenValidationService
         try
         {
             var tags = await db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, cancellationToken);
-            var publication = await ScreenPublication.PrepareAsync(db, document, selfId, cancellationToken, libraryOverride, access);
+            var publication = await ScreenPublication.PrepareAsync(db, document, selfId, cancellationToken, access: access);
             expanded = publication.Document;
             AddClassified(items, publication.Issues, document, tags, warning: false);
             AddClassified(items, publication.Warnings, document, tags, warning: true);
@@ -79,7 +79,8 @@ public class ScreenValidationService
             // 规则半途失败时不保留不完整的结果，只保留一条明确的失败项。
             if (items.Count > before) items.RemoveRange(before, items.Count - before);
             var rule = ScreenValidationRules.Get(ruleId);
-            items.Add(new(rule.Id, rule.Title, rule.Severity, "", $"检查项“{rule.Title}”执行失败：{ex.Message}"));
+            // 检查项本身执行失败必须阻断发布，因此固定记为错误等级，而不是沿用该规则平时的警告等级。
+            items.Add(new(rule.Id, rule.Title, ScreenValidationSeverities.Error, "", $"检查项“{rule.Title}”执行失败：{ex.Message}"));
         }
     }
 

@@ -9,6 +9,7 @@ using Scada.Core.Options;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Server.Auth;
+using Scada.Server.Screens;
 using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
@@ -386,7 +387,7 @@ public static class ScreenEndpoints
         group.MapPost("/validate", async (ScreenDocument document, int? screenId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenValidationService validator, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            // issues / warnings 保留旧结构供既有调用方读取；results 为带规则编号与等级的统一明细，duringsMs 为本次检查耗时。
+            // issues / warnings 保留旧结构供既有调用方读取；results 为带规则编号与等级的统一明细，durationMs 为本次检查耗时。
             var result = await validator.ValidateAsync(db, document, screenId, ct, await http.GetAccessAsync());
             return Results.Ok(new { issues = result.Issues, warnings = result.Warnings, results = result.Items, durationMs = result.DurationMs });
         }).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery();
@@ -456,10 +457,10 @@ public static class ScreenEndpoints
             });
         }).RequireAuthorization(AccessPolicies.Configure);
         group.MapPost("/{id:int}/publish", (int id, ScreenRevisionRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenCommandService screens, CancellationToken ct) =>
-            PublishAsync(id, request.Revision, null, request.Note, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+            PublishAsync(id, request.Revision, null, request.Note, request.ConfirmWarnings, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/rollback", (int id, ScreenRollbackRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenCommandService screens, CancellationToken ct) =>
-            PublishAsync(id, request.Revision, request.TargetRevision, request.Note, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+            PublishAsync(id, request.Revision, request.TargetRevision, request.Note, false, http, factory, runtimeFactory, screens, ct)).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         // 运行端异常上报：只写健康摘要与审计，不改变画面配置；同一画面同类异常由服务端节流。
         group.MapPost("/{id:int}/runtime-report", async (int id, ScreenRuntimeReportRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenRuntimeHealth health, CancellationToken ct) =>
@@ -522,7 +523,7 @@ public static class ScreenEndpoints
             Screens.ScreenActions.ExecuteAsync(id, nodeId, request, http, factory, commands, momentary, ct)).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
     }
 
-    private static async Task<IResult> PublishAsync(int id, int revision, int? targetRevision, string? note, HttpContext http,
+    private static async Task<IResult> PublishAsync(int id, int revision, int? targetRevision, string? note, bool confirmWarnings, HttpContext http,
         IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenCommandService screens, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -530,13 +531,14 @@ public static class ScreenEndpoints
         var current = await db.ProcessScreens.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (current is null) return Results.NotFound();
         if (!Screens.ScreenAreaRules.CanEdit(await http.GetAccessAsync(), current.AreaId)) return Denied();
-        var result = await screens.PublishAsync(db, runtime, id, revision, targetRevision, note, http.User.GetUserName(), http.User.GetUserId(), ct, await http.GetAccessAsync());
+        var result = await screens.PublishAsync(db, runtime, id, revision, targetRevision, note, http.User.GetUserName(), http.User.GetUserId(), ct,
+            await http.GetAccessAsync(), confirmWarnings: confirmWarnings);
         if (result.Success)
         {
             var warning = result.SnapshotFailed
                 ? "运行画面已更新，但自动创建配置快照失败，请在工程管理中手动创建快照；详情见系统告警"
                 : (string?)null;
-            return Results.Ok(new { result.Screen!.Id, result.Screen.Revision, result.Screen.PublishedRevision, versionId = result.ConfigVersionId, warning, warnings = result.Warnings });
+            return Results.Ok(new { result.Screen!.Id, result.Screen.Revision, result.Screen.PublishedRevision, versionId = result.ConfigVersionId, warning, warnings = result.Warnings, validation = result.Validation });
         }
         return MapWrite(result);
     }
@@ -600,7 +602,11 @@ public static class ScreenEndpoints
             ScreenCommandError.AreaMismatch => EndpointHelpers.BadRequest(result.Message ?? "画面绑定了其他区域的测点"),
             ScreenCommandError.NotFound or ScreenCommandError.VersionNotFound => Results.NotFound(),
             ScreenCommandError.Conflict => Conflict(),
-            ScreenCommandError.ValidationFailed => ApiProblem.BadRequest(result.Message ?? "发布校验未通过", result.Issues, extra: [("warnings", result.Warnings)]),
+            ScreenCommandError.ValidationFailed => ApiProblem.BadRequest(result.Message ?? "发布校验未通过", result.Issues,
+                "validation_failed", ("warnings", result.Warnings), ("validation", result.Validation)),
+            ScreenCommandError.WarningsUnconfirmed => ApiProblem.Create(StatusCodes.Status409Conflict, "warnings_require_confirmation",
+                result.Message ?? "发布前检查存在警告项，确认后才能发布新版本", ScadaErrorCategory.Business, null,
+                extra: [("warnings", result.Warnings), ("validation", result.Validation)]),
             ScreenCommandError.FolderInvalid => EndpointHelpers.BadRequest(result.Message ?? "文件夹无效"),
             _ => EndpointHelpers.BadRequest(result.Message ?? "画面写入失败")
         };
@@ -657,8 +663,9 @@ public static class ScreenEndpoints
     private static IResult Conflict() => ApiProblem.Conflict("画面已被其他窗口修改，请重新打开并合并修改");
     internal static async Task<(IReadOnlyList<ScreenIssue> Issues, IReadOnlyList<ScreenIssue> Warnings)> ValidateReferencesAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct, Scada.Core.Security.AccessContext? access = null)
     {
-        var publication = await Screens.ScreenPublication.PrepareAsync(db, document, selfId, ct, access: access);
-        return (publication.Issues, publication.Warnings);
+        var validator = new ScreenValidationService();
+        var result = await validator.ValidateAsync(db, document, selfId, ct, access);
+        return (result.Issues, result.Warnings);
     }
     private static void AuditAction(RuntimeDbContext runtime, HttpContext http, string action) => runtime.OperationLogs.Add(new OperationLog
     {

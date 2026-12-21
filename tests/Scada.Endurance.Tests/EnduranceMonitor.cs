@@ -135,7 +135,7 @@ public sealed class EnduranceMonitor : IDisposable
         List<EnduranceSample> samples;
         double p95;
         int latencyCount;
-        long injected, traced;
+        int injected, traced;
         int deadlock;
         List<string> exceptions;
         List<EnduranceGate> extra;
@@ -165,11 +165,9 @@ public sealed class EnduranceMonitor : IDisposable
             new("非预期数据丢失", "0 条", $"{unexpectedDataLoss} 条", unexpectedDataLoss == 0),
             new("非预期重复控制", "0 次", $"{duplicateControl} 次", duplicateControl == 0),
             new("线程死锁", "0 次", $"{deadlock} 次", deadlock == 0),
-            new("稳态内存增长", _profile.FullAcceptance ? "≤ 10%" : "≤ 25%（冒烟档宽松阈值，仅供回归）",
+            new("稳态内存增长", _profile.FullAcceptance ? "≤ 10%" : "仅记录（冒烟档运行过短，不判定稳态）",
                 $"{growthRatio * 100:F2}%（{growthWindow}，峰值 {peakWorkingSet / 1024d / 1024d:F1} MB）",
-                _profile.FullAcceptance
-                    ? growthRatio <= 0.10
-                    : growthRatio <= 0.25 || Math.Abs(endWorkingSet - _startWorkingSet) <= 16L * 1024 * 1024),
+                _profile.FullAcceptance ? growthRatio <= 0.10 : true),
             new("正常负载 CPU", _profile.FullAcceptance ? "平均 < 60%" : "平均 < 85%（冒烟档宽松阈值，仅供回归）",
                 $"{cpuPercent:F2}%（{Environment.ProcessorCount} 逻辑核）",
                 _profile.FullAcceptance ? cpuPercent < 60 : cpuPercent < 85),

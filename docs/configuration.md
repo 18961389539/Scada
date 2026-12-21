@@ -225,6 +225,15 @@
 | `BusBacklogWarn` | `10_000` | — | — |
 | `RealtimeBusHistoryWaitMs` | `（无）` | — | 历史队列满之后，历史侧再等多久（毫秒）才拒收。0 = 发布方立即拒收并计入 HistoryRejected。 配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回； 时限内能补进历史队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。 |
 | `RealtimeHeartbeatMs` | `5000` | ✓ | 常值点周期校准（轻量心跳）间隔毫秒：采集在数值/质量不变时不推总线，缓存时间戳仍随采样推进； 推送侧按此周期把时间戳已推进的常值点补发给界面，刷新新鲜度。0 关闭。 |
+| `RealtimeMaxSubscribeBatchSize` | `500` | ✓ | 单次 `Subscribe`/`Unsubscribe` 请求允许的最大测点数，超限返回包含 `realtime_subscribe_batch_too_large` / `realtime_unsubscribe_batch_too_large` 的明确错误；客户端默认按同值分批并逐批确认。 |
+| `RealtimeMaxSnapshotBatchSize` | `500` | ✓ | 单次 `Snapshot` 请求允许的最大测点数，超限返回包含 `realtime_snapshot_batch_too_large` 的明确错误；客户端默认按同值分批，最多 2 批并行、单批 5 秒超时、失败最多重试 3 次。 |
+
+### SystemHealth
+
+| 配置键 | 默认值 | 配置文件 | 说明 |
+|---|---|---|---|
+| `SystemHealthRefreshSeconds` | `5` | ✓ | 统一运行健康中心页面默认刷新间隔（秒），1–300；页面可临时调整，首次访问未保存偏好时采用该值。 |
+| `SystemHealthModuleTimeoutMs` | `2000` | ✓ | 统一运行健康中心单个模块采集超时（毫秒），50–30000；超时的模块标记为 timeout，其他模块仍正常展示。 |
 
 ### Control
 

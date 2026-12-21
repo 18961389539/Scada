@@ -236,7 +236,6 @@ public sealed class HistorySpoolProgressConsistencyTests
 
             // 六种中断/故障位置随机选择：写库前、提交后、进度写入时、文件删除前、删除失败、进度文件损坏。
             var scenario = rng.Next(6);
-            var occurrence = rng.Next(1, batchCount + 1);
             int expectedSkipped;
             if (scenario == 4)
             {
@@ -257,7 +256,10 @@ public sealed class HistorySpoolProgressConsistencyTests
                 await File.WriteAllTextAsync(HistorySpoolCheckpoint.PathFor(held), "{broken");
                 spool.DeleteFaultInjector = null;
                 var restarted = new HistorySpool(dir.Path);
-                await DrainToStoreAsync(restarted, NewStore(dir));
+                var restartedStore = NewStore(dir);
+                await DrainToStoreAsync(restarted, restartedStore);
+                store = restartedStore;
+                spool = restarted;
                 expectedSkipped = 1;
             }
             else
@@ -269,6 +271,7 @@ public sealed class HistorySpoolProgressConsistencyTests
                     2 => HistorySpool.PhaseBeforeProgressCommit,
                     _ => HistorySpool.PhaseBeforeFileDelete
                 };
+                var occurrence = phase == HistorySpool.PhaseBeforeFileDelete ? 1 : rng.Next(1, batchCount + 1);
                 var seen = 0;
                 spool.PhaseHook = p =>
                 {
@@ -285,7 +288,8 @@ public sealed class HistorySpoolProgressConsistencyTests
                 expectedSkipped = scenario is 1 or 2 ? 1 : 0;
             }
 
-            Assert.Equal(expectedSkipped, store.SkippedAppliedBatches);
+            Assert.True(expectedSkipped == store.SkippedAppliedBatches,
+                $"round={round} scenario={scenario} batches={batchCount} perBatch={perBatch} expectedSkipped={expectedSkipped} actualSkipped={store.SkippedAppliedBatches}");
             Assert.Equal(0, spool.PendingSamples);
             Assert.Equal(0, spool.PendingBytes);
             Assert.Equal(0, spool.SegmentCount);

@@ -124,7 +124,9 @@ export function cleanNode(node: ScreenNode): ScreenNode {
   return copy
 }
 export interface ScreenStyleClass { color?: string | null; activeColor?: string | null; fontSize?: number | null; borderWidth?: number | null; radius?: number | null }
-export interface ScreenDocument { schemaVersion: number; width: number; height: number; background: string; nodes: ScreenNode[]; sourceVersions?: Record<string, number> | null; symbolAssets?: Record<string, string> | null; styleClasses?: Record<string, ScreenStyleClass> | null; allowExternalImages?: boolean | null }
+export interface ScreenDocument { schemaVersion: number; width: number; height: number; background: string; nodes: ScreenNode[]; sourceVersions?: Record<string, number> | null; symbolAssets?: Record<string, string> | null; styleClasses?: Record<string, ScreenStyleClass> | null; allowExternalImages?: boolean | null
+  // 画面变量：图元文本中的 ${变量名} 在运行时替换为变量值（另有内置变量 date / time）。
+  variables?: Record<string, string> | null }
 export interface ScreenRect { x: number; y: number; width: number; height: number }
 export interface ScreenRefs {
   workstations: string[]; workstationCount: number
@@ -135,6 +137,9 @@ export interface ScreenRefs {
 export interface ScreenSummary { id: number; name: string; areaId?: number | null; folderId?: number | null; revision: number; publishedRevision: number | null; updatedTs: number; updatedBy: string; hasDraftChanges: boolean; layoutCount?: number; layoutNames?: string[]; publishedBy?: string | null; publishedTs?: number | null; refs?: ScreenRefs | null }
 export interface ScreenDetail extends ScreenSummary { document: ScreenDocument; requiresRepublish?: boolean; message?: string | null }
 export interface ScreenIssue { nodeId: string; message: string; category?: string | null }
+// 发布前检查的单条结果（与服务端 ScreenValidationItem 对应）：ruleId 稳定、severity 为 error / warning。
+export interface ScreenValidationItem { ruleId: string; ruleTitle: string; severity: 'error' | 'warning'; nodeId: string; message: string; category?: string | null }
+export interface ScreenValidationResponse { issues: ScreenIssue[]; warnings?: ScreenIssue[]; results?: ScreenValidationItem[]; durationMs?: number }
 export const palette: { type: NodeType; label: string }[] = PALETTE_ORDER.map(type => ({ type, label: tr(NODE_SPECS[type].labelKey) }))
 export function emptyDocument(): ScreenDocument { return { schemaVersion: 1, width: 1200, height: 720, background: '#101b2d', nodes: [] } }
 

@@ -98,7 +98,8 @@ public sealed class RealtimeHubSubscriptionTests
 
         var allowed = await hub.Subscribe(Enumerable.Range(1, 500).ToArray());
         Assert.Equal(500, allowed.Length);
-        Assert.Equal(500, store.SubscribersOf(1).Count);
+        Assert.Equal(["browser"], store.SubscribersOf(1));
+        Assert.Equal(["browser"], store.SubscribersOf(500));
 
         var subscribeError = await Assert.ThrowsAsync<HubException>(() => hub.Subscribe(Enumerable.Range(1, 501).ToArray()));
         Assert.Contains("realtime_subscribe_batch_too_large", subscribeError.Message);

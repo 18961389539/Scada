@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
+using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
@@ -514,7 +515,7 @@ public sealed class MomentaryPersistenceTests
             try
             {
                 if (gate is not null) await gate.WaitAsync(cancellationToken);
-                return new CommandExecutionResult(true, "ok", value);
+                return new CommandExecutionResult(true, "ok", value, GatewayCommandOutcome.Confirmed);
             }
             catch (OperationCanceledException)
             {

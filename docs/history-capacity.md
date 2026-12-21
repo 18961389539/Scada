@@ -92,6 +92,14 @@ SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐�
 - 补传期间活跃分段保持不可变，实时写入滚动到新分段，`AppendAsync` 不被长时间补传阻塞；本轮排空完后再检查新分段继续追传。
 - 验收覆盖：10 GiB 级积压补传内存增量峰值不超过 256 MiB、样本计数与原始数据一致、取消后重启断点续传、损坏段/截断尾部/超长行不阻塞其他可恢复数据、补传期间实时写入持续落盘。对应测试见 `HistorySpoolStreamingDrainTests` 与 `HistoryReliabilityTests`。
 
+### 补传中断后的进度一致性
+
+- 分段文件名带单调序号和一次性随机后缀（`history-spool-{序号}-{8位随机}.ndjson`），删除后重启不会复用旧段路径，避免旧断点/备份误配到新段。每个暂存批次以信封 `{"v":1,"id":"<批次编号>","samples":[...]}` 落盘，批次编号在首次写入时确定并随备份/主备同步保留；旧版原始数组行按行内容 SHA-256 派生稳定的 `legacy-*` 编号。
+- 数据库月库新增 `HistoryAppliedBatch(BatchId, AppliedAt)` 批次账本表，与样本写入在同一 SQLite 事务内提交；补传命中已应用批次时整批跳过并计入 `SkippedAppliedBatches`。账本只按 `BatchId` 判断批次级幂等，不改动样本表 `(TagId, Ts)` 主键与既有质量覆盖/批内 `KeepLastPerTimestamp` 规则，同一测点同一时间的合法新批次仍按原规则参与落库。
+- 每批数据库提交成功后立即原子持久化断点（临时文件刷盘 + 替换正式文件并保留上一版 `.bak`），只有断点落盘成功才推进内存断点并扣减待补传计数；断点写入失败停止本轮并从最近可靠断点恢复，不会出现“计数已减、进度未存”。
+- 中断矩阵由 `HistorySpoolProgressConsistencyTests` 覆盖：写库前中断重新补传；提交后或进度写入时中断自动恢复最近断点并由批次账本去重；文件删除前中断保留原始分段且不重复落库；删除失败记录可见告警（`DeleteFailures`/`LastDeleteError`）并继续处理其他分段、后续周期只重试删除；主断点损坏自动回退 `.bak`。另有 100 轮随机中断/删除失败/断点损坏测试，要求有效数据丢失为 0、非预期重复为 0。
+- 写入服务约每 60 秒调用 `ReconcilePendingCounts()`，按磁盘分段与断点重新扫描并校正内存待补传计数，偏差记录告警并计入 `SpoolPendingCorrections`；诊断同时暴露 `SpoolDeleteFailures` 与 `SpoolPendingCorrections`。
+
 ## 容量与告警
 
 系统健康页展示历史库、聚合库、WAL/SHM、暂存和其他文件的分项实际占用、独立历史磁盘可用量、

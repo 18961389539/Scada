@@ -8,13 +8,13 @@ using Microsoft.Extensions.Options;
 using Scada.Collector;
 using Scada.Collector.Modbus;
 using Scada.Collector.Simulation;
+using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Simulation;
-using Scada.Core.Time;
 using Scada.Engine.Realtime;
 
 namespace Scada.Endurance.Tests;
@@ -38,7 +38,7 @@ public sealed class NetworkInterruptionTests
             Id = 1,
             Name = "PLC-TCP-1",
             Enabled = true,
-            Protocol = ProtocolType.ModbusTcp,
+            Protocol = Scada.Core.Enums.ProtocolType.ModbusTcp,
             Host = "127.0.0.1",
             Port = slave.Port,
             StationNumber = 1,

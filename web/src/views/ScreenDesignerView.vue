@@ -184,28 +184,11 @@
     </el-dialog>
     <ScreenVersionsDialog v-if="!embedded && !loading && !loadError" v-model="versionsVisible" :screen-id="id" :revision="revision" :published-revision="publishedRevision" :dirty="dirty" :busy="busy" :current-document="document" @busy="setVersionsBusy" @rolled-back="applyRollback" />
     <el-dialog v-model="previewVisible" :title="$t('screenDesignerView.previewTitle', [name])" width="94%" destroy-on-close><ScreenRuntime v-if="previewVisible" :preview-document="document" :preview-name="name" /></el-dialog>
-    <el-dialog v-model="issuesVisible" :title="$t('screenDesignerView.screenCheckResults')" width="560px" data-test="designer-issues">
-      <el-alert v-if="issuesError" :title="issuesError" type="error" :closable="false" show-icon data-test="designer-issues-error" />
-      <template v-else>
-        <el-result v-if="!issues.length && !warnings.length" icon="success" :title="$t('screenDesignerView.validationPassed')" :sub-title="$t('screenDesignerView.validationPassedHint')" />
-        <template v-else>
-          <p class="muted tiny" data-test="designer-issues-summary">{{ $t('publishValidation.prePublishSummary', [issues.length, warnings.length]) }}</p>
-          <section v-if="issues.length" class="issue-section">
-            <h4>{{ $t('publishValidation.blocking', [issues.length]) }}</h4>
-            <div v-for="group in issueGroups" :key="group.category" class="issue-category" :data-category="group.category">
-              <h5>{{ $t(categoryLabelKeys[group.category]) }}（{{ group.issues.length }}）</h5>
-              <ul class="issue-list"><li v-for="(issue, i) in group.issues" :key="i" :data-category="group.category"><button @click="focusIssue(issue)">{{ issueLabel(issue.nodeId) }}</button>：{{ issue.message }}</li></ul>
-            </div>
-          </section>
-          <section v-if="warnings.length" class="issue-section" data-test="designer-warnings">
-            <h4>{{ $t('publishValidation.warnings', [warnings.length]) }}</h4>
-            <div v-for="group in warningGroups" :key="group.category" class="issue-category" :data-category="group.category">
-              <h5>{{ $t(categoryLabelKeys[group.category]) }}（{{ group.issues.length }}）</h5>
-              <ul class="issue-list"><li v-for="(warning, i) in group.issues" :key="'w' + i" :data-category="group.category"><button @click="focusIssue(warning)">{{ issueLabel(warning.nodeId) }}</button>：{{ warning.message }}</li></ul>
-            </div>
-          </section>
-          <p class="muted tiny" data-test="designer-issues-hint">{{ $t('screenDesignerView.selectAnItemToLocateTheShapeOnTheCanvas') }}</p>
-        </template>
+    <el-dialog v-model="issuesVisible" :title="$t('screenDesignerView.screenCheckResults')" width="600px" data-test="designer-issues">
+      <ScreenValidationPanel :results="validationResults" :error="issuesError" :checking="validating" :duration-ms="validationDurationMs" :issue-label="issueLabel" @locate="focusIssue" />
+      <template #footer>
+        <el-button data-test="designer-recheck" :loading="validating" @click="validate">{{ $t('publishValidation.recheck') }}</el-button>
+        <el-button type="primary" @click="issuesVisible = false">{{ $t('publishValidation.close') }}</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="publishDiffVisible" :title="$t('screenUx.publishDiffTitle')" width="560px" data-test="designer-publish-diff" @closed="settlePublishDiff(false)">
@@ -274,6 +257,7 @@ import ScreenCanvas from '../components/ScreenCanvas.vue'
 import PalettePreview from '../components/PalettePreview.vue'
 import ScreenPropertiesPanel from '../components/ScreenPropertiesPanel.vue'
 import ScreenRuntime from '../components/ScreenRuntime.vue'
+import ScreenValidationPanel from '../components/ScreenValidationPanel.vue'
 import ScreenVersionsDialog from '../components/ScreenVersionsDialog.vue'
 import { ArrowDown, ArrowUp, Close, Hide, Lock, Menu as MenuIcon, Operation, Setting, Unlock, View } from '@element-plus/icons-vue'
 import { useScreenDesigner } from '../composables/useScreenDesigner'
@@ -286,11 +270,9 @@ const props = withDefaults(defineProps<{ embedded?: boolean; modelValue?: Screen
 const emit = defineEmits<{ 'update:modelValue': [document: ScreenDocument]; save: [] }>()
 // 用户符号来自服务端，调色板预览不能直接交给 v-html；内置符号同样是常量也一并过白名单，避免新增来源时漏网。
 function safeSvg(svg: string | null | undefined): string { return sanitizeSvgForRender(svg) ?? '' }
-const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issues, warnings, issuesError, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp } = useScreenDesigner(props, emit)
+const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp } = useScreenDesigner(props, emit)
 
-// 发布前检查按固定分类集中列出：阻断项与提醒共用同一套分组与定位交互。
-const issueGroups = computed(() => groupPublishIssues(issues.value))
-const warningGroups = computed(() => groupPublishIssues(warnings.value))
+// 发布提醒确认框按固定分类集中列出；检查结果弹窗由 ScreenValidationPanel 按规则编号分组并支持双击定位。
 const pendingWarningGroups = computed(() => groupPublishIssues(pendingWarnings.value))
 const categoryLabelKeys: Record<PublishIssueCategory, string> = {
   'missing-binding': 'publishValidation.categoryMissingBinding',

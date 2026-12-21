@@ -7176,6 +7176,253 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tags/{id}/diagnostics/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagDiagnosticsSnapshot"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete: {
+            parameters: {
+                query?: {
+                    sessionId?: string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/{id}/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    sessionId?: string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagDiagnosticsSnapshot"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/{id}/diagnostics/track": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TagDiagnosticsTrackRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagDiagnosticsSnapshot"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagDiagnosticsSnapshot"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/{id}/diagnostics/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TagDiagnosticsExport"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calculated-tags": {
         parameters: {
             query?: never;
@@ -10989,6 +11236,294 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["HandoverRecordView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceReport"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/reports/{id}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ProjectAcceptanceRecheckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceReport"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceReportSummary"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceComparison"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/reports/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    format?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/pdf": string;
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/write-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceWriteTestReport"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProjectAcceptanceWriteTestRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceWriteTestReport"];
                     };
                 };
             };
@@ -16171,6 +16706,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/audit-dead-letters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List quarantined corrupt audit records (system administrators only) */
+        get: operations["ListAuditDeadLetters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/audit-dead-letters/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Repair and replay one quarantined audit record with the original outbox row as idempotency key */
+        post: operations["ReplayAuditDeadLetter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -20739,6 +21308,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system-health/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Unified runtime health overview with per-module sampling times and isolated timeouts */
+        get: operations["GetSystemHealthOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system-health/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export a diagnostic health report; sensitive configuration stays redacted for non-system users */
+        get: operations["ExportSystemHealthReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/maintenance/backups": {
         parameters: {
             query?: never;
@@ -22787,6 +23390,30 @@ export interface components {
         };
         AssignmentsRequest: {
             assignments: components["schemas"]["AssignmentItem"][];
+        };
+        AuditDeadLetter: {
+            /** Format: int64 */
+            id?: number | string;
+            /** Format: int64 */
+            sourceId?: number | string;
+            payload?: string;
+            errorMessage?: string;
+            /** Format: int64 */
+            failedTs?: number | string;
+            /** Format: int32 */
+            retryCount?: number | string;
+            resolved?: boolean;
+            /** Format: int64 */
+            resolvedTs?: null | number | string;
+        };
+        /** @enum {unknown} */
+        AuditDeadLetterReplayOutcome: "Replayed" | "NotFound" | "AlreadyResolved" | "InvalidPayload";
+        AuditDeadLetterReplayRequest: {
+            payload: null | string;
+        };
+        AuditDeadLetterReplayResult: {
+            outcome: components["schemas"]["AuditDeadLetterReplayOutcome"];
+            error?: null | string;
         };
         /**
          * @default Hold
@@ -25260,6 +25887,17 @@ export interface components {
             /** Format: int64 */
             expectedUpdatedTs?: null | number | string;
         };
+        HttpValidationProblemDetails: {
+            type?: null | string;
+            title?: null | string;
+            /** Format: int32 */
+            status?: null | number | string;
+            detail?: null | string;
+            instance?: null | string;
+            errors?: {
+                [key: string]: string[];
+            };
+        };
         /** Format: binary */
         IFormFile: string;
         ImportResult: {
@@ -25949,6 +26587,201 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+        };
+        ProjectAcceptanceCategoryResult: {
+            key: string;
+            name: string;
+            description: string;
+            status: string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            warnings: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            checks: components["schemas"]["ProjectAcceptanceCheckResult"][];
+        };
+        ProjectAcceptanceCheckComparison: {
+            ruleKey: string;
+            categoryKey: string;
+            name: string;
+            fromStatus: null | string;
+            toStatus: null | string;
+            change: string;
+            /** Format: int32 */
+            fromFindings: number | string;
+            /** Format: int32 */
+            toFindings: number | string;
+            newFindings: components["schemas"]["ProjectAcceptanceFindingDelta"][];
+            resolvedFindings: components["schemas"]["ProjectAcceptanceFindingDelta"][];
+        };
+        ProjectAcceptanceCheckResult: {
+            ruleKey: string;
+            categoryKey: string;
+            name: string;
+            description: string;
+            status: string;
+            summary: string;
+            /** Format: int32 */
+            examined: number | string;
+            readOnly: boolean;
+            findings: components["schemas"]["ProjectAcceptanceFinding"][];
+        };
+        ProjectAcceptanceComparison: {
+            fromId: string;
+            toId: string;
+            /** Format: int64 */
+            fromCheckedTs: number | string;
+            /** Format: int64 */
+            toCheckedTs: number | string;
+            sameSnapshot: boolean;
+            sameConfig: boolean;
+            sameResults: boolean;
+            fromStatus: string;
+            toStatus: string;
+            summary: components["schemas"]["ProjectAcceptanceComparisonSummary"];
+            checks: components["schemas"]["ProjectAcceptanceCheckComparison"][];
+        };
+        ProjectAcceptanceComparisonSummary: {
+            /** Format: int32 */
+            unchanged: number | string;
+            /** Format: int32 */
+            improved: number | string;
+            /** Format: int32 */
+            regressed: number | string;
+            /** Format: int32 */
+            changed: number | string;
+            /** Format: int32 */
+            added: number | string;
+            /** Format: int32 */
+            removed: number | string;
+            /** Format: int32 */
+            newFindings: number | string;
+            /** Format: int32 */
+            resolvedFindings: number | string;
+            verdict: string;
+        };
+        ProjectAcceptanceFinding: {
+            key: string;
+            title: string;
+            detail: string;
+            severity: string;
+            targetType: string;
+            targetId: null | string;
+            targetName: null | string;
+            linkPath: string;
+        };
+        ProjectAcceptanceFindingDelta: {
+            key: string;
+            title: string;
+            detail: string;
+            severity: string;
+            targetType: string;
+            targetId: null | string;
+            targetName: null | string;
+            linkPath: string;
+        };
+        ProjectAcceptanceRecheckRequest: {
+            ruleKeys: null | string[];
+        };
+        ProjectAcceptanceReport: {
+            id: string;
+            /** Format: int32 */
+            sequence: number | string;
+            kind: string;
+            projectName: string;
+            productVersion: string;
+            configVersion: string;
+            /** Format: int64 */
+            checkedTs: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            checkedBy: string;
+            snapshotHash: string;
+            configHash: string;
+            dataHash: string;
+            resultHash: string;
+            readOnly: boolean;
+            summary: components["schemas"]["ProjectAcceptanceSummary"];
+            categories: components["schemas"]["ProjectAcceptanceCategoryResult"][];
+            recheckedRuleKeys: string[];
+            previousReportId: null | string;
+        };
+        ProjectAcceptanceReportSummary: {
+            id: string;
+            /** Format: int32 */
+            sequence: number | string;
+            kind: string;
+            projectName: string;
+            productVersion: string;
+            configVersion: string;
+            /** Format: int64 */
+            checkedTs: number | string;
+            checkedBy: string;
+            snapshotHash: string;
+            resultHash: string;
+            status: string;
+            resultText: string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            warnings: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int32 */
+            errors: number | string;
+            /** Format: int32 */
+            warningFindings: number | string;
+            previousReportId: null | string;
+            recheckedRuleKeys: string[];
+        };
+        ProjectAcceptanceSummary: {
+            status: string;
+            resultText: string;
+            /** Format: int32 */
+            categories: number | string;
+            /** Format: int32 */
+            checks: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            warnings: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int32 */
+            errors: number | string;
+            /** Format: int32 */
+            warningFindings: number | string;
+        };
+        ProjectAcceptanceWriteTestReport: {
+            id: string;
+            projectName: string;
+            productVersion: string;
+            /** Format: int64 */
+            checkedTs: number | string;
+            checkedBy: string;
+            /** Format: int32 */
+            deviceId: number | string;
+            deviceName: string;
+            /** Format: int32 */
+            tagId: number | string;
+            tagName: string;
+            /** Format: double */
+            value: number | string;
+            success: boolean;
+            /** Format: double */
+            readBack: null | number | string;
+            message: string;
+            /** Format: int64 */
+            durationMs: number | string;
+            source: string;
+        };
+        ProjectAcceptanceWriteTestRequest: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: double */
+            value: number | string;
+            confirm: boolean;
         };
         ProjectGatewayApplyStatus: {
             /** Format: int32 */
@@ -27066,6 +27899,9 @@ export interface components {
                 [key: string]: components["schemas"]["ScreenStyleClass"];
             };
             allowExternalImages?: null | boolean;
+            variables?: null | {
+                [key: string]: string;
+            };
         };
         ScreenFolderMoveRequest: {
             /** Format: int32 */
@@ -27220,6 +28056,8 @@ export interface components {
             /** Format: int32 */
             revision: number | string;
             note?: null | string;
+            /** @default false */
+            confirmWarnings: boolean;
         };
         ScreenRollbackRequest: {
             /** Format: int32 */
@@ -27781,6 +28619,67 @@ export interface components {
          * @enum {unknown}
          */
         SpcSamplingMode: "Timer" | "PerPiece" | "PerNewSample";
+        SystemHealthIssue: {
+            code: string;
+            module: string;
+            severity: string;
+            title: string;
+            cause: string;
+            impact: string;
+            suggestion: string;
+            detailPath: string;
+            /** Format: int64 */
+            detectedAt: number | string;
+            diagnosticDetail?: null | string;
+        };
+        SystemHealthMetric: {
+            key: string;
+            kind: string;
+            /** Format: double */
+            value?: null | number | string;
+            /** Format: double */
+            secondaryValue?: null | number | string;
+            text?: null | string;
+            level?: null | string;
+        };
+        SystemHealthModule: {
+            module: string;
+            status: string;
+            /** Format: int64 */
+            sampledAt: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            timedOut: boolean;
+            detailPath: string;
+            metrics: components["schemas"]["SystemHealthMetric"][];
+            issues: components["schemas"]["SystemHealthIssue"][];
+        };
+        SystemHealthOverview: {
+            status: string;
+            /** Format: int64 */
+            generatedAt: number | string;
+            /** Format: int32 */
+            refreshIntervalSeconds: number | string;
+            /** Format: int32 */
+            moduleTimeoutMs: number | string;
+            redacted: boolean;
+            viewerScope: string;
+            modules: components["schemas"]["SystemHealthModule"][];
+            issues: components["schemas"]["SystemHealthIssue"][];
+        };
+        SystemHealthReport: {
+            /** Format: int32 */
+            reportVersion: number | string;
+            /** Format: int64 */
+            exportedAt: number | string;
+            redacted: boolean;
+            viewerScope: string;
+            /** Format: int32 */
+            refreshIntervalSeconds: number | string;
+            /** Format: int32 */
+            moduleTimeoutMs: number | string;
+            overview: components["schemas"]["SystemHealthOverview"];
+        };
         Tag: {
             /** Format: int32 */
             id?: number | string;
@@ -27931,6 +28830,186 @@ export interface components {
             deletable: components["schemas"]["TagDeleteCheckItem"][];
             referenced: components["schemas"]["TagDeleteCheckItem"][];
             unverifiable: components["schemas"]["TagDeleteCheckItem"][];
+        };
+        TagDiagnosticsAlarmState: {
+            /** Format: int32 */
+            enabledRules: number | string;
+            /** Format: int32 */
+            activeAlarms: number | string;
+            latestMessage: null | string;
+        };
+        TagDiagnosticsArchiveState: {
+            mode: string;
+            /** Format: int64 */
+            lastArchivedTs: null | number | string;
+            writerDegraded: boolean;
+            /** Format: int64 */
+            pendingRecords: number | string;
+            /** Format: int64 */
+            pendingSpoolSamples: number | string;
+            /** Format: int64 */
+            lostSamples: number | string;
+            lastStatus: null | string;
+            /** Format: int64 */
+            lastAttemptTs: null | number | string;
+            lastError: null | string;
+        };
+        TagDiagnosticsExport: {
+            /** Format: int32 */
+            schemaVersion: number | string;
+            /** Format: int64 */
+            exportedTs: number | string;
+            redacted: boolean;
+            snapshot: components["schemas"]["TagDiagnosticsSnapshot"];
+        };
+        TagDiagnosticsFaultItem: {
+            kind: components["schemas"]["TagDiagnosticsFaultKind"];
+            stage: string;
+            message: string;
+            /** Format: int64 */
+            ts: null | number | string;
+        };
+        /** @enum {unknown} */
+        TagDiagnosticsFaultKind: "None" | "CommunicationFailure" | "ConversionFailure" | "QualityAnomaly" | "ArchiveFailure" | "PushFailure";
+        TagDiagnosticsFaultSummary: {
+            /** Format: int32 */
+            communicationFailures: number | string;
+            /** Format: int32 */
+            conversionFailures: number | string;
+            /** Format: int32 */
+            qualityAnomalies: number | string;
+            /** Format: int32 */
+            archiveFailures: number | string;
+            /** Format: int32 */
+            pushFailures: number | string;
+            active: components["schemas"]["TagDiagnosticsFaultItem"][];
+        };
+        TagDiagnosticsSample: {
+            /** Format: int64 */
+            seq: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: double */
+            readDurationMs: null | number | string;
+            /** Format: double */
+            rawValue: null | number | string;
+            rawText: null | string;
+            /** Format: double */
+            value: number | string;
+            text: null | string;
+            quality: components["schemas"]["TagQuality"];
+            error: null | string;
+            fault: components["schemas"]["TagDiagnosticsFaultKind"];
+            faultStage: null | string;
+            archiveStatus: string;
+            /** Format: int64 */
+            archiveTs: null | number | string;
+            archiveError: null | string;
+            archiveDetail: null | string;
+            pushStatus: string;
+            /** Format: int64 */
+            pushTs: null | number | string;
+            /** Format: int32 */
+            pushSubscribers: number | string;
+            pushError: null | string;
+        };
+        TagDiagnosticsSession: {
+            active: boolean;
+            recording: boolean;
+            watching: boolean;
+            tracking: boolean;
+            watchSessionId: null | string;
+            /** Format: int32 */
+            watcherCount: number | string;
+            /** Format: int32 */
+            sampleCount: number | string;
+            /** Format: int32 */
+            sampleCapacity: number | string;
+            /** Format: int64 */
+            openedAtTs: null | number | string;
+            /** Format: int64 */
+            watchUntilTs: null | number | string;
+            /** Format: int64 */
+            trackUntilTs: null | number | string;
+            /** Format: int32 */
+            trackDurationSec: null | number | string;
+            /** Format: int64 */
+            lastSampleTs: null | number | string;
+        };
+        TagDiagnosticsSnapshot: {
+            /** Format: int32 */
+            tagId: number | string;
+            tagName: string;
+            tagKind: string;
+            description: null | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            protocol: null | string;
+            address: null | string;
+            dataType: string;
+            /** Format: double */
+            scale: number | string;
+            /** Format: double */
+            offset: number | string;
+            unit: null | string;
+            /** Format: int32 */
+            scanPeriodMs: null | number | string;
+            archiveMode: string;
+            /** Format: int32 */
+            archivePeriodSec: number | string;
+            /** Format: double */
+            deadband: number | string;
+            expression: null | string;
+            /** Format: double */
+            rawValue: null | number | string;
+            rawText: null | string;
+            /** Format: double */
+            value: null | number | string;
+            text: null | string;
+            quality: null | string;
+            error: null | string;
+            /** Format: double */
+            lastReadDurationMs: null | number | string;
+            /** Format: int64 */
+            lastUpdateTs: null | number | string;
+            /** Format: int64 */
+            lastArchiveTs: null | number | string;
+            stale: boolean;
+            /** Format: int64 */
+            ageMs: null | number | string;
+            session: components["schemas"]["TagDiagnosticsSession"];
+            webPush: components["schemas"]["TagDiagnosticsWebPush"];
+            archive: components["schemas"]["TagDiagnosticsArchiveState"];
+            alarm: components["schemas"]["TagDiagnosticsAlarmState"];
+            stages: components["schemas"]["TagDiagnosticsStage"][];
+            samples: components["schemas"]["TagDiagnosticsSample"][];
+            faults: components["schemas"]["TagDiagnosticsFaultSummary"];
+            /** Format: int64 */
+            generatedAtTs: number | string;
+        };
+        TagDiagnosticsStage: {
+            key: string;
+            status: string;
+            summary: string;
+            detail?: null | string;
+            /** Format: int64 */
+            ts?: null | number | string;
+        };
+        TagDiagnosticsTrackRequest: {
+            /** Format: int32 */
+            durationSec?: null | number | string;
+        };
+        TagDiagnosticsWebPush: {
+            /** Format: int32 */
+            subscribers: number | string;
+            subscribed: boolean;
+            lastStatus: null | string;
+            /** Format: int64 */
+            lastPushTs: null | number | string;
+            /** Format: int64 */
+            lastAttemptTs: null | number | string;
+            lastError: null | string;
         };
         /** @enum {unknown} */
         TagKind: "Physical" | "Calculated" | "Derived";
@@ -29763,6 +30842,98 @@ export interface operations {
             };
         };
     };
+    ListAuditDeadLetters: {
+        parameters: {
+            query?: {
+                includeResolved?: boolean;
+                take?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditDeadLetter"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ReplayAuditDeadLetter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["AuditDeadLetterReplayRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditDeadLetterReplayResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     aiFieldShiftDowntime: {
         parameters: {
             query?: {
@@ -29834,6 +31005,74 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AiSnNgAnswer"];
                 };
+            };
+        };
+    };
+    GetSystemHealthOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemHealthOverview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ExportSystemHealthReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemHealthReport"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

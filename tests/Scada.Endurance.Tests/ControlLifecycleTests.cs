@@ -11,7 +11,6 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
-using Scada.Core.Time;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Engine.Realtime;
@@ -105,7 +104,7 @@ public sealed class ControlLifecycleTests
             Assert.Equal(0, diag.RunningNormal);
             Assert.Equal(0, diag.Metrics.Failed);
             Assert.True(diag.Metrics.Succeeded >= total);
-            Assert.Empty(fx.Momentary.ListPersistedAsync().GetAwaiter().GetResult());
+            Assert.Empty(await fx.Momentary.ListPersistedAsync());
             Assert.Empty(fx.Momentary.ListOpen());
             Assert.Empty(fx.Momentary.HealthWarnings());
             Assert.Equal(0, duplicates);
@@ -146,7 +145,12 @@ public sealed class ControlLifecycleTests
                 var releaseWritesBefore = fx.Collector.ReleaseWritesForTag(tag.Id).Count;
                 var leaseId = Guid.NewGuid();
                 var press = await fx.Momentary.PressAsync(tag.Id, 1, 0, 60_000, Operator, $"outage-{cycle}", leaseId, false, default);
-                Assert.True(press.Result.Success, press.Result.Message);
+                if (!press.Result.Success)
+                {
+                    var rowsNow = await fx.CountLeaseRowsAsync();
+                    var persistedNow = await fx.Momentary.ListPersistedAsync();
+                    Assert.Fail($"第 {cycle + 1} 轮：{press.Result.Message}（库内租约行 {rowsNow}，持久化租约 {persistedNow.Count}）");
+                }
 
                 monitor.FaultInjected("release-comm-drop");
                 var failed = await fx.Momentary.ReleaseAsync(leaseId, tag.Id, Operator, default);
@@ -174,6 +178,8 @@ public sealed class ControlLifecycleTests
                     $"第 {cycle + 1} 轮通信恢复后释放未成功", monitor);
                 await EnduranceWait.UntilAsync(() => fx.Momentary.ListOpen().Count == 0,
                     TimeSpan.FromSeconds(4), $"第 {cycle + 1} 轮释放成功后租约未收口", monitor);
+                await EnduranceWait.UntilAsync(() => fx.CountLeaseRowsAsync().GetAwaiter().GetResult() == 0,
+                    TimeSpan.FromSeconds(4), $"第 {cycle + 1} 轮释放成功后持久化租约行未清理", monitor);
                 var rows = await fx.CountLeaseRowsAsync();
                 Assert.Equal(0, rows);
 

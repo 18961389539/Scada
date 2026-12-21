@@ -412,7 +412,6 @@ public class GatewayAgentLifecycleTests
         public readonly TaskCompletionSource StopEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource ReleaseStop = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Starts;
-        public readonly ConcurrentQueue<string> StartTraces = new();
         public int EngineeringCalls;
         public bool HoldEngineering, IgnoreEngineeringCancellation;
         public readonly TaskCompletionSource EngineeringEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -428,7 +427,7 @@ public class GatewayAgentLifecycleTests
         public void RetryFaultedWorkers() { }
         public void Validate(GatewayConfiguration configuration) { }
         public Task StartAsync(GatewayConfiguration configuration, CancellationToken ct)
-        { ct.ThrowIfCancellationRequested(); StartTraces.Enqueue(configuration.Revision + "\n" + Environment.StackTrace); Configuration = configuration; Starts++; return Task.CompletedTask; }
+        { ct.ThrowIfCancellationRequested(); Configuration = configuration; Starts++; return Task.CompletedTask; }
         public async Task StopAsync()
         {
             if (Configuration is not null && HoldStop) { StopEntered.TrySetResult(); await ReleaseStop.Task; }

@@ -32,6 +32,19 @@
           <el-button link type="danger" @click="removeStyleClass(name)">{{ $t('screenDesignerView.deleteStyleClass') }}</el-button>
         </div>
         <el-button size="small" data-test="style-class-add" @click="addStyleClass">{{ $t('screenDesignerView.addStyleClass') }}</el-button>
+        <el-divider>{{ $t('screenDesignerView.screenVariables') }}</el-divider>
+        <p class="field-hint">{{ $t('screenDesignerView.screenVariablesHint') }}</p>
+        <div v-for="(value, name) in document.variables ?? {}" :key="name" class="hmi-command-row" data-test="screen-variable-row">
+          <el-input :model-value="String(name)" disabled style="width: 120px" />
+          <el-input :model-value="value" :aria-label="$t('screenDesignerView.variableValue')" style="flex: 1" data-test="screen-variable-value" @change="(v: string) => setVariableValue(String(name), v)" />
+          <el-button link type="danger" :aria-label="$t('screenDesignerView.deleteVariable')" @click="removeVariable(String(name))">{{ $t('screenDesignerView.deleteVariable') }}</el-button>
+        </div>
+        <div class="hmi-command-row">
+          <el-input v-model="newVariableName" :placeholder="$t('screenDesignerView.variableName')" :aria-label="$t('screenDesignerView.variableName')" style="width: 120px" data-test="screen-variable-name" />
+          <el-input v-model="newVariableValue" :placeholder="$t('screenDesignerView.variableValue')" :aria-label="$t('screenDesignerView.variableValue')" style="flex: 1" data-test="screen-variable-new-value" />
+          <el-button size="small" data-test="screen-variable-add" @click="addVariable">{{ $t('screenDesignerView.addVariable') }}</el-button>
+        </div>
+        <p v-if="variableError" class="field-hint" data-test="screen-variable-error">{{ variableError }}</p>
       </details>
       <template v-if="selectedNodes.length > 1">
         <p class="muted tiny">{{ $t('screenDesignerView.multiHint') }}</p>
@@ -584,6 +597,7 @@ import { computed, ref, onMounted } from 'vue'
 import type { ScreenAction, ScreenAnimation, ScreenChartOptions, ScreenNode } from '../screens/model'
 import type { DesignerPanelApi } from '../screens/designerPanelApi'
 import { hasFeature, typesWith } from '../screens/nodeSpecs'
+import { SCREEN_VARIABLE_NAME } from '../screens/expression'
 import ColorField from './ColorField.vue'
 import FieldLabel from './FieldLabel.vue'
 import TagSelect from './TagSelect.vue'
@@ -639,6 +653,33 @@ function removeStyleClass(name: string): void {
   delete classes[name]
   if (selected.value?.styleClass === name) selected.value.styleClass = null
   commitField('styleClasses')
+}
+
+// 画面变量：文本表达式 ${变量名} 的取值来源；发布前检查会校验引用的变量是否已定义。
+const newVariableName = ref(''), newVariableValue = ref(''), variableError = ref('')
+function addVariable(): void {
+  const name = newVariableName.value.trim()
+  variableError.value = ''
+  if (!SCREEN_VARIABLE_NAME.test(name)) { variableError.value = tr('screenDesignerView.variableNameInvalid'); return }
+  const variables = document.value.variables ?? (document.value.variables = {})
+  if (Object.prototype.hasOwnProperty.call(variables, name)) { variableError.value = tr('screenDesignerView.variableExists'); return }
+  variables[name] = newVariableValue.value
+  newVariableName.value = ''; newVariableValue.value = ''
+  commitField('variables')
+}
+function setVariableValue(name: string, value: string): void {
+  const variables = document.value.variables
+  if (!variables || !Object.prototype.hasOwnProperty.call(variables, name)) return
+  variables[name] = value
+  commitField('variables')
+}
+function removeVariable(name: string): void {
+  const variables = document.value.variables
+  if (!variables) return
+  delete variables[name]
+  if (!Object.keys(variables).length) document.value.variables = null
+  variableError.value = ''
+  commitField('variables')
 }
 
 const confirmTagIds = ref(new Set<number>())

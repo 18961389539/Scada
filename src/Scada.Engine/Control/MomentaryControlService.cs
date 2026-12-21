@@ -99,6 +99,8 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
     // 释放已完成但运行库行删除失败的待清理记录：保留异常原因并持续后台重试，清理成功前不丢弃。
     private readonly Dictionary<Guid, PendingRowCleanup> _cleanupPending = new();
     private readonly object _cleanupGate = new();
+    // 串行化开放租约/持久化问题快照发布，避免并发发布时旧快照覆盖新快照。
+    private readonly object _snapshotGate = new();
     private TimeSpan _sweepInterval = SweepInterval;
     private TimeSpan _startTimeout = StartTimeout;
     private TimeSpan _releaseAttemptTimeout = TimeSpan.FromSeconds(5);
@@ -500,6 +502,9 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
         }
         if (immediate is not null)
         {
+            if (immediate.Status == ReleaseStatus.ReleasePending)
+                immediate = immediate with { PersistenceState = MomentaryLeasePersistenceState.ReleasePending };
+            immediate = WithPersistence(lease.Id, immediate);
             await AuditForceAsync(tagId, actor, reason, immediate, lease.Id);
             return immediate;
         }
@@ -699,6 +704,7 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
                 lease.PersistenceState = MomentaryLeasePersistenceState.Persisted;
                 lease.PersistenceError = null;
                 lease.PersistenceFailedTs = 0;
+                lease.NextPersistenceRetryTs = 0;
                 lease.PersistenceLastAttemptTs = ScadaTime.NowMs();
                 lease.PersistenceAttempts++;
             }
@@ -1144,6 +1150,14 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
             if (_leases.ContainsKey(row.TagId) || FindRecoveryPending(row.Id) is not null) continue;
             var lease = LeaseFrom(row);
             if (!_leases.TryAdd(lease.TagId, lease)) continue;
+            bool alreadyClosed;
+            lock (_cleanupGate) alreadyClosed = _cleanupPending.ContainsKey(row.Id);
+            if (alreadyClosed || _ended.ContainsKey(row.Id))
+            {
+                // 读取行与释放收口并发：该行已在本进程结束，不能重新拉起释放或占位。
+                _leases.TryRemove(new KeyValuePair<int, Lease>(lease.TagId, lease));
+                continue;
+            }
             _logger.LogWarning("发现运行库中尚未接手的点动保持租约，补写释放值：测点 #{TagId}", lease.TagId);
             _ = ScheduleRecoveryReleaseAsync(lease, "周期对账恢复", MomentaryReleaseKind.Recovery, ScadaTime.NowMs());
         }
@@ -1237,35 +1251,38 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
 
     private void PublishOpenSnapshot()
     {
-        var map = new Dictionary<Guid, MomentaryLeaseStatus>();
-        var issues = new List<MomentaryPersistenceIssue>();
-        Lease[] pending;
-        lock (_recoveryGate) pending = _recoveryPending.ToArray();
-        foreach (var lease in pending)
-            map[lease.Id] = ToStatus(lease, retrying: true, state: MomentaryLeaseState.Active,
-                MomentaryLeasePersistenceState.ReleasePending, lease.PersistenceError);
-        foreach (var lease in _leases.Values)
+        lock (_snapshotGate)
         {
-            if (lease.Ended) continue;
-            lock (lease)
+            var map = new Dictionary<Guid, MomentaryLeaseStatus>();
+            var issues = new List<MomentaryPersistenceIssue>();
+            Lease[] pending;
+            lock (_recoveryGate) pending = _recoveryPending.ToArray();
+            foreach (var lease in pending)
+                map[lease.Id] = ToStatus(lease, retrying: true, state: MomentaryLeaseState.Active,
+                    MomentaryLeasePersistenceState.ReleasePending, lease.PersistenceError);
+            foreach (var lease in _leases.Values)
             {
                 if (lease.Ended) continue;
-                var persistenceState = lease.Releasing ? MomentaryLeasePersistenceState.ReleasePending : lease.PersistenceState;
-                map.TryAdd(lease.Id, ToStatus(lease, retrying: lease.NextRetryTs > 0,
-                    state: lease.Starting ? MomentaryLeaseState.Starting : MomentaryLeaseState.Active, persistenceState, lease.PersistenceError));
-                if (!lease.Releasing && lease.PersistenceState != MomentaryLeasePersistenceState.Persisted)
-                    issues.Add(new MomentaryPersistenceIssue(lease.Id, lease.TagId, lease.PersistenceState, lease.PersistenceError,
-                        lease.PersistenceFailedTs, lease.PersistenceLastAttemptTs, lease.PersistenceAttempts, lease.NextPersistenceRetryTs, RowMayRemain: true));
+                lock (lease)
+                {
+                    if (lease.Ended) continue;
+                    var persistenceState = lease.Releasing ? MomentaryLeasePersistenceState.ReleasePending : lease.PersistenceState;
+                    map.TryAdd(lease.Id, ToStatus(lease, retrying: lease.NextRetryTs > 0,
+                        state: lease.Starting ? MomentaryLeaseState.Starting : MomentaryLeaseState.Active, persistenceState, lease.PersistenceError));
+                    if (!lease.Releasing && lease.PersistenceState != MomentaryLeasePersistenceState.Persisted)
+                        issues.Add(new MomentaryPersistenceIssue(lease.Id, lease.TagId, lease.PersistenceState, lease.PersistenceError,
+                            lease.PersistenceFailedTs, lease.PersistenceLastAttemptTs, lease.PersistenceAttempts, lease.NextPersistenceRetryTs, RowMayRemain: true));
+                }
             }
+            lock (_cleanupGate)
+            {
+                foreach (var item in _cleanupPending.Values)
+                    issues.Add(new MomentaryPersistenceIssue(item.LeaseId, item.TagId, MomentaryLeasePersistenceState.ReleasedRowCleanupPending, item.Error,
+                        item.FirstFailedTs, item.LastFailedTs, item.Attempts, item.NextRetryTs, RowMayRemain: true));
+            }
+            _openSnapshot = map.Values.OrderBy(x => x.TagId).ToList();
+            _persistenceIssues = issues.OrderBy(x => x.TagId).ThenBy(x => x.LeaseId).ToList();
         }
-        lock (_cleanupGate)
-        {
-            foreach (var item in _cleanupPending.Values)
-                issues.Add(new MomentaryPersistenceIssue(item.LeaseId, item.TagId, MomentaryLeasePersistenceState.ReleasedRowCleanupPending, item.Error,
-                    item.FirstFailedTs, item.LastFailedTs, item.Attempts, item.NextRetryTs, RowMayRemain: true));
-        }
-        _openSnapshot = map.Values.OrderBy(x => x.TagId).ToList();
-        _persistenceIssues = issues.OrderBy(x => x.TagId).ThenBy(x => x.LeaseId).ToList();
     }
 
     private static MomentaryLeaseStatus ToStatus(Lease lease, bool retrying, MomentaryLeaseState state,
@@ -1431,12 +1448,20 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
 
     private async Task<ControlSubmissionResult> CompleteRecoveryReleaseAsync(Lease lease, string reason, MomentaryReleaseKind kind, ControlSubmissionResult result)
     {
-        _leases.TryRemove(new KeyValuePair<int, Lease>(lease.TagId, lease));
         if (result.Success)
         {
-            lease.Ended = true;
-            lock (lease) { lease.PersistenceState = MomentaryLeasePersistenceState.ReleasePending; }
+            // 先登记结束并移出活动表再删除行：避免并发恢复对账把尚未清理的旧行误当新孤儿租约重新接手。
+            lock (lease)
+            {
+                lease.Ended = true;
+                lease.EndStatus = ReleaseStatus.LeaseExpired;
+                lease.Releasing = false;
+                lease.NextRetryTs = 0;
+                lease.PersistenceState = MomentaryLeasePersistenceState.ReleasePending;
+                lease.PersistenceError = null;
+            }
             RememberEnded(lease, ReleaseStatus.LeaseExpired);
+            _leases.TryRemove(new KeyValuePair<int, Lease>(lease.TagId, lease));
             lock (_recoveryGate) _recoveryPending.RemoveAll(x => x.Id == lease.Id);
             var cleanupError = await DeleteLeaseRowAsync(lease.Id, lease.TagId);
             lock (lease)
@@ -1455,6 +1480,7 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
             lease.PersistenceError = null;
         }
         lock (_recoveryGate) { if (!_recoveryPending.Any(x => x.Id == lease.Id)) _recoveryPending.Add(lease); }
+        _leases.TryRemove(new KeyValuePair<int, Lease>(lease.TagId, lease));
         PublishOpenSnapshot();
         if (kind == MomentaryReleaseKind.RecoveryRetry)
             _logger.LogWarning("恢复释放重试失败：测点 #{TagId} 写入 {Value}，{Message}", lease.TagId, lease.ReleaseValue, result.Message);
@@ -1536,6 +1562,7 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
         public long PersistenceFailedTs { get; set; }
         public long PersistenceLastAttemptTs { get; set; }
         public int PersistenceAttempts { get; set; }
-        public long NextPersistenceRetryTs { get; set; }
+        // 新建租约在 PersistNewAsync 完成前不参与后台对账（避免对账补建与首次写入竞态）；成功写入后归零。
+        public long NextPersistenceRetryTs { get; set; } = long.MaxValue;
     }
 }

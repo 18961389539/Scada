@@ -182,7 +182,7 @@ public static partial class ProjectAcceptanceEvaluator
     {
         var sink = new Sink();
         var statusByDevice = snapshot.Runtime.DeviceStatuses
-            .GroupBy(status => status.DeviceId).ToDictionary(group => group.Key, group => group[0]);
+            .GroupBy(status => status.DeviceId).ToDictionary(group => group.Key, group => group.First());
         var enabled = snapshot.Config.Devices.Where(device => device.Enabled).OrderBy(device => device.Id).ToList();
         foreach (var device in enabled)
         {

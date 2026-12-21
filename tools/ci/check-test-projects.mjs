@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-// CI 测试清单门禁：解决方案里的每个测试项目必须恰好出现在一个覆盖率分片里。
+// CI 测试清单门禁：
+//   1. 解决方案里的普通测试项目必须恰好出现在一个覆盖率分片里（提交检查）；
+//   2. 长时/故障注入测试项目（*.Endurance.Tests）必须在提交检查的冒烟清单里恰好登记一次，
+//      不能混入覆盖率分片（避免秒级冒烟档污染覆盖率基线）；
+//   3. 长时测试项目必须同时接入夜间/发布前工作流（.github/workflows/endurance.yml），
+//      且该工作流必须保留定时触发与统一运行脚本。
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -13,21 +18,47 @@ const lists = [...workflow.matchAll(/foreach \(\$project in @\(([^)]*)\)\)/g)]
   .map(match => [...match[1].matchAll(/"([^"]+)"/g)].map(item => item[1]))
 
 const problems = []
-if (lists.length !== 2) problems.push(`预期 2 份 CI 测试项目清单，实际 ${lists.length} 份`)
-const listed = lists.flat()
+if (lists.length !== 3) problems.push(`预期 3 份 CI 测试项目清单（2 份覆盖率分片 + 1 份长时回归冒烟清单），实际 ${lists.length} 份`)
+
+const [shardA = [], shardB = [], endurance = []] = lists
+const shardListed = [...shardA, ...shardB]
+const listed = [...shardListed, ...endurance]
 const duplicates = listed.filter((name, index) => listed.indexOf(name) !== index)
 if (duplicates.length) problems.push(`CI 重复登记测试项目：${[...new Set(duplicates)].join('、')}`)
 
-const missing = solutionProjects.filter(name => !listed.includes(name))
+const enduranceProjects = solutionProjects.filter(name => name.endsWith('.Endurance.Tests'))
+const regressionProjects = solutionProjects.filter(name => !name.endsWith('.Endurance.Tests'))
+
+const missingShard = regressionProjects.filter(name => !shardListed.includes(name))
+if (missingShard.length) problems.push(`覆盖率分片漏掉的普通测试项目：${missingShard.join('、')}`)
+const enduranceInShard = shardListed.filter(name => name.endsWith('.Endurance.Tests'))
+if (enduranceInShard.length) problems.push(`长时测试项目不应放入覆盖率分片：${enduranceInShard.join('、')}`)
+const missingEndurance = enduranceProjects.filter(name => !endurance.includes(name))
+if (missingEndurance.length) problems.push(`提交检查的长时冒烟清单漏掉：${missingEndurance.join('、')}`)
+const extraEndurance = endurance.filter(name => !enduranceProjects.includes(name))
+if (extraEndurance.length) problems.push(`长时冒烟清单包含非长时测试项目：${extraEndurance.join('、')}`)
 const extra = listed.filter(name => !solutionProjects.includes(name))
-if (missing.length) problems.push(`CI 清单漏掉的测试项目：${missing.join('、')}`)
 if (extra.length) problems.push(`CI 清单中的项目不在解决方案里：${extra.join('、')}`)
 for (const name of listed)
   if (!existsSync(resolve(root, 'tests', name, `${name}.csproj`))) problems.push(`测试项目路径不存在：tests/${name}/${name}.csproj`)
+
+if (enduranceProjects.length > 0) {
+  const nightlyPath = resolve(root, '.github', 'workflows', 'endurance.yml')
+  const runnerPath = resolve(root, 'tools', 'ci', 'run-endurance.ps1')
+  if (!existsSync(runnerPath)) problems.push('缺少长时测试运行脚本：tools/ci/run-endurance.ps1')
+  if (!existsSync(nightlyPath)) problems.push('缺少夜间/发布前长时测试工作流：.github/workflows/endurance.yml')
+  else {
+    const nightly = readFileSync(nightlyPath, 'utf8')
+    if (!/^\s*schedule:/m.test(nightly)) problems.push('endurance.yml 缺少 schedule 定时触发（夜间长测）')
+    if (!nightly.includes('run-endurance.ps1')) problems.push('endurance.yml 未调用 tools/ci/run-endurance.ps1')
+    for (const name of enduranceProjects)
+      if (!nightly.includes(name)) problems.push(`endurance.yml 未登记长时测试项目：${name}`)
+  }
+}
 
 if (problems.length) {
   console.error('[test-projects] CI 测试清单与解决方案不一致：')
   for (const problem of problems) console.error(`  - ${problem}`)
   process.exit(1)
 }
-console.log(`[test-projects] ${listed.length} 个测试项目与解决方案一致，分片无重复。`)
+console.log(`[test-projects] ${listed.length} 个测试项目与解决方案一致：覆盖率分片 ${shardListed.length} 个，长时回归 ${endurance.length} 个。`)

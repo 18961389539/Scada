@@ -4,6 +4,7 @@ using Scada.Server.Ai;
 using Scada.Server.Auth;
 using Scada.Server.Desktop;
 using Scada.Server.External.Rest;
+using Scada.Server.Health;
 using Scada.Server.Licensing;
 
 namespace Scada.Server.Endpoints;
@@ -44,6 +45,7 @@ public static class EndpointRegistration
         root.MapHistoryEndpoints();
         root.MapAlarmEndpoints();
         root.MapHandoverEndpoints();
+        root.MapProjectAcceptanceEndpoints();
         root.MapAlarmAnalyticsEndpoints();
         root.MapAnnunciatorEndpoints();
         root.MapOeeEndpoints();

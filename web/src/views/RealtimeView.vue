@@ -59,7 +59,7 @@
         <el-tag v-else type="info" size="small" data-test="realtime-anomaly-unknown">{{ $t('realtimeView.anomalyUnknown') }}</el-tag>
         <el-tag v-if="scopedAlarmCount" type="danger" size="small" data-test="realtime-alarm-count">{{ $t('realtimeMonitor.alarmCount', [scopedAlarmCount]) }}</el-tag>
       </div>
-      <el-table v-if="!narrowMonitor" class="monitor-table" :data="tags" row-key="id" size="small" height="100%" :row-class-name="rowClass" data-test="realtime-table">
+      <el-table v-if="!narrowMonitor" class="monitor-table" :data="tags" row-key="id" size="small" height="100%" :row-class-name="rowClass" data-test="realtime-table" @row-contextmenu="onTagRowContextMenu">
         <template #empty>
           <PageState :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="manualRefresh()" />
         </template>
@@ -74,6 +74,7 @@
                 {{ lock.kind === 'NoOperate' ? $t('controlView.doNotOperate') : $t('controlView.underMaintenance') }}
               </el-tag>
             </el-tooltip>
+            <router-link :to="{ path: '/tags/diagnostics', query: { tagId: String(row.id) } }" class="tiny td-entry" data-test="realtime-diagnostics">{{ $t('tagDiagnostics.open') }}</router-link>
           </template>
         </el-table-column>
         <el-table-column :label="$t('realtimeView.value')" width="150" align="right" show-overflow-tooltip>
@@ -155,6 +156,7 @@
             <span class="muted tiny">{{ $t('realtimeMonitor.sampleTime') }} {{ formatTime(valueOf(tag.id)?.ts) }}</span>
             <el-button v-if="canViewScreens" link @click="openScreen(tag)">{{ $t('alarmUx.openScreen') }}</el-button>
             <router-link v-if="canViewTrends" :to="{ path: '/trends', query: { tagId: String(tag.id) } }" class="tiny">{{ $t('realtimeView.viewTrend') }}</router-link>
+            <router-link :to="{ path: '/tags/diagnostics', query: { tagId: String(tag.id) } }" class="tiny" data-test="realtime-mobile-diagnostics">{{ $t('tagDiagnostics.open') }}</router-link>
             <el-button v-if="tag.writable && canControlTag(tag)" link type="primary" :disabled="frozen" @click="openWrite(tag)">{{ $t('realtimeView.writeValue') }}</el-button>
           </div>
         </article>
@@ -169,6 +171,15 @@
       :state="stateFilter" @select-device="onSelectAnomalyDevice"
     />
     <CommandReceipt v-if="receiptId && !writeVisible" :id="receiptId" />
+    <TagContextMenu
+      :visible="contextMenu.visible"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :tag="contextMenu.tag"
+      @diagnose="openTagDiagnostics"
+      @track="(tag) => openTagDiagnostics(tag, true)"
+      @close="closeTagContextMenu"
+    />
     <ControlConfirmDialog ref="confirmDialog" />
     <el-dialog v-model="writeVisible" :title="$t('realtimeView.writeTag', [writeTag?.name ?? ''])" width="420px" :close-on-click-modal="!writing" :close-on-press-escape="!writing" :show-close="!writing" data-test="realtime-write-dialog">
       <el-form label-width="90px">
@@ -228,6 +239,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CommandReceipt from '../components/CommandReceipt.vue'
+import TagContextMenu from '../components/tags/TagContextMenu.vue'
 import DataTrustBadge from '../components/DataTrustBadge.vue'
 import TagAnomalyDrawer from '../components/TagAnomalyDrawer.vue'
 import { deriveDataTrustState } from '../components/dataTrust'
@@ -266,6 +278,28 @@ import { addTagView, loadTagViews, removeTagView, type TagView, type TagViewFilt
 
 const auth = useAuthStore()
 const router = useRouter()
+
+const contextMenu = reactive<{ visible: boolean; x: number; y: number; tag: { id: number; name: string } | null }>({ visible: false, x: 0, y: 0, tag: null })
+function openTagContextMenu(tag: { id: number; name: string }, event: MouseEvent): void {
+  event.preventDefault()
+  contextMenu.tag = { id: tag.id, name: tag.name }
+  contextMenu.x = Math.max(8, Math.min(event.clientX, window.innerWidth - 200))
+  contextMenu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - 120))
+  contextMenu.visible = true
+}
+function onTagRowContextMenu(row: Tag, _column: unknown, event: MouseEvent): void {
+  openTagContextMenu(row, event)
+}
+function closeTagContextMenu(): void {
+  contextMenu.visible = false
+}
+function openTagDiagnostics(tag: { id: number; name: string }, track = false): void {
+  contextMenu.visible = false
+  void router.push({
+    path: '/tags/diagnostics',
+    query: track ? { tagId: String(tag.id), track: '60' } : { tagId: String(tag.id) }
+  })
+}
 const { lockouts: activeLockouts } = useActiveLockouts()
 const lockoutMap = computed(() => {
   const map = new Map<number, ControlLockout[]>()

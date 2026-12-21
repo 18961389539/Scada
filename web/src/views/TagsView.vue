@@ -101,6 +101,7 @@
               class="tags-virtual-row"
               role="row"
               :data-tag-id="row.id"
+              @contextmenu.prevent="openTagContextMenu(row, $event)"
               :style="{
                 gridTemplateColumns: virtualGridColumns,
                 transform: `translateY(${virtualWindow.offset + index * VIRTUAL_ROW_HEIGHT}px)`,
@@ -115,6 +116,7 @@
               <div class="tv-cell" role="gridcell">
                 <div class="tv-ellipsis" :title="row.name">{{ row.name }}</div>
                 <router-link v-if="canConfigureTag(row)" :to="{ path: '/config/rules', query: { tagId: String(row.id) } }" class="tiny" data-test="tag-rules">{{ $t('tagsView.viewRules') }}</router-link>
+                <router-link :to="{ path: '/tags/diagnostics', query: { tagId: String(row.id) } }" class="tiny td-entry" data-test="tag-diagnostics">{{ $t('tagDiagnostics.open') }}</router-link>
               </div>
               <div v-if="showEngineering" class="tv-cell tv-ellipsis" role="gridcell" :title="row.description ?? ''">{{ row.description }}</div>
               <div v-if="showEngineering" class="tv-cell tv-ellipsis" role="gridcell" :title="tagAreaLabel(row)">{{ tagAreaLabel(row) }}</div>
@@ -163,6 +165,7 @@
         data-test="tags-table"
         @selection-change="onSelect"
         @sort-change="onSortChange"
+        @row-contextmenu="onTagRowContextMenu"
       >
         <template #empty>
           <PageState v-if="pagePresence === 'forbidden'" state="forbidden" compact />
@@ -181,6 +184,7 @@
           <template #default="{ row }">
             <div>{{ row.name }}</div>
             <router-link v-if="canConfigureTag(row)" :to="{ path: '/config/rules', query: { tagId: String(row.id) } }" class="tiny" data-test="tag-rules">{{ $t('tagsView.viewRules') }}</router-link>
+            <router-link :to="{ path: '/tags/diagnostics', query: { tagId: String(row.id) } }" class="tiny td-entry" data-test="tag-diagnostics">{{ $t('tagDiagnostics.open') }}</router-link>
           </template>
         </el-table-column>
         <el-table-column v-if="showEngineering" prop="description" :label="$t('tagsView.description')" min-width="140" show-overflow-tooltip />
@@ -373,6 +377,15 @@
 
     <TagPreviewDialog ref="previewDialog" :devices="controllableDevices" :initial-device-id="appliedDeviceId" />
     <TagUsageDialog ref="usageDialog" :can-configure-tag="canConfigureTag" :fallback-candidates="tags" @changed="load(true)" />
+    <TagContextMenu
+      :visible="contextMenu.visible"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :tag="contextMenu.tag"
+      @diagnose="openTagDiagnostics"
+      @track="(tag) => openTagDiagnostics(tag, true)"
+      @close="closeTagContextMenu"
+    />
   </div>
 </template>
 
@@ -405,6 +418,7 @@ import TagBatchDialog from '../components/tags/TagBatchDialog.vue'
 import SclImportDialog from '../components/tags/SclImportDialog.vue'
 import TagPreviewDialog from '../components/tags/TagPreviewDialog.vue'
 import TagUsageDialog from '../components/tags/TagUsageDialog.vue'
+import TagContextMenu, { type TagMenuTarget } from '../components/tags/TagContextMenu.vue'
 import { emptyTagInput, tagToInput } from '../components/tags/tagInput'
 import { clearedByStringSwitch, tagMeaningChanges, tagValueEstimate, type TagFieldChange } from '../components/tags/tagChangeImpact'
 import { confirmExcelImportPreview } from '../composables/importPreview'
@@ -591,6 +605,28 @@ const fieldErrors = reactive<FieldErrorMap>({})
 const emptyForm = emptyTagInput
 const form = reactive<TagInput>(emptyForm())
 const router = useRouter()
+
+const contextMenu = reactive<{ visible: boolean; x: number; y: number; tag: TagMenuTarget | null }>({ visible: false, x: 0, y: 0, tag: null })
+function openTagContextMenu(tag: TagMenuTarget, event: MouseEvent): void {
+  event.preventDefault()
+  contextMenu.tag = { id: tag.id, name: tag.name }
+  contextMenu.x = Math.max(8, Math.min(event.clientX, window.innerWidth - 200))
+  contextMenu.y = Math.max(8, Math.min(event.clientY, window.innerHeight - 120))
+  contextMenu.visible = true
+}
+function onTagRowContextMenu(row: Tag, _column: unknown, event: MouseEvent): void {
+  openTagContextMenu(row, event)
+}
+function closeTagContextMenu(): void {
+  contextMenu.visible = false
+}
+function openTagDiagnostics(tag: TagMenuTarget, track = false): void {
+  contextMenu.visible = false
+  void router.push({
+    path: '/tags/diagnostics',
+    query: track ? { tagId: String(tag.id), track: '60' } : { tagId: String(tag.id) }
+  })
+}
 const editDialog = useEditDialog({ visible: dialogVisible, saving, form: formRef, snapshot: () => JSON.stringify(form), initialField: 'name', save })
 
 const rules = computed<FormRules>(() => ({

@@ -340,6 +340,44 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+  endurance-regression:
+    name: 长时与故障注入回归（提交检查·冒烟档）
+    # 普通回归只跑秒级 regression 档：验证采集/网络/数据库/历史/报警洪水/网关/控制七条故障链路的功能不变量。
+    # 真实 8h/72h/168h 长时运行放夜间或发布前，由 .github/workflows/endurance.yml 调 tools/ci/run-endurance.ps1 执行。
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      SCADA_ENDURANCE_SCALE: regression
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.401
+      - name: 缓存 NuGet 包
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: 构建并运行长时测试冒烟档
+        shell: pwsh
+        run: |
+          foreach ($project in @("Scada.Endurance.Tests")) {
+            $proj = "tests/$project/$project.csproj"
+            dotnet build $proj -c Release --nologo --verbosity minimal -p:SuppressTfmSupportBuildWarnings=true
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:SCADA_ENDURANCE_REPORT_DIR = "TestResults/$project/endurance"
+            dotnet test $proj -c Release --no-build --nologo --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory "TestResults/$project"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: 上传测试结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance-regression-results
+          path: TestResults
+          if-no-files-found: ignore
+
   coverage:
     name: 覆盖率汇总门禁
     needs: [backend-fast, backend-server]

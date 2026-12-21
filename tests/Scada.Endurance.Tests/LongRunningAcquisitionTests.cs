@@ -4,12 +4,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Collector;
 using Scada.Collector.Simulation;
+using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
-using Scada.Core.Time;
 using Scada.Engine.History;
 using Scada.Engine.Realtime;
 
@@ -86,7 +86,7 @@ public sealed class LongRunningAcquisitionTests
         var cache = new RealtimeCache();
         var alarmSink = new RecordingAlarmSink();
         var historyStore = new CountingHistoryStore();
-        var lossLog = new HistoryLossLog(Path.Combine(temp.Path, "history-loss.log"));
+        var lossLog = new HistoryLossLog();
         var spool = new HistorySpool(settings.HistoryRoot, lossLog: lossLog);
 
         var collector = new CollectorEngine(
@@ -169,6 +169,17 @@ public sealed class LongRunningAcquisitionTests
             Assert.True(firstProgressAt >= 0, "采集在运行窗口内未建立在线数据流");
             Assert.True(elapsedSeconds >= profile.Duration.TotalSeconds * 0.9, "连续运行窗口未达到档位时长");
 
+            // 停采时采集器会按设计把测点标成 CommFailure 并触发设备离线报警，因此在线业务值与稳态无报警在停采前核对。
+            Assert.Equal(0, alarmSink.Raised);
+            var cacheValues = tags.Select(t => cache.Get(t.Id)).ToList();
+            var allTagsHaveValues = cacheValues.All(v => v is not null && v.Quality == TagQuality.Good && v.Sequence is >= 2);
+            if (!allTagsHaveValues)
+            {
+                var badTags = tags.Where((t, i) => cacheValues[i] is not { Quality: TagQuality.Good } v || v.Sequence is < 2).ToList();
+                var sample = badTags.Take(5).Select(t => $"{t.Id}:{cacheValues[t.Id - 1]?.Quality}/{cacheValues[t.Id - 1]?.Sequence}");
+                Assert.Fail($"存在未完成至少两轮刷新的测点：{badTags.Count}/{tags.Count} 个异常，样本 [{string.Join(", ", sample)}]");
+            }
+
             await EnduranceWait.WithTimeoutAsync(collector.StopAsync(CancellationToken.None), TimeSpan.FromSeconds(15), "停止采集引擎", monitor);
             await EnduranceWait.WithTimeoutAsync(writer.StopAsync(CancellationToken.None), TimeSpan.FromSeconds(20), "停止历史写入器", monitor);
             stopClients.Cancel();
@@ -177,15 +188,11 @@ public sealed class LongRunningAcquisitionTests
             var diagnostics = writer.Diagnostics();
             var minCount = clientCounts.Min();
             var maxCount = clientCounts.Max();
-            var cacheValues = tags.Select(t => cache.Get(t.Id)).ToList();
-            var allTagsHaveValues = cacheValues.All(v => v is not null && v.Quality == TagQuality.Good && v.Sequence is >= 2);
             var stored = historyStore.Written;
             var lost = diagnostics.Lost;
             var pending = diagnostics.PendingMemoryRecords + Math.Max(0, diagnostics.PendingSpoolRecords);
 
-            Assert.True(allTagsHaveValues, "存在未完成至少两轮刷新的测点");
             Assert.True(minCount > 0 && minCount == maxCount, $"各 Web 客户端接收条数不一致：min={minCount}, max={maxCount}");
-            Assert.Equal(0, alarmSink.Raised);
             Assert.Equal(0, bus.DroppedTotal);
             Assert.Equal(0, bus.HistoryRejected);
             Assert.Equal(0, historyStore.OutOfOrder);

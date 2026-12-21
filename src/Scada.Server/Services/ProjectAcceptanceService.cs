@@ -26,7 +26,7 @@ using Scada.Server.Screens;
 namespace Scada.Server.Services;
 
 /// <summary>
-/// 项目交付前自动验收：捕获配置 + 运行数据快照，按 11 大类 28 条只读规则评估并归档报告。
+/// 项目交付前自动验收：捕获配置 + 运行数据快照，按 11 大类 29 条只读规则评估并归档报告。
 /// 默认验收全程不向现场设备写任何值；实际设备写入测试是独立入口 <see cref="RunWriteTestAsync"/>。
 /// 同一快照可重复评估（重检失败项），评估器不读取实时状态，结果保持一致。
 /// </summary>
@@ -564,6 +564,7 @@ public sealed partial class ProjectAcceptanceService
                 Level = rule.Level.ToString(), DelaySec = rule.DelaySec, RecoverDeadband = rule.RecoverDeadband,
                 Enabled = rule.Enabled, OutOfService = rule.OutOfService,
                 OutOfServiceReason = rule.OutOfServiceReason ?? "", OffDelaySec = rule.OffDelaySec,
+                ResponseTimeSec = rule.ResponseTimeSec,
                 BitIndex = rule.BitIndex, Expression = rule.Expression ?? "", SuppressTagId = rule.SuppressTagId,
                 TagExists = tagMap.ContainsKey(rule.TagId),
                 SuppressTagExists = rule.SuppressTagId is int sid && tagMap.ContainsKey(sid),
@@ -668,7 +669,8 @@ public sealed partial class ProjectAcceptanceService
             }).ToList(),
             LocalControlStates = localModes.Select(item => new AcceptanceDeviceControlMode
             {
-                DeviceId = item.DeviceId, Mode = item.Mode.ToString(), Reason = item.Reason ?? "", ChangedTs = item.ChangedTs
+                DeviceId = item.DeviceId, Mode = item.Mode.ToString(), Reason = item.Reason ?? "", ChangedTs = item.ChangedTs,
+                ChangedBy = item.ChangedBy ?? ""
             }).ToList()
         };
 

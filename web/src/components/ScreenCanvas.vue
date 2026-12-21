@@ -346,6 +346,7 @@ import type { OeeKpi } from '../api/oee'
 import type { Recipe, RecipeTemplate } from '../api/recipes'
 import { chartTypes, cullNodes, expandNodes, nodeFontSize, pipeGeometry, type LibraryItem, type NodeType, type ScreenDocument, type ScreenNode, type ScreenRect, type ScreenState } from '../screens/model'
 import { seriesColor } from '../screens/chartColors'
+import { resolveScreenText } from '../screens/expression'
 import { GAUGE_TRACK_STROKE, gaugeBandPath, gaugePoint, gaugeTrackPath } from '../screens/gaugeGeometry'
 import { createChartRenderer } from '../screens/chartRenderer'
 import { builtinSymbols, isaColors, sanitizeSvgForRender } from '../screens/symbols'
@@ -368,7 +369,11 @@ const nodes = computed(() => {
 const byId = computed(() => new Map(props.document.nodes.map(n => [n.id, n])))
 // 编辑时点中模板内部图元等同于点中实例。
 function owner(node: ScreenNode): ScreenNode { return props.editing && node.ownerId ? byId.value.get(node.ownerId) ?? node : node }
-function label(node: ScreenNode): string { return node.texts?.[locale.value] || node.text }
+function label(node: ScreenNode): string {
+  const text = node.texts?.[locale.value] || node.text
+  // 图片地址不参与表达式替换；其余文本中的 ${变量名} 用画面变量或内置日期/时间替换。
+  return node.type === 'image' ? text : resolveScreenText(text, props.document.variables, { date: clockDate.value, time: clockTime.value })
+}
 const a11yId = `screen-canvas-a11y-${Math.random().toString(36).slice(2)}`
 // 读屏不能只看颜色：把当前值、质量与映射状态并入图元标签，并在画布描述中汇总可操作控件。
 function nodeAriaLabel(node: ScreenNode): string {

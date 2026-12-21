@@ -30,6 +30,7 @@ const router = createRouter({
         { path: 'config/gateways', component: () => import('../views/GatewaysView.vue'), meta: { title: tr('index.collectionGateways'), policy: 'global-configure' } },
         { path: 'calc-jobs', component: () => import('../views/CalcJobsView.vue'), meta: { title: tr('index.calculationJobs') } },
         { path: 'calculations/explain', component: () => import('../views/CalculationExplainView.vue'), meta: { title: tr('calculationExplain.title'), policy: 'any-view' } },
+        { path: 'tags/diagnostics', component: () => import('../views/TagDiagnosticsView.vue'), meta: { title: tr('tagDiagnostics.title'), policy: 'any-view' } },
         { path: 'report-center', component: () => import('../views/ReportCenterView.vue'), meta: { title: tr('ux.reports.business') } },
         { path: 'config/calculations', component: () => import('../views/CalculationsView.vue'), meta: { title: tr('index.calculatedTags'), policy: 'any-configure' } },
         { path: 'config/oee', component: () => import('../views/OeeConfigView.vue'), meta: { title: tr('navMenu.oeeConfig'), policy: 'any-configure' } },
@@ -40,6 +41,8 @@ const router = createRouter({
         { path: 'config/screens/:id', component: () => import('../views/ScreenDesignerView.vue'), meta: { title: tr('index.screenDesigner'), policy: 'any-configure' } },
         { path: 'license', name: 'license', component: () => import('../views/LicenseView.vue'), meta: { title: tr('license.title') } },
         { path: 'overview', name: 'overview', component: () => import('../views/OverviewView.vue'), meta: { title: tr('index.overview') } },
+        { path: 'health', name: 'system-health', component: () => import('../views/SystemHealthOverview.vue'), meta: { title: tr('healthCenter.title'), policy: 'any-view' } },
+        { path: 'acceptance', name: 'project-acceptance', component: () => import('../views/ProjectAcceptanceView.vue'), meta: { title: tr('projectAcceptance.title'), policy: 'any-view' } },
         {
           path: 'realtime',
           name: 'realtime',

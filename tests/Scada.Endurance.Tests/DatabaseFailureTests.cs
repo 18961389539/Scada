@@ -41,7 +41,7 @@ public sealed class DatabaseFailureTests
         var realFactory = new HistoryDbFactory(options);
         var faultFactory = new FaultInjectingHistoryDbFactory(realFactory);
         var store = new HistoryStore(faultFactory, options);
-        var lossLog = new HistoryLossLog(Path.Combine(historyRoot, HistoryLossLog.FileName));
+        var lossLog = new HistoryLossLog();
         var spool = new HistorySpool(historyRoot, lossLog: lossLog);
 
         // 故障注入用例使用有代表性的归档点规模（小型=200 点；回归冒烟 16 点），

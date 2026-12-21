@@ -125,7 +125,6 @@ public sealed class GatewayRecoveryTests
             Assert.Equal(streamId, drained.StreamId);
 
             // 3) 模拟进程重启：重新打开同一存储，序列号/确认位点延续，旧批次不会重传，新批次按序确认。
-            store.Dispose();
             store = new GatewayAgentStore(dbPath, maxPendingBytes: 256L * 1024 * 1024);
             Assert.Equal(streamId, store.StreamId);
             var restartedStatus = await store.StatusAsync();
@@ -179,7 +178,6 @@ public sealed class GatewayRecoveryTests
         }
         finally
         {
-            store.Dispose();
         }
     }
 

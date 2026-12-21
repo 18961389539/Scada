@@ -41,7 +41,7 @@ public sealed class HistoryRecoveryTests
         var realFactory = new HistoryDbFactory(options);
         var faultFactory = new FaultInjectingHistoryDbFactory(realFactory);
         var store = new HistoryStore(faultFactory, options);
-        var lossLog = new HistoryLossLog(Path.Combine(historyRoot, HistoryLossLog.FileName));
+        var lossLog = new HistoryLossLog();
 
         var tagCount = profile.Scale == EnduranceScale.Regression ? 12 : Math.Min(profile.HistoryTags, 100);
         var device = new Device { Id = 1, Name = "RECOVERY-SRC", Enabled = true, AreaId = Area.DefaultId };
@@ -99,7 +99,8 @@ public sealed class HistoryRecoveryTests
                 try
                 {
                     await writer1.StartAsync(CancellationToken.None);
-                    await Task.Delay(40);
+                    await EnduranceWait.UntilAsync(() => bus.Subscriptions.Any(x => x.Lane == "History"),
+                        TimeSpan.FromSeconds(10), "历史写入器未订阅总线", monitor);
                     PublishSamples(perTagUnderOutage);
                     await EnduranceWait.UntilAsync(
                         () => writer1.Diagnostics() is { } d && d.Accepted == cycleSpooled && d.Stored == 0
@@ -123,6 +124,8 @@ public sealed class HistoryRecoveryTests
                 try
                 {
                     await writer2.StartAsync(CancellationToken.None);
+                    await EnduranceWait.UntilAsync(() => bus.Subscriptions.Any(x => x.Lane == "History"),
+                        TimeSpan.FromSeconds(10), "重启后的历史写入器未订阅总线", monitor);
                     PublishSamples(1);
                     var expectedStored = cycleSpooled + cycleNormal;
                     await EnduranceWait.UntilAsync(

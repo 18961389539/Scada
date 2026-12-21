@@ -1,0 +1,60 @@
+name: Endurance
+
+# 长时运行与故障注入测试（评审项 16）：
+#   - 每日 02:00（北京时间）按小型档跑满 8 小时；
+#   - 发布前通过 workflow_dispatch 选择 medium（72h）或 large（168h，需在固定测试机上执行）。
+# 提交检查只跑 tools/ci/run-endurance.ps1 的 regression 冒烟档（见 ci.yml 的 endurance-regression 作业）。
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+    inputs:
+      scale:
+        description: '规模档位：small(8h) / medium(72h) / large(168h)'
+        required: true
+        default: 'small'
+        type: choice
+        options:
+          - small
+          - medium
+          - large
+      duration_seconds:
+        description: '覆盖连续运行秒数（0 表示按档位标准时长，仅用于调试）'
+        required: false
+        default: '0'
+      fault_cycles:
+        description: '覆盖故障注入循环次数（0 表示按档位默认值）'
+        required: false
+        default: '0'
+
+concurrency:
+  group: endurance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  endurance:
+    name: 长时运行与故障注入（${{ inputs.scale || 'small' }} 档）
+    # 必须使用固定测试机（自托管 runner，标签 scada-endurance）：正式验收要求固定 CPU/内存/磁盘，
+    # 且 medium/large 的墙钟时长超过 GitHub 托管 runner 单作业上限。测试机需预先安装 .NET SDK 10.0.401。
+    runs-on: [self-hosted, windows, scada-endurance]
+    timeout-minutes: 4400
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.401
+      - name: 运行长时测试
+        shell: pwsh
+        run: |
+          $scale = "${{ inputs.scale || 'small' }}"
+          $duration = [int]"${{ inputs.duration_seconds || '0' }}"
+          $cycles = [int]"${{ inputs.fault_cycles || '0' }}"
+          ./tools/ci/run-endurance.ps1 -Scale $scale -DurationSeconds $duration -FaultCycles $cycles -Project Scada.Endurance.Tests -ReportDir "TestResults/endurance"
+      - name: 上传长时测试报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance-${{ inputs.scale || 'small' }}-report
+          path: TestResults/endurance
+          retention-days: 90
+          if-no-files-found: ignore

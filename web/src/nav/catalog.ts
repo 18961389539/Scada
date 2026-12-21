@@ -70,6 +70,8 @@ export const navGroupTitleKey = (group: NavGroupId): string => NAV_GROUPS[group]
 
 export const NAV_ITEMS: NavItemDef[] = [
   { id: 'overview', path: '/overview', titleKey: 'navMenu.overview', keywordsKey: 'nav.kw.overview', icon: Odometer, group: 'monitoring', quick: true },
+  { id: 'health', path: '/health', titleKey: 'healthCenter.title', keywordsKey: 'healthCenter.keywords', icon: DataBoard, group: 'monitoring', policy: 'any-view', quick: true },
+  { id: 'project-acceptance', path: '/acceptance', titleKey: 'projectAcceptance.title', keywordsKey: 'projectAcceptance.keywords', icon: Files, group: 'system', policy: 'any-view' },
   { id: 'realtime', path: '/realtime', titleKey: 'navMenu.realtime', keywordsKey: 'nav.kw.realtime', icon: DataLine, group: 'monitoring', quick: true },
   { id: 'screens', path: '/screens', titleKey: 'navMenu.screenCatalog', keywordsKey: 'nav.kw.screens', icon: FullScreen, group: 'monitoring', quick: true },
   { id: 'workspace', path: '/workspace', titleKey: 'workspace.title', keywordsKey: 'workspace.keywords', icon: Collection, group: 'monitoring', policy: 'any-view' },

@@ -6,6 +6,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Data.Infrastructure;
@@ -105,7 +106,7 @@ internal sealed class EnduranceConfigSnapshot : IConfigSnapshot
     public Task ReloadAsync(CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _version);
-        LoadedAt = Scada.Core.Time.ScadaTime.NowMs();
+        LoadedAt = ScadaTime.NowMs();
         return Task.CompletedTask;
     }
 
@@ -160,7 +161,7 @@ internal sealed class CountingHistoryStore : IHistoryStore
     public long Written => Interlocked.Read(ref _written);
     public long OutOfOrder { get { lock (_gate) return _outOfOrder; } }
 
-    public Task WriteRawAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+    public Task WriteRawAsync(IReadOnlyCollection<Scada.Core.Models.HistoryValue> values, CancellationToken cancellationToken)
     {
         lock (_gate)
         {

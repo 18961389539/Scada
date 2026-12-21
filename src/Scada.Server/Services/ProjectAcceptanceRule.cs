@@ -43,7 +43,7 @@ public sealed record ProjectAcceptanceCategoryDefinition(
     IReadOnlyList<ProjectAcceptanceRuleDefinition> Rules);
 
 /// <summary>
-/// 交付前验收规则目录：11 个验收大类、28 条检查项。顺序即界面与导出报告中的展示顺序。
+/// 交付前验收规则目录：11 个验收大类、29 条检查项。顺序即界面与导出报告中的展示顺序。
 /// 每条规则都是只读检查；实际设备写入测试不在此目录内（见 ProjectAcceptanceService.RunWriteTestAsync）。
 /// </summary>
 public static class ProjectAcceptanceRuleCatalog

@@ -55,6 +55,8 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<QueryConcurrencyBudget>();
         builder.Services.AddSingleton<Scada.Server.Services.HealthSnapshotService>();
         builder.Services.AddSingleton<Scada.Server.Services.HandoverChecklistService>();
+        builder.Services.AddSingleton<Scada.Server.Services.IProjectAcceptanceSystemProbe, Scada.Server.Services.ProjectAcceptanceSystemProbe>();
+        builder.Services.AddSingleton<Scada.Server.Services.ProjectAcceptanceService>();
         builder.Services.AddSingleton<Scada.Server.Services.ControlFieldCheckService>();
         builder.Services.AddSingleton<Scada.Server.Desktop.DesktopClientRegistry>();
         builder.Services.AddSingleton<HmiWorkstationPresenceService>();

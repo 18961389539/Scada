@@ -58,10 +58,11 @@ public sealed class McpConfigurationTools(
     }
 
     [McpServerTool(Name = "publish_screen", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Publish a screen draft as mcp:lan, freezing templates and SVG assets, or roll back to an immutable publication with a required note. Rollback rechecks current references without changing the draft. Every publication appends history and attempts a configuration snapshot; snapshot failure is a warning. success=false on revision conflicts or validation issues.")]
+    [Description("Publish a screen draft as mcp:lan, freezing templates and SVG assets, or roll back to an immutable publication with a required note. Rollback rechecks current references without changing the draft. Every publication appends history and attempts a configuration snapshot; snapshot failure is a warning. The pre-publish check blocks on errors; if it reports only warnings, review them and call again with confirmWarnings=true. success=false on revision conflicts, validation issues, or unconfirmed warnings (returned in warnings).")]
     public async Task<McpScreenPublished> PublishScreen(int screenId, int revision, CancellationToken cancellationToken,
         [Description("Stored publication revision to restore; omit to publish the current draft.")] int? rollbackToRevision = null,
-        [Description("Optional publication note, required for rollback; 1-500 characters after trimming.")] string? note = null)
+        [Description("Optional publication note, required for rollback; 1-500 characters after trimming.")] string? note = null,
+        [Description("Set true to confirm publishing when the pre-publish check reports warnings. Errors cannot be confirmed away.")] bool confirmWarnings = false)
     {
         if (screenId <= 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "screenId must be positive.");
         if (revision < 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "revision must not be negative.");
@@ -70,16 +71,23 @@ public sealed class McpConfigurationTools(
         if (text.Length > 500) throw new McpToolException(McpErrorCodes.InvalidArgument, "note must not exceed 500 characters.");
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-        var result = await screens.PublishAsync(db, runtime, screenId, revision, rollbackToRevision, text, McpActorName, null, cancellationToken);
+        var result = await screens.PublishAsync(db, runtime, screenId, revision, rollbackToRevision, text, McpActorName, null, cancellationToken,
+            confirmWarnings: confirmWarnings);
         var now = ScadaTime.NowMs();
         if (result.Error is ScreenCommandError.NotFound) throw new McpToolException(McpErrorCodes.NotFound, "Screen does not exist.");
         if (result.Error is ScreenCommandError.VersionNotFound) throw new McpToolException(McpErrorCodes.NotFound, "Screen version does not exist.");
         var screen = result.Screen;
         var issues = result.Issues.Select(Describe).ToArray();
+        if (result.Error is ScreenCommandError.WarningsUnconfirmed)
+        {
+            return new(screenId, false,
+                "Publish blocked: the pre-publish check reported warnings. Review them, then call publish_screen again with confirmWarnings=true.",
+                screen?.Revision ?? 0, screen?.PublishedRevision, null, null, [], now, result.Warnings.Select(Describe).ToArray());
+        }
         if (!result.Success)
         {
             return new(screenId, false, result.Message ?? "Publish validation failed.",
-                screen?.Revision ?? 0, screen?.PublishedRevision, null, null, issues, now);
+                screen?.Revision ?? 0, screen?.PublishedRevision, null, null, issues, now, result.Warnings.Select(Describe).ToArray());
         }
         var warning = result.SnapshotFailed
             ? "Screen runtime updated, but the automatic configuration snapshot failed; create one manually in project management. Details are in system alarms."

@@ -5,6 +5,7 @@ using Scada.Core.Options;
 using Scada.Data;
 using Scada.Engine.Health;
 using Scada.Engine.Notifications;
+using Scada.Server.Health;
 using Scada.Server.Services;
 
 namespace Scada.Server.Startup;

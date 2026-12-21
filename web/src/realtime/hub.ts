@@ -315,8 +315,15 @@ interface SharedConnection {
   aligning: boolean
   bufferedValues: Map<number, TagValue>
   align: AlignmentState | null
+  // 当前连接在途订阅/取消批次的取消回调：退役或清理订阅时立即撤销计时器，避免旧请求悬挂。
+  pendingBatchCancels: Set<() => void>
   // 每个测点最近一次真正交给消费者的值（跨重连保留），用于拒绝旧连接迟到或重复的消息。
   lastApplied: Map<number, TagValue>
+}
+
+function cancelPendingBatches(current: SharedConnection): void {
+  for (const cancel of [...current.pendingBatchCancels]) cancel()
+  current.pendingBatchCancels.clear()
 }
 
 // 固定大小的标量指标，不随重连次数增长；供验收脚本与 hubDiagnostics 核对缓存与恢复行为。
@@ -545,6 +552,7 @@ function retire(current: SharedConnection): void {
   current.subscribed.clear()
   current.denied.clear()
   current.pending.clear()
+  cancelPendingBatches(current)
   abortAlignment(current)
   if (progress.phase === 'subscribing' || progress.phase === 'unsubscribing') {
     progress.phase = 'idle'
@@ -583,9 +591,13 @@ async function invokeSubscriptionBatch<T>(
   for (;;) {
     const timeoutMs = Math.max(1, batchConfig.batchTimeoutMs)
     const timed = startTimedInvoke<T>(current, method, batch, timeoutMs)
+    current.pendingBatchCancels.add(timed.cancel)
     try {
-      return await timed.promise
+      const result = await timed.promise
+      current.pendingBatchCancels.delete(timed.cancel)
+      return result
     } catch (error) {
+      current.pendingBatchCancels.delete(timed.cancel)
       if (!usable(current, revision)) throw error
       if (error instanceof BatchTimeoutError && attempt < batchConfig.maxRetries) {
         attempt++
@@ -1094,7 +1106,7 @@ function build(): SharedConnection {
   const current: SharedConnection = {
     hub, revision: 0, starting: null, syncing: null,
     requested: new Set(tagRefs.keys()), pending: new Set(), subscribed: new Set(), denied: new Set(),
-    aligning: false, bufferedValues: new Map(), align: null, lastApplied: new Map()
+    aligning: false, bufferedValues: new Map(), align: null, pendingBatchCancels: new Set(), lastApplied: new Map()
   }
 
   // 服务端推送订阅并集，这里按 tagId 分发；退役连接的迟到推送与时间回退的值都必须丢弃。
@@ -1146,6 +1158,7 @@ function build(): SharedConnection {
     current.pending.clear()
     current.subscribed.clear()
     current.denied.clear()
+    cancelPendingBatches(current)
     abortAlignment(current)
     if (progress.phase === 'subscribing' || progress.phase === 'unsubscribing') {
       progress.phase = 'idle'
@@ -1175,6 +1188,7 @@ function clearLiveSubscriptions(current: SharedConnection): void {
   current.subscribed.clear()
   current.denied.clear()
   current.pending.clear()
+  cancelPendingBatches(current)
   if (progress.phase === 'subscribing' || progress.phase === 'unsubscribing') {
     progress.phase = 'idle'
     touchProgress()

@@ -1,7 +1,7 @@
 import { http } from './http'
 import type { CommandSubmissionResult } from './commandTypes'
 import { createCommandId } from './commandTypes'
-import type { ScreenDetail, ScreenDocument, ScreenIssue, ScreenSummary } from '../screens/model'
+import type { ScreenDetail, ScreenDocument, ScreenIssue, ScreenSummary, ScreenValidationResponse } from '../screens/model'
 
 export interface ScreenPublicationResult { revision: number; publishedRevision: number; versionId?: number | null; warning?: string | null; warnings?: ScreenIssue[] }
 export interface ScreenUsageLayout { id: number; name: string; publishedName: string | null; inDraft: boolean; inPublished: boolean }
@@ -44,8 +44,9 @@ export const screenApi = {
   create: async (name: string, areaId?: number | null, folderId?: number | null) => (await http.post<{ id: number; revision: number; areaId?: number | null; folderId?: number | null }>('/screens', { name, areaId: areaId ?? null, folderId: folderId ?? null })).data,
   save: async (id: number, name: string, revision: number, document: ScreenDocument, areaId?: number | null, updateArea = false) =>
     (await http.put<{ revision: number; areaId?: number | null }>(`/screens/${id}`, { name, revision, document, areaId: areaId ?? null, updateArea })).data,
-  validate: async (document: ScreenDocument, screenId?: number) => (await http.post<{ issues: ScreenIssue[]; warnings?: ScreenIssue[] }>('/screens/validate', document, { params: { screenId } })).data,
-  publish: async (id: number, revision: number) => (await http.post<ScreenPublicationResult>(`/screens/${id}/publish`, { revision })).data,
+  validate: async (document: ScreenDocument, screenId?: number) => (await http.post<ScreenValidationResponse>('/screens/validate', document, { params: { screenId } })).data,
+  // confirmWarnings：仅当发布前检查只有警告项且用户已确认时传 true；严重错误由服务端始终拒绝。
+  publish: async (id: number, revision: number, confirmWarnings = false) => (await http.post<ScreenPublicationResult>(`/screens/${id}/publish`, { revision, confirmWarnings })).data,
   usage: async (id: number) => (await http.get<ScreenUsage>(`/screens/${id}/usage`)).data,
   reportRuntime: async (id: number, kind: string, message: string, publishedRevision?: number | null) =>
     await http.post(`/screens/${id}/runtime-report`, { kind, message, publishedRevision: publishedRevision ?? null }, { timeout: 15000 }),

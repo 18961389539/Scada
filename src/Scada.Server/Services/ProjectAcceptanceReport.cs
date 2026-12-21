@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace Scada.Server.Services;
 
 // ---------------------------------------------------------------------------
@@ -135,11 +133,6 @@ public sealed record ProjectAcceptanceComparison(
     string ToStatus,
     ProjectAcceptanceComparisonSummary Summary,
     IReadOnlyList<ProjectAcceptanceCheckComparison> Checks);
-
-public sealed record ProjectAcceptanceWriteTestRequest(
-    int TagId,
-    double Value,
-    bool Confirm);
 
 public sealed record ProjectAcceptanceWriteTestReport(
     string Id,
@@ -294,6 +287,7 @@ public sealed class AcceptanceAlarmRule
     public bool OutOfService { get; set; }
     public string OutOfServiceReason { get; set; } = "";
     public int OffDelaySec { get; set; }
+    public int ResponseTimeSec { get; set; } = 600;
     public int? BitIndex { get; set; }
     public string Expression { get; set; } = "";
     public int? SuppressTagId { get; set; }
@@ -484,6 +478,7 @@ public sealed class AcceptanceDeviceControlMode
     public string Mode { get; set; } = "";
     public string Reason { get; set; } = "";
     public long ChangedTs { get; set; }
+    public string ChangedBy { get; set; } = "";
 }
 
 public sealed class ProjectAcceptanceHistorySnapshot

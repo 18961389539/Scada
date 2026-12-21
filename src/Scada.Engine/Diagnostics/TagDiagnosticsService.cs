@@ -20,7 +20,9 @@ public sealed class TagDiagnosticsService : ITagDiagnosticsRecorder
     private const int WatchTtlMs = TagDiagnosticsLimits.WatchTtlSeconds * 1000;
 
     private static readonly Regex Ipv4Pattern = new(@"\b(?:\d{1,3}\.){3}\d{1,3}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Ipv6Pattern = new(@"\b(?:[0-9A-Fa-f]{1,4}:){2,7}[0-9A-Fa-f]{1,4}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Ipv6Pattern = new(
+        @"(?<![0-9A-Fa-f:])(?:(?:[0-9A-Fa-f]{1,4}:)+:[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{1,4})*|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)(?![0-9A-Fa-f:])",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex MacPattern = new(@"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IConfigSnapshot _config;
@@ -95,7 +97,7 @@ public sealed class TagDiagnosticsService : ITagDiagnosticsRecorder
             if (!_sessions.TryGetValue(tagId, out session)) return true;
             if (string.IsNullOrEmpty(watchId)) session.Watchers.Clear();
             else session.Watchers.Remove(watchId);
-            return PruneOrRemoveLocked(tagId, session, now);
+            return !PruneOrRemoveLocked(tagId, session, now);
         }
     }
 
@@ -121,7 +123,7 @@ public sealed class TagDiagnosticsService : ITagDiagnosticsRecorder
             if (!_sessions.TryGetValue(tagId, out var session)) return true;
             session.TrackUntilTs = null;
             session.TrackDurationSec = null;
-            return PruneOrRemoveLocked(tagId, session, now);
+            return !PruneOrRemoveLocked(tagId, session, now);
         }
     }
 
@@ -789,15 +791,34 @@ public sealed class TagDiagnosticsService : ITagDiagnosticsRecorder
 
     public static TagDiagnosticsSnapshot SanitizeSnapshot(TagDiagnosticsSnapshot s)
     {
-        static string? Clean(string? text) => text is null ? null : RedactText(text);
-        static string? Mask(string? text) => text is null ? null : text.Length == 0 ? string.Empty : "***";
+        var secrets = new List<string>();
+        void AddSecret(string? value)
+        {
+            if (!string.IsNullOrEmpty(value) && value != "***") secrets.Add(value);
+        }
+        AddSecret(s.RawText);
+        AddSecret(s.Text);
+        foreach (var sample in s.Samples)
+        {
+            AddSecret(sample.RawText);
+            AddSecret(sample.Text);
+        }
+        string? MaskOccurrences(string? text)
+        {
+            if (text is null || secrets.Count == 0) return text;
+            foreach (var secret in secrets.Distinct(StringComparer.Ordinal).OrderByDescending(x => x.Length))
+                text = text.Replace(secret, "***", StringComparison.Ordinal);
+            return text;
+        }
+        string? Clean(string? text) => text is null ? null : RedactText(MaskOccurrences(text)!);
+        string? Mask(string? text) => text is null ? null : text.Length == 0 ? string.Empty : "***";
 
         var session = s.Session with { WatchSessionId = null };
         var webPush = s.WebPush with { LastError = Clean(s.WebPush.LastError) };
         var archive = s.Archive with { LastError = Clean(s.Archive.LastError) };
         var alarm = s.Alarm with { LatestMessage = Clean(s.Alarm.LatestMessage) };
         var stages = s.Stages
-            .Select(stage => stage with { Summary = RedactText(stage.Summary), Detail = Clean(stage.Detail) })
+            .Select(stage => stage with { Summary = Clean(stage.Summary)!, Detail = Clean(stage.Detail) })
             .ToArray();
         var samples = s.Samples
             .Select(sample => sample with
@@ -813,12 +834,12 @@ public sealed class TagDiagnosticsService : ITagDiagnosticsRecorder
         var faults = s.Faults with
         {
             Active = s.Faults.Active
-                .Select(item => item with { Message = RedactText(item.Message) })
+                .Select(item => item with { Message = Clean(item.Message)! })
                 .ToArray()
         };
         return s with
         {
-            TagName = RedactText(s.TagName),
+            TagName = Clean(s.TagName)!,
             Description = Clean(s.Description),
             DeviceName = Clean(s.DeviceName),
             Address = Clean(s.Address),

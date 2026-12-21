@@ -25,11 +25,11 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private bool _applyPreservesConfirmation;
     private CancellationTokenSource? _applyCancellation;
     private Task? _commandTask;
-    private Guid _commandTaskSession;
+    private SessionScope? _commandTaskScope;
     private CancellationTokenSource? _commandCancellation;
     private long _commandsDue, _commandPruneDue, _commandReportDue;
     private GatewayEngineeringRequest? _engineeringRequest;
-    private Guid _engineeringSession;
+    private long _engineeringEpoch;
     private Task<GatewayEngineeringReply>? _engineeringTask;
     private CancellationTokenSource? _engineeringCancellation;
     private long _engineeringDue;
@@ -179,7 +179,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 lock (_gate) { scope = _scope; leaseDeadline = _leaseDeadline; heartbeatDue = _heartbeatDue; retryDue = _sessionRetryDue; }
                 if (scope is not null && Tick >= leaseDeadline)
                 {
-                    lock (_gate) { if (ReferenceEquals(_scope, scope)) _sessionRetryDue = Math.Max(Tick, _heartbeatDue); }
+                    lock (_gate) { if (ReferenceEquals(_scope, scope)) _sessionRetryDue = Tick; }
                     InvalidateSession(scope);
                     continue;
                 }
@@ -529,11 +529,11 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         {
             try
             {
-                Task? completed = null; Guid completedSession = Guid.Empty;
+                Task? completed = null; SessionScope? completedScope = null;
                 lock (_gate)
                 {
                     if (_commandTask is { IsCompleted: true })
-                    { completed = _commandTask; completedSession = _commandTaskSession; _commandTask = null; }
+                    { completed = _commandTask; completedScope = _commandTaskScope; _commandTask = null; }
                 }
                 if (completed is not null)
                 {
@@ -542,9 +542,9 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 }
                 if (commands.TakeIdentityRejection())
                 {
-                    SessionScope? rejected; Guid? owner;
-                    lock (_gate) { rejected = _scope; owner = _commandTask is not null ? _commandTaskSession : completedSession; }
-                    if (rejected is not null && IsScopeCurrent(rejected) && (owner == Guid.Empty || owner == rejected.SessionId))
+                    SessionScope? rejected; SessionScope? ownerScope;
+                    lock (_gate) { rejected = _scope; ownerScope = _commandTask is not null ? _commandTaskScope : completedScope; }
+                    if (rejected is not null && IsScopeCurrent(rejected) && (ownerScope is null || ReferenceEquals(ownerScope, rejected)))
                     {
                         InvalidateSession(rejected);
                         RequestBlock("命令通道拒绝网关身份或会话，采集已停止");
@@ -633,7 +633,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                         {
                             _commandCancellation?.Dispose();
                             var cancellation = CancellationTokenSource.CreateLinkedTokenSource(scope.Cts.Token);
-                            _commandCancellation = cancellation; _commandTaskSession = scope.SessionId;
+                            _commandCancellation = cancellation; _commandTaskScope = scope;
                             var command = offers.Commands[0]; var sessionId = scope.SessionId; var token = cancellation.Token;
                             var serverNow = offers.ServerTs + Tick - pollStarted;
                             _commandTask = Task.Run(() => commands.ExecuteAsync(command, sessionId, serverNow, token), token);
@@ -674,10 +674,10 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                     capability = scope is not null && IsCurrentScopeLocked(scope) && _session?.Capabilities?.Contains(GatewayProtocol.EngineeringCapability) == true;
                 }
                 if (scope is null || !capability) { await Task.Delay(25, ct); continue; }
-                Task<GatewayEngineeringReply>? completed = null; Guid completedSession = Guid.Empty;
+                Task<GatewayEngineeringReply>? completed = null; long completedEpoch = 0;
                 lock (_gate)
                 {
-                    if (_engineeringTask is { IsCompleted: true }) { completed = _engineeringTask; completedSession = _engineeringSession; }
+                    if (_engineeringTask is { IsCompleted: true }) { completed = _engineeringTask; completedEpoch = _engineeringEpoch; }
                 }
                 if (completed is not null)
                 {
@@ -686,8 +686,8 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                     lock (_gate)
                     {
                         if (!ReferenceEquals(_engineeringTask, completed)) report = false;
-                        else if (IsCurrentScopeLocked(scope) && completedSession == scope.SessionId) report = true;
-                        else { _engineeringTask = null; _engineeringRequest = null; report = false; }
+                        else if (IsCurrentScopeLocked(scope) && completedEpoch != 0 && completedEpoch == scope.Epoch) report = true;
+                        else { _engineeringTask = null; _engineeringRequest = null; _engineeringEpoch = 0; report = false; }
                     }
                     if (report)
                     {
@@ -698,7 +698,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                             lock (_gate)
                             {
                                 if (ReferenceEquals(_engineeringTask, completed) && IsCurrentScopeLocked(scope))
-                                { _engineeringTask = null; _engineeringRequest = null; }
+                                { _engineeringTask = null; _engineeringRequest = null; _engineeringEpoch = 0; }
                             }
                         }
                         catch (OperationCanceledException ex)
@@ -728,7 +728,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 lock (_gate)
                 {
                     poll = IsCurrentScopeLocked(scope) && _applying is null && _checkedConfiguration && _saved.Confirmed && !_saved.Blocked && Tick >= _engineeringDue;
-                    active = _engineeringRequest?.Id;
+                    active = IsCurrentScopeLocked(scope) && _engineeringEpoch != 0 && _engineeringEpoch == scope.Epoch ? _engineeringRequest?.Id : null;
                 }
                 if (!poll) { await Task.Delay(25, ct); continue; }
                 var started = Tick;
@@ -758,20 +758,20 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 {
                     if (!IsCurrentScopeLocked(scope)) continue;
                     _engineeringDue = Tick + 250;
-                    if (offer.CancelledRequest is not null && offer.CancelledRequest == _engineeringRequest?.Id) _engineeringCancellation?.Cancel();
+                    if (offer.CancelledRequest is not null && _engineeringEpoch != 0 && _engineeringEpoch == scope.Epoch && offer.CancelledRequest == _engineeringRequest?.Id) _engineeringCancellation?.Cancel();
                     if (offer.Request is { } request)
                     {
-                        if (_engineeringRequest is not null)
+                        if (_engineeringEpoch != 0 && _engineeringEpoch == scope.Epoch && _engineeringRequest is not null)
                         {
                             if (JsonSerializer.Serialize(_engineeringRequest, GatewayProtocol.Json) != JsonSerializer.Serialize(request, GatewayProtocol.Json)) throw new InvalidDataException("在途工程请求内容已变化");
                         }
-                        else if (_applying is null && _checkedConfiguration && _saved.Confirmed && !_saved.Blocked)
+                        else if (_engineeringTask is null && _applying is null && _checkedConfiguration && _saved.Confirmed && !_saved.Blocked)
                         {
                             _engineeringCancellation?.Dispose(); _engineeringCancellation = CancellationTokenSource.CreateLinkedTokenSource(scope.Cts.Token);
-                            _engineeringRequest = request; _engineeringSession = scope.SessionId;
+                            _engineeringRequest = request; _engineeringEpoch = scope.Epoch;
                             var token = _engineeringCancellation.Token;
                             var serverNow = offer.ServerTs + Tick - started;
-                            _engineeringTask = Task.Run(() => engineering.ExecuteAsync(request, serverNow, token));
+                            _engineeringTask = Task.Run(() => engineering.ExecuteAsync(request, serverNow, token), token);
                         }
                     }
                 }
@@ -799,16 +799,22 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private bool InvalidateSession(SessionScope? expected = null)
     {
         SessionScope old;
+        GatewayTelemetryUploader? uploader;
+        CancellationTokenSource? commandCancellation, engineeringCancellation;
         lock (_gate)
         {
             if (_scope is null) return false;
             if (expected is not null && !ReferenceEquals(_scope, expected)) return false;
             old = _scope;
             _scope = null; _session = null; _checkedConfiguration = false; _online = false; _heartbeatDue = 0;
+            uploader = old.Uploader; old.Uploader = null;
+            commandCancellation = _commandCancellation; engineeringCancellation = _engineeringCancellation;
             _retiredScopes.Add(old);
         }
-        try { old.Cts.Cancel(); } catch (AggregateException) { }
-        var uploader = old.Uploader; old.Uploader = null;
+        // 会话失效时统一取消旧会话下的心跳、配置、遥测、命令与工程任务；任务完成前保留字段，供 Stop* 等待其真实退出。
+        try { old.Cts.Cancel(); } catch (Exception ex) when (ex is AggregateException or ObjectDisposedException) { }
+        try { commandCancellation?.Cancel(); } catch (Exception ex) when (ex is AggregateException or ObjectDisposedException) { }
+        try { engineeringCancellation?.Cancel(); } catch (Exception ex) when (ex is AggregateException or ObjectDisposedException) { }
         uploader?.Dispose();
         commands.TakeIdentityRejection();
         WakeHeartbeat();
@@ -986,7 +992,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         if (task is not null) await task;
         lock (_gate)
         {
-            if (task is null || ReferenceEquals(_engineeringTask, task)) { _engineeringTask = null; _engineeringRequest = null; }
+            if (task is null || ReferenceEquals(_engineeringTask, task)) { _engineeringTask = null; _engineeringRequest = null; _engineeringEpoch = 0; }
         }
         cancellation?.Dispose();
     }

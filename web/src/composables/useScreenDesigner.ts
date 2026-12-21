@@ -10,7 +10,7 @@ import { controlApi, type ControlSequence } from '../api/control'
 import { calcJobApi, type CalcJobInfo } from '../api/calcJobs'
 import { errorMessage } from '../api/http'
 import { arrangeNodes, clampNode, cleanNode, controlTypes, createNode, createSymbolNode, createTemplateNode, defaultFontSizes, EditHistory, emptyDocument, fontSizeTypes, palette, pipeGeometry, readableDocument, SEPARATOR, translateNodes } from '../screens/model'
-import type { ArrangeOperation, LibraryItem, NodeType, ScreenAnimation, ScreenDocument, ScreenIssue, ScreenNode, ScreenPort, ScreenSummary } from '../screens/model'
+import type { ArrangeOperation, LibraryItem, NodeType, ScreenAnimation, ScreenDocument, ScreenIssue, ScreenNode, ScreenPort, ScreenSummary, ScreenValidationItem, ScreenValidationResponse } from '../screens/model'
 import type { DesignerPanelApi, PanelIssue } from '../screens/designerPanelApi'
 import { hasFeature, typesWith } from '../screens/nodeSpecs'
 import { builtinSymbols, symbolCategories, type BuiltinSymbol } from '../screens/symbols'
@@ -39,6 +39,8 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   const recipeTemplates = ref<RecipeTemplate[]>([]), recipes = ref<Recipe[]>([]), sequences = ref<ControlSequence[]>([]), calcJobs = ref<CalcJobInfo[]>([])
   const recipeCatalogError = ref(''), recipeTemplateCatalogError = ref(''), sequenceCatalogError = ref(''), scriptCatalogError = ref('')
   const previewVisible = ref(false), issuesVisible = ref(false), issues = ref<ScreenIssue[]>([]), warnings = ref<ScreenIssue[]>([]), issuesError = ref(''), savedAt = ref('')
+  // 发布前自动检查：统一明细（规则编号 / 等级 / 图元定位）与本次检查耗时；旧接口只返回 issues/warnings 时自动降级构造。
+  const validationResults = ref<ScreenValidationItem[]>([]), validationDurationMs = ref<number | null>(null), validating = ref(false)
   const warningConfirmVisible = ref(false), pendingWarnings = ref<ScreenIssue[]>([])
   let warningConfirmResolve: ((accepted: boolean) => void) | null = null
   let warningConfirmSettled = false
@@ -705,8 +707,16 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     const head = list.slice(0, 2).map(issue => `${issueLabel(issue.nodeId)}：${issue.message}`).join('；')
     return list.length > 2 ? `${head}…` : head
   }
-  function showIssues(list: ScreenIssue[], error = '', warningList: ScreenIssue[] = []): void {
-    issues.value = list; warnings.value = warningList; issuesError.value = list.length ? '' : error; issuesVisible.value = true
+  function fallbackValidationItems(list: ScreenIssue[], warningList: ScreenIssue[]): ScreenValidationItem[] {
+    const toItem = (issue: ScreenIssue, severity: 'error' | 'warning'): ScreenValidationItem =>
+      ({ ruleId: issue.category || 'other', ruleTitle: '', severity, nodeId: issue.nodeId, message: issue.message, category: issue.category ?? null })
+    return [...list.map(issue => toItem(issue, 'error')), ...warningList.map(issue => toItem(issue, 'warning'))]
+  }
+  function showIssues(list: ScreenIssue[], error = '', warningList: ScreenIssue[] = [], results?: ScreenValidationItem[], durationMs?: number): void {
+    issues.value = list; warnings.value = warningList
+    validationResults.value = results ?? fallbackValidationItems(list, warningList)
+    validationDurationMs.value = durationMs ?? null
+    issuesError.value = list.length ? '' : error; issuesVisible.value = true
   }
   function settlePublishWarnings(accepted: boolean): void {
     if (warningConfirmSettled) return
@@ -740,10 +750,13 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     finally { busy.value = false }
   }
   async function validate(): Promise<void> {
+    if (validating.value) return
+    validating.value = true
     try {
       const result = await screenApi.validate(document.value, id)
-      showIssues(result.issues, '', result.warnings ?? [])
+      showIssues(result.issues, '', result.warnings ?? [], result.results, result.durationMs)
     } catch (e) { showIssues([], errorMessage(e, tr('screenDesignerView.validateFailed'))) }
+    finally { validating.value = false }
   }
   async function confirmPublishUsage(): Promise<boolean> {
     let usage
@@ -766,23 +779,39 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
       return true
     } catch { return false }
   }
+  // 警告“确认后发布”：本地检查已有警告时直接携带 confirmWarnings；若服务端检查出新的警告（例如保存后规则变化），
+  // 409 warnings_require_confirmation 会带回警告清单，弹窗确认后自动重试一次；严重错误永远不会走到这里。
+  async function publishConfirmed(validation: ScreenValidationResponse): Promise<ScreenPublicationResult | null> {
+    const confirmed = (validation.warnings ?? []).length > 0
+    try { return await screenApi.publish(id, revision.value, confirmed) }
+    catch (e) {
+      const data = (e as { response?: { data?: { code?: string; warnings?: ScreenIssue[]; validation?: { results?: ScreenValidationItem[]; durationMs?: number } } } }).response?.data
+      if (data?.code !== 'warnings_require_confirmation') throw e
+      const serverWarnings = data.warnings ?? validation.warnings ?? []
+      if (!serverWarnings.length || !await confirmPublishWarnings(serverWarnings)) return null
+      return await screenApi.publish(id, revision.value, true)
+    }
+  }
   async function publish(): Promise<void> {
     if (busy.value || loadError.value) return
     if (dirty.value && !await save()) return
     actionError.value = ''
-    let validation: { issues: ScreenIssue[]; warnings?: ScreenIssue[] }
+    let validation: ScreenValidationResponse
     try { validation = await screenApi.validate(document.value, id) }
     catch (e) {
       actionError.value = tr('screenDesignerView.publishCheckValidateFailed', [errorMessage(e, tr('screenDesignerView.publishFailed'))])
       return
     }
-    if (validation.issues.length) { showIssues(validation.issues, '', validation.warnings ?? []); return }
-    if (!await confirmPublishWarnings(validation.warnings ?? [])) return
+    const warningList = validation.warnings ?? []
+    if (validation.issues.length) { showIssues(validation.issues, '', warningList, validation.results, validation.durationMs); return }
+    if (!await confirmPublishWarnings(warningList)) return
     if (!await confirmPublishDiff()) return
     if (!await confirmPublishUsage()) return
     busy.value = true
     try {
-      const result = await screenApi.publish(id, revision.value); revision.value = result.revision; publishedRevision.value = result.publishedRevision
+      const result = await publishConfirmed(validation)
+      if (!result) return
+      revision.value = result.revision; publishedRevision.value = result.publishedRevision
       actionError.value = ''; rollbackSucceeded.value = false; rollbackWarning.value = ''
       if (result.warning) ElMessage.warning({ message: result.warning, duration: 8000 }); else ElMessage.success(tr('screenDesignerView.publishedRuntimeScreenUpdated'))
     } catch (e) {
@@ -906,6 +935,6 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   watch(() => props.disabled, disabled => { if (props.embedded) busy.value = disabled })
   onBeforeUnmount(() => { unregisterShortcuts?.(); persistLocalDraft(); disposeDraftTimer(); disposed = true; disposeInteractions(); window.removeEventListener('keydown', keydown); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('pagehide', persistLocalDraft) })
   return {
-    route, router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, devices, screens, stage, propertiesPanel, recipeTemplates, recipes, sequences, calcJobs, previewVisible, issuesVisible, issues, warnings, issuesError, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, versionsSubmitting, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, savedSnapshot, selected, selectedNodes, isControlSelected, dataBindingTypes, typeSettingTypes, labelTypes, hasDataSection, hasActionSection, hasTypeSection, showEnglishText, showFontSize, batchShowFontSize, textStyleNodeTypes, shapeStyleNodeTypes, showTextStyle, showShapeStyle, showStyleSection, setAlign, setStyleFlag, setStyleNumber, controlRangeTypes, stateLimit, multiTagTypes, applyNumber, applyAction, clearActionTargets, setActionType, setBatchActionType, batchActionType, batchShowsTarget, batchShowsCommand, pipeEnds, pipeEndUpdates, pipePortUpdates, setPipePort, setPipeEnd, addPipePoint, addCommonStates, addState, addPanelCommand, beginWaypoint, mobilePanel, guides, marquee, selectionBox, snapshot, dirty, savedNodes, nodeChanged, selectedNodeChanged, selectedChangedCount, recoverableDraft, draftError, localSavedAt, draftBaseChanged, findLocalDraft, clearLocalBackup, persistLocalDraft, restoreLocalDraft, discardLocalDraft, setLeavingDiscarded, disposeDraftTimer, notify, commit, commitField, fieldLabel, resetAppearance, resetData, resetAction, resetAnimation, setAnimType, restore, undo, redo, tagLabel, typeLabel, bindingChanged, setControlTag, setResetTag, syncControlTag, groupMembers, select, block, add, library, locale, userSymbols, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, matches, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, tagNames, tagsById, selectedIssues, fieldError, focusField, fieldForIssue, displayedTagIds, tagValues, tagValuesError, startTagValues, loadRecipeCatalog, loadSequenceCatalog, loadScriptCatalog, recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError, tagLiveText, tagLiveClass, tagLiveTitle, animationSummary, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, englishText, pushNode, nextPos, addSymbol, addTemplate, syncBindings, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, canvasPoint, beginSelection, startTransform, snapAlignment, updateGuides, transformNodes, finishTransform, syncInteractionTargets, initializeInteractions, detachConnections, remove, copy, paste, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, reorderLayer, arrangeOperations, arrange, resizeCanvas, closePanel, panelApi, failureIssues, issueOwner, issueLabel, issueDigest, showIssues, openConflict, conflictLabel, sameNode, conflictRowsFor, reloadServerDraft, overwriteServerDraft, mergeConflict, diffLabels, settlePublishDiff, confirmPublishDiff, settlePublishWarnings, confirmPublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, confirmPublishUsage, publish, focusIssue, keydown, beforeUnload, confirmLeave, requireDocument, ref, palette, formatTime, openShortcutHelp
+    route, router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, devices, screens, stage, propertiesPanel, recipeTemplates, recipes, sequences, calcJobs, previewVisible, issuesVisible, issues, warnings, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, versionsSubmitting, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, savedSnapshot, selected, selectedNodes, isControlSelected, dataBindingTypes, typeSettingTypes, labelTypes, hasDataSection, hasActionSection, hasTypeSection, showEnglishText, showFontSize, batchShowFontSize, textStyleNodeTypes, shapeStyleNodeTypes, showTextStyle, showShapeStyle, showStyleSection, setAlign, setStyleFlag, setStyleNumber, controlRangeTypes, stateLimit, multiTagTypes, applyNumber, applyAction, clearActionTargets, setActionType, setBatchActionType, batchActionType, batchShowsTarget, batchShowsCommand, pipeEnds, pipeEndUpdates, pipePortUpdates, setPipePort, setPipeEnd, addPipePoint, addCommonStates, addState, addPanelCommand, beginWaypoint, mobilePanel, guides, marquee, selectionBox, snapshot, dirty, savedNodes, nodeChanged, selectedNodeChanged, selectedChangedCount, recoverableDraft, draftError, localSavedAt, draftBaseChanged, findLocalDraft, clearLocalBackup, persistLocalDraft, restoreLocalDraft, discardLocalDraft, setLeavingDiscarded, disposeDraftTimer, notify, commit, commitField, fieldLabel, resetAppearance, resetData, resetAction, resetAnimation, setAnimType, restore, undo, redo, tagLabel, typeLabel, bindingChanged, setControlTag, setResetTag, syncControlTag, groupMembers, select, block, add, library, locale, userSymbols, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, matches, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, tagNames, tagsById, selectedIssues, fieldError, focusField, fieldForIssue, displayedTagIds, tagValues, tagValuesError, startTagValues, loadRecipeCatalog, loadSequenceCatalog, loadScriptCatalog, recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError, tagLiveText, tagLiveClass, tagLiveTitle, animationSummary, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, englishText, pushNode, nextPos, addSymbol, addTemplate, syncBindings, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, canvasPoint, beginSelection, startTransform, snapAlignment, updateGuides, transformNodes, finishTransform, syncInteractionTargets, initializeInteractions, detachConnections, remove, copy, paste, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, reorderLayer, arrangeOperations, arrange, resizeCanvas, closePanel, panelApi, failureIssues, issueOwner, issueLabel, issueDigest, showIssues, openConflict, conflictLabel, sameNode, conflictRowsFor, reloadServerDraft, overwriteServerDraft, mergeConflict, diffLabels, settlePublishDiff, confirmPublishDiff, settlePublishWarnings, confirmPublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, confirmPublishUsage, publish, focusIssue, keydown, beforeUnload, confirmLeave, requireDocument, ref, palette, formatTime, openShortcutHelp
   }
 }
