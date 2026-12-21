@@ -24,17 +24,19 @@ public sealed class FactoryCalendarService(
     private string? _configured;
     private TimeZoneInfo _zone = TimeZoneInfo.Local;
     private int _version;
+    private long _calendarVersion;
     private bool _loaded;
 
     public string? ConfiguredId { get { EnsureLoaded(); lock (_gate) return _configured; } }
     public TimeZoneInfo Zone { get { EnsureLoaded(); lock (_gate) return _zone; } }
     public int Version { get { EnsureLoaded(); lock (_gate) return _version; } }
+    public long CalendarVersion { get { EnsureLoaded(); lock (_gate) return _calendarVersion; } }
     public event Action? Changed;
 
     public void Refresh()
     {
-        var (configured, zone) = Read();
-        Apply(configured, zone, increment: true, notify: true);
+        var (configured, zone, revision) = Read();
+        Apply(configured, zone, revision, increment: true, notify: true);
     }
 
     internal void SeedFromSettingsIfEmpty()
@@ -84,18 +86,21 @@ public sealed class FactoryCalendarService(
         row.UpdatedTs = ScadaTime.NowMs();
         row.UpdatedBy = updatedBy;
         db.SaveChanges();
-        Apply(trimmed, CalcJobEngine.ResolveZone(trimmed), increment: true, notify: true);
+        Apply(trimmed, CalcJobEngine.ResolveZone(trimmed), row.Revision, increment: true, notify: true);
         return row;
     }
 
-    private void Apply(string? configured, TimeZoneInfo zone, bool increment, bool notify)
+    private void Apply(string? configured, TimeZoneInfo zone, long calendarVersion, bool increment, bool notify)
     {
         var changed = false;
         lock (_gate)
         {
-            changed = _loaded && !string.Equals(_configured, configured, StringComparison.Ordinal);
+            var zoneChanged = _loaded && !string.Equals(_configured, configured, StringComparison.Ordinal);
+            var versionChanged = _loaded && _calendarVersion != calendarVersion;
+            changed = zoneChanged || versionChanged;
             _configured = configured;
             _zone = zone;
+            _calendarVersion = calendarVersion;
             if (!_loaded || (increment && changed)) _version++;
             else if (!_loaded) _version = 1;
             _loaded = true;
@@ -107,11 +112,11 @@ public sealed class FactoryCalendarService(
     private void EnsureLoaded()
     {
         if (_loaded) return;
-        var (configured, zone) = Read();
-        Apply(configured, zone, increment: false, notify: false);
+        var (configured, zone, revision) = Read();
+        Apply(configured, zone, revision, increment: false, notify: false);
     }
 
-    private (string? Configured, TimeZoneInfo Zone) Read()
+    private (string? Configured, TimeZoneInfo Zone, long Revision) Read()
     {
         try
         {
@@ -120,13 +125,13 @@ public sealed class FactoryCalendarService(
             var configured = string.IsNullOrWhiteSpace(row?.ShiftTimeZone)
                 ? (string.IsNullOrWhiteSpace(options.Value.ShiftTimeZone) ? null : options.Value.ShiftTimeZone.Trim())
                 : row!.ShiftTimeZone!.Trim();
-            return (configured, CalcJobEngine.ResolveZone(configured));
+            return (configured, CalcJobEngine.ResolveZone(configured), row?.Revision ?? 0);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "读取厂级工厂日历失败，回退到站点配置或服务器本地时区");
             var fallback = string.IsNullOrWhiteSpace(options.Value.ShiftTimeZone) ? null : options.Value.ShiftTimeZone.Trim();
-            return (fallback, CalcJobEngine.ResolveZone(fallback));
+            return (fallback, CalcJobEngine.ResolveZone(fallback), 0);
         }
     }
 

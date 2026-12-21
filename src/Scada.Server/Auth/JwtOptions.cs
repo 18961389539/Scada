@@ -13,6 +13,8 @@ public sealed class JwtOptions
     public string Audience { get; set; } = "ScadaWeb";
     public string Key { get; set; } = string.Empty;
     public int ExpireHours { get; set; } = 8;
+    /// <summary>多人共用/公共工位上的会话保留上限（分钟）：比普通会话短，降低离岗后被继续使用的风险。</summary>
+    public int SharedWorkstationExpireMinutes { get; set; } = 30;
 }
 
 public sealed class JwtTokenService
@@ -24,9 +26,12 @@ public sealed class JwtTokenService
         _options = options.Value;
     }
 
-    public (string Token, DateTimeOffset ExpiresAt) Create(User user)
+    public (string Token, DateTimeOffset ExpiresAt) Create(User user, bool sharedWorkstation = false)
     {
-        var expires = DateTimeOffset.UtcNow.AddHours(Math.Max(_options.ExpireHours, 1));
+        var regularMinutes = Math.Max(_options.ExpireHours, 1) * 60;
+        var sharedMinutes = Math.Max(_options.SharedWorkstationExpireMinutes, 1);
+        var lifetime = sharedWorkstation ? Math.Min(sharedMinutes, regularMinutes) : regularMinutes;
+        var expires = DateTimeOffset.UtcNow.AddMinutes(lifetime);
         var claims = new List<Claim>
         {
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
@@ -38,6 +43,7 @@ public sealed class JwtTokenService
             // 令牌里带一份快照：中间件据此在改密前拦住其余接口，不必每个请求都回查数据库。
             new("mustChangePassword", user.MustChangePassword ? "true" : "false")
         };
+        if (sharedWorkstation) claims.Add(new Claim("sharedWorkstation", "true"));
 
         var credentials = new SigningCredentials(
             new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.Key)),
@@ -78,4 +84,7 @@ public static class ClaimsPrincipalExtensions
         var exp = user.FindFirstValue(JwtRegisteredClaimNames.Exp);
         return long.TryParse(exp, out var seconds) ? seconds * 1000L : null;
     }
+
+    public static bool GetSharedWorkstation(this ClaimsPrincipal user) =>
+        string.Equals(user.FindFirstValue("sharedWorkstation"), "true", StringComparison.OrdinalIgnoreCase);
 }

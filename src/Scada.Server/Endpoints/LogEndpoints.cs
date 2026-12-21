@@ -1,3 +1,4 @@
+using Scada.Core.Security;
 using Scada.Server.Auth;
 using Microsoft.EntityFrameworkCore;
 using Scada.Data;
@@ -33,7 +34,11 @@ public static class LogEndpoints
                 query = query.Where(x =>
                     x.UserName.Contains(value) ||
                     x.Action.Contains(value) ||
-                    (x.Result != null && x.Result.Contains(value)));
+                    (x.Result != null && x.Result.Contains(value)) ||
+                    (x.Source != null && x.Source.Contains(value)) ||
+                    (x.Reason != null && x.Reason.Contains(value)) ||
+                    (x.CommandId != null && x.CommandId.Contains(value)) ||
+                    (x.TargetType != null && x.TargetType.Contains(value)));
             }
 
             var total = await query.CountAsync(cancellationToken);
@@ -44,6 +49,6 @@ public static class LogEndpoints
                 .ToListAsync(cancellationToken);
 
             return Results.Ok(new { total, page = currentPage, pageSize = size, items });
-        }).RequireAuthorization(AccessPolicies.GlobalSystem);
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.Audit, AccessAction.List));
     }
 }

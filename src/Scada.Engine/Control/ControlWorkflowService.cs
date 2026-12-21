@@ -17,6 +17,12 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
 {
     public const string RestartInterruptMessage = "服务重启，顺控中断；请核对现场状态后重新执行";
     public const string TakeoverUnknownMessage = "主备接管，顺控结果未知，不会自动续跑；请核对现场状态后重新执行";
+    public const string DisconnectUnknownMessage = "写入后断线或回执丢失，结果未知；已停止本步，不会自动重发，请现场核对后由授权人员继续";
+    public const string StandbyUnknownMessage = "步骤执行时主备切换，结果未知；已停止本步，不会自动重发，请现场核对后由授权人员继续";
+    public const string TagoutUnknownMessage = "步骤执行期间被挂牌，结果未知；已停止本步，不会自动重发，请现场核对后由授权人员继续";
+    public const string FeedbackLateMessage = "反馈迟到或无法判定；已停止本步，不会自动重发，请现场核对后由授权人员继续";
+    // 上位机只提出控制请求；必要联锁由设备侧控制逻辑保持。失联后上位机不自行重试，责任在现场核对。
+    public const string ResponsibilityBoundary = "上位机仅提出控制请求，必要联锁由设备侧控制逻辑保持；失联后不自动重发，须现场核对后再由授权人员发起新命令。";
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly INodeRole _role = role ?? new StandaloneNodeRole();
     private long _reconciledGeneration = long.MinValue;
@@ -60,6 +66,15 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             {
                 if (_running.ContainsKey(run.Id)) continue;
                 run.Status = ControlRunStatus.Failed; run.EndedTs = now; run.Message = message;
+                var steps = ReadSteps(run.StepsJson);
+                var running = steps.FirstOrDefault(x => x.Status == "running");
+                if (running is not null)
+                {
+                    running.Status = "failed"; running.EndedTs = now; running.NeedsFieldCheck = true;
+                    running.Events.Add(Event(now, "interruption", message, needsReview: true));
+                    running.Events.Add(Event(now, takeover ? "takeover" : "restart", message, needsReview: true));
+                    run.StepsJson = JsonSerializer.Serialize(steps, Json);
+                }
                 runtime.OperationLogs.Add(Audit(run.StartedByUserId, "system", $"顺控中断 {run.SequenceName}", run.Message, run.Id));
             }
             await db.SaveChangesAsync(stoppingToken);
@@ -279,6 +294,9 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         public readonly ConcurrentDictionary<string, int> Jumps = new();
         public readonly List<string> Continued = []; public string? Diverted; public int Executed;
         public readonly SemaphoreSlim SaveGate = new(1, 1);
+        // 步骤中途的断线、切备、挂牌由监视器置位，等待被取消后转成“结果未知、转现场核对”。
+        public volatile string? Interruption;
+        public string ContinueAuthority => $"申请人 {Actor.UserName}" + (ApprovedBy is string a ? $"、批准人 {a}" : "") + " 或该顺控区域有控制权限的当班人员";
     }
     private enum PathOutcome { Ended, Joined, Failed, Aborted }
     private sealed record PathResult(PathOutcome Outcome, string? Message = null);
@@ -313,7 +331,14 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         catch (Exception ex) { status = ControlRunStatus.Failed; message = Trim("顺控执行异常：" + ex.Message); logger.LogError(ex, "顺控 {Name} 执行异常", sequence.Name); }
         lock (ctx.Results)
         {
-            foreach (var r in ctx.Results.Where(x => x.Status == "running")) { r.Status = "failed"; r.Message = _shutdown.IsCancellationRequested ? "服务停止，中断" : r.Message ?? "未完成"; r.EndedTs = ScadaTime.NowMs(); Remember(ctx, r); }
+            foreach (var r in ctx.Results.Where(x => x.Status == "running"))
+            {
+                r.Status = "failed"; r.Message = _shutdown.IsCancellationRequested ? "服务停止，中断" : r.Message ?? "未完成";
+                r.EndedTs = ScadaTime.NowMs(); r.NeedsFieldCheck = true; r.ContinueAuthority = ctx.ContinueAuthority;
+                var why = ctx.Interruption ?? r.Message ?? "中断";
+                r.Events.Add(Event(r.EndedTs.Value, "interruption", why, needsReview: true));
+                Remember(ctx, r);
+            }
             foreach (var r in ctx.Results.Where(x => x.Status is "pending")) r.Status = "skipped";
         }
         try
@@ -345,13 +370,27 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             if (ctx.Abort.IsCancellationRequested) return new(PathOutcome.Aborted, $"在步骤“{step.Name}”之前中止");
             if (branch.IsCancellationRequested) return new(PathOutcome.Aborted, "分支已停止（其他分支已满足汇合条件或已失败）");
             if (Interlocked.Increment(ref ctx.Executed) > MaxExecutedSteps) return new(PathOutcome.Failed, $"执行步数超过 {MaxExecutedSteps}，已停止");
-            lock (ctx.Results) { r.Status = "running"; r.StartedTs = ScadaTime.NowMs(); r.EndedTs = null; r.Executions++; r.Message = null; r.ExitKind = null; r.ExitTo = null; }
+            lock (ctx.Results)
+            {
+                r.Status = "running"; r.StartedTs = ScadaTime.NowMs(); r.EndedTs = null; r.Executions++;
+                r.Message = null; r.ExitKind = null; r.ExitTo = null;
+                r.Events = [Event(r.StartedTs.Value, "precondition", $"准备执行：{DescribePrecondition(step)}", tagId: step.TagId, value: step.Value,
+                    expression: step.ConfirmExpression ?? step.Expression, timeoutMs: step.TimeoutMs)];
+                r.NeedsFieldCheck = false; r.ContinueAuthority = null; r.FieldCheckBy = null; r.FieldCheckTs = null; r.FieldCheckResolution = null; r.FieldCheckNote = null;
+            }
             await SaveAsync(ctx, null, null);
             if (step.Type == "end") { Finish(ctx, r, "done", "结束"); Remember(ctx, r); return new(PathOutcome.Ended); }
             var outcome = await ExecuteStepAsync(ctx, i, step, branch);
+            lock (ctx.Results)
+            {
+                r.NeedsFieldCheck = outcome.NeedsFieldCheck;
+                if (outcome.NeedsFieldCheck) r.ContinueAuthority = ctx.ContinueAuthority;
+            }
             if (outcome.Ok) { Finish(ctx, r, "done", outcome.Message); TakeExit(ctx, r, outcome.ExitKind, outcome.ExitTo); Remember(ctx, r); id = outcome.Next; continue; }
             Finish(ctx, r, "failed", outcome.Message);
             var failure = $"第 {i + 1} 步“{step.Name}”失败：{outcome.Message}";
+            // 结果未知（断线/切备/挂牌/反馈迟到）必须转现场核对，不能按失败处理自动转入其他步骤继续下发。
+            if (outcome.NeedsFieldCheck) { await SaveAsync(ctx, null, null); return new(PathOutcome.Failed, failure + "；已转现场核对，不自动续跑"); }
             // 中止与服务停止不走失败处理（不能因此转入其他步骤继续下发）。
             if (ctx.Abort.IsCancellationRequested) { Remember(ctx, r); return new(PathOutcome.Aborted, $"在步骤“{step.Name}”中止"); }
             if (_shutdown.IsCancellationRequested) { Remember(ctx, r); return new(PathOutcome.Failed, $"服务停止，顺控在步骤“{step.Name}”中断；请核对现场状态后重新执行"); }
@@ -377,7 +416,14 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
 
     private void Finish(RunContext ctx, ControlStepResult r, string status, string? message)
     {
-        lock (ctx.Results) { r.Status = status; r.Message = message is null ? null : Trim(message); r.EndedTs = ScadaTime.NowMs(); }
+        lock (ctx.Results)
+        {
+            r.Status = status; r.Message = message is null ? null : Trim(message); r.EndedTs = ScadaTime.NowMs();
+            var kind = r.ExitKind ?? "end";
+            r.Events.Add(Event(r.EndedTs.Value, "exit", $"退出：{status}" + (message is null ? "" : $"；{Trim(message)}") + (r.ExitTo is null ? "" : $"；转至 {r.ExitTo}"),
+                tagId: r.TagId, value: r.Value, exitKind: kind, exitTo: r.ExitTo, needsReview: r.NeedsFieldCheck));
+            if (r.Events.Count > 64) r.Events.RemoveRange(0, r.Events.Count - 64);
+        }
     }
 
     // 记下本步这一次离开时走的边。目标为空表示没有边（例如已经是最后一步）。
@@ -395,28 +441,106 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             r.Recent.Add(new ControlStepPass
             {
                 Execution = r.Executions, Status = r.Status, Message = r.Message,
-                StartedTs = r.StartedTs, EndedTs = r.EndedTs, ExitKind = r.ExitKind, ExitTo = r.ExitTo
+                StartedTs = r.StartedTs, EndedTs = r.EndedTs, ExitKind = r.ExitKind, ExitTo = r.ExitTo,
+                Events = [.. r.Events], NeedsFieldCheck = r.NeedsFieldCheck
             });
             if (r.Recent.Count > RecentPassLimit) r.Recent.RemoveRange(0, r.Recent.Count - RecentPassLimit);
         }
     }
 
-    private readonly record struct StepOutcome(bool Ok, string Message, string? Next, string? ExitKind, string? ExitTo)
+    private readonly record struct StepOutcome(bool Ok, string Message, string? Next, string? ExitKind, string? ExitTo, bool NeedsFieldCheck = false)
     {
         public static StepOutcome Pass(string message, string? next, string kind) => new(true, message, next, next is null ? null : kind, next);
         public static StepOutcome Stop(string message) => new(false, message, null, null, null);
+        public static StepOutcome Uncertain(string message) => new(false, message, null, null, null, true);
+    }
+
+    // 步骤执行期间持续监视：切备、新挂牌都让本步结果变成未知；监视只取消等待，不会打断已经发出的写。
+    private async Task WatchInterruptionAsync(RunContext ctx, ControlSequenceStep step, CancellationTokenSource wait, CancellationToken ct)
+    {
+        var started = ScadaTime.NowMs();
+        var deviceId = TagDevice(step);
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (!_role.IsActive) { Interrupted(ctx, wait, StandbyUnknownMessage); return; }
+                if (step.TagId is int tagId && deviceId is int dev)
+                {
+                    await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+                    var changed = await runtime.ControlLockouts.AsNoTracking()
+                        .AnyAsync(x => x.RemovedTs == null && x.PlacedTs >= started && (x.TagId == tagId || x.DeviceId == dev), ct);
+                    if (changed) { Interrupted(ctx, wait, TagoutUnknownMessage); return; }
+                }
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { logger.LogDebug(ex, "顺控步骤中断监视失败"); }
+            try { await timer.WaitForNextTickAsync(ct); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    // 监视器只负责判定“不确定”，必须主动取消等待，否则步骤会一直等到超时才收口。
+    private static void Interrupted(RunContext ctx, CancellationTokenSource wait, string reason)
+    {
+        ctx.Interruption = reason;
+        try { wait.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private int? TagDevice(ControlSequenceStep step)
+    {
+        if (step.TagId is not int tagId) return null;
+        using var db = factory.CreateDbContext();
+        return db.Tags.AsNoTracking().Where(x => x.Id == tagId).Select(x => x.DeviceId).FirstOrDefault();
+    }
+
+    private static Scada.Core.Models.ControlStepEvent Event(long ts, string kind, string message, int? tagId = null, double? value = null,
+        double? readBack = null, string? readBackText = null, Guid? commandId = null, string? outcome = null, string? actor = null,
+        string? expression = null, int? timeoutMs = null, string? exitKind = null, string? exitTo = null, bool needsReview = false) => new()
+    {
+        Ts = ts, Kind = kind, Message = message is null ? "" : Trim(message), TagId = tagId, Value = value, ReadBack = readBack,
+        ReadBackText = readBackText, CommandId = commandId, Outcome = outcome, Actor = actor, Expression = expression,
+        TimeoutMs = timeoutMs, ExitKind = exitKind, ExitTo = exitTo, NeedsReview = needsReview
+    };
+
+    private static string DescribePrecondition(ControlSequenceStep step) => step.Type switch
+    {
+        "write" => $"写测点 #{step.TagId} = {step.Value}" + (step.DelayMs > 0 ? $"，写后延时 {step.DelayMs}ms" : ""),
+        "wait" => $"等待条件 {step.Expression}",
+        "condition" => $"判断条件 {step.Expression}",
+        "parallel" => $"并行分支 {string.Join("、", step.Branches ?? [])}，汇合 {step.Join}（{step.JoinMode}）",
+        "join" => $"汇合（{step.JoinMode}）",
+        "jump" => $"跳转 {step.Target}，上限 {step.MaxIterations}",
+        "end" => "结束",
+        _ => step.Type
+    };
+
+    private static List<ControlStepResult> ReadSteps(string json)
+    {
+        try { return JsonSerializer.Deserialize<List<ControlStepResult>>(json, Json) ?? []; }
+        catch (JsonException) { return []; }
     }
 
     private async Task<StepOutcome> ExecuteStepAsync(RunContext ctx, int i, ControlSequenceStep step, CancellationToken branch)
     {
         var timeout = TimeSpan.FromMilliseconds(Math.Clamp(step.TimeoutMs, 100, 600_000));
-        // 等待可被服务停止、中止或并行分支停止打断（写入本身不会被打断）。
+        // 等待可被服务停止、中止、并行分支停止或中断监视打断（写入本身不会被打断）。
         using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, branch, ctx.Abort);
+        ctx.Interruption = null;
+        using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(waitCts.Token);
+        var watch = WatchInterruptionAsync(ctx, step, waitCts, watchCts.Token);
         try { return await ExecuteCoreAsync(ctx, i, step, branch, timeout, waitCts.Token); }
+        catch (OperationCanceledException) when (ctx.Interruption is not null)
+        {
+            var reason = ctx.Interruption;
+            lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "interruption", reason, needsReview: true));
+            return StepOutcome.Uncertain(reason);
+        }
         catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested && (branch.IsCancellationRequested || ctx.Abort.IsCancellationRequested))
         {
             return StepOutcome.Stop(ctx.Abort.IsCancellationRequested ? "已中止" : "分支已停止");
         }
+        finally { watchCts.Cancel(); try { await watch; } catch (OperationCanceledException) { } }
     }
 
     private async Task<StepOutcome> ExecuteCoreAsync(RunContext ctx, int i, ControlSequenceStep step, CancellationToken branch, TimeSpan timeout, CancellationToken wait)
@@ -428,20 +552,45 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             {
                 var result = await commands.SubmitAsync(new ControlSubmission(step.TagId!.Value, step.Value, ctx.Actor, ControlOrigin.Sequence, $"顺控 {ctx.Sequence.Name} 步骤 {step.Id} {step.Name}",
                     Confirmed: true, PreApproved: ctx.ApprovedBy is not null, ApprovedBy: ctx.ApprovedBy), CancellationToken.None);
-                if (!result.Success) return StepOutcome.Stop(result.Message);
+                lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "command", result.Message, tagId: step.TagId, value: step.Value,
+                    commandId: result.CommandId, outcome: result.Outcome?.ToString(), actor: ctx.Actor.UserName));
+                if (!result.Success)
+                {
+                    var uncertain = result.Outcome == GatewayCommandOutcome.Unknown || ctx.Interruption is not null;
+                    var message = uncertain ? ctx.Interruption ?? DisconnectUnknownMessage : result.Message;
+                    if (uncertain) lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "interruption", message, needsReview: true));
+                    return uncertain ? StepOutcome.Uncertain(message) : StepOutcome.Stop(result.Message);
+                }
+                lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "readback", $"回读 {result.ReadBack:0.###}{(result.ReadBackText is null ? "" : $" / {result.ReadBackText}")}",
+                    tagId: step.TagId, value: step.Value, readBack: result.ReadBack, readBackText: result.ReadBackText, commandId: result.CommandId));
                 if (step.DelayMs > 0) await Task.Delay(Math.Min(step.DelayMs, 600_000), wait);
                 if (!string.IsNullOrWhiteSpace(step.ConfirmExpression))
                 {
+                    lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "feedback", $"等待反馈条件 {step.ConfirmExpression}，超时 {timeout.TotalMilliseconds:0} 毫秒",
+                        expression: step.ConfirmExpression, timeoutMs: (int)timeout.TotalMilliseconds, tagId: step.TagId));
                     var (ok, why) = await commands.WaitAsync(step.ConfirmExpression, timeout, wait, allowSimulated);
-                    if (!ok) return StepOutcome.Stop(why.Contains("无法判定", StringComparison.Ordinal) ? $"完成条件无法判定：{why}" : $"完成条件未满足：{why}");
+                    lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), ok ? "feedback" : "timeout", ok ? "反馈条件成立" : why,
+                        expression: step.ConfirmExpression, timeoutMs: (int)timeout.TotalMilliseconds, tagId: step.TagId, needsReview: !ok));
+                    if (!ok)
+                    {
+                        // 写命令已发出但反馈未确认：无论超时还是无法判定，都按结果未知转现场核对，绝不自动续跑/重发。
+                        var message = ctx.Interruption ?? (why.Contains("无法判定", StringComparison.Ordinal) ? $"完成条件无法判定：{why}" : $"完成条件未满足：{why}");
+                        return StepOutcome.Uncertain(message);
+                    }
                 }
                 return StepOutcome.Pass(result.Message, Fallthrough(ctx, i), "next");
             }
             case "wait":
             {
+                lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "feedback", $"等待条件 {step.Expression}，超时 {timeout.TotalMilliseconds:0} 毫秒",
+                    expression: step.Expression, timeoutMs: (int)timeout.TotalMilliseconds));
                 var (ok, why) = await commands.WaitAsync(step.Expression!, timeout, wait, allowSimulated);
+                lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), ok ? "feedback" : "timeout", ok ? "条件成立" : why,
+                    expression: step.Expression, timeoutMs: (int)timeout.TotalMilliseconds, needsReview: !ok));
                 if (ok) return StepOutcome.Pass("条件成立", Fallthrough(ctx, i), "next");
-                return StepOutcome.Stop(why.Contains("无法判定", StringComparison.Ordinal) ? $"等待条件无法判定：{why}" : $"等待条件超时：{why}");
+                var late = why.Contains("无法判定", StringComparison.Ordinal) || why.Contains("通讯", StringComparison.Ordinal);
+                var text = ctx.Interruption ?? (late ? FeedbackLateMessage : why.Contains("无法判定", StringComparison.Ordinal) ? $"等待条件无法判定：{why}" : $"等待条件超时：{why}");
+                return late || ctx.Interruption is not null ? StepOutcome.Uncertain(text) : StepOutcome.Stop(text);
             }
             case "condition":
             {

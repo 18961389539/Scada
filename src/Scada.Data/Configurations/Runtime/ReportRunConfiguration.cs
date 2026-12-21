@@ -15,6 +15,8 @@ public sealed class ReportRunConfiguration : IEntityTypeConfiguration<ReportRun>
         entity.ToTable("ReportRuns");
         entity.HasIndex(x => new { x.TemplateId, x.PeriodKey, x.Version }).IsUnique();
         entity.HasIndex(x => x.GeneratedTs);
+        entity.HasIndex(x => x.RevisionOfRunId);
         entity.Property(x => x.SignerThumbprint).HasMaxLength(64); entity.Property(x => x.SignerSubject).HasMaxLength(300); entity.Property(x => x.SignatureError).HasMaxLength(500);
+        entity.Property(x => x.RevisionReason).HasMaxLength(500);
     }
 }

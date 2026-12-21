@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Scada.Core.Entities;
+using Scada.Core.Enums;
 using Scada.Data;
 
 namespace Scada.Server.Tests;
@@ -333,6 +334,186 @@ public sealed class AssetApiTests : IClassFixture<AuthorizationTests.Site>
 
         var noClosed = await Json(await opA.GetAsync("/api/work-orders?overdue=true&search=" + Uri.EscapeDataString("历史逾期")));
         Assert.Empty(noClosed.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task SamePartRequestNoSubmittedConcurrentlyDeductsStockOnlyOnce()
+    {
+        var opA = await _site.ClientAsync("opA");
+        var cfgA = await _site.ClientAsync("cfgA");
+        var assetId = await CreateAsset(cfgA, Unique("AST-C-"), _site.AreaA);
+        var part = await Json(await cfgA.PostAsJsonAsync("/api/spare-parts", PartBody(Unique("SP-C-"), 10, 1)));
+        var partId = part.GetProperty("id").GetInt32();
+        var order = await Json(await opA.PostAsJsonAsync("/api/work-orders", WorkOrderBody("并发领料", null, assetId)));
+        var orderId = order.GetProperty("id").GetInt32();
+        var requestNo = Unique("REQ-");
+
+        var tasks = Enumerable.Range(0, 2).Select(_ => opA.PostAsJsonAsync($"/api/work-orders/{orderId}/parts",
+            new { partId, quantity = 2.0, note = "并发重复提交", requestNo })).ToArray();
+        var responses = await Task.WhenAll(tasks);
+        foreach (var response in responses)
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var bodies = await Task.WhenAll(responses.Select(response => response.Content.ReadFromJsonAsync<JsonElement>()));
+        Assert.All(bodies, body => Assert.Equal(8.0, body.GetProperty("stock").GetDouble()));
+        Assert.All(bodies, body => Assert.Equal(requestNo, body.GetProperty("requestNo").GetString()));
+        Assert.Single(bodies, body => body.GetProperty("reused").GetBoolean());
+        Assert.Single(bodies, body => !body.GetProperty("reused").GetBoolean());
+
+        await using var db = await Factory().CreateDbContextAsync();
+        Assert.Equal(8.0, (await db.SpareParts.AsNoTracking().SingleAsync(x => x.Id == partId)).Stock);
+        var movements = await db.SparePartMovements.AsNoTracking().Where(x => x.WorkOrderId == orderId && x.RequestNo == requestNo).ToListAsync();
+        Assert.Single(movements);
+        Assert.Equal(2.0, movements[0].Quantity);
+        Assert.Equal(8.0, movements[0].BalanceAfter);
+    }
+
+    [Fact]
+    public async Task TwoWorkOrdersCompetingForLastStockOnlyOneSucceeds()
+    {
+        var opA = await _site.ClientAsync("opA");
+        var cfgA = await _site.ClientAsync("cfgA");
+        var assetId = await CreateAsset(cfgA, Unique("AST-L-"), _site.AreaA);
+        var part = await Json(await cfgA.PostAsJsonAsync("/api/spare-parts", PartBody(Unique("SP-L-"), 1, 0)));
+        var partId = part.GetProperty("id").GetInt32();
+        var orderA = await Json(await opA.PostAsJsonAsync("/api/work-orders", WorkOrderBody("争用库存A", null, assetId)));
+        var orderB = await Json(await opA.PostAsJsonAsync("/api/work-orders", WorkOrderBody("争用库存B", null, assetId)));
+        var orderAId = orderA.GetProperty("id").GetInt32();
+        var orderBId = orderB.GetProperty("id").GetInt32();
+
+        var tasks = new[]
+        {
+            opA.PostAsJsonAsync($"/api/work-orders/{orderAId}/parts", new { partId, quantity = 1.0, note = "最后一件A", requestNo = Unique("REQ-A-") }),
+            opA.PostAsJsonAsync($"/api/work-orders/{orderBId}/parts", new { partId, quantity = 1.0, note = "最后一件B", requestNo = Unique("REQ-B-") })
+        };
+        var responses = await Task.WhenAll(tasks);
+        Assert.Equal(1, responses.Count(response => response.IsSuccessStatusCode));
+        Assert.Equal(1, responses.Count(response => response.StatusCode == HttpStatusCode.BadRequest));
+
+        await using var db = await Factory().CreateDbContextAsync();
+        Assert.Equal(0.0, (await db.SpareParts.AsNoTracking().SingleAsync(x => x.Id == partId)).Stock);
+        var movements = await db.SparePartMovements.AsNoTracking()
+            .Where(x => x.PartId == partId && (x.WorkOrderId == orderAId || x.WorkOrderId == orderBId)).ToListAsync();
+        var single = Assert.Single(movements);
+        Assert.Equal(1.0, single.Quantity);
+        Assert.Equal(0.0, single.BalanceAfter);
+    }
+
+    [Fact]
+    public async Task AlarmCandidatesMergeByDeviceAndFaultCodeAndConvertOnce()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        int alarmA1, alarmA2, alarmB;
+        await using (var runtime = await _site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>().CreateDbContextAsync())
+        {
+            var a1 = new AlarmEvent { DeviceId = _site.DeviceA, Level = AlarmLevel.Warning, StartTs = now - 2000, Message = "泵振动高 1" };
+            var a2 = new AlarmEvent { DeviceId = _site.DeviceA, Level = AlarmLevel.Critical, StartTs = now - 1000, Message = "泵振动高 2" };
+            var b1 = new AlarmEvent { DeviceId = _site.DeviceB, Level = AlarmLevel.Warning, StartTs = now, Message = "另一台泵振动高" };
+            runtime.AlarmEvents.AddRange(a1, a2, b1);
+            await runtime.SaveChangesAsync();
+            alarmA1 = a1.Id; alarmA2 = a2.Id; alarmB = b1.Id;
+        }
+
+        var first = await Json(await admin.PostAsJsonAsync("/api/work-orders/candidates", new
+        {
+            alarmEventIds = new[] { alarmA1 }, faultCode = "PUMP-VIB", title = "泵振动异常"
+        }));
+        Assert.Equal(1, first.GetProperty("created").GetInt32());
+        Assert.Equal(0, first.GetProperty("merged").GetInt32());
+        var candidate = Assert.Single(first.GetProperty("items").EnumerateArray());
+        var candidateId = candidate.GetProperty("id").GetInt32();
+        Assert.Equal(1, candidate.GetProperty("alarmCount").GetInt32());
+
+        var second = await Json(await admin.PostAsJsonAsync("/api/work-orders/candidates/from-alarms", new
+        {
+            alarmEventIds = new[] { alarmA2 }, faultCode = "PUMP-VIB"
+        }));
+        Assert.Equal(0, second.GetProperty("created").GetInt32());
+        Assert.Equal(1, second.GetProperty("merged").GetInt32());
+        var merged = Assert.Single(second.GetProperty("items").EnumerateArray());
+        Assert.Equal(candidateId, merged.GetProperty("id").GetInt32());
+        Assert.Equal(2, merged.GetProperty("alarmCount").GetInt32());
+        Assert.Equal("High", merged.GetProperty("priority").GetString());
+        Assert.Equal(2, merged.GetProperty("alarmEventIds").GetArrayLength());
+
+        var otherDevice = await Json(await admin.PostAsJsonAsync("/api/work-orders/candidates", new
+        {
+            alarmEventIds = new[] { alarmB }, faultCode = "PUMP-VIB"
+        }));
+        var otherCandidate = Assert.Single(otherDevice.GetProperty("items").EnumerateArray());
+        Assert.NotEqual(candidateId, otherCandidate.GetProperty("id").GetInt32());
+        Assert.Equal(_site.DeviceB, otherCandidate.GetProperty("deviceId").GetInt32());
+
+        var listed = await Json(await admin.GetAsync(
+            $"/api/work-orders/candidates?status=Pending&deviceId={_site.DeviceA}&faultCode=PUMP-VIB"));
+        Assert.Single(listed.EnumerateArray());
+
+        var converted = await Json(await admin.PostAsJsonAsync($"/api/work-orders/candidates/{candidateId}/convert", new { }));
+        Assert.False(converted.GetProperty("reused").GetBoolean());
+        var orderId = converted.GetProperty("orderId").GetInt32();
+        var convertedAgain = await Json(await admin.PostAsJsonAsync($"/api/work-orders/candidates/{candidateId}/convert", new { }));
+        Assert.True(convertedAgain.GetProperty("reused").GetBoolean());
+        Assert.Equal(orderId, convertedAgain.GetProperty("orderId").GetInt32());
+        await using var db = await Factory().CreateDbContextAsync();
+        var order = await db.MaintenanceWorkOrders.AsNoTracking().SingleAsync(x => x.Id == orderId);
+        Assert.Equal("Corrective", order.Type.ToString());
+        Assert.Equal("PUMP-VIB", order.FaultCode);
+        Assert.Equal("报警候选", order.Reporter);
+    }
+
+    [Fact]
+    public async Task CompletionReviewShowsDowntimeReasonConsumablesAndRecurrence()
+    {
+        var opA = await _site.ClientAsync("opA");
+        var cfgA = await _site.ClientAsync("cfgA");
+        var assetId = await CreateAsset(cfgA, Unique("AST-RV-"), _site.AreaA);
+        var part = await Json(await cfgA.PostAsJsonAsync("/api/spare-parts", PartBody(Unique("SP-RV-"), 10, 1)));
+        var partId = part.GetProperty("id").GetInt32();
+        var partCode = part.GetProperty("code").GetString()!;
+
+        object OrderBody(string title) => new
+        {
+            title, assetId, deviceId = (int?)null, areaId = (int?)null, type = "Corrective", priority = "High",
+            description = "密封渗漏", assignee = "opA", reporter = "opA",
+            plannedStartTs = (long?)null, plannedEndTs = (long?)null, faultCode = "SEAL-LEAK"
+        };
+
+        var order1 = await Json(await opA.PostAsJsonAsync("/api/work-orders", OrderBody("更换密封 1")));
+        var order1Id = order1.GetProperty("id").GetInt32();
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{order1Id}/status", new { status = "InProgress" }));
+        var reqNo = Unique("REQ-RV-");
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{order1Id}/parts",
+            new { partId, quantity = 2.0, note = "更换密封圈", requestNo = reqNo }));
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{order1Id}/status", new
+        {
+            status = "Completed", resolution = "已更换密封圈并试压", downtimeMinutes = 40, restoreStatus = "InService"
+        }));
+        var review1 = await Json(await opA.GetAsync($"/api/work-orders/{order1Id}/review"));
+        Assert.Equal(40, review1.GetProperty("downtimeMinutes").GetInt32());
+        Assert.Equal("已更换密封圈并试压", review1.GetProperty("reason").GetString());
+        Assert.Equal("SEAL-LEAK", review1.GetProperty("faultCode").GetString());
+        var consumable = Assert.Single(review1.GetProperty("consumables").EnumerateArray());
+        Assert.Equal(partCode, consumable.GetProperty("partCode").GetString());
+        Assert.Equal(2.0, consumable.GetProperty("quantity").GetDouble());
+        Assert.Equal(reqNo, consumable.GetProperty("requestNo").GetString());
+        Assert.False(review1.GetProperty("isRecurrence").GetBoolean());
+        Assert.Equal(0, review1.GetProperty("recurrenceCount").GetInt32());
+
+        var order2 = await Json(await opA.PostAsJsonAsync("/api/work-orders", OrderBody("更换密封 2")));
+        var order2Id = order2.GetProperty("id").GetInt32();
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{order2Id}/status", new { status = "InProgress" }));
+        await Json(await opA.PostAsJsonAsync($"/api/work-orders/{order2Id}/status", new
+        {
+            status = "Completed", resolution = "再次更换密封圈", downtimeMinutes = 25, restoreStatus = "InService"
+        }));
+        var review2 = await Json(await opA.GetAsync($"/api/work-orders/{order2Id}/review"));
+        Assert.True(review2.GetProperty("isRecurrence").GetBoolean());
+        Assert.Equal(1, review2.GetProperty("recurrenceCount").GetInt32());
+        var previous = Assert.Single(review2.GetProperty("previousOrders").EnumerateArray());
+        Assert.Equal(order1Id, previous.GetProperty("workOrderId").GetInt32());
+        Assert.Equal(40, previous.GetProperty("downtimeMinutes").GetInt32());
+        Assert.Equal("已更换密封圈并试压", previous.GetProperty("resolution").GetString());
+        Assert.Equal("SEAL-LEAK", previous.GetProperty("faultCode").GetString());
     }
 
     [Fact]

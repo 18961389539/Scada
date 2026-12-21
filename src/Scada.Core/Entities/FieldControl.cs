@@ -180,6 +180,17 @@ public sealed class ControlStepResult
     public string? ExitTo { get; set; }
     // 最近若干次执行。总次数仍看 Executions；这里不追加每一次，避免运行记录随循环无限变大。
     public List<ControlStepPass> Recent { get; set; } = [];
+    // 当前这一次执行的时间线：前置条件、已发命令、回读、反馈、超时、退出原因。随 StepsJson 持久化。
+    public List<Scada.Core.Models.ControlStepEvent> Events { get; set; } = [];
+    // 本步结果是否不确定（断线、切备、挂牌、反馈迟到等）：必须现场核对，禁止自动重复触发。
+    public bool NeedsFieldCheck { get; set; }
+    // 有权继续的人：原申请人、批准人，或区域控制权限持有者；界面据此提示。
+    public string? ContinueAuthority { get; set; }
+    // 现场核对结论：只记录核对，不恢复运行、不自动重发。
+    public string? FieldCheckBy { get; set; }
+    public long? FieldCheckTs { get; set; }
+    public string? FieldCheckResolution { get; set; }
+    public string? FieldCheckNote { get; set; }
 }
 
 public sealed class ControlStepPass
@@ -191,4 +202,6 @@ public sealed class ControlStepPass
     public long? EndedTs { get; set; }
     public string? ExitKind { get; set; }
     public string? ExitTo { get; set; }
+    public List<Scada.Core.Models.ControlStepEvent> Events { get; set; } = [];
+    public bool NeedsFieldCheck { get; set; }
 }

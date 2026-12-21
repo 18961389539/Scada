@@ -8,6 +8,7 @@ using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
+using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
@@ -85,6 +86,22 @@ public static partial class HmiLibraryEndpoints
             var row = await db.HmiLibraryVersions.AsNoTracking().SingleOrDefaultAsync(x => x.ItemId == id && x.Version == version, ct);
             return row is null ? Results.NotFound() : Results.Ok(VersionView(row));
         }).Produces<object>(200);
+        // 图元/模板升级影响面：全部受影响画面（草稿、已发布、经由模板间接引用），可带目标版本号（缺省取当前草稿/最新内容）。
+        group.MapGet("/{id:int}/upgrade-impact", async (int id, int? version, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var result = await HmiLibraryUpgradeAnalyzer.AnalyzeAsync(db, id, version, ct);
+            if (result.ErrorCode is not null) return ApiProblem.NotFound(result.ErrorMessage ?? "图库项不存在");
+            return Results.Ok(result.Impact);
+        }).Produces<HmiLibraryUpgradeImpact>(200).RequireAuthorization(AccessPolicies.GlobalConfigure);
+        // 图元升级预览：按目标版本生成画面文档（不写库），供前端以预览模式渲染。
+        group.MapGet("/{id:int}/upgrade-preview/{screenId:int}", async (int id, int screenId, int? version, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var result = await HmiLibraryUpgradeAnalyzer.PreviewAsync(db, id, screenId, version, ct);
+            if (result.ErrorCode is not null) return ApiProblem.NotFound(result.ErrorMessage ?? "图库项或画面不存在");
+            return Results.Ok(result.Preview);
+        }).Produces<HmiLibraryUpgradePreview>(200).RequireAuthorization(AccessPolicies.GlobalConfigure);
         group.MapPost("/{id:int}/publish", async (int id, HmiLibraryPublishRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -139,7 +156,7 @@ public static partial class HmiLibraryEndpoints
         placeholders = JsonSerializer.Deserialize<List<string>>(x.PlaceholdersJson, Json) ?? []
     };
 
-    private static string Checksum(HmiLibraryItem x)
+    public static string Checksum(HmiLibraryItem x)
     {
         var payload = string.Join('\u001f', x.Key, x.Name, x.Category, x.Kind, x.Svg, x.DocumentJson, x.PlaceholdersJson, x.Width, x.Height);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));

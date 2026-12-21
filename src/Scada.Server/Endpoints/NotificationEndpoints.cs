@@ -13,10 +13,12 @@ namespace Scada.Server.Endpoints;
 
 public sealed record NotificationChannelRequest(string Name, NotificationChannelType Type, bool Enabled, NotificationChannelSettings? Settings, string? Secret, long? Revision = null);
 public sealed record DutyShiftRequest(string Name, int StartMinute, int EndMinute, int Days, bool Enabled);
-public sealed record NotificationRouteRequest(string Name, bool Enabled, int ChannelId, int? AreaId, AlarmLevel MinLevel, int? ShiftId, string? Recipients, bool OnRaise, bool OnRecover, int? EscalateAfterMinutes, long? Revision = null, bool IncludeSimulated = false);
+public sealed record NotificationRouteRequest(string Name, bool Enabled, int ChannelId, int? AreaId, AlarmLevel MinLevel, int? ShiftId, string? Recipients, bool OnRaise, bool OnRecover, int? EscalateAfterMinutes, long? Revision = null, bool IncludeSimulated = false,
+    NotificationShiftSwitch ShiftSwitch = NotificationShiftSwitch.Keep, int? FallbackChannelId = null);
 public sealed record ChannelTestRequest(string? Recipients);
 public sealed record OutboxAcknowledgeRequest(long[]? Ids);
 public sealed record OutboxRetryRequest(long[]? Ids);
+public sealed record OutboxConfirmRequest(string? Note);
 
 /// <summary>通知通道的对外视图：凭据只回显是否已设置与掩码，永不返回明文。</summary>
 public sealed record NotificationChannelView(int Id, string Name, NotificationChannelType Type, bool Enabled, long Revision,
@@ -50,7 +52,7 @@ public static class NotificationEndpoints
             var access = await http.GetAccessAsync();
             var page = await FailedAsync(factory, runtime, includeAcknowledged == true, ct, visibleTo: access, before: before);
             EndpointHelpers.MarkPage(http, page.HasMore, page.Next);
-            return Results.Ok(page.Rows.Select(x => new { x.Item.Id, x.Item.AlarmEventId, alarmMessage = x.Message, x.Item.ReportRunId, x.Item.RouteId, x.Item.ChannelId, x.Item.Action, x.Item.Attempts, x.Item.LastError, x.Item.FinishedTs, x.Item.AcknowledgedTs, x.Item.AcknowledgedBy }));
+            return Results.Ok(page.Rows.Select(x => new { x.Item.Id, x.Item.AlarmEventId, alarmMessage = x.Message, x.Item.ReportRunId, x.Item.RouteId, x.Item.ChannelId, x.Item.Action, x.Item.Attempts, x.Item.LastError, x.Item.FinishedTs, x.Item.AcknowledgedTs, x.Item.AcknowledgedBy, x.Item.DeliveryKey, x.Item.OutcomeUnknown, x.Item.MayDuplicate, x.Item.AcceptedTs, x.Item.ConfirmedTs, x.Item.ConfirmedBy }));
         });
         outbox.MapPost("/acknowledge", async (OutboxAcknowledgeRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, AlarmNotificationDispatcher dispatcher, CancellationToken ct) =>
         {
@@ -94,6 +96,46 @@ public static class NotificationEndpoints
             return Results.Ok(new { retried = result.Retried, skipped = result.Skipped, reasons = result.Reasons });
         }).MarkConfigurationWrite();
 
+        // 投递记录与人员确认：值班人员（AckAlarm）按报警区域可见，确认是独立于报警确认的“人员确认”阶段。
+        var deliveries = app.MapGroup("/api/notification-outbox").AddEndpointFilter<AuditFailuresFilter>();
+        deliveries.MapGet("/recent", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, int? take, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var rows = await RecentAsync(factory, runtime, access, Math.Clamp(take ?? 50, 1, 200), ct);
+            return Results.Ok(rows);
+        }).RequireAuthorization(AccessPolicies.AckAlarm);
+        deliveries.MapPost("/{id:long}/confirm", async (long id, OutboxConfirmRequest? body, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var now = ScadaTime.NowMs(); var user = http.User.GetUserName();
+            var note = string.IsNullOrWhiteSpace(body?.Note) ? null : body!.Note!.Trim();
+            await using var operational = await runtime.CreateDbContextAsync(ct);
+            await using var config = await factory.CreateDbContextAsync(ct);
+            var item = await operational.NotificationOutbox.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (item is null) return Results.NotFound();
+            AlarmEvent? alarm = item.AlarmEventId is int alarmId ? await operational.AlarmEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == alarmId, ct) : null;
+            ReportRun? run = item.ReportRunId is long runId ? await operational.ReportRuns.AsNoTracking().FirstOrDefaultAsync(x => x.Id == runId, ct) : null;
+            var allowed = alarm is not null ? EndpointHelpers.CanAlarm(access, Permission.AckAlarm, alarm)
+                : run is not null ? access.Has(Permission.AckAlarm, run.AreaId)
+                : access.HasAny(Permission.AckAlarm);
+            if (!allowed) return await Audit.ForbidAsync(http, "人员确认通知", $"无权确认通知 #{id}", "NotificationOutbox", id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var deliveryKey = item.DeliveryKey ?? item.DedupKey;
+            var first = item.ConfirmedTs is null;
+            if (first)
+            {
+                item.ConfirmedTs = now;
+                item.ConfirmedBy = user;
+            }
+            // 人员确认单独留痕：操作审计按 NotificationOutbox 记录，同时追加到报警时间线（action=notify-confirm，区别于 ack）。
+            operational.OperationLogs.Add(Audit.Change(http, $"人员确认通知 #{id}", "NotificationOutbox", id.ToString(System.Globalization.CultureInfo.InvariantCulture), null,
+                new { deliveryKey, alarmEventId = item.AlarmEventId, confirmed = first, note }));
+            if (alarm is not null && first)
+                operational.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "notify-confirm", Note = note is null ? $"人员确认通知（{deliveryKey}）" : $"人员确认通知（{deliveryKey}）：{note}" });
+            await operational.SaveChangesAsync(ct);
+            var updated = await RecentRowAsync(operational, config, item, alarm, run, ct);
+            return Results.Ok(updated);
+        }).RequireAuthorization(AccessPolicies.AckAlarm).MarkConfigurationWrite();
+
         var channels = app.MapGroup("/api/notification-channels").AddEndpointFilter<AuditFailuresFilter>();
         // 路由编辑需要选通道，区域配置员可读通道列表（凭据已脱敏）。
         channels.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -136,7 +178,7 @@ public static class NotificationEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var channel = await db.NotificationChannels.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (channel is null) return Results.NotFound();
-            if (await db.NotificationRoutes.AnyAsync(x => x.ChannelId == id, ct)) return EndpointHelpers.BadRequest("仍有通知路由使用该通道，请先删除路由");
+            if (await db.NotificationRoutes.AnyAsync(x => x.ChannelId == id || x.FallbackChannelId == id, ct)) return EndpointHelpers.BadRequest("仍有通知路由使用该通道，请先删除路由");
             db.NotificationChannels.Remove(channel);
             Audit.Enqueue(db, http, $"删除通知通道：{channel.Name}", "NotificationChannel", channel.Id, AuditView(channel), null);
             await db.SaveChangesAsync(ct);
@@ -318,25 +360,78 @@ public static class NotificationEndpoints
         if (request.ShiftId is int shift && !await db.DutyShifts.AnyAsync(x => x.Id == shift, ct)) return "班次不存在";
         if (!Enum.IsDefined(request.MinLevel)) return "等级无效";
         if (request.EscalateAfterMinutes is < 1 or > 10080) return "升级时间须在 1～10080 分钟之间";
+        if (!Enum.IsDefined(request.ShiftSwitch)) return "跨班重试规则无效";
         var recipients = AlarmNotificationDispatcher.SplitRecipients(request.Recipients);
         if (channel.Type != NotificationChannelType.Webhook && recipients.Count == 0) return "邮件/短信路由必须填写收件人";
         if (channel.Type == NotificationChannelType.Email && recipients.Any(x => !System.Net.Mail.MailAddress.TryCreate(x, out _))) return "收件邮箱格式无效";
         if (channel.Type == NotificationChannelType.SmsHttp && recipients.Any(x => !System.Text.RegularExpressions.Regex.IsMatch(x, @"^\+?[0-9]{5,20}$"))) return "手机号格式无效";
         if (request.EscalateAfterMinutes is null && !request.OnRaise && !request.OnRecover) return "请至少选择触发或恢复通知，或设置升级时间";
+        if (request.ShiftSwitch == NotificationShiftSwitch.FallbackChannel && request.FallbackChannelId is null) return "按备用渠道切换时须选择备用渠道";
+        if (request.FallbackChannelId is int fallbackId)
+        {
+            var fallback = await db.NotificationChannels.FirstOrDefaultAsync(x => x.Id == fallbackId, ct);
+            if (fallback is null) return "备用渠道不存在";
+            if (fallback.Id == request.ChannelId) return "备用渠道不能与主渠道相同";
+            if (fallback.Type != NotificationChannelType.Webhook && recipients.Count == 0) return "备用渠道为邮件或短信时必须填写收件人";
+            if (fallback.Type == NotificationChannelType.Email && recipients.Any(x => !System.Net.Mail.MailAddress.TryCreate(x, out _))) return "备用渠道收件邮箱格式无效";
+            if (fallback.Type == NotificationChannelType.SmsHttp && recipients.Any(x => !System.Text.RegularExpressions.Regex.IsMatch(x, @"^\+?[0-9]{5,20}$"))) return "备用渠道手机号格式无效";
+        }
         route.Name = name; route.Enabled = request.Enabled; route.ChannelId = request.ChannelId; route.AreaId = request.AreaId;
         route.MinLevel = request.MinLevel; route.ShiftId = request.ShiftId; route.Recipients = string.Join(",", recipients);
         route.OnRaise = request.EscalateAfterMinutes is null && request.OnRaise;
         route.OnRecover = request.EscalateAfterMinutes is null && request.OnRecover;
         route.EscalateAfterMinutes = request.EscalateAfterMinutes;
         route.IncludeSimulated = request.IncludeSimulated;
+        route.ShiftSwitch = request.ShiftSwitch;
+        route.FallbackChannelId = request.FallbackChannelId;
         return null;
     }
 
     private static NotificationRoute CopyRoute(NotificationRoute r) => new()
     {
         Id = r.Id, Name = r.Name, Enabled = r.Enabled, ChannelId = r.ChannelId, AreaId = r.AreaId, MinLevel = r.MinLevel, ShiftId = r.ShiftId,
-        Recipients = r.Recipients, OnRaise = r.OnRaise, OnRecover = r.OnRecover, EscalateAfterMinutes = r.EscalateAfterMinutes, IncludeSimulated = r.IncludeSimulated, Revision = r.Revision
+        Recipients = r.Recipients, OnRaise = r.OnRaise, OnRecover = r.OnRecover, EscalateAfterMinutes = r.EscalateAfterMinutes, IncludeSimulated = r.IncludeSimulated,
+        ShiftSwitch = r.ShiftSwitch, FallbackChannelId = r.FallbackChannelId, Revision = r.Revision
     };
+
+    // 投递记录对外视图：区分发送请求（requestedTs）、服务商受理（acceptedTs）与人员确认（confirmedTs），并标注重复风险。
+    private static object View(NotificationOutbox item, AlarmEvent? alarm, ReportRun? run) => new
+    {
+        item.Id, deliveryKey = item.DeliveryKey ?? item.DedupKey, item.AlarmEventId,
+        alarmMessage = alarm?.Message ?? (run is null ? null : $"报表 {run.TemplateName} {run.PeriodKey} v{run.Version}"),
+        item.ReportRunId, item.RouteId, item.ChannelId, item.Action, item.Status,
+        stage = NotificationDeliveryStage.Of(item),
+        requestedTs = item.CreatedTs, acceptedTs = item.AcceptedTs, confirmedTs = item.ConfirmedTs, confirmedBy = item.ConfirmedBy,
+        item.Attempts, item.MaxAttempts, item.OutcomeUnknown, item.MayDuplicate, item.LastError, item.FinishedTs,
+        item.AcknowledgedTs, item.AcknowledgedBy
+    };
+
+    private static Task<object> RecentRowAsync(RuntimeDbContext operational, ConfigDbContext config, NotificationOutbox item, AlarmEvent? alarm, ReportRun? run, CancellationToken ct) =>
+        Task.FromResult<object>(View(item, alarm, run));
+
+    private static async Task<IReadOnlyList<object>> RecentAsync(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, AccessContext access, int take, CancellationToken ct)
+    {
+        await using var operational = await runtime.CreateDbContextAsync(ct);
+        await using var config = await factory.CreateDbContextAsync(ct);
+        var items = await operational.NotificationOutbox.AsNoTracking().OrderByDescending(x => x.Id).Take(400).ToListAsync(ct);
+        var alarmIds = items.Where(x => x.AlarmEventId != null).Select(x => x.AlarmEventId!.Value).Distinct().ToList();
+        var runIds = items.Where(x => x.ReportRunId != null).Select(x => x.ReportRunId!.Value).Distinct().ToList();
+        var alarms = await operational.AlarmEvents.AsNoTracking().Where(x => alarmIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+        var runs = await operational.ReportRuns.AsNoTracking().Where(x => runIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+        var result = new List<object>();
+        foreach (var item in items)
+        {
+            var alarm = item.AlarmEventId is int alarmId ? alarms.GetValueOrDefault(alarmId) : null;
+            var run = item.ReportRunId is long runId ? runs.GetValueOrDefault(runId) : null;
+            var allowed = alarm is not null ? EndpointHelpers.CanAlarm(access, Permission.AckAlarm, alarm)
+                : run is not null ? access.Has(Permission.AckAlarm, run.AreaId)
+                : access.HasAny(Permission.AckAlarm);
+            if (!allowed) continue;
+            result.Add(await RecentRowAsync(operational, config, item, alarm, run, ct));
+            if (result.Count >= take) break;
+        }
+        return result;
+    }
 
     // 报警通知按报警所在区域、报表投递按报表区域判定权限。
     private sealed record FailedPage(List<FailedRow> Rows, bool HasMore, long? Next);

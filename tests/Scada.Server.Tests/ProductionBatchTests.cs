@@ -76,13 +76,13 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         return (rid, unitId, tags);
     }
 
-    private async Task<int> SetupSequenceAsync(HttpClient admin, int tagId, double value = 5)
+    private async Task<int> SetupSequenceAsync(HttpClient admin, int tagId, double value = 5, bool dualApproval = false)
     {
         var seq = await Ok(await admin.PostAsJsonAsync("/api/control/sequences", new
         {
             name = "批次顺控" + U(),
             areaId = _site.AreaA,
-            dualApproval = false,
+            dualApproval,
             steps = new[] { new { name = "写入", tagId, value, timeoutMs = 2000, delayMs = 0 } }
         }));
         return seq.GetProperty("id").GetInt32();
@@ -341,5 +341,253 @@ public sealed class ProductionBatchTests : IClassFixture<ControlTests.ControlSit
         Assert.False(download.GetProperty("needsFieldCheck").GetBoolean());
         var list = await Ok(await admin.GetAsync($"/api/production-batches?recipeId={rid}&recipeVersion=1"));
         Assert.Contains(list.EnumerateArray(), row => row.GetProperty("id").GetInt32() == id);
+    }
+
+    [Fact]
+    public async Task BatchStartFreezesVersionsAndRestoresOldRecipeWhileNewVersionPublished()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (_, unitId, tags) = await SetupRecipeAsync(admin);
+        var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "冻结模板" + U(), areaId = _site.AreaA, unitId, dualApproval = true,
+            parameters = new object[]
+            {
+                new { key = "temp", name = "温度", tagId = tags[0], unit = "℃", min = 0, max = 200 },
+                new { key = "press", name = "压力", tagId = tags[1], unit = "kPa", min = 0, max = 100 }
+            }
+        }));
+        var templateId = template.GetProperty("id").GetInt32();
+        var recipeName = "冻结产品" + U();
+        var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+        {
+            templateId, name = recipeName,
+            values = new[] { new { key = "temp", value = 80.0 }, new { key = "press", value = 20.0 } },
+            note = "v1"
+        }));
+        var rid = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/publish", new { }));
+        var seqTag = await TagAsync(admin, "顺控点"); Set(seqTag, 1);
+        var seqId = await SetupSequenceAsync(admin, seqTag, 9);
+        var unitBefore = await Ok(await admin.GetAsync($"/api/process-units?areaId={_site.AreaA}"));
+        var unit = unitBefore.EnumerateArray().Single(x => x.GetProperty("id").GetInt32() == unitId);
+        var unitName = unit.GetProperty("name").GetString()!;
+
+        var started = await Ok(await StartBatchAsync(op, "BN-freeze-" + U(), rid, 0, seqId, unitId));
+        var id = started.GetProperty("id").GetInt32();
+        Assert.Equal("Starting", started.GetProperty("status").GetString());
+
+        // 批次运行期间修改过程单元并发布配方新版本。
+        await Ok(await admin.PutAsJsonAsync($"/api/process-units/{unitId}", new
+        {
+            name = unitName + "改", areaId = _site.AreaA, description = "过程单元", equipmentModules = new[] { "模块A" }, revision = 1
+        }));
+        var v2 = await Ok(await admin.PutAsJsonAsync($"/api/recipes/{rid}", new
+        {
+            templateId, name = recipeName, description = (string?)null,
+            values = new[] { new { key = "temp", value = 90.0 }, new { key = "press", value = 30.0 } },
+            note = "v2", version = 1
+        }));
+        Assert.Equal(2, v2.GetProperty("recipe").GetProperty("version").GetInt32());
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/2/publish", new { }));
+
+        var detail = await Ok(await admin.GetAsync($"/api/production-batches/{id}"));
+        var batch = detail.GetProperty("batch");
+        Assert.Equal(1, batch.GetProperty("recipeVersion").GetInt32());
+        Assert.Equal(recipeName, batch.GetProperty("productName").GetString());
+        Assert.Equal(1, batch.GetProperty("unitRevision").GetInt32());
+        Assert.Equal(1, batch.GetProperty("recipeTemplateRevision").GetInt32());
+        Assert.Equal(1, batch.GetProperty("sequenceRevision").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(batch.GetProperty("keyPointMappingVersion").GetString()));
+        var snapshot = detail.GetProperty("snapshot");
+        Assert.Equal(unitName, snapshot.GetProperty("unit").GetProperty("name").GetString());
+        Assert.Equal(1, snapshot.GetProperty("recipe").GetProperty("version").GetInt32());
+        var frozenTemp = snapshot.GetProperty("recipe").GetProperty("values").EnumerateArray()
+            .Single(x => x.GetProperty("key").GetString() == "temp").GetProperty("value").GetDouble();
+        Assert.Equal(80, frozenTemp);
+        Assert.Equal(1, snapshot.GetProperty("sequence").GetProperty("revision").GetInt32());
+        Assert.True(snapshot.GetProperty("keyPointMapping").GetArrayLength() >= 3);
+
+        // 已开批次可把冻结的旧配方还原成新草稿，不影响当前发布版本。
+        var restored = await Ok(await admin.PostAsJsonAsync($"/api/production-batches/{id}/restore-recipe", new { }));
+        Assert.Equal(1, restored.GetProperty("sourceVersion").GetInt32());
+        Assert.Equal(3, restored.GetProperty("version").GetInt32());
+        Assert.Equal("Draft", restored.GetProperty("status").GetString());
+        var versions = await Ok(await admin.GetAsync($"/api/recipes/{rid}/versions"));
+        var draft = versions.EnumerateArray().Single(x => x.GetProperty("version").GetInt32() == 3);
+        Assert.Equal("Draft", draft.GetProperty("status").GetString());
+        Assert.Equal(80, draft.GetProperty("values").EnumerateArray().Single(x => x.GetProperty("key").GetString() == "temp").GetProperty("value").GetDouble());
+        Assert.Equal(2, (await Ok(await admin.GetAsync($"/api/recipes/{rid}"))).GetProperty("publishedVersion").GetInt32());
+
+        await op.PostAsync($"/api/production-batches/{id}/abort", null);
+    }
+
+    [Fact]
+    public async Task RecipeSuccessSequenceFailureKeepsRecipeEvidenceAndNeverCompletes()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (rid, unitId, _) = await SetupRecipeAsync(admin);
+        var seqTag = await TagAsync(admin, "顺控失败点"); Set(seqTag, 1);
+        var seqId = await SetupSequenceAsync(admin, seqTag, 9);
+        lock (Collector.Writes) Collector.Fail.Add(seqTag);
+        try
+        {
+            var started = await Ok(await StartBatchAsync(op, "BN-seqfail-" + U(), rid, 0, seqId, unitId));
+            var detail = await WaitBatchAsync(op, started.GetProperty("id").GetInt32());
+            var batch = detail.GetProperty("batch");
+            Assert.Equal("Failed", batch.GetProperty("status").GetString());
+            Assert.NotEqual("Completed", batch.GetProperty("status").GetString());
+            Assert.True(batch.GetProperty("recipeEffective").GetBoolean());
+            Assert.NotEqual(JsonValueKind.Null, batch.GetProperty("recipeEffectiveTs").ValueKind);
+            Assert.NotEqual(JsonValueKind.Null, batch.GetProperty("sequenceStartedTs").ValueKind);
+            Assert.NotEqual(JsonValueKind.Null, batch.GetProperty("controlSequenceRunId").ValueKind);
+            Assert.False(batch.GetProperty("quantityReconciled").GetBoolean());
+            var download = detail.GetProperty("download");
+            Assert.Equal("Completed", download.GetProperty("status").GetString());
+            Assert.True(download.GetProperty("effective").GetBoolean());
+            Assert.All(download.GetProperty("results").EnumerateArray(), r => Assert.Equal("done", r.GetProperty("status").GetString()));
+        }
+        finally { lock (Collector.Writes) Collector.Fail.Remove(seqTag); }
+    }
+
+    [Fact]
+    public async Task RecipeEffectiveButSequenceNotStartedUsesDedicatedReviewEntry()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (rid, unitId, _) = await SetupRecipeAsync(admin);
+        var seqTag = await TagAsync(admin, "待复核顺控点"); Set(seqTag, 1);
+        var seqId = await SetupSequenceAsync(admin, seqTag, 9, dualApproval: true);
+        var started = await Ok(await StartBatchAsync(op, "BN-notstarted-" + U(), rid, 0, seqId, unitId));
+        var id = started.GetProperty("id").GetInt32();
+
+        Guid requestId = default;
+        for (var i = 0; i < 60; i++)
+        {
+            var current = await Ok(await admin.GetAsync($"/api/production-batches/{id}"));
+            var request = current.GetProperty("sequenceRequest");
+            if (request.ValueKind != JsonValueKind.Null)
+            {
+                requestId = request.GetProperty("id").GetGuid();
+                break;
+            }
+            await Task.Delay(100);
+        }
+        Assert.NotEqual(Guid.Empty, requestId);
+        await Ok(await admin.PostAsJsonAsync($"/api/control/requests/{requestId}/reject", new { comment = "复核不通过" }));
+        var detail = await WaitBatchAsync(op, id);
+        var batch = detail.GetProperty("batch");
+        Assert.Equal("Failed", batch.GetProperty("status").GetString());
+        Assert.True(batch.GetProperty("recipeEffective").GetBoolean());
+        Assert.Equal("Completed", detail.GetProperty("download").GetProperty("status").GetString());
+        Assert.Equal(JsonValueKind.Null, batch.GetProperty("controlSequenceRunId").ValueKind);
+        Assert.Contains("顺控复核未通过", batch.GetProperty("message").GetString());
+
+        var reviews = await Ok(await op.GetAsync("/api/production-batches/reviews"));
+        var item = reviews.GetProperty("recipeEffectiveNotStarted").EnumerateArray()
+            .Single(x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+        Assert.Equal("RecipeEffectiveNotStarted", item.GetProperty("reviewKind").GetString());
+        Assert.Equal(detail.GetProperty("download").GetProperty("id").GetInt32(), item.GetProperty("evidence").GetProperty("recipeDownloadId").GetInt32());
+        Assert.DoesNotContain(reviews.GetProperty("startedTraceabilityInterrupted").EnumerateArray(),
+            x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+
+        var reviewed = await Ok(await op.PostAsJsonAsync($"/api/production-batches/{id}/review",
+            new { kind = "RecipeEffectiveNotStarted", result = "Resolved", note = "现场确认未开工" }));
+        Assert.True(reviewed.GetProperty("resolved").GetBoolean());
+        var after = await Ok(await op.GetAsync("/api/production-batches/reviews"));
+        Assert.DoesNotContain(after.GetProperty("recipeEffectiveNotStarted").EnumerateArray(),
+            x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+        var withResolved = await Ok(await op.GetAsync("/api/production-batches/reviews?includeResolved=true"));
+        Assert.Contains(withResolved.GetProperty("recipeEffectiveNotStarted").EnumerateArray(),
+            x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+        var final = await Ok(await op.GetAsync($"/api/production-batches/{id}"));
+        Assert.Equal("Failed", final.GetProperty("batch").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task StartedBatchWithTraceabilityInterruptionUsesDifferentReviewEntry()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (rid, unitId, _) = await SetupRecipeAsync(admin);
+        var seqTag = await TagAsync(admin, "追溯批次点"); Set(seqTag, 1);
+        var seqId = await SetupSequenceAsync(admin, seqTag, 9);
+        var started = await Ok(await StartBatchAsync(op, "BN-tracegap-" + U(), rid, 0, seqId, unitId));
+        var id = started.GetProperty("id").GetInt32();
+        var detail = await WaitBatchAsync(op, id);
+        Assert.Equal("Completed", detail.GetProperty("batch").GetProperty("status").GetString());
+        Assert.NotEqual(JsonValueKind.Null, detail.GetProperty("batch").GetProperty("sequenceStartedTs").ValueKind);
+
+        await using (var runtime = await Runtime.CreateDbContextAsync())
+        {
+            var batch = await runtime.ProductionBatches.SingleAsync(x => x.Id == id);
+            runtime.TraceabilityAttempts.Add(new TraceabilityAttempt
+            {
+                Id = Guid.NewGuid(), JobId = 9001, JobName = "批次追溯任务", AreaId = _site.AreaA, Sn = "SN-9001",
+                StartedTs = batch.StartedTs, ClosedTs = batch.EndedTs, Reply = 3,
+                FailureKind = TraceabilityFailureKind.Interrupted, Error = "模拟采集中断"
+            });
+            await runtime.SaveChangesAsync();
+        }
+
+        var reviews = await Ok(await admin.GetAsync("/api/production-batches/reviews"));
+        var item = reviews.GetProperty("startedTraceabilityInterrupted").EnumerateArray()
+            .Single(x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+        Assert.Equal("StartedTraceabilityInterrupted", item.GetProperty("reviewKind").GetString());
+        Assert.Equal(1, item.GetProperty("evidence").GetProperty("traceabilityAttempts").GetArrayLength());
+        Assert.DoesNotContain(reviews.GetProperty("recipeEffectiveNotStarted").EnumerateArray(),
+            x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+
+        var batchDetail = await Ok(await admin.GetAsync($"/api/production-batches/{id}"));
+        Assert.True(batchDetail.GetProperty("traceability").GetProperty("interrupted").GetBoolean());
+        Assert.Equal("StartedTraceabilityInterrupted", batchDetail.GetProperty("review").GetProperty("kind").GetString());
+        var reviewed = await Ok(await admin.PostAsJsonAsync($"/api/production-batches/{id}/review",
+            new { kind = "StartedTraceabilityInterrupted", result = "Resolved", note = "已补录并核对" }));
+        Assert.True(reviewed.GetProperty("resolved").GetBoolean());
+        var after = await Ok(await admin.GetAsync("/api/production-batches/reviews"));
+        Assert.DoesNotContain(after.GetProperty("startedTraceabilityInterrupted").EnumerateArray(),
+            x => x.GetProperty("batch").GetProperty("id").GetInt32() == id);
+    }
+
+    [Fact]
+    public async Task BatchQuantitiesReconcileGoodScrapReworkAndPendingInspection()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var (rid, unitId, _) = await SetupRecipeAsync(admin);
+        var started = await Ok(await StartBatchAsync(op, "BN-qty-" + U(), rid, 0, null, unitId));
+        var id = started.GetProperty("id").GetInt32();
+        await WaitBatchAsync(op, id);
+
+        var mismatch = await op.PostAsJsonAsync($"/api/production-batches/{id}/quantities",
+            new { goodCount = 8, scrapCount = 1, reworkCount = 2, pendingInspectionCount = 1, totalCount = 11 });
+        Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+        var negative = await op.PostAsJsonAsync($"/api/production-batches/{id}/quantities",
+            new { goodCount = -1, scrapCount = 0, reworkCount = 0, pendingInspectionCount = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, negative.StatusCode);
+
+        var reconciled = await Ok(await op.PostAsJsonAsync($"/api/production-batches/{id}/quantities",
+            new { goodCount = 8, scrapCount = 1, reworkCount = 2, pendingInspectionCount = 1, totalCount = 12, note = "首检核对" }));
+        Assert.Equal(8, reconciled.GetProperty("goodCount").GetInt32());
+        Assert.Equal(1, reconciled.GetProperty("scrapCount").GetInt32());
+        Assert.Equal(2, reconciled.GetProperty("reworkCount").GetInt32());
+        Assert.Equal(1, reconciled.GetProperty("pendingInspectionCount").GetInt32());
+        Assert.Equal(12, reconciled.GetProperty("quantityTotal").GetInt32());
+        Assert.True(reconciled.GetProperty("quantityReconciled").GetBoolean());
+        var detail = await Ok(await op.GetAsync($"/api/production-batches/{id}"));
+        Assert.True(detail.GetProperty("quantity").GetProperty("reconciled").GetBoolean());
+        Assert.Equal(12, detail.GetProperty("quantity").GetProperty("total").GetInt32());
+
+        await using (var runtime = await Runtime.CreateDbContextAsync())
+        {
+            var running = new ProductionBatch
+            {
+                BatchNumber = "BN-running-qty-" + U(), AreaId = _site.AreaA, UnitId = unitId, UnitName = "单元",
+                RecipeId = rid, RecipeName = "产品", RecipeVersion = 1, Status = ProductionBatchStatus.Running,
+                StartedTs = ScadaTime.NowMs(), StartedBy = "admin"
+            };
+            runtime.ProductionBatches.Add(running);
+            await runtime.SaveChangesAsync();
+            var blocked = await op.PostAsJsonAsync($"/api/production-batches/{running.Id}/quantities",
+                new { goodCount = 1, scrapCount = 0, reworkCount = 0, pendingInspectionCount = 0 });
+            Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        }
     }
 }

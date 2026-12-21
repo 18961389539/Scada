@@ -23,6 +23,15 @@ public sealed class AcquisitionGateway
     public long PendingBytes { get; set; }
     public long? OldestPendingTs { get; set; }
     public string? LastError { get; set; }
+    // 双阶段密钥轮换：第一阶段只登记待生效的新密钥（宽限期内旧密钥继续有效），
+    // 目标机首次用新密钥通过认证（第二阶段）后才转正并作废旧密钥。
+    [Sensitive]
+    [JsonIgnore] public string? PendingTokenHash { get; set; }
+    [JsonIgnore] public long PendingTokenExpiresTs { get; set; }
+    [JsonIgnore] public long KeyRotationStartedTs { get; set; }
+    [JsonIgnore] public string? KeyRotationStartedBy { get; set; }
+    [JsonIgnore] public long? KeyRotationCompletedTs { get; set; }
+    [JsonIgnore] public string? KeyRotationCompletedBy { get; set; }
 }
 
 public sealed class GatewayConfigurationRevision
@@ -71,4 +80,28 @@ public sealed class GatewayArchiveCursor
     public double Value { get; set; }
     public TagQuality Quality { get; set; }
     public string? Text { get; set; }
+}
+
+// 批次三阶段轨迹：网关提交（SubmittedTs = 网关批次时间）、中心收件（ReceivedTs）、历史完成（HistoryCompletedTs）。
+// 只是最近批次的展示台账，收件、去重与序号推进仍以 GatewayInbox / GatewayDataStream 为准。
+public sealed class GatewayBatchTrace
+{
+    public int GatewayId { get; set; }
+    public Guid StreamId { get; set; }
+    public long Sequence { get; set; }
+    public int DeviceId { get; set; }
+    public int PayloadBytes { get; set; }
+    public long SubmittedTs { get; set; }
+    public long ReceivedTs { get; set; }
+    public long? HistoryCompletedTs { get; set; }
+    public long? DeadLetteredTs { get; set; }
+    public string? Failure { get; set; }
+}
+
+// 网关最近一次心跳上报的容量/暂停/命令日志快照（按网关覆盖保存 JSON）。
+public sealed class GatewayStorageReportRow
+{
+    public int GatewayId { get; set; }
+    public string ReportJson { get; set; } = "";
+    public long UpdatedTs { get; set; }
 }

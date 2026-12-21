@@ -19,6 +19,7 @@ public sealed class MaintenanceWorkOrderConfiguration : IEntityTypeConfiguration
         entity.Property(x => x.Title).IsRequired().HasMaxLength(200);
         entity.Property(x => x.Description).HasMaxLength(2000).HasDefaultValue("");
         entity.Property(x => x.Resolution).HasMaxLength(2000).HasDefaultValue("");
+        entity.Property(x => x.FaultCode).HasMaxLength(64).HasDefaultValue("");
         entity.Property(x => x.Assignee).HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.Reporter).HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.UpdatedBy).HasMaxLength(100).HasDefaultValue("");
@@ -27,6 +28,7 @@ public sealed class MaintenanceWorkOrderConfiguration : IEntityTypeConfiguration
         entity.HasIndex(x => x.DeviceId);
         entity.HasIndex(x => new { x.AreaId, x.Status });
         entity.HasIndex(x => x.PlanId);
+        entity.HasIndex(x => new { x.AssetId, x.FaultCode, x.CompletedTs });
         entity.HasOne<Asset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.SetNull);
         entity.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);
         entity.HasOne<MaintenancePlan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.SetNull);

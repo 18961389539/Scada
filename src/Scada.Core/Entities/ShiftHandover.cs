@@ -28,6 +28,10 @@ public sealed class ShiftHandover
     public long? SubmittedTs { get; set; }
     public string DraftJson { get; set; } = "{}";
     public string SnapshotJson { get; set; } = "{}";
+    // 提交时由服务端自动生成的交班清单（含每条原始事件、负责人、截止时间）；提交后冻结，不随实时状态变化。
+    public string ChecklistJson { get; set; } = "{}";
+    // 签收时冻结的快照：交班快照 + 清单 + 签收时未结跟进事项，回看旧单仍保留签收时的条目数。
+    public string? AcceptedSnapshotJson { get; set; }
     public long? AcceptedTs { get; set; }
     public string? AcceptedBy { get; set; }
     public long? AcceptedVersion { get; set; }

@@ -1,5 +1,5 @@
 <template>
-  <div class="runtime" data-testid="screen-runtime">
+  <div class="runtime" data-testid="screen-runtime" :data-presence="pagePresence">
     <div class="runtime-toolbar" :class="{ compact, embedded: toolbarMode === 'embedded' }">
       <slot name="toolbar-start" />
       <strong v-if="toolbarMode !== 'embedded'">{{ previewTargetId ? detail?.name : previewName ?? detail?.name ?? $t('screenRuntime.loadingScreen') }}</strong>
@@ -141,7 +141,9 @@ import type { HistoryPoint, TagValue } from '../types'
 import { useAuthStore } from '../stores/auth'
 import { can, canGlobal } from '../access/policies'
 import { hubState as realtimeHubState, onHubEvent, onHubReconnected, subscribeTags, type TagSubscription } from '../realtime/hub'
+import { createFrameBatcher } from '../realtime/frameBatcher'
 import { usePolling } from '../composables/usePolling'
+import { derivePagePresence, isForbiddenError, useBrowserOnline } from '../composables/pagePresence'
 import { shouldRefreshScreenSnapshot } from './screenSnapshot'
 import { useNowTicker } from '../composables/useNowTicker'
 import { useScreenCatalogs } from '../screens/useScreenCatalogs'
@@ -174,7 +176,7 @@ const props = withDefaults(defineProps<{ screenId?: number; previewDocument?: Sc
   toolbarMode?: 'default' | 'embedded'; monitorMode?: boolean; replayAt?: number | null; autoRefresh?: boolean
   // 多页面宿主切换到其他标签时置为 true，关闭当前实例的浮动弹窗，避免残留到其他页面。
   suspended?: boolean; highlightTagIds?: number[]; expectedRevision?: number | null }>(), { expectedRevision: null, depth: 0, preview: false, publishedPreview: false, asOfTs: null, historicRevision: null, navigateMode: 'router', compact: false, fill: false, initialZoom: .75, toolbarMode: 'default', monitorMode: false, replayAt: null, autoRefresh: false, suspended: false, highlightTagIds: () => [] })
-const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[] } | null]; 'data-trust': [snapshot: WorkspaceTrustSnapshot] }>()
+const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[]; publishedRevision: number | null } | null]; 'data-trust': [snapshot: WorkspaceTrustSnapshot] }>()
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const highlightTagIds = computed(() => props.highlightTagIds ?? [])
 const commandError = ref('')
@@ -307,7 +309,7 @@ const lockoutSummaryCount = computed(() => {
 // 画面与绑定测点一起上抛：多页面宿主用 tagIds 把全局未确认报警归到对应标签；
 // 必须在 boundIds 之后注册，且 detail 或绑定变化都要重新告知（切画面/改绑定）。
 watch([detail, boundIds], ([screen, ids]) => {
-  emit('screen-loaded', screen ? { id: screen.id, name: screen.name, tagIds: [...ids] } : null)
+  emit('screen-loaded', screen ? { id: screen.id, name: screen.name, tagIds: [...ids], publishedRevision: screen.publishedRevision ?? null } : null)
 }, { immediate: true })
 const unverifiedCount = computed(() => {
   const ids = boundIds.value
@@ -323,6 +325,7 @@ const unverifiedCount = computed(() => {
 })
 const missingCount = computed(() => boundIds.value.filter(id => values[id] == null).length)
 const anyBadQuality = computed(() => boundIds.value.some(id => values[id] && values[id]!.quality !== 'Good'))
+const anySimulated = computed(() => boundIds.value.some(id => values[id]?.simulated === true))
 const anyStale = computed(() => boundIds.value.some(id => {
   const sample = values[id]
   if (!sample) return false
@@ -337,13 +340,27 @@ const dataTrustState = computed(() => deriveDataTrustState({
   connected: connected.value,
   unreadCount: missingCount.value,
   unverified: !!freshnessError.value,
-  receivedSinceReconnect: receivedSinceReconnect.value
+  receivedSinceReconnect: receivedSinceReconnect.value,
+  simulated: anySimulated.value
 }))
 // 多标签宿主用这份快照在后台标签上保留“暂停前最后一帧”的可信状态；
 // 订阅暂停后宿主会忽略新事件，切回时 load()/resubscribe() 会重新把状态刷成最新。
 watch(dataTrustState, state => {
   emit('data-trust', { state, lastSuccessAt: lastSuccessAt.value, missing: missingCount.value })
 }, { immediate: true })
+// 统一存在态（与测点表/报警/趋势共用 pagePresence）：未授权、加载、空、失联、过期都以根节点 data-presence 暴露。
+const loadForbidden = ref(false)
+const online = useBrowserOnline(() => {
+  if (!disposed && document.value && !replayMode.value && boundIds.value.length) void poll()
+})
+const pagePresence = computed(() => derivePagePresence({
+  loading: loading.value,
+  hasData: !!document.value,
+  error: error.value || undefined,
+  forbidden: loadForbidden.value,
+  stale: !!document.value && (dataTrustState.value === 'stale' || dataTrustState.value === 'unverified' || dataTrustState.value === 'disconnected' || dataTrustState.value === 'partial'),
+  disconnected: !!document.value && !online.value
+}))
 const acquisitionByDevice = ref<Record<number, DeviceAcquisitionInfo>>({})
 const acquisitionError = ref('')
 let lastAcquisitionLoad = 0
@@ -424,11 +441,27 @@ watch(() => props.replayAt, async (at, previous) => {
   }
 })
 
+// 订阅推送可能在一帧内到达数百个测点：先入队，按动画帧合并写入响应式 values，
+// 一帧只触发一轮依赖更新。首屏快照/回放仍直接 applyValue，不必等下一帧。
+const valueBatcher = createFrameBatcher<TagValue>((batch) => {
+  if (disposed || !batch.length) return
+  let applied = false
+  for (const value of batch) {
+    if (!values[value.tagId] || value.ts >= values[value.tagId]!.ts) {
+      values[value.tagId] = value
+      applied = true
+    }
+  }
+  if (applied) receivedSinceReconnect.value = true
+})
 function applyValue(value: TagValue): void {
   if (!disposed && (!values[value.tagId] || value.ts >= values[value.tagId]!.ts)) {
     values[value.tagId] = value
     receivedSinceReconnect.value = true
   }
+}
+function queueValue(value: TagValue): void {
+  if (!disposed) valueBatcher.push(value)
 }
 
 // 共享连接按 tagId 只回传本画面订阅的测点；订阅走引用计数，
@@ -441,7 +474,7 @@ async function resubscribe(): Promise<void> {
   }
   const seq = ++subscriptionSeq, currentGeneration = generation
   const next = await subscribeTags(boundIds.value, value => {
-    if (currentGeneration === generation) applyValue(value)
+    if (currentGeneration === generation) queueValue(value)
   })
   if (disposed || seq !== subscriptionSeq || currentGeneration !== generation) { next.dispose(); return }
   // 先订阅新的再释放旧的：画面切换时重叠测点不会出现取消/重订抖动
@@ -701,9 +734,11 @@ async function load(retryCatalogs = false): Promise<void> {
   versionDrift.value = null
   const screenId = previewTargetId.value ?? props.screenId
   loading.value = true
-  error.value = ''; detail.value = null
+  error.value = ''; loadForbidden.value = false; detail.value = null
   valueError.value = ''; lastSnapshot = 0; samplesReady.value = false
   resetAux()
+  // 画面切换/重载：丢弃尚未刷新的旧订阅值，避免它们在清空 values 后回填到新画面。
+  valueBatcher.clear()
   for (const key of Object.keys(values)) delete values[Number(key)]
   try {
     if (retryCatalogs) await Promise.all([draftPreview.value ? library.reload() : undefined, loadDevices(), loadTags()])
@@ -724,6 +759,7 @@ async function load(retryCatalogs = false): Promise<void> {
   catch (e) {
     if (!disposed && generation === currentGeneration) {
       error.value = errorMessage(e, tr('screenRuntime.failedToLoadScreen'))
+      loadForbidden.value = isForbiddenError(e)
       reportRuntime('loadFailed', error.value)
     }
   }
@@ -863,7 +899,11 @@ async function activateCommand(node: ScreenNode, value: number, operation?: stri
   const tag = tagsById.value.get(tagId)
   const device = tag?.deviceId != null ? devices.value.find(item => item.id === tag.deviceId) : undefined
   if (tag && deviceCatalogBlocks(tag)) { commandError.value = deviceError.value; setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
-  if (!canControlBoundTag(tagId)) { commandError.value = tr('screenRuntime.currentUserHasNoControlPermission'); setFeedback(node.id, 'rejected', tr('screenUx.rejected')); return { ok: false } }
+  if (!canControlBoundTag(tagId)) {
+    commandError.value = !tag ? tr('screenRuntime.tagMissing') : !tag.writable || tag.kind !== 'Physical' ? tr('screenRuntime.tagNotWritable') : tr('screenRuntime.currentUserHasNoControlPermission')
+    setFeedback(node.id, 'rejected', tr('screenUx.rejected'))
+    return { ok: false }
+  }
   const tagLockouts = lockoutsFor({ id: tagId, deviceId: tag?.deviceId }, activeLockouts.value)
   const blockingLockout = tagLockouts.find(item => lockoutBlocks(item, auth.user?.id))
   if (blockingLockout) {
@@ -1023,7 +1063,7 @@ onMounted(async () => {
   window.addEventListener('pagehide', releaseAllJogs)
   window.document.addEventListener('visibilitychange', onVisibilityChange)
 })
-onBeforeUnmount(() => { releaseAllJogs(); window.clearTimeout(recipePollTimer); window.removeEventListener('blur', releaseAllJogs); window.removeEventListener('pagehide', releaseAllJogs); window.document.removeEventListener('visibilitychange', onVisibilityChange); resizeObserver?.disconnect(); detachPinch?.(); detachScroll?.(); disposed = true; generation++; subscription?.dispose(); disposeReconnected?.(); disposePublished?.(); stopAuxTimers(); clearInterval(revisionTimer) })
+onBeforeUnmount(() => { releaseAllJogs(); window.clearTimeout(recipePollTimer); window.removeEventListener('blur', releaseAllJogs); window.removeEventListener('pagehide', releaseAllJogs); window.document.removeEventListener('visibilitychange', onVisibilityChange); resizeObserver?.disconnect(); detachPinch?.(); detachScroll?.(); disposed = true; generation++; valueBatcher.dispose(); subscription?.dispose(); disposeReconnected?.(); disposePublished?.(); stopAuxTimers(); clearInterval(revisionTimer) })
 </script>
 
 <style scoped>

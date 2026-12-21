@@ -1,5 +1,5 @@
 import { effectScope, ref, watch } from 'vue'
-import { USER_KEY } from '../api/http'
+import { readStoredUser, USER_KEY } from '../api/http'
 import { annunciatorApi } from '../api/annunciators'
 import { setAlarmMute, startAlarmLoop, stopAlarmLoop } from '../alarmAudio'
 
@@ -7,7 +7,7 @@ const LEGACY_KEY = 'scada_sound'
 
 export function currentSoundUser(): string {
   try {
-    return (JSON.parse(localStorage.getItem(USER_KEY) ?? '{}') as { userName?: string }).userName?.toLocaleLowerCase() ?? ''
+    return (JSON.parse(readStoredUser() ?? '{}') as { userName?: string }).userName?.toLocaleLowerCase() ?? ''
   } catch {
     return ''
   }

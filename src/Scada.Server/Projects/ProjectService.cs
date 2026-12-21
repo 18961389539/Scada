@@ -3,7 +3,9 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
+using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Data.Auditing;
@@ -15,12 +17,12 @@ using Scada.Server.Services;
 
 namespace Scada.Server.Projects;
 
-public sealed record ProjectPublishInfo(string Stage, string? Error);
-public sealed record ProjectApplyResult(ProjectPlan Plan, string BaseSha, IReadOnlyList<string> Errors, IReadOnlyList<string> Forbidden, IReadOnlyList<string> Warnings, int? VersionId, string? PreviewToken = null, ProjectPublishInfo? Publish = null);
+public sealed record ProjectPublishInfo(string Stage, string? Error, ProjectPublishStatus? Status = null);
+public sealed record ProjectApplyResult(ProjectPlan Plan, string BaseSha, IReadOnlyList<string> Errors, IReadOnlyList<string> Forbidden, IReadOnlyList<string> Warnings, int? VersionId, string? PreviewToken = null, ProjectPublishInfo? Publish = null, ProjectRollbackVerification? Verification = null, IndustryPackVerification? Pack = null);
 
 // 工程管理：导出、导入（预览/应用）、版本快照、版本比较与回滚。
 // 预览与应用走同一段代码：预览在事务内完整执行后回滚，因此预览通过即应用通过（除非期间配置被他人修改，用 baseSha 检测）。
-public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, AccessModelProvider models, CalcJobConfiguration jobs, ConfigReloader reloader, CalcJobEngine engine, ILogger<ProjectService> logger, Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> settings, Scada.Core.Interfaces.IProtocolDriverAvailability drivers, IConfiguredSerialProfiles serialProfiles, Scada.Engine.Control.MomentaryControlService? momentary = null) : IHealthContributor
+public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtime, AccessModelProvider models, CalcJobConfiguration jobs, ConfigReloader reloader, CalcJobEngine engine, ILogger<ProjectService> logger, Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> settings, Scada.Core.Interfaces.IProtocolDriverAvailability drivers, IConfiguredSerialProfiles serialProfiles, Scada.Engine.Control.MomentaryControlService? momentary = null, GatewayCenterService? gateways = null, IConfigSnapshot? snapshot = null, ICollectorControl? collector = null, Microsoft.Extensions.Options.IOptionsMonitor<ExternalIntegrationOptions>? external = null) : IHealthContributor
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private volatile string? _snapshotFailure;
@@ -99,6 +101,8 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             var model = await models.GetAsync(ct);
             var current = await ProjectExporter.ExportAsync(db, model, null, userName, ct);
+            var beforeSite = SiteFingerprint();
+            var beforeCredentials = await CredentialFingerprintAsync(db, ct);
             var baseSha = ProjectFormat.ContentHash(current);
             ProjectFormat.UpgradeLegacyRules(target, await ProjectExporter.LegacyRuleKeysAsync(db, ct));
             var previewToken = PreviewToken(baseSha, target, mirror, resolution, overrides);
@@ -149,28 +153,32 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
             await transaction.CommitAsync(ct);
             _snapshotFailure = null;
             logger.LogInformation("{Label}：{Count} 项变更", label, plan.Effective.Count());
-            var publish = await ApplyPublishedAsync(applier, ct);
-            return new(plan, baseSha, [], [], warnings, version.Id, previewToken, publish);
+            var publish = await ApplyPublishedAsync(applier, version.Id, ct);
+            // 回滚后核对运行快照、设备连接、网关版本以及站点监听地址/本机凭据是否保持原值。
+            var verification = mirror && publish.Status is { RuntimeLoaded: true }
+                ? await VerifyRollbackAsync(version.Id, beforeSite, beforeCredentials, ct)
+                : null;
+            return new(plan, baseSha, [], [], warnings, version.Id, previewToken, publish, verification);
         }
         finally { if (!dryRun) Gate.Release(); }
     }
 
     // 配置事务已经提交，后续运行时步骤失败不能再说“全部回滚”：返回已保存的版本与失败阶段，供页面重试。
-    private async Task<ProjectPublishInfo> ApplyPublishedAsync(ProjectApplier applier, CancellationToken ct)
+    private async Task<ProjectPublishInfo> ApplyPublishedAsync(ProjectApplier applier, int versionId, CancellationToken ct)
     {
         try { await applier.ClosePendingAlarmsAsync(ct); }
         catch (Exception ex)
         {
             logger.LogError(ex, "配置已保存，但关闭待处理告警失败");
-            return new("alarms", ex.Message);
+            return await PublishInfoAsync("alarms", ex.Message, versionId, ct);
         }
         try { await PublishRuntimeAsync(); }
         catch (Exception ex)
         {
             logger.LogError(ex, "配置已保存，但运行时重载失败");
-            return new("runtime", ex.Message);
+            return await PublishInfoAsync("runtime", ex.Message, versionId, ct);
         }
-        return new("done", null);
+        return await PublishInfoAsync("done", null, versionId, ct);
     }
 
     // 重试生效步骤：配置版本已保存，只需重新收尾运行时。关闭孤儿报警可重复执行，服务重启后仍能按当前测点集合推导。
@@ -186,17 +194,97 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, I
             catch (Exception ex)
             {
                 logger.LogError(ex, "重试版本 #{VersionId}：关闭待处理告警失败", versionId);
-                return new("alarms", ex.Message);
+                return await PublishInfoAsync("alarms", ex.Message, versionId, ct);
             }
             try { await PublishRuntimeAsync(); }
             catch (Exception ex)
             {
                 logger.LogError(ex, "重试版本 #{VersionId}：运行时重载失败", versionId);
-                return new("runtime", ex.Message);
+                return await PublishInfoAsync("runtime", ex.Message, versionId, ct);
             }
-            return new("done", null);
+            return await PublishInfoAsync("done", null, versionId, ct);
         }
         finally { Gate.Release(); }
+    }
+
+    // 配置已保存 / 运行时已加载 / 网关已应用三个阶段分别给出状态，互不替代。
+    private async Task<ProjectPublishInfo> PublishInfoAsync(string stage, string? error, int versionId, CancellationToken ct)
+    {
+        var gatewayStatuses = await GatewayStatusesAsync(ct);
+        var runtimeLoaded = stage == "done";
+        var status = new ProjectPublishStatus(true, versionId, runtimeLoaded, runtimeLoaded ? null : error,
+            gatewayStatuses.All(x => x.Applied), gatewayStatuses);
+        return new(stage, error, status);
+    }
+
+    private async Task<IReadOnlyList<ProjectGatewayApplyStatus>> GatewayStatusesAsync(CancellationToken ct)
+    {
+        if (gateways is null) return [];
+        try
+        {
+            var list = await gateways.ListAsync(ct);
+            return list.Select(x => new ProjectGatewayApplyStatus(x.Id, x.Name, x.Enabled, x.Connected, x.AgentVersion,
+                x.CurrentRevision, x.AppliedRevision, !x.Enabled || x.ConfigurationConfirmed, x.LastSeenTs,
+                x.Error ?? x.ReportedError)).ToList();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to read gateway configuration apply status");
+            return [];
+        }
+    }
+
+    private string SiteFingerprint()
+    {
+        if (external is null) return string.Empty;
+        var o = external.CurrentValue;
+        return string.Join("|", o.Tcp.Enabled, o.Tcp.ListenAddress, o.Tcp.Port,
+            o.ModbusSlave.Enabled, o.ModbusSlave.ListenAddress, o.ModbusSlave.Port,
+            o.Iec104Server.Enabled, o.Iec104Server.ListenAddress, o.Iec104Server.Port,
+            o.OpcUa.Enabled, o.OpcUa.EndpointUrl);
+    }
+
+    private IReadOnlyList<string> ListenAddresses()
+    {
+        if (external is null) return [];
+        var o = external.CurrentValue;
+        return [$"tcp {o.Tcp.ListenAddress}:{o.Tcp.Port}", $"opcua {o.OpcUa.EndpointUrl}",
+            $"modbusSlave {o.ModbusSlave.ListenAddress}:{o.ModbusSlave.Port}",
+            $"iec104 {o.Iec104Server.ListenAddress}:{o.Iec104Server.Port}"];
+    }
+
+    private static async Task<Dictionary<string, string?>> CredentialFingerprintAsync(ConfigDbContext db, CancellationToken ct)
+    {
+        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var device in await db.Devices.AsNoTracking().Select(x => new { x.Id, x.OpcPasswordProtected }).ToListAsync(ct))
+            result[$"device:{device.Id}"] = device.OpcPasswordProtected;
+        foreach (var channel in await db.NotificationChannels.AsNoTracking().Select(x => new { x.Id, x.SecretProtected }).ToListAsync(ct))
+            result[$"channel:{channel.Id}"] = channel.SecretProtected;
+        return result;
+    }
+
+    private async Task<ProjectRollbackVerification> VerifyRollbackAsync(int versionId, string beforeSite,
+        Dictionary<string, string?> beforeCredentials, CancellationToken ct)
+    {
+        var collectorStatuses = collector?.GetStatuses() ?? [];
+        var statusByDevice = collectorStatuses.ToDictionary(x => x.DeviceId);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var devices = await db.Devices.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var connections = devices.Select(device =>
+        {
+            statusByDevice.TryGetValue(device.Id, out var status);
+            return new ProjectDeviceConnectionState(device.Id, device.Name, device.Enabled, status?.Online ?? false,
+                status?.Error, device.GatewayId);
+        }).ToList();
+        var afterCredentials = await CredentialFingerprintAsync(db, ct);
+        var credentialsPreserved = beforeCredentials.All(pair =>
+            !afterCredentials.TryGetValue(pair.Key, out var after) || after == pair.Value);
+        var gatewayStatuses = await GatewayStatusesAsync(ct);
+        var snap = snapshot;
+        var runtimeInfo = new ProjectRuntimeSnapshotInfo(snap?.Version ?? 0, snap?.CollectionVersion ?? 0, snap?.LoadedAt ?? 0,
+            snap?.Devices.Count ?? devices.Count, snap?.Tags.Count ?? 0, snap?.AlarmRules.Count ?? 0);
+        return new ProjectRollbackVerification(versionId, runtimeInfo, connections, gatewayStatuses,
+            gatewayStatuses.All(x => x.Applied), SiteFingerprint() == beforeSite, credentialsPreserved, ListenAddresses());
     }
 
     private async Task CloseOrphanedAlarmsAsync(CancellationToken ct)

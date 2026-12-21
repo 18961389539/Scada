@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -19,6 +21,11 @@ public sealed record NotificationDelivery(int RouteId, int ChannelId, string Act
     public int AlarmEventId { get; init; }
     public int Attempt { get; init; }
     public bool Final { get; init; }
+    public string? DeliveryKey { get; init; }
+    // 本次失败后服务商是否可能已接收（如应答超时）。
+    public bool OutcomeUnknown { get; init; }
+    // 该投递是否属于“结果未知后在非幂等渠道上重试”，下游可能已产生重复通知。
+    public bool MayDuplicate { get; init; }
 }
 
 // 报警通知分发：按优先级（等级）、区域、班次把报警路由到邮件/webhook/短信通道；未确认超时按升级路由再发。
@@ -64,6 +71,22 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
 
     public const int EscalationScanBatchSize = 500;
     public const int EscalationScanMaxBatches = 20;
+
+    // 稳定投递标识：事件+动作+渠道+接收方（规范化排序后取摘要）。重试与跨班沿用同一标识，
+    // 只有目标（渠道或接收方）真正变化时才生成新标识。
+    public static string DeliveryKey(int alarmEventId, string action, int channelId, IReadOnlyList<string> recipients) =>
+        $"alarm:{alarmEventId}:{action}:ch:{channelId}:rcpt:{RecipientDigest(recipients)}";
+
+    public static string ReportDeliveryKey(long runId, int channelId, IReadOnlyList<string> recipients) =>
+        $"report:{runId}:ch:{channelId}:rcpt:{RecipientDigest(recipients)}";
+
+    private static string RecipientDigest(IEnumerable<string> recipients)
+    {
+        var canonical = string.Join("\n", recipients.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0)
+            .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal));
+        if (canonical.Length == 0) return "none";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..16].ToLowerInvariant();
+    }
 
     // 抢占期限：须大于任何通道的发送超时上限（见 NotificationChannelSettings.MaxTimeoutMs）。
     public const long LeaseMs = 5 * 60_000L;
@@ -174,7 +197,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         await using var db = await _factory.CreateDbContextAsync(ct);
         var routes = await MatchingRoutesAsync(db, alarm, escalation: false, ct);
         foreach (var (route, channel) in routes.Where(r => action == "raise" ? r.Route.OnRaise : r.Route.OnRecover))
-            await EnqueueAsync(alarm.Id, route.Id, channel.Id, action, ct);
+            await EnqueueAsync(alarm.Id, route.Id, channel.Id, action, route.Recipients, ct);
     }
 
     public async Task<IReadOnlyList<NotificationDelivery>> ScanEscalationsAsync(CancellationToken ct = default)
@@ -200,13 +223,16 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
                     var ids = candidates.Select(x => x.Id).ToList();
                     var existing = (await runtime.NotificationOutbox.AsNoTracking()
                         .Where(x => x.Action == "escalate" && x.AlarmEventId != null && ids.Contains(x.AlarmEventId.Value))
-                        .Select(x => x.DedupKey)
-                        .ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+                        .Select(x => new { x.DedupKey, x.DeliveryKey })
+                        .ToListAsync(ct))
+                        .SelectMany(x => new[] { x.DedupKey, x.DeliveryKey ?? "" })
+                        .ToHashSet(StringComparer.Ordinal);
                     foreach (var alarm in candidates)
                         foreach (var (route, channel) in await MatchingRoutesAsync(db, alarm, escalation: true, ct))
                             if (now - alarm.StartTs >= route.EscalateAfterMinutes!.Value * 60_000L
-                                && !existing.Contains($"escalate:{alarm.Id}:{route.Id}"))
-                                await EnqueueAsync(alarm.Id, route.Id, channel.Id, "escalate", ct);
+                                && !existing.Contains(DeliveryKey(alarm.Id, "escalate", channel.Id, SplitRecipients(route.Recipients)))
+                                && !existing.Contains($"escalate:{alarm.Id}:{route.Id}")) // 升级前旧版发件箱行按路由去重，升级后不重复补发
+                                await EnqueueAsync(alarm.Id, route.Id, channel.Id, "escalate", route.Recipients, ct);
                     afterStart = candidates[^1].StartTs;
                     afterId = candidates[^1].Id;
                     if (candidates.Count < EscalationScanBatchSize) break;
@@ -216,17 +242,19 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         return await DrainAsync(ct);
     }
 
-    // 幂等入队：DedupKey 唯一约束保证同一报警×路由×动作只有一行，扫描与手动/事件触发并发时也只发一次。
-    private async Task<bool> EnqueueAsync(int alarmId, int routeId, int channelId, string action, CancellationToken ct)
+    // 幂等入队：DedupKey/DeliveryKey 唯一约束保证同一“事件+动作+渠道+接收方”只有一行，
+    // 扫描、手动与事件触发并发时也只发一次；路由改动但目标相同不会重复通知。
+    private async Task<bool> EnqueueAsync(int alarmId, int routeId, int channelId, string action, string? recipients, CancellationToken ct)
     {
         if (alarmId <= 0) return false;
-        var key = $"{action}:{alarmId}:{routeId}";
+        var key = DeliveryKey(alarmId, action, channelId, SplitRecipients(recipients));
+        var legacyKey = $"{action}:{alarmId}:{routeId}"; // 升级前旧版幂等键：已有行视为同一投递，避免重启后补发
         await using var db = await _runtime.CreateDbContextAsync(ct);
-        if (await db.NotificationOutbox.AnyAsync(x => x.DedupKey == key, ct)) return false;
+        if (await db.NotificationOutbox.AnyAsync(x => x.DedupKey == key || x.DeliveryKey == key || x.DedupKey == legacyKey, ct)) return false;
         var now = _clock().ToUnixTimeMilliseconds();
         db.NotificationOutbox.Add(new NotificationOutbox
         {
-            DedupKey = key, AlarmEventId = alarmId, RouteId = routeId, ChannelId = channelId, Action = action,
+            DedupKey = key, DeliveryKey = key, AlarmEventId = alarmId, RouteId = routeId, ChannelId = channelId, Action = action,
             MaxAttempts = Math.Max(_settings.NotificationMaxAttempts, 1), NextAttemptTs = now, CreatedTs = now
         });
         try { await db.SaveChangesAsync(ct); return true; }
@@ -237,12 +265,14 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     public async Task<bool> EnqueueReportAsync(long runId, int channelId, string recipients, CancellationToken ct = default)
     {
         await using var db = await _runtime.CreateDbContextAsync(ct);
+        // 报表按“报表运行×通道”去重（收件人变化不重复发送）；投递标识仍包含收件方摘要供下游幂等。
         var key = $"report:{runId}:{channelId}";
-        if (await db.NotificationOutbox.AnyAsync(x => x.DedupKey == key, ct)) return false;
+        var deliveryKey = ReportDeliveryKey(runId, channelId, SplitRecipients(recipients));
+        if (await db.NotificationOutbox.AnyAsync(x => x.DedupKey == key || x.DeliveryKey == deliveryKey, ct)) return false;
         var now = _clock().ToUnixTimeMilliseconds();
         db.NotificationOutbox.Add(new NotificationOutbox
         {
-            DedupKey = key, ReportRunId = runId, RouteId = 0, ChannelId = channelId, Action = "report", Recipients = recipients,
+            DedupKey = key, DeliveryKey = deliveryKey, ReportRunId = runId, RouteId = 0, ChannelId = channelId, Action = "report", Recipients = recipients,
             MaxAttempts = Math.Max(_settings.NotificationMaxAttempts, 1), NextAttemptTs = now, CreatedTs = now
         });
         try { await db.SaveChangesAsync(ct); return true; }
@@ -253,7 +283,9 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     {
         var run = await runtime.ReportRuns.AsNoTracking().FirstOrDefaultAsync(x => x.Id == runId, ct);
         var channel = await config.NotificationChannels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.ChannelId, ct);
-        string? error = null; var permanent = false;
+        var deliveryKey = item.DeliveryKey ?? item.DedupKey;
+        string? error = null; var permanent = false; var ambiguous = false;
+        var idempotent = channel is not null && NotificationChannelSettings.Parse(channel.SettingsJson).SupportsIdempotency;
         if (run is null || channel is null) { error = "报表或通道已删除"; permanent = true; }
         else if (!channel.Enabled) { error = "通道已停用"; permanent = true; }
         else if (channel.Type != NotificationChannelType.Email || !_senders.TryGetValue(channel.Type, out var sender)) { error = "报表只能经邮件通道发送"; permanent = true; }
@@ -277,7 +309,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
                 timeout.CancelAfter(settings.EffectiveTimeoutMs(channel.Type) + 1000);
                 var subject = $"[SCADA 报表] {run.TemplateName} {run.PeriodKey} v{run.Version}";
                 var body = $"{run.TemplateName}\n周期：{run.PeriodKey}\n版本：v{run.Version}（{run.Trigger}，{run.GeneratedBy}）\n附件为归档文件，内容不可修改。";
-                try { await sender.SendAsync(settings, Secret(channel), SplitRecipients(item.Recipients), new NotificationMessage(subject, body, new { reportRunId = run.Id }) { Attachments = attachments }, timeout.Token); }
+                try { await sender.SendAsync(settings, Secret(channel), SplitRecipients(item.Recipients), new NotificationMessage(subject, body, new { reportRunId = run.Id }) { DeliveryKey = deliveryKey, Attachments = attachments }, timeout.Token); }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"发送超时（{settings.EffectiveTimeoutMs(channel.Type)} ms）"); }
                 Interlocked.Increment(ref _sent);
             }
@@ -285,21 +317,24 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
             catch (Exception ex)
             {
                 error = ex.Message.Length > 480 ? ex.Message[..480] : ex.Message;
+                ambiguous = ex is TimeoutException or HttpRequestException or IOException or System.Net.Sockets.SocketException;
                 Interlocked.Increment(ref _failed); _lastError = error;
             }
         }
         var now = _clock().ToUnixTimeMilliseconds();
         item.LeaseUntilTs = null; item.LastError = error;
-        if (error is null) { item.Status = NotificationOutboxStatus.Sent; item.SentTs = now; item.FinishedTs = now; }
+        item.OutcomeUnknown = error is not null && ambiguous;
+        if (error is null) { item.Status = NotificationOutboxStatus.Sent; item.SentTs = now; item.AcceptedTs = now; item.FinishedTs = now; item.OutcomeUnknown = false; }
         else if (permanent || item.Attempts >= item.MaxAttempts) { item.Status = NotificationOutboxStatus.Failed; item.FinishedTs = now; }
         else
         {
             item.Status = NotificationOutboxStatus.Pending;
+            if (ambiguous && !idempotent) item.MayDuplicate = true;
             var backoff = Math.Min(Math.Max(_settings.NotificationRetryBaseSec, 0) * Math.Pow(2, item.Attempts - 1), Math.Max(_settings.NotificationRetryMaxSec, 0));
             item.NextAttemptTs = now + (long)(backoff * 1000);
         }
         await runtime.SaveChangesAsync(ct);
-        return new(0, item.ChannelId, item.Action, error is null, error) { Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending };
+        return new(0, item.ChannelId, item.Action, error is null, error) { Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending, DeliveryKey = deliveryKey, OutcomeUnknown = item.OutcomeUnknown, MayDuplicate = item.MayDuplicate };
     }
 
     // 投递所有到期条目。每条先以条件更新“认领”（Pending→Sending 并占租约），认领成功者才发送，避免多处并发重复发送。
@@ -402,7 +437,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         if (error is null)
         {
             item.Status = NotificationOutboxStatus.Sent;
-            item.SentTs = finalNow; item.FinishedTs = finalNow;
+            item.SentTs = finalNow; item.AcceptedTs = finalNow; item.FinishedTs = finalNow;
         }
         else if (permanent || item.Attempts >= item.MaxAttempts)
         {
@@ -435,16 +470,16 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
             });
         }
         await runtime.SaveChangesAsync(ct);
-        return new(item.RouteId, item.ChannelId, item.Action, error is null, error) { AlarmEventId = item.AlarmEventId ?? 0, Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending };
+        return new(item.RouteId, item.ChannelId, item.Action, error is null, error) { AlarmEventId = item.AlarmEventId ?? 0, Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending, DeliveryKey = item.DeliveryKey ?? item.DedupKey };
     }
 
-    // 保留期清理：删除早于保留天数的已发送/最终失败记录；待发与发送中的记录永不清理。
+    // 保留期清理：删除早于保留天数的已发送/最终失败/已转交记录；待发与发送中的记录永不清理。
     public async Task<int> PurgeAsync(CancellationToken ct = default)
     {
         var cutoff = _clock().ToUnixTimeMilliseconds() - Math.Max(1, _settings.NotificationOutboxRetentionDays) * 86_400_000L;
         await using var db = await _runtime.CreateDbContextAsync(ct);
         var removed = await db.NotificationOutbox
-            .Where(x => (x.Status == NotificationOutboxStatus.Sent || x.Status == NotificationOutboxStatus.Failed) && (x.FinishedTs ?? x.CreatedTs) < cutoff)
+            .Where(x => (x.Status == NotificationOutboxStatus.Sent || x.Status == NotificationOutboxStatus.Failed || x.Status == NotificationOutboxStatus.Reassigned) && (x.FinishedTs ?? x.CreatedTs) < cutoff)
             .ExecuteDeleteAsync(ct);
         if (removed > 0) _logger.LogInformation("已清理 {Count} 条过期发件箱记录", removed);
         return removed;
@@ -452,36 +487,105 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
 
     private async Task<NotificationDelivery?> DeliverOutboxAsync(long id, long now, CancellationToken ct)
     {
+        var (delivery, followUpId) = await DeliverOnceAsync(id, now, ct);
+        if (followUpId is long next)
+            return await DeliverOutboxAsync(next, now, ct) ?? delivery;
+        return delivery;
+    }
+
+    // 单次投递步骤：返回投递结果；若按规则转交到新投递行，则返回后续行号，由调用方在上下文释放后再发送。
+    private async Task<(NotificationDelivery? Delivery, long? FollowUpId)> DeliverOnceAsync(long id, long now, CancellationToken ct)
+    {
         await using var runtime = await _runtime.CreateDbContextAsync(ct);
         await using var config = await _factory.CreateDbContextAsync(ct);
         var lease = now + LeaseMs;
         var claimed = await runtime.NotificationOutbox
             .Where(x => x.Id == id && ((x.Status == NotificationOutboxStatus.Pending && x.NextAttemptTs <= now) || (x.Status == NotificationOutboxStatus.Sending && x.LeaseUntilTs < now)))
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, NotificationOutboxStatus.Sending).SetProperty(x => x.LeaseUntilTs, lease).SetProperty(x => x.Attempts, x => x.Attempts + 1), ct);
-        if (claimed != 1) return null;
+        if (claimed != 1) return (null, null);
 
         var item = await runtime.NotificationOutbox.SingleAsync(x => x.Id == id, ct);
-        if (item.ReportRunId is long reportRunId) return await DeliverReportAsync(config, runtime, item, reportRunId, ct);
+        var deliveryKey = item.DeliveryKey ?? item.DedupKey;
+        item.DeliveryKey ??= deliveryKey;
+        if (item.ReportRunId is long reportRunId) return (await DeliverReportAsync(config, runtime, item, reportRunId, ct), null);
         if (_legacyWebhook is not null && _legacyWebhook.IsLegacy(item))
-            return await DeliverLegacyOutboxAsync(runtime, item, ct);
+            return (await DeliverLegacyOutboxAsync(runtime, item, ct), null);
         var alarm = await runtime.AlarmEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.AlarmEventId, ct);
         var route = await config.NotificationRoutes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.RouteId, ct);
         var channel = await config.NotificationChannels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.ChannelId, ct);
-        string? error = null;
-        if (alarm is null || route is null || channel is null) error = "报警、路由或通道已删除";
-        else if (!channel.Enabled || !route.Enabled) error = "路由或通道已停用";
-        else if (item.Action == "escalate" && (alarm.AckTs is not null || alarm.EndTs is not null)) error = null; // 已确认/恢复：升级不再需要，按完成处理
-        else error = await SendAsync(config, alarm, route, channel, item.Action, ct);
+        var channelSettings = channel is null ? null : NotificationChannelSettings.Parse(channel.SettingsJson);
+        var priorOutcomeUnknown = item.OutcomeUnknown;
 
-        var skipped = alarm is not null && item.Action == "escalate" && (alarm.AckTs is not null || alarm.EndTs is not null);
+        // 跨班重试：原路由绑定的班次已结束，按规则转交当前在班的匹配路由（新目标产生新的投递标识，原行保留为已转交）。
+        if (alarm is not null && route is not null && item.Attempts > 1
+            && route.ShiftSwitch == NotificationShiftSwitch.FollowOnDuty
+            && !await ShiftStillActiveAsync(config, route, ct))
+        {
+            var replacement = await FindOnDutyRouteAsync(config, route, alarm, item.Action, ct);
+            if (replacement is not null && (replacement.ChannelId != item.ChannelId || !SameRecipients(replacement.Recipients, route.Recipients)))
+            {
+                var followUp = await ReassignAsync(runtime, item, alarm, route, channel, replacement.Id, replacement.ChannelId, replacement.Recipients,
+                    $"跨班重试：转交当班路由「{replacement.Name}」", now, ct);
+                if (followUp is long nextId) return (null, nextId);
+                return (new NotificationDelivery(route.Id, item.ChannelId, item.Action, true, null)
+                { AlarmEventId = alarm.Id, Attempt = item.Attempts, Final = true, DeliveryKey = deliveryKey }, null);
+            }
+        }
+
+        string? error = null;
+        var ambiguous = false;
+        var skipped = false;
+        if (alarm is null || route is null || channel is null) error = "报警、路由或通道已删除";
+        else if (!route.Enabled) error = "路由或通道已停用";
+        else if (item.Action == "escalate" && (alarm.AckTs is not null || alarm.EndTs is not null)) skipped = true; // 已确认/恢复：升级不再需要，按完成处理
+        else if (!channel.Enabled)
+        {
+            var fallback = route.FallbackChannelId is int fbId && fbId != channel.Id
+                ? await config.NotificationChannels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == fbId, ct) : null;
+            if (fallback is not null && fallback.Enabled)
+            {
+                var followUp = await ReassignAsync(runtime, item, alarm, route, channel, route.Id, fallback.Id, route.Recipients,
+                    $"主通道「{channel.Name}」已停用，转备用渠道「{fallback.Name}」", now, ct);
+                if (followUp is long nextId) return (null, nextId);
+                return (new NotificationDelivery(route.Id, fallback.Id, item.Action, true, null)
+                { AlarmEventId = alarm.Id, Attempt = item.Attempts, Final = true, DeliveryKey = deliveryKey }, null);
+            }
+            error = "路由或通道已停用";
+        }
+        else
+        {
+            // 上一次结果未知（如应答超时）后重试：幂等渠道沿用同一投递标识由下游去重；非幂等渠道明确标记可能重复。
+            if (priorOutcomeUnknown && channelSettings?.SupportsIdempotency != true) item.MayDuplicate = true;
+            item.OutcomeUnknown = false;
+            var outcome = await SendAsync(config, alarm, route, channel, item.Action, deliveryKey, ct);
+            error = outcome.Error;
+            ambiguous = outcome.Ambiguous;
+            if (error is not null && route.FallbackChannelId is int fallbackId && fallbackId != channel.Id)
+            {
+                var fallback = await config.NotificationChannels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == fallbackId, ct);
+                if (fallback is not null && fallback.Enabled)
+                {
+                    var followUp = await ReassignAsync(runtime, item, alarm, route, channel, route.Id, fallback.Id, route.Recipients,
+                        $"主通道「{channel.Name}」发送失败，转备用渠道「{fallback.Name}」", now, ct, originalError: error);
+                    if (followUp is long nextId) return (null, nextId);
+                    return (new NotificationDelivery(route.Id, fallback.Id, item.Action, true, null)
+                    { AlarmEventId = alarm.Id, Attempt = item.Attempts, Final = true, DeliveryKey = deliveryKey }, null);
+                }
+            }
+        }
+
         var finalNow = _clock().ToUnixTimeMilliseconds();
-        var permanent = alarm is null || route is null || channel is null || (channel is not null && route is not null && (!channel.Enabled || !route.Enabled));
+        var permanent = alarm is null || route is null || channel is null || !route.Enabled || !channel.Enabled;
         item.LeaseUntilTs = null;
         item.LastError = error;
+        item.OutcomeUnknown = error is not null && ambiguous;
         if (error is null)
         {
             item.Status = NotificationOutboxStatus.Sent;
             item.SentTs = finalNow; item.FinishedTs = finalNow;
+            // 升级因已确认/恢复而跳过时并未经服务商受理，不能写服务商受理时间。
+            if (!skipped) item.AcceptedTs = finalNow;
+            item.OutcomeUnknown = false;
         }
         else if (permanent || item.Attempts >= item.MaxAttempts)
         {
@@ -490,6 +594,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         else
         {
             item.Status = NotificationOutboxStatus.Pending;
+            if (ambiguous && channelSettings?.SupportsIdempotency != true) item.MayDuplicate = true;
             var backoff = Math.Min(Math.Max(_settings.NotificationRetryBaseSec, 0) * Math.Pow(2, item.Attempts - 1), Math.Max(_settings.NotificationRetryMaxSec, 0));
             item.NextAttemptTs = finalNow + (long)(backoff * 1000);
         }
@@ -499,12 +604,18 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
             var label = item.Action == "escalate" ? "升级通知" : "通知";
             var name = route?.Name ?? $"#{item.RouteId}";
             var via = channel?.Name ?? $"#{item.ChannelId}";
+            var priorNote = priorOutcomeUnknown
+                ? (channelSettings?.SupportsIdempotency == true ? "（上次应答未知，按幂等键重试）" : "（上次应答未知且未启用幂等，可能重复）")
+                : "";
+            var retryNote = ambiguous
+                ? (channelSettings?.SupportsIdempotency == true ? "（应答超时，结果未知；重试将带幂等键）" : "（应答超时，结果未知；重试可能重复）")
+                : "";
             if (!skipped)
                 runtime.AlarmNotificationLogs.Add(new AlarmNotificationLog { AlarmEventId = alarm.Id, RouteId = item.RouteId, ChannelId = item.ChannelId, Action = item.Action, Ts = finalNow, Success = error is null, Error = error });
             string? note = skipped ? null
-                : error is null ? $"{label}「{name}」经 {via}：已发送（第 {item.Attempts} 次）"
-                : item.Status == NotificationOutboxStatus.Failed ? $"{label}「{name}」经 {via}：最终失败（共 {item.Attempts} 次）{error}"
-                : $"{label}「{name}」经 {via}：第 {item.Attempts} 次失败，{TimeSpan.FromMilliseconds(item.NextAttemptTs - finalNow).TotalSeconds:0} 秒后重试：{error}";
+                : error is null ? $"{label}「{name}」经 {via}：已发送（第 {item.Attempts} 次）{priorNote}"
+                : item.Status == NotificationOutboxStatus.Failed ? $"{label}「{name}」经 {via}：最终失败（共 {item.Attempts} 次）{error}{retryNote}"
+                : $"{label}「{name}」经 {via}：第 {item.Attempts} 次失败，{TimeSpan.FromMilliseconds(item.NextAttemptTs - finalNow).TotalSeconds:0} 秒后重试：{error}{retryNote}";
             if (note is not null)
                 runtime.AlarmActivities.Add(new AlarmActivity
                 {
@@ -514,7 +625,89 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
                 });
         }
         await runtime.SaveChangesAsync(ct);
-        return new(item.RouteId, item.ChannelId, item.Action, error is null, error) { AlarmEventId = item.AlarmEventId ?? 0, Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending };
+        return (new NotificationDelivery(item.RouteId, item.ChannelId, item.Action, error is null, error)
+        {
+            AlarmEventId = item.AlarmEventId ?? 0, Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending,
+            DeliveryKey = deliveryKey, OutcomeUnknown = item.OutcomeUnknown, MayDuplicate = item.MayDuplicate
+        }, null);
+    }
+
+    // 转交当班路由或备用渠道：旧行标记为 Reassigned 留痕，新目标按“事件+动作+新渠道+新接收方”生成新投递行。
+    private async Task<long?> ReassignAsync(RuntimeDbContext runtime, NotificationOutbox item, AlarmEvent alarm, NotificationRoute route, NotificationChannel? channel,
+        int newRouteId, int newChannelId, string newRecipients, string reason, long now, CancellationToken ct, string? originalError = null)
+    {
+        var key = DeliveryKey(alarm.Id, item.Action, newChannelId, SplitRecipients(newRecipients));
+        var finalNow = _clock().ToUnixTimeMilliseconds();
+        var detail = originalError is null ? reason : $"{reason}：{originalError}";
+        if (detail.Length > 480) detail = detail[..480];
+        item.LeaseUntilTs = null;
+        item.Status = NotificationOutboxStatus.Reassigned;
+        item.FinishedTs = finalNow;
+        item.LastError = detail;
+
+        var target = await runtime.NotificationOutbox.FirstOrDefaultAsync(x => x.DedupKey == key || x.DeliveryKey == key, ct);
+        long? pendingId = null;
+        NotificationOutbox? created = null;
+        if (target is not null)
+        {
+            if (target.Status == NotificationOutboxStatus.Pending || target.Status == NotificationOutboxStatus.Sending)
+            {
+                if (target.NextAttemptTs > now) target.NextAttemptTs = now;
+                pendingId = target.Id;
+            }
+        }
+        else
+        {
+            created = new NotificationOutbox
+            {
+                DedupKey = key, DeliveryKey = key, AlarmEventId = alarm.Id, RouteId = newRouteId, ChannelId = newChannelId, Action = item.Action,
+                MaxAttempts = Math.Max(_settings.NotificationMaxAttempts, 1), NextAttemptTs = now, CreatedTs = now
+            };
+            runtime.NotificationOutbox.Add(created);
+        }
+        runtime.AlarmNotificationLogs.Add(new AlarmNotificationLog { AlarmEventId = alarm.Id, RouteId = item.RouteId, ChannelId = item.ChannelId, Action = item.Action, Ts = finalNow, Success = false, Error = detail });
+        runtime.AlarmActivities.Add(new AlarmActivity
+        {
+            AlarmEventId = alarm.Id, Ts = finalNow, Action = "notify",
+            Note = $"通知「{route.Name}」经 {channel?.Name ?? $"#{item.ChannelId}"}：{detail}"
+        });
+        await runtime.SaveChangesAsync(ct);
+        return created?.Id ?? pendingId;
+    }
+
+    private async Task<bool> ShiftStillActiveAsync(ConfigDbContext config, NotificationRoute route, CancellationToken ct)
+    {
+        if (route.ShiftId is not int shiftId) return true;
+        var shift = await config.DutyShifts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == shiftId, ct);
+        if (shift is null) return false;
+        return ShiftActive(shift, AlarmNotificationComposer.ToShiftTime(_clock(), _settings.ShiftTimeZone));
+    }
+
+    // 当前在班、与失败路由同区域/同升降级类型、满足等级与触发条件的启用路由；优先沿用同一渠道。
+    private async Task<NotificationRoute?> FindOnDutyRouteAsync(ConfigDbContext config, NotificationRoute current, AlarmEvent alarm, string action, CancellationToken ct)
+    {
+        var local = AlarmNotificationComposer.ToShiftTime(_clock(), _settings.ShiftTimeZone);
+        var shifts = await config.DutyShifts.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
+        var channelIds = (await config.NotificationChannels.AsNoTracking().Where(x => x.Enabled).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+        var routes = await config.NotificationRoutes.AsNoTracking()
+            .Where(x => x.Enabled && x.Id != current.Id && x.AreaId == current.AreaId && (x.EscalateAfterMinutes != null) == (current.EscalateAfterMinutes != null))
+            .OrderBy(x => x.Id).ToListAsync(ct);
+        return routes
+            .Where(r => r.ShiftId is int sid && shifts.TryGetValue(sid, out var shift) && ShiftActive(shift, local))
+            .Where(r => r.MinLevel <= alarm.Level && channelIds.Contains(r.ChannelId))
+            .Where(r => !alarm.Simulated || r.IncludeSimulated)
+            .Where(r => action == "escalate" ? r.EscalateAfterMinutes is not null
+                : action == "recover" ? r.EscalateAfterMinutes is null && r.OnRecover
+                : r.EscalateAfterMinutes is null && r.OnRaise)
+            .OrderBy(r => r.ChannelId == current.ChannelId ? 0 : 1).ThenBy(r => r.Id)
+            .FirstOrDefault();
+    }
+
+    private static bool SameRecipients(string? left, string? right)
+    {
+        var a = SplitRecipients(left).Select(x => x.ToLowerInvariant()).OrderBy(x => x, StringComparer.Ordinal);
+        var b = SplitRecipients(right).Select(x => x.ToLowerInvariant()).OrderBy(x => x, StringComparer.Ordinal);
+        return a.SequenceEqual(b);
     }
 
     public async Task SendTestAsync(NotificationChannel channel, IReadOnlyList<string> recipients, CancellationToken ct)
@@ -552,7 +745,8 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         return [];
     }
 
-    private async Task<string?> SendAsync(ConfigDbContext db, AlarmEvent alarm, NotificationRoute route, NotificationChannel channel, string action, CancellationToken ct)
+    // 返回错误信息，并标明失败是否属于“结果未知”（请求可能已被服务商接收，如来电应答超时/连接中断）。
+    private async Task<(string? Error, bool Ambiguous)> SendAsync(ConfigDbContext db, AlarmEvent alarm, NotificationRoute route, NotificationChannel channel, string action, string deliveryKey, CancellationToken ct)
     {
         try
         {
@@ -564,10 +758,12 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
             // 强制超时：即使通道实现未遵守超时，也在抢占期限前中止。
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.EffectiveTimeoutMs(channel.Type) + 1000);
-            try { await sender.SendAsync(settings, Secret(channel), SplitRecipients(route.Recipients), AlarmNotificationComposer.Compose(alarm, action, route.Name, names, await AlarmNotificationComposer.ContextAsync(db, alarm, ct), _settings.ShiftTimeZone), timeout.Token); }
+            var message = AlarmNotificationComposer.Compose(alarm, action, route.Name, names,
+                await AlarmNotificationComposer.ContextAsync(db, alarm, ct), _settings.ShiftTimeZone, deliveryKey: deliveryKey);
+            try { await sender.SendAsync(settings, Secret(channel), SplitRecipients(route.Recipients), message, timeout.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"发送超时（{settings.EffectiveTimeoutMs(channel.Type)} ms）"); }
             Interlocked.Increment(ref _sent);
-            return null;
+            return (null, false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -576,7 +772,10 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
             _lastError = error;
             Interlocked.Increment(ref _failed);
             _logger.LogWarning("报警通知 {Route} 经通道 {Channel} 发送失败：{Error}", route.Name, channel.Name, error);
-            return error;
+            // 明确拒绝（HTTP 非 2xx / 输入校验）可确定未被受理；超时、连接中断等无法确认，保守视为结果未知。
+            var ambiguous = (ex is TimeoutException or HttpRequestException or IOException or System.Net.Sockets.SocketException)
+                && ex is not NotificationRejectedException;
+            return (error, ambiguous);
         }
     }
 

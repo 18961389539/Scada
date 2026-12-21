@@ -18,6 +18,11 @@ public static class McpErrorCodes
 
     // 同一个 requestId 的首次执行仍未结束：不是失败，客户端稍后用同一个 key 重试即可拿到结果。
     public const string IdempotencyInProgress = "idempotency_in_progress";
+    // 授权项缺失、预览令牌无效/过期/对象版本变化：变更没有执行，重新预览或申请授权后再试。
+    public const string Forbidden = "forbidden";
+    public const string PreviewInvalid = "preview_invalid";
+    public const string PreviewExpired = "preview_expired";
+    public const string PreviewStale = "preview_stale";
     public const string Internal = "internal";
 }
 
@@ -48,7 +53,7 @@ public sealed record McpErrorDefinition(string Code, bool Retryable, string Mean
 
 public static class McpContract
 {
-    public const string Version = "1.4";
+    public const string Version = "1.5";
 
     public static readonly IReadOnlyList<McpErrorDefinition> Errors =
     [
@@ -60,7 +65,11 @@ public static class McpContract
         new(McpErrorCodes.ResultTooLarge, false, "The result exceeds its size budget or a read limit was hit."),
         new(McpErrorCodes.QueryBusy, true, "The analysis query slots are busy."),
         new(McpErrorCodes.QueryTimeout, true, "The analysis query budget expired."),
-        new(McpErrorCodes.IdempotencyInProgress, true, "The first call with this requestId is still running; retry later with the same key."),
+        new(McpErrorCodes.IdempotencyInProgress, true, "The first call with this requestId or preview confirm token is still running; retry later with the same key."),
+        new(McpErrorCodes.Forbidden, false, "The caller lacks the authorization item required by this tool."),
+        new(McpErrorCodes.PreviewInvalid, false, "The preview token is unknown, belongs to another caller/tool/arguments, or is malformed."),
+        new(McpErrorCodes.PreviewExpired, false, "The preview token has expired; preview the change again."),
+        new(McpErrorCodes.PreviewStale, false, "The target object, its dependencies or the caller's authorization changed after the preview; preview the change again."),
         new(McpErrorCodes.Internal, false, "Unexpected server failure.")
     ];
 }

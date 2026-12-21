@@ -14,6 +14,10 @@ public sealed class AuditActorMiddleware(RequestDelegate next)
         // 每个请求一个独立键：过滤器在 next 之后按同一个键读取是否产生过审计行。
         using var request = AuditContext.BeginRequest();
         using var _ = AuditContext.Begin(Resolve(http));
+        // 请求头里的原因/命令号对本次请求产生的所有审计生效（显式传参优先）。
+        using var __ = AuditContext.WithMetadata(
+            http.Request.Headers["X-Scada-Reason"].ToString(),
+            http.Request.Headers["X-Scada-Command-Id"].ToString());
         await next(http);
     }
 
@@ -23,7 +27,19 @@ public sealed class AuditActorMiddleware(RequestDelegate next)
         if (http.Request.Path.StartsWithSegments(McpEndpoints.Path))
             return new AuditActor(null, McpActors.McpActorName, "mcp");
         if (http.User.Identity?.IsAuthenticated == true)
-            return new AuditActor(http.User.GetUserId(), http.User.GetUserName(), "http");
+        {
+            // 来源带上客户端地址与工位标识：自动审计（拦截器）与手工审计看到同一个来源。
+            var source = "http";
+            var address = http.Connection.RemoteIpAddress?.ToString();
+            var workstation = http.Request.Headers["X-Scada-Workstation"].ToString();
+            if (!string.IsNullOrWhiteSpace(address) || !string.IsNullOrWhiteSpace(workstation))
+            {
+                var detail = string.IsNullOrWhiteSpace(workstation) ? address : $"{address}/{workstation}";
+                source = $"{source}:{detail}";
+            }
+            if (source.Length > 100) source = source[..100];
+            return new AuditActor(http.User.GetUserId(), http.User.GetUserName(), source);
+        }
         return AuditActor.Anonymous;
     }
 }

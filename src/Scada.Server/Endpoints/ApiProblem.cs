@@ -106,3 +106,19 @@ public static class ApiProblem
         return Create(status, effectiveCode, message, category, issues, extra: extra);
     }
 }
+
+public static class ApiProblemEndpointExtensions
+{
+    /// <summary>一次性为端点声明多个 ProblemDetails 失败响应，补齐 OpenAPI 契约中的失败类型。</summary>
+    public static RouteHandlerBuilder ProducesProblems(this RouteHandlerBuilder builder, params int[] statusCodes)
+    {
+        foreach (var statusCode in statusCodes) builder = builder.ProducesProblem(statusCode);
+        return builder;
+    }
+
+    public static RouteGroupBuilder ProducesProblems(this RouteGroupBuilder builder, params int[] statusCodes)
+    {
+        foreach (var statusCode in statusCodes) builder = builder.ProducesProblem(statusCode);
+        return builder;
+    }
+}

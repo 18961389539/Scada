@@ -37,6 +37,7 @@
       </p>
       <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" data-test="aa-rollup-note" :title="$t('alarmAnalytics.rollupNote', [formatTime(report.detailFrom)])" />
       <el-alert v-if="report?.truncated" type="warning" :closable="false" show-icon class="note" data-test="aa-truncated" :title="report.matchedTotal ? $t('alarmAnalytics.truncatedNoteDetail', [report.matchedTotal, report.loadedRows]) : $t('alarmAnalytics.truncatedNote')" />
+      <el-alert v-if="kpi?.carriedOverInfo?.truncated" type="warning" :closable="false" show-icon class="note" data-test="aa-carried-truncated" :title="$t('alarmAnalytics.carriedTruncated', [kpi.carriedOverInfo.count, kpi.carriedOverInfo.scanned, formatTime(kpi.carriedOverInfo.rangeFromTs ?? 0), formatTime(kpi.carriedOverInfo.rangeToTs ?? 0)])" />
 
       <!-- 后端在无数据时仍返回全 0 的 kpi 对象，所以要按数据量判断；本班没有新增但上一班遗留仍在活动时也必须展示。 -->
       <template v-if="kpi && report && (kpi.total > 0 || (kpi.carriedOver ?? 0) > 0 || kpi.standing.length > 0 || kpi.stale.length > 0)">
@@ -163,6 +164,24 @@
               <el-table-column prop="hours" :label="$t('alarmAnalytics.hours')" width="80" align="right" show-overflow-tooltip />
             </el-table>
           </el-tab-pane>
+          <el-tab-pane :label="$t('alarmAnalytics.tabReview', [review?.clusters.length ?? 0])" name="review">
+            <div class="tiny muted">{{ $t('alarmAnalytics.reviewHint') }}</div>
+            <el-alert v-if="review?.truncated" type="warning" :closable="false" show-icon class="note" data-test="aa-review-truncated" :title="$t('alarmAnalytics.reviewTruncated', [review.loaded, review.total])" />
+            <el-table :data="review?.clusters ?? []" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-review-clusters">
+              <el-table-column :label="$t('alarmAnalytics.start')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.device')" width="140" show-overflow-tooltip><template #default="{ row }">{{ row.deviceName || (row.deviceId ? '#' + row.deviceId : '—') }}</template></el-table-column>
+              <el-table-column prop="count" :label="$t('alarmAnalytics.count')" width="70" align="right" show-overflow-tooltip />
+              <el-table-column :label="$t('alarmAnalytics.firstOutEvent')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.firstOut?.message ?? '—' }}</template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.deviceTrend')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ trendSummary(row.deviceTrend) }}</template></el-table-column>
+            </el-table>
+            <h4>{{ $t('alarmAnalytics.rawTimeline', [review?.timeline.length ?? 0]) }}</h4>
+            <el-table :data="review?.timeline ?? []" size="small" max-height="320" :empty-text="$t('alarmAnalytics.none')" data-test="aa-review-timeline">
+              <el-table-column :label="$t('alarmAnalytics.start')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
+              <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="180" show-overflow-tooltip />
+              <el-table-column :label="$t('alarmAnalytics.priority')" width="80" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.level) }}</template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.reviewFlags')" width="140" show-overflow-tooltip><template #default="{ row }">{{ [row.firstOut && $t('alarmAnalytics.flagFirstOut'), row.firstUp && $t('alarmAnalytics.flagFirstUp'), flags(row)].filter(Boolean).join(' ') || '—' }}</template></el-table-column>
+            </el-table>
+          </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabSuggestions', [report.suggestions.length])" name="suggestions">
             <el-alert type="info" :closable="false" show-icon :title="$t('alarmAnalytics.suggestionsNote')" class="note" />
             <el-table :data="report.suggestions" size="small" :empty-text="$t('alarmAnalytics.none')" data-test="aa-suggestions">
@@ -256,7 +275,7 @@ import * as echarts from '../charts'
 import { areaApi, ruleApi } from '../api'
 import {
   alarmAnalyticsApi, type AlarmActiveItem, type AlarmAnalyticsFilter, type AlarmAnalyticsReport, type AlarmBadActor,
-  type AlarmChatterItem, type AlarmDrillEvent, type AlarmFleetingItem, type AlarmFloodPeriod, type AlarmSourceCount,
+  type AlarmChatterItem, type AlarmDeviceTrendBucket, type AlarmDrillEvent, type AlarmFleetingItem, type AlarmFloodPeriod, type AlarmReviewResult, type AlarmSourceCount,
   type AlarmSuggestion, type AlarmThresholds, type AlarmTrendPoint, type AlarmVerifyReport
 } from '../api/alarmAnalytics'
 import { errorMessage, errorText } from '../api/http'
@@ -291,6 +310,14 @@ const categoryOptions = [
 const areas = ref<Area[]>([]), ruleList = ref<AlarmRule[]>([])
 const areasError = ref(''), rulesError = ref('')
 const report = ref<AlarmAnalyticsReport | null>(null), trend = ref<{ granularity: 'hour' | 'day'; points: AlarmTrendPoint[] } | null>(null)
+const review = ref<AlarmReviewResult | null>(null)
+const REVIEW_MAX_RANGE_MS = 31 * 86_400_000
+function trendSummary(buckets: AlarmDeviceTrendBucket[]): string {
+  if (!buckets.length) return '—'
+  const total = buckets.reduce((sum, b) => sum + b.total, 0)
+  const peak = buckets.reduce((max, b) => Math.max(max, b.total), 0)
+  return tr('alarmAnalytics.deviceTrendSummary', [total, peak])
+}
 const kpi = computed(() => report.value?.kpi ?? null)
 const th = computed(() => report.value?.thresholds ?? ({ floodStartPer10Min: 10, acceptablePer10Min: 1, manageablePer10Min: 2, standingHours: 24, fleetingSec: 10, chatterWindowSec: 60, consequentialWindowSec: 5 } as AlarmThresholds))
 const loading = ref(false), tab = ref('top')
@@ -376,9 +403,12 @@ async function load(): Promise<void> {
   try {
     await loadCatalogs(seq)
     if (disposed || seq !== querySeq) return
-    const [r, t] = await Promise.all([alarmAnalyticsApi.analyze(f), alarmAnalyticsApi.trend(f)])
+    const [r, t, rv] = await Promise.all([
+      alarmAnalyticsApi.analyze(f), alarmAnalyticsApi.trend(f),
+      f.to - f.from <= REVIEW_MAX_RANGE_MS ? alarmAnalyticsApi.review(f).catch(() => null) : Promise.resolve(null)
+    ])
     if (disposed || seq !== querySeq) return
-    report.value = r; trend.value = t; lastFilter.value = f; displayedKey.value = key
+    report.value = r; trend.value = t; review.value = rv; lastFilter.value = f; displayedKey.value = key
     queryError.value = ''
     queried.value = true
     const patch = { from: f.from, to: f.to, areaId: f.areaId, levels: f.levels, rules: f.rules, categories: f.categories, top: f.top === 10 ? undefined : f.top }

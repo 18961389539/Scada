@@ -37,6 +37,14 @@
           <el-option v-for="p in textProtocols" :key="p.value" :label="p.label" :value="p.value" />
         </el-select>
       </el-form-item>
+      <el-form-item v-if="selectedCapability" :label="$t('devicesView.protocolCapability')" data-test="device-protocol-capability">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
+          <el-tag :type="selectedCapability.configurable ? 'success' : 'info'" size="small" data-test="device-capability-configurable">{{ selectedCapability.configurable ? $t('devicesView.capabilityConfigurable') : $t('devicesView.capabilityNotConfigurable') }}</el-tag>
+          <el-tag :type="selectedCapability.driverInstalled ? 'success' : 'danger'" size="small" data-test="device-capability-driver">{{ selectedCapability.driverInstalled ? $t('devicesView.capabilityDriverInstalled') : $t('devicesView.capabilityDriverMissing') }}</el-tag>
+          <el-tag :type="selectedCapability.onlineVerified ? 'success' : 'warning'" size="small" data-test="device-capability-verified">{{ selectedCapability.onlineVerified ? $t('devicesView.capabilityOnlineVerified') : $t('devicesView.capabilityNotVerified') }}</el-tag>
+        </div>
+        <div class="tiny muted" style="margin-top: 4px">{{ $t('devicesView.protocolCapabilityHint') }}</div>
+      </el-form-item>
       <el-form-item v-if="channelChoices.length || channelBound || channelsError" :label="$t('devicesView.channel')">
         <el-select v-model="form.channelId" clearable style="width: 100%" data-test="device-channel" :placeholder="$t('devicesView.channelNone')" :disabled="!!channelsError" @change="channelChanged">
           <el-option :label="$t('devicesView.channelNone')" :value="null" />
@@ -213,7 +221,7 @@ import { errorMessage } from '../../api/http'
 import type { Area, Device, DeviceInput, DeviceAcquisitionPathDraft } from '../../types'
 import { formatValue } from '../../utils'
 import { can } from '../../access/policies'
-import { defaultOptions, parseOptions, protocolDef, textProtocols, protocolOptionsComplete } from '../../protocols'
+import { defaultOptions, parseOptions, protocolDef, protocolCapability, textProtocols, protocolOptionsComplete } from '../../protocols'
 import { tr } from '../../i18n'
 import { readLastNumber, rememberNumber } from '../../composables/lastChoice'
 import { applyFieldErrors, clearFieldErrors, serverFormErrors, type FieldErrorMap } from '../../composables/formErrors'
@@ -385,6 +393,7 @@ watch([() => JSON.stringify(form), () => JSON.stringify(options), visible], () =
 }, { flush: 'sync' })
 const editDialog = useEditDialog({ visible, saving, form: formRef, snapshot: () => JSON.stringify({ form, options }), initialField: 'name', save })
 const currentDef = computed(() => protocolDef(form.protocol))
+const selectedCapability = computed(() => protocolCapability(form.protocol))
 function softElementProtocol(protocol: string): boolean {
   return protocol === 'Inovance' || protocol === 'Xinje' || protocol === 'Delta'
 }

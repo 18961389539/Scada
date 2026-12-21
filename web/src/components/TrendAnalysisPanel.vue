@@ -66,6 +66,16 @@
         <p class="tiny muted">{{ $t('trendsView.lossGapsHint') }}</p>
       </div>
 
+      <div v-if="holds.length" class="analysis-holds" data-test="analysis-holds">
+        <div class="tiny muted">{{ $t('trendsView.holdEvidenceTitle') }}</div>
+        <ul>
+          <li v-for="(hold, index) in holds" :key="index">
+            {{ holdEvidenceLabel(hold) }}
+          </li>
+        </ul>
+        <p class="tiny muted">{{ $t('trendsView.holdEvidenceHint') }}</p>
+      </div>
+
       <template v-if="rows.length">
         <div class="quality-legend-line">
           <span v-for="item in qualities" :key="item"><i class="quality-swatch" :class="`q-${item}`" />{{ qualityLabels[item] }}</span>
@@ -94,7 +104,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { HistoryGap, HistoryQualityInterval, TagQuality } from '../types'
+import type { HistoryGap, HistoryHoldEvidence, HistoryQualityInterval, TagQuality } from '../types'
 import { formatTime, formatValue, qualityLabels } from '../utils'
 import { tr } from '../i18n'
 
@@ -129,12 +139,17 @@ const props = defineProps<{
   displayFrom: number
   displayTo: number
   gaps?: HistoryGap[]
+  holds?: HistoryHoldEvidence[]
 }>()
 
 const gaps = computed(() => props.gaps ?? [])
+const holds = computed(() => props.holds ?? [])
 function gapKindLabel(kind: HistoryGap['kind']): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated' } as const)[kind]
+  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as const)[kind]
   return key ? tr(key) : kind
+}
+function holdEvidenceLabel(hold: HistoryHoldEvidence): string {
+  return tr('trendsView.holdEvidenceItem', [hold.tagId, formatValue(hold.value, 3), formatTime(hold.from), formatTime(hold.to), formatTime(hold.sampleTs), hold.archiveMode])
 }
 function percent(ts: number): string {
   if (props.displayTo <= props.displayFrom) return '0%'

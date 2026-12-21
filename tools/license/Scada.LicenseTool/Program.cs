@@ -1,8 +1,9 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Scada.Core.Licensing;
 
 // 厂商侧离线签发工具：私钥永远不进入客户现场，也不提交到仓库。
-// keygen 生成 P-256 密钥对；issue 根据客户机器码签发；inspect 校验已签发的激活码。
+// keygen 生成 P-256 密钥对；issue 根据客户机器码签发；renew 按站点生成的离线续期/换机申请签发；inspect 校验已签发的激活码。
 
 const string usage = """
 用法：
@@ -10,9 +11,13 @@ const string usage = """
   Scada.LicenseTool issue  --key <私钥.pem> --machine <机器码> [--customer <客户>] [--license-id <编号>]
                            [--days <天数>] [--expires <yyyy-MM-dd>] [--devices <上限>] [--tags <上限>]
                            [--features <逗号分隔>] [--kid <密钥编号>]
+  Scada.LicenseTool renew  --key <私钥.pem> --request <续期申请.json> [--customer <客户>] [--license-id <编号>]
+                           [--days <天数>] [--expires <yyyy-MM-dd>] [--devices <上限>] [--tags <上限>]
+                           [--features <逗号分隔>] [--kid <密钥编号>]
   Scada.LicenseTool inspect --public <公钥.pem> --code <激活码>
   Scada.LicenseTool inspect --public <公钥.pem> --file <含激活码的文件>
 
+renew 读取站点授权页导出的离线续期申请（续期/换机/恢复演练），校验校验码后按申请中的机器码离线签发。
 不带 --machine 时签发不绑定机器的授权（仅演示，客户现场会被拒绝绑定校验）。
 """;
 
@@ -25,6 +30,7 @@ try
     {
         "keygen" => Keygen(),
         "issue" => Issue(),
+        "renew" => Renew(),
         "inspect" => Inspect(),
         _ => Fail(usage)
     };
@@ -84,6 +90,72 @@ int Issue()
     };
 
     var code = LicenseToken.Create(payload, signingKey);
+    Console.WriteLine($"授权编号：{payload.LicenseId}");
+    Console.WriteLine($"客户    ：{payload.Customer}");
+    Console.WriteLine($"机器码  ：{payload.MachineId}");
+    Console.WriteLine($"有效期至：{expires:yyyy-MM-dd HH:mm:ss} UTC（{Math.Max(0, (int)(expires - now).TotalDays)} 天）");
+    Console.WriteLine($"上限    ：设备 {(payload.MaxDevices == 0 ? "不限" : payload.MaxDevices)}，测点 {(payload.MaxTags == 0 ? "不限" : payload.MaxTags)}");
+    Console.WriteLine($"功能    ：{(payload.Features.Length == 0 ? "基础功能" : string.Join(", ", payload.Features))}");
+    Console.WriteLine();
+    Console.WriteLine(code);
+    return 0;
+}
+
+int Renew()
+{
+    using var signingKey = ECDsa.Create();
+    signingKey.ImportFromPem(File.ReadAllText(Required("--key")));
+
+    var requestPath = Required("--request");
+    // 与服务端一致的 Web 默认命名（camelCase + 大小写不敏感），续期申请 JSON 直接可读。
+    var renewalJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    var request = JsonSerializer.Deserialize<LicenseRenewalRequest>(File.ReadAllText(requestPath), renewalJson);
+    if (request is null)
+    {
+        return Fail("续期申请文件无法解析");
+    }
+    if (!request.VerifyChecksum())
+    {
+        return Fail("续期申请校验码不匹配：文件可能被改动或传输损坏，请让站点重新生成");
+    }
+
+    var machine = LicenseEvaluation.NormalizeMachineId(request.MachineId);
+    if (machine.Length == 0)
+    {
+        return Fail("续期申请缺少机器码");
+    }
+
+    var now = DateTimeOffset.UtcNow;
+    var expires = options.TryGetValue("--expires", out var dateText)
+        ? DateTimeOffset.Parse(dateText + "T23:59:59Z")
+        : now.AddDays(int.Parse(options.GetValueOrDefault("--days") ?? "365"));
+    if (expires <= now)
+    {
+        return Fail("到期时间必须晚于当前时间");
+    }
+
+    // 续期默认沿用原授权编号（便于对账）；换机/演练或显式指定时发新编号。
+    var defaultLicenseId = request.Purpose == LicenseRenewalPurpose.Renewal && !string.IsNullOrWhiteSpace(request.LicenseId)
+        ? request.LicenseId!
+        : $"SC-{now:yyyyMMdd}-{Random.Shared.Next(1000, 9999)}";
+    var payload = new LicensePayload
+    {
+        KeyId = options.GetValueOrDefault("--kid") ?? "k1",
+        LicenseId = options.GetValueOrDefault("--license-id") ?? defaultLicenseId,
+        Customer = options.GetValueOrDefault("--customer") ?? request.Customer ?? "",
+        MachineId = machine,
+        IssuedAt = now.ToUnixTimeSeconds(),
+        ExpiresAt = expires.ToUnixTimeSeconds(),
+        MaxDevices = int.Parse(options.GetValueOrDefault("--devices") ?? "0"),
+        MaxTags = int.Parse(options.GetValueOrDefault("--tags") ?? "0"),
+        Features = (options.GetValueOrDefault("--features") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    };
+
+    var code = LicenseToken.Create(payload, signingKey);
+    Console.WriteLine($"申请编号：{request.RequestId}（{LicenseRenewalRequest.PurposeText(request.Purpose)}）");
+    if (!string.IsNullOrWhiteSpace(request.PreviousMachineId))
+        Console.WriteLine($"原机器码：{request.PreviousMachineId}");
     Console.WriteLine($"授权编号：{payload.LicenseId}");
     Console.WriteLine($"客户    ：{payload.Customer}");
     Console.WriteLine($"机器码  ：{payload.MachineId}");

@@ -254,6 +254,29 @@ public static class CalcJobMath
         return list;
     }
 
+    // 跨午夜班次窗口：返回包含 at 的班次标识与半开时间窗 [FromTs, ToTs)。
+    // 班次起点排序后按本地时刻定位；08:00 之前如 02:00 属于前一日 20:00 开始的跨夜班。
+    public static (string Key, long FromTs, long ToTs) ShiftWindow(string shiftStarts, long at, TimeZoneInfo zone)
+    {
+        var shifts = ParseShifts(shiftStarts);
+        var local = TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(at), zone).DateTime;
+        var index = -1;
+        for (var i = shifts.Count - 1; i >= 0; i--) if (shifts[i] <= local.TimeOfDay) { index = i; break; }
+        DateTime start, end;
+        if (index < 0)
+        {
+            start = local.Date.AddDays(-1) + shifts[^1];
+            end = local.Date + shifts[0];
+        }
+        else
+        {
+            start = local.Date + shifts[index];
+            end = index + 1 < shifts.Count ? local.Date + shifts[index + 1] : local.Date.AddDays(1) + shifts[0];
+        }
+        long ToUtc(DateTime value) => new DateTimeOffset(DateTime.SpecifyKind(value, DateTimeKind.Unspecified), zone.GetUtcOffset(value)).ToUnixTimeMilliseconds();
+        return (start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), ToUtc(start), ToUtc(end));
+    }
+
     // 当前所属复位周期：返回周期标识与周期起点（UTC 毫秒）。
     // 周期键必须显式用 InvariantCulture：ToString("yyyy-MM-dd") 走的是 CurrentCulture 的日历，
     // 区域设成泰语（佛历）或阿拉伯语（回历）时同一时刻会得到 2569-11-16 / 1448-06-05，

@@ -1,4 +1,6 @@
 using Scada.Core.Enums;
+using Scada.Core.Models;
+using Scada.Core.Protocols;
 
 namespace Scada.Core.Interfaces;
 
@@ -37,6 +39,9 @@ public sealed class DriverHostContext
 public interface IProtocolDriverAvailability
 {
     bool IsDriverAvailable(ProtocolType protocol);
+
+    /// <summary>该协议有效的能力声明（插件已加载则取插件声明，否则取内置声明）。</summary>
+    DriverCapabilities Capabilities(ProtocolType protocol) => DriverCapabilityCatalog.For(protocol);
 }
 
 /// <summary>
@@ -54,6 +59,9 @@ public interface IDeviceDriverProvider
     string Name { get; }
 
     string Version { get; }
+
+    /// <summary>驱动能力声明（读取上限、文本能力、即时读取、回读延迟、支持平台）。未声明时按保守默认处理。</summary>
+    DriverCapabilities Capabilities => DriverCapabilities.Default;
 
     /// <summary>每次为设备创建驱动时调用；实现必须返回新实例，不得缓存复用。</summary>
     IDeviceDriver Create(DriverHostContext context);

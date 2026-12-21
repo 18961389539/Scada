@@ -27,7 +27,9 @@ public sealed record AnnunciatorLevelMapDto(int Id, AlarmLevel Level, bool Horn,
 public sealed record AnnunciatorStatusDto(
     int PanelId, string Name, int? AreaId, bool Enabled, AlarmLevel? DrivingLevel, bool Horn, bool Beacon,
     bool TowerRed, bool TowerYellow, bool TowerBlue, bool TowerGreen, bool Flashing, bool Silenced,
-    long? SilenceUntilTs, string? SoundKey, string? LastError);
+    long? SilenceUntilTs, string? SoundKey, string? LastError,
+    long? SilenceStartedTs = null, long? SilenceRemainingMs = null, string? SilenceScope = null,
+    string? SilenceByUser = null, string? SilenceReason = null);
 
 public sealed record AnnunciatorPanelInput(
     string Name, int? AreaId, bool Enabled, AnnunciatorLatchMode LatchMode, int SilenceMinutes,
@@ -298,10 +300,12 @@ public sealed class AnnunciatorService : BackgroundService, IAlarmNotifier
         row.UntilTs = now + mins * 60_000L;
         row.ByUser = user;
         row.Reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        var scope = panel.AreaId is null ? "全厂" : $"区域 #{panel.AreaId}";
         runtime.OperationLogs.Add(new OperationLog
         {
-            UserName = user, Ts = now, Action = $"声光消音 {panel.Name}", Result = $"消音 {mins} 分钟",
-            TargetType = "AnnunciatorPanel", TargetId = panelId.ToString(), Details = row.Reason
+            UserName = user, Ts = now, Action = $"声光消音 {panel.Name}", Result = $"消音 {mins} 分钟（范围：{scope}）",
+            TargetType = "AnnunciatorPanel", TargetId = panelId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Details = row.Reason is null ? $"至 {row.UntilTs}" : $"至 {row.UntilTs}；原因：{row.Reason}"
         });
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
@@ -342,8 +346,8 @@ public sealed class AnnunciatorService : BackgroundService, IAlarmNotifier
             await commands.SubmitAnnunciatorAsync(output.TagId, output.ActiveValue, $"声光试验 {panel.Name}/{output.Kind}", ct);
         runtime.OperationLogs.Add(new OperationLog
         {
-            UserName = user, Ts = ScadaTime.NowMs(), Action = $"声光试验 {panel.Name}", Result = "已触发全部输出",
-            TargetType = "AnnunciatorPanel", TargetId = panelId.ToString()
+            UserName = user, Ts = ScadaTime.NowMs(), Action = $"声光试响 {panel.Name}", Result = "已触发全部输出",
+            TargetType = "AnnunciatorPanel", TargetId = panelId.ToString(System.Globalization.CultureInfo.InvariantCulture)
         });
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
@@ -382,12 +386,29 @@ public sealed class AnnunciatorService : BackgroundService, IAlarmNotifier
         if (panel is null) return null;
         var silence = await runtime.AnnunciatorSilences.AsNoTracking().SingleOrDefaultAsync(x => x.PanelId == panelId, ct);
         _last.TryGetValue(panelId, out var desired);
-        desired ??= AnnunciatorDesired.Idle(silence is not null && silence.UntilTs > ScadaTime.NowMs());
+        var now = ScadaTime.NowMs();
+        var silenced = silence is not null && silence.UntilTs > now;
+        desired ??= AnnunciatorDesired.Idle(silenced);
+        string? scope = null;
+        if (silenced && silence is not null)
+        {
+            var areaName = panel.AreaId is int areaId
+                ? await db.Areas.AsNoTracking().Where(x => x.Id == areaId).Select(x => x.Name).FirstOrDefaultAsync(ct) ?? $"#{areaId}"
+                : null;
+            scope = areaName is null ? $"全厂（{panel.Name}）" : $"{areaName}（{panel.Name}）";
+        }
+        // 消音是独立于报警确认的即时状态：状态接口以消音表为准，不等待下一次对账刷新缓存。
+        var effective = silenced ? desired with { Horn = false, Silenced = true, SoundKey = null } : desired;
         return new AnnunciatorStatusDto(
-            panel.Id, panel.Name, panel.AreaId, panel.Enabled, desired.DrivingLevel, desired.Horn, desired.Beacon,
-            desired.TowerRed, desired.TowerYellow, desired.TowerBlue, desired.TowerGreen, desired.Flashing, desired.Silenced,
-            silence is not null && silence.UntilTs > ScadaTime.NowMs() ? silence.UntilTs : null,
-            desired.SoundKey, _errors.GetValueOrDefault(panelId));
+            panel.Id, panel.Name, panel.AreaId, panel.Enabled, effective.DrivingLevel, effective.Horn, effective.Beacon,
+            effective.TowerRed, effective.TowerYellow, effective.TowerBlue, effective.TowerGreen, effective.Flashing, silenced,
+            silenced && silence is not null ? silence.UntilTs : null,
+            effective.SoundKey, _errors.GetValueOrDefault(panelId),
+            silenced && silence is not null ? silence.StartedTs : null,
+            silenced && silence is not null ? Math.Max(0, silence.UntilTs - now) : null,
+            scope,
+            silenced && silence is not null ? silence.ByUser : null,
+            silenced && silence is not null ? silence.Reason : null);
     }
 
     private static AnnunciatorPanelDto ToDto(AnnunciatorPanel p, List<AnnunciatorOutput> outputs, List<AnnunciatorLevelMap> maps) =>

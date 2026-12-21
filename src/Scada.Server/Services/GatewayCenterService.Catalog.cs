@@ -34,6 +34,7 @@ public sealed partial class GatewayCenterService
             .Select(x => new { x.GatewayId, x.ProcessingError }).ToListAsync(ct)).GroupBy(x => x.GatewayId).ToDictionary(x => x.Key, x => x.First().ProcessingError);
         var deadLetters = await runtime.GatewayInbox.Where(x => x.DeadLetteredTs != null).GroupBy(x => x.GatewayId)
             .Select(g => new { Id = g.Key, Count = g.LongCount(), Bytes = g.Sum(x => (long)x.PayloadBytes) }).ToDictionaryAsync(x => x.Id, ct);
+        var storageReports = await LoadStorageReportsAsync(runtime, ct);
         var now = Now;
         var result = gateways.Select(x =>
         {
@@ -43,7 +44,8 @@ public sealed partial class GatewayCenterService
                 assigned.Length, x.PendingBatches, x.PendingBytes, x.OldestPendingTs, inbox.GetValueOrDefault(x.Id)?.Count ?? 0, inbox.GetValueOrDefault(x.Id)?.Bytes ?? 0,
                 failures.GetValueOrDefault(x.Id) ?? x.LastError, revision, connected && x.AppliedRevision == revision, assigned.Count(d => d.Enabled),
                 JsonSerializer.Deserialize<string[]>(x.CapabilitiesJson, GatewayProtocol.Json) ?? [], AdminRevision(x), now, x.LastError, failures.GetValueOrDefault(x.Id),
-                deadLetters.GetValueOrDefault(x.Id)?.Count ?? 0, deadLetters.GetValueOrDefault(x.Id)?.Bytes ?? 0);
+                deadLetters.GetValueOrDefault(x.Id)?.Count ?? 0, deadLetters.GetValueOrDefault(x.Id)?.Bytes ?? 0, storageReports.GetValueOrDefault(x.Id),
+                HostHealthFor(x, connected, revision, now), KeyRotationInfo(x, now));
         }).ToArray();
         await transaction.CommitAsync(ct); return result;
     }
@@ -61,7 +63,9 @@ public sealed partial class GatewayCenterService
         finally { _mutations.Release(); }
     }
 
-    public async Task<string?> ChangeAsync(int id, string? name, bool? enabled, bool rotateKey, bool release, int userId, string userName, CancellationToken ct, string? expectedRevision = null)
+    // 双阶段令牌轮换：rotateKey 只发起第一阶段——登记待生效的新密钥，旧密钥在宽限期内继续有效，
+    // 不清会话、不打断正在工作的网关；目标机首次用新密钥通过认证（AuthorizedAsync）才完成第二阶段并作废旧密钥。
+    public async Task<GatewayKeyRotationIssue?> ChangeAsync(int id, string? name, bool? enabled, bool rotateKey, bool release, int userId, string userName, CancellationToken ct, string? expectedRevision = null)
     {
         if (name is not null) name = Name(name);
         await _mutations.WaitAsync(ct);
@@ -71,16 +75,33 @@ public sealed partial class GatewayCenterService
             var gateway = await db.Gateways.SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new GatewayRequestException(404, "网关不存在");
             if (expectedRevision is not null && expectedRevision != AdminRevision(gateway)) throw new GatewayRequestException(409, "网关管理状态已变化，请刷新并重新核对", "gateway_changed");
             if (name is not null && await db.Gateways.AnyAsync(x => x.Id != id && x.Name == name, ct)) throw new GatewayRequestException(409, "网关名称已存在");
+            GatewayKeyRotationIssue? issued = null;
+            if (rotateKey && KeyRotationPending(gateway, Now)) throw new GatewayRequestException(409, "此网关已有进行中的密钥轮换，请先取消或等待其完成", "key_rotation_pending");
             if (name is not null) gateway.Name = name; if (enabled is not null) gateway.Enabled = enabled.Value;
-            string? token = null;
-            if (rotateKey) { token = NewToken(); gateway.TokenHash = TokenHash(token); }
-            if (rotateKey || release || enabled == false)
-            { gateway.SessionId = null; gateway.InstanceId = null; gateway.ActiveStreamId = null; gateway.LeaseUntilTs = 0; gateway.AppliedRevision = null; }
-            AuditChange(db, userId, userName, $"{(rotateKey ? "轮换网关密钥" : release ? "释放网关会话" : "修改采集网关")}：#{id} {gateway.Name}");
-            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); return token;
+            if (rotateKey)
+            {
+                var token = NewToken();
+                issued = new GatewayKeyRotationIssue(token, Now + _settings.KeyRotationGraceSeconds * 1000L);
+                gateway.PendingTokenHash = TokenHash(token); gateway.KeyRotationStartedTs = Now; gateway.KeyRotationStartedBy = userName;
+                gateway.PendingTokenExpiresTs = issued.ExpiresTs; gateway.KeyRotationCompletedTs = null; gateway.KeyRotationCompletedBy = null;
+            }
+            if (release || enabled == false)
+            {
+                gateway.SessionId = null; gateway.InstanceId = null; gateway.ActiveStreamId = null; gateway.LeaseUntilTs = 0; gateway.AppliedRevision = null;
+                // 停用/释放会话时同时撤销未完成的轮换，避免重新启用后还留着一条旧的待生效密钥。
+                gateway.PendingTokenHash = null; gateway.PendingTokenExpiresTs = 0; gateway.KeyRotationStartedTs = 0; gateway.KeyRotationStartedBy = null;
+                gateway.KeyRotationCompletedTs = null; gateway.KeyRotationCompletedBy = null;
+                ForgetHostHealth(id);
+            }
+            var action = rotateKey
+                ? $"发起网关密钥轮换（第一阶段）：#{id} {gateway.Name}，旧密钥在宽限期内继续有效，待新密钥首次认证后生效"
+                : release ? $"释放网关会话：#{id} {gateway.Name}" : $"修改采集网关：#{id} {gateway.Name}";
+            AuditChange(db, userId, userName, action);
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); return issued;
         }
         finally { _mutations.Release(); }
     }
+
 
     public async Task AssignAsync(int deviceId, int? gatewayId, int userId, string userName, CancellationToken ct, GatewayAssignmentCondition? condition = null)
     {

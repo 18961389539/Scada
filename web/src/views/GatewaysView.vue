@@ -23,17 +23,35 @@
         <el-table-column :label="$t('gatewaysView.currentConfiguration')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag :class="{ 'tag-quiet': confirmed(row) }" :type="confirmed(row) ? undefined : 'info'">{{ configurationLabel(row) }}</el-tag>
+            <div v-if="rotationActive(row)" style="margin-top: 4px" data-test="gateway-rotation-brief">
+              <el-tag size="small" :type="rotationType(row.keyRotation!.phase)">{{ rotationPhaseLabel(row.keyRotation!.phase) }}</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('gatewaysView.hostHealth')" min-width="185" show-overflow-tooltip data-test="gateway-health-brief">
+          <template #default="{ row }">
+            <div v-if="row.health" class="health-brief">
+              <el-tooltip v-for="facet in healthFacets(row.health)" :key="facet.key" :content="facet.detail ? `${facet.title}：${facet.detail}` : facet.title" placement="top">
+                <el-tag size="small" :type="facet.type" :class="{ 'tag-quiet': facet.ok }" :data-test="`gateway-facet-${facet.key}`">{{ facet.short }}</el-tag>
+              </el-tooltip>
+            </div>
+            <span v-else class="muted">{{ $t('gatewaysView.hostHealthNotReportedShort') }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="$t('gatewaysView.device')" width="105" show-overflow-tooltip><template #default="{ row }">{{ $t('gatewaysView.units', [row.deviceCount]) }}<div class="tiny muted">{{ $t('gatewaysView.enableDevices', [row.enabledDeviceCount]) }}</div></template></el-table-column>
         <el-table-column :label="$t('gatewaysView.lastHeartbeat')" width="175" show-overflow-tooltip><template #default="{ row }">{{ time(row.lastSeenTs) }}</template></el-table-column>
-        <el-table-column :label="$t('gatewaysView.pendingCenter')" min-width="190" show-overflow-tooltip data-test="gateway-backlog">
+        <el-table-column :label="$t('gatewaysView.pendingCenter')" min-width="230" show-overflow-tooltip data-test="gateway-backlog">
           <template #default="{ row }">
             <template v-if="row.pendingBatches < 0">{{ $t('gatewaysView.notReported') }}</template>
             <template v-else>
               <div :class="{ muted: !connected(row) }" data-test="gateway-pending">
                 {{ connected(row) ? $t('gatewaysView.gatewayPending') : $t('gatewaysView.lastReported') }}
                 {{ $t('gatewaysView.batches', [row.pendingBatches, bytes(row.pendingBytes)]) }}<span v-if="row.pendingBatches > 0 && row.oldestPendingTs"> · {{ $t('gatewaysView.oldestPendingAge', [age(row.oldestPendingTs)]) }}</span>
+              </div>
+              <div v-if="row.storage" class="tiny storage-brief" data-test="gateway-storage-brief">
+                <el-tag size="small" :type="capacityType(row.storage.level)" :class="{ 'tag-quiet': row.storage.level === 'Normal' }">{{ capacityLabel(row.storage.level) }}</el-tag>
+                <el-tag v-if="row.storage.activePause" size="small" type="danger">{{ $t('gatewaysView.storagePaused') }}</el-tag>
+                <span v-else class="muted">{{ offlineEstimateLabel(row.storage) }}</span>
               </div>
               <div class="tiny muted" data-test="gateway-inbox-pending">{{ $t('gatewaysView.centerPending', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
               <div v-if="row.deadLetterBatches > 0" class="tiny dead-letter" data-test="gateway-dead-letter-count">{{ $t('designReview2.deadLetterCount', [row.deadLetterBatches, bytes(row.deadLetterBytes)]) }}</div>
@@ -139,6 +157,92 @@
       </el-descriptions>
       <el-alert v-if="detail.reportedError" :title="$t('gatewaysView.gatewayReports', [detail.reportedError])" type="warning" :closable="false" />
       <el-alert v-if="detail.inboxError" :title="$t('gatewaysView.centerHandling', [detail.inboxError])" type="error" :closable="false" />
+      <div class="toolbar" style="margin-top: 18px">
+        <strong>{{ $t('gatewaysView.hostHealthSection') }}</strong>
+        <span v-if="detail.health" class="tiny muted" style="margin-left: 8px">{{ $t('gatewaysView.hostHealthObserved', [time(detail.health.observedTs)]) }}</span>
+      </div>
+      <template v-if="detail.health">
+        <div class="health-grid" data-test="gateway-health-details">
+          <div v-for="facet in healthFacets(detail.health)" :key="facet.key" class="health-card" :data-test="`gateway-health-${facet.key}`">
+            <div class="tiny muted">{{ facet.title }}</div>
+            <el-tag size="small" :type="facet.type" :class="{ 'tag-quiet': facet.ok }">{{ facet.ok ? $t('gatewaysView.facetOk') : $t('gatewaysView.facetFailed') }}</el-tag>
+            <div v-if="facet.detail" class="tiny muted">{{ facet.detail }}</div>
+          </div>
+        </div>
+      </template>
+      <p v-else class="tiny muted" data-test="gateway-health-empty">{{ $t('gatewaysView.hostHealthNotReported') }}</p>
+      <template v-if="rotationActive(detail)">
+        <div class="toolbar" style="margin-top: 14px">
+          <strong>{{ $t('gatewaysView.keyRotationSection') }}</strong>
+          <el-tag size="small" :type="rotationType(detail.keyRotation!.phase)" data-test="gateway-rotation-phase">{{ rotationPhaseLabel(detail.keyRotation!.phase) }}</el-tag>
+          <span class="spacer" />
+          <el-button v-if="detail.keyRotation!.phase !== 'completed'" size="small" :disabled="busy" data-test="gateway-rotation-cancel" @click="cancelRotation(detail)">{{ $t('gatewaysView.cancelKeyRotation') }}</el-button>
+        </div>
+        <el-descriptions :column="3" border size="small" data-test="gateway-rotation-details">
+          <el-descriptions-item :label="$t('gatewaysView.rotationRequestedAt')">{{ time(detail.keyRotation!.requestedTs) }}<span v-if="detail.keyRotation!.requestedBy" class="muted"> · {{ detail.keyRotation!.requestedBy }}</span></el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.rotationExpiresAt')">{{ detail.keyRotation!.phase === 'completed' ? '—' : time(detail.keyRotation!.expiresTs) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.rotationCompletedAt')">{{ detail.keyRotation!.completedTs ? `${time(detail.keyRotation!.completedTs)}${detail.keyRotation!.completedBy ? ' · ' + detail.keyRotation!.completedBy : ''}` : $t('gatewaysView.rotationNotCompleted') }}</el-descriptions-item>
+        </el-descriptions>
+        <p class="tiny muted">{{ $t('gatewaysView.keyRotationHint') }}</p>
+      </template>
+      <div class="toolbar" style="margin-top: 18px">
+        <strong>{{ $t('gatewaysView.storageSection') }}</strong>
+        <span v-if="detail.storage" class="tiny muted" style="margin-left: 8px">{{ $t('gatewaysView.capacityReportUpdated', [time(detail.storage.updatedTs)]) }}</span>
+      </div>
+      <p v-if="!detail.storage" class="tiny muted" data-test="gateway-storage-empty">{{ $t('gatewaysView.storageNotReported') }}</p>
+      <template v-else>
+        <el-alert v-if="detail.storage.level !== 'Normal'" :type="detail.storage.level === 'Full' ? 'error' : 'warning'" :closable="false" show-icon
+          :title="$t('gatewaysView.capacityReasons', [capacityReasons(detail.storage)])" data-test="gateway-capacity-alert" />
+        <el-descriptions :column="3" border size="small" style="margin-top: 10px" data-test="gateway-storage-details">
+          <el-descriptions-item :label="$t('gatewaysView.storageQueue')">{{ $t('gatewaysView.storageQueueValue', [detail.storage.pendingBatches, bytes(detail.storage.maxPendingBytes), percent(detail.storage.queueUsageRatio)]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageOfflineEstimate')">
+            <el-tag v-if="detail.storage.activePause" size="small" type="danger">{{ $t('gatewaysView.storagePaused') }}</el-tag>
+            <span v-else>{{ offlineEstimateLabel(detail.storage) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageNetRate')">{{ $t('gatewaysView.storageNetRateValue', [rate(detail.storage.netBytesPerSecond), bytes(detail.storage.windowAddedBytes), bytes(detail.storage.windowAcknowledgedBytes), detail.storage.windowSeconds]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageDisk')">{{ $t('gatewaysView.storageDiskValue', [bytes(detail.storage.diskFreeBytes), bytes(detail.storage.diskTotalBytes), bytes(detail.storage.diskReserveBytes)]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageOldestPending')">{{ detail.storage.oldestPendingTs ? $t('gatewaysView.storageOldestPendingValue', [time(detail.storage.oldestPendingTs), durationText(detail.storage.oldestPendingAgeMs ?? 0)]) : $t('gatewaysView.none') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageCommandJournal')">{{ $t('gatewaysView.storageCommandJournalValue', [detail.storage.commandJournal.total, detail.storage.commandJournal.limit, detail.storage.commandJournal.unreported]) }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="storage-split">
+          <div class="storage-card" data-test="gateway-storage-saved">
+            <div class="tiny muted">{{ $t('gatewaysView.storageSaved') }}</div>
+            <strong>{{ $t('gatewaysView.storageSavedValue', [detail.storage.pendingBatches, bytes(detail.storage.pendingBytes)]) }}</strong>
+          </div>
+          <div class="storage-card" data-test="gateway-storage-paused">
+            <div class="tiny muted">{{ $t('gatewaysView.storageUncollected') }}</div>
+            <strong>{{ $t('gatewaysView.storageUncollectedValue', [detail.storage.pauseCount, durationText(detail.storage.pausedTotalMs), detail.storage.activePause ? $t('gatewaysView.storageUncollectedActive') : '']) }}</strong>
+          </div>
+        </div>
+        <p class="tiny muted" data-test="gateway-storage-pause-hint">{{ $t('gatewaysView.storagePauseHint') }}</p>
+        <template v-if="detail.storage.recentPauses.length">
+          <div class="tiny muted" style="margin-top: 6px">{{ $t('gatewaysView.storagePauseIntervals') }}</div>
+          <el-table :data="detail.storage.recentPauses" size="small" max-height="220" data-test="gateway-pause-intervals">
+            <el-table-column :label="$t('gatewaysView.storagePauseStart')" width="170"><template #default="{ row }">{{ time(row.startTs) }}</template></el-table-column>
+            <el-table-column :label="$t('gatewaysView.storagePauseResumed')" width="200"><template #default="{ row }">
+              <span v-if="row.resumedFirstSampleTs">{{ time(row.resumedFirstSampleTs) }}</span>
+              <el-tag v-else size="small" type="danger">{{ $t('gatewaysView.storagePauseOngoing') }}</el-tag>
+            </template></el-table-column>
+            <el-table-column :label="$t('gatewaysView.storagePauseDuration')" width="130"><template #default="{ row }">{{ durationText((row.resumedFirstSampleTs ?? estimatedNow()) - row.startTs) }}</template></el-table-column>
+            <el-table-column :label="$t('gatewaysView.storagePauseReason')" min-width="140"><template #default="{ row }">{{ pauseReasonLabel(row.reason) }}</template></el-table-column>
+            <el-table-column :label="$t('gatewaysView.storagePauseAtStart')" min-width="130"><template #default="{ row }">{{ $t('gatewaysView.storageSavedValue', [row.pendingBatchesAtStart, bytes(row.pendingBytesAtStart)]) }}</template></el-table-column>
+          </el-table>
+        </template>
+        <p v-else class="tiny muted">{{ $t('gatewaysView.storageNoPause') }}</p>
+      </template>
+      <div class="toolbar" style="margin-top: 18px">
+        <strong>{{ $t('gatewaysView.batchesSection') }}</strong>
+        <span class="tiny muted" style="margin-left: 8px">{{ $t('gatewaysView.batchesHint') }}</span>
+      </div>
+      <el-alert v-if="batchError" :title="batchError" type="error" :closable="false" show-icon data-test="gateway-batch-error" />
+      <el-table :data="visibleBatches" v-loading="batchLoading" size="small" max-height="260" :empty-text="$t('gatewaysView.batchesEmpty')" data-test="gateway-batches">
+        <el-table-column prop="sequence" :label="$t('gatewaysView.batchSeq')" width="80" />
+        <el-table-column :label="$t('gatewaysView.device')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ assigned.find(d => d.id === row.deviceId)?.name ?? `#${row.deviceId}` }}</template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.batchSubmitted')" width="160"><template #default="{ row }">{{ time(row.submittedTs) }}</template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.batchReceived')" width="160"><template #default="{ row }">{{ time(row.receivedTs) }}</template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.batchCompleted')" width="160"><template #default="{ row }">{{ row.historyCompletedTs ? time(row.historyCompletedTs) : '—' }}</template></el-table-column>
+        <el-table-column :label="$t('gatewaysView.batchState')" min-width="110"><template #default="{ row }"><el-tag size="small" :type="batchStateType(row)">{{ batchStateLabel(row) }}</el-tag></template></el-table-column>
+      </el-table>
       <div class="toolbar" style="margin-top: 18px">
         <strong>{{ $t('gatewaysView.devicesCurrentlyAcquiredByGateway') }}</strong>
         <el-input
@@ -251,7 +355,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { gatewayApi, type GatewayInfo, type GatewayDevice, type GatewayDeadLetter, type GatewayDeadLetterPreview, type GatewayImpactInfo } from '../api/gateways'
+import { gatewayApi, type GatewayInfo, type GatewayDevice, type GatewayDeadLetter, type GatewayDeadLetterPreview, type GatewayImpactInfo, type GatewayStorageReport, type GatewayBatchTrace, type GatewayHostHealth, type GatewayKeyRotationInfo } from '../api/gateways'
 import { errorMessage } from '../api/http'
 import { downloadBlob, formatTime } from '../utils'
 import GatewayAssignmentDialog from '../components/GatewayAssignmentDialog.vue'
@@ -262,6 +366,7 @@ import { protocolLabel } from '../protocols'
 import { tr } from '../i18n'
 const route = useRoute(), router = useRouter(), centreUrl = `${location.origin}/`
 const rows = ref<GatewayInfo[]>([]), assigned = ref<GatewayDevice[]>([]), assignedGatewayId = ref<number | null>(null)
+const batches = ref<GatewayBatchTrace[]>([]), batchesGatewayId = ref<number | null>(null), batchLoading = ref(false), batchError = ref('')
 const keyword = ref(''), autoRefresh = ref(true)
 const loading = ref(false), deviceLoading = ref(false), busy = ref(false)
 const readError = ref(''), deviceError = ref(''), actionError = ref(''), copyError = ref(''), mutationError = ref(''), lastRead = ref(0)
@@ -296,6 +401,7 @@ const filteredAssigned = computed(() => {
 })
 // 只有当前详情网关自己的清单才能上屏，切换网关的瞬间不显示上一台设备。
 const visibleAssigned = computed(() => assignedGatewayId.value === detail.value?.id ? filteredAssigned.value : [])
+const visibleBatches = computed(() => batchesGatewayId.value === detail.value?.id ? batches.value : [])
 const estimatedNow = () => serverAtRead + Math.max(0, tick.value - refreshedAt)
 function age(ts?: number | null): string {
   if (!ts || ts <= 0) return ''
@@ -309,20 +415,108 @@ const confirmed = (gateway: GatewayInfo) => connected(gateway) && gateway.applie
 function connectionLabel(gateway: GatewayInfo): string { return !gateway.enabled ? tr('gatewaysView.disable') : stale.value ? tr('gatewaysView.refresh') : connected(gateway) ? tr('gatewaysView.connected') : tr('gatewaysView.notConnected') }
 function connectionType(gateway: GatewayInfo): 'info' | 'warning' | undefined { return !gateway.enabled ? 'info' : stale.value ? 'warning' : connected(gateway) ? undefined : 'warning' }
 function configurationLabel(gateway: GatewayInfo): string { return stale.value ? tr('gatewaysView.refresh') : confirmed(gateway) ? tr('gatewaysView.currentConfigConfirmed') : !gateway.appliedRevision ? tr('gatewaysView.notConfirmedYet') : gateway.appliedRevision !== gateway.currentRevision ? tr('gatewaysView.configPendingApply') : tr('gatewaysView.versionMatchesConnectionLost') }
+const healthFacetDefs: { key: keyof Omit<GatewayHostHealth, 'observedTs'>; title: string; short: string }[] = [
+  { key: 'processAlive', title: 'gatewaysView.facetProcessAlive', short: 'gatewaysView.facetProcessAliveShort' },
+  { key: 'configurationUsable', title: 'gatewaysView.facetConfigurationUsable', short: 'gatewaysView.facetConfigurationUsableShort' },
+  { key: 'acquisitionValid', title: 'gatewaysView.facetAcquisitionValid', short: 'gatewaysView.facetAcquisitionValidShort' },
+  { key: 'uploadSmooth', title: 'gatewaysView.facetUploadSmooth', short: 'gatewaysView.facetUploadSmoothShort' },
+  { key: 'commandDispatchAllowed', title: 'gatewaysView.facetCommandDispatchAllowed', short: 'gatewaysView.facetCommandDispatchAllowedShort' }
+]
+// 五态各自独立展示：进程活着、配置可用、采集有效、上传畅通、允许下发，任何一项不通过都带出自己的原因。
+function healthFacets(health: GatewayHostHealth) {
+  return healthFacetDefs.map(d => {
+    const facet = health[d.key]
+    return { key: d.key, title: tr(d.title), short: tr(d.short), ok: facet.ok, detail: facet.detail, type: facet.ok ? ('success' as const) : ('danger' as const) }
+  })
+}
+const rotationActive = (gateway: GatewayInfo) => !!gateway.keyRotation && gateway.keyRotation.phase !== 'none'
+function rotationPhaseLabel(phase: GatewayKeyRotationInfo['phase']): string {
+  return phase === 'pending' ? tr('gatewaysView.rotationPhasePending') : phase === 'expired' ? tr('gatewaysView.rotationPhaseExpired')
+    : phase === 'completed' ? tr('gatewaysView.rotationPhaseCompleted') : tr('gatewaysView.rotationPhaseNone')
+}
+function rotationType(phase: GatewayKeyRotationInfo['phase']): 'warning' | 'danger' | 'success' | 'info' {
+  return phase === 'expired' ? 'danger' : phase === 'pending' ? 'warning' : phase === 'completed' ? 'success' : 'info'
+}
+async function cancelRotation(gateway: GatewayInfo): Promise<void> {
+  if (busy.value) return
+  try {
+    await ElMessageBox.confirm(tr('gatewaysView.cancelKeyRotationConfirm', [gateway.id, gateway.name]), tr('gatewaysView.cancelKeyRotation'), { type: 'warning', confirmButtonText: tr('gatewaysView.confirmOperation') })
+  } catch { return }
+  const original = { ...gateway }; begin()
+  try {
+    await gatewayApi.cancelRotate(original)
+    if (alive) { actionError.value = ''; ElMessage.success(tr('gatewaysView.keyRotationCancelled')); await refresh(true) }
+  } catch (e) { if (alive) { ElMessage.error(uncertain(e)); await refresh(true) } }
+  finally { if (alive) busy.value = false }
+}
 function time(ts?: number | null): string { return ts && ts > 0 ? formatTime(ts) : tr('gatewaysView.notReported') }
 function bytes(value: number): string { return value < 1024 ? `${value} B` : value < 1048576 ? `${(value / 1024).toFixed(1)} KiB` : `${(value / 1048576).toFixed(1)} MiB` }
+function percent(value: number): string { return `${(value * 100).toFixed(1)}%` }
+function durationText(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000))
+  if (total < 60) return tr('gatewaysView.durationSecond', [total])
+  const days = Math.floor(total / 86400), hours = Math.floor(total % 86400 / 3600), minutes = Math.floor(total % 3600 / 60), seconds = total % 60
+  const parts: string[] = []
+  if (days) parts.push(tr('gatewaysView.durationDay', [days]))
+  if (hours) parts.push(tr('gatewaysView.durationHour', [hours]))
+  if (minutes && !days) parts.push(tr('gatewaysView.durationMinute', [minutes]))
+  if (!days && !hours && !minutes) parts.push(tr('gatewaysView.durationSecond', [seconds]))
+  return parts.join(' ')
+}
+function rate(value: number): string {
+  const abs = Math.abs(value)
+  const text = abs >= 1048576 ? `${(abs / 1048576).toFixed(2)} MiB/s` : abs >= 1024 ? `${(abs / 1024).toFixed(1)} KiB/s` : `${abs.toFixed(2)} B/s`
+  return value < 0 ? `-${text}` : text
+}
+function capacityLabel(level: GatewayStorageReport['level']): string {
+  return level === 'Full' ? tr('gatewaysView.capacityFull') : level === 'Warning' ? tr('gatewaysView.capacityWarning') : tr('gatewaysView.capacityNormal')
+}
+function capacityType(level: GatewayStorageReport['level']): 'success' | 'warning' | 'danger' {
+  return level === 'Full' ? 'danger' : level === 'Warning' ? 'warning' : 'success'
+}
+function reasonLabel(reason: string): string {
+  switch (reason) {
+    case 'queue_threshold': return tr('gatewaysView.reasonQueueThreshold')
+    case 'offline_duration_low': return tr('gatewaysView.reasonOfflineDurationLow')
+    case 'disk_low': return tr('gatewaysView.reasonDiskLow')
+    case 'spool_full': return tr('gatewaysView.reasonSpoolFull')
+    case 'storage_pause_active': return tr('gatewaysView.reasonStoragePauseActive')
+    default: return reason
+  }
+}
+function capacityReasons(report: GatewayStorageReport): string { return report.reasons.map(reasonLabel).join('; ') }
+function offlineEstimateLabel(report: GatewayStorageReport): string {
+  if (report.estimatedOfflineSeconds == null) return report.netBytesPerSecond <= 0 ? tr('gatewaysView.storageNoGrowth') : '—'
+  const limit = report.limitSource === 'disk' ? tr('gatewaysView.storageLimitDisk') : tr('gatewaysView.storageLimitQueue')
+  return tr('gatewaysView.storageOfflineFor', [durationText(report.estimatedOfflineSeconds * 1000), limit])
+}
+function pauseReasonLabel(reason: string): string {
+  return reason === 'queue_full' ? tr('gatewaysView.pauseReasonQueueFull')
+    : reason === 'storage_error' ? tr('gatewaysView.pauseReasonStorageError') : reason
+}
+function batchStateLabel(trace: GatewayBatchTrace): string {
+  return trace.historyCompletedTs != null ? tr('gatewaysView.batchStateCompleted')
+    : trace.deadLetteredTs != null ? tr('gatewaysView.batchStateDeadLetter')
+    : trace.failure ? tr('gatewaysView.batchStateRetrying') : tr('gatewaysView.batchStateReceived')
+}
+function batchStateType(trace: GatewayBatchTrace): 'success' | 'danger' | 'warning' | 'info' {
+  return trace.historyCompletedTs != null ? 'success' : trace.deadLetteredTs != null ? 'danger' : trace.failure ? 'warning' : 'info'
+}
 async function refresh(force = false, background = false): Promise<void> {
   if (!alive || busy.value && !force) return
   const current = ++generation; controller?.abort(); const request = controller = new AbortController()
   if (!background) loading.value = true
   const started = Date.now(), selected = detailId.value
   if (selected !== assignedGatewayId.value) { assigned.value = []; assignedGatewayId.value = null; deviceError.value = ''; deviceReadAt.value = 0 }
-  if (selected && !background) deviceLoading.value = true
-  // 网关列表与设备明细各自结算：任何一边失败都不影响另一边已经拿到的结果。
+  if (selected !== batchesGatewayId.value) { batches.value = []; batchesGatewayId.value = null; batchError.value = '' }
+  if (selected && !background) { deviceLoading.value = true; batchLoading.value = true }
+  // 网关列表、设备明细与批次三阶段各自结算：任何一边失败都不影响另一边已经拿到的结果。
   const listTask = gatewayApi.list(request.signal).then(list => ({ ok: true as const, list }), error => ({ ok: false as const, error }))
   const deviceTask = selected == null ? Promise.resolve(null) : gatewayApi.devices(selected, request.signal)
     .then(devices => ({ ok: true as const, devices }), error => ({ ok: false as const, error }))
-  const [listResult, deviceResult] = await Promise.all([listTask, deviceTask])
+  const batchTask = selected == null ? Promise.resolve(null) : gatewayApi.batches(selected, 50, request.signal)
+    .then(items => ({ ok: true as const, items }), error => ({ ok: false as const, error }))
+  const [listResult, deviceResult, batchResult] = await Promise.all([listTask, deviceTask, batchTask])
   if (!alive || current !== generation) return
   if (listResult.ok) {
     rows.value = listResult.list; readError.value = ''; lastRead.value = Date.now(); refreshedAt = Date.now()
@@ -338,9 +532,13 @@ async function refresh(force = false, background = false): Promise<void> {
       deviceReadAt.value = 0
     }
   }
-  if (!background) { loading.value = false; deviceLoading.value = false }
+  if (batchResult && selected === detailId.value) {
+    if (batchResult.ok) { batches.value = batchResult.items; batchesGatewayId.value = selected; batchError.value = '' }
+    else if (!request.signal.aborted) { batchError.value = errorMessage(batchResult.error, tr('gatewaysView.batchReadFailed')); batchesGatewayId.value = null }
+  }
+  if (!background) { loading.value = false; deviceLoading.value = false; batchLoading.value = false }
 }
-function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; deviceLoading.value = false; mutationError.value = '' }
+function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; deviceLoading.value = false; batchLoading.value = false; mutationError.value = '' }
 function openCreate(): void { editing.value = null; name.value = ''; mutationError.value = ''; editVisible.value = true }
 function openEdit(gateway: GatewayInfo): void { editing.value = { ...gateway }; name.value = gateway.name; mutationError.value = ''; editVisible.value = true }
 function uncertain(e: unknown): string { return tr('gatewaysView.refreshVerifyActualStateWill', [errorMessage(e)]) }
@@ -534,5 +732,11 @@ onBeforeUnmount(() => { alive = false; generation++; controller?.abort(); secret
 .digest { overflow-wrap: anywhere; font-size: 12px; user-select: all; }
 .danger-item { color: var(--el-color-danger); }
 .dead-letter { color: var(--el-color-danger); }
+.storage-brief { margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.storage-split { display: flex; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.storage-card { flex: 1 1 240px; padding: 8px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: var(--scada-radius-sm); display: flex; flex-direction: column; gap: 2px; }
+.health-brief { display: flex; flex-wrap: wrap; gap: 4px; }
+.health-grid { display: flex; gap: 8px; flex-wrap: wrap; }
+.health-card { flex: 1 1 150px; min-width: 150px; padding: 8px 10px; border: 1px solid var(--el-border-color-lighter); border-radius: var(--scada-radius-sm); display: flex; flex-direction: column; gap: 4px; }
 .payload { max-height: 420px; overflow: auto; margin: 12px 0 0; padding: 10px; background: var(--scada-panel-muted); border-radius: var(--scada-radius-sm); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

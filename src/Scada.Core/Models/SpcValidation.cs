@@ -11,6 +11,7 @@ public static class SpcValidation
         if (chart.AreaId <= 0) return "必须指定区域";
         if (chart.TagId <= 0) return "必须选择测点";
         if (!Enum.IsDefined(chart.ChartType)) return "控制图类型无效";
+        if (!Enum.IsDefined(chart.SamplingMode)) return "采样方式无效";
         if (chart.ChartType == SpcChartType.Individuals && chart.SubgroupSize != 1)
             return "单值移动极差图的子组大小必须为 1";
         if (chart.ChartType == SpcChartType.XbarR && chart.SubgroupSize is < 2 or > 10)
@@ -32,6 +33,7 @@ public static class SpcValidation
         if (chart.SpecUpperLimit is double upper && !double.IsFinite(upper)) return "规格上限无效";
         if (chart.SpecLowerLimit is double lower && !double.IsFinite(lower)) return "规格下限无效";
         if (chart.Description.Length > 500) return "控制图说明过长（最多 500 个字符）";
+        if (chart.ProcessVersion.Length > 100) return "工艺版本过长（最多 100 个字符）";
         return null;
     }
 }

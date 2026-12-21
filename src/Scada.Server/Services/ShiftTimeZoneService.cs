@@ -8,7 +8,8 @@ public sealed record ShiftTimeZoneView(
     string EffectiveDisplay,
     bool UsesServerLocal,
     bool Persisted,
-    IReadOnlyList<ShiftTimeZoneOption> Options);
+    IReadOnlyList<ShiftTimeZoneOption> Options,
+    long CalendarVersion = 0);
 
 public sealed record ShiftTimeZoneOption(string Id, string Display);
 
@@ -20,7 +21,7 @@ public sealed class ShiftTimeZoneService(FactoryCalendarService calendar)
     {
         var configured = calendar.ConfiguredId;
         var zone = calendar.Zone;
-        return new(configured, zone.Id, zone.DisplayName, configured is null, true, Options());
+        return new(configured, zone.Id, zone.DisplayName, configured is null, true, Options(), calendar.CalendarVersion);
     }
 
     public ShiftTimeZoneView Set(string? timeZone, string? updatedBy = null)

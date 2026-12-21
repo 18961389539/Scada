@@ -16,8 +16,11 @@ public sealed record CollectorErrorCounts(long Timeout, long Connection, long Pr
     public long Total => Timeout + Connection + Protocol + Authorization + Configuration + Io + Unknown;
 }
 
-public sealed record CollectorDiagnosticEvent(long Id, long Ts, string Level, string Kind, string Message, int? TagId = null);
-public sealed record CollectorPollSample(long Ts, double DurationMs, bool Success, int Good, int Bad, string? Error, CollectorErrorKind ErrorKind = CollectorErrorKind.None);
+public sealed record CollectorDiagnosticEvent(long Id, long Ts, string Level, string Kind, string Message, int? TagId = null, Guid? CommandId = null,
+    string? Category = null, DeviceErrorCause Cause = DeviceErrorCause.None);
+public sealed record CollectorStageMetrics(double QueueP95Ms, double TransportP95Ms, double DecodeP95Ms, double ReadbackP95Ms,
+    int QueueSamples = 0, int TransportSamples = 0, int DecodeSamples = 0, int ReadbackSamples = 0);
+public sealed record CollectorPollSample(long Ts, double DurationMs, bool Success, int Good, int Bad, string? Error, CollectorErrorKind ErrorKind = CollectorErrorKind.None, int IntervalMs = 0);
 public sealed record CollectorReadGroup(int Index, string Area, int? DbNumber, int? StartAddress, int Length, string Unit, IReadOnlyList<int> TagIds);
 public sealed record CollectorTagDiagnostic(int TagId, string Name, string Address, string DataType, double? RawValue,
     double? Value, TagQuality? Quality, long? Ts, long? SourceTs, long? LastGoodTs, long? AgeMs, bool Stale, string? Error);
@@ -26,12 +29,13 @@ public sealed record CollectorDiagnosticMetrics(long ConnectAttempts, long Conne
     long DegradedPolls, int ConsecutiveFailures, long? LastAttemptTs, long? LastSuccessTs, long? LastFailureTs, long? NextRetryTs,
     string? LastFailure, long CommandsSucceeded, long CommandsFailed, long CommandsExpired, long CommandsRejected,
     long? LastCommandTs, double LastPollMs, double WindowAvgMs, double WindowMaxMs, double WindowP95Ms, int WindowSamples,
-    CollectorErrorCounts? Errors = null, CollectorErrorKind LastErrorKind = CollectorErrorKind.None);
+    CollectorErrorCounts? Errors = null, CollectorErrorKind LastErrorKind = CollectorErrorKind.None, CollectorStageMetrics? Stages = null);
 public sealed record CollectorDeviceDiagnostics(int DeviceId, string Name, string Protocol, string Connection, string State,
     string Operation, int? OperationTagId, string? CurrentError, bool Enabled, bool ConfigurationPending, int ConfigVersion,
     long CapturedTs, long StartedTs, int PollIntervalMs, int TimeoutMs, long StaleAfterMs, int PendingCommands,
     int PointCount, CollectorQualityCounts Quality, CollectorDiagnosticMetrics Metrics, IReadOnlyList<CollectorReadGroup> ReadGroups,
-    IReadOnlyList<CollectorTagDiagnostic> Points, IReadOnlyList<CollectorDiagnosticEvent> Events, IReadOnlyList<CollectorPollSample> Samples, int? GatewayId = null, string? ConfigurationRevision = null);
+    IReadOnlyList<CollectorTagDiagnostic> Points, IReadOnlyList<CollectorDiagnosticEvent> Events, IReadOnlyList<CollectorPollSample> Samples, int? GatewayId = null, string? ConfigurationRevision = null,
+    DeviceErrorCause CurrentErrorCause = DeviceErrorCause.None);
 
 public sealed record CollectorDiagnosticQuery(int Page = 1, int PageSize = 100, string? Search = null, TagQuality? Quality = null, bool StaleOnly = false);
 public sealed record CollectorDiagnosticPage(CollectorDeviceDiagnostics Diagnostics, int Total, int Page, int PageSize);

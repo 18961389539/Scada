@@ -1,0 +1,667 @@
+{
+  "family": "soft-elements",
+  "note": "脱敏样本：汇川 / 信捷 / 台达软元件到 Modbus 区的映射、区首/区尾与跨区错误提示。期望值来自各厂商标准 Modbus 地址表，与 UI 组态提示保持同一份实现（TryMap）。",
+  "samples": [
+    {
+      "id": "inovance-h3u-d10-uint16",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "D10",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 10,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U D10（UInt16）→ HoldingRegister 10"
+    },
+    {
+      "id": "inovance-h3u-d10-float",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "D10",
+      "dataType": "Float",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 10,
+        "length": 2,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U D10（Float）→ HoldingRegister 10"
+    },
+    {
+      "id": "inovance-h3u-d10-bit3",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "D10.3",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 10,
+        "length": 1,
+        "bit": 3
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U D10.3（Bool）→ HoldingRegister 10"
+    },
+    {
+      "id": "inovance-h3u-x10-octal",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "X10",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 63496,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U X10（Bool）→ Coil 63496"
+    },
+    {
+      "id": "inovance-h3u-m8000-coil",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "M8000",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 8000,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U M8000（Bool）→ Coil 8000"
+    },
+    {
+      "id": "inovance-h3u-t0-current",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "T0",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 61440,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U T0（UInt16）→ HoldingRegister 61440"
+    },
+    {
+      "id": "inovance-h3u-m7680-gap",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "M7680",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "超出范围"
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U M7680（Bool）应被拒绝：超出范围"
+    },
+    {
+      "id": "inovance-h3u-d8512-last",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "D8512",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "超出范围"
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U D8512（UInt16）应被拒绝：超出范围"
+    },
+    {
+      "id": "inovance-h3u-x8-not-octal",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "X8",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "八进制"
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U X8（Bool）应被拒绝：八进制"
+    },
+    {
+      "id": "inovance-h3u-w0-absent",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "W0",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "没有 W 元件"
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U W0（Bool）应被拒绝：没有 W 元件"
+    },
+    {
+      "id": "inovance-h3u-t0-float-width",
+      "vendor": "Inovance",
+      "series": "H3U",
+      "nodeId": "T0",
+      "dataType": "Float",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "16 位"
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H3U T0（Float）应被拒绝：16 位"
+    },
+    {
+      "id": "inovance-h5u-b100-coil",
+      "vendor": "Inovance",
+      "series": "H5U",
+      "nodeId": "B100",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 12388,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H5U B100（Bool）→ Coil 12388"
+    },
+    {
+      "id": "inovance-h5u-d8000-last",
+      "vendor": "Inovance",
+      "series": "H5U",
+      "nodeId": "D8000",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "超出范围"
+      },
+      "protocol": "Inovance",
+      "description": "Inovance H5U D8000（UInt16）应被拒绝：超出范围"
+    },
+    {
+      "id": "inovance-am-mw100-float",
+      "vendor": "Inovance",
+      "series": "AM",
+      "nodeId": "MW100",
+      "dataType": "Float",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 100,
+        "length": 2,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance AM MW100（Float）→ HoldingRegister 100"
+    },
+    {
+      "id": "inovance-am-md20-int32",
+      "vendor": "Inovance",
+      "series": "AM",
+      "nodeId": "MD20",
+      "dataType": "Int32",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 40,
+        "length": 2,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance AM MD20（Int32）→ HoldingRegister 40"
+    },
+    {
+      "id": "inovance-am-qx0-0-coil",
+      "vendor": "Inovance",
+      "series": "AM",
+      "nodeId": "QX0.0",
+      "dataType": "Bool",
+      "writable": true,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 0,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Inovance",
+      "description": "Inovance AM QX0.0（Bool）→ Coil 0"
+    },
+    {
+      "id": "xinje-xd-d100-uint16",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "D100",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 100,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD D100（UInt16）→ HoldingRegister 100"
+    },
+    {
+      "id": "xinje-xd-d100-float",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "D100",
+      "dataType": "Float",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 100,
+        "length": 2,
+        "bit": null
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD D100（Float）→ HoldingRegister 100"
+    },
+    {
+      "id": "xinje-xd-d100-bit3",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "D100.3",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 100,
+        "length": 1,
+        "bit": 3
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD D100.3（Bool）→ HoldingRegister 100"
+    },
+    {
+      "id": "xinje-xd-m100-coil",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "M100",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 100,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD M100（Bool）→ Coil 100"
+    },
+    {
+      "id": "xinje-xd-y10-octal",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "Y10",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 24584,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD Y10（Bool）→ Coil 24584"
+    },
+    {
+      "id": "xinje-xd-td0-int16",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "TD0",
+      "dataType": "Int16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 32768,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD TD0（Int16）→ HoldingRegister 32768"
+    },
+    {
+      "id": "xinje-xd-x10000-ext-bank",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "X10000",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 20736,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD X10000（Bool）→ Coil 20736"
+    },
+    {
+      "id": "xinje-xd-d20480-last",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "D20480",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "超出范围"
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD D20480（UInt16）应被拒绝：超出范围"
+    },
+    {
+      "id": "xinje-xd-x8-not-octal",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "X8",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "八进制"
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD X8（Bool）应被拒绝：八进制"
+    },
+    {
+      "id": "xinje-xd-td0-float-width",
+      "vendor": "Xinje",
+      "series": "XD",
+      "nodeId": "TD0",
+      "dataType": "Float",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "16 位"
+      },
+      "protocol": "Xinje",
+      "description": "Xinje XD TD0（Float）应被拒绝：16 位"
+    },
+    {
+      "id": "delta-dvp-d100-uint16",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "D100",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 4196,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP D100（UInt16）→ HoldingRegister 4196"
+    },
+    {
+      "id": "delta-dvp-d100-float",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "D100",
+      "dataType": "Float",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 4196,
+        "length": 2,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP D100（Float）→ HoldingRegister 4196"
+    },
+    {
+      "id": "delta-dvp-d100-bit5",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "D100.5",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 4196,
+        "length": 1,
+        "bit": 5
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP D100.5（Bool）→ HoldingRegister 4196"
+    },
+    {
+      "id": "delta-dvp-d4096-jump",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "D4096",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 36864,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP D4096（UInt16）→ HoldingRegister 36864"
+    },
+    {
+      "id": "delta-dvp-x10-octal-discrete",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "X10",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "DiscreteInput",
+        "address": 1032,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP X10（Bool）→ DiscreteInput 1032"
+    },
+    {
+      "id": "delta-dvp-y10-octal-coil",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "Y10",
+      "dataType": "Bool",
+      "writable": true,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 1288,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP Y10（Bool）→ Coil 1288"
+    },
+    {
+      "id": "delta-dvp-m2000-jump",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "M2000",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 45520,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP M2000（Bool）→ Coil 45520"
+    },
+    {
+      "id": "delta-dvp-c200-int32",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "C200",
+      "dataType": "UInt32",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 3784,
+        "length": 2,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP C200（UInt32）→ HoldingRegister 3784"
+    },
+    {
+      "id": "delta-dvp-d10000-last",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "D10000",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "超出范围"
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP D10000（UInt16）应被拒绝：超出范围"
+    },
+    {
+      "id": "delta-dvp-x8-not-octal",
+      "vendor": "Delta",
+      "series": "DVP",
+      "nodeId": "X8",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "八进制"
+      },
+      "protocol": "Delta",
+      "description": "Delta DVP X8（Bool）应被拒绝：八进制"
+    },
+    {
+      "id": "delta-as-d100-uint16",
+      "vendor": "Delta",
+      "series": "AS",
+      "nodeId": "D100",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "HoldingRegister",
+        "address": 100,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta AS D100（UInt16）→ HoldingRegister 100"
+    },
+    {
+      "id": "delta-as-x0-1-discrete",
+      "vendor": "Delta",
+      "series": "AS",
+      "nodeId": "X0.1",
+      "dataType": "Bool",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "DiscreteInput",
+        "address": 24577,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta AS X0.1（Bool）→ DiscreteInput 24577"
+    },
+    {
+      "id": "delta-as-y0-1-coil",
+      "vendor": "Delta",
+      "series": "AS",
+      "nodeId": "Y0.1",
+      "dataType": "Bool",
+      "writable": true,
+      "expect": {
+        "ok": true,
+        "area": "Coil",
+        "address": 40961,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta AS Y0.1（Bool）→ Coil 40961"
+    },
+    {
+      "id": "delta-as-x1-word-input",
+      "vendor": "Delta",
+      "series": "AS",
+      "nodeId": "X1",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": true,
+        "area": "InputRegister",
+        "address": 32769,
+        "length": 1,
+        "bit": null
+      },
+      "protocol": "Delta",
+      "description": "Delta AS X1（UInt16）→ InputRegister 32769"
+    },
+    {
+      "id": "delta-as-x64-range",
+      "vendor": "Delta",
+      "series": "AS",
+      "nodeId": "X64",
+      "dataType": "UInt16",
+      "writable": false,
+      "expect": {
+        "ok": false,
+        "errorContains": "超出范围"
+      },
+      "protocol": "Delta",
+      "description": "Delta AS X64（UInt16）应被拒绝：超出范围"
+    }
+  ]
+}

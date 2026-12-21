@@ -46,6 +46,25 @@ public sealed class AuditOutboxHealthTests
     }
 
     [Fact]
+    public void WarningCarriesOldestPendingBacklogAgeAndCount()
+    {
+        var now = Scada.Core.Models.ScadaTime.NowMs();
+        var state = new AuditOutboxHealthState();
+        state.RecordBacklog(now - 12 * 60_000, 7);
+        state.RecordFailure(now, "database is locked");
+        state.RecordFailure(now, "database is locked");
+
+        var warning = Assert.Single(new AuditOutboxHealth(state).HealthWarnings());
+        Assert.Contains("积压 7 条", warning.Message);
+        Assert.Contains("最老一条写入于 12 分钟前", warning.Message);
+
+        state.RecordBacklog(0, 0);
+        var cleared = state.Snapshot();
+        Assert.Equal(0, cleared.PendingCount);
+        Assert.Equal(0, cleared.OldestPendingTs);
+    }
+
+    [Fact]
     public void TruncatesLongErrorsSoTheWarningStaysReadable()
     {
         var state = new AuditOutboxHealthState();

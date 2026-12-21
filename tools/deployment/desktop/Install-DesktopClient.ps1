@@ -9,7 +9,7 @@ param(
   [Parameter(Mandatory)][string]$PackagePath,
   [string]$InstallRoot,
   [ValidateSet('CurrentUser', 'AllUsers')][string]$Scope = 'CurrentUser',
-  [string]$Version = '1.1.0',
+  [string]$Version = '',
   [string]$TaskName = 'ScadaDesktop',
   [string]$ConfigPath,
   [string]$ProvisionConfig,
@@ -21,14 +21,26 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DesktopClient.Common.ps1')
 if ($Scope -eq 'AllUsers') { Assert-Admin }
-if (-not (Test-Path (Join-Path $PackagePath 'Scada.Desktop.exe'))) { throw "$PackagePath 不是桌面客户端发布目录" }
+# 先核对发布者、版本与哈希；校验失败时不改动安装目录和 current。
+$packageManifest = Test-DesktopPackage -PackagePath $PackagePath -ExpectedVersion $Version
+if ([string]::IsNullOrWhiteSpace($Version)) { $Version = [string]$packageManifest['version'] }
 
 $InstallRoot = Resolve-InstallRoot -InstallRoot $InstallRoot -Scope $Scope
 $release = Join-Path $InstallRoot "releases\$Version"
-if ($PSCmdlet.ShouldProcess($release, '复制客户端')) {
-  New-Item -ItemType Directory -Force -Path $release | Out-Null
-  Copy-Item -Path (Join-Path $PackagePath '*') -Destination $release -Recurse -Force
-  Set-CurrentRelease -InstallRoot $InstallRoot -Release $release
+$stage = Join-Path $InstallRoot ("releases\.staging-" + [Guid]::NewGuid().ToString('N'))
+try {
+  if ($PSCmdlet.ShouldProcess($release, '复制客户端')) {
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    Copy-Item -Path (Join-Path $PackagePath '*') -Destination $stage -Recurse -Force
+    # 复制后再核对一次，防止复制中断留下半套文件。
+    Test-DesktopPackage -PackagePath $stage -ExpectedVersion $Version | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path $release -Parent) | Out-Null
+    if (Test-Path -LiteralPath $release) { Remove-Item -LiteralPath $release -Recurse -Force }
+    Move-Item -LiteralPath $stage -Destination $release
+    Set-CurrentRelease -InstallRoot $InstallRoot -Release $release
+  }
+} finally {
+  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 $exe = Join-Path $InstallRoot 'current\Scada.Desktop.exe'

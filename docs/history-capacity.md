@@ -7,7 +7,9 @@
 外部接口新增 `downsampled` 和 `pointLimit` 字段，原有 `resolution`、`series` 保持不变。
 
 SQLite 趋势读取采用流式处理，不先把完整结果装入内存。按时间桶保留首尾、极小值和极大值；
-预算允许时每桶额外保留一条非 Good 质量采样。这是趋势预览，不能代替完整质量区间分析。
+每桶另外保留坏质量/仿真采样的首尾点，避免坏质量断段或单点短尖峰在抽稀中丢失。
+这是趋势预览，不能代替完整质量区间分析。前端图表按绘图区像素宽度再做一次保峰抽稀，
+已做像素抽稀后不再交给 LTTB 二次抽稀，缩放前后峰值都可查。报告接口保持精确统计。
 保留点数按所请求测点平均分配，稀疏测点未用完的预算不再转移到其他测点。
 历史连接使用 WAL 和独立连接缓存，避免共享缓存的表级读锁阻塞归档写入；
 持续读取仍可能延迟 WAL 检查点和空间回收，因此容量监测必须包含 WAL。
@@ -46,6 +48,42 @@ SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐�
   写库失败时批次转入 `_spool` 分段并 `fsync` 落盘，恢复后按原序补传，已持久化批次不丢失、不重复。
 - 主备复制的历史改写流同样在每次写入后随事务提交；备机落盘策略与主机一致。
 
+## 趋势缺口、归档语义与对账
+
+趋势与分析的缺口判断读取测点归档语义（`ArchiveMode`/`DataType`/`ArchivePeriodSec`/所属设备）：
+
+- 仅变化归档（`OnChange`，以及开关量即使配置周期也只在变化落库）不再按采样间距推断 `Missing`：
+  没有新采样视为保持，输出 `holds` 证据（值、起始采样时刻、区间、归档策略），同时扣除设备失联、
+  拒收/暂存丢弃、坏质量/仿真窗口；区间开始前最后一次采样也作为保持证据起点。
+- 设备离线报警（诊断类、设备级、`设备离线：` 开头）映射到该设备测点的 `Disconnected` 缺口，
+  趋势断线并标色，断线不会被恒定连线掩盖；`/api/history/analysis` 的有效覆盖时长与时间加权积分会扣除
+  失联、拒收、暂存丢弃与缺失区间。
+- 周期归档按 `ArchivePeriodSec` 的两倍推算允许间隔，超过才记 `Missing`。
+- 小时/5 分钟聚合桶读取统一使用半开区间 `[from, to)`；`GET /api/history/reconcile` 按同一工厂时区小时边界
+  逐桶比较原始聚合与已落库小时汇总（计数、坏质量/仿真计数、均/最小/最大），返回不一致桶与原因。
+- 聚合写入在同一事务内向聚合库 `AggregateState` 记录 `UpdatedTs`；跨班/日报/月报的 `coverage` 增加
+  `effectiveRatio`/`effectiveHours`（按有效样本占比折算），`aggregateUpdatedTs` 显示聚合更新时间。
+
+## 历史写入降级、内存上限与对账
+
+历史写入服务与采集链路隔离：采集经 `TryWrite` 投递，历史队列满时不会阻塞轮询；写入失败只影响历史链路并转为降级状态。
+
+| 配置 | 默认值 | 含义 |
+| --- | --- | --- |
+| `HistoryMemoryMaxRecords` | 100000 | 数据库与暂存同时不可写时内存缓冲的最大记录数 |
+| `HistoryMemoryMaxBytes` | 33554432 | 内存缓冲的估算字节上限（单样本按 48 字节 + 字符串 UTF-16 字节计） |
+| `ArchiveRetryBaseMs` | 1000 | 失败后首次重试延迟，之后按 2 的幂递增 |
+| `ArchiveRetryMaxMs` | 30000 | 重试延迟上限；成功后立即复位 |
+| `ArchiveDrainBudgetMs` | 1000 | 单次暂存补传/排空的时间预算，到点停在已完成批次之间 |
+
+- 退避期内新样本只进入内存缓冲（受记录数与字节上限约束），不会因每条新样本反复重试整批；退避到期或定时刷盘时才尝试写库/写暂存。
+- 溢出策略按点位重要性执行：关键点（所属设备 `Critical=true`，或存在启用中的 `Critical` 级报警规则）优先保留——缓冲满时先淘汰最旧普通点，仍不足才覆盖最旧关键点；普通点满时淘汰最旧普通点；缓冲全部为关键点时新普通点直接丢弃。每条被淘汰/丢弃的样本都以原始采样时间窗、条数和原因写入缺口日志（`history-loss.jsonl` 的 `Count` 与 `Detail`），不会无记录消失。
+- 暂存补传复用未完成的通道等待任务，并按 `ArchiveDrainBudgetMs` 分片排空；预算到点把剩余批次留在磁盘等下一周期，不记失败，也不阻止当前批次继续写入暂存。
+- 历史目录不可写时缺口日志仍保留在内存并累计 `PersistFailures`，目录恢复后自动补写，不因记录缺口失败而中断写入恢复。
+- 健康状态在持续降级时给出 `history_writer_degraded` 告警；诊断包 `health.json` 的 `historyWriter` 与 Prometheus 的 `scada_history_writer_*` 指标提供内存峰值、重试次数（含最近一分钟与单分钟峰值）、数据库/暂存失败数、排空预算暂停次数、恢复耗时与对账结果。
+- 对账口径：`Accepted = Stored（已入库） + PendingMemory（内存积压） + (PendingSpool - 启动基线)（磁盘暂存积压） + Lost（明确损失）`，差值为 `Unaccounted`，正常应为 0。`SpoolDroppedBatches` 只统计直接调用暂存拒收的次数；写入服务持有内存重试的样本由写入服务在真正丢弃时统一记账，避免重复计数。
+- 故障演练：`HistoryOutageResilienceTests` 用可控时钟模拟 30 分钟数据库与暂存目录同时不可写再恢复，校验内存峰值受上限约束、每分钟重试次数受退避约束、发布延迟不随历史故障放大、恢复时间与最终对账；另覆盖关键点优先溢出、单次排空时长预算、空闲通道等待任务复用、缺口日志不可写保留。
+
 ## 容量与告警
 
 系统健康页展示历史库、聚合库、WAL/SHM、暂存和其他文件的分项实际占用、独立历史磁盘可用量、
@@ -64,6 +102,18 @@ SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐�
 增长估算至少积累 5 分钟，使用最近最多约 24 小时目录净变化。没有正增长或有效磁盘信息时，
 预计天数为空；服务重启重新积累。其他程序写盘、WAL 检查点、保留清理和采样速率变化都会影响估算，
 它不是容量承诺或硬配额。所有 GB 按 1024³ 字节换算。
+
+容量预测同时计入备份暂存与恢复/演练所需的临时空间：
+
+- `historyCapacity.dataFootprintBytes`：历史目录合计 + 配置库/运行库（含 WAL/SHM）的体积，作为临时空间估算基数；
+- `backupStagingBytes`：备份暂存目录里的整份数据副本（约 1× 数据体积；加密/明文归档包另需压缩后的临时文件，通常更小）；
+- `restoreTempBytes`：恢复/演练解压目录（约 1× 数据体积；加密包另需解密后的临时 ZIP，通常更小）；
+- `tempSpaceBytes` = `backupStagingBytes` + `restoreTempBytes`；`tempSpaceOnHistoryDiskBytes` 是其中落在历史盘上的部分。
+
+`daysUntilDiskWarn` 与 `history_config_capacity_risk` 的磁盘预算都会先扣除 `tempSpaceOnHistoryDiskBytes`；历史盘可用量低于该预留时另产生 `history_temp_space_low`。
+是否计入历史盘取决于 `BackupRoot` 与系统临时目录所在卷：与历史目录同盘（或卷信息未知）才扣减，分盘部署时由各自磁盘核算，此时 `tempSpaceOnHistoryDiskBytes` 可小于 `tempSpaceBytes`。
+报表归档与密钥目录通常远小于历史，未计入该估算；报表归档很大的站点需按同等大小另行预留。对应指标新增
+`scada_history_data_footprint_bytes`、`scada_history_temp_space_bytes`、`scada_history_temp_space_on_history_disk_bytes`。
 
 Prometheus `/metrics` 新增 `scada_history_storage_bytes`、`scada_history_raw_bytes`、
 `scada_history_aggregate_bytes`、`scada_history_journal_bytes`、`scada_history_disk_free_bytes`、

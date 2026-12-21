@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { get } = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('./api/http', () => ({ http: { get } }))
 vi.mock('./i18n', () => ({ tr: (key: string) => key }))
-import { defaultOptions, ensureProtocolCatalog, parseOptions, protocolOptionsComplete, protocolCatalogError, resetProtocolCatalog, textProtocols } from './protocols'
+import { defaultOptions, ensureProtocolCatalog, parseOptions, protocolOptionsComplete, protocolCatalogError, protocolCapabilities, protocolCapability, protocolCapabilityError, refreshProtocolCapabilities, resetProtocolCatalog, textProtocols } from './protocols'
 const catalog = [{ value: 'BacnetIp', defaultPort: 47808, hostPort: true, credentials: false, fields: [{ key: 'deviceInstance', type: 'number' as const, default: -1, min: 0, max: 4194302 }], addressPlaceholder: '' }]
 beforeEach(() => { resetProtocolCatalog(); get.mockReset() })
 describe('protocol catalog recovery', () => {
@@ -36,5 +36,31 @@ describe('protocol catalog recovery', () => {
     expect(protocolOptionsComplete(def, { deviceInstance: 0 })).toBe(true)
     expect(protocolOptionsComplete(def, { deviceInstance: 0.5 })).toBe(false)
     expect(parseOptions(def, '{"deviceInstance":0}').deviceInstance).toBe(0)
+  })
+})
+
+describe('protocol capability levels', () => {
+  const capabilities = [
+    { protocol: 'ModbusTcp', configurable: true, driverInstalled: true, driverName: 'ModbusTcp', driverSource: 'builtin', onlineVerified: true, deviceCount: 2, verifiedDeviceCount: 1, lastVerifiedTs: 1700000000000 },
+    { protocol: 'Iec61850', configurable: true, driverInstalled: false, onlineVerified: false, deviceCount: 0, verifiedDeviceCount: 0 }
+  ]
+  it('refreshes and exposes configurable, driverInstalled and onlineVerified per protocol', async () => {
+    get.mockResolvedValueOnce({ data: capabilities })
+    await refreshProtocolCapabilities()
+    expect(protocolCapabilityError.value).toBe(false)
+    expect(protocolCapability('ModbusTcp')?.onlineVerified).toBe(true)
+    expect(protocolCapability('Iec61850')?.driverInstalled).toBe(false)
+  })
+  it('surfaces capability fetch failures instead of claiming readiness', async () => {
+    get.mockRejectedValueOnce(new Error('offline'))
+    await expect(refreshProtocolCapabilities()).rejects.toThrow('offline')
+    expect(protocolCapabilityError.value).toBe(true)
+    expect(protocolCapabilities.value).toEqual([])
+  })
+  it('clears capabilities on session reset', async () => {
+    get.mockResolvedValueOnce({ data: capabilities })
+    await refreshProtocolCapabilities()
+    resetProtocolCatalog()
+    expect(protocolCapabilities.value).toEqual([])
   })
 })

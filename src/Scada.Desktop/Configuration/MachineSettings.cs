@@ -39,4 +39,6 @@ internal sealed class InstallManifest
 {
     public string? ManagedAutostart { get; set; }
     public string? Version { get; set; }
+    public string? Scope { get; set; }
+    public string? InstallRoot { get; set; }
 }

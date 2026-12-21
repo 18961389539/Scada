@@ -17,13 +17,13 @@ namespace Scada.Engine.Reports;
 // ContainsEstimate 仅对计算快照列有意义：该列计入的周期里含估算（保持/按零）或跳过成分，报表据此在列上标注。
 public sealed record ReportColumnHeader(string Key, string Title, string? Unit, int Decimals, ReportColumnKind Kind, int? TagId = null, int? JobId = null, bool ContainsEstimate = false);
 public sealed record ReportRow(string Label, long From, long To, double?[] Values);
-public sealed record ReportColumnCoverage(string Key, double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours);
-public sealed record ReportRowCoverage(string Label, long From, long To, double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours);
-public sealed record ReportCoverage(double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours, IReadOnlyList<ReportColumnCoverage> Columns, IReadOnlyList<ReportRowCoverage> Rows)
+public sealed record ReportColumnCoverage(string Key, double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours, double? EffectiveRatio = null, double? EffectiveHours = null);
+public sealed record ReportRowCoverage(string Label, long From, long To, double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours, double? EffectiveRatio = null, double? EffectiveHours = null);
+public sealed record ReportCoverage(double Ratio, bool Incomplete, int ExpectedHours, int CoveredHours, IReadOnlyList<ReportColumnCoverage> Columns, IReadOnlyList<ReportRowCoverage> Rows, double? EffectiveRatio = null, double? EffectiveHours = null)
 {
-    public static ReportCoverage None { get; } = new(1, false, 0, 0, [], []);
+    public static ReportCoverage None { get; } = new(1, false, 0, 0, [], [], 1, 0);
 }
-public sealed record ReportTable(string Title, string PeriodKey, ReportPeriod Period, long From, long To, IReadOnlyList<ReportColumnHeader> Columns, IReadOnlyList<ReportRow> Rows, ReportRow Summary, long GeneratedTs, ReportCoverage? Coverage = null, IReadOnlyList<HistoryGap>? Gaps = null);
+public sealed record ReportTable(string Title, string PeriodKey, ReportPeriod Period, long From, long To, IReadOnlyList<ReportColumnHeader> Columns, IReadOnlyList<ReportRow> Rows, ReportRow Summary, long GeneratedTs, ReportCoverage? Coverage = null, IReadOnlyList<HistoryGap>? Gaps = null, long? AggregateUpdatedTs = null);
 public sealed class ReportTemplateException(string message) : Exception(message);
 
 public static class ReportCultures
@@ -236,13 +236,18 @@ public static class ReportMath
 // 报表计算：只读历史库、计算任务快照与报警表，结果为纯数据表；渲染（Excel/PDF）在服务端完成。
 public sealed class ReportBuilder(ReportService history, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider access, IDbContextFactory<RuntimeDbContext> runtimeFactory, Scada.Engine.Alarms.AlarmAnalyticsService? alarmAnalytics = null, Scada.Engine.Oee.OeeService? oeeService = null, IOptions<ScadaSettings>? settings = null)
 {
-    public async Task<ReportTable> BuildAsync(ReportTemplate template, string periodKey, long from, long to, TimeZoneInfo zone, CancellationToken ct)
+    public async Task<ReportTable> BuildAsync(ReportTemplate template, string periodKey, long from, long to, TimeZoneInfo zone, CancellationToken ct,
+        Action<int, string>? progress = null)
     {
+        ct.ThrowIfCancellationRequested();
+        progress?.Invoke(5, "building");
         var columns = ReportTemplates.Columns(template.ColumnsJson);
         var formulas = ReportTemplates.Validate(template, columns);
         var rows = ReportPeriods.Rows(template.Period, from, to, zone, ReportCultures.Display(settings?.Value.ReportLocale));
         var tagIds = columns.Where(c => c.TagId is int && c.Kind <= ReportColumnKind.TagSum).Select(c => c.TagId!.Value).Distinct().ToArray();
         var hourly = tagIds.Length == 0 ? [] : await history.HourlyAsync(tagIds, from, to, ct);
+        ct.ThrowIfCancellationRequested();
+        progress?.Invoke(25, "history");
         var hourlyByTag = hourly.GroupBy(point => point.TagId)
             .ToDictionary(group => group.Key, group => group.OrderBy(point => point.Ts).ToList());
 
@@ -379,12 +384,16 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
             }
         }
 
+        progress?.Invoke(45, "calculating");
         var result = new List<ReportRow>();
         foreach (var (label, rf, rt) in rows)
         {
+            ct.ThrowIfCancellationRequested();
             var values = columns.Select(c => Cell(c, rf, rt)).ToArray();
             ApplyFormulas(values); result.Add(new ReportRow(label, rf, rt, values));
         }
+        ct.ThrowIfCancellationRequested();
+        progress?.Invoke(75, "coverage");
         // 汇总行：均值按样本加权（用整期重新计算），极值取整期，差值/累计/快照/报警数求和，公式按汇总值再算。
         var summary = columns.Select(c => c.Kind switch
         {
@@ -401,7 +410,10 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
         var simulated = HistoryGapFinder.FromSimulatedAggregates(
             hourly.Where(p => averageTags.Contains(p.TagId) && !rawTagIds.Contains(p.TagId)), from, to, HistoryResolution.Hour);
         var gaps = HistoryGapFinder.Merge(HistoryGapFinder.FromSeries(gapSeries, from, to, HistoryResolution.Hour).Concat(simulated));
-        return new ReportTable(template.Name, periodKey, template.Period, from, to, headers, result, new ReportRow("合计/汇总", from, to, summary), ScadaTime.NowMs(), coverage, gaps);
+        var aggregateUpdatedTs = tagIds.Length == 0 ? null : await history.LatestAggregateUpdatedTsAsync(tagIds, from, to, ct);
+        ct.ThrowIfCancellationRequested();
+        progress?.Invoke(90, "table-ready");
+        return new ReportTable(template.Name, periodKey, template.Period, from, to, headers, result, new ReportRow("合计/汇总", from, to, summary), ScadaTime.NowMs(), coverage, gaps, aggregateUpdatedTs);
     }
 
     // 有样本小时数 / 周期小时数。缺测不改均值或积分公式，只把覆盖情况写入结果。
@@ -424,12 +436,29 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
             return Slice(hourlyByTag.GetValueOrDefault(tagId), p => p.Ts, rf, rt).Any(p => p.Count > 0);
         }
 
+        // 有效覆盖率：小时内有有效样本的比例。仅有坏质量/仿真样本或只有部分有效样本的小时按有效占比折算，
+        // 与 Covered（是否出现过有效样本）配合，避免“有一两个点就算整小时已覆盖”。
+        double EffectiveShare(ReportColumn column, long rf, long rt)
+        {
+            var tagId = column.TagId!.Value;
+            if (column.Kind is ReportColumnKind.TagDiff or ReportColumnKind.TagSum)
+                return Covered(column, rf, rt) ? 1d : 0d;
+            var rowsInHour = Slice(hourlyByTag.GetValueOrDefault(tagId), p => p.Ts, rf, rt)
+                .Where(p => p.Count > 0 || p.BadCount > 0 || p.SimulatedCount > 0).ToList();
+            if (rowsInHour.Count == 0) return 0d;
+            var good = rowsInHour.Sum(p => p.Count);
+            var total = rowsInHour.Sum(p => p.Count + p.BadCount + p.SimulatedCount);
+            return total <= 0 ? 0d : Math.Min(1d, good / (double)total);
+        }
+
         var columnCover = tagColumns.Select(c =>
         {
             var covered = hours.Count(h => Covered(c, h.From, h.To));
             var expected = hours.Count;
             var ratio = expected == 0 ? 1 : covered / (double)expected;
-            return new ReportColumnCoverage(c.Key, ratio, covered < expected, expected, covered);
+            var effectiveHours = Math.Round(hours.Sum(h => EffectiveShare(c, h.From, h.To)), 4);
+            var effectiveRatio = expected == 0 ? 1 : Math.Round(effectiveHours / expected, 6);
+            return new ReportColumnCoverage(c.Key, ratio, covered < expected, expected, covered, effectiveRatio, effectiveHours);
         }).ToList();
 
         var rowCover = rows.Select(r =>
@@ -438,13 +467,17 @@ public sealed class ReportBuilder(ReportService history, IDbContextFactory<Confi
             var expected = buckets.Count * tagColumns.Count;
             var covered = buckets.Sum(h => tagColumns.Count(c => Covered(c, h.From, h.To)));
             var ratio = expected == 0 ? 1 : covered / (double)expected;
-            return new ReportRowCoverage(r.Label, r.From, r.To, ratio, covered < expected, expected, covered);
+            var effectiveHours = Math.Round(buckets.Sum(h => tagColumns.Sum(c => EffectiveShare(c, h.From, h.To))), 4);
+            var effectiveRatio = expected == 0 ? 1 : Math.Round(effectiveHours / expected, 6);
+            return new ReportRowCoverage(r.Label, r.From, r.To, ratio, covered < expected, expected, covered, effectiveRatio, effectiveHours);
         }).ToList();
 
         var expectedHours = columnCover.Sum(c => c.ExpectedHours);
         var coveredHours = columnCover.Sum(c => c.CoveredHours);
         var ratio = expectedHours == 0 ? 1 : coveredHours / (double)expectedHours;
-        return new ReportCoverage(ratio, coveredHours < expectedHours, expectedHours, coveredHours, columnCover, rowCover);
+        var totalEffectiveHours = Math.Round(columnCover.Sum(c => c.EffectiveHours ?? 0), 4);
+        var effectiveRatio = expectedHours == 0 ? 1 : Math.Round(totalEffectiveHours / expectedHours, 6);
+        return new ReportCoverage(ratio, coveredHours < expectedHours, expectedHours, coveredHours, columnCover, rowCover, effectiveRatio, totalEffectiveHours);
     }
 
     private static List<T> Slice<T>(List<T>? items, Func<T, long> timestamp, long from, long to)

@@ -38,7 +38,7 @@ ENV
 fi
 
 sed -e "s#@PROGRAM@#$PREFIX/current#g" -e "s#@USER@#$RUN_USER#g" -e "s#@ENVFILE@#$ETC/scada.env#g" \
-  "$(dirname "$0")/scada.service" > "/etc/systemd/system/$SERVICE.service"
+  "$(dirname "$0")/scada.service" > "$SYSTEMD_DIR/$SERVICE.service"
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
 wait_healthy || die "服务未在 120 秒内就绪，查看 journalctl -u $SERVICE"

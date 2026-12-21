@@ -83,7 +83,10 @@ public sealed class DeviceDriverFactory : IDeviceDriverFactory
         throw new InvalidOperationException($"不支持设备协议 {device.Protocol}");
     }
 
-    /// <summary>内置驱动与外部插件的完整来源清单，含加载失败原因。</summary>
+    public DriverCapabilities GetCapabilities(Device device) =>
+        device.SimulationEnabled ? DriverCapabilityCatalog.For(device.Protocol) : _plugins.Capabilities(device.Protocol);
+
+    /// <summary>内置驱动与外部插件的完整来源清单，含加载失败原因与能力声明。</summary>
     public DriverPluginCatalogSnapshot Snapshot() =>
         _plugins.Snapshot(_builtIns.Select(x => (x.Key, x.Value.Name, "built-in")).ToList());
 }

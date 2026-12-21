@@ -29,6 +29,7 @@ const router = createRouter({
         { path: 'config/object-templates', component: () => import('../views/ObjectTemplatesView.vue'), meta: { title: tr('index.deviceObjectsTemplates'), policy: 'global-configure' } },
         { path: 'config/gateways', component: () => import('../views/GatewaysView.vue'), meta: { title: tr('index.collectionGateways'), policy: 'global-configure' } },
         { path: 'calc-jobs', component: () => import('../views/CalcJobsView.vue'), meta: { title: tr('index.calculationJobs') } },
+        { path: 'calculations/explain', component: () => import('../views/CalculationExplainView.vue'), meta: { title: tr('calculationExplain.title'), policy: 'any-view' } },
         { path: 'report-center', component: () => import('../views/ReportCenterView.vue'), meta: { title: tr('ux.reports.business') } },
         { path: 'config/calculations', component: () => import('../views/CalculationsView.vue'), meta: { title: tr('index.calculatedTags'), policy: 'any-configure' } },
         { path: 'config/oee', component: () => import('../views/OeeConfigView.vue'), meta: { title: tr('navMenu.oeeConfig'), policy: 'any-configure' } },
@@ -46,6 +47,7 @@ const router = createRouter({
           meta: { title: tr('index.realtime') }
         },
         { path: 'recipes', name: 'recipes', component: () => import('../views/RecipesView.vue'), meta: { title: tr('index.recipeManagement'), policy: 'any-view' } },
+        { path: 'recipes/downloads/:id', name: 'recipe-download-check', component: () => import('../views/RecipePartialCheckView.vue'), meta: { title: tr('recipesView.partialCheckTitle'), policy: 'any-view' } },
         { path: 'production/batches', name: 'production-batches', component: () => import('../views/ProductionBatchesView.vue'), meta: { title: tr('productionBatches.title'), policy: 'any-view' } },
         { path: 'traceability', name: 'traceability', component: () => import('../views/TraceabilityView.vue'), meta: { title: tr('traceability.title'), policy: 'any-view' } },
         { path: 'control', name: 'control', component: () => import('../views/ControlView.vue'), meta: { title: tr('index.operatingPermits'), policy: 'any-control' } },

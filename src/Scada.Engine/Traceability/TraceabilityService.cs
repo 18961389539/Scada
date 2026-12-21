@@ -14,7 +14,8 @@ using Scada.Engine.Control;
 namespace Scada.Engine.Traceability;
 
 public sealed record TraceabilityStatus(int JobId, string State, string? PendingSn, long? ScanExpiresTs, int? Reply, string? Error,
-    TraceabilityRunKind RunKind = TraceabilityRunKind.Normal, long? OriginalRecordId = null);
+    TraceabilityRunKind RunKind = TraceabilityRunKind.Normal, long? OriginalRecordId = null,
+    string? CycleNo = null, string? RawSn = null);
 
 public sealed class TraceabilityService(
     IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IConfigSnapshot config, IRealtimeCache cache,
@@ -26,7 +27,7 @@ public sealed class TraceabilityService(
     public const int MinDuplicateCheckWindowDays = 1;
     public const int MaxDuplicateCheckWindowDays = 3650;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Dictionary<int, (string Sn, long ExpiresTs, long Revision, TraceabilityRunKind RunKind, long? OriginalRecordId)> _scans = new();
+    private readonly Dictionary<int, (string Sn, string RawSn, string? CycleNo, long ExpiresTs, long Revision, TraceabilityRunKind RunKind, long? OriginalRecordId)> _scans = new();
     private readonly ConcurrentDictionary<int, TraceabilityStatus> _statuses = new();
     private bool _pendingLoaded;
 
@@ -39,7 +40,7 @@ public sealed class TraceabilityService(
     {
         var status = _statuses.GetValueOrDefault(id) ?? new(id, "idle", null, null, null, null);
         return status.ScanExpiresTs <= ScadaTime.NowMs()
-            ? status with { PendingSn = null, ScanExpiresTs = null, RunKind = TraceabilityRunKind.Normal, OriginalRecordId = null }
+            ? status with { PendingSn = null, ScanExpiresTs = null, RunKind = TraceabilityRunKind.Normal, OriginalRecordId = null, CycleNo = null, RawSn = null }
             : status;
     }
 
@@ -59,10 +60,14 @@ public sealed class TraceabilityService(
     }
 
     public Task<TraceabilityStatus> ScanAsync(int jobId, string sn, CancellationToken ct) =>
-        ScanAsync(jobId, sn, TraceabilityRunKind.Normal, null, ct);
+        ScanAsync(jobId, sn, TraceabilityRunKind.Normal, null, null, ct);
 
     public Task<TraceabilityStatus> ScanAsync(int jobId, string sn, TraceabilityRunKind runKind, long? originalRecordId, CancellationToken ct) =>
-        BindScanAsync(jobId, sn, TraceabilitySnSource.WebScan, null, runKind, originalRecordId, ct);
+        ScanAsync(jobId, sn, runKind, originalRecordId, null, ct);
+
+    public Task<TraceabilityStatus> ScanAsync(int jobId, string sn, TraceabilityRunKind runKind, long? originalRecordId,
+        string? cycleNo, CancellationToken ct) =>
+        BindScanAsync(jobId, sn, TraceabilitySnSource.WebScan, null, runKind, originalRecordId, cycleNo, ct);
 
     public Task<TraceabilityStatus> ReceiveScannerAsync(int jobId, string sn, TraceabilitySnSource source, long revision, CancellationToken ct) =>
         ReceiveScannerAsync(jobId, sn, source, revision, TraceabilityRunKind.Normal, null, ct);
@@ -72,11 +77,11 @@ public sealed class TraceabilityService(
     {
         if (source is not (TraceabilitySnSource.Tcp or TraceabilitySnSource.Serial))
             throw new InvalidOperationException($"扫码来源无效：{source}，只接受 TCP 或串口扫码器。");
-        return BindScanAsync(jobId, sn, source, revision, runKind, originalRecordId, ct);
+        return BindScanAsync(jobId, sn, source, revision, runKind, originalRecordId, null, ct);
     }
 
     private Task<TraceabilityStatus> BindScanAsync(int jobId, string sn, TraceabilitySnSource source, long? revision,
-        TraceabilityRunKind runKind, long? originalRecordId, CancellationToken ct) => ExclusiveAsync(async () =>
+        TraceabilityRunKind runKind, long? originalRecordId, string? cycleNo, CancellationToken ct) => ExclusiveAsync(async () =>
     {
         if (!role.IsActive) throw new InvalidOperationException(role.StandbyMessage);
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -90,27 +95,34 @@ public sealed class TraceabilityService(
             throw new InvalidOperationException($"追溯任务 #{jobId} 的上一次采集仍在等待 PLC 确认，暂不能接收新 SN。");
         if (_scans.TryGetValue(jobId, out var previous) && previous.ExpiresTs > ScadaTime.NowMs() && previous.Revision == job.Revision)
             throw new InvalidOperationException($"追溯任务 #{jobId} 已有待用 SN {previous.Sn}（有效至 {DateTimeOffset.FromUnixTimeMilliseconds(previous.ExpiresTs).ToLocalTime():HH:mm:ss}），请先清除再重新扫码。");
-        var value = TraceabilityCapture.ValidateSn(sn);
+        var parsedSn = TraceabilityCapture.NormalizeTextSn(sn);
+        var value = parsedSn.Normalized;
+        var rawSn = parsedSn.Raw;
+        var normalizedCycle = TraceabilityCapture.NormalizeCycleNo(cycleNo);
         if (!Enum.IsDefined(runKind)) throw new InvalidOperationException($"本次采集类型 {runKind} 无效。");
         if (runKind != TraceabilityRunKind.Normal)
         {
             if (originalRecordId is not long originalId)
                 throw new InvalidOperationException("返工/复测扫码必须选择同 SN 的原始采集记录。");
             var original = await runtime.TraceabilityRecords.AsNoTracking().SingleOrDefaultAsync(record => record.Id == originalId, ct);
-            if (original is null || original.Sn != value)
+            var originalSn = original is null ? null : string.IsNullOrEmpty(original.NormalizedSn) ? original.Sn : original.NormalizedSn;
+            if (original is null || originalSn != value)
                 throw new InvalidOperationException($"返工/复测的原记录 #{originalId} 不存在或与 SN {value} 不匹配。");
+            if (normalizedCycle is not null && !string.IsNullOrEmpty(original.CycleNo) && normalizedCycle == original.CycleNo)
+                throw new InvalidOperationException($"返工/复测必须使用新的工位循环号/设备事务号（原记录循环号为 {original.CycleNo}）。");
         }
         else
         {
             originalRecordId = null;
         }
         var expires = ScadaTime.NowMs() + job.ScanExpirySeconds * 1000L;
-        _scans[jobId] = (value, expires, job.Revision, runKind, originalRecordId);
-        await PersistPendingAsync(jobId, value, expires, job.Revision, runKind, originalRecordId, ct);
-        var status = new TraceabilityStatus(jobId, "ready", value, expires, null, null, runKind, originalRecordId);
+        _scans[jobId] = (value, rawSn, normalizedCycle, expires, job.Revision, runKind, originalRecordId);
+        await PersistPendingAsync(jobId, value, rawSn, normalizedCycle, expires, job.Revision, runKind, originalRecordId, ct);
+        var status = new TraceabilityStatus(jobId, "ready", value, expires, null, null, runKind, originalRecordId, normalizedCycle, rawSn);
         _statuses[jobId] = status;
         await LogScanEventAsync(job, value, TraceabilityScanEventKind.Received, runKind,
-            $"扫码到达，有效期至 {DateTimeOffset.FromUnixTimeMilliseconds(expires).ToLocalTime():yyyy-MM-dd HH:mm:ss}", ct);
+            $"扫码到达，有效期至 {DateTimeOffset.FromUnixTimeMilliseconds(expires).ToLocalTime():yyyy-MM-dd HH:mm:ss}" +
+            (normalizedCycle is null ? "" : $"，循环 {normalizedCycle}"), ct, normalizedCycle);
         return status;
     }, ct);
 
@@ -124,7 +136,7 @@ public sealed class TraceabilityService(
             await using var db = await factory.CreateDbContextAsync(ct);
             var job = await db.TraceabilityJobs.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id, ct);
             if (job is not null)
-                await LogScanEventAsync(job, pending.Sn, TraceabilityScanEventKind.Cleared, pending.RunKind, "人工清除待用 SN", ct);
+                await LogScanEventAsync(job, pending.Sn, TraceabilityScanEventKind.Cleared, pending.RunKind, "人工清除待用 SN", ct, pending.CycleNo);
         }
         return true;
     }, ct);
@@ -136,6 +148,7 @@ public sealed class TraceabilityService(
         _statuses[id] = status with
         {
             PendingSn = null, ScanExpiresTs = null, RunKind = TraceabilityRunKind.Normal, OriginalRecordId = null,
+            CycleNo = null, RawSn = null,
             State = status.State == "ready" ? "idle" : status.State
         };
     }
@@ -165,8 +178,9 @@ public sealed class TraceabilityService(
         var rows = await runtime.TraceabilityPendingScans.AsNoTracking().Where(row => row.ExpiresTs > now).ToListAsync(ct);
         foreach (var row in rows)
         {
-            _scans[row.JobId] = (row.Sn, row.ExpiresTs, row.Revision, row.RunKind, row.OriginalRecordId);
-            _statuses[row.JobId] = new TraceabilityStatus(row.JobId, "ready", row.Sn, row.ExpiresTs, null, null, row.RunKind, row.OriginalRecordId);
+            var rawSn = string.IsNullOrEmpty(row.RawSn) ? row.Sn : row.RawSn;
+            _scans[row.JobId] = (row.Sn, rawSn, row.CycleNo, row.ExpiresTs, row.Revision, row.RunKind, row.OriginalRecordId);
+            _statuses[row.JobId] = new TraceabilityStatus(row.JobId, "ready", row.Sn, row.ExpiresTs, null, null, row.RunKind, row.OriginalRecordId, row.CycleNo, rawSn);
         }
         var expired = await runtime.TraceabilityPendingScans.Where(row => row.ExpiresTs <= now).ToListAsync(ct);
         if (expired.Count > 0)
@@ -177,8 +191,8 @@ public sealed class TraceabilityService(
                 if (jobs.TryGetValue(row.JobId, out var job))
                     runtime.TraceabilityScanEvents.Add(new TraceabilityScanEvent
                     {
-                        JobId = job.Id, JobName = job.Name, AreaId = AreaOf(job), Sn = row.Sn, Kind = TraceabilityScanEventKind.Expired,
-                        RunKind = row.RunKind, Ts = now, Detail = "服务重启时发现待用 SN 已过期"
+                        JobId = job.Id, JobName = job.Name, AreaId = AreaOf(job), Sn = row.Sn, CycleNo = row.CycleNo,
+                        Kind = TraceabilityScanEventKind.Expired, RunKind = row.RunKind, Ts = now, Detail = "服务重启时发现待用 SN 已过期"
                     });
             runtime.TraceabilityPendingScans.RemoveRange(expired);
             await runtime.SaveChangesAsync(ct);
@@ -191,18 +205,18 @@ public sealed class TraceabilityService(
             : 0;
 
     private async Task LogScanEventAsync(TraceabilityJob job, string sn, TraceabilityScanEventKind kind,
-        TraceabilityRunKind runKind, string? detail, CancellationToken ct)
+        TraceabilityRunKind runKind, string? detail, CancellationToken ct, string? cycleNo = null)
     {
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         runtime.TraceabilityScanEvents.Add(new TraceabilityScanEvent
         {
-            JobId = job.Id, JobName = job.Name, AreaId = AreaOf(job), Sn = sn, Kind = kind, RunKind = runKind,
-            Ts = ScadaTime.NowMs(), Detail = detail
+            JobId = job.Id, JobName = job.Name, AreaId = AreaOf(job), Sn = sn, CycleNo = cycleNo, Kind = kind,
+            RunKind = runKind, Ts = ScadaTime.NowMs(), Detail = detail
         });
         await runtime.SaveChangesAsync(ct);
     }
 
-    private async Task PersistPendingAsync(int jobId, string sn, long expiresTs, long revision,
+    private async Task PersistPendingAsync(int jobId, string sn, string rawSn, string? cycleNo, long expiresTs, long revision,
         TraceabilityRunKind runKind, long? originalRecordId, CancellationToken ct)
     {
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -211,12 +225,13 @@ public sealed class TraceabilityService(
         {
             runtime.TraceabilityPendingScans.Add(new TraceabilityPendingScan
             {
-                JobId = jobId, Sn = sn, ExpiresTs = expiresTs, Revision = revision, RunKind = runKind, OriginalRecordId = originalRecordId
+                JobId = jobId, Sn = sn, RawSn = rawSn, CycleNo = cycleNo, ExpiresTs = expiresTs, Revision = revision,
+                RunKind = runKind, OriginalRecordId = originalRecordId
             });
         }
         else
         {
-            row.Sn = sn; row.ExpiresTs = expiresTs; row.Revision = revision;
+            row.Sn = sn; row.RawSn = rawSn; row.CycleNo = cycleNo; row.ExpiresTs = expiresTs; row.Revision = revision;
             row.RunKind = runKind; row.OriginalRecordId = originalRecordId;
         }
         await runtime.SaveChangesAsync(ct);
@@ -267,6 +282,16 @@ public sealed class TraceabilityService(
             errors.Add($"触发点 #{trigger.Id} 须可写、非 Bool、缩放系数 1、偏移 0，并能写入原始值 1、2、3。");
         var snTags = SnTags(job);
         var fields = Fields(job);
+        if (job.CycleTagId is int cycleTagId)
+        {
+            if (cycleTagId == trigger.Id || !config.TryGetTag(cycleTagId, out var cycleTag) ||
+                cycleTag.Kind != TagKind.Physical || cycleTag.DeviceId != deviceId)
+                errors.Add($"工位循环号/设备事务号点 #{cycleTagId} 必须属于触发点所在 PLC #{deviceId}，且不能是触发点本身。");
+            else if (cycleTag.DataType is TagDataType.Bool or TagDataType.String)
+                errors.Add($"工位循环号/设备事务号点 #{cycleTagId} 必须为数值测点。");
+            else if (snTags.Contains(cycleTagId))
+                errors.Add($"工位循环号/设备事务号点 #{cycleTagId} 不能与 SN 寄存器重复。");
+        }
         if (fields.Count is < 1 or > 64 || fields.Any(field => string.IsNullOrWhiteSpace(field.Name) || field.Name.Length > 100) || fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Count)
             errors.Add($"须配置 1～64 个数据字段，名称非空、不重复且不超过 100 个字符（当前 {fields.Count} 个）。");
         var outcomeMappings = fields.Select(field => field.OutcomeMapping).OfType<TraceabilityOutcomeMapping>().ToArray();
@@ -322,7 +347,7 @@ public sealed class TraceabilityService(
                 await DeletePendingAsync(stale.Key, ct);
                 if (jobs.FirstOrDefault(job => job.Id == stale.Key) is { } staleJob)
                     await LogScanEventAsync(staleJob, stale.Value.Sn, TraceabilityScanEventKind.Expired, stale.Value.RunKind,
-                        "待用 SN 已过期，未收到触发", ct);
+                        "待用 SN 已过期，未收到触发", ct, stale.Value.CycleNo);
             }
             foreach (var job in jobs)
             {
@@ -353,8 +378,79 @@ public sealed class TraceabilityService(
             {
                 pending.Reply = 3; pending.FailureKind = TraceabilityFailureKind.Interrupted;
                 pending.Error = $"采集在提交前中断（尝试 {pending.Id.ToString("N")[..8]}），不会自动重新采集。";
+                pending.Reason = string.IsNullOrEmpty(pending.Reason) ? "提交前中断" : pending.Reason;
                 await db.SaveChangesAsync(ct);
                 await runtime.SaveChangesAsync(ct);
+                await ReplyAsync(runtime, job, trigger, pending, ct);
+                return;
+            }
+            if (pending.Reply == 2)
+            {
+                var existing = pending.RecordId is long recordId
+                    ? await runtime.TraceabilityRecords.SingleOrDefaultAsync(record => record.Id == recordId, ct)
+                    : await runtime.TraceabilityRecords.SingleOrDefaultAsync(record => record.CycleId == pending.Id, ct);
+                if (existing is not null)
+                {
+                    if (pending.Kind == TraceabilityAttemptKind.ReplyRetry)
+                    {
+                        pending.RetryCount++;
+                        pending.Reason = $"回写应答第 {pending.RetryCount} 次重试";
+                        await runtime.SaveChangesAsync(ct);
+                        try { await ReplyAsync(runtime, job, trigger, pending, ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                        {
+                            pending.Error = $"回写应答重试失败：{ex.Message}";
+                            pending.Reason = $"第 {pending.RetryCount} 次重试失败：{ex.Message}";
+                            await runtime.SaveChangesAsync(ct);
+                            _statuses[job.Id] = new(job.Id, "awaitingReply", null, null, 2, pending.Error,
+                                TraceabilityRunKind.Normal, existing.OriginalRecordId, pending.CycleNo, pending.RawSn);
+                        }
+                        return;
+                    }
+                    // 首次入库后回写超时：保留原记录，新建同循环重试尝试并留下原因，便于看到两次尝试。
+                    var existingSnForRetry = string.IsNullOrEmpty(existing.NormalizedSn) ? existing.Sn : existing.NormalizedSn;
+                    if (_scans.TryGetValue(job.Id, out var queuedRetry) && queuedRetry.Revision == job.Revision &&
+                        queuedRetry.Sn == existingSnForRetry && queuedRetry.RunKind == existing.RunKind &&
+                        (string.IsNullOrEmpty(queuedRetry.CycleNo) || string.IsNullOrEmpty(existing.CycleNo) ||
+                         queuedRetry.CycleNo == existing.CycleNo))
+                    {
+                        _scans.Remove(job.Id);
+                        await DeletePendingAsync(job.Id, ct);
+                    }
+                    pending.ClosedTs = ScadaTime.NowMs();
+                    pending.FailureKind = TraceabilityFailureKind.AwaitingPlc;
+                    pending.Error ??= "回写应答超时，等待同循环重试";
+                    pending.Reason = string.IsNullOrEmpty(pending.Reason) ? "首次入库后回写应答超时" : pending.Reason;
+                    await runtime.SaveChangesAsync(ct);
+                    var normalizedSn = string.IsNullOrEmpty(pending.NormalizedSn) ? pending.Sn ?? existing.Sn : pending.NormalizedSn;
+                    var rawSn = string.IsNullOrEmpty(pending.RawSn) ? existing.RawSn : pending.RawSn;
+                    var retry = new TraceabilityAttempt
+                    {
+                        Id = Guid.NewGuid(), JobId = job.Id, JobName = job.Name, AreaId = device.AreaId, DeviceId = deviceId,
+                        Sn = normalizedSn, NormalizedSn = normalizedSn, RawSn = rawSn,
+                        SnPath = string.IsNullOrEmpty(pending.SnPath) ? existing.SnPath : pending.SnPath,
+                        CycleNo = string.IsNullOrEmpty(pending.CycleNo) ? existing.CycleNo : pending.CycleNo,
+                        Kind = TraceabilityAttemptKind.ReplyRetry,
+                        RetryOfAttemptId = pending.Id, RetryOfRecordId = existing.Id, RecordId = existing.Id,
+                        RetryCount = pending.RetryCount + 1,
+                        Reason = "首次入库后回写应答超时，同循环重试找回原记录",
+                        StartedTs = ScadaTime.NowMs(), Reply = 2
+                    };
+                    runtime.TraceabilityAttempts.Add(retry);
+                    await runtime.SaveChangesAsync(ct);
+                    _statuses[job.Id] = new(job.Id, "retrying", retry.Sn, null, 2, "回写应答超时，正在同循环重试",
+                        TraceabilityRunKind.Normal, existing.OriginalRecordId, retry.CycleNo, retry.RawSn);
+                    try { await ReplyAsync(runtime, job, trigger, retry, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        retry.Error = $"回写应答重试失败：{ex.Message}";
+                        retry.Reason = $"第 {retry.RetryCount} 次重试失败：{ex.Message}";
+                        await runtime.SaveChangesAsync(ct);
+                        _statuses[job.Id] = new(job.Id, "awaitingReply", null, null, 2, retry.Error,
+                            TraceabilityRunKind.Normal, existing.OriginalRecordId, retry.CycleNo, retry.RawSn);
+                    }
+                    return;
+                }
             }
             await ReplyAsync(runtime, job, trigger, pending, ct);
             return;
@@ -374,6 +470,8 @@ public sealed class TraceabilityService(
         if (validation.Count > 0) throw new InvalidOperationException(string.Join(" ", validation));
         var hasScan = _scans.Remove(job.Id, out var scanned) && scanned.ExpiresTs > now && scanned.Revision == job.Revision;
         var scan = hasScan ? scanned.Sn : null;
+        var scanRaw = hasScan ? scanned.RawSn : null;
+        var scanCycleNo = hasScan ? scanned.CycleNo : null;
         var runKind = hasScan ? scanned.RunKind : TraceabilityRunKind.Normal;
         var originalRecordId = hasScan ? scanned.OriginalRecordId : null;
         if (scan is not null)
@@ -381,14 +479,29 @@ public sealed class TraceabilityService(
             await DeletePendingAsync(job.Id, ct);
             runtime.TraceabilityScanEvents.Add(new TraceabilityScanEvent
             {
-                JobId = job.Id, JobName = job.Name, AreaId = device.AreaId, Sn = scan, Kind = TraceabilityScanEventKind.Triggered,
-                RunKind = runKind, Ts = now, Detail = $"触发点 #{trigger.Id} 收到上升沿，开始采集"
+                JobId = job.Id, JobName = job.Name, AreaId = device.AreaId, Sn = scan, CycleNo = scanCycleNo,
+                Kind = TraceabilityScanEventKind.Triggered, RunKind = runKind, Ts = now,
+                Detail = $"触发点 #{trigger.Id} 收到上升沿，开始采集" + (string.IsNullOrEmpty(scanCycleNo) ? "" : $"，循环 {scanCycleNo}")
             });
         }
         var attempt = new TraceabilityAttempt
         {
             Id = Guid.NewGuid(), JobId = job.Id, JobName = job.Name, AreaId = device.AreaId, DeviceId = deviceId,
-            Sn = scan, StartedTs = now
+            Sn = scan, NormalizedSn = scan ?? "", RawSn = hasScan ? scanRaw ?? scan ?? "" : "",
+            SnPath = hasScan ? "Text" : "", CycleNo = scanCycleNo ?? "",
+            Kind = runKind switch
+            {
+                TraceabilityRunKind.Rework => TraceabilityAttemptKind.Rework,
+                TraceabilityRunKind.Retest => TraceabilityAttemptKind.Retest,
+                _ => TraceabilityAttemptKind.Capture
+            },
+            Reason = runKind switch
+            {
+                TraceabilityRunKind.Rework => "返工新循环",
+                TraceabilityRunKind.Retest => "复测新循环",
+                _ => ""
+            },
+            StartedTs = now
         };
         runtime.TraceabilityAttempts.Add(attempt);
         try { await runtime.SaveChangesAsync(ct); }
@@ -400,12 +513,73 @@ public sealed class TraceabilityService(
             logger.LogError(ex, "Cannot start traceability capture for job {JobId} because its database is unavailable", job.Id);
             return;
         }
-        _statuses[job.Id] = new(job.Id, "capturing", null, null, null, null);
+        _statuses[job.Id] = new(job.Id, "capturing", null, null, null, null, runKind, originalRecordId, scanCycleNo, scanRaw);
         var result = await TraceabilityCapture.RunAsync(async token =>
         {
             var fields = Fields(job);
             var snIds = job.SnSource == TraceabilitySnSource.Plc ? SnTags(job) : [];
-            var ids = fields.Select(field => field.TagId).Concat(snIds).Append(trigger.Id).Distinct().ToArray();
+            var cycleNo = "";
+            if (job.CycleTagId is int configuredCycleTag)
+            {
+                var cycleValue = (await collector.ReadAsync(deviceId, [configuredCycleTag], token)).Single();
+                if (cycleValue.Quality != TagQuality.Good || !double.IsFinite(cycleValue.Value))
+                    throw new IOException($"工位循环号/设备事务号点 #{configuredCycleTag} 质量为 {cycleValue.Quality} 或数值无效。");
+                TraceabilityCapture.EnsureOfficial([cycleValue], job.AllowSimulated);
+                cycleNo = TraceabilityCapture.FormatCycleNo(cycleValue.Value);
+            }
+            else if (!string.IsNullOrWhiteSpace(scanCycleNo))
+            {
+                cycleNo = TraceabilityCapture.NormalizeCycleNo(scanCycleNo) ?? "";
+            }
+            TraceabilitySnResult? preReadSn = null;
+            if (cycleNo.Length > 0)
+            {
+                preReadSn = job.SnSource == TraceabilitySnSource.Plc
+                    ? null
+                    : TraceabilityCapture.NormalizeTextSn(scanRaw ?? scan);
+                var existing = await runtime.TraceabilityRecords.AsNoTracking()
+                    .Where(record => record.JobId == job.Id && record.CycleNo == cycleNo)
+                    .OrderByDescending(record => record.Id).FirstOrDefaultAsync(token);
+                if (existing is not null)
+                {
+                    var existingSn = string.IsNullOrEmpty(existing.NormalizedSn) ? existing.Sn : existing.NormalizedSn;
+                    if (preReadSn is not null && existingSn != preReadSn.Normalized || existing.RunKind != runKind)
+                        throw new TraceabilityFailureException(TraceabilityFailureKind.Duplicate,
+                            $"工位循环号/设备事务号 {cycleNo} 已用于记录 #{existing.Id}（SN {existing.Sn}，类型 {existing.RunKind}），不能作为新的采集提交。", existing.Id);
+                    // 相同循环重试：仅校验触发仍在请求状态，不重复读取参数/不重复入库。
+                    var triggerValue = (await collector.ReadAsync(deviceId, [trigger.Id], token)).Single();
+                    if (triggerValue.Quality != TagQuality.Good || !double.IsFinite(triggerValue.Value))
+                        throw new IOException($"采集点 #{trigger.Id} 缺失、质量为非 Good 或数值无效。");
+                    if (triggerValue.Value != 1)
+                        throw new IOException($"PLC 已撤回采集请求：触发点 #{trigger.Id} 当前值为 {triggerValue.Value}，不再是 1。");
+                    TraceabilityCapture.EnsureOfficial([triggerValue], job.AllowSimulated);
+                    if (preReadSn is not null)
+                    {
+                        attempt.Sn = preReadSn.Normalized;
+                        attempt.RawSn = preReadSn.Raw;
+                        attempt.NormalizedSn = preReadSn.Normalized;
+                        attempt.SnPath = preReadSn.Path;
+                    }
+                    else
+                    {
+                        attempt.Sn = existingSn;
+                        attempt.RawSn = string.IsNullOrEmpty(existing.RawSn) ? existing.Sn : existing.RawSn;
+                        attempt.NormalizedSn = existingSn;
+                        attempt.SnPath = string.IsNullOrEmpty(existing.SnPath) ? "Numeric" : existing.SnPath;
+                    }
+                    attempt.CycleNo = cycleNo;
+                    attempt.Kind = TraceabilityAttemptKind.Retry;
+                    attempt.RetryOfAttemptId = existing.CycleId;
+                    attempt.RetryOfRecordId = existing.Id;
+                    attempt.RecordId = existing.Id;
+                    attempt.Reply = 2;
+                    attempt.Reason = $"相同循环 {cycleNo} 重试，找回原记录 #{existing.Id}";
+                    throw new TraceabilityCycleReuseException(existing);
+                }
+            }
+            var idList = fields.Select(field => field.TagId).Concat(snIds).ToList();
+            idList.Add(trigger.Id);
+            var ids = idList.Distinct().ToArray();
             var values = (await collector.ReadAsync(deviceId, ids, token)).ToDictionary(value => value.TagId);
             foreach (var id in ids)
                 if (!values.TryGetValue(id, out var value) || value.Quality != TagQuality.Good || !double.IsFinite(value.Value))
@@ -413,10 +587,15 @@ public sealed class TraceabilityService(
             if (values[trigger.Id].Value != 1)
                 throw new IOException($"PLC 已撤回采集请求：触发点 #{trigger.Id} 当前值为 {values[trigger.Id].Value}，不再是 1。");
             TraceabilityCapture.EnsureOfficial(values.Values, job.AllowSimulated);
-            var sn = job.SnSource == TraceabilitySnSource.Plc
-                ? TraceabilityCapture.ReadSn(snIds.Select(id => values[id]).ToArray(), job.SnFormat)
-                : TraceabilityCapture.ValidateSn(scan);
+            var snResult = job.SnSource == TraceabilitySnSource.Plc
+                ? TraceabilityCapture.ReadSnResult(snIds.Select(id => values[id]).ToArray(), job.SnFormat)
+                : preReadSn ?? TraceabilityCapture.NormalizeTextSn(scanRaw ?? scan);
+            var sn = snResult.Normalized;
             attempt.Sn = sn;
+            attempt.RawSn = snResult.Raw;
+            attempt.NormalizedSn = sn;
+            attempt.SnPath = snResult.Path;
+            attempt.CycleNo = cycleNo;
             var simulated = values.Values.Any(value => value.Simulated);
             long? duplicateOfRecordId = null;
             if (job.DuplicateCheckEnabled && runKind == TraceabilityRunKind.Normal)
@@ -440,6 +619,7 @@ public sealed class TraceabilityService(
             return new TraceabilityRecord
             {
                 CycleId = attempt.Id, JobId = job.Id, JobName = job.Name, AreaId = device.AreaId, Sn = sn,
+                RawSn = snResult.Raw, NormalizedSn = sn, SnPath = snResult.Path, CycleNo = cycleNo,
                 Ts = ScadaTime.NowMs(), SampledTs = sampledTs == 0 ? null : sampledTs,
                 ValuesJson = JsonSerializer.Serialize(payload, Json),
                 Outcome = payload.SingleOrDefault(value => value.Outcome.HasValue)?.Outcome ?? TraceabilityOutcome.NotEvaluated,
@@ -453,6 +633,8 @@ public sealed class TraceabilityService(
             try
             {
                 await db.SaveChangesAsync(token);
+                await runtime.SaveChangesAsync(token);
+                attempt.RecordId = record.Id;
                 await runtime.SaveChangesAsync(token);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -479,8 +661,18 @@ public sealed class TraceabilityService(
             try { await runtime.SaveChangesAsync(ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "Failed to persist traceability failure for job {JobId} attempt {AttemptId}", job.Id, attempt.Id); }
         }
+        else if (result.ReplyError is not null)
+        {
+            attempt.Error = attempt.Kind == TraceabilityAttemptKind.Retry
+                ? $"相同循环重试回写应答超时：{result.ReplyError}"
+                : $"首次入库后回写应答超时：{result.ReplyError}";
+            attempt.FailureKind = TraceabilityFailureKind.AwaitingPlc;
+            attempt.Reason = attempt.Error;
+            try { await runtime.SaveChangesAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "Failed to persist traceability reply timeout for job {JobId} attempt {AttemptId}", job.Id, attempt.Id); }
+        }
         _statuses[job.Id] = new(job.Id, result.ReplyError is not null ? "awaitingReply" : result.Reply == 2 ? "completed" : "failed",
-            null, null, result.Reply, result.ReplyError ?? result.Error);
+            null, null, result.Reply, result.ReplyError ?? result.Error, runKind, originalRecordId, attempt.CycleNo, attempt.RawSn);
     }
 
     private async Task ReplyAsync(RuntimeDbContext runtime, TraceabilityJob job, Tag trigger, TraceabilityAttempt attempt, CancellationToken ct)
@@ -492,14 +684,18 @@ public sealed class TraceabilityService(
             throw new IOException($"触发点 #{trigger.Id} 在确认前变为 {feedback.Value}（期望 {attempt.Reply} 或 1），待确认结果需人工核对。");
         if (feedback.Value == 1)
         {
-            var result = await WriteReplyAsync(trigger, attempt.Reply, attempt.Id, ct);
+            var result = await WriteReplyAsync(trigger, attempt.Reply, attempt.Id, ct, attempt.CycleNo);
             if (!result.Success) throw new IOException($"向触发点 #{trigger.Id} 写入应答 {attempt.Reply} 失败：{result.Message}");
         }
         attempt.Acknowledged = true; attempt.ClosedTs = ScadaTime.NowMs();
-        var record = await runtime.TraceabilityRecords.SingleOrDefaultAsync(record => record.CycleId == attempt.Id, ct);
+        if (attempt.Reply == 2) attempt.Error = null;
+        var record = attempt.RecordId is long recordId
+            ? await runtime.TraceabilityRecords.SingleOrDefaultAsync(row => row.Id == recordId, ct)
+            : await runtime.TraceabilityRecords.SingleOrDefaultAsync(row => row.CycleId == attempt.Id, ct);
         if (record is not null) record.Acknowledged = true;
         await runtime.SaveChangesAsync(ct);
-        _statuses[job.Id] = new(job.Id, attempt.Reply == 2 ? "completed" : "failed", null, null, attempt.Reply, attempt.Error);
+        _statuses[job.Id] = new(job.Id, attempt.Reply == 2 ? "completed" : "failed", null, null, attempt.Reply, attempt.Error,
+            TraceabilityRunKind.Normal, record?.OriginalRecordId, attempt.CycleNo, attempt.RawSn);
     }
 
     /// <summary>同一尝试、同一应答码始终得到同一命令号，重试不会再写一次。</summary>
@@ -511,9 +707,10 @@ public sealed class TraceabilityService(
     }
 
     // 追溯应答走控制闭环：挂牌或就地时拒绝并留下审计，命令号保持幂等，服务来源写入现场。
-    private Task<ControlSubmissionResult> WriteReplyAsync(Tag trigger, int reply, Guid attemptId, CancellationToken ct) =>
+    private Task<ControlSubmissionResult> WriteReplyAsync(Tag trigger, int reply, Guid attemptId, CancellationToken ct, string? cycleNo = null) =>
         commands.SubmitAsync(new ControlSubmission(
             trigger.Id, reply, new ControlActor(null, "traceability"), ControlOrigin.Traceability,
-            $"追溯应答 {reply}", Confirmed: true, RequestId: TraceabilityCommandId(attemptId, reply), Service: true), ct);
+            string.IsNullOrWhiteSpace(cycleNo) ? $"追溯应答 {reply}" : $"追溯应答 {reply}（循环 {cycleNo}）",
+            Confirmed: true, RequestId: TraceabilityCommandId(attemptId, reply), Service: true), ct);
 
 }

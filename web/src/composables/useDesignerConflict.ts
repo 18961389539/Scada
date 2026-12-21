@@ -3,6 +3,7 @@ import { screenApi } from '../api/screens'
 import { errorMessage } from '../api/http'
 import { cleanNode, palette } from '../screens/model'
 import type { ScreenDetail, ScreenDocument, ScreenNode } from '../screens/model'
+import { controlActionChanged, hasControlAction } from '../screens/controlActions'
 import { tr } from '../i18n'
 
 export interface ConflictRow { key: string; nodeId: string; kind: 'local' | 'server' | 'modified'; label: string; keep: boolean; choice: 'local' | 'server' | '' }
@@ -28,7 +29,7 @@ export function useDesignerConflict(options: ConflictOptions) {
   const conflictRows = computed(() => conflict.value?.rows ?? [])
   const conflictNeedsChoice = computed(() => conflictRows.value.some(row => row.kind === 'modified' && !row.choice))
   const publishDiffVisible = ref(false)
-  const publishDiff = ref<{ added: string[]; removed: string[]; changed: string[] }>({ added: [], removed: [], changed: [] })
+  const publishDiff = ref<{ added: string[]; removed: string[]; changed: string[]; actionChanged: string[] }>({ added: [], removed: [], changed: [], actionChanged: [] })
   const publishDiffExtra = computed(() => Math.max(0, publishDiff.value.added.length + publishDiff.value.removed.length + publishDiff.value.changed.length - 24))
   let publishDiffResolve: ((accepted: boolean) => void) | null = null
   let publishDiffSettled = false
@@ -98,17 +99,27 @@ export function useDesignerConflict(options: ConflictOptions) {
     void options.save()
   }
 
-  function diffLabels(local: ScreenDocument, remote: ScreenDocument): { added: string[]; removed: string[]; changed: string[] } {
+  // 比较发布版本时，控制动作（供下发的主动作与设备面板命令）的新增、删除或改值单独归入 actionChanged，
+  // 便于在发布前差异与版本对比里优先、显著地呈现。
+  function diffLabels(local: ScreenDocument, remote: ScreenDocument): { added: string[]; removed: string[]; changed: string[]; actionChanged: string[] } {
     const left = new Map(local.nodes.map(node => [node.id, node])), right = new Map(remote.nodes.map(node => [node.id, node]))
-    const added: string[] = [], removed: string[] = [], changed: string[] = []
+    const added: string[] = [], removed: string[] = [], changed: string[] = [], actionChanged: string[] = []
     for (const [nodeId, node] of left) {
       const other = right.get(nodeId)
-      if (!other) added.push(conflictLabel(node))
-      else if (!sameNode(node, other)) changed.push(conflictLabel(node))
+      if (!other) {
+        added.push(conflictLabel(node))
+        if (hasControlAction(node)) actionChanged.push(conflictLabel(node))
+      } else if (!sameNode(node, other)) {
+        changed.push(conflictLabel(node))
+        if (controlActionChanged(other, node)) actionChanged.push(conflictLabel(node))
+      }
     }
-    for (const [nodeId, node] of right) if (!left.has(nodeId)) removed.push(conflictLabel(node))
+    for (const [nodeId, node] of right) if (!left.has(nodeId)) {
+      removed.push(conflictLabel(node))
+      if (hasControlAction(node)) actionChanged.push(conflictLabel(node))
+    }
     if (local.width !== remote.width || local.height !== remote.height || local.background !== remote.background) changed.push(tr('screenDesignerView.canvas'))
-    return { added, removed, changed }
+    return { added, removed, changed, actionChanged }
   }
   function settlePublishDiff(accepted: boolean): void {
     if (publishDiffSettled) return

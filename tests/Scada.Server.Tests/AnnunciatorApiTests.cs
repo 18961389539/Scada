@@ -105,6 +105,73 @@ public sealed class AnnunciatorApiTests : IClassFixture<AuthorizationTests.Site>
     }
 
     [Fact]
+    public async Task TestSoundSilenceAndAlarmAckKeepSeparateAuditsAndSilenceShowsScopeAndRemaining()
+    {
+        var (horn, red, deviceId) = await EnsureWritableTagsAsync();
+        var name = "AnnAudit-" + Guid.NewGuid().ToString("N")[..6];
+        var body = new
+        {
+            name, areaId = _site.AreaA, enabled = true, latchMode = "Follow", silenceMinutes = 5,
+            flashOnMs = 400, flashOffMs = 400, criticalFlashOnMs = 200, criticalFlashOffMs = 200, browserSound = true,
+            outputs = new object[]
+            {
+                new { kind = "Horn", tagId = horn, activeValue = 1.0, inactiveValue = 0.0, enabled = true },
+                new { kind = "TowerRed", tagId = red, activeValue = 1.0, inactiveValue = 0.0, enabled = true }
+            },
+            levels = Array.Empty<object>()
+        };
+        var cfg = await _site.ClientAsync("cfgA");
+        var op = await _site.ClientAsync("opA");
+        var id = (await Json(await cfg.PostAsJsonAsync("/api/annunciators", body))).GetProperty("id").GetInt32();
+        int alarmId;
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+        {
+            var alarm = new AlarmEvent { TagId = horn, DeviceId = deviceId, Level = AlarmLevel.Critical, Value = 1, StartTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Message = "audit-alarm" };
+            runtime.AlarmEvents.Add(alarm); await runtime.SaveChangesAsync(); alarmId = alarm.Id;
+        }
+
+        // 试响与消音都是声光操作，不是报警确认。
+        Assert.Equal(HttpStatusCode.OK, (await op.PostAsync($"/api/annunciators/{id}/test", null)).StatusCode);
+        var silenced = await Json(await op.PostAsJsonAsync($"/api/annunciators/{id}/silence", new { minutes = 2, reason = "巡检" }));
+        Assert.True(silenced.GetProperty("silenced").GetBoolean());
+        var remaining = silenced.GetProperty("silenceRemainingMs").GetInt64();
+        Assert.InRange(remaining, 1, 120_000);
+        Assert.True(silenced.GetProperty("silenceStartedTs").GetInt64() > 0);
+        var scope = silenced.GetProperty("silenceScope").GetString();
+        Assert.Contains(name, scope);
+        Assert.Equal("opA", silenced.GetProperty("silenceByUser").GetString());
+        Assert.Equal("巡检", silenced.GetProperty("silenceReason").GetString());
+
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+            Assert.Null((await runtime.AlarmEvents.AsNoTracking().SingleAsync(x => x.Id == alarmId)).AckTs);
+
+        var testLog = await _site.LastLogAsync(x => x.UserName == "opA" && x.TargetType == "AnnunciatorPanel" && x.TargetId == id.ToString() && x.Action.StartsWith("声光试响"));
+        var silenceLog = await _site.LastLogAsync(x => x.UserName == "opA" && x.TargetType == "AnnunciatorPanel" && x.TargetId == id.ToString() && x.Action.StartsWith("声光消音"));
+        Assert.NotNull(testLog); Assert.NotNull(silenceLog);
+        Assert.Contains(name, silenceLog!.Action);
+        Assert.Contains("范围", silenceLog.Result);
+        Assert.Contains("巡检", silenceLog.Details);
+
+        // 报警确认单独留痕；确认后消音仍独立保持，状态里继续给出有效范围与剩余时间。
+        Assert.Equal(HttpStatusCode.OK, (await op.PostAsJsonAsync($"/api/alarms/{alarmId}/ack", new { note = "现场确认" })).StatusCode);
+        var ackLog = await _site.LastLogAsync(x => x.UserName == "opA" && x.TargetType == "AlarmEvent" && x.Action == $"报警确认 #{alarmId}");
+        Assert.NotNull(ackLog);
+        Assert.NotEqual(testLog!.Action, silenceLog.Action);
+        Assert.NotEqual(silenceLog.Action, ackLog!.Action);
+        Assert.Equal("AnnunciatorPanel", testLog.TargetType);
+        Assert.Equal("AlarmEvent", ackLog.TargetType);
+
+        var status = await Json(await op.GetAsync("/api/annunciators/status"));
+        var mine = status.EnumerateArray().Single(x => x.GetProperty("panelId").GetInt32() == id);
+        Assert.True(mine.GetProperty("silenced").GetBoolean());
+        Assert.True(mine.GetProperty("silenceRemainingMs").GetInt64() > 0);
+        Assert.Equal(scope, mine.GetProperty("silenceScope").GetString());
+        Assert.True(mine.GetProperty("silenceUntilTs").GetInt64() > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1000);
+
+        await Json(await cfg.DeleteAsync($"/api/annunciators/{id}"));
+    }
+
+    [Fact]
     public async Task GlobalPanelNeedsGlobalConfigure()
     {
         var (horn, red, _) = await EnsureWritableTagsAsync();

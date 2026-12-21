@@ -92,6 +92,7 @@ public sealed partial class GatewayCenterService
 
             var stamp = $"{ReplayedPrefix}{userName} {DateTimeOffset.FromUnixTimeMilliseconds(Now):yyyy-MM-dd HH:mm:ss} UTC，写入 {planned.History.Count} 条、跳过 {planned.SkipCount} 条";
             batch.ProcessingError = Truncate(stamp, 500);
+            MarkTraceReplayed(runtime, batch, Now);
             runtime.OperationLogs.Add(new OperationLog
             {
                 UserId = userId, UserName = userName, Ts = Now,

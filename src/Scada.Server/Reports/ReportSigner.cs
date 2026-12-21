@@ -91,33 +91,14 @@ public sealed class ReportSigner
     }
 
     // 验证分离签名：内容摘要与签名一致，且签名证书指纹等于记录的指纹（若提供）。链信任单独报告（自签名证书链不受信任属正常）。
+    // 验证算法与恢复演练/离线抽查共用 ReportSignatureVerifier，这里只补“是否为当前在线证书”的判断。
     public SignatureCheck Verify(byte[] content, string? signature, string? expectedThumbprint)
     {
-        if (string.IsNullOrEmpty(signature)) return new(false, false, "未签名", null, null, null, false, false, false);
-        try
-        {
-            var cms = new SignedCms(new ContentInfo(content), detached: true);
-            cms.Decode(Convert.FromBase64String(signature));
-            var info = cms.SignerInfos.Count == 1 ? cms.SignerInfos[0] : throw new CryptographicException("签名者数量不为 1");
-            info.CheckSignature(verifySignatureOnly: true);
-            var cert = info.Certificate ?? throw new CryptographicException("签名中缺少证书");
-            long? signingTs = null;
-            foreach (var attr in info.SignedAttributes)
-                if (attr.Oid.Value == "1.2.840.113549.1.9.5") signingTs = new DateTimeOffset(new Pkcs9SigningTime(attr.Values[0].RawData).SigningTime.ToUniversalTime(), TimeSpan.Zero).ToUnixTimeMilliseconds();
-            var selfSigned = cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData);
-            var chainTrusted = false;
-            // 只验证证书链（含吊销）是否受信；失败仅让 chainTrusted 为 false，签名有效性已在上面验证通过。
-            // 系统自签名证书走到这里必然不受信，属预期的正常结果，不返回错误。
-            try { info.CheckSignature(verifySignatureOnly: false); chainTrusted = true; } catch (CryptographicException) { }
-            var current = Enabled && TryCurrentThumbprint() is string t && string.Equals(t, cert.Thumbprint, StringComparison.OrdinalIgnoreCase);
-            if (expectedThumbprint is not null && !string.Equals(expectedThumbprint, cert.Thumbprint, StringComparison.OrdinalIgnoreCase))
-                return new(true, false, "签名证书与归档记录不一致", cert.Subject, cert.Thumbprint, signingTs, current, chainTrusted, selfSigned);
-            return new(true, true, null, cert.Subject, cert.Thumbprint, signingTs, current, chainTrusted, selfSigned);
-        }
-        catch (Exception ex) when (ex is CryptographicException or FormatException)
-        {
-            return new(true, false, "签名无效或内容已被修改：" + ex.Message, null, null, null, false, false, false);
-        }
+        var check = Scada.Engine.Maintenance.ReportSignatureVerifier.Verify(content, signature, expectedThumbprint);
+        var current = Enabled && check.Thumbprint is not null && TryCurrentThumbprint() is string t
+            && string.Equals(t, check.Thumbprint, StringComparison.OrdinalIgnoreCase);
+        return new SignatureCheck(check.Present, check.Valid, check.Error, check.Subject, check.Thumbprint, check.SigningTs,
+            current, check.ChainTrusted, check.SelfSigned);
     }
 
     public string? TryCurrentThumbprint()

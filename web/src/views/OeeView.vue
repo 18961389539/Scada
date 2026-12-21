@@ -49,6 +49,16 @@
               <li v-for="(gap, index) in dataGaps" :key="index">{{ gapText(gap) }}</li>
             </ul>
           </el-alert>
+          <el-alert v-if="unmappedCodes.length" type="warning" :closable="false" show-icon class="note" data-test="oee-unmapped-codes" :title="$t('oee.unmappedCodesTitle', [unmappedCodes.length])">
+            <ul class="gap-list">
+              <li v-for="(code, index) in unmappedCodes" :key="index">{{ unmappedCodeText(code) }}</li>
+            </ul>
+          </el-alert>
+          <el-alert v-if="counterEvents.length" type="warning" :closable="false" show-icon class="note" data-test="oee-counter-events" :title="$t('oee.counterEventsTitle', [counterEvents.length])">
+            <ul class="gap-list">
+              <li v-for="(event, index) in counterEvents" :key="event.id ?? index">{{ counterEventText(event) }}</li>
+            </ul>
+          </el-alert>
           <!-- 没有任何计划生产时间与产量时，A/P/Q/OEE 全是「—」。不解释的话会被当成系统故障。 -->
           <el-alert v-if="kpi && !kpi.plannedMs && !kpi.total" type="warning" :closable="false" show-icon class="note" data-test="oee-empty" :title="$t('oee.noData')" />
           <el-alert v-if="selectedLine?.freezeReason" type="warning" :closable="false" show-icon class="note" data-test="oee-freeze" :title="$t('oeeFreeze.reason', [selectedLine.freezeReason])" />
@@ -77,10 +87,26 @@
                 <div data-test="kpi-good"><dt>{{ $t('oee.good') }}</dt><dd class="value">{{ num(kpi.good) }}</dd></div>
                 <div><dt>{{ $t('oee.scrapRate') }}</dt><dd class="value">{{ pct(kpi.scrapRate) }}</dd></div>
                 <div><dt>{{ $t('oee.runPlanned') }}</dt><dd class="value">{{ hours(kpi.runMs) }} / {{ hours(kpi.plannedMs) }}</dd></div>
+                <div data-test="kpi-excluded"><dt>{{ $t('oee.excluded') }}</dt><dd class="value">{{ hours(kpi.excludedMs ?? 0) }}</dd></div>
                 <div data-test="kpi-reliability"><dt>MTBF / MTTR (h)</dt><dd class="value">{{ num(kpi.mtbfHours) }} / {{ num(kpi.mttrHours) }}<span v-if="report?.usedRollups && !report.faultCountsStored" data-test="oee-approx"> {{ $t('oee.approximate') }}</span></dd></div>
                 <div><dt>{{ $t('oee.faults') }}</dt><dd class="value">{{ count(kpi.faultCount) }}<span v-if="report?.usedRollups && !report.faultCountsStored"> {{ $t('oee.approximate') }}</span></dd></div>
                 <div><dt>{{ $t('oee.vsTarget') }}</dt><dd class="value">{{ ratioPct(kpi.productionVsTargetPercent) }}</dd></div>
               </dl>
+            </section>
+            <section v-if="comparisonRows.length" aria-labelledby="oee-caliber-title" class="kpi-section" data-test="oee-caliber-compare">
+              <h2 id="oee-caliber-title" class="kpi-section-title">{{ $t('oee.caliberCompare') }}</h2>
+              <el-table :data="comparisonRows" size="small">
+                <el-table-column :label="$t('oee.caliber')" width="110"><template #default="{ row }">{{ labelOf(modeLabels, row.mode) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.availability')" width="100"><template #default="{ row }">{{ pctPlain(row.availability) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.performance')" width="100"><template #default="{ row }">{{ pctPlain(row.performance) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.quality')" width="100"><template #default="{ row }">{{ pctPlain(row.quality) }}</template></el-table-column>
+                <el-table-column label="OEE" width="100"><template #default="{ row }">{{ pctPlain(row.oee) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.runPlanned')" min-width="130"><template #default="{ row }">{{ hoursPlain(row.runMs) }} / {{ hoursPlain(row.plannedMs) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.excluded')" width="100"><template #default="{ row }">{{ hoursPlain(row.excludedMs) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.good')" width="90"><template #default="{ row }">{{ fmtQty(row.good) }}</template></el-table-column>
+                <el-table-column :label="$t('oee.total')" width="90"><template #default="{ row }">{{ fmtQty(row.total) }}</template></el-table-column>
+              </el-table>
+              <p class="tiny muted mt">{{ $t('oee.caliberCompareHint') }}</p>
             </section>
             <el-row :gutter="16">
               <el-col :span="12"><h4 id="oee-trend-title">{{ $t('oee.trend') }}</h4>
@@ -162,7 +188,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
-import { oeeApi, type OeeDataGap, type OeeReport, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
+import { oeeApi, type OeeCounterEventRow, type OeeDataGap, type OeeReport, type OeeUnmappedCode, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
 import { areaApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
@@ -201,14 +227,35 @@ const pareto = computed(() => {
   return paretoScope.value === 'all' ? (k.downtimeParetoAll ?? k.downtimePareto ?? []) : (k.downtimePareto ?? [])
 })
 const dataGaps = computed(() => kpi.value?.dataGaps ?? [])
+const unmappedCodes = computed(() => report.value?.unmappedCodes ?? [])
+const counterEvents = computed(() => report.value?.counterEvents ?? [])
+const modeLabels: Record<string, string> = { strict: t('oee.strictMode'), loose: t('oee.looseMode') }
+const counterKindLabels: Record<string, string> = {
+  wrap: t('oee.counterWrap'), reset_declared: t('oee.counterResetDeclared'),
+  reset_changeover: t('oee.counterResetChangeover'), abnormal_decrease: t('oee.counterAbnormalDecrease')
+}
+const comparisonRows = computed(() => {
+  const comparison = report.value?.strictComparison
+  return comparison ? [comparison.strict, comparison.loose] : []
+})
 const hasUnattributedProduct = computed(() => (kpi.value?.byProduct ?? []).some(row => row.runTimeUnattributed))
 const gapReasons: Record<string, string> = {
   counts_outside_shift: 'oee.dataGapCountsOutsideShift',
-  no_shift_configured: 'oee.dataGapNoShiftConfigured'
+  no_shift_configured: 'oee.dataGapNoShiftConfigured',
+  counter_abnormal_decrease: 'oee.dataGapCounterAbnormalDecrease'
 }
 function gapText(gap: OeeDataGap): string {
   const reason = t(gapReasons[gap.reason] ?? 'oee.dataGapUnknown')
   return gap.lineName ? `${gap.lineName}：${reason}` : reason
+}
+const hoursPlain = (ms: number) => (ms / 3600000).toFixed(2)
+const numPlain = (v: number) => Number(v.toFixed(2))
+function unmappedCodeText(code: OeeUnmappedCode): string {
+  return t('oee.unmappedCodeItem', [code.lineName ?? '', code.rawCode, hoursPlain(code.ms), code.count, code.strictExcluded ? t('oee.yes') : t('oee.no')])
+}
+function counterEventText(event: OeeCounterEventRow): string {
+  return t('oee.counterEventItem', [formatTime(event.ts), event.lineName ?? '', event.counter, labelOf(counterKindLabels, event.kind),
+    numPlain(event.prevValue), numPlain(event.curValue), numPlain(event.delta)])
 }
 const th = computed(() => report.value?.thresholds ?? { targetOee: 0.85, targetAvailability: 0.9, targetPerformance: 0.95, targetQuality: 0.99, clampPerformance: true, topN: 10 })
 const filteredLines = computed(() => areaId.value ? lines.value.filter(l => l.areaId === areaId.value) : lines.value)

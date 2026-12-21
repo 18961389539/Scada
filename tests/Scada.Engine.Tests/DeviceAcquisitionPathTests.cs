@@ -379,6 +379,35 @@ public sealed class DeviceAcquisitionPathTests
         Assert.Contains("试验", value.Error);
     }
 
+    [Fact]
+    public async Task MarkingUncertainRaisesGenerationBarrierAndKeepsSequence()
+    {
+        using var connection = TestRuntime.Open();
+        var factory = TestRuntime.Factory(connection);
+        var device = Device();
+        var tag = new Tag { Id = 9, DeviceId = device.Id, Name = "F", DataType = TagDataType.Float };
+        var snapshot = new PathSnapshot(device) { Tags = [tag] };
+        var cache = new RecordingCache();
+        var generation = SourceGeneration.Next();
+        cache.Set(TagValueFactory.DevicePoint(tag, device.Id, generation, 7, 12.5, TagQuality.Good, 1_000));
+        var service = new DeviceAcquisitionPathService(factory, snapshot, cache, NullLogger<DeviceAcquisitionPathService>.Instance, new MutableRole());
+        await service.LoadAsync(CancellationToken.None);
+
+        await service.SwitchManualAsync(device.Id, AcquisitionPathKind.Standby, "试验", "engineer", CancellationToken.None);
+
+        var value = cache.Get(tag.Id)!;
+        Assert.Equal(TagQuality.Uncertain, value.Quality);
+        Assert.Equal(12.5, value.Value);
+        Assert.Equal("device:1", value.Source);
+        // 切换屏障：代次必须高于旧 worker，旧路径的迟到回包（同旧代次、序号更大、时间戳更新）会被拒绝。
+        Assert.True(value.SourceGeneration > generation, "不确定态应携带高于旧 worker 的代次屏障");
+        Assert.Equal(7, value.Sequence);
+        Assert.Contains("试验", value.Error);
+        Assert.False(TagValueOrdering.ShouldAccept(value, TagValueFactory.DevicePoint(tag, device.Id, generation, 8, 13.5, TagQuality.Good, 2_000)));
+        // 新 worker 重建后拿到更大的代次，首帧可以正常覆盖不确定态。
+        Assert.True(TagValueOrdering.ShouldAccept(value, TagValueFactory.DevicePoint(tag, device.Id, SourceGeneration.Next(), 1, 13.5, TagQuality.Good, 2_000)));
+    }
+
     private sealed class ThrowingRuntime : IDbContextFactory<RuntimeDbContext>
     {
         public RuntimeDbContext CreateDbContext() => throw new InvalidOperationException("空闲评估不应打开运行库");

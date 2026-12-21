@@ -47,7 +47,8 @@ public sealed record DeviceAcquisitionPathInfo(int PathId, int SortOrder, bool E
     int? GatewayId, int? ChannelId, string? Host, int? Port, string? SerialPort);
 public sealed record DeviceAcquisitionInfo(int DeviceId, string Name, int AreaId, AcquisitionPathKind ActivePath,
     int? ActiveGatewayId, int? ActiveChannelId, string? ActiveHost, int? ActivePort, bool HasStandby, bool ManualLock, string? Reason, string? ChangedBy, long ChangedTs,
-    string? ActiveSerialPort = null, int ActivePathId = 0, IReadOnlyList<DeviceAcquisitionPathInfo>? Paths = null);
+    string? ActiveSerialPort = null, int ActivePathId = 0, IReadOnlyList<DeviceAcquisitionPathInfo>? Paths = null,
+    AcquisitionSwitchEvidence? LastSwitch = null, AcquisitionSwitchbackCondition? Switchback = null);
 public sealed record DeviceEnabledRequest(bool Enabled, long? Revision = null);
 public sealed record DeviceBusPeerInfo(int DeviceId, string Name);
 
@@ -647,7 +648,7 @@ public static class DeviceEndpoints
             device.Id, device.Name, device.AreaId, route.Kind, route.GatewayId, route.ChannelId, route.Host, route.Port,
             DeviceAcquisitionRules.HasStandby(device), state?.ManualLock == true, state?.Reason, state?.ChangedBy, state?.ChangedTs ?? 0,
             string.IsNullOrWhiteSpace(applied.SerialPort) ? null : applied.SerialPort,
-            activeId, list);
+            activeId, list, paths.SwitchEvidence(device.Id), paths.SwitchbackCondition(device, state));
     }
 
     internal static void ApplyStandbySettings(Device device, DeviceRequest request)

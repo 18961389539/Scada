@@ -37,7 +37,10 @@ public static class IndustryPackEndpoints
     {
         result.BaseSha, result.VersionId, result.PreviewToken,
         saved = result.VersionId is not null,
-        publish = result.Publish is null ? null : new { stage = result.Publish.Stage, error = result.Publish.Error },
+        publish = result.Publish is null ? null : new { stage = result.Publish.Stage, error = result.Publish.Error, status = result.Publish.Status },
+        status = result.Publish?.Status,
+        verification = result.Verification,
+        pack = result.Pack,
         counts = result.Plan.Entries.GroupBy(x => x.Action).ToDictionary(g => g.Key, g => g.Count()),
         entries = result.Plan.Entries.Where(x => x.Action != "unchanged").Select(x => new { x.Section, x.Key, x.Action }),
         errors = result.Errors, forbidden = result.Forbidden, warnings = result.Warnings

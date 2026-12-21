@@ -21,7 +21,9 @@ public sealed record GatewayAdminInfo(int Id, string Name, bool Enabled, bool Co
     string? AgentVersion, string? AppliedRevision, int DeviceCount, long PendingBatches, long PendingBytes, long? OldestPendingTs,
     long InboxBatches, long InboxBytes, string? Error, string CurrentRevision, bool ConfigurationConfirmed, int EnabledDeviceCount,
     IReadOnlyList<string> Capabilities, string AdminRevision, long ServerTs, string? ReportedError, string? InboxError,
-    long DeadLetterBatches, long DeadLetterBytes);
+    long DeadLetterBatches, long DeadLetterBytes, GatewayStorageReport? Storage = null,
+    GatewayHostHealth? Health = null, GatewayKeyRotationInfo? KeyRotation = null);
+public sealed record GatewayKeyRotationIssue(string Token, long ExpiresTs);
 public sealed record GatewayDeadLetterInfo(int GatewayId, Guid StreamId, long Sequence, int DeviceId, string Revision,
     long ReceivedTs, long FailedTs, int Attempts, string? Error, int PayloadBytes, string? PayloadJson);
 public sealed record GatewayAssignmentCondition(int? GatewayId, long DisabledSinceTs);
@@ -153,8 +155,18 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
             var ready = connected && revision.Version == _config.Version && lease.Applied == revision.Hash;
             var online = ready && health?.GatewayId == gatewayId && health.SessionId == lease.SessionId && health.ObservedRevision == revision.Hash
                 && Fresh(health.ReceivedTs, now, _settings.LeaseSeconds * 1000L) && health.ObservedTs <= now + 1000 && Healthy(health, device);
-            return new CollectorDeviceStatus(device.Id, device.Name, online, online ? health?.Error : !connected ? "网关未连接或租约已过期" : !ready ? "等待网关确认当前配置" : health?.Error ?? "等待当前会话的新鲜设备状态",
-                health?.LastPollTs ?? 0, reported?.LastCycleMs ?? 0, tags.Count, reported?.ReconnectAttempts ?? 0, reported?.CommFailures ?? 0, health?.ObservedTs);
+            var error = online ? health?.Error
+                : !connected ? "网关未连接或租约已过期"
+                : !ready ? "等待网关确认当前配置"
+                : health?.Error ?? "等待当前会话的新鲜设备状态";
+            // 把通讯中断、网关配置未确认与网关队列满分开：网关队列满通常出现在已连接设备的健康报错里。
+            var cause = online
+                ? DeviceErrorClassifier.Classify(health?.Error)
+                : !connected ? DeviceErrorCause.Communication
+                : !ready ? DeviceErrorCause.ConfigurationMismatch
+                : DeviceErrorClassifier.Classify(error);
+            return new CollectorDeviceStatus(device.Id, device.Name, online, error,
+                health?.LastPollTs ?? 0, reported?.LastCycleMs ?? 0, tags.Count, reported?.ReconnectAttempts ?? 0, reported?.CommFailures ?? 0, health?.ObservedTs, cause);
         }).Where(x => x.TagCount > 0).ToList();
     }
 
@@ -175,7 +187,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
 
     private void Remember(AcquisitionGateway gateway) => _leases[gateway.Id] = (gateway.SessionId, gateway.LeaseUntilTs, gateway.Enabled, gateway.AppliedRevision);
     private static string Name(string? name) => name?.Trim() is string value && value.Length is > 0 and <= 100 ? value : throw new GatewayRequestException(400, "网关名称须为 1～100 个字符");
-    private void Audit(RuntimeDbContext runtime, int id, string name, string action) => runtime.OperationLogs.Add(new() { UserId = id, UserName = name, Ts = Now, Action = action, Result = "成功" });
+    private void Audit(RuntimeDbContext runtime, int id, string name, string action, string? commandId = null) =>
+        runtime.OperationLogs.Add(new() { UserId = id, UserName = name, Ts = Now, Action = action, Result = "成功", CommandId = commandId });
     // 管理面配置写入的审计：随配置事务一起提交。原先写运行库、提交后再存审计，
     // 运行库被锁时接口返回失败但网关已经改好，重试还会撞「名称已存在」。
     private void AuditChange(ConfigDbContext db, int id, string name, string action) =>

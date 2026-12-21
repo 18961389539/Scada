@@ -27,7 +27,9 @@ public sealed class DeviceAcquisitionPathService(
 {
     private readonly INodeRole _role = role ?? new StandaloneNodeRole();
     private readonly IOptions<ScadaSettings>? _settings = settings;
+    private const int MaxEvidenceValues = 8;
     private readonly ConcurrentDictionary<int, int> _active = new();
+    private readonly ConcurrentDictionary<int, AcquisitionSwitchEvidence> _evidence = new();
     private readonly ConcurrentDictionary<(int DeviceId, int PathId), RouteProbe> _probes = new();
     private readonly ConcurrentDictionary<(int DeviceId, int PathId), byte> _probing = new();
     private readonly SemaphoreSlim _probeGate = new(2, 2);
@@ -59,6 +61,35 @@ public sealed class DeviceAcquisitionPathService(
 
     public Device Apply(Device device) => DeviceAcquisitionRules.Apply(device, Resolve(device));
 
+    public AcquisitionSwitchEvidence? SwitchEvidence(int deviceId)
+    {
+        if (!_evidence.TryGetValue(deviceId, out var evidence)) return null;
+        if (evidence.NewPathFirstFrame is not null || !config.TryGetDevice(deviceId, out var device)) return evidence;
+        var updated = TryCaptureFirstFrame(device, evidence);
+        if (!ReferenceEquals(updated, evidence))
+        {
+            _evidence.TryUpdate(deviceId, updated, evidence);
+            return _evidence.TryGetValue(deviceId, out var current) ? current : updated;
+        }
+        return evidence;
+    }
+
+    public AcquisitionSwitchbackCondition? SwitchbackCondition(Device device, DeviceAcquisitionState? state)
+    {
+        if (!DeviceAcquisitionRules.HasStandby(device)) return null;
+        var activeId = DeviceAcquisitionRules.ResolveStatePathId(device, state);
+        if (_active.TryGetValue(device.Id, out var live)) activeId = live;
+        var onPrimary = activeId == DeviceAcquisitionRules.PrimaryPathId;
+        var hold = DeviceAcquisitionRules.EffectiveSwitchbackHoldMs(device);
+        var localCollectionEnabled = _settings?.Value.LocalCollectionEnabled ?? true;
+        var blockedByLocal = !localCollectionEnabled && DeviceAcquisitionRules.RouteIsLocal(device, DeviceAcquisitionRules.PrimaryPathId);
+        var manualLock = state?.ManualLock == true;
+        var allowed = !manualLock && !blockedByLocal;
+        long? since = onPrimary ? null : state?.PrimaryHealthySince;
+        long? eligibleAt = allowed && since is long healthySince ? healthySince + hold : null;
+        return new AcquisitionSwitchbackCondition(onPrimary, allowed, manualLock, blockedByLocal, hold, since, eligibleAt);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await LoadAsync(stoppingToken);
@@ -79,7 +110,7 @@ public sealed class DeviceAcquisitionPathService(
         {
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
             var rows = await runtime.DeviceAcquisitionStates.AsNoTracking().ToListAsync(ct);
-            List<(int DeviceId, int PathId, string Reason)> raised;
+            List<PathChange> raised;
             lock (_loadLock)
             {
                 raised = ApplyRows(rows);
@@ -98,7 +129,7 @@ public sealed class DeviceAcquisitionPathService(
     {
         var generation = _role.Generation;
         if (generation == _loadedGeneration) return;
-        List<(int DeviceId, int PathId, string Reason)> raised = [];
+        List<PathChange> raised = [];
         lock (_loadLock)
         {
             if (generation == _loadedGeneration) return;
@@ -116,9 +147,9 @@ public sealed class DeviceAcquisitionPathService(
         NotifyPathChanges(raised);
     }
 
-    private List<(int DeviceId, int PathId, string Reason)> ApplyRows(IReadOnlyList<DeviceAcquisitionState> rows)
+    private List<PathChange> ApplyRows(IReadOnlyList<DeviceAcquisitionState> rows)
     {
-        var raised = new List<(int DeviceId, int PathId, string Reason)>();
+        var raised = new List<PathChange>();
         var keep = new HashSet<int>();
         foreach (var row in rows)
         {
@@ -127,7 +158,8 @@ public sealed class DeviceAcquisitionPathService(
             _active[row.DeviceId] = pathId;
             keep.Add(row.DeviceId);
             if (had && previous != pathId)
-                raised.Add((row.DeviceId, pathId, row.Reason ?? "采集路径已与运行库对账"));
+                raised.Add(new PathChange(row.DeviceId, previous, pathId, row.Reason ?? "采集路径已与运行库对账",
+                    string.IsNullOrWhiteSpace(row.ChangedBy) ? "system" : row.ChangedBy!, row.ChangedTs > 0 ? row.ChangedTs : ScadaTime.NowMs(), row.ManualLock));
         }
         foreach (var key in _active.Keys)
             if (!keep.Contains(key)) _active.TryRemove(key, out _);
@@ -143,31 +175,164 @@ public sealed class DeviceAcquisitionPathService(
         return row.ActivePath == AcquisitionPathKind.Standby ? DeviceAcquisitionRules.LegacyStandbyPathId : DeviceAcquisitionRules.PrimaryPathId;
     }
 
-    private void NotifyPathChanges(IEnumerable<(int DeviceId, int PathId, string Reason)> changes)
+    private void NotifyPathChanges(IReadOnlyList<PathChange> changes)
     {
         foreach (var change in changes)
         {
-            MarkOfficialUncertain(change.DeviceId, change.Reason);
-            var kind = change.PathId == DeviceAcquisitionRules.PrimaryPathId ? AcquisitionPathKind.Primary : AcquisitionPathKind.Standby;
+            // 切换时分配一个代次屏障：它大于旧 worker 的代次，新 worker 重建后会拿到更大的代次。
+            // 旧路径在途回包因代次更旧会被 TagValueOrdering 拒绝，不能覆盖不确定态或新路径的值。
+            var barrier = SourceGeneration.Next();
+            if (change.FromPathId != change.ToPathId)
+            {
+                RecordEvidence(change, barrier);
+                if (config.TryGetDevice(change.DeviceId, out var device)) StartFirstFrameWatch(device, change.ChangedTs);
+            }
+            MarkOfficialUncertain(change.DeviceId, change.Reason, barrier);
+            var kind = change.ToPathId == DeviceAcquisitionRules.PrimaryPathId ? AcquisitionPathKind.Primary : AcquisitionPathKind.Standby;
             PathChanged?.Invoke(change.DeviceId, kind, change.Reason);
         }
     }
 
-    private void MarkOfficialUncertain(int deviceId, string reason)
+    private void MarkOfficialUncertain(int deviceId, string reason, long barrier)
     {
         var now = ScadaTime.NowMs();
         foreach (var tag in config.TagsOfDevice(deviceId))
         {
             var previous = cache.Get(tag.Id);
-            var value = new TagValue(tag.Id, previous?.Value ?? 0, TagQuality.Uncertain, now, previous?.SourceTs, reason, tag.CalculationRevision, previous?.Text, previous?.Simulated ?? false,
-                previous?.DataType ?? tag.DataType, previous?.Unit ?? tag.Unit, previous?.Source ?? $"device:{deviceId}", previous?.Sequence);
+            // 保留上一份样本的来源、文本与序号，代次换成切换屏障；新代次 worker 的样本仍可正常覆盖。
+            var value = TagValueFactory.Uncertain(previous, tag, deviceId, now, reason, barrier);
+            if (!TagValueOrdering.ShouldAccept(previous, value)) continue;
             cache.Set(value);
             Bus?.Publish(value);
         }
     }
 
+    private void RecordEvidence(PathChange change, long barrier)
+    {
+        var device = config.TryGetDevice(change.DeviceId, out var found) ? found : null;
+        var evidence = new AcquisitionSwitchEvidence(
+            change.DeviceId,
+            change.FromPathId,
+            change.ToPathId,
+            LabelFor(device, change.FromPathId),
+            LabelFor(device, change.ToPathId),
+            change.Reason,
+            change.ChangedBy,
+            change.ChangedTs,
+            change.ManualLock,
+            device is null ? null : CaptureOldPathLastValid(device),
+            null,
+            barrier);
+        _evidence[change.DeviceId] = evidence;
+    }
+
+    private static string LabelFor(Device? device, int pathId) =>
+        device is null ? pathId == DeviceAcquisitionRules.PrimaryPathId ? "主路径" : $"路径 #{pathId}" : PathLabel(device, pathId);
+
+    private AcquisitionOldPathLastValid CaptureOldPathLastValid(Device device)
+    {
+        var physical = config.TagsOfDevice(device.Id).Where(x => x.Kind == TagKind.Physical).ToList();
+        var good = new List<AcquisitionValueSnapshot>();
+        long? lastGoodTs = null;
+        foreach (var tag in physical)
+        {
+            var value = cache.Get(tag.Id);
+            if (value is null || value.Quality != TagQuality.Good) continue;
+            good.Add(Snapshot(tag, value));
+            lastGoodTs = lastGoodTs is long stamp ? Math.Max(stamp, value.Ts) : value.Ts;
+        }
+        var values = good.OrderByDescending(x => x.Ts).ThenBy(x => x.TagId).Take(MaxEvidenceValues).ToList();
+        return new AcquisitionOldPathLastValid(good.Count, physical.Count, lastGoodTs, values);
+    }
+
+    private AcquisitionSwitchEvidence TryCaptureFirstFrame(Device device, AcquisitionSwitchEvidence evidence)
+    {
+        if (evidence.NewPathFirstFrame is not null) return evidence;
+        var physical = config.TagsOfDevice(device.Id).Where(x => x.Kind == TagKind.Physical).ToList();
+        if (physical.Count == 0) return evidence;
+        var good = new List<AcquisitionValueSnapshot>();
+        var frameTs = long.MinValue;
+        foreach (var tag in physical)
+        {
+            var value = cache.Get(tag.Id);
+            if (value is null || value.Quality != TagQuality.Good || value.Ts <= evidence.ChangedTs) continue;
+            // 切换屏障之前的样本属于旧路径（或未经代次标记的遗留样本），不能当作新路径首帧。
+            if (evidence.BarrierGeneration > 0 && value.SourceGeneration is long generation && generation < evidence.BarrierGeneration) continue;
+            good.Add(Snapshot(tag, value));
+            if (value.Ts > frameTs) frameTs = value.Ts;
+        }
+        if (!IsSampleHealthy(physical.Count, good.Count)) return evidence;
+        var values = good.OrderByDescending(x => x.Ts).ThenBy(x => x.TagId).Take(MaxEvidenceValues).ToList();
+        return evidence with
+        {
+            NewPathFirstFrame = new AcquisitionNewPathFirstFrame(frameTs, Math.Max(0, frameTs - evidence.ChangedTs), good.Count, physical.Count, values)
+        };
+    }
+
+    private static AcquisitionValueSnapshot Snapshot(Tag tag, TagValue value) =>
+        new(tag.Id, tag.Name, value.Value, value.Text, string.IsNullOrWhiteSpace(value.Unit) ? tag.Unit : value.Unit, value.Quality, value.Ts);
+
+    private void UpdateFirstFrames()
+    {
+        foreach (var (deviceId, evidence) in _evidence)
+        {
+            if (evidence.NewPathFirstFrame is not null || !config.TryGetDevice(deviceId, out var device)) continue;
+            var updated = TryCaptureFirstFrame(device, evidence);
+            if (!ReferenceEquals(updated, evidence)) _evidence.TryUpdate(deviceId, updated, evidence);
+        }
+    }
+
+    // 切换后 100ms 粒度观察新路径首帧，避免 1 秒 Tick 把首帧延迟记成多轮之后；最多观察 10 秒，下一次切换会顶掉旧观察。
+    private void StartFirstFrameWatch(Device device, long changedTs)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var i = 0; i < 100; i++)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    if (!_evidence.TryGetValue(device.Id, out var evidence) || evidence.ChangedTs != changedTs) return;
+                    var updated = TryCaptureFirstFrame(device, evidence);
+                    if (updated.NewPathFirstFrame is null) continue;
+                    _evidence.TryUpdate(device.Id, updated, evidence);
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "等待设备 {Device} 新路径首帧失败", device.Name);
+            }
+        });
+    }
+
+    private string ActiveHealthDetail(Device device, long now)
+    {
+        var physical = config.TagsOfDevice(device.Id).Where(x => x.Kind == TagKind.Physical).ToList();
+        if (physical.Count == 0) return "（未配置物理测点）";
+        var good = 0;
+        long? lastGoodTs = null;
+        var staleMs = StaleMs(device);
+        foreach (var tag in physical)
+        {
+            var value = cache.Get(tag.Id);
+            if (value is null) continue;
+            if (value.Quality == TagQuality.Good)
+            {
+                lastGoodTs = lastGoodTs is long stamp ? Math.Max(stamp, value.Ts) : value.Ts;
+                if (now - value.Ts <= staleMs) good++;
+            }
+        }
+        return lastGoodTs is long last
+            ? $"（良好 {good}/{physical.Count} 点，最后有效值 {Math.Max(0, now - last)} 毫秒前）"
+            : $"（良好 {good}/{physical.Count} 点，无有效样本）";
+    }
+
+    private readonly record struct PathChange(int DeviceId, int FromPathId, int ToPathId, string Reason, string ChangedBy, long ChangedTs, bool ManualLock);
+
     internal async Task TickAsync(CancellationToken ct)
     {
+        UpdateFirstFrames();
         var enabled = config.Devices.Where(x => x.Enabled).ToList();
         // 没有备路径时这一轮不会改运行库。跳过上下文，也不要空转版本号：
         // 历史归档用版本号判断路径是否变化，每秒加一会使它每秒重载测点归属。
@@ -177,7 +342,7 @@ public sealed class DeviceAcquisitionPathService(
         try
         {
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-            var raised = new List<(int DeviceId, int PathId, string Reason)>();
+            var raised = new List<PathChange>();
             var localCollectionEnabled = _settings?.Value.LocalCollectionEnabled ?? true;
             foreach (var group in DeviceAcquisitionRules.SharedBusGroups(enabled))
                 await TickGroupAsync(runtime, group, raised, now, localCollectionEnabled, ct);
@@ -196,12 +361,11 @@ public sealed class DeviceAcquisitionPathService(
 
     public static (int PathId, string Reason)? Evaluate(
         Device device, DeviceAcquisitionState state, bool activeHealthy, bool primaryHealthy, long now,
-        bool localCollectionEnabled = true, Func<int, bool>? isCandidateUnhealthy = null)
+        bool localCollectionEnabled = true, Func<int, bool>? isCandidateUnhealthy = null, string? healthDetail = null)
     {
         if (!DeviceAcquisitionRules.HasStandby(device)) return null;
-        var failover = Math.Clamp(device.FailoverHoldMs <= 0 ? DeviceAcquisitionRules.DefaultFailoverHoldMs : device.FailoverHoldMs,
-            DeviceAcquisitionRules.MinHoldMs, DeviceAcquisitionRules.MaxHoldMs);
-        var switchback = Math.Max(failover, device.SwitchbackHoldMs <= 0 ? DeviceAcquisitionRules.DefaultSwitchbackHoldMs : device.SwitchbackHoldMs);
+        var failover = DeviceAcquisitionRules.EffectiveFailoverHoldMs(device);
+        var switchback = DeviceAcquisitionRules.EffectiveSwitchbackHoldMs(device);
         var current = DeviceAcquisitionRules.ResolveStatePathId(device, state);
 
         if (activeHealthy) state.ActiveUnhealthySince = null;
@@ -217,7 +381,8 @@ public sealed class DeviceAcquisitionPathService(
             if (candidate is int pathId)
             {
                 var label = PathLabel(device, pathId);
-                next = (pathId, $"当前采集路径持续离线或坏品质超过 {failover} 毫秒，切到{label}");
+                // 把切换时刻的健康明细写进原因：运维只看原因就能判断是线路离线、还是个别/全部测点坏品质。
+                next = (pathId, $"当前采集路径持续离线或坏品质超过 {failover} 毫秒{healthDetail}，切到{label}");
             }
         }
         if (next is null
@@ -289,7 +454,7 @@ public sealed class DeviceAcquisitionPathService(
             throw new InvalidOperationException(DeviceAcquisitionRules.SharedBusStandbyMismatch);
         var now = ScadaTime.NowMs();
         var text = string.IsNullOrWhiteSpace(reason) ? "人工切换" : reason;
-        var raised = new List<(int DeviceId, int PathId, string Reason)>();
+        var raised = new List<PathChange>();
         foreach (var peer in peers)
         {
             if (pathId != DeviceAcquisitionRules.PrimaryPathId && !DeviceAcquisitionRules.HasStandby(peer))
@@ -301,8 +466,8 @@ public sealed class DeviceAcquisitionPathService(
                     ?? pathId;
             var state = await LoadStateAsync(runtime, peer, now, ct);
             var reasonText = peer.Id == device.Id ? text : text + "（共享通道一并切换）";
-            if (Switch(runtime, peer, state, peerTarget, reasonText, user, now))
-                raised.Add((peer.Id, peerTarget, state.Reason ?? reasonText));
+            if (Switch(runtime, peer, state, peerTarget, reasonText, user, now) is { } change)
+                raised.Add(change);
         }
         await runtime.SaveChangesAsync(ct);
         if (raised.Count > 0)
@@ -353,7 +518,7 @@ public sealed class DeviceAcquisitionPathService(
         }).Entity;
 
     private async Task TickGroupAsync(RuntimeDbContext runtime, List<Device> group,
-        List<(int DeviceId, int PathId, string Reason)> raised, long now, bool localCollectionEnabled, CancellationToken ct)
+        List<PathChange> raised, long now, bool localCollectionEnabled, CancellationToken ct)
     {
         var members = group.Where(DeviceAcquisitionRules.HasStandby).ToList();
         if (members.Count == 0) return;
@@ -376,7 +541,7 @@ public sealed class DeviceAcquisitionPathService(
             if (nextId is int candidate) RequestProbe(device, candidate, ct);
             var primaryHealthy = current == DeviceAcquisitionRules.PrimaryPathId ? activeHealthy : IsProbedHealthy(device.Id, DeviceAcquisitionRules.PrimaryPathId, now);
             var next = Evaluate(device, state, activeHealthy, primaryHealthy, now, localCollectionEnabled,
-                pathId => IsProbedUnhealthy(device.Id, pathId, now));
+                pathId => IsProbedUnhealthy(device.Id, pathId, now), ActiveHealthDetail(device, now));
             decisions.Add((device, state, next));
         }
 
@@ -385,8 +550,8 @@ public sealed class DeviceAcquisitionPathService(
             foreach (var (device, state, next) in decisions)
             {
                 if (next is null) continue;
-                if (Switch(runtime, device, state, next.Value.PathId, next.Value.Reason, "system", now))
-                    raised.Add((device.Id, next.Value.PathId, next.Value.Reason));
+                if (Switch(runtime, device, state, next.Value.PathId, next.Value.Reason, "system", now) is { } change)
+                    raised.Add(change);
             }
             return;
         }
@@ -405,8 +570,8 @@ public sealed class DeviceAcquisitionPathService(
                 var peerPath = DeviceAcquisitionRules.FindRoute(device, chosen.PathId)?.PathId
                     ?? DeviceAcquisitionRules.AllRoutes(device).FirstOrDefault(x => x.SortOrder == (DeviceAcquisitionRules.FindRoute(members[0], chosen.PathId)?.SortOrder ?? 1))?.PathId
                     ?? chosen.PathId;
-                if (Switch(runtime, device, state, peerPath, reason, "system", now))
-                    raised.Add((device.Id, peerPath, reason));
+                if (Switch(runtime, device, state, peerPath, reason, "system", now) is { } change)
+                    raised.Add(change);
             }
             return;
         }
@@ -415,17 +580,17 @@ public sealed class DeviceAcquisitionPathService(
         {
             var reason = decisions[0].Next!.Value.Reason + "（共享通道一并切换）";
             foreach (var (device, state, _) in decisions)
-                if (Switch(runtime, device, state, DeviceAcquisitionRules.PrimaryPathId, reason, "system", now))
-                    raised.Add((device.Id, DeviceAcquisitionRules.PrimaryPathId, reason));
+                if (Switch(runtime, device, state, DeviceAcquisitionRules.PrimaryPathId, reason, "system", now) is { } change)
+                    raised.Add(change);
         }
     }
 
-    private bool Switch(RuntimeDbContext runtime, Device device, DeviceAcquisitionState state, int pathId, string reason, string user, long now)
+    private PathChange? Switch(RuntimeDbContext runtime, Device device, DeviceAcquisitionState state, int pathId, string reason, string user, long now)
     {
         var locking = pathId != DeviceAcquisitionRules.PrimaryPathId && !string.Equals(user, "system", StringComparison.Ordinal);
         var current = DeviceAcquisitionRules.ResolveStatePathId(device, state);
         if (current == pathId && _active.TryGetValue(device.Id, out var known) && known == pathId && state.ManualLock == locking)
-            return false;
+            return null;
         var from = current;
         state.ActivePathId = pathId;
         state.ActivePath = pathId == DeviceAcquisitionRules.PrimaryPathId ? AcquisitionPathKind.Primary : AcquisitionPathKind.Standby;
@@ -444,7 +609,7 @@ public sealed class DeviceAcquisitionPathService(
             Result = state.Reason ?? reason, TargetType = "DeviceAcquisition", TargetId = device.Id.ToString()
         });
         logger.LogInformation("设备 {Device} 采集路径 {From} → {To}：{Reason}", device.Name, PathLabel(device, from), label, state.Reason);
-        return true;
+        return new PathChange(device.Id, from, pathId, state.Reason ?? reason, user, now, locking);
     }
 
     internal static int StaleMs(Device device) => Math.Max(device.PollIntervalMs * 3, 3_000);

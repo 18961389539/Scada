@@ -130,15 +130,55 @@ function Start-GatewayServiceAndWait([string] $ServiceName) {
     (Get-Service -Name $ServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(45))
 }
 
-# 用网关自己写出的诊断快照证明"确实是这个身份在跑"，而不是只看服务状态。
-function Wait-GatewayStatus([string] $DataPath, [int] $GatewayId, [int] $TimeoutSeconds = 45) {
+# SCM 显示 Stopped 不等于旧进程已退出：网关在收尾旧驱动 I/O 期间仍持有 gateway.db.lock 进程租约。
+# 只有租约文件能被独占打开（旧进程真正释放）才允许切换程序目录，保证同一数据目录只出现一个有效工作实例。
+function Wait-GatewayLeaseReleased([string] $DataPath, [int] $TimeoutSeconds = 60) {
+    $leasePath = Join-Path $DataPath 'gateway.db.lock'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        if (-not (Test-Path -LiteralPath $leasePath)) { return }
+        try {
+            $probe = [IO.FileStream]::new($leasePath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $probe.Dispose(); return
+        } catch { Start-Sleep -Milliseconds 250 }
+    }
+    throw "停止服务后旧进程仍在 $TimeoutSeconds 秒内持有进程租约（$leasePath 未释放），拒绝切换程序目录。"
+}
+
+# 升级前目标机兼容性预检：用新版本程序读取数据目录里"最后一次确认的配置"快照（last-confirmed.json），
+# 在目标机器上按新版本驱动目录校验驱动与配置是否兼容。只读、不占租约、不写文件、不改 SCM。
+function Invoke-GatewayUpgradePrecheck([string] $ProgramPath, [string] $ConfigPath) {
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $ProgramPath 'Scada.Gateway.Host.exe'))
+    $start.UseShellExecute = $false; $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
+    # 网关宿主按 UTF-8 写控制台；显式指定编码，避免在中文 Windows 代码页下读回乱码导致预检结论无法识别。
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8; $start.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $start.ArgumentList.Add("--GatewayConfig=$ConfigPath")
+    $start.ArgumentList.Add('--ValidateUpgrade=true')
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $output = $process.StandardOutput.ReadToEndAsync(); $errorOutput = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(60000)) { $process.Kill($true); throw '升级前兼容性校验超时；未切换，旧服务保持原样。' }
+        $text = $output.Result.Trim(); $errors = $errorOutput.Result.Trim()
+        if ($process.ExitCode -ne 0) { throw "升级前兼容性校验未通过（退出码 $($process.ExitCode)）：$errors $text".Trim() }
+        return $text
+    } finally { $process.Dispose() }
+}
+
+# 用网关自己写出的诊断快照证明"确实是这个身份的新进程在跑"，而不是只看服务状态或旧进程留下的旧文件。
+# NotBeforeTs 是切换前记录的 Unix 毫秒时间：要求 status.json 的 updatedTs 不早于它，且（新版本提供的）进程五态为活着。
+function Wait-GatewayStatus([string] $DataPath, [int] $GatewayId, [int] $TimeoutSeconds = 45, [long] $NotBeforeTs = 0) {
     $statusPath = Join-Path $DataPath 'status.json'
     $watch = [Diagnostics.Stopwatch]::StartNew()
     while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         try {
             if (Test-Path -LiteralPath $statusPath) {
                 $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json
-                if ([int]$status.gatewayId -eq $GatewayId) { return $status }
+                $fresh = $true
+                if ($NotBeforeTs -gt 0 -and $status.PSObject.Properties['updatedTs']) { $fresh = [long]$status.updatedTs -ge $NotBeforeTs }
+                $alive = $true
+                if ($status.PSObject.Properties['health'] -and $status.health -and $status.health.PSObject.Properties['processAlive']) { $alive = [bool]$status.health.processAlive.ok }
+                if ([int]$status.gatewayId -eq $GatewayId -and $fresh -and $alive) { return $status }
             }
         } catch { }
         Start-Sleep -Milliseconds 250

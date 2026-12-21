@@ -14,6 +14,7 @@ public sealed class DowntimeEventConfiguration : IEntityTypeConfiguration<Downti
     {
         entity.ToTable("DowntimeEvent");
         entity.Property(x => x.Source).IsRequired().HasMaxLength(20);
+        entity.Property(x => x.RawCode).HasMaxLength(64);
         entity.Property(x => x.Note).HasMaxLength(500);
         entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
         entity.Property(x => x.UpdatedBy).HasMaxLength(100);

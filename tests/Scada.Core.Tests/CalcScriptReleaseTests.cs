@@ -72,7 +72,7 @@ public class CalcScriptReleaseTests
         foreach (var property in typeof(CalcJobPublication).GetProperties().Where(x => x.CanWrite))
         {
             if (property.Name is nameof(CalcJobPublication.Id) or nameof(CalcJobPublication.JobId)
-                or nameof(CalcJobPublication.Ts) or nameof(CalcJobPublication.UserName))
+                or nameof(CalcJobPublication.Ts) or nameof(CalcJobPublication.UserName) || IsPublicationMetadata(property.Name))
                 continue;
             var published = typeof(CalcJob).GetProperty(PublishedName(property.Name));
             Assert.NotNull(published);
@@ -120,11 +120,17 @@ public class CalcScriptReleaseTests
         foreach (var property in typeof(CalcJobPublication).GetProperties().Where(x => x.CanWrite))
         {
             if (property.Name is nameof(CalcJobPublication.Id) or nameof(CalcJobPublication.JobId)
-                or nameof(CalcJobPublication.Ts) or nameof(CalcJobPublication.UserName))
+                or nameof(CalcJobPublication.Ts) or nameof(CalcJobPublication.UserName) || IsPublicationMetadata(property.Name))
                 continue;
             property.SetValue(row, Sample(property.PropertyType, poison: false));
         }
     }
+
+    // 发布审计元数据由发布流程单独写入（审批人/库版本/耗时/上一版本），不属于脚本快照载荷。
+    private static bool IsPublicationMetadata(string name) => name is nameof(CalcJobPublication.Approver)
+        or nameof(CalcJobPublication.ApprovedTs) or nameof(CalcJobPublication.LibraryVersions)
+        or nameof(CalcJobPublication.CompileMs) or nameof(CalcJobPublication.PreviousPublicationId)
+        or nameof(CalcJobPublication.PreviousGoodPublicationId);
 
     private static object Sample(Type type, bool poison)
     {

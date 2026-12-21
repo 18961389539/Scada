@@ -1,0 +1,83 @@
+{
+  "family": "iec61850",
+  "note": "脱敏样本：IEC 61850 数据属性引用解析与品质映射（适配器约定：低 2 位 validity，bit10 substituted、bit11 test、bit12 operatorBlocked）。",
+  "samples": [
+    {
+      "id": "reference-mmxu-totw",
+      "protocol": "Iec61850",
+      "description": "IED1LD0/MMXU1.MX.TotW.mag.f → LD=IED1LD0、LN=MMXU1、FC=MX，MMS 变量名 MMXU1$MX$TotW$mag$f。",
+      "reference": "IED1LD0/MMXU1.MX.TotW.mag.f",
+      "expect": { "logicalDevice": "IED1LD0", "logicalNode": "MMXU1", "fc": "MX", "path": "TotW.mag.f", "mmsItem": "MMXU1$MX$TotW$mag$f" }
+    },
+    {
+      "id": "reference-xcbr-pos",
+      "protocol": "Iec61850",
+      "description": "IED1CTRL/XCBR1.ST.Pos.stVal → MMS 变量名 XCBR1$ST$Pos$stVal。",
+      "reference": "IED1CTRL/XCBR1.ST.Pos.stVal",
+      "expect": { "logicalDevice": "IED1CTRL", "logicalNode": "XCBR1", "fc": "ST", "path": "Pos.stVal", "mmsItem": "XCBR1$ST$Pos$stVal" }
+    },
+    {
+      "id": "reference-cswi-co-pos",
+      "protocol": "Iec61850",
+      "description": "可控点引用 IED1CTRL/CSWI1.CO.Pos（数据对象本身，无数据属性）。",
+      "reference": "IED1CTRL/CSWI1.CO.Pos",
+      "expect": { "logicalDevice": "IED1CTRL", "logicalNode": "CSWI1", "fc": "CO", "path": "Pos", "mmsItem": "CSWI1$CO$Pos" }
+    },
+    {
+      "id": "reference-bad-fc",
+      "protocol": "Iec61850",
+      "description": "功能约束 XX 不在 ST/MX/SP/…/CO 列表，拒绝。",
+      "reference": "IED1LD0/MMXU1.XX.TotW",
+      "expectErrorContains": "功能约束"
+    },
+    {
+      "id": "reference-missing-fc",
+      "protocol": "Iec61850",
+      "description": "缺少逻辑设备/功能约束的引用，提示标准格式。",
+      "reference": "MMXU1.TotW",
+      "expectErrorContains": "格式"
+    },
+    {
+      "id": "quality-good",
+      "protocol": "Iec61850",
+      "description": "品质字 0x0000 → Good。",
+      "quality": 0,
+      "expect": { "quality": "Good", "detail": null }
+    },
+    {
+      "id": "quality-invalid",
+      "protocol": "Iec61850",
+      "description": "validity=1（invalid）→ Bad 无效。",
+      "quality": 1,
+      "expect": { "quality": "Bad", "detail": "无效（invalid）" }
+    },
+    {
+      "id": "quality-questionable",
+      "protocol": "Iec61850",
+      "description": "validity=3（questionable）→ Uncertain 可疑。",
+      "quality": 3,
+      "expect": { "quality": "Uncertain", "detail": "可疑（questionable）" }
+    },
+    {
+      "id": "quality-test-bit",
+      "protocol": "Iec61850",
+      "description": "bit11 test 置位 → Uncertain 测试。",
+      "quality": 2048,
+      "expect": { "quality": "Uncertain", "detail": "测试（test）" }
+    },
+    {
+      "id": "quality-substituted-bit",
+      "protocol": "Iec61850",
+      "description": "bit10 substituted 置位 → Uncertain 被取代。",
+      "quality": 1024,
+      "expect": { "quality": "Uncertain", "detail": "被取代（substituted）" }
+    },
+    {
+      "id": "quality-missing-mean-good",
+      "protocol": "Iec61850",
+      "description": "适配器未给品质（null）按 Good 处理。",
+      "quality": null,
+      "expect": { "quality": "Good", "detail": null }
+    }
+  ]
+}

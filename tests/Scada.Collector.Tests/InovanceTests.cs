@@ -214,6 +214,34 @@ public class InovanceTests
     }
 
     [Fact]
+    public async Task DisconnectFailsReadThenReconnectRecoversAcquisition()
+    {
+        await using var server = new TinyModbusSlave();
+        server.Registers[10] = 0x1234;
+        var device = Device("{\"series\":\"H3U\",\"transport\":\"Tcp\"}");
+        device.Port = server.Port;
+        device.TimeoutMs = 1000;
+        var plan = new ReadPlan
+        {
+            DeviceId = 1,
+            Tags = [new Tag { Id = 1, Name = "d10", Area = TagArea.Address, NodeId = "D10", DataType = TagDataType.Int16 }]
+        };
+        await using var driver = new InovanceDriver();
+        await driver.ConnectAsync(device);
+        Assert.Equal(0x1234, Assert.Single(await driver.ReadAsync(device, plan)).Value);
+
+        server.DropClients();
+        var broken = await Assert.ThrowsAsync<IOException>(() => driver.ReadAsync(device, plan));
+        Assert.False(string.IsNullOrWhiteSpace(broken.Message));
+        Assert.False(driver.IsConnected);
+        Assert.False(string.IsNullOrWhiteSpace(driver.LastError));
+
+        await driver.ConnectAsync(device);
+        Assert.True(driver.IsConnected);
+        Assert.Equal(0x1234, Assert.Single(await driver.ReadAsync(device, plan)).Value);
+    }
+
+    [Fact]
     public async Task InvalidOperationsAndConnectionFailuresAreReported()
     {
         var device = Device("{\"series\":\"H3U\",\"transport\":\"Tcp\"}");
@@ -268,6 +296,7 @@ public class InovanceTests
     {
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();
+        private readonly List<TcpClient> _clients = new();
         public ushort[] Registers { get; } = new ushort[65536];
         public bool[] Coils { get; } = new bool[65536];
         public bool[] Inputs { get; } = new bool[65536];
@@ -290,7 +319,17 @@ public class InovanceTests
                 try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
                 catch (OperationCanceledException) { return; }
                 catch (ObjectDisposedException) { return; }
+                lock (_clients) _clients.Add(client);
                 _ = Task.Run(() => ServeAsync(client));
+            }
+        }
+
+        public void DropClients()
+        {
+            lock (_clients)
+            {
+                foreach (var client in _clients) { try { client.Close(); } catch { } }
+                _clients.Clear();
             }
         }
 

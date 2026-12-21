@@ -26,12 +26,14 @@ internal static class ScadaServerServices
     public static void AddScadaServer(this WebApplicationBuilder builder)
     {
         builder.Services.AddScadaData(builder.Configuration);
-        // 授权：试用 365 天。过期后网页接口由 LicenseGateMiddleware 拒绝；下发看 ILicenseEnforcement.OutputsAllowed。采集和历史继续。
+        // 授权：试用 365 天。处置规则见 LicensePolicy / LicenseCapabilityMap：受限时闸门按能力拒绝 API 与实时连接并主动断开在线会话；
+        // 写控制看 ILicenseEnforcement.OutputsAllowed；采集和历史继续。恢复后由 LicenseRecoveryVerifier 重新校验会话与未决操作。
         builder.Services.Configure<Scada.Server.Licensing.LicenseOptions>(builder.Configuration.GetSection("Scada:License"));
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddSingleton<Scada.Server.Licensing.LicenseService>();
         builder.Services.AddSingleton<Scada.Core.Licensing.ILicenseEnforcement>(sp => sp.GetRequiredService<Scada.Server.Licensing.LicenseService>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Licensing.LicenseService>());
+        builder.Services.AddSingleton<Scada.Server.Licensing.LicenseRecoveryVerifier>();
         builder.Services.AddOptions<ScadaSettings>()
             .Validate(settings => !string.IsNullOrWhiteSpace(settings.SiteName) && settings.SiteName.Trim().Length <= 120,
                 "Scada:SiteName must contain 1 to 120 characters.")
@@ -47,7 +49,12 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<OpcCatalogService>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcCatalogService>());
         builder.Services.AddScadaEngine();
+        builder.Services.AddOptions<QueryBudgetOptions>()
+            .Bind(builder.Configuration.GetSection(QueryBudgetOptions.SectionName));
+        builder.Services.AddSingleton<QueryConcurrencyBudget>();
         builder.Services.AddSingleton<Scada.Server.Services.HealthSnapshotService>();
+        builder.Services.AddSingleton<Scada.Server.Services.HandoverChecklistService>();
+        builder.Services.AddSingleton<Scada.Server.Services.ControlFieldCheckService>();
         builder.Services.AddSingleton<Scada.Server.Desktop.DesktopClientRegistry>();
         builder.Services.AddSingleton<HmiWorkstationPresenceService>();
         builder.Services.AddSingleton<Scada.Server.Desktop.DesktopClientMonitor>();
@@ -56,12 +63,14 @@ internal static class ScadaServerServices
             .Validate(x => x.LeaseSeconds is >= 15 and <= 120 && x.MaxInboxPendingBytes >= 1024 && x.CommandTimeoutMs is >= 100 and <= 120000
                 && x.DeviceOfflineDelayMs is >= 0 and <= 300000 && x.DeviceStateGraceMs is >= 1000 and <= 300000
                 && x.MaxInboxAttempts is >= 1 and <= 100 && x.InboxRetryBaseMs is >= 100 and <= 60000
-                && x.InboxRetryMaxMs >= x.InboxRetryBaseMs && x.InboxRetryMaxMs <= 3600000,
+                && x.InboxRetryMaxMs >= x.InboxRetryBaseMs && x.InboxRetryMaxMs <= 3600000
+                && x.KeyRotationGraceSeconds is >= 60 and <= 7 * 86400,
                 "网关租约须为 15～120 秒，收件箱限额至少 1024 字节，命令期限须为 100～120000 毫秒；离线延时须为 0～300000 毫秒，状态宽限须为 1000～300000 毫秒；收件箱最大尝试次数须为 1～100，重试基数须为 100～60000 毫秒且不高于重试上限（不超过 3600000 毫秒）").ValidateOnStart();
         builder.Services.AddSingleton<GatewayCenterService>();
         builder.Services.AddSingleton<Scada.Core.Acquisition.IGatewaySessionHealth>(sp => sp.GetRequiredService<GatewayCenterService>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayCenterService>());
         builder.Services.AddSingleton<LocalCommandLedger>();
+        builder.Services.AddSingleton<CommandTrackingService>();
         builder.Services.AddHostedService<LocalCommandLedgerReconciler>();
         builder.Services.AddSingleton<ICollectorControl, GatewayCollectorCoordinator>();
 
@@ -135,6 +144,8 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Server.Projects.IndustryPackService>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportSigner>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportArchiveService>();
+        builder.Services.AddSingleton<Scada.Server.Reports.ReportJobService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Reports.ReportJobService>());
         // Prometheus 指标渲染：依赖走构造函数注入，端点只负责鉴权与内容类型。
         builder.Services.AddSingleton<Scada.Server.Reports.MetricsReport>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportScheduler>();

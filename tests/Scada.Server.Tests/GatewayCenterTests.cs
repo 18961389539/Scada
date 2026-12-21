@@ -122,13 +122,81 @@ public partial class GatewayCenterTests
     [Fact]
     public async Task LeaseExpiryAndKeyRotationFencePreviouslyAuthorizedCallers()
     {
-        await using var rig = await Rig.CreateAsync(); var original = rig.Session;
+        await using var rig = await Rig.CreateAsync(audit: true); var original = rig.Session;
         rig.Clock.Now += 31_000;
         var expired = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.HeartbeatAsync(rig.Caller, original.SessionId, new(rig.Revision, 0, 0, null, null), default));
         Assert.Equal(409, expired.StatusCode);
         var fresh = await rig.Service.HelloAsync(rig.Caller, new(1, rig.Instance, rig.Stream, "test"), default); Assert.NotEqual(original.SessionId, fresh.SessionId);
-        await rig.Service.ChangeAsync(rig.Caller.Id, null, null, true, false, 1, "test", default);
-        var revoked = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.ConfigurationAsync(rig.Caller, fresh.SessionId, default)); Assert.Equal(401, revoked.StatusCode);
+
+        // 第一阶段：只登记待生效的新密钥并给出宽限期，不清会话、不打断旧密钥上仍在工作的网关，避免目标机尚未切换就失联。
+        var issued = await rig.Service.ChangeAsync(rig.Caller.Id, null, null, true, false, 1, "test", default);
+        Assert.NotNull(issued); Assert.True(issued!.ExpiresTs > rig.Clock.Now);
+        Assert.Equal(rig.Revision, (await rig.Service.ConfigurationAsync(rig.Caller, fresh.SessionId, default)).Revision);
+        var pending = (await rig.Service.ListAsync(default)).Single();
+        Assert.Equal(GatewayKeyRotationPhases.Pending, pending.KeyRotation!.Phase); Assert.Equal(issued.ExpiresTs, pending.KeyRotation.ExpiresTs);
+        var duplicate = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.ChangeAsync(rig.Caller.Id, null, null, true, false, 1, "test", default));
+        Assert.Equal(409, duplicate.StatusCode); Assert.Equal("key_rotation_pending", duplicate.Code);
+
+        // 第二阶段：目标机首次用新密钥握手时新密钥转正、旧密钥作废、旧会话结束。
+        var rotated = new GatewayCaller(rig.Caller.Id, GatewayCenterService.TokenHash(issued.Token));
+        var rotatedSession = await rig.Service.HelloAsync(rotated, new(1, Guid.NewGuid(), Guid.NewGuid(), "test"), default);
+        Assert.NotEqual(fresh.SessionId, rotatedSession.SessionId);
+        var revoked = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.ConfigurationAsync(rig.Caller, rotatedSession.SessionId, default)); Assert.Equal(401, revoked.StatusCode);
+        var oldHello = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.HelloAsync(rig.Caller, new(1, Guid.NewGuid(), Guid.NewGuid(), "test"), default)); Assert.Equal(401, oldHello.StatusCode);
+        Assert.Equal(rig.Revision, (await rig.Service.ConfigurationAsync(rotated, rotatedSession.SessionId, default)).Revision);
+        var completed = (await rig.Service.ListAsync(default)).Single();
+        Assert.Equal(GatewayKeyRotationPhases.Completed, completed.KeyRotation!.Phase); Assert.NotNull(completed.KeyRotation.CompletedTs);
+        await using (var db = rig.Factory.CreateDbContext())
+        {
+            Assert.True(await db.AuditOutbox.AnyAsync(x => x.Payload.Contains("发起网关密钥轮换（第一阶段）")));
+            Assert.True(await db.AuditOutbox.AnyAsync(x => x.Payload.Contains("完成网关密钥轮换（第二阶段）")));
+        }
+    }
+
+    [Fact]
+    public async Task HostHealthReportedInHeartbeatIsExposedSeparatelyAndFallsBackWhenSessionEnds()
+    {
+        await using var rig = await Rig.CreateAsync();
+        var reported = new GatewayHostHealth(new(true, "进程运行中"), new(true, null), new(false, "驱动不可用"), new(true, null), new(false, "采集无效，不允许下发"), rig.Clock.Now);
+        await rig.Service.HeartbeatAsync(rig.Caller, rig.Session.SessionId, new(rig.Revision, 0, 0, null, null, Health: reported), default);
+        Assert.Equal(reported, (await rig.Service.ListAsync(default)).Single().Health);
+        // 五态不完整的心跳被拒绝，不会覆盖已上报的五态。
+        var malformed = reported with { CommandDispatchAllowed = null! };
+        var bad = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.HeartbeatAsync(rig.Caller, rig.Session.SessionId, new(rig.Revision, 0, 0, null, null, Health: malformed), default));
+        Assert.Equal(400, bad.StatusCode); Assert.Equal(reported, (await rig.Service.ListAsync(default)).Single().Health);
+        // 会话释放后不再沿用上一次进程自报的五态，而是按中心已知信息保守推算，五项仍分别给出。
+        await rig.Service.GoodbyeAsync(rig.Caller, rig.Session.SessionId, default);
+        var offline = (await rig.Service.ListAsync(default)).Single().Health!;
+        Assert.False(offline.ProcessAlive.Ok); Assert.False(offline.ConfigurationUsable.Ok); Assert.False(offline.AcquisitionValid.Ok);
+        Assert.False(offline.UploadSmooth.Ok); Assert.False(offline.CommandDispatchAllowed.Ok); Assert.NotNull(offline.ProcessAlive.Detail);
+    }
+
+    [Fact]
+    public async Task PendingKeyRotationCanBeCancelledOrExpiresWithoutStrandingTheGateway()
+    {
+        await using var rig = await Rig.CreateAsync(audit: true);
+        var absent = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.CancelKeyRotationAsync(rig.Caller.Id, 1, "test", default));
+        Assert.Equal(409, absent.StatusCode); Assert.Equal("key_rotation_absent", absent.Code);
+
+        var first = await rig.Service.ChangeAsync(rig.Caller.Id, null, null, true, false, 1, "test", default);
+        await rig.Service.CancelKeyRotationAsync(rig.Caller.Id, 1, "test", default);
+        Assert.Equal(GatewayKeyRotationPhases.None, (await rig.Service.ListAsync(default)).Single().KeyRotation!.Phase);
+        // 取消后旧密钥继续服务、原会话不中断；已丢弃的新密钥不能认证。
+        Assert.Equal(rig.Revision, (await rig.Service.ConfigurationAsync(rig.Caller, rig.Session.SessionId, default)).Revision);
+        var discarded = new GatewayCaller(rig.Caller.Id, GatewayCenterService.TokenHash(first!.Token));
+        Assert.Equal(401, (await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.ConfigurationAsync(discarded, rig.Session.SessionId, default))).StatusCode);
+
+        // 宽限期过期：新密钥既不能认证也不能被转正，展示为 expired；旧密钥仍有效，管理员可取消后重新发起。
+        var second = await rig.Service.ChangeAsync(rig.Caller.Id, null, null, true, false, 1, "test", default);
+        rig.Clock.Now = second!.ExpiresTs + 1;
+        await rig.Service.HelloAsync(rig.Caller, new(1, Guid.NewGuid(), Guid.NewGuid(), "test"), default);
+        Assert.Equal(GatewayKeyRotationPhases.Expired, (await rig.Service.ListAsync(default)).Single().KeyRotation!.Phase);
+        var stale = new GatewayCaller(rig.Caller.Id, GatewayCenterService.TokenHash(second.Token));
+        Assert.Equal(401, (await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.HelloAsync(stale, new(1, Guid.NewGuid(), Guid.NewGuid(), "test"), default))).StatusCode);
+        await rig.Service.CancelKeyRotationAsync(rig.Caller.Id, 1, "test", default);
+        Assert.Equal(GatewayKeyRotationPhases.None, (await rig.Service.ListAsync(default)).Single().KeyRotation!.Phase);
+        await using var db = rig.Factory.CreateDbContext();
+        Assert.True(await db.AuditOutbox.AnyAsync(x => x.Payload.Contains("取消网关密钥轮换")));
     }
 
     [Fact]
@@ -291,6 +359,183 @@ public partial class GatewayCenterTests
         Assert.Equal(33, rig.Cache.Get(rig.TagId)!.Value);
     }
 
+    [Fact]
+    public async Task MissingConfigurationSnapshotDeadLettersAfterThresholdWhileOtherGatewaysContinue()
+    {
+        await using var rig = await Rig.CreateAsync(maxAttempts: 2, retryBaseMs: 10, retryMaxMs: 10);
+        await rig.AcceptAsync(rig.Packet(1, 11));
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var pending = await runtime.GatewayInbox.SingleAsync();
+            pending.Revision = new string('F', 64);
+            await runtime.SaveChangesAsync();
+        }
+
+        // 配置快照缺失发生在认领之后：第一次失败也必须落库并退避，而不是让同一批无限重选。
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Service.ProcessOneAsync(default));
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var pending = await runtime.GatewayInbox.SingleAsync();
+            Assert.Equal(1, pending.Attempts); Assert.Null(pending.DeadLetteredTs); Assert.True(pending.NextAttemptTs > rig.Clock.Now);
+        }
+
+        // 另一个网关的批次不受这个坏批影响。
+        var identity = await rig.Service.CreateAsync("second-edge", 1, "test", default);
+        var caller = new GatewayCaller(identity.Id, GatewayCenterService.TokenHash(identity.Token));
+        int deviceId, tagId;
+        await using (var db = rig.Factory.CreateDbContext())
+        {
+            var device = new Device { Name = "second-remote", GatewayId = identity.Id }; db.Devices.Add(device); await db.SaveChangesAsync(); deviceId = device.Id;
+            var tag = new Tag { DeviceId = deviceId, Name = "second-value", ArchiveMode = ArchiveMode.OnChange }; db.Tags.Add(tag); await db.SaveChangesAsync(); tagId = tag.Id;
+        }
+        await rig.Config.ReloadAsync();
+        var stream = Guid.NewGuid(); var session = await rig.Service.HelloAsync(caller, new(1, Guid.NewGuid(), stream, "test"), default);
+        var configuration = await rig.Service.ConfigurationAsync(caller, session.SessionId, default);
+        await rig.Service.HeartbeatAsync(caller, session.SessionId, new(configuration.Revision, 0, 0, null, null), default);
+        var other = new GatewayTelemetry(1, stream, 1, deviceId, configuration.Revision, rig.Clock.Now, [new(tagId, 33, TagQuality.Good, rig.Clock.Now)]);
+        var payload = JsonSerializer.Serialize(other, GatewayProtocol.Json);
+        await rig.Service.AcceptAsync(caller, session.SessionId, payload, GatewayCenterService.TokenHash(payload), default);
+        Assert.True(await rig.Service.ProcessOneAsync(default));
+        Assert.Equal(33, rig.Cache.Get(tagId)!.Value);
+
+        rig.Clock.Now += 20;
+        Assert.True(await rig.Service.ProcessOneAsync(default));
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var dead = await runtime.GatewayInbox.SingleAsync();
+            Assert.Equal(2, dead.Attempts); Assert.NotNull(dead.DeadLetteredTs);
+            Assert.Contains("已转死信", dead.ProcessingError!);
+            Assert.True(await runtime.OperationLogs.AnyAsync(x => x.Action.Contains("转死信")));
+        }
+        await using (var db = rig.Runtime.CreateDbContext()) Assert.Equal(1, (await db.GatewayStreams.SingleAsync(x => x.StreamId == rig.Stream)).ProcessedThrough);
+
+        // 同一数据流的后续批次有明确结果。
+        await rig.AcceptAsync(rig.Packet(2, 22));
+        Assert.True(await rig.Service.ProcessOneAsync(default));
+        Assert.Equal(22, rig.Cache.Get(rig.TagId)!.Value);
+        await using var verify = rig.Runtime.CreateDbContext();
+        Assert.Equal(2, (await verify.GatewayStreams.SingleAsync(x => x.StreamId == rig.Stream)).ProcessedThrough);
+    }
+
+    [Fact]
+    public async Task UnparseableInboxPayloadIsDeadLetteredWithPayloadAndAuditRetained()
+    {
+        await using var rig = await Rig.CreateAsync(maxAttempts: 2, retryBaseMs: 10, retryMaxMs: 10);
+        const string payload = "{not-valid-json";
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var stream = await runtime.GatewayStreams.SingleAsync(x => x.StreamId == rig.Stream);
+            stream.ReceivedThrough = 1;
+            runtime.GatewayInbox.Add(new GatewayInboxBatch
+            {
+                GatewayId = rig.Caller.Id, StreamId = rig.Stream, Sequence = 1, SessionId = rig.Session.SessionId,
+                DeviceId = rig.DeviceId, Revision = rig.Revision, PayloadJson = payload,
+                PayloadHash = GatewayCenterService.TokenHash(payload), PayloadBytes = Encoding.UTF8.GetByteCount(payload),
+                ReceivedTs = rig.Clock.Now
+            });
+            await runtime.SaveChangesAsync();
+        }
+
+        await Assert.ThrowsAsync<JsonException>(() => rig.Service.ProcessOneAsync(default));
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var pending = await runtime.GatewayInbox.SingleAsync();
+            Assert.Equal(1, pending.Attempts); Assert.Null(pending.DeadLetteredTs); Assert.True(pending.NextAttemptTs > rig.Clock.Now);
+        }
+        rig.Clock.Now += 20;
+        Assert.True(await rig.Service.ProcessOneAsync(default));
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var dead = await runtime.GatewayInbox.SingleAsync();
+            Assert.Equal(2, dead.Attempts); Assert.NotNull(dead.DeadLetteredTs);
+            Assert.Equal(payload, dead.PayloadJson); Assert.Equal(GatewayCenterService.TokenHash(payload), dead.PayloadHash);
+            Assert.Contains("已转死信", dead.ProcessingError!);
+            Assert.True(await runtime.OperationLogs.AnyAsync(x => x.Action.Contains("转死信")));
+        }
+        await rig.AcceptAsync(rig.Packet(2, 22));
+        Assert.True(await rig.Service.ProcessOneAsync(default));
+        Assert.Equal(22, rig.Cache.Get(rig.TagId)!.Value);
+        await using var verify = rig.Runtime.CreateDbContext();
+        Assert.Equal(2, (await verify.GatewayStreams.SingleAsync(x => x.StreamId == rig.Stream)).ProcessedThrough);
+    }
+
+    [Fact]
+    public async Task TransientHistoryBusyRetriesBeyondThresholdAndResumesAfterRecovery()
+    {
+        await using var rig = await Rig.CreateAsync(maxAttempts: 2, retryBaseMs: 10, retryMaxMs: 10);
+        await rig.AcceptAsync(rig.Packet(1, 33));
+        var busy = rig.MakeService(new BusyHistory(rig.History, 3));
+        for (var i = 0; i < 3; i++)
+        {
+            await Assert.ThrowsAsync<SqliteException>(() => busy.ProcessOneAsync(default));
+            rig.Clock.Now += 20;
+        }
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var pending = await runtime.GatewayInbox.SingleAsync();
+            Assert.Equal(3, pending.Attempts); Assert.Null(pending.DeadLetteredTs);
+        }
+        await using (var db = rig.Runtime.CreateDbContext())
+            Assert.Equal(0, (await db.GatewayStreams.SingleAsync(x => x.StreamId == rig.Stream)).ProcessedThrough);
+
+        Assert.True(await busy.ProcessOneAsync(default));
+        Assert.Equal(33, rig.Cache.Get(rig.TagId)!.Value);
+        Assert.Single(await rig.ReadHistoryAsync());
+        await using var verify = rig.Runtime.CreateDbContext();
+        Assert.Equal(1, (await verify.GatewayStreams.SingleAsync(x => x.StreamId == rig.Stream)).ProcessedThrough);
+        Assert.False(await verify.GatewayInbox.AnyAsync());
+    }
+
+    [Fact]
+    public async Task DeadLetterReplayOnlyWritesMissingHistoryAndIsIdempotent()
+    {
+        await using var rig = await Rig.CreateAsync(maxAttempts: 2, retryBaseMs: 10, retryMaxMs: 10, includeText: true);
+        var ts = rig.Clock.Now;
+        await rig.AcceptAsync(rig.Packet(1, 10, ts));
+        Assert.True(await rig.Service.ProcessOneAsync(default));
+        Assert.Single(await rig.ReadHistoryAsync());
+
+        // 第 2 批：浮点测点时标与已归档点相同（应跳过），文本测点尚未写入（应补齐）。
+        rig.Clock.Now += 10;
+        var mixed = new GatewayTelemetry(1, rig.Stream, 2, rig.DeviceId, rig.Revision, rig.Clock.Now,
+            [new(rig.TagId, 99, TagQuality.Good, ts), new(rig.TextTagId, 0, TagQuality.Good, ts, Text: "LOT-A")]);
+        await rig.AcceptAsync(mixed);
+        var poisoned = rig.MakeService(new PoisonHistory());
+        await Assert.ThrowsAsync<InvalidDataException>(() => poisoned.ProcessOneAsync(default));
+        rig.Clock.Now += 20;
+        Assert.True(await poisoned.ProcessOneAsync(default));
+
+        var preview = await rig.Service.PreviewDeadLetterAsync(rig.Caller.Id, rig.Stream, 2, default);
+        Assert.True(preview.CanReplay); Assert.False(preview.AlreadyReplayed);
+        Assert.Equal(1, preview.WriteCount); Assert.Equal(1, preview.SkipCount);
+
+        var replay = await rig.Service.ReplayDeadLetterAsync(rig.Caller.Id, rig.Stream, 2, 1, "tester", default);
+        Assert.True(replay.AlreadyReplayed); Assert.Equal(1, replay.WriteCount); Assert.Equal(1, replay.SkipCount);
+        var points = await rig.ReadHistoryAsync();
+        Assert.Single(points); Assert.Equal(10, points[0].Value);      // 已归档点不被重放覆盖
+        Assert.Equal(["LOT-A"], (await rig.ReadTextHistoryAsync()).Select(x => x.Text));
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var dead = await runtime.GatewayInbox.SingleAsync(x => x.Sequence == 2);
+            Assert.StartsWith(GatewayCenterService.ReplayedPrefix, dead.ProcessingError!);
+            Assert.True(await runtime.OperationLogs.AnyAsync(x => x.Action.Contains("回放")));
+        }
+
+        var again = await rig.Service.ReplayDeadLetterAsync(rig.Caller.Id, rig.Stream, 2, 1, "tester", default);
+        Assert.True(again.AlreadyReplayed); Assert.Equal(0, again.WriteCount); Assert.Equal(0, again.SkipCount);
+        Assert.Single(await rig.ReadHistoryAsync());
+        Assert.Single(await rig.ReadTextHistoryAsync());
+    }
+
+    private sealed class BusyHistory(IGatewayHistoryWriter history, int failures) : IGatewayHistoryWriter
+    {
+        private int _remaining = failures;
+        public Task WriteGatewayHistoryAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken ct)
+            => _remaining-- > 0
+                ? Task.FromException(new SqliteException("database is locked", 5))
+                : history.WriteGatewayHistoryAsync(values, ct);
+    }
+
     private sealed class PoisonHistory : IGatewayHistoryWriter
     {
         public Task WriteGatewayHistoryAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken ct)
@@ -415,6 +660,7 @@ public partial class GatewayCenterTests
         public RealtimeCache Cache { get; } = new(); public RealtimeBus Bus { get; } = new(); public Clock Clock { get; } = new();
         public HistoryStore History { get; private set; } = null!; public GatewayCenterService Service { get; private set; } = null!;
         public GatewayCaller Caller { get; private set; } = null!; public GatewaySession Session { get; private set; } = null!;
+        public string Token { get; private set; } = "";
         public Guid Instance { get; } = Guid.NewGuid(); public Guid Stream { get; } = Guid.NewGuid(); public string Revision { get; private set; } = "";
         public int DeviceId, TagId; public int TextTagId; private CollectorEngine _local = null!; private IDeviceCredentials _credentials = null!; private GatewaySettings _settings = null!;
         public int OperatorId;
@@ -447,7 +693,7 @@ public partial class GatewayCenterTests
             rig._credentials = new DeviceCredentials(new EphemeralDataProtectionProvider());
             rig._local = new CollectorEngine(rig.Config, new NoDriver(), new ReadPlanBuilder(), rig.Cache, rig.Bus, new Sink(), Options.Create(new ScadaSettings()), NullLogger<CollectorEngine>.Instance);
             rig.Service = rig.MakeService(rig.History, paths: paths, scadaSettings: scadaSettings);
-            var identity = await rig.Service.CreateAsync("edge", 1, "test", default); rig.Caller = new(identity.Id, GatewayCenterService.TokenHash(identity.Token));
+            var identity = await rig.Service.CreateAsync("edge", 1, "test", default); rig.Token = identity.Token; rig.Caller = new(identity.Id, GatewayCenterService.TokenHash(identity.Token));
             await using (var db = rig.Factory.CreateDbContext())
             {
                 var device = new Device { Name = "remote", GatewayId = identity.Id, Enabled = true }; db.Devices.Add(device); await db.SaveChangesAsync(); rig.DeviceId = device.Id;

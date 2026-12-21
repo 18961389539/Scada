@@ -42,6 +42,11 @@ public interface IHistoryStore
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken);
     Task<IReadOnlyList<AggregatePoint>> QueryAggregatePointsAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, HistoryResolution resolution, CancellationToken cancellationToken);
+
+    /// <summary>聚合分片最近一次写入时间（UTC 毫秒）；旧分片或未实现的后端返回 null。</summary>
+    Task<long?> GetAggregateUpdatedTsAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, HistoryResolution resolution, CancellationToken cancellationToken)
+        => Task.FromResult<long?>(null);
 }
 /// <summary>
 /// 历史库后端契约。查询、写入、保留清理、容量、备份打包和复制增量都走这里，

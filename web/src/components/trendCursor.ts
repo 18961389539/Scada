@@ -61,6 +61,7 @@ export interface TrendComparison {
 
 const gapPriority: Record<HistoryGapKind, number> = {
   Rejected: 0,
+  Disconnected: 0.5,
   SpoolDropped: 1,
   BadQuality: 2,
   Simulated: 3,

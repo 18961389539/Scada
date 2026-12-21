@@ -54,6 +54,22 @@ public sealed class HistorySizingPlanTests
         settings.HistorySizeWarnGb = 250;
         Assert.DoesNotContain(plan.Warnings(settings, capacity), x => x.Code == "history_size_guard_disabled");
     }
+
+    [Fact]
+    public void DiskBudgetDeductsBackupAndRestoreTempSpaceReserve()
+    {
+        Device[] devices = [new() { Id = 1, PollIntervalMs = 60000 }];
+        Tag[] tags = [new() { Id = 1, DeviceId = 1, ScanRateMs = 60000 }];
+        var settings = new ScadaSettings { HistorySizeWarnGb = 0, DiskFreeWarnGb = 0 };
+        var plan = HistorySizingPlan.Estimate(devices, tags, settings);
+        var withoutReserve = new HistoryCapacity(DateTimeOffset.UtcNow, 0, 0, 0, 0, 0, 0, 0, 0, true,
+            new DiskCapacity("test", 512L << 30, 100_000_000), null, null, 6, 365, 0);
+        Assert.DoesNotContain(plan.Warnings(settings, withoutReserve), x => x.Code == "history_config_capacity_risk");
+
+        var withReserve = withoutReserve with { TempSpaceBytes = 80_000_000, TempSpaceOnHistoryDiskBytes = 80_000_000 };
+        var warning = Assert.Single(plan.Warnings(settings, withReserve), x => x.Code == "history_config_capacity_risk");
+        Assert.Contains("temporary space reserve", warning.Message);
+    }
     [Fact]
     public void SystemWatchSurfacesConfigurationRiskAndRechecksConfiguration()
     {

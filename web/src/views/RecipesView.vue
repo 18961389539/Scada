@@ -125,9 +125,10 @@
               <div class="tiny" :class="row.status === 'PartiallyApplied' ? 'danger' : 'muted'">{{ row.message }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="" width="170">
+          <el-table-column label="" width="250">
             <template #default="{ row }">
               <el-button size="small" link :data-test="`download-detail-${row.id}`" @click="openDownloadDetail(row)">{{ $t('recipesView.viewDetail') }}</el-button>
+              <el-button size="small" link :data-test="`download-check-${row.id}`" @click="router.push(`/recipes/downloads/${row.id}`)">{{ $t('recipesView.viewPartialCheck') }}</el-button>
               <el-button
                 v-if="row.status === 'Running' && canControlArea(row.areaId)" size="small" type="danger" link :disabled="mobileBlocked"
                 :data-test="`recipe-abort-${row.id}`" @click="abort(row)">{{ $t('recipesView.abort') }}</el-button>
@@ -181,6 +182,12 @@
       </el-form-item>
       <el-form-item :label="$t('recipesView.description')"><el-input v-model="templateForm.description" maxlength="500" /></el-form-item>
       <el-form-item :label="$t('recipesView.downloadReview')"><el-checkbox v-model="templateForm.dualApproval">{{ $t('recipesView.dualApprovalWholeBatch') }}</el-checkbox></el-form-item>
+      <el-form-item :label="$t('recipesView.stagingApplyTag')">
+        <el-select v-model="templateForm.stagingApplyTagId" clearable filterable :placeholder="$t('recipesView.stagingTagNone')" data-test="template-staging-apply-tag">
+          <el-option v-for="t in configurableTags" :key="t.id" :value="t.id" :label="tagName(t.id)" />
+        </el-select>
+        <div class="tiny muted" style="width: 100%">{{ $t('recipesView.stagingApplyTagHint') }}</div>
+      </el-form-item>
     </el-form>
     <el-table :data="templateForm.parameters" :inert="savingTemplate" size="small" data-test="template-params">
       <el-table-column :label="$t('recipesView.key')" width="120"><template #default="{ row }"><el-input v-model="row.key" size="small" placeholder="temp" /></template></el-table-column>
@@ -193,6 +200,13 @@
           </el-select>
         </template>
       </el-table-column>
+      <el-table-column :label="$t('recipesView.stagingTag')" min-width="170">
+        <template #default="{ row }">
+          <el-select v-model="row.stagingTagId" clearable filterable size="small" :placeholder="$t('recipesView.stagingTagNone')" :aria-label="$t('recipesView.stagingTag')">
+            <el-option v-for="t in configurableTags" :key="t.id" :value="t.id" :label="tagName(t.id)" />
+          </el-select>
+        </template>
+      </el-table-column>
       <el-table-column :label="$t('recipesView.unit')" width="80"><template #default="{ row }"><el-input v-model="row.unit" size="small" /></template></el-table-column>
       <el-table-column :label="$t('recipesView.lowLimit')" width="100"><template #default="{ row }"><el-input-number v-model="row.min" size="small" :controls="false" style="width: 80px" /></template></el-table-column>
       <el-table-column :label="$t('recipesView.highLimit')" width="100"><template #default="{ row }"><el-input-number v-model="row.max" size="small" :controls="false" style="width: 80px" /></template></el-table-column>
@@ -201,7 +215,7 @@
     </el-table>
     <el-button
       size="small" :disabled="savingTemplate" style="margin-top: 8px" data-test="template-add-param"
-      @click="templateForm.parameters.push({ key: `p${templateForm.parameters.length + 1}`, name: '', tagId: 0, unit: null, min: null, max: null, defaultValue: null })">{{ $t('recipesView.addParameter') }}</el-button>
+      @click="templateForm.parameters.push({ key: `p${templateForm.parameters.length + 1}`, name: '', tagId: 0, unit: null, min: null, max: null, defaultValue: null, stagingTagId: null })">{{ $t('recipesView.addParameter') }}</el-button>
     <template #footer><el-button :disabled="savingTemplate" @click="templateEditor.close()">{{ $t('recipesView.cancel') }}</el-button><el-button type="primary" :loading="savingTemplate" data-test="template-save" @click="saveTemplate()">{{ $t('recipesView.save') }}</el-button></template>
   </el-dialog>
 
@@ -238,6 +252,7 @@
     <template v-if="downloadDetail">
       <p><strong>#{{ downloadDetail.id }}</strong> {{ downloadDetail.recipeName }} v{{ downloadDetail.version }}
         <el-tag size="small" :type="listedType(downloadType, downloadDetail.status)" :class="{ 'tag-quiet': listedType(downloadType, downloadDetail.status) == null }">{{ downloadDetail.statusLabel }}</el-tag>
+        <el-button link size="small" :data-test="`download-check-open-${downloadDetail.id}`" @click="router.push(`/recipes/downloads/${downloadDetail.id}`)">{{ $t('recipesView.viewPartialCheck') }}</el-button>
       </p>
       <p class="tiny">{{ $t('recipesView.downloadSummary', [downloadDetail.doneCount, downloadDetail.unknownCount, downloadDetail.skippedCount]) }}</p>
       <p v-if="downloadDetail.message" class="tiny" :class="downloadDetail.status === 'PartiallyApplied' ? 'danger' : 'muted'">{{ downloadDetail.message }}</p>
@@ -582,7 +597,7 @@ async function loadOlderDownloads(): Promise<void> {
 }
 
 const templateDialog = ref(false), savingTemplate = ref(false)
-const templateForm = reactive<{ id?: number; name: string; areaId: number; unitId: number | null; description: string | null; dualApproval: boolean; revision: number; parameters: RecipeParameter[] }>({ name: '', areaId: 1, unitId: null, description: null, dualApproval: false, revision: 0, parameters: [] })
+const templateForm = reactive<{ id?: number; name: string; areaId: number; unitId: number | null; stagingApplyTagId: number | null; description: string | null; dualApproval: boolean; revision: number; parameters: RecipeParameter[] }>({ name: '', areaId: 1, unitId: null, stagingApplyTagId: null, description: null, dualApproval: false, revision: 0, parameters: [] })
 const optionalText = (value: string | null | undefined): string | null => value === '' || value == null ? null : value
 const templateEditor = useEditDialog({ visible: templateDialog, saving: savingTemplate, snapshot: () => JSON.stringify({
   ...templateForm,
@@ -594,7 +609,7 @@ function editTemplate(t?: RecipeTemplate): void {
   const areaId = configurableAreas.value[0]?.id
   if (!t && areaId == null) return
   templateError.value = ''
-  Object.assign(templateForm, t ? { ...t, unitId: t.unitId ?? null, parameters: t.parameters.map(p => ({ ...p })) } : { id: undefined, name: '', areaId, unitId: null, description: null, dualApproval: false, revision: 0, parameters: [] })
+  Object.assign(templateForm, t ? { ...t, unitId: t.unitId ?? null, stagingApplyTagId: t.stagingApplyTagId ?? null, parameters: t.parameters.map(p => ({ ...p, stagingTagId: p.stagingTagId ?? null })) } : { id: undefined, name: '', areaId, unitId: null, stagingApplyTagId: null, description: null, dualApproval: false, revision: 0, parameters: [] })
   templateDialog.value = true
 }
 function validateTemplateParameters(): string | null {

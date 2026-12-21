@@ -17,6 +17,8 @@ import { serverFormErrors } from '../composables/formErrors'
 import { usePolling } from '../composables/usePolling'
 import { useNowTicker } from '../composables/useNowTicker'
 import { onHubEvent, onHubReconnected } from '../realtime/hub'
+import { useHubConnectionState } from './useHubConnectionState'
+import { derivePagePresence, isForbiddenError, useBrowserOnline } from './pagePresence'
 import { tr } from '../i18n'
 import { positiveQueryId } from '../nav/query'
 import { readLastNumber, rememberNumber } from '../composables/lastChoice'
@@ -54,6 +56,11 @@ export function useAlarmsView() {
   const summaryError = ref('')
   const loading = ref(false)
   const loadError = ref('')
+  const loadErrorForbidden = ref(false)
+  const backgroundRefreshing = ref(false)
+  const hubConnection = useHubConnectionState()
+  // 浏览器恢复联网后补拉一次；弱网/断网期间筛选条件始终保留在 URL 与输入框里。
+  const online = useBrowserOnline(() => { if (!disposed && tab.value !== 'shelved') void reload() })
   const actionError = ref('')
   const ackError = ref('')
   const keyword = ref('')
@@ -66,6 +73,11 @@ export function useAlarmsView() {
   const route = useRoute()
   const router = useRouter()
   if (route.query.tab === 'history') tab.value = 'history'
+  // 历史页的页码/页大小也写回地址栏：弱网断线重载或分享链接后仍停在原页，不再回到第 1 页。
+  const historyPageQuery = Number(route.query.hpage)
+  if (Number.isInteger(historyPageQuery) && historyPageQuery > 1) historyPage.value = historyPageQuery
+  const historySizeQuery = Number(route.query.hsize)
+  if (PAGE_SIZES.includes(historySizeQuery)) historyPageSize.value = historySizeQuery
   // 清除测点筛选与写回地址栏是两条异步导航：置位期间 syncUrl 不再把 tagId 加回去
   let tagFilterClearing = false
   function queryTagIdsParam(): string | undefined {
@@ -84,7 +96,17 @@ export function useAlarmsView() {
   // 列表/统计/来源目录的失败合并到一条状态条：保留每条的重试入口，但不再各占一整行。
   const pageIssues = computed<PageIssue[]>(() => {
     const issues: PageIssue[] = []
-    if (loadError.value) issues.push({ id: 'list', test: 'alarms-load-error', level: 'error', message: loadError.value, action: tr('common.retry'), actionTest: 'alarms-list-retry' })
+    const hasRows = tab.value === 'shelved' ? shelves.value.length > 0 : alarms.value.length > 0
+    if (!online.value && tab.value !== 'shelved' && hasRows) {
+      issues.push({ id: 'offline', test: 'alarms-offline', level: 'warning', message: tr('pageState.offline') })
+    } else if (tab.value === 'live' && hasRows && online.value
+      && (hubConnection.value === 'reconnecting' || hubConnection.value === 'disconnected')) {
+      issues.push({ id: 'realtime', test: 'alarms-disconnected', level: 'warning', message: tr('pageState.disconnected'), action: tr('common.retry'), actionTest: 'alarms-realtime-retry' })
+    }
+    if (loadError.value) issues.push({ id: 'list', test: 'alarms-load-error', level: 'error', message: loadError.value, detail: hasRows ? tr('pageState.staleRefresh') : undefined, action: tr('common.retry'), actionTest: 'alarms-list-retry' })
+    if (backgroundRefreshing.value && tab.value === 'live' && hasRows) {
+      issues.push({ id: 'refreshing', test: 'alarms-refreshing', level: 'info', message: tr('pageState.refreshing') })
+    }
     if (summaryError.value) issues.push({ id: 'summary', test: 'alarms-summary-error', level: 'warning', message: summaryError.value, action: tr('common.retry'), actionTest: 'alarms-summary-retry' })
     if (actionError.value) issues.push({ id: 'action', test: 'alarms-action-error', level: 'error', message: actionError.value })
     if (sourceCatalogError.value) issues.push({ id: 'source', test: 'alarm-source-error', level: 'warning', message: tr('alarmListReview.sourceCatalogFailed'), detail: sourceCatalogError.value, action: tr('common.retry'), actionTest: 'alarm-source-retry' })
@@ -92,8 +114,23 @@ export function useAlarmsView() {
     return issues
   })
 
+  // 统一存在态：未授权/首次加载/无数据失败/失联/过期/后台刷新/空/正常（见 pagePresence.ts）。
+  const pagePresence = computed(() => {
+    const hasRows = tab.value === 'shelved' ? shelves.value.length > 0 : alarms.value.length > 0
+    return derivePagePresence({
+      loading: loading.value,
+      refreshing: backgroundRefreshing.value,
+      hasData: hasRows,
+      error: loadError.value || undefined,
+      forbidden: loadErrorForbidden.value,
+      stale: !!loadError.value && hasRows,
+      disconnected: (!online.value || (tab.value === 'live' && hasRows
+        && (hubConnection.value === 'reconnecting' || hubConnection.value === 'disconnected')))
+    })
+  })
+
   function onStatusAction(id: string): void {
-    if (id === 'list') void reload()
+    if (id === 'list' || id === 'realtime') void reload()
     else if (id === 'summary') void loadSummary()
     else if (id === 'source') void loadSourceCatalog()
   }
@@ -249,6 +286,8 @@ export function useAlarmsView() {
         query.from = String(range[0])
         query.to = String(range[1])
       }
+      if (historyPage.value > 1) query.hpage = String(historyPage.value)
+      if (historyPageSize.value !== HISTORY_PAGE_SIZE) query.hsize = String(historyPageSize.value)
     }
     const focus = positiveQueryId(route.query.focus)
     if (focus) query.focus = String(focus)
@@ -555,7 +594,8 @@ export function useAlarmsView() {
   async function load(background = false): Promise<void> {
     if (disposed || tab.value === 'history') return
     const seq = ++listSeq, mode = tab.value
-    if (!background) loading.value = true
+    if (!background) { loading.value = true; backgroundRefreshing.value = false }
+    else backgroundRefreshing.value = true
     try {
       const [result, shelf] = await Promise.all([alarmApi.queryPage({
         live: true, priorityFirst: liveSort.value === 'priority', state: stateFilter.value === 'live' ? undefined : stateFilter.value, ...queryFilters(),
@@ -573,11 +613,16 @@ export function useAlarmsView() {
       liveTotal.value = result.total
       shelves.value = shelf
       loadError.value = ''
+      loadErrorForbidden.value = false
     } catch (error) {
       if (disposed || seq !== listSeq || tab.value !== mode) return
       loadError.value = errorMessage(error, tr('alarmsView.failedLoadAlarms'))
+      loadErrorForbidden.value = isForbiddenError(error)
     } finally {
-      if (seq === listSeq) loading.value = false
+      if (seq === listSeq) {
+        loading.value = false
+        backgroundRefreshing.value = false
+      }
     }
     if (!disposed && seq === listSeq) await loadSummary()
   }
@@ -666,9 +711,13 @@ export function useAlarmsView() {
       historyCapped.value = result.capped
       loadedHistoryRange.value = [from, to]
       loadError.value = ''
+      loadErrorForbidden.value = false
+      // 查询成功后才把新时间范围/页码/页大小写回地址栏，弱网重载后仍恢复同一视图。
+      syncUrl()
     } catch (error) {
       if (disposed || seq !== listSeq || tab.value !== 'history') return
       loadError.value = errorMessage(error, tr('alarmsView.failedLoadAlarms'))
+      loadErrorForbidden.value = isForbiddenError(error)
     } finally {
       if (seq === listSeq) loading.value = false
     }
@@ -705,6 +754,7 @@ export function useAlarmsView() {
     historyPage.value = page
     clearSelection()
     alarms.value = []
+    syncUrl()
     void loadHistory()
   }
 
@@ -715,6 +765,7 @@ export function useAlarmsView() {
     historyPage.value = 1
     clearSelection()
     alarms.value = []
+    syncUrl()
     void loadHistory()
   }
 
@@ -1009,7 +1060,7 @@ export function useAlarmsView() {
     trendQuery,
     auth, canAck, deviceAreas, sourceDevices, sourceTags, sourceCatalogLoading, sourceCatalogError, alarmSource, alarmValueText, loadSourceCatalog, canAckAlarm, canSilencePanel,
     tab, alarms, HISTORY_PAGE_SIZE, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, historyCapped, shelves, summary, summaryError, loading, loadError, actionError, ackError,
-    keyword, stateFilter, simulatedFilter, liveSort, route, router, clearTagFilter, pageIssues, onStatusAction, historyFromQuery, historyToQuery, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError,
+    keyword, stateFilter, simulatedFilter, liveSort, route, router, clearTagFilter, pageIssues, pagePresence, backgroundRefreshing, onStatusAction, historyFromQuery, historyToQuery, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError,
     selected, batchRunning, batchProgress, tableRef, keywordInputRef, focusedId, focusedIndex, focusedAlarm, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel,
     initialQuery, initialLevel, initialCategory, initialKeyword, initialPage, now, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, skippedVisibleCritical, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId,
     selectedAckable, retryRows, clearSelection, resetFilters, syncUrl, onSelectionChange, isTypingTarget, editingOpen, overlayOpen, onInteractiveElement, focusRow, moveFocus, toggleSelection, onKeyboard, batchAck, confirmAndAck, applyRangePreset,

@@ -1,4 +1,5 @@
 using Scada.Core.Enums;
+using Scada.Core.Models;
 
 namespace Scada.Core.Entities;
 
@@ -44,9 +45,8 @@ public static class AlarmStates
     public const string RtnUnack = "RtnUnack";
     public const string Normal = "Normal";
 
-    public static string Of(AlarmEvent alarm) => alarm.EndTs is null
-        ? alarm.AckTs is null ? Unack : Acked
-        : alarm.AckTs is null ? RtnUnack : Normal;
+    // 与 AlarmStateMachine.LifecycleOf 同一来源，避免状态字符串与状态转换表分叉。
+    public static string Of(AlarmEvent alarm) => AlarmStateMachine.LifecycleOf(alarm).ToString();
 
     // 是否需要向操作员报警（声光、外发）。
     public static bool Annunciated(AlarmEvent alarm) => !alarm.Shelved && !alarm.Suppressed && !alarm.Chattering;

@@ -293,6 +293,29 @@ public sealed class HaClusterTests : IAsyncLifetime
         var status = await (await SendAsync(HttpMethod.Get, _a, "api/ha/status", token)).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("Primary", status.GetProperty("role").GetString());
         Assert.True(status.GetProperty("events").GetArrayLength() > 0);
+        // 评审项 40：主机资格/控制许可/复制延迟/未决命令/未回放历史五个独立分面与接管记录。
+        Assert.True(status.GetProperty("qualification").GetProperty("qualified").GetBoolean());
+        Assert.True(status.GetProperty("control").GetProperty("allowed").GetBoolean());
+        Assert.True(status.GetProperty("replication").GetProperty("historyRowsBehind").GetInt64() >= 0);
+        Assert.Equal(JsonValueKind.Object, status.GetProperty("pending").ValueKind);
+        Assert.Equal(JsonValueKind.Object, status.GetProperty("historyBacklog").ValueKind);
+        var takeovers = status.GetProperty("takeovers");
+        Assert.True(takeovers.GetArrayLength() >= 1);
+        var lastTakeover = takeovers[takeovers.GetArrayLength() - 1];
+        Assert.Equal("lease_expired", lastTakeover.GetProperty("reasonKind").GetString());
+        Assert.True(lastTakeover.GetProperty("lastConfigSyncTs").GetInt64() > 0);
+        // A 在切换前一直是主机、切换后尚未完成一次历史同步就被 B 强杀，lastHistorySyncTs 可以为 0；
+        // 备机身份接管的完整三项时间戳由 HaTakeoverSimulationTests 覆盖。
+        Assert.True(lastTakeover.GetProperty("lastRuntimeSyncTs").GetInt64() > 0);
+        Assert.True(lastTakeover.GetProperty("recoveryMs").GetInt64() >= 0);
+        Assert.True(lastTakeover.GetProperty("gapFromTs").GetInt64() > 0);
+        // 手动切换的接管记录也按原因保存，且重启后仍可查询。
+        var bStatus = await (await SendAsync(HttpMethod.Get, _b, "api/ha/status", token)).Content.ReadFromJsonAsync<JsonElement>();
+        var manual = bStatus.GetProperty("takeovers").EnumerateArray().Single(x => x.GetProperty("reasonKind").GetString() == "manual_switchover");
+        Assert.True(manual.GetProperty("lastHistorySyncTs").GetInt64() > 0);
+        Assert.True(manual.GetProperty("gapFromTs").GetInt64() > 0);
+        Assert.Equal("Standby", bStatus.GetProperty("role").GetString());
+        Assert.False(bStatus.GetProperty("control").GetProperty("allowed").GetBoolean());
         var metrics = await (await SendAsync(HttpMethod.Get, _a, "metrics", token)).Content.ReadAsStringAsync();
         Assert.Contains("scada_ha_primary{node=\"node-a\"} 1", metrics);
         Assert.Null(_dualPrimary);

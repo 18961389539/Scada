@@ -10,6 +10,11 @@ public enum ExternalApiScope
     ReadHistory = 2,
     ReadAlarms = 4,
     Write = 8,
+    // MCP 写操作的四项独立授权（不包含在 All 里，避免既有"全部"外部密钥顺带获得 MCP 写权限）。
+    McpProductionRecordWrite = 16,
+    McpMasterDataWrite = 32,
+    McpEngineeringPublish = 64,
+    McpFieldControl = 128,
     All = ReadTags | ReadHistory | ReadAlarms | Write
 }
 

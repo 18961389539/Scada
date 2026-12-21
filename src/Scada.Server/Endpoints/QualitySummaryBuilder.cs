@@ -33,7 +33,8 @@ public static class QualitySummaryBuilder
             Sn = x.Sn,
             Product = x.Product,
             ProductId = x.ProductId,
-            ProcessUnitId = x.ProcessUnitId
+            ProcessUnitId = x.ProcessUnitId,
+            DefectCodeId = x.DefectCodeId
         }).ToListAsync(ct);
 
         var firstPassPoints = points.Where(x => x.RecheckOfId == null).ToList();
@@ -44,15 +45,21 @@ public static class QualitySummaryBuilder
         var byDay = BuildByDay(points, from, to, zone);
 
         var codes = await db.QualityDefectCodes.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-        var defectRows = await query.Where(x => x.Result != QualityResult.Passed)
+        // 缺陷同时给出发生次数与唯一工件数：同一 SN 多次复检失败只算一个受影响工件。
+        var defectRows = points.Where(x => x.Result != QualityResult.Passed)
             .GroupBy(x => x.DefectCodeId)
-            .Select(g => new { DefectCodeId = g.Key, Count = g.Count() })
-            .OrderByDescending(g => g.Count).ToListAsync(ct);
+            .Select(g => new
+            {
+                DefectCodeId = g.Key,
+                Count = g.Count(),
+                UniqueUnits = g.Select(UnitKey).Distinct().Count()
+            })
+            .OrderByDescending(g => g.Count).ToList();
         var byDefect = defectRows.Select(g =>
         {
             var code = g.DefectCodeId is int id ? codes.GetValueOrDefault(id) : null;
             return new QualityDefectPoint(g.DefectCodeId, code?.Code ?? "", code?.Name ?? "未分类",
-                code?.Category ?? "", g.Count);
+                code?.Category ?? "", g.Count, g.UniqueUnits);
         }).ToList();
 
         var areas = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
@@ -116,14 +123,8 @@ public static class QualitySummaryBuilder
         var finalPassed = 0;
         var finalFailed = 0;
         var pendingUnits = 0;
-        foreach (var unit in points.GroupBy(x => new
-                 {
-                     ProductKey = x.ProductId is int productId
-                         ? $"id:{productId}"
-                         : $"name:{(x.Product ?? "").Trim()}",
-                     ProcessUnitKey = x.ProcessUnitId?.ToString() ?? "",
-                     SnKey = string.IsNullOrWhiteSpace(x.Sn) ? $"#{x.Id}" : x.Sn.Trim()
-                 }))
+        var unitGroups = points.GroupBy(UnitKey).ToList();
+        foreach (var unit in unitGroups)
         {
             var latest = unit.OrderBy(x => x.Ts).ThenBy(x => x.Id).Last();
             var disposition = unit.Select(x => dispositionsByInspection.GetValueOrDefault(x.Id))
@@ -152,8 +153,14 @@ public static class QualitySummaryBuilder
             pending, overdue, openDispositionsAll, overdueDispositionsAll,
             firstPassPassed, firstPassTotal,
             finalPassed, finalSettled, finalProductYield, pendingUnits,
-            from, to, byDay, byDefect, byArea, byDevice, byProcessUnit);
+            from, to, byDay, byDefect, byArea, byDevice, byProcessUnit,
+            ProductionUnits: unitGroups.Count,
+            FirstPassFailed: firstPassTotal - firstPassPassed,
+            FinalProductFailed: finalFailed);
     }
+
+    private static string UnitKey(QualityMetricPoint x) =>
+        $"{(x.ProductId is int productId ? $"id:{productId}" : $"name:{(x.Product ?? "").Trim()}")}|{x.ProcessUnitId?.ToString() ?? ""}|{(string.IsNullOrWhiteSpace(x.Sn) ? $"#{x.Id}" : x.Sn.Trim())}";
 
     private static List<QualityDayPoint> BuildByDay(
         IEnumerable<QualityMetricPoint> points, long from, long to, TimeZoneInfo zone)
@@ -188,5 +195,6 @@ public static class QualitySummaryBuilder
         public string Product { get; set; } = "";
         public int? ProductId { get; set; }
         public int? ProcessUnitId { get; set; }
+        public int? DefectCodeId { get; set; }
     }
 }

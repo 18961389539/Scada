@@ -56,6 +56,43 @@ export interface ChannelMemberStatistics {
   busyMs: number
   busySharePercent: number
   lastTransactionTs: number
+  timeouts: number
+  timeoutMs: number
+  busyAvgMs: number
+  busyMaxMs: number
+}
+
+// 超时贡献最大的设备：按超时事务占用的总线时间排序。
+export interface ChannelTimeoutContributor {
+  deviceId: number
+  deviceName: string
+  station: number
+  timeouts: number
+  timeoutMs: number
+  timeoutSharePercent: number
+  busySharePercent: number
+}
+
+// 同一扫描周期档位下各设备的实际读取延迟（最近窗口的读取样本）。
+export interface ChannelScanCycleMemberLatency {
+  deviceId: number
+  deviceName: string
+  samples: number
+  failures: number
+  avgMs: number
+  p95Ms: number
+  maxMs: number
+}
+
+export interface ChannelScanCycleLatency {
+  intervalMs: number
+  deviceCount: number
+  samples: number
+  failures: number
+  avgMs: number
+  p95Ms: number
+  maxMs: number
+  members: ChannelScanCycleMemberLatency[]
 }
 
 export interface ChannelStatistics {
@@ -76,6 +113,8 @@ export interface ChannelStatistics {
   lastError: string | null
   capturedTs: number
   members: ChannelMemberStatistics[]
+  topTimeoutContributor?: ChannelTimeoutContributor | null
+  scanCycles?: ChannelScanCycleLatency[] | null
 }
 
 // 只有"一条总线上挂多从站"的协议可以共享物理链路。汇川、信捷、台达的通道只用于 RTU。

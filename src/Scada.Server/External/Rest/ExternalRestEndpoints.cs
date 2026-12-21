@@ -33,6 +33,7 @@ public static class ExternalRestEndpoints
 
         v1.MapGet("/health", (INodeRole role) => Results.Ok(new ExternalHealthView("ok", role.IsActive, DateTimeOffset.UtcNow)))
             .Produces<ExternalHealthView>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
             .WithSummary("健康检查");
 
         v1.MapGet("/tags", async (HttpContext http, TagQueryService tags, CancellationToken ct) =>
@@ -41,7 +42,9 @@ public static class ExternalRestEndpoints
             var access = await http.GetAccessAsync();
             var visible = await tags.ListVisibleAsync(access, ct);
             return Results.Ok(visible.Select(TagDto).ToList());
-        }).Produces<IReadOnlyList<ExternalTagView>>(StatusCodes.Status200OK).WithSummary("列出可见测点");
+        }).Produces<IReadOnlyList<ExternalTagView>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
+            .WithSummary("列出可见测点");
 
         v1.MapGet("/tags/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -51,26 +54,34 @@ public static class ExternalRestEndpoints
             await using var db = await factory.CreateDbContextAsync(ct);
             var tag = await db.Tags.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
             return tag is null ? Results.NotFound() : Results.Ok(TagDto(tag));
-        }).Produces<ExternalTagView>(StatusCodes.Status200OK).Produces(StatusCodes.Status404NotFound).WithSummary("获取单个测点");
+        }).Produces<ExternalTagView>(StatusCodes.Status200OK).Produces(StatusCodes.Status404NotFound)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
+            .WithSummary("获取单个测点");
 
-        v1.MapGet("/realtime", async (string? tagIds, HttpContext http, IRealtimeCache cache) =>
+        v1.MapGet("/realtime", async (string? tagIds, HttpContext http, IRealtimeCache cache, IConfigSnapshot config) =>
         {
             if (await RequireScopeAsync(http, ExternalApiScope.ReadTags) is { } denied) return denied;
             var access = await http.GetAccessAsync();
             var ids = EndpointHelpers.ParseIds(tagIds);
             var values = ids.Length == 0 ? cache.Snapshot().Values.OrderBy(x => x.TagId).ToList() : cache.GetMany(ids);
-            return Results.Ok(values.Where(x => access.CanTag(Permission.View, x.TagId)).Select(ValueDto).ToList());
-        }).Produces<IReadOnlyList<ExternalValueView>>(StatusCodes.Status200OK).WithSummary("当前值（查询参数）");
+            var now = ScadaTime.NowMs();
+            return Results.Ok(values.Where(x => access.CanTag(Permission.View, x.TagId)).Select(value => ValueDto(value, config, now)).ToList());
+        }).Produces<IReadOnlyList<ExternalValueView>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
+            .WithSummary("当前值（查询参数；过期值质量降级为 Bad 并标记 stale）");
 
-        v1.MapPost("/realtime/batch", async (RealtimeBatchRequest request, HttpContext http, IRealtimeCache cache) =>
+        v1.MapPost("/realtime/batch", async (RealtimeBatchRequest request, HttpContext http, IRealtimeCache cache, IConfigSnapshot config) =>
         {
             if (await RequireScopeAsync(http, ExternalApiScope.ReadTags) is { } denied) return denied;
             if (request.TagIds is null || request.TagIds.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
             if (request.TagIds.Length > 500) return EndpointHelpers.BadRequest("单次最多 500 个测点");
             var access = await http.GetAccessAsync();
             var values = cache.GetMany(request.TagIds.Distinct().ToArray());
-            return Results.Ok(values.Where(x => access.CanTag(Permission.View, x.TagId)).Select(ValueDto).ToList());
-        }).Produces<IReadOnlyList<ExternalValueView>>(StatusCodes.Status200OK).WithSummary("当前值（批量）").MarkReadOnlyQuery();
+            var now = ScadaTime.NowMs();
+            return Results.Ok(values.Where(x => access.CanTag(Permission.View, x.TagId)).Select(value => ValueDto(value, config, now)).ToList());
+        }).Produces<IReadOnlyList<ExternalValueView>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
+            .WithSummary("当前值（批量；过期值质量降级为 Bad 并标记 stale）").MarkReadOnlyQuery();
 
         v1.MapGet("/history", async (string? tagIds, string? from, string? to, HttpContext http, HistoryQueryService query, CancellationToken ct) =>
         {
@@ -85,7 +96,10 @@ public static class ExternalRestEndpoints
             if (toMs - fromMs > (long)TimeSpan.FromDays(366).TotalMilliseconds) return EndpointHelpers.BadRequest("查询跨度不能超过一年");
             var result = await query.QueryAsync(ids, fromMs, toMs, ct, HistoryDownsampler.DefaultMaxPoints);
             return Results.Ok(new ExternalHistoryView(result.Resolution.ToString(), result.Downsampled, result.PointLimit, result.Series));
-        }).Produces<ExternalHistoryView>(StatusCodes.Status200OK).WithSummary("历史查询");
+        }).Produces<ExternalHistoryView>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout)
+            .WithSummary("历史查询");
 
         v1.MapGet("/alarms", async (string? from, string? to, bool? activeOnly, int? limit, HttpContext http, AlarmService alarms, CancellationToken ct) =>
         {
@@ -100,7 +114,9 @@ public static class ExternalRestEndpoints
             var list = await alarms.QueryAsync(fromMs, toMs, activeOnly ?? false, take, ct, false, true, realtime,
                 filter: AlarmEndpoints.VisibilityFilter(access, Permission.View));
             return Results.Ok(list.Select(x => AlarmEndpoints.View(x, access)).ToList());
-        }).WithSummary("报警列表");
+        }).Produces<IReadOnlyList<object>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
+            .WithSummary("报警列表");
 
         v1.MapPost("/commands", async (ExternalCommandRequest request, HttpContext http, ControlCommandService commands, CancellationToken ct) =>
         {
@@ -116,7 +132,10 @@ public static class ExternalRestEndpoints
                 "外部 REST API", request.Confirmed, requestId, Text: request.Text), ct);
             return Results.Ok(new ExternalCommandView(result.Success, result.Message, result.ReadBack, result.CommandId,
                 result.Outcome, result.Pending, result.ApprovalId, result.Refusals));
-        }).Produces<ExternalCommandView>(StatusCodes.Status200OK).WithSummary("下发控制（走现场控制闭环）").RequireControlSession();
+        }).Produces<ExternalCommandView>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status409Conflict, StatusCodes.Status429TooManyRequests)
+            .WithSummary("下发控制（走现场控制闭环；不可写测点返回 success=false 与 refusals）").RequireControlSession();
     }
 
     public static void MapExternalAdminEndpoints(this IEndpointRouteBuilder app)
@@ -158,9 +177,10 @@ public static class ExternalRestEndpoints
                 },
                 mcp = await McpStatusAsync(mcpOptions.Value, runtimeFactory, ct)
             });
-        });
+        }).ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden);
 
-        group.MapGet("/keys", async (ExternalApiKeyService keys, CancellationToken ct) => Results.Ok(await keys.ListAsync(ct)));
+        group.MapGet("/keys", async (ExternalApiKeyService keys, CancellationToken ct) => Results.Ok(await keys.ListAsync(ct)))
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden);
 
         group.MapPost("/keys", async (CreateKeyRequest request, HttpContext http, ExternalApiKeyService keys, CancellationToken ct) =>
         {
@@ -173,7 +193,7 @@ public static class ExternalRestEndpoints
                 return Results.Ok(new { key = created.Key, secret = created.Secret });
             }
             catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
-        }).MarkConfigurationWrite();
+        }).ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden).MarkConfigurationWrite();
 
         group.MapPost("/keys/{id:int}/revoke", async (int id, HttpContext http, ExternalApiKeyService keys, CancellationToken ct) =>
         {
@@ -181,7 +201,7 @@ public static class ExternalRestEndpoints
                 (db, row) => Audit.Enqueue(db, http, $"吊销 API 密钥：{row.Name}", "ExternalApiKey", row.Id, new { enabled = true }, new { enabled = false, revoked = true }));
             if (key is null) return Results.NotFound();
             return Results.Ok(key);
-        }).MarkConfigurationWrite();
+        }).ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound).MarkConfigurationWrite();
 
         group.MapPut("/keys/{id:int}/enabled", async (int id, EnableKeyRequest request, HttpContext http, ExternalApiKeyService keys, CancellationToken ct) =>
         {
@@ -189,7 +209,7 @@ public static class ExternalRestEndpoints
                 (db, row) => Audit.Enqueue(db, http, $"{(request.Enabled ? "启用" : "停用")} API 密钥：{row.Name}", "ExternalApiKey", row.Id, null, new { request.Enabled }));
             if (key is null) return Results.NotFound();
             return Results.Ok(key);
-        }).MarkConfigurationWrite();
+        }).ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound).MarkConfigurationWrite();
     }
 
     private static async Task<IResult?> RequireScopeAsync(HttpContext http, ExternalApiScope need)
@@ -214,11 +234,14 @@ public static class ExternalRestEndpoints
     {
         if (names is null || names.Length == 0) return ExternalApiScope.None;
         ExternalApiScope scopes = ExternalApiScope.None;
+        // 合法位 = REST 的 All 加上四项独立的 MCP 写授权；数值组合里出现其它位一律拒绝。
+        var allowedBits = ExternalApiScope.All | ExternalApiScope.McpProductionRecordWrite
+            | ExternalApiScope.McpMasterDataWrite | ExternalApiScope.McpEngineeringPublish | ExternalApiScope.McpFieldControl;
         foreach (var name in names)
             // Enum.TryParse 接受未定义的数值（"31"）与逗号组合；不校验 IsDefined 就会把
             // 越界的 flag 落库，之后 HasScope 的位判断仍可能意外放行。
             if (Enum.TryParse<ExternalApiScope>(name, true, out var s) && s != ExternalApiScope.None && s != ExternalApiScope.All
-                && (Enum.IsDefined(s) || (s & ~ExternalApiScope.All) == 0)) scopes |= s;
+                && (Enum.IsDefined(s) || (s & ~allowedBits) == 0)) scopes |= s;
             else if (string.Equals(name, "All", StringComparison.OrdinalIgnoreCase)) scopes = ExternalApiScope.All;
         return scopes;
     }
@@ -226,13 +249,23 @@ public static class ExternalRestEndpoints
     private static ExternalTagView TagDto(Tag t) => new(
         t.Id, t.Name, t.DeviceId, t.Kind, t.DataType, t.Writable, t.Unit, t.Description, t.Area.ToString(), t.Address);
 
-    private static ExternalValueView ValueDto(TagValue v) => new(
-        v.TagId, v.Value, v.Quality.ToString(), v.Ts, v.SourceTs, v.Error, v.Text, v.Simulated);
+    private static ExternalValueView ValueDto(TagValue raw, IConfigSnapshot config, long nowMs)
+    {
+        var value = raw;
+        var stale = false;
+        if (config.TryGetTag(raw.TagId, out var tag))
+        {
+            Device? device = tag.DeviceId is int deviceId && config.TryGetDevice(deviceId, out var found) ? found : null;
+            stale = TagFreshness.IsStale(raw, nowMs, tag, device);
+            value = TagFreshness.Apply(raw, nowMs, tag, device);
+        }
+        return new(value.TagId, value.Value, value.Quality.ToString(), value.Ts, value.SourceTs, value.Error, value.Text, value.Simulated, stale);
+    }
 
     public sealed record ExternalHealthView(string Status, bool Active, DateTimeOffset Utc);
     public sealed record ExternalTagView(int Id, string Name, int? DeviceId, TagKind Kind, TagDataType DataType, bool Writable,
         string? Unit, string? Description, string Area, int Address);
-    public sealed record ExternalValueView(int TagId, double Value, string Quality, long Ts, long? SourceTs, string? Error, string? Text = null, bool Simulated = false);
+    public sealed record ExternalValueView(int TagId, double Value, string Quality, long Ts, long? SourceTs, string? Error, string? Text = null, bool Simulated = false, bool Stale = false);
     public sealed record ExternalHistoryView(string Resolution, bool Downsampled, int PointLimit, IReadOnlyList<HistorySeries> Series);
     public sealed record ExternalCommandView(bool Success, string Message, double? ReadBack, Guid? CommandId,
         GatewayCommandOutcome? Outcome, bool Pending, Guid? ApprovalId, IReadOnlyList<string>? Refusals);
@@ -259,8 +292,14 @@ public static class ExternalRestEndpoints
             path = McpEndpoints.Path,
             sourceRestriction,
             allowedCidrs = options.AllowedCidrs,
-            options.AllowControlWrites,
-            options.AllowConfigurationWrites,
+            allowControlWrites = options.AllowControlWrites,
+            allowProductionRecordWrites = options.AllowConfigurationWrites || options.AllowProductionRecordWrites,
+            allowMasterDataWrites = options.AllowConfigurationWrites || options.AllowMasterDataWrites,
+            allowEngineeringPublishes = options.AllowConfigurationWrites || options.AllowEngineeringPublishes,
+            // 旧合并开关仅为兼容保留；新部署按四个独立授权项判断。
+            allowConfigurationWrites = options.AllowConfigurationWrites,
+            previewTtlSeconds = options.PreviewTtlSeconds,
+            authorizationItems = McpAuthorization.ScopeNames(McpAuthorization.GlobalScopes(options)),
             lastActivityTs = recent.Count > 0 ? recent[0].Ts : (long?)null,
             recent
         };

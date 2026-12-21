@@ -9,7 +9,20 @@ public sealed class RealtimeCache(IConfigSnapshot? configuration = null) : IReal
 {
     private readonly ConcurrentDictionary<int, TagValue> _values = new();
 
-    public void Set(TagValue value) => _values[value.TagId] = value;
+    public void Set(TagValue value)
+    {
+        while (true)
+        {
+            if (!_values.TryGetValue(value.TagId, out var current))
+            {
+                if (_values.TryAdd(value.TagId, value)) return;
+                continue;
+            }
+            // 兜底防旧值覆盖：旧代次/旧序号的迟到样本一律丢弃，允许序号跳号。
+            if (!TagValueOrdering.ShouldAccept(current, value)) return;
+            if (_values.TryUpdate(value.TagId, value, current)) return;
+        }
+    }
     public void Remove(int tagId) => _values.TryRemove(tagId, out _);
 
     public TagValue? Get(int tagId)

@@ -19,6 +19,7 @@
             <el-table-column prop="name" :label="$t('oee.name')" min-width="140" show-overflow-tooltip />
             <el-table-column :label="$t('oee.area')" width="100" show-overflow-tooltip><template #default="{ row }">{{ areaName(row.areaId) }}</template></el-table-column>
             <el-table-column prop="idealCycleSec" :label="$t('oee.idealCycle')" width="100" show-overflow-tooltip />
+            <el-table-column :label="$t('oee.strictMode')" width="100" show-overflow-tooltip><template #default="{ row }">{{ yesNo(!!row.stateMapStrict) }}</template></el-table-column>
             <el-table-column :label="$t('oee.enabled')" width="80" show-overflow-tooltip><template #default="{ row }">{{ yesNo(row.enabled) }}</template></el-table-column>
             <el-table-column width="140"><template #default="{ row }">
               <el-button v-if="canEditArea(row.areaId)" link type="primary" @click="editLine(row)">{{ $t('oee.edit') }}</el-button>
@@ -80,6 +81,7 @@
             <el-button v-if="controllableLines.length" type="primary" size="small" data-test="oee-add-downtime" @click="editDowntime()">{{ $t('ux.events.logOngoing') }}</el-button>
             <el-button v-if="controllableLines.length" size="small" data-test="oee-backfill-downtime" @click="editDowntime(undefined, true)">{{ $t('ux.events.backfill') }}</el-button>
             <el-button v-if="controllableLines.length" size="small" data-test="oee-add-correction" @click="editCorrection()">{{ $t('oee.correction') }}</el-button>
+            <el-button v-if="controllableLines.length" size="small" data-test="oee-declare-reset" @click="openResetDlg">{{ $t('oee.declareCounterReset') }}</el-button>
             <el-button v-if="controllableLines.length" size="small" data-test="oee-correction-history" @click="openCorrHistory">{{ $t('ux.events.correctionHistory') }}</el-button>
           </div>
           <el-table v-loading="eventsLoading" :data="pagedDowntimes" size="small" class="mt" data-test="oee-downtimes" :empty-text="eventsError || undefined">
@@ -113,6 +115,11 @@
         <el-form-item :label="$t('oee.area')" prop="areaId"><el-select v-model="lineForm.areaId" class="dialog-select" data-test="oee-line-area"><el-option v-for="a in configurableAreas" :key="a.id" :value="a.id" :label="a.name" /></el-select></el-form-item>
         <el-form-item :label="$t('oee.idealCycle')" prop="idealCycleSec" :error="fieldErrors.idealCycleSec"><el-input-number v-model="lineForm.idealCycleSec" :min="0.001" :step="1" /></el-form-item>
         <el-form-item :label="$t('oee.product')"><el-select v-model="lineForm.productId" clearable class="dialog-select"><el-option v-for="p in products" :key="p.id" :value="p.id" :label="p.name" /></el-select></el-form-item>
+        <el-form-item :label="$t('oee.stateMap')"><el-input v-model="lineForm.stateMapJson" type="textarea" :rows="2" maxlength="500" data-test="oee-line-state-map" /></el-form-item>
+        <el-form-item :label="$t('oee.strictMode')"><el-switch v-model="lineForm.stateMapStrict" data-test="oee-line-strict" /></el-form-item>
+        <el-form-item :label="$t('oee.stateFreshness')"><el-input-number v-model="lineForm.stateFreshnessSec" :min="0" :max="86400" data-test="oee-line-state-fresh" /></el-form-item>
+        <el-form-item :label="$t('oee.countFreshness')"><el-input-number v-model="lineForm.countFreshnessSec" :min="0" :max="86400" data-test="oee-line-count-fresh" /></el-form-item>
+        <el-form-item :label="$t('oee.counterModulus')"><el-input-number v-model="lineForm.counterModulus" :min="0" :step="1" data-test="oee-line-counter-modulus" /></el-form-item>
         <el-form-item :label="$t('oee.enabled')"><el-switch v-model="lineForm.enabled" /></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="lineGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-line-save" @click="saveLine">{{ $t('oee.save') }}</el-button></template>
@@ -206,6 +213,15 @@
         <el-table-column prop="createdBy" :label="$t('ux.events.correctionOperator')" min-width="100" show-overflow-tooltip />
       </el-table>
       <template #footer><el-button :disabled="saving" @click="corrHistDlg = false">{{ $t('common.cancel') }}</el-button></template>
+    </el-dialog>
+    <el-dialog v-model="resetDlg" :title="$t('oee.declareCounterReset')" width="480px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :before-close="resetGuard.beforeClose" @keydown="resetGuard.onKey">
+      <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="dialog-alert" data-test="oee-form-error" />
+      <p class="tiny muted">{{ $t('oee.declareCounterResetHint') }}</p>
+      <el-form label-width="120px" :disabled="saving">
+        <el-form-item :label="$t('oee.line')"><el-select v-model="resetForm.lineId" class="dialog-select" data-test="oee-reset-line"><el-option v-for="l in controllableLines" :key="l.id" :value="l.id" :label="l.name" /></el-select></el-form-item>
+        <el-form-item :label="$t('oee.note')"><el-input v-model="resetForm.note" maxlength="200" data-test="oee-reset-note" /></el-form-item>
+      </el-form>
+      <template #footer><el-button :disabled="saving" @click="resetGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-reset-save" @click="saveReset">{{ $t('oee.save') }}</el-button></template>
     </el-dialog>
     <el-dialog v-model="thDlg" :title="$t('oee.thresholds')" width="480px" :close-on-click-modal="!saving" :close-on-press-escape="!saving" :show-close="!saving" :before-close="thGuard.beforeClose" @keydown="thGuard.onKey">
       <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="dialog-alert" data-test="oee-form-error" />
@@ -468,12 +484,17 @@ const corrRules = computed<FormRules>(() => ({
 }))
 
 type LineForm = Omit<ProductionLine, 'id' | 'areaId' | 'revision' | 'updatedTs' | 'updatedBy'> & { areaId?: number; revision?: number }
-const lineDlg = ref(false), lineForm = ref<LineForm>({ name: '', areaId: configurableAreas.value[0]?.id, idealCycleSec: 60, enabled: true, stateMapJson: '{}' }), lineIdEdit = ref<number | null>(null)
+const lineDlg = ref(false), lineForm = ref<LineForm>({
+  name: '', areaId: configurableAreas.value[0]?.id, idealCycleSec: 60, enabled: true, stateMapJson: '{}',
+  stateMapStrict: false, stateFreshnessSec: 60, countFreshnessSec: 120, counterModulus: 0
+}), lineIdEdit = ref<number | null>(null)
 function editLine(row?: ProductionLine) {
   if (disposed || saving.value || thOpening.value) return
   lineIdEdit.value = row?.id ?? null
   resetErrors()
-  lineForm.value = row ? { ...row } : { name: '', areaId: configurableAreas.value[0]?.id, idealCycleSec: 60, enabled: true, stateMapJson: '{}' }
+  lineForm.value = row
+    ? { ...row, stateMapStrict: row.stateMapStrict ?? false, stateFreshnessSec: row.stateFreshnessSec ?? 60, countFreshnessSec: row.countFreshnessSec ?? 120, counterModulus: row.counterModulus ?? 0 }
+    : { name: '', areaId: configurableAreas.value[0]?.id, idealCycleSec: 60, enabled: true, stateMapJson: '{}', stateMapStrict: false, stateFreshnessSec: 60, countFreshnessSec: 120, counterModulus: 0 }
   lineDlg.value = true
 }
 async function saveLine(): Promise<void> {
@@ -632,6 +653,22 @@ async function saveCorr(): Promise<void> {
   if (ok) corrDlg.value = false
 }
 
+// 声明计数复位：操作员在复位计数器前/后声明，采集器下一拍检测到下降时按复位事件核算。
+const resetDlg = ref(false), resetForm = ref<{ lineId?: number; note: string }>({ note: '' })
+function openResetDlg() {
+  if (disposed || saving.value || thOpening.value || eventsStale.value) return
+  resetErrors()
+  resetForm.value = { lineId: defaultEventLineId(), note: '' }
+  resetDlg.value = true
+}
+async function saveReset() {
+  if (disposed || !resetDlg.value) return
+  const lineId = resetForm.value.lineId
+  if (!lineId || !canControlLine(lineId)) { formError.value = t('oee.lineRequired'); return }
+  const ok = await saveWith(undefined, () => oeeApi.declareCounterReset({ lineId, note: resetForm.value.note }), async () => { await loadDowntimes() })
+  if (ok) resetDlg.value = false
+}
+
 // 产量修正留痕：交班时可回看某笔修正的产线、修正量、原因、操作人与影响班次。
 const corrHistDlg = ref(false), corrHistRows = ref<CountCorrectionRow[]>([]), corrHistLoading = ref(false), corrHistError = ref('')
 async function openCorrHistory(): Promise<void> {
@@ -707,6 +744,7 @@ const reasonGuard = useEditDialog({ visible: reasonDlg, saving, snapshot: () => 
 const dtGuard = useEditDialog({ visible: dtDlg, saving, snapshot: () => JSON.stringify({ ...dtForm.value, backfill: dtBackfill.value, ongoing: dtOngoing.value }), save: saveDt })
 const recoverGuard = useEditDialog({ visible: recoverDlg, saving, snapshot: () => JSON.stringify({ id: recoverId.value, at: recoverAt.value }), save: saveRecover })
 const corrGuard = useEditDialog({ visible: corrDlg, saving, snapshot: () => JSON.stringify(corrForm.value), save: saveCorr })
+const resetGuard = useEditDialog({ visible: resetDlg, saving, snapshot: () => JSON.stringify(resetForm.value), save: saveReset })
 const thGuard = useEditDialog({ visible: thDlg, saving, snapshot: () => JSON.stringify(thForm.value), save: saveTh })
 </script>
 

@@ -123,6 +123,49 @@ public class SparkplugTests
     }
 
     [Fact]
+    public async Task OldAndDuplicateDataDoNotOverrideNewerValuesAndReconnectRequiresNewBirth()
+    {
+        await using var broker = await BrokerFixture.StartAsync();
+        const string g = "G2", n = "Edge2";
+        string Topic(string type) => $"spBv1.0/{g}/{type}/{n}";
+        var device = new Device { Id = 1, Name = "sp", Protocol = ProtocolType.SparkplugB, Host = "127.0.0.1", Port = broker.Port, TimeoutMs = 800,
+            ProtocolOptions = JsonSerializer.Serialize(new { groupId = g, edgeNodeId = n, requestRebirth = false }) };
+        await using var driver = new SparkplugDriver(new PlainCredentials());
+        await driver.ConnectAsync(device);
+        await broker.PublishAsync(Topic("NBIRTH"), P(0, new SparkplugMetric { Name = "bdSeq", DataType = SparkplugDataType.Int64, Value = 1 },
+            new SparkplugMetric { Name = "Temp", DataType = SparkplugDataType.Double, Value = 20, Timestamp = 1_700_000_000_000 }).Encode());
+        var plan = new ReadPlan { Tags = [T(1, "Temp")] };
+        var values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Quality == TagQuality.Good);
+        Assert.Equal(20, values[0].Value);
+        Assert.Equal(1_700_000_000_000, values[0].SourceTs);
+
+        // 迟到旧消息（时间戳更早）：不覆盖当前值，源时间保持新值。
+        await broker.PublishAsync(Topic("NDATA"), P(1, new SparkplugMetric { Name = "Temp", DataType = SparkplugDataType.Double, Value = 5, Timestamp = 1_699_999_999_000 }).Encode());
+        await Task.Delay(150);
+        values = await driver.ReadAsync(device, plan);
+        Assert.Equal(20, values[0].Value);
+        Assert.Equal(1_700_000_000_000, values[0].SourceTs);
+
+        // 重复消息（同时间戳、同值）：保持原值与源时间。
+        await broker.PublishAsync(Topic("NDATA"), P(2, new SparkplugMetric { Name = "Temp", DataType = SparkplugDataType.Double, Value = 20, Timestamp = 1_700_000_000_000 }).Encode());
+        await Task.Delay(100);
+        values = await driver.ReadAsync(device, plan);
+        Assert.Equal(20, values[0].Value);
+        Assert.Equal(1_700_000_000_000, values[0].SourceTs);
+
+        // 更新的时间戳才覆盖当前值。
+        await broker.PublishAsync(Topic("NDATA"), P(3, new SparkplugMetric { Name = "Temp", DataType = SparkplugDataType.Double, Value = 25, Timestamp = 1_700_000_005_000 }).Encode());
+        values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Value == 25);
+        Assert.Equal(1_700_000_005_000, values[0].SourceTs);
+
+        // 断线重连后旧会话的度量缓存清空，未收到新的出生证书前不得继续使用旧值。
+        await driver.ConnectAsync(device);
+        values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Quality == TagQuality.CommFailure);
+        Assert.Equal(TagQuality.CommFailure, values[0].Quality);
+        Assert.Contains("出生证书", values[0].Error);
+    }
+
+    [Fact]
     public async Task StaleNdeathWithOtherBdSeqIsIgnored()
     {
         await using var broker = await BrokerFixture.StartAsync();

@@ -151,7 +151,10 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
                 Details = AuditDiff.Compute(
                     entry.State == EntityState.Added ? null : entry.OriginalValues.ToObject(),
                     entry.State == EntityState.Deleted ? null : entry.Entity),
-                Result = "成功"
+                Result = "成功",
+                Source = actor.Source,
+                Reason = Clipboard(AuditContext.CurrentReason, 500),
+                CommandId = Clipboard(AuditContext.CurrentCommandId, 100)
             };
             var row = new AuditOutboxEntry
             {
@@ -218,4 +221,11 @@ public sealed class AuditInterceptor(IServiceProvider services) : SaveChangesInt
     }
 
     private static string Truncate(string text, int max) => text.Length <= max ? text : text[..max];
+
+    private static string? Clipboard(string? text, int max)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var trimmed = text.Trim();
+        return trimmed.Length <= max ? trimmed : trimmed[..max];
+    }
 }

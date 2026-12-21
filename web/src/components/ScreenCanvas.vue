@@ -310,7 +310,19 @@
         dominant-baseline="central" :fill="textFill(node)" :font-size="textFontSize(node)" :font-weight="node.bold ? 700 : undefined" :opacity="node.opacity ?? undefined">
         <tspan v-for="(line, index) in textLines(node)" :key="index" :x="textX(node)" :y="textBlockStartY(node) + index * textLineHeight(node)">{{ line }}</tspan>
       </text>
-      <text v-if="node.tagId && !isGood(node)" :x="node.width - 10" y="14" fill="#fbbf24" font-size="16">?</text>
+      <template v-for="status in [editing ? null : nodeDataStatus(node)]" :key="`${node.id}-status`">
+        <g v-if="status" class="node-data-status" :data-test="`node-data-status-${node.id}`" :data-status="status.codes.join(' ')" :transform="`translate(${Math.max(0, node.width - status.width - 4)} ${node.height > 26 ? 4 : Math.max(0, node.height - 20)})`" pointer-events="none">
+          <rect :width="status.width" height="18" rx="4" :fill="status.fill" :stroke="status.stroke" stroke-width="1" />
+          <g transform="translate(4 3)" :stroke="status.ink" fill="none" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+            <template v-if="status.icon === 'clock'"><circle cx="5.5" cy="5.5" r="4.4" /><path d="M5.5 3v2.6l1.8 1.1" /></template>
+            <template v-else-if="status.icon === 'warning'"><path d="M5.5 1.6 10 9.4H1z" /><path d="M5.5 4.1v2.4M5.5 8v.2" /></template>
+            <template v-else><path d="M3.4 1.6h4.2M4.2 1.6v3L1.7 9.5h7.6L6.8 4.6v-3" /><path d="M2.9 7.4h5.2" /></template>
+          </g>
+          <text x="17" y="12.5" font-size="10" font-weight="600" :fill="status.ink">{{ status.text }}</text>
+          <text v-if="status.time" :x="status.width - 5" y="12.5" text-anchor="end" font-size="9" :fill="status.ink">{{ status.time }}</text>
+        </g>
+        <text v-else-if="node.tagId && !isGood(node)" :x="node.width - 10" y="14" fill="#fbbf24" font-size="16">?</text>
+      </template>
       <rect v-if="editing && !node.ownerId && selectedIds.includes(node.id)" x="-3" y="-3" :width="node.width + 6" :height="node.height + 6" fill="none" stroke="#63e6be" stroke-width="2" stroke-dasharray="5 3" pointer-events="none" />
       <g v-if="editing && node.type === 'polyline' && !node.source && !node.target && selectedIds.includes(node.id)" data-test="pipe-waypoints">
         <circle
@@ -448,6 +460,35 @@ function tagGood(id: number): boolean {
   return !!sample && sample.quality === 'Good' && Number.isFinite(sample.value) && !isSampleStale(sample.ts, referenceNow.value, props.sampleMaxAge[id] ?? 15000)
 }
 function tagValue(node: ScreenNode, id: number): string { return tagGood(id) ? (props.values[id]!.value).toFixed(node.decimals) : '--' }
+// 运行端图元状态角标：过期 / 坏质量 / 仿真 同时用图标、文本与样本时间表达，不只依赖颜色或单个问号。
+type NodeStatusKind = 'stale' | 'bad-quality' | 'simulated'
+interface NodeDataStatus { codes: NodeStatusKind[]; text: string; time: string; icon: 'clock' | 'warning' | 'flask'; width: number; fill: string; stroke: string; ink: string }
+function nodeStatusLabel(code: NodeStatusKind): string {
+  if (code === 'stale') return tr('screenCanvas.dataStale')
+  if (code === 'bad-quality') return tr('screenCanvas.dataBadQuality')
+  return tr('screenCanvas.dataSimulated')
+}
+function nodeDataStatus(node: ScreenNode): NodeDataStatus | null {
+  if (props.editing || node.tagId == null) return null
+  const sample = props.values[node.tagId]
+  if (!sample) return null
+  const codes: NodeStatusKind[] = []
+  if (isSampleStale(sample.ts, referenceNow.value, props.sampleMaxAge[node.tagId] ?? 15000)) codes.push('stale')
+  if (sample.quality !== 'Good') codes.push('bad-quality')
+  if (sample.simulated === true) codes.push('simulated')
+  if (!codes.length) return null
+  const text = codes.map(nodeStatusLabel).join(' · ')
+  const time = Number.isFinite(sample.ts) && sample.ts > 0 ? formatTs(sample.ts) : ''
+  const look = codes.includes('bad-quality')
+    ? { icon: 'warning' as const, fill: '#fee2e2', stroke: '#ef4444', ink: '#7f1d1d' }
+    : codes.includes('stale')
+      ? { icon: 'clock' as const, fill: '#fef3c7', stroke: '#f59e0b', ink: '#78350f' }
+      : { icon: 'flask' as const, fill: '#dbeafe', stroke: '#3b82f6', ink: '#1e3a8a' }
+  // 按字符估算文本宽度：中日韩字符约 10px，其余约 5.6px；时间每字符约 5.4px。
+  const textWidth = [...text].reduce((sum, char) => sum + (char.charCodeAt(0) > 0x2e7f ? 10 : 5.6), 0)
+  const width = Math.ceil(17 + textWidth + (time ? time.length * 5.4 + 8 : 0) + 8)
+  return { codes, text, time, width, ...look }
+}
 type TableSortState = { key: string; dir: 1 | -1 }
 const tableSorts = reactive<Record<string, TableSortState>>({})
 const failedImages = reactive<Record<string, string>>({})

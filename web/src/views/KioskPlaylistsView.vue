@@ -42,10 +42,11 @@
           <span v-else class="warning" data-test="kiosk-playlist-old-ack">{{ $t('kioskPlaylists.oldRevisionAcknowledged', [row.ackRevision]) }}<br />{{ ackText(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('kioskPlaylists.actions')" width="260" fixed="right">
+      <el-table-column :label="$t('kioskPlaylists.actions')" width="330" fixed="right">
         <template #default="{ row }">
           <el-button size="small" data-test="kiosk-playlist-start" @click="startKiosk(row)">{{ $t('kioskPlaylists.start') }}</el-button>
           <el-button size="small" data-test="kiosk-playlist-edit" @click="openEditor(row)">{{ $t('kioskPlaylists.edit') }}</el-button>
+          <el-button size="small" data-test="kiosk-playlist-records" @click="openRecords(row)">{{ $t('kioskPlaylists.records') }}</el-button>
           <el-button size="small" type="danger" plain data-test="kiosk-playlist-delete" @click="remove(row)">{{ $t('kioskPlaylists.delete') }}</el-button>
         </template>
       </el-table-column>
@@ -89,11 +90,100 @@
           <el-checkbox v-model="form.monitorOnly" data-test="kiosk-playlist-monitor-only">{{ $t('kioskPlaylists.monitorOnly') }}</el-checkbox>
           <p class="hint" data-test="kiosk-playlist-monitor-hint">{{ $t('kioskPlaylists.monitorOnlyHint') }}</p>
         </el-form-item>
+        <el-form-item :label="$t('kioskPlaylists.alarmPause')">
+          <el-checkbox v-model="form.pauseOnAlarm" data-test="kiosk-playlist-pause-on-alarm" @change="onPauseToggle">{{ $t('kioskPlaylists.pauseOnAlarm') }}</el-checkbox>
+          <p class="hint" data-test="kiosk-playlist-pause-hint">{{ $t('kioskPlaylists.pauseOnAlarmHint') }}</p>
+          <el-checkbox-group v-if="form.pauseOnAlarm" v-model="form.pauseAlarmLevels" data-test="kiosk-playlist-pause-levels">
+            <el-checkbox value="Critical" data-test="kiosk-playlist-pause-critical">{{ $t('kioskPlaylists.levelCritical') }}</el-checkbox>
+            <el-checkbox value="Warning" data-test="kiosk-playlist-pause-warning">{{ $t('kioskPlaylists.levelWarning') }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="editorVisible = false">{{ $t('kioskPlaylists.cancel') }}</el-button>
         <el-button type="primary" :loading="saving" data-test="kiosk-playlist-save" @click="save">{{ $t('kioskPlaylists.save') }}</el-button>
       </template>
+    </el-dialog>
+
+    <el-dialog v-model="recordsVisible" :title="recordsTitle" class="records-dialog" data-test="kiosk-records-dialog">
+      <div class="records-toolbar">
+        <el-button size="small" :loading="recordsLoading" data-test="kiosk-records-refresh" @click="loadRecords">{{ $t('kioskPlaylists.recordsRefresh') }}</el-button>
+      </div>
+      <el-alert v-if="recordsError" :title="recordsError" type="error" show-icon :closable="false" data-test="kiosk-records-error" />
+      <section class="records-section">
+        <h3>{{ $t('kioskPlaylists.displays') }}</h3>
+        <el-table v-loading="recordsLoading" :data="displays" size="small" stripe empty-text="" data-test="kiosk-displays-table">
+          <el-table-column :label="$t('kioskPlaylists.displayUser')" min-width="150">
+            <template #default="{ row }">{{ row.userName }} · {{ row.terminalId }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.displaySite')" prop="siteName" min-width="100" />
+          <el-table-column :label="$t('kioskPlaylists.displayScreen')" min-width="140">
+            <template #default="{ row }">{{ row.screenId != null ? screenText(row.screenId) : '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.displayVersion')" width="96">
+            <template #default="{ row }">{{ row.screenRevision != null ? `r${row.screenRevision}` : '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.displayLastData')" min-width="150">
+            <template #default="{ row }">{{ row.lastValidDataTs != null ? formatTime(row.lastValidDataTs) : '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.displayOnline')" width="88">
+            <template #default="{ row }">
+              <el-tag :type="row.online ? 'success' : 'info'" size="small" :data-test="`kiosk-display-online-${row.dutyId}`" :data-online="row.online ? 'true' : 'false'">
+                {{ $t(row.online ? 'kioskPlaylists.displayOnlineYes' : 'kioskPlaylists.displayOnlineNo') }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.displayLastSeen')" min-width="150">
+            <template #default="{ row }">{{ formatTime(row.lastSeenTs) }}</template>
+          </el-table-column>
+        </el-table>
+        <p v-if="!recordsLoading && !displays.length" class="muted" data-test="kiosk-displays-empty">{{ $t('kioskPlaylists.displaysEmpty') }}</p>
+      </section>
+      <section class="records-section">
+        <h3>{{ $t('kioskPlaylists.dwells') }}</h3>
+        <el-table :data="dwells" size="small" stripe empty-text="" data-test="kiosk-dwells-table">
+          <el-table-column :label="$t('kioskPlaylists.dwellPeriod')" min-width="220">
+            <template #default="{ row }">{{ formatTime(row.startedTs) }} → {{ formatTime(row.endedTs) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.dwellDuration')" width="90">
+            <template #default="{ row }">{{ $t('kioskPlaylists.intervalValue', [Math.max(0, Math.round(row.durationMs / 1000))]) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.dwellScreen')" min-width="140">
+            <template #default="{ row }">{{ screenText(row.screenId) }}{{ row.screenRevision != null ? ` · r${row.screenRevision}` : '' }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.dwellTrigger')" min-width="100">
+            <template #default="{ row }">{{ labelText('triggerKeys', row.trigger) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.dwellEndReason')" min-width="100">
+            <template #default="{ row }">{{ labelText('endReasonKeys', row.endReason) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.displayUser')" min-width="140">
+            <template #default="{ row }">{{ row.userName }} · {{ row.terminalId }}</template>
+          </el-table-column>
+        </el-table>
+        <p v-if="!recordsLoading && !dwells.length" class="muted" data-test="kiosk-dwells-empty">{{ $t('kioskPlaylists.dwellsEmpty') }}</p>
+      </section>
+      <section class="records-section">
+        <h3>{{ $t('kioskPlaylists.confirmations') }}</h3>
+        <el-table :data="confirmations" size="small" stripe empty-text="" data-test="kiosk-confirmations-table">
+          <el-table-column :label="$t('kioskPlaylists.confirmationTime')" min-width="160">
+            <template #default="{ row }">{{ formatTime(row.confirmedTs) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.confirmationRevision')" width="110">
+            <template #default="{ row }">r{{ row.playlistRevision }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.confirmationOperator')" min-width="150">
+            <template #default="{ row }">{{ row.userName }} · {{ row.terminalId }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.confirmationWorkstation')" min-width="120">
+            <template #default="{ row }">{{ row.workstation || '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('kioskPlaylists.dwellScreen')" min-width="120">
+            <template #default="{ row }">{{ row.screenId != null ? screenText(row.screenId) : '—' }}</template>
+          </el-table-column>
+        </el-table>
+        <p v-if="!recordsLoading && !confirmations.length" class="muted" data-test="kiosk-confirmations-empty">{{ $t('kioskPlaylists.confirmationsEmpty') }}</p>
+      </section>
     </el-dialog>
   </div>
 </template>
@@ -103,7 +193,13 @@ import { openUrl } from '../runtime/openUrl'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { errorMessage } from '../api/http'
-import { kioskPlaylistApi, type KioskPlaylist } from '../api/kioskPlaylists'
+import {
+  kioskPlaylistApi,
+  type KioskConfirmationRecord,
+  type KioskDisplayStatus,
+  type KioskDwellRecord,
+  type KioskPlaylist
+} from '../api/kioskPlaylists'
 import { screenApi } from '../api/screens'
 import { tr } from '../i18n'
 import { formatTime } from '../utils'
@@ -114,7 +210,46 @@ const playlists = ref<KioskPlaylist[]>([])
 const publishedScreens = ref<ScreenSummary[]>([])
 const editorVisible = ref(false)
 const editing = ref<KioskPlaylist | null>(null)
-const form = reactive({ name: '', screenIds: [] as number[], intervalSeconds: 20, monitorOnly: false })
+const form = reactive({
+  name: '',
+  screenIds: [] as number[],
+  intervalSeconds: 20,
+  monitorOnly: false,
+  pauseOnAlarm: true,
+  pauseAlarmLevels: ['Critical', 'Warning'] as string[]
+})
+
+const recordsVisible = ref(false)
+const recordsLoading = ref(false)
+const recordsError = ref('')
+const recordsPlaylist = ref<KioskPlaylist | null>(null)
+const displays = ref<KioskDisplayStatus[]>([])
+const dwells = ref<KioskDwellRecord[]>([])
+const confirmations = ref<KioskConfirmationRecord[]>([])
+
+const triggerKeys: Record<string, string> = {
+  initial: 'kioskPlaylists.triggerInitial',
+  carousel: 'kioskPlaylists.triggerCarousel',
+  jump: 'kioskPlaylists.triggerJump',
+  'alarm-focus': 'kioskPlaylists.triggerAlarmFocus',
+  resume: 'kioskPlaylists.triggerResume',
+  restored: 'kioskPlaylists.triggerRestored'
+}
+const endReasonKeys: Record<string, string> = {
+  rotated: 'kioskPlaylists.endRotated',
+  jump: 'kioskPlaylists.endJump',
+  'alarm-focus': 'kioskPlaylists.endAlarmFocus',
+  left: 'kioskPlaylists.endLeft',
+  offline: 'kioskPlaylists.endOffline',
+  stopped: 'kioskPlaylists.endStopped'
+}
+const labelMaps: Record<string, Record<string, string>> = { triggerKeys, endReasonKeys }
+function labelText(mapName: string, value: string): string {
+  const key = labelMaps[mapName]?.[value]
+  return key ? tr(key) : value
+}
+
+const recordsTitle = computed(() => recordsPlaylist.value ? tr('kioskPlaylists.recordsTitle', [recordsPlaylist.value.name]) : '')
 
 function screenName(id: number): string | undefined {
   return publishedScreens.value.find(item => item.id === id)?.name
@@ -157,7 +292,13 @@ function openEditor(row?: KioskPlaylist): void {
   form.screenIds = [...(row?.screenIds ?? [])]
   form.intervalSeconds = row?.intervalSeconds ?? 20
   form.monitorOnly = row?.monitorOnly ?? false
+  form.pauseOnAlarm = row?.pauseOnAlarm ?? true
+  const levels = row?.pauseAlarmLevels
+  form.pauseAlarmLevels = Array.isArray(levels) && levels.length ? [...levels] : ['Critical', 'Warning']
   editorVisible.value = true
+}
+function onPauseToggle(enabled: unknown): void {
+  if (enabled && !form.pauseAlarmLevels.length) form.pauseAlarmLevels = ['Critical', 'Warning']
 }
 function resetEditor(): void {
   editing.value = null
@@ -176,7 +317,15 @@ async function save(): Promise<void> {
   if (form.screenIds.length < 1) { ElMessage.warning(tr('kioskPlaylists.screensRequired')); return }
   saving.value = true
   try {
-    const payload = { name, screenIds: form.screenIds, intervalSeconds: form.intervalSeconds, monitorOnly: form.monitorOnly, revision: editing.value?.revision }
+    const payload = {
+      name,
+      screenIds: form.screenIds,
+      intervalSeconds: form.intervalSeconds,
+      monitorOnly: form.monitorOnly,
+      pauseOnAlarm: form.pauseOnAlarm,
+      pauseAlarmLevels: form.pauseOnAlarm ? [...form.pauseAlarmLevels] : [],
+      revision: editing.value?.revision
+    }
     if (editing.value) await kioskPlaylistApi.save(editing.value.id, payload)
     else await kioskPlaylistApi.create(payload)
     ElMessage.success(tr('kioskPlaylists.saved'))
@@ -204,6 +353,37 @@ function startKiosk(row: KioskPlaylist): void {
   const url = `/kiosk/playlists/${row.id}`
   void openUrl(url, `scada-kiosk-playlist-${row.id}`, 'noopener')
 }
+function openRecords(row: KioskPlaylist): void {
+  recordsPlaylist.value = row
+  displays.value = []
+  dwells.value = []
+  confirmations.value = []
+  recordsError.value = ''
+  recordsVisible.value = true
+  void loadRecords()
+}
+async function loadRecords(): Promise<void> {
+  const target = recordsPlaylist.value
+  if (!target) return
+  recordsLoading.value = true
+  recordsError.value = ''
+  try {
+    const [displayList, dwellList, confirmationList] = await Promise.all([
+      kioskPlaylistApi.listDisplays(target.id),
+      kioskPlaylistApi.listDwells(target.id, 50),
+      kioskPlaylistApi.listConfirmations(target.id, 50)
+    ])
+    if (recordsPlaylist.value?.id !== target.id) return
+    displays.value = displayList
+    dwells.value = dwellList
+    confirmations.value = confirmationList
+  } catch (reason) {
+    if (recordsPlaylist.value?.id !== target.id) return
+    recordsError.value = errorMessage(reason, tr('kioskPlaylists.recordsFailed'))
+  } finally {
+    if (recordsPlaylist.value?.id === target.id) recordsLoading.value = false
+  }
+}
 onMounted(() => { void reload() })
 </script>
 
@@ -223,5 +403,9 @@ onMounted(() => { void reload() })
 .screen-order { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .screen-order-row { display: flex; align-items: center; gap: 8px; }
 .screen-order-row span { flex: 1; min-width: 0; }
+.records-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.records-section { margin-top: 12px; }
+.records-section h3 { margin: 0 0 8px; font-size: 15px; }
 :global(.playlist-dialog) { width: min(680px, calc(100vw - 24px)); }
+:global(.records-dialog) { width: min(980px, calc(100vw - 24px)); }
 </style>

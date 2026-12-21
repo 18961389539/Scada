@@ -7,6 +7,7 @@ export type LineState = NonNullable<components['schemas']['LineState']>
 export interface ProductionLine {
   id: number; name: string; areaId: number; description?: string | null
   stateTagId?: number | null; stateMapJson: string
+  stateMapStrict?: boolean; stateFreshnessSec?: number; countFreshnessSec?: number; counterModulus?: number
   goodCountTagId?: number | null; rejectCountTagId?: number | null; totalCountTagId?: number | null
   productId?: number | null; idealCycleSec: number; ratedUnitsPerHour?: number | null; targetUnitsPerHour?: number | null
   enabled: boolean; revision: number; updatedTs: number; updatedBy?: string | null
@@ -59,10 +60,12 @@ export interface OeeBreakdown {
   label: string; shiftName?: string; productName?: string; from?: number; to?: number
   availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null
   performanceRaw?: number | null; good: number; total: number; mtbfHours?: number | null; runTimeUnattributed?: boolean
+  excludedMs?: number
 }
 export interface OeeKpi {
   from: number; to: number; availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null
   plannedMs: number; runMs: number; downMs: number; faultMs: number; good: number; reject: number; scrap: number; total: number
+  excludedMs?: number
   // scrapRate / productionVsTargetPercent 为 null 表示「无产量/未设目标」，与「确实为 0」要区分展示。
   scrapRate?: number | null; mtbfHours?: number | null; mttrHours?: number | null; faultCount: number
   productionVsTargetPercent?: number | null; target: number; performanceOver100: boolean; performanceClamped: boolean
@@ -74,7 +77,27 @@ export interface OeeKpi {
   byProduct: OeeBreakdown[]
   byDay: OeeBreakdown[]
 }
-export interface OeeReport { kpi: OeeKpi; detailFrom: number; usedRollups: boolean; faultCountsStored?: boolean; trend: OeeKpi['byDay']; thresholds: OeeThresholds }
+export interface OeeUnmappedCode {
+  rawCode: string; ms: number; count: number; strictExcluded: boolean; lineId?: number | null; lineName?: string | null
+}
+export interface OeeCaliberSummary {
+  mode: string; availability?: number | null; performance?: number | null; quality?: number | null; oee?: number | null
+  plannedMs: number; runMs: number; downMs: number; excludedMs: number
+  good: number; reject: number; scrap: number; total: number; idealSeconds: number; idealCycleSec?: number | null
+}
+export interface OeeStrictComparison { currentMode: string; strict: OeeCaliberSummary; loose: OeeCaliberSummary }
+export interface OeeCounterEventRow {
+  id: number; lineId: number; lineName?: string | null; ts: number; counter: string; kind: string
+  prevValue: number; curValue: number; delta: number; note?: string | null
+}
+export interface OeeCounterResetView {
+  id: number; lineId: number; lineName?: string | null; declaredTs: number; declaredBy: string
+  note?: string | null; consumedTs?: number | null; prevValue?: number | null; newValue?: number | null
+}
+export interface OeeReport {
+  kpi: OeeKpi; detailFrom: number; usedRollups: boolean; faultCountsStored?: boolean; trend: OeeKpi['byDay']; thresholds: OeeThresholds
+  unmappedCodes?: OeeUnmappedCode[]; counterEvents?: OeeCounterEventRow[]; strictComparison?: OeeStrictComparison | null
+}
 
 export const oeeApi = {
   lines: async () => (await http.get<ProductionLine[]>('/oee/lines')).data,
@@ -97,6 +120,8 @@ export const oeeApi = {
   removeDowntime: async (id: number) => http.delete(`/oee/downtimes/${id}`),
   correct: async (body: CountCorrectionInput) => (await http.post('/oee/corrections', body)).data,
   corrections: async (params: { from: number; to: number; lineId?: number }) => (await http.get<CountCorrectionRow[]>('/oee/corrections', { params })).data,
+  declareCounterReset: async (body: { lineId: number; note?: string; ts?: number }) => (await http.post<OeeCounterResetView>('/oee/counters/reset', body)).data,
+  counterEvents: async (params: { from: number; to: number; lineId?: number }) => (await http.get<OeeCounterEventRow[]>('/oee/counters/events', { params })).data,
   analytics: async (params: Record<string, unknown>) => (await http.get<OeeReport>('/oee/analytics', { params })).data,
   exportUrl: (params: Record<string, unknown>) => {
     const q = new URLSearchParams()

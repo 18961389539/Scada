@@ -73,10 +73,16 @@ internal sealed class ProjectControlApplier(ProjectApplyContext context) : Proje
                 Values: x["values"]?.Deserialize<List<RecipeValue>>(ProjectFormat.Json) ?? [])).ToList() ?? []; data.Remove("recipes");
             var incoming = data.Deserialize<RecipeTemplate>(ProjectFormat.Json)!;
             var existing = entry.Action == "update" ? await Db.RecipeTemplates.SingleAsync(x => x.Name == entry.FinalKey, ct) : null;
-            var paramAreas = new List<int>(); foreach (var p in parameters) paramAreas.AddRange(await TagAreasAsync(p.TagId, ct));
+            var paramAreas = new List<int>();
+            foreach (var p in parameters)
+            {
+                paramAreas.AddRange(await TagAreasAsync(p.TagId, ct));
+                if (p.StagingTagId is int stagingTagId) paramAreas.AddRange(await TagAreasAsync(stagingTagId, ct));
+            }
+            if (incoming.StagingApplyTagId is int applyTagId) paramAreas.AddRange(await TagAreasAsync(applyTagId, ct));
             Need(Permission.Configure, entry, [incoming.AreaId, .. paramAreas, .. existing is null ? Array.Empty<int>() : [existing.AreaId]]);
             var tagMap = await Db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-            if (Scada.Server.Endpoints.RecipeEndpoints.ValidateParameters(parameters, tagMap) is string perror) { Error(entry, perror); continue; }
+            if (Scada.Server.Endpoints.RecipeEndpoints.ValidateParameters(parameters, tagMap, incoming.StagingApplyTagId) is string perror) { Error(entry, perror); continue; }
             var bad = false;
             foreach (var item in items)
             {
@@ -114,6 +120,7 @@ internal sealed class ProjectControlApplier(ProjectApplyContext context) : Proje
                 {
                     RecipeId = recipe.Id, Version = recipe.CurrentVersion, ValuesJson = json,
                     ParametersJson = JsonSerializer.Serialize(parameters, Scada.Engine.Control.RecipeService.Json),
+                    StagingApplyTagId = template.StagingApplyTagId,
                     TemplateRevision = template.Revision, Status = RecipeVersionStatus.Draft,
                     Note = "工程导入/回滚", Source = "project", CreatedTs = Now, CreatedBy = UserName
                 });

@@ -29,6 +29,7 @@ public static class RuntimeCleanupCatalog
     [
         Must<AlarmEvent>("Tag", "Device", "AlarmRule", "关闭仍在活动的报警；已结束记录保留。", "CloseOpenAlarmEvents"),
         Retain<AlarmActivity>("报警活动轨迹，删除规则后仍要能追查。"),
+        Retain<AlarmMonitoringGap>("报警监控缺口记录，删除规则后仍要能追查。"),
         Retain<AlarmRollup>("报警预聚合按测点编号保留，不做在线大清理。"),
         Retain<AlarmRollupState>("预聚合游标随库保留。"),
         Retain<AlarmNotificationLog>("通知发送记录。"),
@@ -54,6 +55,7 @@ public static class RuntimeCleanupCatalog
         Retain<ReportApproval>("报表审批记录。"),
         Must<CalcJobState>("CalcJob", "删除计算任务时清掉运行状态。", "CalcJobConfiguration.Delete"),
         Must<CalcJobSnapshot>("CalcJob", "删除计算任务时清掉快照。", "CalcJobConfiguration.Delete"),
+        Must<CalcJobExecution>("CalcJob", "删除计算任务时清掉执行记录。", "CalcJobConfiguration.Delete"),
         Retain<OperationLog>("操作审计，配置删除后仍要保留。"),
         Retain<QualityInspection>("检验记录可追溯，不随测点或产品删除而清理。"),
         Retain<QualityInspectionRevision>("检验记录修订历史同样保留。"),
@@ -74,8 +76,13 @@ public static class RuntimeCleanupCatalog
         Must<GatewayDataStream>("AcquisitionGateway", "删除网关时清掉数据流游标。", "GatewayDelete"),
         Must<GatewayArchiveCursor>("AcquisitionGateway", "删除网关时清掉归档游标。", "GatewayDelete"),
         Must<GatewayDeviceHealth>("Device", "AcquisitionGateway", "删除设备或网关时清掉健康行。", "GatewayDeviceAlarms"),
+        Must<GatewayBatchTrace>("AcquisitionGateway", "删除网关时清掉批次三阶段轨迹。", "GatewayDelete"),
+        Must<GatewayStorageReportRow>("AcquisitionGateway", "删除网关时清掉最近一次容量与暂停报告。", "GatewayDelete"),
         Retain<ShiftHandover>("值班交接记录：提交后冻结版本供跨班追溯，不随配置删除清理。"),
-        Retain<ShiftHandoverFollowUp>("跨班跟进事项：引用原记录并保留到显式关闭。")
+        Retain<ShiftHandoverFollowUp>("跨班跟进事项：引用原记录并保留到显式关闭。"),
+        Retain<KioskDutySession>("Kiosk 值守会话：资格按过期与吊销自行失效，保留供追溯。"),
+        Retain<KioskDwellRecord>("Kiosk 轮播停留记录：与人工确认分开留痕，不随播放列表删除清理。"),
+        Retain<KioskConfirmationRecord>("Kiosk 人工确认记录：签收留痕只追加保留。")
     ];
 
     private static readonly ConcurrentDictionary<string, Func<RuntimeDbContext, IReadOnlyCollection<int>, CancellationToken, Task>> Hooks = new(StringComparer.Ordinal);

@@ -1,0 +1,76 @@
+# 配置库 / 运行库 / 历史库：升级、恢复演练与跨库约定
+
+> 对应评审项 41（P1）。覆盖三个 SQLite 库：配置库（`config.db`）、运行库（`runtime.db`）、历史库（`history/raw_YYYYMM.db`、`history/agg_YYYY.db`）。
+> 设计期上下文见 `src/Scada.Data/Infrastructure/DesignTimeFactories.cs`（Config / Runtime / History 各一套）。
+
+## 1. 迁移前回滚点
+
+三个库在有待应用迁移时都会先生成一份可整库还原的备份，然后才执行迁移；备份走 SQLite 在线备份接口，WAL 中已提交未 checkpoint 的页也会包含在内。备份失败会中止迁移，不带着“没有回滚点”的状态升级。
+
+| 库 | 备份文件前缀 | 触发点 | 保留 |
+|---|---|---|---|
+| 配置库 | `pre-migrate-config-*.db` | `DatabaseInitializer.InitializeAsync`（`BackupBeforeMigration`） | 每前缀 5 份 |
+| 运行库 | `pre-migrate-runtime-*.db` | `DatabaseInitializer.MigrateRuntimeAsync`（`BackupRuntimeBeforeMigration`） | 每前缀 5 份 |
+| 历史库（按月文件） | `pre-migrate-history-<文件名>-*.db` | `HistoryDbFactory.EnsureCreated/EnsureCreatedAsync`（`BackupHistoryBeforeMigration`） | 每文件前缀 5 份 |
+
+备份目录取 `Scada:BackupRoot`；未配置时回退到数据目录的 `backups/`（与 `history/` 同级，避免把备份文件写进历史目录被备份包当成历史库）。新装空库没有待迁移内容时不产生空备份。
+
+## 2. 两个不同的迁移检查
+
+两者不能互相替代，CI 都要跑：
+
+1. **迁移数量体检**：`python tools/migration-baseline/analyze.py --warn 80` —— 统计每个上下文迁移条数，超过预算阈值失败，回答“迁移链是不是太长”。
+2. **模型差异检测**：`.github/workflows/ci.yml` 的 `EF 模型漂移检查` 对 `ConfigDbContext`、`RuntimeDbContext`、`HistoryDbContext` 逐一执行 `dotnet ef migrations has-pending-model-changes` —— 实体模型与 ModelSnapshot 不一致即失败，回答“改了模型有没有补迁移”。
+
+## 3. 升级与恢复演练
+
+### 版本选择
+
+- 选取**上一正式版本**与**最早仍受支持版本**的脱敏库副本，各自执行迁移演练与备份恢复演练。
+- 截至 2026-12-20 尚无对外正式交付版本：自动化演练以**基线迁移**（`20261213121031_InitialCreate` / `20261213121035_InitialRuntime`，最早仍受支持）与**评审日前最后一个迁移检查点**（2026-12-20 之前最后一条迁移，视为上一正式版本）两套旧结构脱敏库作为输入。首次正式交付后，把这两个检查点替换为对应交付版本的脱敏库并记录校验和。
+
+### 自动化用例
+
+`tests/Scada.Engine.Tests/DatabaseUpgradeDrillTests.cs`（`earliest` / `previous` 两组参数）串联：
+
+1. 用旧检查点迁移建库，按旧结构写入脱敏样本；
+2. 走真实启动路径 `DatabaseInitializer.InitializeAsync` 升级三个库，校验各自 `pre-migrate-*` 回滚点停在升级前检查点且旧数据可读；
+3. 逐一核对下方清单；
+4. `BackupService.CreateAsync` → `VerifyAsync` → `DrillAsync` → `RestoreAsync` 到空目录，再核对同一份清单。
+
+### 升级后核对清单
+
+| 项目 | 核对点 |
+|---|---|
+| 设备 | 名称、协议地址（Host/Port）、所属区域、启用状态 |
+| 测点 | 设备归属、区域、寄存器区域/地址/数据类型、缩放/单位、归档方式 |
+| 用户区域 | 用户、角色、`UserRoleAssignment` 的角色与区域绑定 |
+| 报警规则 | 绑定测点、阈值、等级、延时/回差、启用状态与文案 |
+| 画面版本 | 流程画面与运行布局的当前发布修订/文档，`ProcessScreenVersion` / `HmiLayoutVersion` 全部历史修订及文档字节 |
+| 未完命令 | `ControlRequests` 的 `Pending` 与 `Executing` 行、`LocalControlCommand` 的 `Pending` 行（编号、值、状态、尝试次数、未完成时间） |
+| 指定历史片段 | 指定测点与 `[from, ts]` 时间窗内的原始采样值精确一致，窗外样本与其它测点不混入 |
+
+### 现场演练做法
+
+用脱敏后的库副本（不要直接拿生产库）在独立目录按上述步骤执行：先 `tools/Scada.BackupTool` 或复制库文件留存原始副本 → 启动新版本完成迁移 → 按清单人工抽查 → 再做一次完整备份、校验与恢复演练。若升级失败，用同目录的 `pre-migrate-*` 备份整库替换后回退到旧程序版本。
+
+## 4. 跨库查询与写入约定
+
+- **查询先分库取数，再按稳定 ID 组合**：配置库、运行库、历史库是三个独立 SQLite 文件，不做跨库 `JOIN`/`ATTACH`。需要关联时分别从各库取数，再用稳定 ID（`DeviceId`、`TagId`、`ScreenId`、请求/记录 `Id`）在内存组合；例如 `GatewayCenterService.Ingest` 分别读取配置库网关定义与运行库收件箱/流进度，再按 `GatewayId`/`StreamId` 组合。
+- **跨库写操作保存阶段进度与可重试标识**：
+  - 审计投递：配置库业务写入与 `AuditOutbox` 行同事务提交；运行库按 `OperationLog.SourceId = AuditOutbox.Id` 唯一索引查重；投递成功后由后台任务删行。失败时保留 `Attempts`、`NextAttemptTs`、`LastError` 作为重试状态。
+  - 网关入库：运行库 `GatewayInbox` 保存认领标识与退避时间，`GatewayStream.ProcessedThrough` 保存已处理到的批次序号；历史库按 `(TagId, Ts)` 主键幂等写入。
+  - 历史数据搬移/清理：按波次写入 `OperationalImport` 标记并在校验行数后才推进。
+- **审计积压最老时间**：
+  - `AuditOutboxHealthSnapshot` 暴露 `PendingCount` 与 `OldestPendingTs`（最老一条仍未投递的 `AuditOutbox.CreatedTs`，含退避 waiting 行；清空归 0）。
+  - 健康告警 `audit_outbox_failed` 在连续失败时附带“积压 N 条，最老一条写入于 M 分钟前”。
+  - `/metrics` 暴露 `scada_audit_outbox_pending`、`scada_audit_outbox_oldest_pending_timestamp_seconds`、`scada_audit_outbox_oldest_pending_age_seconds`。
+
+## 5. 验收用例对照
+
+| 验收要求 | 自动化用例 |
+|---|---|
+| 升级后逐一核对设备、测点、用户区域、报警规则、画面版本、未完命令以及指定历史片段 | `DatabaseUpgradeDrillTests.UpgradeAndRestoreDrillPreservesTheAcceptanceChecklist`（两套旧版本检查点，含备份恢复后的再核对） |
+| 模拟业务提交后审计暂不可写，恢复后同一事件只落一份审计记录 | `AuditOutboxTests.BusinessCommitSurvivesUnwritableAuditThenRecoveryWritesExactlyOneAudit`（同时断言积压最老时间与清空归零） |
+| 迁移前备份覆盖三库、可按前缀保留 | `PreMigrationBackupTests`（运行库/历史库备份可读、保留份数、空库不备份） |
+| 审计积压最老时间进入健康告警 | `AuditOutboxHealthTests.WarningCarriesOldestPendingBacklogAgeAndCount` |

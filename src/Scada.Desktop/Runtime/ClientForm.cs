@@ -62,6 +62,8 @@ internal sealed class ClientForm : Form
     private bool _webViewRecovered;
     private bool _demoMode;
     private string? _fatalMessage;
+    private Uri? _lastViewUri;
+    private string? _pendingFailoverFrom;
 
     public ClientForm(DesktopSettings settings, DesktopPaths paths, SettingsStore userStore, int parentProcessId)
     {
@@ -276,19 +278,32 @@ internal sealed class ClientForm : Form
     {
         try
         {
-            if (!WebViewRuntimeCheck.TryGetVersion(out var webViewVersion))
+            var webView = WebViewRuntimeCheck.Probe();
+            if (!webView.Available)
             {
-                ShowFatal("本机未安装 Microsoft Edge WebView2 Runtime，无法显示组态画面。\n请安装后重试：" + WebViewRuntimeCheck.DownloadUrl);
+                RecordFailure(FailureCodes.WebViewMissing, webView.Error ?? "未检测到 WebView2 Runtime");
+                ShowFatal(WebViewRuntimeCheck.MissingMessage(webView));
                 RequestExit(ExitCodes.WebViewMissing);
                 return;
             }
+            var webViewVersion = webView.Version!;
             _webViewVersion = webViewVersion;
             DesktopLogger.Info($"WebView2 Runtime：{webViewVersion}");
             _clientId = ClientIdentity.Ensure(_settings, _userStore);
+            UpdateRuntimeStatus(status =>
+            {
+                status.WebView2Version = webViewVersion;
+                status.EffectiveServerUrl = _settings.ServerUrl;
+                // 新进程已通过 WebView2 探测，旧失败原因作废；后续失败会重新记录。
+                status.FailureCode = null;
+                status.FailureReason = null;
+                status.LastFailover = null;
+            });
 
             SetOverlay("正在连接服务器…", _settings.ServerUrl);
             _effectiveServerUrl = await ResolveServerAsync();
             _api = new ServerApiClient(_effectiveServerUrl);
+            UpdateRuntimeStatus(status => status.EffectiveServerUrl = _effectiveServerUrl);
             SetOverlay("正在连接服务器…", _effectiveServerUrl);
 
             var (session, fatal) = await AcquireSessionAsync();
@@ -304,6 +319,8 @@ internal sealed class ClientForm : Form
             _heartbeat = new ClientHeartbeat(() => _api, () => _session, BuildHeartbeatPayload);
             _heartbeat.PrimaryUrlDiscovered += OnPrimaryUrlDiscovered;
             _heartbeat.LicenseBlocked += OnLicenseBlocked;
+            _heartbeat.Succeeded += OnHeartbeatSucceeded;
+            _heartbeat.Failed += OnHeartbeatFailed;
             var first = await _heartbeat.SendNowAsync();
             DesktopLogger.Info(first is null ? "首次心跳未返回策略，按未知版本继续" : "首次心跳完成");
             var gate = VersionPolicyEvaluator.Evaluate(AppVersion.Current, first?.Policy);
@@ -328,7 +345,9 @@ internal sealed class ClientForm : Form
             SetOverlay("正在打开画面…", string.Empty);
             await CreateWebViewAsync();
             if (_shuttingDown || _core is null) return;
-            _core.Navigate(TargetUrl.Build(_settings, _effectiveServerUrl));
+            var target = TargetUrl.Build(_settings, _effectiveServerUrl);
+            _core.Navigate(target);
+            if (Uri.TryCreate(target, UriKind.Absolute, out var targetUri)) _lastViewUri = targetUri;
             StartHaTimer();
         }
         catch (OperationCanceledException)
@@ -339,7 +358,7 @@ internal sealed class ClientForm : Form
         {
             if (_shuttingDown) return;
             DesktopLogger.Error("客户端初始化失败", exception);
-            ShowFatal("客户端启动失败：" + exception.Message);
+            ShowFatal("客户端启动失败：" + exception.Message, FailureCodes.StartupFailed);
             RequestExit(ExitCodes.Crash);
         }
     }
@@ -356,6 +375,7 @@ internal sealed class ClientForm : Form
                 && SettingsValidator.TryNormalizeServerUrl(role.PrimaryUrl, out var primary, out _))
             {
                 DesktopLogger.Info($"当前节点为备机，改用主机 {primary}");
+                UpdateRuntimeStatus(status => status.EffectiveServerUrl = primary);
                 return primary;
             }
         }
@@ -373,6 +393,7 @@ internal sealed class ClientForm : Form
         {
             var info = await _api.GetSiteInfoAsync(_lifetime.Token).ConfigureAwait(false);
             _demoMode = info.DemoMode;
+            UpdateRuntimeStatus(status => status.SiteName = info.SiteName);
             if (!info.DemoMode) return null;
             return await _api.CreateDemoSessionAsync(_lifetime.Token).ConfigureAwait(false);
         }
@@ -390,6 +411,7 @@ internal sealed class ClientForm : Form
         if (demo is { Status: LoginStatus.Success, Session: not null })
         {
             DesktopLogger.Info("演示模式已自动进入默认管理员会话");
+            ClearFailure(FailureCodes.AuthFailed, FailureCodes.ConfigInvalid, FailureCodes.Offline);
             return (demo.Session, false);
         }
 
@@ -397,7 +419,7 @@ internal sealed class ClientForm : Form
         var password = PasswordProtector.Unprotect(_settings.PasswordCipher);
         if (password is null)
         {
-            ShowFatal("无法解密已保存的密码。请打开设置重新输入账号密码。");
+            ShowFatal("无法解密已保存的密码。请打开设置重新输入账号密码。", FailureCodes.AuthFailed);
             return (null, true);
         }
         if (_api is null) return (null, true);
@@ -412,16 +434,19 @@ internal sealed class ClientForm : Form
             {
                 case AcquireAction.Success:
                     DesktopLogger.Info($"自动登录成功：{_settings.UserName}");
+                    ClearFailure(FailureCodes.Offline, FailureCodes.AuthFailed, FailureCodes.ConfigInvalid);
                     return (result.Session, false);
                 case AcquireAction.Retry:
+                    RecordFailure(FailureCodes.Offline, result.Message);
                     SetOverlay(step.OverlayTitle ?? string.Empty, step.OverlayDetail);
                     await Task.Delay(step.Delay ?? TimeSpan.FromSeconds(15), _lifetime.Token);
                     break;
                 default:
                     if (step.LogRetryLimit) DesktopLogger.Warn($"登录重试达到上限：{result.Message}");
-                    if (step.FatalMessage is not null) ShowFatal(step.FatalMessage);
+                    if (step.FatalMessage is not null) ShowFatal(step.FatalMessage, ClassifyFatalFailure(step.FatalMessage));
                     if (step.OverlayTitle is not null)
                     {
+                        RecordFailure(FailureCodes.AuthFailed, result.Message);
                         SetOverlay(step.OverlayTitle, step.OverlayDetail);
                         if (step.Delay is { } wait) await Task.Delay(wait, _lifetime.Token);
                     }
@@ -489,7 +514,8 @@ internal sealed class ClientForm : Form
             _documentScriptId = null;
         }
         _documentScriptId = await _core.AddScriptToExecuteOnDocumentCreatedAsync(
-            InjectionScript.Build(_settings, _session, _bootId, force: false, _effectiveServerUrl));
+            InjectionScript.Build(_settings, _session, _bootId, force: false, _effectiveServerUrl, _pendingFailoverFrom));
+        _pendingFailoverFrom = null;
     }
 
     private async Task InjectSessionAsync()
@@ -568,7 +594,7 @@ internal sealed class ClientForm : Form
                 password = PasswordProtector.Unprotect(_settings.PasswordCipher);
                 if (password is null)
                 {
-                    ShowFatal("无法解密已保存的密码，请在托盘中打开设置重新输入。");
+                    ShowFatal("无法解密已保存的密码，请在托盘中打开设置重新输入。", FailureCodes.AuthFailed);
                     RequestExit(ExitCodes.Configuration);
                     return;
                 }
@@ -594,15 +620,19 @@ internal sealed class ClientForm : Form
                         _session = result.Session;
                         await RegisterDocumentScriptAsync();
                         await InjectSessionAsync();
-                        _core?.Navigate(TargetUrl.Build(_settings, _effectiveServerUrl));
+                        var next = RestoreViewTarget(_effectiveServerUrl);
+                        _core?.Navigate(next);
+                        if (Uri.TryCreate(next, UriKind.Absolute, out var nextUri)) _lastViewUri = nextUri;
+                        ClearFailure(FailureCodes.AuthFailed, FailureCodes.Offline);
                         _ = _heartbeat?.SendNowAsync();
                         return;
                     case ReloginAction.Retry:
+                        RecordFailure(FailureCodes.Offline, result.Message);
                         SetOverlay(step.OverlayTitle, step.OverlayDetail);
                         await Task.Delay(TimeSpan.FromSeconds(10), _lifetime.Token);
                         break;
                     default:
-                        ShowFatal(step.FatalMessage ?? result.Message);
+                        ShowFatal(step.FatalMessage ?? result.Message, FailureCodes.AuthFailed);
                         RequestExit(ExitCodes.Configuration);
                         return;
                 }
@@ -677,23 +707,32 @@ internal sealed class ClientForm : Form
             _api?.Dispose();
             _api = new ServerApiClient(normalized);
             _effectiveServerUrl = normalized;
+            UpdateRuntimeStatus(status => status.EffectiveServerUrl = normalized);
 
             var (session, fatal) = await AcquireSessionAsync(maxNetworkAttempts: 3);
             if (fatal || session is null)
             {
                 RevertServer(previous);
                 var delay = _failover.RecordFailure(normalized, DateTime.UtcNow);
-                SetOverlay("主备切换失败", delay is null
-                    ? "已暂停自动切换，请检查主机状态或重新启动客户端。"
-                    : $"将在 {Math.Max(1, (int)delay.Value.TotalSeconds)} 秒后重试。");
+                RecordFailoverFailure(previous, normalized, "无法在主机地址完成自动登录或连接", delay);
                 return;
             }
 
             _session = session;
+            _pendingFailoverFrom = previous;
             await RegisterDocumentScriptAsync();
             await InjectSessionAsync();
-            _core?.Navigate(TargetUrl.Build(_settings, _effectiveServerUrl));
+            // 切换后回到操作员原来的站点与画面（路径、查询参数、锚点）；不携带也不重放任何控制提交。
+            var next = RestoreViewTarget(previous);
+            _core?.Navigate(next);
+            if (Uri.TryCreate(next, UriKind.Absolute, out var nextUri)) _lastViewUri = nextUri;
             _failover.RecordSuccess(normalized);
+            ClearFailure(FailureCodes.HaFailoverFailed, FailureCodes.Offline, FailureCodes.HeartbeatFailed, FailureCodes.NavigationFailed);
+            UpdateRuntimeStatus(status =>
+            {
+                status.EffectiveServerUrl = normalized;
+                status.LastFailover = new FailoverRecord { AtUtc = DateTime.UtcNow, From = previous, To = normalized, Succeeded = true };
+            });
             DesktopLogger.Info($"已切换到主机 {normalized}");
         }
         catch (Exception exception)
@@ -701,13 +740,27 @@ internal sealed class ClientForm : Form
             if (_shuttingDown) return;
             DesktopLogger.Error("主备切换失败", exception);
             RevertServer(previous);
-            _failover.RecordFailure(normalized, DateTime.UtcNow);
-            SetOverlay("主备切换失败", exception.Message);
+            var delay = _failover.RecordFailure(normalized, DateTime.UtcNow);
+            RecordFailoverFailure(previous, normalized, exception.Message, delay);
         }
         finally
         {
             _switching = false;
+            _pendingFailoverFrom = null;
         }
+    }
+
+    private void RecordFailoverFailure(string previous, string target, string error, TimeSpan? delay)
+    {
+        RecordFailure(FailureCodes.HaFailoverFailed, error);
+        UpdateRuntimeStatus(status =>
+        {
+            status.LastFailover = new FailoverRecord { AtUtc = DateTime.UtcNow, From = previous, To = target, Succeeded = false, Error = error };
+        });
+        var advice = DesktopRemediation.FailoverAdvice;
+        SetOverlay("主备切换失败", delay is null
+            ? $"已暂停自动切换，请检查主机状态或重新启动客户端。\n处理建议：{advice}"
+            : $"将在 {Math.Max(1, (int)delay.Value.TotalSeconds)} 秒后重试。\n处理建议：{advice}");
     }
 
     private void RevertServer(string previous)
@@ -715,6 +768,7 @@ internal sealed class ClientForm : Form
         _effectiveServerUrl = previous;
         _api?.Dispose();
         _api = new ServerApiClient(previous);
+        UpdateRuntimeStatus(status => status.EffectiveServerUrl = previous);
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -723,11 +777,19 @@ internal sealed class ClientForm : Form
         if (e.IsSuccess)
         {
             _webViewRecovered = false;
+            if (_core?.Source is { Length: > 0 } source && Uri.TryCreate(source, UriKind.Absolute, out var current)
+                && (current.Scheme == Uri.UriSchemeHttp || current.Scheme == Uri.UriSchemeHttps))
+            {
+                _lastViewUri = current;
+            }
+            ClearFailure(FailureCodes.NavigationFailed, FailureCodes.WebViewProcessFailed);
             _ = HideOverlaySoonAsync();
             return;
         }
         if (_reloginInProgress || _switching) return;
-        SetOverlay("无法打开画面", DescribeWebError(e.WebErrorStatus) + "\n10 秒后重试…");
+        var reason = DescribeWebError(e.WebErrorStatus);
+        RecordFailure(FailureCodes.NavigationFailed, reason);
+        SetOverlay("无法打开画面", reason + "\n处理建议：" + DesktopRemediation.NavigationFailedAdvice + "\n10 秒后重试…");
         ScheduleReload();
     }
 
@@ -770,6 +832,7 @@ internal sealed class ClientForm : Form
     private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
     {
         DesktopLogger.Error($"WebView2 进程异常：{e.ProcessFailedKind}");
+        RecordFailure(FailureCodes.WebViewProcessFailed, $"WebView2 进程异常：{e.ProcessFailedKind}");
         if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited && !_webViewRecovered)
         {
             _webViewRecovered = true;
@@ -848,6 +911,7 @@ internal sealed class ClientForm : Form
             try { BeginInvoke(new Action(() => OnLicenseBlocked(message))); } catch { }
             return;
         }
+        RecordFailure(FailureCodes.LicenseBlocked, string.IsNullOrWhiteSpace(message) ? "软件授权已到期或无效" : message);
         SetOverlay("软件授权已到期或无效", string.IsNullOrWhiteSpace(message)
             ? "网页接口已暂停，采集仍继续。请在授权页安装有效许可证后重新打开画面。"
             : message + "\n网页接口已暂停，采集仍继续。");
@@ -916,8 +980,17 @@ internal sealed class ClientForm : Form
 
     private void ShowVersionBlock(VersionPolicy policy)
     {
+        var reason = $"当前版本 {AppVersion.Current ?? "未知"}，最低要求 {policy.MinimumVersion ?? "未知"}";
+        RecordFailure(FailureCodes.VersionBlocked, reason);
+        UpdateRuntimeStatus(status => status.Policy = new DesktopPolicySnapshot
+        {
+            MinimumVersion = policy.MinimumVersion,
+            LatestVersion = policy.LatestVersion,
+            UpdateRequired = policy.UpdateRequired,
+            UpdateAvailable = policy.UpdateAvailable
+        });
         SetOverlay("客户端版本过低",
-            $"当前版本 {AppVersion.Current ?? "未知"}，最低要求 {policy.MinimumVersion ?? "未知"}。\n请安装新版本后重新启动。");
+            $"{reason}。\n处理建议：{DesktopRemediation.VersionBlockedAdvice}");
         if (!string.IsNullOrWhiteSpace(policy.DownloadUrl)
             && Uri.TryCreate(policy.DownloadUrl, UriKind.Absolute, out var uri)
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
@@ -1028,10 +1101,96 @@ internal sealed class ClientForm : Form
                 .ToList());
     }
 
-    private void ShowFatal(string message)
+    private void UpdateRuntimeStatus(Action<DesktopRuntimeStatus> update)
+    {
+        DesktopRuntimeStatusStore.Update(_paths.RuntimeStatusFile, update);
+    }
+
+    private void RecordFailure(string code, string? reason)
+    {
+        DesktopLogger.Warn($"记录失败原因 [{code}]：{reason}");
+        UpdateRuntimeStatus(status =>
+        {
+            status.FailureCode = code;
+            status.FailureReason = string.IsNullOrWhiteSpace(reason) ? code : reason;
+            status.EffectiveServerUrl = _effectiveServerUrl;
+            if (!string.IsNullOrWhiteSpace(_webViewVersion)) status.WebView2Version = _webViewVersion;
+        });
+    }
+
+    private void ClearFailure(params string[] codes)
+    {
+        UpdateRuntimeStatus(status =>
+        {
+            if (string.IsNullOrWhiteSpace(status.FailureCode)) return;
+            if (codes.Length == 0 || codes.Contains(status.FailureCode, StringComparer.OrdinalIgnoreCase))
+            {
+                status.FailureCode = null;
+                status.FailureReason = null;
+            }
+        });
+    }
+
+    private static string ClassifyFatalFailure(string? message) =>
+        DesktopLaunchError.IsInvalidCredentials(message) || DesktopLaunchError.IsMustChangePassword(message)
+            ? FailureCodes.AuthFailed
+            : FailureCodes.ConfigInvalid;
+
+    /// <summary>切换主机或会话重登后要回到的页面：原路径与查询参数优先，不可用时回退默认目标。</summary>
+    private string RestoreViewTarget(string? previousServerUrl)
+    {
+        var fallback = TargetUrl.Build(_settings, _effectiveServerUrl);
+        var current = _lastViewUri?.ToString() ?? _core?.Source;
+        return FailoverNavigation.Resolve(current, previousServerUrl, _effectiveServerUrl, fallback);
+    }
+
+    private void OnHeartbeatSucceeded(HeartbeatResult result)
+    {
+        var now = DateTime.UtcNow;
+        UpdateRuntimeStatus(status =>
+        {
+            DesktopRuntimeStatusStore.AppendHeartbeat(status, now, true, result.HaRole, null);
+            status.EffectiveServerUrl = _effectiveServerUrl;
+            if (!string.IsNullOrWhiteSpace(result.Node)) status.HaNode = result.Node;
+            if (!string.IsNullOrWhiteSpace(result.HaRole)) status.HaRole = result.HaRole;
+            if (result.HeartbeatSeconds is >= 10 and <= 600) status.HeartbeatIntervalSeconds = result.HeartbeatSeconds;
+            if (result.Policy is { } policy)
+            {
+                status.Policy = new DesktopPolicySnapshot
+                {
+                    MinimumVersion = policy.MinimumVersion,
+                    LatestVersion = policy.LatestVersion,
+                    UpdateRequired = policy.UpdateRequired,
+                    UpdateAvailable = policy.UpdateAvailable
+                };
+            }
+            if (status.FailureCode is FailureCodes.HeartbeatFailed or FailureCodes.Offline)
+            {
+                status.FailureCode = null;
+                status.FailureReason = null;
+            }
+        });
+    }
+
+    private void OnHeartbeatFailed(string error)
+    {
+        var now = DateTime.UtcNow;
+        UpdateRuntimeStatus(status =>
+        {
+            DesktopRuntimeStatusStore.AppendHeartbeat(status, now, false, status.HaRole, error);
+            if (string.IsNullOrWhiteSpace(status.FailureCode) || status.FailureCode is FailureCodes.HeartbeatFailed or FailureCodes.Offline)
+            {
+                status.FailureCode = FailureCodes.HeartbeatFailed;
+                status.FailureReason = error;
+            }
+        });
+    }
+
+    private void ShowFatal(string message, string? failureCode = null)
     {
         _fatalMessage = message;
         DesktopLogger.Error("客户端致命错误：" + message);
+        if (failureCode is not null) RecordFailure(failureCode, message);
         try
         {
             MessageBox.Show(this, message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);

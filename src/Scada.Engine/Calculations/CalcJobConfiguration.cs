@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Calculations;
@@ -151,7 +152,7 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
             {
                 job.Libraries = string.Join(",", ParseLibraryNames(job.Libraries));
                 var bundle = await BundleLibrariesAsync(db, job.Libraries, publishedOnly: false, ct);
-                var result = await engine.CompileCSharpAsync(job.Script, bundle, ct);
+                var result = await engine.CompileCSharpAsync(job.Script, bundle.Source, ct);
                 if (!result.Success) Fail(string.Join("\n", result.Diagnostics));
                 outputs = result.OutputNames;
             }
@@ -199,7 +200,7 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         await ValidateAsync(db, job, ct);
-        job.PublishedLibrarySource = await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct);
+        job.PublishedLibrarySource = (await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct)).Source;
         return preview
             ? await engine.PreviewCSharpAsync(job, ct, request.PreviewArgument, request.PreviewInputs)
             : new(await engine.CompileCSharpAsync(job.Script, job.PublishedLibrarySource, ct), []);
@@ -209,7 +210,10 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
     {
         var candidate = Map(request, id ?? 0);
         await using var db = await factory.CreateDbContextAsync(ct);
+        var validationWatch = Stopwatch.StartNew();
         var outputs = await ValidateAsync(db, candidate, ct);
+        validationWatch.Stop();
+        var initialCompileMs = candidate.Kind == CalcJobKind.CSharp ? validationWatch.ElapsedMilliseconds : 0;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         CalcJob job; string? before = null;
         if (id is int existing)
@@ -234,8 +238,11 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         db.Entry(job).CurrentValues.SetValues(candidate);
         if (id is null) db.CalcJobs.Add(job); else job.Id = keepId;
         job.Revision = revision; job.UpdatedTs = ScadaTime.NowMs();
+        var initialBundle = id is null && job.IsScript
+            ? await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct)
+            : LibraryBundle.Empty;
         if (id is null && job.IsScript)
-            CalcScriptRelease.FromDraft(job, revision, await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct)).WritePublished(job);
+            CalcScriptRelease.FromDraft(job, revision, initialBundle.Source).WritePublished(job);
         else if (id is not null)
             published.WritePublished(job);
         // 写现场测点的脚本以保存人的身份执行（端点已核对其 Control 权限）。
@@ -244,7 +251,7 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         await db.SaveChangesAsync(ct);
 
         var removed = await SyncOutputsAsync(db, job, outputs, request.Unit, ct);
-        if (id is null && job.IsScript) await RememberPublicationAsync(db, job, userName, ct);
+        if (id is null && job.IsScript) await RememberPublicationAsync(db, job, userName, userName, initialBundle.VersionsJson, initialCompileMs, ct);
         var auditRow = AuditOutbox.Enqueue(db, AuditLog(job, id is null ? "创建计算任务" : "修改计算任务", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
         await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
         await DeliverAuditAsync(auditRow, ct);
@@ -260,24 +267,37 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         return await db.CalcJobPublications.AsNoTracking().Where(x => x.JobId == id).OrderByDescending(x => x.Id).Take(20).ToListAsync(ct);
     }
 
-    public async Task<CalcJob> PublishAsync(int id, long revision, int userId, string userName, CancellationToken ct)
+    public async Task<IReadOnlyList<CalcJobExecution>> ExecutionsAsync(int id, int take, CancellationToken ct)
     {
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        return await runtime.CalcJobExecutions.AsNoTracking().Where(x => x.JobId == id).OrderByDescending(x => x.Id)
+            .Take(Math.Clamp(take, 1, 200)).ToListAsync(ct);
+    }
+
+    public async Task<CalcJob> PublishAsync(int id, long revision, int userId, string userName, CancellationToken ct, string? approver = null)
+    {
+        var approverName = string.IsNullOrWhiteSpace(approver) ? userName : approver.Trim();
+        if (approverName.Length is 0 or > 100) throw new CalculationRequestException(400, "审批人须为 1～100 个字符");
         await using var db = await factory.CreateDbContextAsync(ct);
         var job = await db.CalcJobs.SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new CalculationRequestException(404, "计算任务不存在");
         if (!job.IsScript) throw new CalculationRequestException(400, "只有脚本任务可以发布");
         if (job.Revision != revision) throw new CalculationRequestException(409, "计算任务已被修改，请重新读取后核对");
-        var bundle = job.Kind == CalcJobKind.CSharp ? await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct) : "";
+        var bundle = job.Kind == CalcJobKind.CSharp
+            ? await BundleLibrariesAsync(db, job.Libraries, publishedOnly: true, ct) : LibraryBundle.Empty;
+        long compileMs = 0;
         if (job.Kind == CalcJobKind.CSharp)
         {
-            var compiled = await engine.CompileCSharpAsync(job.Script, bundle, ct);
+            var watch = Stopwatch.StartNew();
+            var compiled = await engine.CompileCSharpAsync(job.Script, bundle.Source, ct);
+            watch.Stop(); compileMs = watch.ElapsedMilliseconds;
             if (!compiled.Success) throw new CalculationRequestException(400, string.Join("\n", compiled.Diagnostics));
         }
         var published = CalcScriptRelease.FromPublished(job);
-        if (published.Revision == job.Revision && published.MatchesDraft(job, bundle)) return job;
+        if (published.Revision == job.Revision && published.MatchesDraft(job, bundle.Source)) return job;
         var before = JsonSerializer.Serialize(job, AuditJson);
-        CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), bundle).WritePublished(job);
+        CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), bundle.Source).WritePublished(job);
         job.Revision = job.PublishedRevision; job.UpdatedTs = ScadaTime.NowMs();
-        await RememberPublicationAsync(db, job, userName, ct);
+        await RememberPublicationAsync(db, job, userName, approverName, bundle.VersionsJson, compileMs, ct);
         AuditOutbox.Enqueue(db, AuditLog(job, "发布计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
         await db.SaveChangesAsync(ct);
         engine.RequestReload();
@@ -296,18 +316,44 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         release.WriteDraft(job);
         CalcScriptRelease.FromDraft(job, checked(job.Revision + 1), release.LibrarySource).WritePublished(job);
         job.Revision = job.PublishedRevision; job.UpdatedTs = ScadaTime.NowMs();
-        await RememberPublicationAsync(db, job, userName, ct);
+        await RememberPublicationAsync(db, job, userName, userName, publication.LibraryVersions, 0, ct);
         AuditOutbox.Enqueue(db, AuditLog(job, "回退计算任务脚本", before, JsonSerializer.Serialize(job, AuditJson), userId, userName));
         await db.SaveChangesAsync(ct);
         engine.RequestReload();
         return job;
     }
 
-    private static async Task RememberPublicationAsync(ConfigDbContext db, CalcJob job, string userName, CancellationToken ct)
+    private async Task RememberPublicationAsync(ConfigDbContext db, CalcJob job, string userName, string approver,
+        string libraryVersions, long compileMs, CancellationToken ct)
     {
+        var previousId = await db.CalcJobPublications.Where(x => x.JobId == job.Id).OrderByDescending(x => x.Id)
+            .Select(x => (long?)x.Id).FirstOrDefaultAsync(ct);
+        var previousGood = await FindPreviousGoodAsync(db, job.Id, ct);
         var stale = await db.CalcJobPublications.Where(x => x.JobId == job.Id).OrderByDescending(x => x.Id).Skip(19).ToListAsync(ct);
         if (stale.Count > 0) db.CalcJobPublications.RemoveRange(stale);
-        db.CalcJobPublications.Add(CalcScriptRelease.FromPublished(job).ToPublication(job.Id, userName, ScadaTime.NowMs()));
+        var now = ScadaTime.NowMs();
+        var row = CalcScriptRelease.FromPublished(job).ToPublication(job.Id, userName, now);
+        row.Approver = approver;
+        row.ApprovedTs = now;
+        row.LibraryVersions = libraryVersions;
+        row.CompileMs = compileMs;
+        row.PreviousPublicationId = previousId;
+        row.PreviousGoodPublicationId = previousGood;
+        db.CalcJobPublications.Add(row);
+    }
+
+    // 上一个已知可用版本：最近一次成功执行记录关联的发布记录，且属于本任务当前保留的发布历史。
+    private async Task<long?> FindPreviousGoodAsync(ConfigDbContext db, int jobId, CancellationToken ct)
+    {
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        var goodIds = await runtime.CalcJobExecutions.AsNoTracking()
+            .Where(x => x.JobId == jobId && x.Success && x.PublicationId != null)
+            .OrderByDescending(x => x.Id).Select(x => x.PublicationId!.Value).Distinct().Take(50).ToListAsync(ct);
+        if (goodIds.Count == 0) return null;
+        var publicationIds = await db.CalcJobPublications.AsNoTracking().Where(x => x.JobId == jobId)
+            .OrderByDescending(x => x.Id).Select(x => x.Id).Take(20).ToListAsync(ct);
+        foreach (var id in publicationIds) if (goodIds.Contains(id)) return id;
+        return null;
     }
 
     private static string? UnitOf(string output, string? unit) => output switch
@@ -526,18 +572,31 @@ public sealed class CalcJobConfiguration(IDbContextFactory<ConfigDbContext> fact
         if (!result.Success) throw new CalculationRequestException(400, string.Join("\n", result.Diagnostics));
     }
 
-    private static async Task<string> BundleLibrariesAsync(ConfigDbContext db, string? namesText, bool publishedOnly, CancellationToken ct)
+    private sealed record LibraryBundle(string Source, string VersionsJson)
+    {
+        public static readonly LibraryBundle Empty = new("", "[]");
+    }
+
+    private static async Task<LibraryBundle> BundleLibrariesAsync(ConfigDbContext db, string? namesText, bool publishedOnly, CancellationToken ct)
     {
         var names = ParseLibraryNames(namesText);
-        if (names.Length == 0) return "";
+        if (names.Length == 0) return LibraryBundle.Empty;
         var rows = await db.ScriptLibraries.AsNoTracking().Where(x => names.Contains(x.Name)).ToListAsync(ct);
         if (rows.Count != names.Length) throw new TagExpressionException("脚本库不存在");
         var ordered = names.Select(name => rows.Single(x => x.Name == name)).ToArray();
         if (publishedOnly && ordered.Any(x => x.PublishedRevision == 0)) throw new TagExpressionException("脚本库尚未发布");
-        var text = string.Join("\n", ordered.Select(x => !publishedOnly && x.PublishedRevision == 0 ? x.Source : x.PublishedSource));
+        var selected = ordered.Select(x => (
+            x.Name,
+            Source: !publishedOnly && x.PublishedRevision == 0 ? x.Source : x.PublishedSource,
+            Revision: !publishedOnly && x.PublishedRevision == 0 ? x.Revision : x.PublishedRevision)).ToArray();
+        var text = string.Join("\n", selected.Select(x => x.Source));
         if (text.Length > 16_384) throw new TagExpressionException("脚本库合计不能超过 16384 个字符");
-        return text;
+        var versions = selected.Select(x => new { name = x.Name, revision = x.Revision, sha256 = Sha256Hex(x.Source) }).ToArray();
+        return new(text, JsonSerializer.Serialize(versions));
     }
+
+    private static string Sha256Hex(string text) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     private static OperationLog AuditLog(CalcJob job, string action, string? before, string? after, int userId, string userName) => new()
     {

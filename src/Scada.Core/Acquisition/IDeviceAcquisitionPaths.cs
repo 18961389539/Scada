@@ -36,6 +36,10 @@ public interface IDeviceAcquisitionPaths
     event Action<int, AcquisitionPathKind, string>? PathChanged;
     /// <summary>活动路径集合变化时增加，供历史书写器等在配置版本未变时重载成员。</summary>
     int Version => 0;
+    /// <summary>最近一次路径切换的现场证据；没有切换过或该实现不提供证据时返回 null。</summary>
+    AcquisitionSwitchEvidence? SwitchEvidence(int deviceId) => null;
+    /// <summary>当前回切到主路径的条件；没有备路径或实现不提供时返回 null。</summary>
+    AcquisitionSwitchbackCondition? SwitchbackCondition(Device device, Entities.DeviceAcquisitionState? state) => null;
 }
 
 public static class DeviceAcquisitionRules
@@ -45,6 +49,17 @@ public static class DeviceAcquisitionRules
     public const int MinHoldMs = 1_000;
     public const int MaxHoldMs = 600_000;
     public const int PrimaryPathId = 0;
+
+    /// <summary>生效的切到备路径保持时间：缺省或越界时回落默认值并夹在上下限内。</summary>
+    public static int EffectiveFailoverHoldMs(Device device) =>
+        Math.Clamp(device.FailoverHoldMs <= 0 ? DefaultFailoverHoldMs : device.FailoverHoldMs, MinHoldMs, MaxHoldMs);
+
+    /// <summary>生效的回切保持时间：不短于切到备路径的保持时间。</summary>
+    public static int EffectiveSwitchbackHoldMs(Device device)
+    {
+        var failover = EffectiveFailoverHoldMs(device);
+        return Math.Max(failover, device.SwitchbackHoldMs <= 0 ? DefaultSwitchbackHoldMs : device.SwitchbackHoldMs);
+    }
     /// <summary>尚未入库的标量备路径合成标识，不与真实路径编号冲突。</summary>
     public const int LegacyStandbyPathId = -1;
     public const int MaxStandbyPaths = 3;

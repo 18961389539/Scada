@@ -19,6 +19,9 @@ public sealed class OperationLogConfiguration : IEntityTypeConfiguration<Operati
         entity.Property(x => x.Result).HasMaxLength(500);
         entity.Property(x => x.TargetType).HasMaxLength(50);
         entity.Property(x => x.TargetId).HasMaxLength(100);
+        entity.Property(x => x.Source).HasMaxLength(100);
+        entity.Property(x => x.Reason).HasMaxLength(500);
+        entity.Property(x => x.CommandId).HasMaxLength(100);
         entity.HasIndex(x => x.Ts);
         // 审计发件箱投递的幂等键：同一发件箱行重复投递（崩溃后重试）不会写出第二条审计。
         entity.HasIndex(x => x.SourceId).IsUnique().HasFilter("\"SourceId\" IS NOT NULL");

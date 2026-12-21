@@ -62,7 +62,7 @@
       </el-table>
     </div>
 
-    <el-dialog v-model="statsVisible" :title="$t('channelsView.diagTitle')" width="840px" @closed="onStatsClosed">
+    <el-dialog v-model="statsVisible" :title="$t('channelsView.diagTitle')" width="1040px" @closed="onStatsClosed">
       <div v-loading="statsLoading" data-test="channel-diagnostics">
         <el-alert v-if="statsError" :title="statsErrorTitle" type="error" :closable="false" show-icon />
         <template v-if="stats">
@@ -85,26 +85,65 @@
             <el-descriptions-item :label="$t('channelsView.diagWaitAvg')">{{ statsObserved ? `${stats.waitAvgMs} ms` : '--' }}</el-descriptions-item>
             <el-descriptions-item :label="$t('channelsView.diagWaitMax')">{{ statsObserved ? `${stats.waitMaxMs} ms` : '--' }}</el-descriptions-item>
             <el-descriptions-item :label="$t('channelsView.diagContended')">{{ statsObserved ? stats.slowQueues : '--' }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('channelsView.diagTopTimeout')" :span="3">
+              <template v-if="statsObserved && stats.topTimeoutContributor">
+                <strong data-test="channel-diag-top-timeout">{{ stats.topTimeoutContributor.deviceName }}</strong>
+                <span class="tiny muted"> #{{ stats.topTimeoutContributor.deviceId }} · </span>
+                {{ $t('channelsView.diagTopTimeoutDetail', [stats.topTimeoutContributor.timeouts, stats.topTimeoutContributor.timeoutMs, stats.topTimeoutContributor.timeoutSharePercent]) }}
+              </template>
+              <template v-else>{{ statsObserved ? $t('channelsView.diagNoTimeout') : '--' }}</template>
+            </el-descriptions-item>
             <el-descriptions-item :label="$t('channelsView.diagLastError')" :span="3">
               {{ statsObserved ? (stats.lastError ?? $t('channelsView.diagNoError')) : '--' }}
             </el-descriptions-item>
           </el-descriptions>
           <p v-if="!statsObserved" class="tiny muted" data-test="channel-diag-unobserved-hint">{{ $t('channelsView.diagNoObservationHint') }}</p>
           <el-table v-if="statsObserved" :data="stats.members" size="small" class="member-table" :empty-text="$t('channelsView.diagEmpty')">
-            <el-table-column :label="$t('channelsView.diagMember')" min-width="200" show-overflow-tooltip>
+            <el-table-column :label="$t('channelsView.diagMember')" min-width="170" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.deviceName }} <span class="tiny muted">#{{ row.deviceId }} · {{ row.station }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="transactions" :label="$t('channelsView.diagTransactions')" width="90" />
-            <el-table-column prop="waitAvgMs" :label="$t('channelsView.diagWaitAvg')" width="110" />
-            <el-table-column prop="waitMaxMs" :label="$t('channelsView.diagWaitMax')" width="110" />
-            <el-table-column :label="$t('channelsView.diagShare')" width="110">
+            <el-table-column prop="transactions" :label="$t('channelsView.diagTransactions')" width="80" />
+            <el-table-column :label="$t('channelsView.diagBusyAvg')" width="100">
+              <template #default="{ row }">{{ row.busyAvgMs }} ms</template>
+            </el-table-column>
+            <el-table-column prop="waitAvgMs" :label="$t('channelsView.diagWaitAvg')" width="100" />
+            <el-table-column prop="waitMaxMs" :label="$t('channelsView.diagWaitMax')" width="100" />
+            <el-table-column :label="$t('channelsView.diagShare')" width="85">
               <template #default="{ row }">{{ row.busySharePercent }}%</template>
             </el-table-column>
-            <el-table-column prop="slowQueues" :label="$t('channelsView.diagContended')" width="100" />
-            <el-table-column prop="failures" :label="$t('channelsView.diagFailures')" width="90" />
+            <el-table-column prop="slowQueues" :label="$t('channelsView.diagContended')" width="90" />
+            <el-table-column prop="timeouts" :label="$t('channelsView.diagTimeouts')" width="80" />
+            <el-table-column :label="$t('channelsView.diagTimeoutMs')" width="100">
+              <template #default="{ row }">{{ row.timeoutMs }} ms</template>
+            </el-table-column>
+            <el-table-column prop="failures" :label="$t('channelsView.diagFailures')" width="80" />
           </el-table>
+          <template v-if="statsObserved && stats.scanCycles && stats.scanCycles.length">
+            <h4 class="diag-section-title">{{ $t('channelsView.diagScanCycles') }}</h4>
+            <el-table :data="stats.scanCycles" size="small" class="member-table" data-test="channel-diag-scan-cycles">
+              <el-table-column :label="$t('channelsView.diagScanCycle')" width="100">
+                <template #default="{ row }">{{ row.intervalMs }} ms</template>
+              </el-table-column>
+              <el-table-column prop="deviceCount" :label="$t('channelsView.diagDevices')" width="75" />
+              <el-table-column prop="samples" :label="$t('channelsView.diagSamples')" width="80" />
+              <el-table-column :label="$t('channelsView.diagActualAvg')" width="100">
+                <template #default="{ row }">{{ row.avgMs }} ms</template>
+              </el-table-column>
+              <el-table-column :label="$t('channelsView.diagActualP95')" width="100">
+                <template #default="{ row }">{{ row.p95Ms }} ms</template>
+              </el-table-column>
+              <el-table-column :label="$t('channelsView.diagActualMax')" width="100">
+                <template #default="{ row }">{{ row.maxMs }} ms</template>
+              </el-table-column>
+              <el-table-column prop="failures" :label="$t('channelsView.diagFailures')" width="80" />
+              <el-table-column :label="$t('channelsView.diagSlowestDevices')" min-width="220" show-overflow-tooltip>
+                <template #default="{ row }">{{ scanSlowestDevices(row) }}</template>
+              </el-table-column>
+            </el-table>
+            <p class="tiny muted">{{ $t('channelsView.diagScanCyclesHint') }}</p>
+          </template>
           <p class="tiny muted">{{ $t('channelsView.diagHint') }}</p>
         </template>
       </div>
@@ -174,7 +213,7 @@ import { ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   channelApi, channelProtocols, channelUsesSerial,
-  type ChannelInfo, type ChannelInput, type ChannelStatistics
+  type ChannelInfo, type ChannelInput, type ChannelScanCycleLatency, type ChannelStatistics
 } from '../api/channels'
 import {
   channelCommunicationChanges, standbyOnlyCount,
@@ -223,6 +262,9 @@ const serialDigest = computed(() =>
 )
 // 旧后端没有 observed 字段时按有观测处理，避免把真实数据误标成“暂无观测”。
 const statsObserved = computed(() => stats.value?.observed !== false)
+function scanSlowestDevices(row: ChannelScanCycleLatency): string {
+  return row.members.map(member => `${member.deviceName} ${member.p95Ms} ms`).join(' · ')
+}
 const statsErrorTitle = computed(() => {
   if (!statsError.value) return ''
   if (!stats.value) return statsError.value
@@ -401,6 +443,7 @@ onMounted(load)
 
 <style scoped>
 .member-table { margin-top: 12px; }
+.diag-section-title { margin: 16px 0 4px; font-size: 13px; }
 .device-list { display: flex; flex-direction: column; gap: 8px; }
 .device-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .device-roles { display: inline-flex; gap: 4px; flex-shrink: 0; }

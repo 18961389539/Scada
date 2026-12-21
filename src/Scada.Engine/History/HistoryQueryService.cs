@@ -2,17 +2,32 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Data;
+using Scada.Engine.Calculations;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using System.Runtime.CompilerServices;
+using HistoryValue = Scada.Core.Models.HistoryValue;
 
 namespace Scada.Engine.History;
+
+public sealed record HistoryReconcileBucket(
+    int TagId, long From, long To,
+    int RawCount, int RawBadCount, int RawSimulatedCount, double? RawAvg, double? RawMin, double? RawMax,
+    int? AggregateCount, int? AggregateBadCount, int? AggregateSimulatedCount, double? AggregateAvg, double? AggregateMin, double? AggregateMax,
+    bool Matched, string? Issue);
+
+public sealed record HistoryReconcileReport(
+    long From, long To, string Resolution, int Checked, int Mismatches,
+    IReadOnlyList<HistoryReconcileBucket> Buckets, string Note);
 
 public sealed record HistoryQueryResult(
     HistoryResolution Resolution,
     IReadOnlyList<HistorySeries> Series,
     bool Downsampled = false,
     int PointLimit = 0,
-    IReadOnlyList<HistoryGap>? Gaps = null);
+    IReadOnlyList<HistoryGap>? Gaps = null,
+    IReadOnlyList<HistoryHoldEvidence>? Holds = null);
 
 public sealed class HistoryQueryException(string code, string message) : Exception(message)
 {
@@ -28,15 +43,20 @@ public sealed class HistoryQueryService : IDisposable
     private readonly SemaphoreSlim _slots;
     private readonly ScadaSettings _settings;
     private readonly HistoryLossLog? _loss;
+    private readonly IDbContextFactory<ConfigDbContext>? _config;
+    private readonly IDbContextFactory<RuntimeDbContext>? _runtime;
     private long _rejected;
     private long _timedOut;
     private long _readLimited;
 
-    public HistoryQueryService(IHistoryStore store, IOptions<ScadaSettings>? settings = null, HistoryLossLog? loss = null)
+    public HistoryQueryService(IHistoryStore store, IOptions<ScadaSettings>? settings = null, HistoryLossLog? loss = null,
+        IDbContextFactory<ConfigDbContext>? config = null, IDbContextFactory<RuntimeDbContext>? runtime = null)
     {
         _store = store;
         _settings = settings?.Value ?? new ScadaSettings();
         _loss = loss;
+        _config = config;
+        _runtime = runtime;
         MaxConcurrent = Math.Clamp(_settings.HistoryQueryMaxConcurrent, 1, 64);
         _slots = new SemaphoreSlim(MaxConcurrent, MaxConcurrent);
     }
@@ -117,6 +137,76 @@ public sealed class HistoryQueryService : IDisposable
         if (span <= FiveMinuteLimit)
             return await FinalizeAsync(Limit(HistoryResolution.FiveMinute, await _store.QueryAggregate5MinAsync(tagIds, from, to, cancellationToken), maxPoints), tagIds, from, to, cancellationToken);
         return await FinalizeAsync(Limit(HistoryResolution.Hour, await _store.QueryAggregateHourAsync(tagIds, from, to, cancellationToken), maxPoints), tagIds, from, to, cancellationToken);
+    }
+
+    /// <summary>
+    /// 原始与小时汇总对账：按同一工厂时区小时边界 [h, h+1h) 逐桶比较原始聚合与已落库小时汇总，
+    /// 计数、坏质量/仿真计数与有效样本的均/最小/最大必须一致，否则标出差异。
+    /// </summary>
+    public Task<HistoryReconcileReport> ReconcileHourlyAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
+        => ExecuteAsync(async token =>
+        {
+            if (tagIds.Count == 0 || to < from)
+                return new HistoryReconcileReport(from, to, nameof(HistoryResolution.Hour), 0, 0, [], "没有可对账的测点或时间范围无效");
+            var zone = ResolveZone(_settings.ShiftTimeZone);
+            var alignedFrom = ZoneTime.FloorHour(from, zone);
+            var alignedTo = ZoneTime.FloorHour(to, zone);
+            if (alignedTo < to || alignedTo == alignedFrom && to > from) alignedTo += 3_600_000L;
+            var ids = tagIds.Distinct().ToArray();
+            var buckets = new List<HistoryReconcileBucket>();
+            for (var hour = alignedFrom; hour < alignedTo; hour += 3_600_000L)
+            {
+                token.ThrowIfCancellationRequested();
+                var hourEnd = hour + 3_600_000L;
+                var rawRows = (await _store.QueryRawAggregatesAsync(hour, hourEnd, token))
+                    .Where(x => ids.Contains(x.TagId)).ToDictionary(x => x.TagId);
+                var aggregateRows = (await _store.QueryAggregatePointsAsync(ids, hour, hourEnd, HistoryResolution.Hour, token))
+                    .Where(x => x.Ts == hour).ToDictionary(x => x.TagId);
+                foreach (var tagId in ids)
+                {
+                    rawRows.TryGetValue(tagId, out var raw);
+                    aggregateRows.TryGetValue(tagId, out var aggregate);
+                    if (raw is null && aggregate is null) continue;
+                    var rawCount = raw?.Count ?? 0;
+                    var rawBad = raw?.BadCount ?? 0;
+                    var rawSim = raw?.SimulatedCount ?? 0;
+                    var issues = new List<string>();
+                    if (aggregate is null)
+                    {
+                        if (rawCount > 0 || rawBad > 0 || rawSim > 0) issues.Add("缺少小时汇总");
+                    }
+                    else
+                    {
+                        if ((aggregate.Count, aggregate.BadCount, aggregate.SimulatedCount) != (rawCount, rawBad, rawSim))
+                            issues.Add($"计数不一致（原始 {rawCount}/{rawBad}/{rawSim}，汇总 {aggregate.Count}/{aggregate.BadCount}/{aggregate.SimulatedCount}）");
+                        if (rawCount > 0 && aggregate.Count > 0)
+                        {
+                            var rawAvg = raw?.Avg ?? 0;
+                            var rawMin = raw?.Min ?? 0;
+                            var rawMax = raw?.Max ?? 0;
+                            if (Math.Abs(rawAvg - aggregate.Avg) > 1e-6 || Math.Abs(rawMin - aggregate.Min) > 1e-6 || Math.Abs(rawMax - aggregate.Max) > 1e-6)
+                                issues.Add($"统计值不一致（原始 {rawAvg:0.####}/{rawMin:0.####}/{rawMax:0.####}，汇总 {aggregate.Avg:0.####}/{aggregate.Min:0.####}/{aggregate.Max:0.####}）");
+                        }
+                    }
+                    buckets.Add(new HistoryReconcileBucket(tagId, hour, hourEnd,
+                        rawCount, rawBad, rawSim, raw?.Avg, raw?.Min, raw?.Max,
+                        aggregate?.Count, aggregate?.BadCount, aggregate?.SimulatedCount, aggregate?.Avg, aggregate?.Min, aggregate?.Max,
+                        issues.Count == 0, issues.Count == 0 ? null : string.Join("；", issues)));
+                }
+            }
+            var mismatches = buckets.Count(x => !x.Matched);
+            return new HistoryReconcileReport(alignedFrom, alignedTo, nameof(HistoryResolution.Hour), buckets.Count, mismatches, buckets,
+                mismatches == 0
+                    ? "原始与小时汇总在相同小时边界上逐桶一致"
+                    : "存在不一致的小时桶，请检查聚合任务是否已处理对应窗口或重建聚合");
+        }, cancellationToken);
+
+    private static TimeZoneInfo ResolveZone(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return TimeZoneInfo.Utc;
+        try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
+        catch (Exception) { return TimeZoneInfo.Utc; }
     }
 
     public Task<IReadOnlyList<HistoryValue>> SnapshotAsync(
@@ -210,7 +300,70 @@ public sealed class HistoryQueryService : IDisposable
     {
         if (result.Resolution is HistoryResolution.FiveMinute or HistoryResolution.Hour && aggregates is null)
             aggregates = await _store.QueryAggregatePointsAsync(tagIds, from, to, result.Resolution, cancellationToken);
-        return WithGaps(EnsureSimulatedSeries(result, aggregates), from, to, aggregates);
+        var context = await LoadContextAsync(tagIds, from, to, cancellationToken);
+        return WithGaps(EnsureSimulatedSeries(result, aggregates), tagIds, from, to, aggregates, context);
+    }
+
+    private sealed record HistoryQueryContext(
+        IReadOnlyDictionary<int, HistoryArchiveSemantics>? Archive,
+        IReadOnlyList<HistoryOfflineWindow>? Offline);
+
+    // 读取归档语义、设备离线窗口与区间前最后一次采样：用于把“仅变化归档的恒定保持”和“中途失联”分开。
+    // 上下文库不可用时退回旧的按点间距启发式，不阻断历史查询。
+    private async Task<HistoryQueryContext> LoadContextAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken)
+    {
+        if ((_config is null && _runtime is null) || tagIds.Count == 0)
+            return new HistoryQueryContext(null, null);
+        try
+        {
+            var ids = tagIds.ToArray();
+            Dictionary<int, HistoryArchiveSemantics>? archive = null;
+            List<HistoryOfflineWindow>? offline = null;
+            if (_config is not null)
+            {
+                await using var db = await _config.CreateDbContextAsync(cancellationToken);
+                var tags = await db.Tags.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, x.ArchiveMode, x.DataType, x.ArchivePeriodSec, x.DeviceId }).ToListAsync(cancellationToken);
+                var deviceIds = tags.Where(x => x.DeviceId != null).Select(x => x.DeviceId!.Value).Distinct().ToArray();
+                var deviceNames = deviceIds.Length == 0
+                    ? new Dictionary<int, string>()
+                    : await db.Devices.AsNoTracking().Where(x => deviceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, cancellationToken);
+                archive = new Dictionary<int, HistoryArchiveSemantics>();
+                foreach (var tag in tags)
+                    archive[tag.Id] = new HistoryArchiveSemantics(tag.Id, tag.ArchiveMode, tag.DataType, tag.ArchivePeriodSec, tag.DeviceId,
+                        tag.DeviceId is int deviceId && deviceNames.TryGetValue(deviceId, out var name) ? name : null);
+            }
+            if (_runtime is not null)
+            {
+                await using var db = await _runtime.CreateDbContextAsync(cancellationToken);
+                var rows = await db.AlarmEvents.AsNoTracking()
+                    .Where(x => x.DeviceId != null && x.TagId == null && x.Category == AlarmCategory.Diagnostic
+                        && x.Message.StartsWith("设备离线：") && x.StartTs <= to && (x.EndTs == null || x.EndTs >= from))
+                    .Select(x => new { DeviceId = x.DeviceId!.Value, x.StartTs, x.EndTs, x.Message }).ToListAsync(cancellationToken);
+                offline = rows.Select(x => new HistoryOfflineWindow(x.DeviceId, x.StartTs, x.EndTs ?? to,
+                    x.Message.Length > 120 ? x.Message[..120] : x.Message)).ToList();
+            }
+            if (archive is not null && _store is IHistoryStreamReader reader)
+            {
+                var priorIds = archive.Values.Where(x => x.HoldUntilChange).Select(x => x.TagId).ToArray();
+                if (priorIds.Length > 0)
+                {
+                    var prior = await reader.LastBeforeAsync(priorIds, from - 1, cancellationToken);
+                    foreach (var row in prior)
+                        if (archive.TryGetValue(row.TagId, out var semantics))
+                            archive[row.TagId] = semantics with
+                            {
+                                PriorSample = new HistoryPoint(row.Ts, row.Value, row.Quality, row.Text, row.Simulated)
+                            };
+                }
+            }
+            return new HistoryQueryContext(archive, offline);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new HistoryQueryContext(null, null);
+        }
     }
 
     private static HistoryQueryResult EnsureSimulatedSeries(HistoryQueryResult result, IReadOnlyList<AggregatePoint>? aggregates)
@@ -226,7 +379,8 @@ public sealed class HistoryQueryService : IDisposable
         return result with { Series = series.OrderBy(x => x.TagId).ToList() };
     }
 
-    private HistoryQueryResult WithGaps(HistoryQueryResult result, long from, long to, IReadOnlyList<AggregatePoint>? aggregates = null)
+    private HistoryQueryResult WithGaps(HistoryQueryResult result, IReadOnlyCollection<int> tagIds, long from, long to,
+        IReadOnlyList<AggregatePoint>? aggregates, HistoryQueryContext context)
     {
         var loss = _loss?.Overlapping(from, to);
         var simulated = aggregates is null
@@ -234,9 +388,15 @@ public sealed class HistoryQueryService : IDisposable
             : HistoryGapFinder.FromSimulatedAggregates(aggregates, from, to, result.Resolution);
         var simulatedTags = simulated.Select(x => x.TagId).ToHashSet();
         var seriesForMissing = result.Series.Where(s => s.Points.Count > 0 || !simulatedTags.Contains(s.TagId)).ToList();
-        var gaps = HistoryGapFinder.Merge(
-            HistoryGapFinder.FromSeries(seriesForMissing, from, to, result.Resolution, loss).Concat(simulated));
-        return result with { Gaps = gaps };
+        if (context.Archive is not null)
+        {
+            var present = seriesForMissing.Select(s => s.TagId).ToHashSet();
+            foreach (var tagId in tagIds)
+                if (!present.Contains(tagId) && !simulatedTags.Contains(tagId) && context.Archive.ContainsKey(tagId))
+                    seriesForMissing.Add(new HistorySeries { TagId = tagId });
+        }
+        var analysis = HistoryGapFinder.Analyze(seriesForMissing, from, to, result.Resolution, loss, context.Archive, context.Offline);
+        return result with { Gaps = HistoryGapFinder.Merge(analysis.Gaps.Concat(simulated)), Holds = analysis.Holds };
     }
 
 

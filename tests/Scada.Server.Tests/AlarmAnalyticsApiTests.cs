@@ -160,6 +160,8 @@ public sealed class AlarmAnalyticsApiTests : IClassFixture<AuthorizationTests.Si
         var kpi = (await Json(await admin.GetAsync($"/api/alarm-analytics?from={t0}&to={t0 + 3_600_000}"))).GetProperty("kpi");
         Assert.Equal(0, kpi.GetProperty("total").GetInt32());
         Assert.True(kpi.GetProperty("carriedOver").GetInt32() >= 1);
+        Assert.False(kpi.GetProperty("carriedOverInfo").GetProperty("truncated").GetBoolean());
+        Assert.True(kpi.GetProperty("carriedOverInfo").GetProperty("count").GetInt32() >= 1);
         Assert.Contains(kpi.GetProperty("standing").EnumerateArray(), x => x.GetProperty("id").GetInt32() == id);
 
         // 明细入口必须能查到开始于统计期之前的遗留报警。
@@ -167,6 +169,43 @@ public sealed class AlarmAnalyticsApiTests : IClassFixture<AuthorizationTests.Si
         Assert.Equal(1, page.GetProperty("total").GetInt32());
         Assert.Equal(1, page.GetProperty("returned").GetInt32());
         Assert.False(page.GetProperty("partial").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ReviewKeepsRawTimelineExplainsClustersAndStaysAreaScoped()
+    {
+        var t0 = new DateTimeOffset(2017, 3, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        int a1, a2, b1;
+        await using (var db = await Runtime().CreateDbContextAsync())
+        {
+            var ea1 = new AlarmEvent { TagId = _site.TagA, DeviceId = _site.DeviceA, Level = AlarmLevel.Warning, Message = "review-A1", StartTs = t0 };
+            var ea2 = new AlarmEvent { TagId = _site.TagA, DeviceId = _site.DeviceA, Level = AlarmLevel.Critical, Message = "review-A2", StartTs = t0 + 10_000, FirstOut = true };
+            var eb1 = new AlarmEvent { TagId = _site.TagB, DeviceId = _site.DeviceB, Level = AlarmLevel.Critical, Message = "review-B1", StartTs = t0 + 20_000 };
+            db.AlarmEvents.AddRange(ea1, ea2, eb1);
+            await db.SaveChangesAsync();
+            a1 = ea1.Id; a2 = ea2.Id; b1 = eb1.Id;
+            db.AlarmActivities.Add(new AlarmActivity { AlarmEventId = a2, Ts = t0 + 15_000, User = "opA", Action = "ack", Note = "seen" });
+            await db.SaveChangesAsync();
+        }
+        var admin = await _site.ClientAsync("admin");
+        var op = await _site.ClientAsync("opA");
+        var q = $"from={t0}&to={t0 + 3_600_000}&bucketMinutes=1&gapMinutes=5";
+        var all = await Json(await admin.GetAsync($"/api/alarm-analytics/review?{q}"));
+        Assert.Equal(3, all.GetProperty("timeline").GetArrayLength());
+        Assert.Equal(new[] { a1, a2, b1 }, all.GetProperty("timeline").EnumerateArray().Select(x => x.GetProperty("id").GetInt32()));
+        Assert.Equal(1, all.GetProperty("activities").GetArrayLength());
+        Assert.Equal("ack", all.GetProperty("activities")[0].GetProperty("action").GetString());
+        var clusterA = all.GetProperty("clusters").EnumerateArray().Single(x => x.GetProperty("deviceId").GetInt32() == _site.DeviceA);
+        Assert.Equal(a2, clusterA.GetProperty("firstOut").GetProperty("id").GetInt32());
+        Assert.Equal(2, clusterA.GetProperty("count").GetInt32());
+        Assert.Equal(2, clusterA.GetProperty("deviceTrend").EnumerateArray().Sum(x => x.GetProperty("total").GetInt32()));
+
+        // 区域可见性同样作用于复盘：区域 A 用户看不到区域 B 的事件与报警群。
+        var mine = await Json(await op.GetAsync($"/api/alarm-analytics/review?{q}"));
+        Assert.Equal(new[] { a1, a2 }, mine.GetProperty("timeline").EnumerateArray().Select(x => x.GetProperty("id").GetInt32()));
+        Assert.DoesNotContain(mine.GetProperty("timeline").EnumerateArray(), x => x.GetProperty("id").GetInt32() == b1);
+        Assert.DoesNotContain(mine.GetProperty("clusters").EnumerateArray(), x => x.GetProperty("deviceId").GetInt32() == _site.DeviceB);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"/api/alarm-analytics/review?from={t0}&to={t0 + 3_600_000}&gapMinutes=0")).StatusCode);
     }
 
     [Fact]

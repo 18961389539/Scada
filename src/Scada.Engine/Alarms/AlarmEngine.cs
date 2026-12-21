@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -9,6 +11,8 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Engine.Control;
+using Scada.Engine.Health;
+using Scada.Engine.Maintenance;
 
 namespace Scada.Engine.Alarms;
 
@@ -18,9 +22,19 @@ namespace Scada.Engine.Alarms;
 /// 判定只在这里做一份，避免"两套报警逻辑各说各话"。
 /// 内部状态（_activeEventIds / _suppressed / _raiseHistory / 洪水状态）只在 <see cref="ExecuteAsync"/>
 /// 的单线程循环里变更，因此这些字典不加锁；新增公开成员时必须自己保证线程安全。
+/// 实时总线支持边沿日志时，报警判定以可回放的边沿为来源（通道只负责唤醒）；不支持时退回普通通道限量消费。
 /// </summary>
-public sealed class AlarmEngine : BackgroundService
+public sealed class AlarmEngine : BackgroundService, IHealthContributor
 {
+    private const string AlarmSubscriptionName = "alarm-engine";
+    private const int TickIntervalMs = 250;
+    // 单轮最多处理的边沿/到期测点数与时间预算：给 250ms 定时判定与暂挂到期留出调度时间，持续高负载下不被饿死。
+    private const int EdgeBatchSize = 256;
+    private const int WakeDrainLimit = 2048;
+    private const int DueBatchSize = 256;
+    private const double EdgeBatchBudgetMs = 25;
+    private const double DueBatchBudgetMs = 20;
+
     private readonly IRealtimeBus _bus;
     private readonly IConfigSnapshot _config;
     private readonly IRealtimeCache _cache;
@@ -51,6 +65,47 @@ public sealed class AlarmEngine : BackgroundService
     private readonly Dictionary<int, long> _reevaluateAt = new();
     private readonly List<int> _dueTagIds = new();
     private bool _evaluationFailed;
+    private readonly object _missedEdgesLock = new();
+    private readonly List<RealtimeMissedEdge> _recentMissedEdges = new();
+    private long _missedEdgeTotal;
+
+    // 报警订阅自身指标与边沿游标：读取来自任意诊断线程，统一用 Interlocked/Volatile。
+    private IRealtimeSubscription? _subscription;
+    private bool _useEdgeJournal;
+    private long _edgeCursor;
+    private long _lastSeenDropped;
+    private long _subscriptionDropped;
+    private long _lastSubscriptionDropTs;
+    private long _edgesProcessed;
+    private long _edgesReplayedAfterDrop;
+    private long _edgesLost;
+    private long _lastEdgeTs;
+    private long _ticks;
+    private long _lastTickTs;
+    private bool _duePending;
+    private bool _journalBacklog;
+    private bool _legacyBacklog;
+    private bool _recoveringFromDrop;
+    private bool _resyncAfterGap;
+
+    // 监控缺口：内存里保留未闭合缺口，同时落 RuntimeDb（无法回放时明确记录，而不是假装没发生）。
+    private readonly object _gapGate = new();
+    private int _gapOpenFlag;
+    private long _openGapId;
+    private long _openGapStartTs;
+    private long _openGapFromEdge;
+    private long _openGapToEdge;
+    private long _openGapLostEdges;
+    private long _openGapSubscriptionDropped;
+    private long _gapsRecorded;
+    private long _lastGapTs;
+
+    // 主备切换按 AlarmStateMachine 表执行并记录最近一次转换。
+    private AlarmEngineMode _mode = AlarmEngineMode.Standby;
+    private long _roleTransitions;
+    private string? _lastRoleTransition;
+    private long _lastRoleTransitionTs;
+    private bool _takeoverResyncNeeded;
 
     public AlarmEngine(
         IRealtimeBus bus,
@@ -83,10 +138,16 @@ public sealed class AlarmEngine : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // 租约随 ExecuteAsync 结束释放：服务重启后旧队列必须摘掉，否则会留下一个没人读的满队列。
-        using var subscription = _bus.Subscribe(out var reader);
+        // 报警走独立通道：队列深度/拒收数单独统计，队列溢出不会和界面积压混在一起。
+        using var subscription = _bus.SubscribeAlarm(out var reader);
+        _subscription = subscription as IRealtimeSubscription;
+        _useEdgeJournal = _bus.SupportsEdgeReplay;
+        // 启动时从当前位置开始消费边沿：之前的历史由当前缓存与恢复流程对齐。
+        if (_useEdgeJournal) Interlocked.Exchange(ref _edgeCursor, _bus.EdgeCount);
+        Interlocked.Exchange(ref _lastSeenDropped, _subscription?.Dropped ?? 0);
         ReloadConfigIfNeeded();
         await AlignWithRoleAsync(stoppingToken);
-        using var ticker = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+        using var ticker = new PeriodicTimer(TimeSpan.FromMilliseconds(TickIntervalMs));
         var tick = ticker.WaitForNextTickAsync(stoppingToken).AsTask();
         var ready = reader.WaitToReadAsync(stoppingToken).AsTask();
 
@@ -94,32 +155,69 @@ public sealed class AlarmEngine : BackgroundService
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                var completed = await Task.WhenAny(ready, tick);
+                // 有未处理完的边沿/到期项时不等待新事件，立即继续下一轮（每轮仍先检查 250ms 定时拍，保证定时任务不被饿死）。
+                if (!_duePending && !_journalBacklog && !_legacyBacklog)
+                    await Task.WhenAny(ready, tick);
+
                 ReloadConfigIfNeeded();
                 await AlignWithRoleAsync(stoppingToken);
-                if (completed == ready)
-                {
-                    if (_role.IsActive)
-                    {
-                        while (reader.TryRead(out var value)) await EvaluateAsync(value, value.Ts, stoppingToken);
-                    }
-                    else
-                    {
-                        while (reader.TryRead(out _)) { }
-                    }
-                    ready = reader.WaitToReadAsync(stoppingToken).AsTask();
-                }
+
+                var ticked = false;
                 if (tick.IsCompleted)
                 {
                     if (!await tick) break;
-                    if (_role.IsActive)
-                    {
-                        var now = ScadaTime.NowMs();
-                        await EvaluateDueAsync(now, stoppingToken);
-                        await TickManagementAsync(now, stoppingToken);
-                    }
+                    ticked = true;
                     tick = ticker.WaitForNextTickAsync(stoppingToken).AsTask();
                 }
+                if (ready.IsCompleted)
+                {
+                    if (ready.IsCompletedSuccessfully && ready.Result)
+                        ready = reader.WaitToReadAsync(stoppingToken).AsTask();
+                    else
+                        // 总线通道已完成（例如总线被释放）：不再等待唤醒，仅靠定时拍推进。
+                        ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously).Task;
+                }
+
+                if (!_role.IsActive)
+                {
+                    // 备机不评估、不写库：清空唤醒队列、边沿游标追平最新，并重置拒收基线（接管后只统计主机期间新增拒收）。
+                    DrainChannel(reader);
+                    Interlocked.Exchange(ref _lastSeenDropped, _subscription?.Dropped ?? 0);
+                    if (_useEdgeJournal) Interlocked.Exchange(ref _edgeCursor, _bus.EdgeCount);
+                    _duePending = false;
+                    _journalBacklog = false;
+                    _legacyBacklog = false;
+                    continue;
+                }
+
+                var now = ScadaTime.NowMs();
+                if (ticked)
+                {
+                    Interlocked.Exchange(ref _lastTickTs, now);
+                    Interlocked.Increment(ref _ticks);
+                    // 定时判定优先于积压处理：暂挂到期、洪水退出必须按时执行。
+                    await TickManagementAsync(now, stoppingToken);
+                }
+                await ObserveSubscriptionDropsAsync(now, stoppingToken);
+                await CollectMissedEdgesAsync(now, stoppingToken);
+                if (ticked || _duePending)
+                    _duePending = await EvaluateDueAsync(now, stoppingToken);
+
+                if (_useEdgeJournal)
+                {
+                    DrainChannel(reader, WakeDrainLimit);
+                    var (_, more) = await ProcessJournalRoundAsync(stoppingToken);
+                    _journalBacklog = more;
+                    _legacyBacklog = false;
+                }
+                else
+                {
+                    _journalBacklog = false;
+                    _legacyBacklog = await DrainLegacyChannelAsync(reader, stoppingToken);
+                }
+
+                if (_duePending)
+                    _duePending = await EvaluateDueAsync(ScadaTime.NowMs(), stoppingToken);
             }
         }
         catch (OperationCanceledException)
@@ -128,16 +226,180 @@ public sealed class AlarmEngine : BackgroundService
         }
     }
 
+    private static void DrainChannel(ChannelReader<TagValue> reader, int max = int.MaxValue)
+    {
+        for (var n = 0; n < max && reader.TryRead(out _); n++) { }
+    }
+
+    // 普通通道模式（总线不支持边沿回放）：限量消费，每轮都回到主循环检查定时拍，不再无界 while 抢占调度。
+    private async Task<bool> DrainLegacyChannelAsync(ChannelReader<TagValue> reader, CancellationToken cancellationToken)
+    {
+        var processed = 0;
+        var more = false;
+        var started = Stopwatch.GetTimestamp();
+        while (reader.TryRead(out var value))
+        {
+            await EvaluateAsync(value, value.Ts, cancellationToken);
+            processed++;
+            if (processed >= EdgeBatchSize || Stopwatch.GetElapsedTime(started).TotalMilliseconds >= EdgeBatchBudgetMs)
+            {
+                more = true;
+                break;
+            }
+        }
+        return more && (reader.CanCount ? reader.Count > 0 : true);
+    }
+
+    // 报警通道溢出的样本不会静默消失：总线上按测点合并成区间，这里定位到测点和时间范围。
+    // 支持边沿日志时由边沿回放还原过程，这里只做诊断记录；不支持回放时退回按当前缓存值重评并保留监控缺口。
+    public long MissedEdgeTotal => Interlocked.Read(ref _missedEdgeTotal);
+
+    public IReadOnlyList<RealtimeMissedEdge> RecentMissedEdges
+    {
+        get { lock (_missedEdgesLock) return _recentMissedEdges.ToArray(); }
+    }
+
+    private async Task CollectMissedEdgesAsync(long now, CancellationToken cancellationToken)
+    {
+        var edges = _bus.DrainMissedEdges();
+        foreach (var edge in edges)
+        {
+            Interlocked.Increment(ref _missedEdgeTotal);
+            lock (_missedEdgesLock)
+            {
+                _recentMissedEdges.Add(edge);
+                if (_recentMissedEdges.Count > 128) _recentMissedEdges.RemoveAt(0);
+            }
+            _logger.LogWarning(
+                "报警队列溢出：测点 #{TagId} 在 {FromTs}～{ToTs} 之间丢弃 {Dropped} 条采样，{Mode}",
+                edge.TagId, edge.FromTs, edge.ToTs, edge.Dropped,
+                _useEdgeJournal ? "将从关键边沿日志按序号补放" : "可能漏掉边沿，按当前缓存值重评");
+            if (_useEdgeJournal) continue;
+            var latest = _cache.Get(edge.TagId);
+            if (latest is not null) await EvaluateAsync(latest, now, cancellationToken);
+        }
+        if (!_useEdgeJournal) await CloseGapIfCaughtUpAsync("已按当前缓存值对齐（边沿区段无法回放）", cancellationToken);
+    }
+
+    private async Task ObserveSubscriptionDropsAsync(long now, CancellationToken cancellationToken)
+    {
+        var current = _subscription?.Dropped ?? 0;
+        var previous = Interlocked.Exchange(ref _lastSeenDropped, current);
+        var delta = current - previous;
+        if (delta <= 0) return;
+        Interlocked.Add(ref _subscriptionDropped, delta);
+        Interlocked.Exchange(ref _lastSubscriptionDropTs, now);
+        _logger.LogWarning("报警订阅 {Name} 拒收 {Delta} 条采样（累计 {Total}），{Mode}",
+            _subscription?.Name ?? AlarmSubscriptionName, delta, current,
+            _useEdgeJournal ? "将由关键边沿日志补放" : "无法回放，按当前缓存值重评并记录监控缺口");
+        if (_useEdgeJournal)
+        {
+            // 边沿日志可回放：标记正在补放；若环形窗口已覆盖未消费区段，ProcessJournalRoundAsync 会记监控缺口。
+            _recoveringFromDrop = true;
+            return;
+        }
+        await RecordGapAsync(0, 0, delta, "报警订阅拒收且总线不支持边沿回放，已按当前缓存值重评", now, cancellationToken);
+    }
+
+    // 边沿回放：按序号消费关键边沿（支持多边沿还原短越限过程），单轮受条数与时间预算约束。
+    private async Task<(int Processed, bool More)> ProcessJournalRoundAsync(CancellationToken cancellationToken)
+    {
+        var cursor = Interlocked.Read(ref _edgeCursor);
+        var replay = _bus.ReadEdgesSince(cursor, EdgeBatchSize);
+        if (replay.EvictedThrough > cursor)
+        {
+            var lostFrom = cursor + 1;
+            var lostTo = replay.EvictedThrough;
+            var lost = lostTo - cursor;
+            Interlocked.Add(ref _edgesLost, lost);
+            Interlocked.Exchange(ref _edgeCursor, lostTo);
+            cursor = lostTo;
+            _logger.LogWarning(
+                "关键边沿日志已覆盖未消费区段：序号 {From}～{To} 共 {Lost} 条边沿无法回放，保留监控缺口并用当前缓存重评",
+                lostFrom, lostTo, lost);
+            await RecordGapAsync(lostFrom, lostTo, lost, "关键边沿日志已覆盖未消费区段，无法回放", ScadaTime.NowMs(), cancellationToken);
+            ScheduleResync();
+        }
+
+        var processed = 0;
+        var lastIndex = cursor;
+        var lastTs = 0L;
+        var stoppedByBudget = false;
+        var started = Stopwatch.GetTimestamp();
+        foreach (var edge in replay.Edges)
+        {
+            if (edge.Index <= lastIndex) continue;
+            if (processed > 0 && Stopwatch.GetElapsedTime(started).TotalMilliseconds >= EdgeBatchBudgetMs)
+            {
+                stoppedByBudget = true;
+                break;
+            }
+            // 用边沿自带的原始采样时刻评估，使 raise/recover 的 StartTs/EndTs 还原真实越限过程。
+            await EvaluateAsync(edge.Value, edge.Value.Ts, cancellationToken);
+            processed++;
+            lastIndex = edge.Index;
+            lastTs = edge.Value.Ts;
+        }
+
+        if (processed > 0)
+        {
+            Interlocked.Exchange(ref _edgeCursor, lastIndex);
+            Interlocked.Add(ref _edgesProcessed, processed);
+            Interlocked.Exchange(ref _lastEdgeTs, lastTs);
+            if (_recoveringFromDrop) Interlocked.Add(ref _edgesReplayedAfterDrop, processed);
+        }
+
+        var latest = _bus.EdgeCount;
+        var caughtUp = (!stoppedByBudget || processed == 0) && lastIndex >= latest;
+        if (caughtUp)
+        {
+            _recoveringFromDrop = false;
+            if (_resyncAfterGap)
+            {
+                ScheduleResync();
+                _resyncAfterGap = false;
+            }
+            await CloseGapIfCaughtUpAsync("已追平边沿日志", cancellationToken);
+        }
+        return (processed, !caughtUp);
+    }
+
+    private void ScheduleResync()
+    {
+        foreach (var tagId in _rulesByTag.Keys) _reevaluateAt[tagId] = 0;
+        _duePending = true;
+    }
+
     // 采集在数值、文本、质量都没变时只刷新缓存、不推总线。延时和陈旧不能靠下一次变化事件，
     // 所以按到期时刻唤醒：到点的规则继续评，缓存时间戳被静默推进的测点只把陈旧截止往后挪。
-    private async Task EvaluateDueAsync(long now, CancellationToken cancellationToken)
+    // 单轮限制条数与时间，返回 true 表示还有到期项需要下一轮继续处理。
+    private async Task<bool> EvaluateDueAsync(long now, CancellationToken cancellationToken)
     {
         _dueTagIds.Clear();
+        var truncated = false;
         foreach (var (tagId, at) in _reevaluateAt)
-            if (at <= now) _dueTagIds.Add(tagId);
+        {
+            if (at > now) continue;
+            if (_dueTagIds.Count >= DueBatchSize)
+            {
+                truncated = true;
+                break;
+            }
+            _dueTagIds.Add(tagId);
+        }
+        if (_dueTagIds.Count == 0) return false;
 
+        var cursorSnapshot = _useEdgeJournal ? Interlocked.Read(ref _edgeCursor) : long.MaxValue;
+        var more = truncated;
+        var processed = 0;
+        var started = Stopwatch.GetTimestamp();
         foreach (var tagId in _dueTagIds)
         {
+            if (processed > 0 && Stopwatch.GetElapsedTime(started).TotalMilliseconds >= DueBatchBudgetMs)
+            {
+                more = true;
+                break;
+            }
             if (!_reevaluateAt.TryGetValue(tagId, out var due) || due > now) continue;
             if (!_tags.TryGetValue(tagId, out var tag) || !_rulesByTag.TryGetValue(tagId, out var rules))
             {
@@ -152,6 +414,13 @@ public sealed class AlarmEngine : BackgroundService
                 continue;
             }
 
+            if (_useEdgeJournal && _bus.LatestEdgeIndexForTag(tagId) > cursorSnapshot)
+            {
+                // 该测点还有未消费的边沿：先让边沿按原序处理，不能用更新后的缓存值直接判定延时/陈旧。
+                more = true;
+                continue;
+            }
+
             var staleMs = StaleWindow(tag);
             if (due != 0 && now <= value.Ts + staleMs && !TimerDue(rules, now))
             {
@@ -160,7 +429,9 @@ public sealed class AlarmEngine : BackgroundService
             }
 
             await EvaluateAsync(value, now, cancellationToken);
+            processed++;
         }
+        return more;
     }
 
     private async Task EvaluateAsync(TagValue value, long now, CancellationToken cancellationToken)
@@ -304,6 +575,8 @@ public sealed class AlarmEngine : BackgroundService
                 var existing = await db.AlarmEvents.FirstOrDefaultAsync(x => x.RuleId == rule.Id && x.EndTs == null, cancellationToken);
                 if (existing is not null)
                 {
+                    // 主备接管/边沿重放再次触发：状态机判定为 already-active（拒绝重复创建），复用未结束事件。
+                    _ = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(existing), AlarmLifecycleEvent.Raise);
                     _evaluator.RestoreActive(rule.Id);
                     _activeEventIds[rule.Id] = existing.Id;
                     _activeSimulated[rule.Id] = existing.Simulated;
@@ -362,6 +635,17 @@ public sealed class AlarmEngine : BackgroundService
                 if (!alarm.Simulated && (transition.Value.Simulated || DeviceOf(tag) is { SimulationEnabled: true }))
                 {
                     _evaluator.RestoreActive(rule.Id);
+                    latched = true;
+                    return;
+                }
+
+                // 状态转换表：恢复（Unack→RtnUnack / Acked→Normal）或规则停用（OutOfService，EndReason=停用：原因）。
+                var lifecycleEvent = rule.OutOfService ? AlarmLifecycleEvent.OutOfService : AlarmLifecycleEvent.Recover;
+                var stateDecision = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), lifecycleEvent);
+                if (!stateDecision.Allowed)
+                {
+                    _activeEventIds.Remove(rule.Id);
+                    _activeSimulated.Remove(rule.Id);
                     latched = true;
                     return;
                 }
@@ -569,10 +853,291 @@ public sealed class AlarmEngine : BackgroundService
     }
 
 
+    // 无法回放的丢失区段必须留下明确监控缺口：首次写入一条未闭合记录，追平边沿日志后补 EndTs/EndNote。
+    private async Task RecordGapAsync(long fromEdge, long toEdge, long lostEdges, string reason, long now, CancellationToken cancellationToken)
+    {
+        bool isNew;
+        long gapId;
+        long startTs, allFrom, allTo, totalLost, subDropped;
+        lock (_gapGate)
+        {
+            var currentSub = Interlocked.Read(ref _subscriptionDropped);
+            if (Volatile.Read(ref _gapOpenFlag) == 0)
+            {
+                isNew = true;
+                gapId = 0;
+                startTs = now;
+                allFrom = fromEdge;
+                allTo = toEdge;
+                totalLost = lostEdges;
+                subDropped = currentSub;
+                Interlocked.Exchange(ref _openGapStartTs, startTs);
+                Interlocked.Exchange(ref _openGapFromEdge, allFrom);
+                Interlocked.Exchange(ref _openGapToEdge, allTo);
+                Interlocked.Exchange(ref _openGapLostEdges, totalLost);
+                Interlocked.Exchange(ref _openGapSubscriptionDropped, subDropped);
+                Interlocked.Exchange(ref _openGapId, 0);
+                Volatile.Write(ref _gapOpenFlag, 1);
+                Interlocked.Increment(ref _gapsRecorded);
+                Interlocked.Exchange(ref _lastGapTs, now);
+            }
+            else
+            {
+                isNew = false;
+                var openFrom = Interlocked.Read(ref _openGapFromEdge);
+                if (fromEdge > 0 && (openFrom == 0 || fromEdge < openFrom)) Interlocked.Exchange(ref _openGapFromEdge, fromEdge);
+                if (toEdge > Interlocked.Read(ref _openGapToEdge)) Interlocked.Exchange(ref _openGapToEdge, toEdge);
+                Interlocked.Add(ref _openGapLostEdges, lostEdges);
+                Interlocked.Exchange(ref _openGapSubscriptionDropped, currentSub);
+                Interlocked.Exchange(ref _lastGapTs, now);
+                gapId = Interlocked.Read(ref _openGapId);
+                startTs = Interlocked.Read(ref _openGapStartTs);
+                allFrom = Interlocked.Read(ref _openGapFromEdge);
+                allTo = Interlocked.Read(ref _openGapToEdge);
+                totalLost = Interlocked.Read(ref _openGapLostEdges);
+                subDropped = currentSub;
+            }
+        }
+
+        var detail = MissedEdgeDetail();
+        var areaIds = CurrentRuleAreaIds();
+        _logger.LogWarning("记录报警监控缺口：边沿 {From}～{To} 丢失 {Lost} 条，原因：{Reason}", allFrom, allTo, totalLost, reason);
+        try
+        {
+            await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
+            if (isNew)
+            {
+                var entity = new AlarmMonitoringGap
+                {
+                    StartTs = startTs,
+                    FromEdge = allFrom,
+                    ToEdge = allTo,
+                    LostEdges = totalLost,
+                    SubscriptionDropped = subDropped,
+                    Reason = Trim(reason, 500),
+                    AreaIds = areaIds,
+                    Detail = detail
+                };
+                db.AlarmMonitoringGaps.Add(entity);
+                await db.SaveChangesAsync(cancellationToken);
+                lock (_gapGate)
+                {
+                    if (Volatile.Read(ref _gapOpenFlag) != 0 && Interlocked.Read(ref _openGapId) == 0)
+                        Interlocked.Exchange(ref _openGapId, entity.Id);
+                }
+            }
+            else if (gapId > 0)
+            {
+                var row = await db.AlarmMonitoringGaps.FirstOrDefaultAsync(x => x.Id == gapId, cancellationToken);
+                if (row is not null && row.EndTs is null)
+                {
+                    row.FromEdge = allFrom;
+                    row.ToEdge = allTo;
+                    row.LostEdges = totalLost;
+                    row.SubscriptionDropped = subDropped;
+                    row.Reason = Trim(reason, 500);
+                    row.AreaIds = areaIds;
+                    row.Detail = detail;
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "保存报警监控缺口失败，内存诊断仍保留");
+        }
+    }
+
+    private async Task CloseGapIfCaughtUpAsync(string endNote, CancellationToken cancellationToken)
+    {
+        long gapId, from, to, lost;
+        lock (_gapGate)
+        {
+            if (Volatile.Read(ref _gapOpenFlag) == 0) return;
+            // 先读取缺口信息，数据库闭合成功后再清空内存标志：避免诊断先显示已闭合而持久化行仍为打开状态。
+            gapId = Interlocked.Read(ref _openGapId);
+            from = Interlocked.Read(ref _openGapFromEdge);
+            to = Interlocked.Read(ref _openGapToEdge);
+            lost = Interlocked.Read(ref _openGapLostEdges);
+        }
+        if (gapId > 0)
+        {
+            try
+            {
+                await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
+                var row = await db.AlarmMonitoringGaps.FirstOrDefaultAsync(x => x.Id == gapId, cancellationToken);
+                if (row is not null && row.EndTs is null)
+                {
+                    row.EndTs = ScadaTime.NowMs();
+                    row.EndNote = Trim(endNote, 200);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "关闭报警监控缺口记录失败");
+            }
+        }
+        lock (_gapGate)
+        {
+            if (Volatile.Read(ref _gapOpenFlag) != 0 && Interlocked.Read(ref _openGapId) == gapId)
+            {
+                Volatile.Write(ref _gapOpenFlag, 0);
+                Interlocked.Exchange(ref _openGapId, 0);
+                Interlocked.Exchange(ref _openGapFromEdge, 0);
+                Interlocked.Exchange(ref _openGapToEdge, 0);
+                Interlocked.Exchange(ref _openGapLostEdges, 0);
+                Interlocked.Exchange(ref _openGapStartTs, 0);
+                Interlocked.Exchange(ref _openGapSubscriptionDropped, 0);
+            }
+        }
+        _logger.LogWarning("报警监控缺口已闭合：边沿 {From}～{To} 丢失 {Lost} 条（{Note}）", from, to, lost, endNote);
+    }
+
+    // 引擎重启或主备接管时，上一任未闭合的缺口记录补上闭合时间与说明（丢失区段仍保留可查）。
+    private async Task CloseStaleMonitoringGapsAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var db = await _runtimeFactory.CreateDbContextAsync(cancellationToken);
+            var now = ScadaTime.NowMs();
+            await db.AlarmMonitoringGaps
+                .Where(x => x.EndTs == null)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.EndTs, now)
+                    .SetProperty(x => x.EndNote, "引擎重启或主备接管时关闭（丢失区段保留）"), cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "关闭历史报警监控缺口失败");
+        }
+    }
+
+    private void ResetOpenGapInMemory()
+    {
+        lock (_gapGate)
+        {
+            Volatile.Write(ref _gapOpenFlag, 0);
+            Interlocked.Exchange(ref _openGapId, 0);
+            Interlocked.Exchange(ref _openGapStartTs, 0);
+            Interlocked.Exchange(ref _openGapFromEdge, 0);
+            Interlocked.Exchange(ref _openGapToEdge, 0);
+            Interlocked.Exchange(ref _openGapLostEdges, 0);
+            Interlocked.Exchange(ref _openGapSubscriptionDropped, 0);
+        }
+    }
+
+    private string? MissedEdgeDetail()
+    {
+        List<RealtimeMissedEdge> recent;
+        lock (_missedEdgesLock) recent = _recentMissedEdges.TakeLast(8).ToList();
+        if (recent.Count == 0) return null;
+        return Trim(string.Join("；", recent.Select(x => $"tag#{x.TagId} {x.FromTs}～{x.ToTs} 丢 {x.Dropped} 条")), 2000);
+    }
+
+    private string? CurrentRuleAreaIds()
+    {
+        var areas = new SortedSet<int>();
+        foreach (var rule in _rules.Values)
+            if (_tags.TryGetValue(rule.TagId, out var tag) && AreaOf(tag) is int areaId) areas.Add(areaId);
+        return areas.Count == 0 ? null : string.Join(",", areas);
+    }
+
+    // 对外诊断快照（/api/alarms/summary、诊断包、/metrics、/health 共用同一数据源）。只读，可跨线程调用。
+    public AlarmEngineDiagnostics Diagnostics()
+    {
+        var cursor = Interlocked.Read(ref _edgeCursor);
+        var latest = _bus.SupportsEdgeReplay ? _bus.EdgeCount : 0;
+        var evicted = _bus.SupportsEdgeReplay ? _bus.EdgeEvictedThrough : 0;
+        var subscription = _subscription;
+        return new AlarmEngineDiagnostics(
+            Active: _role.IsActive,
+            Generation: _role.Generation,
+            EdgeJournalEnabled: _useEdgeJournal,
+            SubscriptionName: subscription?.Name ?? AlarmSubscriptionName,
+            SubscriptionCapacity: subscription?.Capacity ?? 0,
+            SubscriptionBacklog: subscription?.Backlog ?? 0,
+            SubscriptionDropped: Interlocked.Read(ref _subscriptionDropped),
+            SubscriptionDroppedCurrent: subscription?.Dropped ?? 0,
+            LastSubscriptionDropTs: Interlocked.Read(ref _lastSubscriptionDropTs),
+            EdgeCursor: cursor,
+            EdgeLatest: latest,
+            EdgeEvictedThrough: evicted,
+            EdgeLag: Math.Max(0, latest - cursor),
+            EdgesProcessed: Interlocked.Read(ref _edgesProcessed),
+            EdgesReplayedAfterDrop: Interlocked.Read(ref _edgesReplayedAfterDrop),
+            EdgesLost: Interlocked.Read(ref _edgesLost),
+            MissedEdgeIntervals: MissedEdgeTotal,
+            Ticks: Interlocked.Read(ref _ticks),
+            LastTickTs: Interlocked.Read(ref _lastTickTs),
+            LastEdgeTs: Interlocked.Read(ref _lastEdgeTs),
+            OpenGap: Volatile.Read(ref _gapOpenFlag) != 0,
+            OpenGapId: Interlocked.Read(ref _openGapId),
+            OpenGapStartTs: Interlocked.Read(ref _openGapStartTs),
+            OpenGapFromEdge: Interlocked.Read(ref _openGapFromEdge),
+            OpenGapToEdge: Interlocked.Read(ref _openGapToEdge),
+            OpenGapLostEdges: Interlocked.Read(ref _openGapLostEdges),
+            GapsRecorded: Interlocked.Read(ref _gapsRecorded),
+            LastGapTs: Interlocked.Read(ref _lastGapTs),
+            RoleTransitions: Interlocked.Read(ref _roleTransitions),
+            LastRoleTransition: Volatile.Read(ref _lastRoleTransition),
+            LastRoleTransitionTs: Interlocked.Read(ref _lastRoleTransitionTs),
+            RecentMissedEdges: RecentMissedEdges);
+    }
+
+    // 健康聚合只读字段；监控缺口或报警订阅拒收都必须能从 /health 看到。
+    public IEnumerable<SystemWarning> HealthWarnings()
+    {
+        var now = ScadaTime.NowMs();
+        var warnings = new List<SystemWarning>();
+        if (Volatile.Read(ref _gapOpenFlag) != 0)
+        {
+            var lost = Interlocked.Read(ref _openGapLostEdges);
+            var from = Interlocked.Read(ref _openGapFromEdge);
+            var to = Interlocked.Read(ref _openGapToEdge);
+            warnings.Add(new SystemWarning("alarm_edge_gap_open",
+                $"报警监控缺口未闭合：边沿 {from}～{to} 丢失 {lost} 条，报警状态可能未还原"));
+        }
+        else
+        {
+            var gaps = Interlocked.Read(ref _gapsRecorded);
+            var lastGap = Interlocked.Read(ref _lastGapTs);
+            if (gaps > 0 && lastGap > 0 && now - lastGap < 3_600_000)
+                warnings.Add(new SystemWarning("alarm_edge_gap",
+                    $"最近 1 小时出现 {gaps} 次报警监控缺口，共丢失 {Interlocked.Read(ref _edgesLost)} 条边沿，详见报警诊断"));
+        }
+        var dropped = Interlocked.Read(ref _subscriptionDropped);
+        var lastDrop = Interlocked.Read(ref _lastSubscriptionDropTs);
+        if (dropped > 0 && lastDrop > 0 && now - lastDrop < 300_000)
+        {
+            warnings.Add(new SystemWarning("alarm_subscription_dropped",
+                $"报警订阅被拒收 {dropped} 条采样（边沿补放 {Interlocked.Read(ref _edgesReplayedAfterDrop)} 条，丢失 {Interlocked.Read(ref _edgesLost)} 条）"));
+        }
+        return warnings;
+    }
+
+    private void RecordModeTransition(string description)
+    {
+        Interlocked.Increment(ref _roleTransitions);
+        Interlocked.Exchange(ref _lastRoleTransitionTs, ScadaTime.NowMs());
+        Volatile.Write(ref _lastRoleTransition, description);
+        _logger.LogInformation("报警引擎角色转换：{Transition}", description);
+    }
+
     private async Task AlignWithRoleAsync(CancellationToken cancellationToken)
     {
         if (!_role.IsActive)
         {
+            if (_mode == AlarmEngineMode.Active)
+            {
+                var decision = AlarmStateMachine.DecideMode(_mode, AlarmLifecycleEvent.EnterStandby);
+                if (decision.Allowed) _mode = decision.To;
+                RecordModeTransition($"EnterStandby: {decision.From}→{decision.To}");
+                ResetOpenGapInMemory();
+                _resyncAfterGap = false;
+                _recoveringFromDrop = false;
+            }
+            _takeoverResyncNeeded = true;
             _alignedGeneration = long.MinValue;
             return;
         }
@@ -580,9 +1145,26 @@ public sealed class AlarmEngine : BackgroundService
         await RestoreActiveAlarmsAsync(cancellationToken);
         try { await _shelf.EnsureLoadedAsync(cancellationToken); }
         catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "加载报警暂挂失败"); }
+        if (_takeoverResyncNeeded)
+        {
+            // 备机→主机：边沿游标定位最新，不重放备机期间历史；缓存重评覆盖当前状态。
+            if (_useEdgeJournal) Interlocked.Exchange(ref _edgeCursor, _bus.EdgeCount);
+            _takeoverResyncNeeded = false;
+            _resyncAfterGap = false;
+            _recoveringFromDrop = false;
+        }
+        ResetOpenGapInMemory();
+        await CloseStaleMonitoringGapsAsync(cancellationToken);
+        var modeDecision = AlarmStateMachine.DecideMode(_mode, AlarmLifecycleEvent.BecomeActive);
+        if (modeDecision.Allowed)
+        {
+            _mode = modeDecision.To;
+            RecordModeTransition($"BecomeActive: {modeDecision.From}→{modeDecision.To} (gen {_role.Generation})");
+        }
         _alignedGeneration = _role.Generation;
         // 接管时缓存里可能已经是恢复后的值，但总线上没有新事件。下一拍重评一遍，再按到期时刻休眠。
         foreach (var tagId in _rulesByTag.Keys) _reevaluateAt[tagId] = 0;
+        _duePending = true;
     }
 
     private async Task RestoreActiveAlarmsAsync(CancellationToken cancellationToken)
@@ -696,6 +1278,7 @@ public sealed class AlarmEngine : BackgroundService
         // 阈值、延时或表达式改了之后，值可能不会再变。下一拍用当前缓存重评一遍，再按各自的到期时刻休眠。
         _reevaluateAt.Clear();
         foreach (var tagId in _rulesByTag.Keys) _reevaluateAt[tagId] = 0;
+        _duePending = true;
 
         // 规则删除后清理按 ruleId 索引的内存状态。未结束事件由删除路径关闭，不必再按已不存在的规则登记。
         foreach (var stale in _raiseHistory.Keys.Where(id => !_rules.ContainsKey(id)).ToList()) _raiseHistory.Remove(stale);

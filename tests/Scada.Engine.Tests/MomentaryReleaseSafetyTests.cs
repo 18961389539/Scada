@@ -110,6 +110,7 @@ public sealed class MomentaryReleaseSafetyTests
 
     private sealed class BlockedLicense : ILicenseEnforcement
     {
+        public bool Allows(LicenseCapability capability) => capability != LicenseCapability.WriteControl;
         public bool OutputsAllowed => false;
         public string BlockMessage => "outputs blocked";
         public int MaxDevices => 0;

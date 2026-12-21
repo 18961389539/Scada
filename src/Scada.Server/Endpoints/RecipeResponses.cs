@@ -14,4 +14,4 @@ public sealed record RecipeDownloadViewResponse(
     long CreatedTs, long? StartedTs, long? EndedTs, int Written, string? Message,
     IReadOnlyList<RecipeParameterResult> Results, int DoneCount, int UnknownCount, int FailedCount,
     int SkippedCount, bool NeedsFieldCheck, string? VerifiedBy, long? VerifiedTs, string VerifyResult,
-    string? VerifyNote);
+    string? VerifyNote, bool Effective, int StagedCount = 0);

@@ -90,6 +90,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'reports', path: '/reports', titleKey: 'ux.reports.statistics', keywordsKey: 'nav.kw.reports', icon: Document, group: 'production' },
   { id: 'report-center', path: '/report-center', titleKey: 'ux.reports.business', keywordsKey: 'nav.kw.reportCenter', icon: Files, group: 'production' },
   { id: 'calc-jobs', path: '/calc-jobs', titleKey: 'navMenu.calculationJobs', keywordsKey: 'nav.kw.calcJobs', icon: Stopwatch, group: 'production' },
+  { id: 'calculation-explain', path: '/calculations/explain', titleKey: 'calculationExplain.title', keywordsKey: 'calculationExplain.keywords', icon: DataAnalysis, group: 'production', policy: 'any-view' },
 
   { id: 'devices', path: '/config/devices', titleKey: 'navMenu.deviceConfiguration', keywordsKey: 'nav.kw.devices', icon: Cpu, group: 'config', policy: 'any-configure', quick: true },
   { id: 'gateways', path: '/config/gateways', titleKey: 'navMenu.collectionGateways', keywordsKey: 'nav.kw.gateways', icon: Connection, group: 'config', policy: 'global-configure' },

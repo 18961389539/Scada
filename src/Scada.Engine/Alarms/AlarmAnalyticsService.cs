@@ -51,6 +51,23 @@ public sealed record AlarmSampleFilter(
     }
 }
 
+// 事件复盘：保留原始时间线（按开始时间、编号稳定排序，不合成/不改写事件），按设备把相邻报警聚合为报警群，
+// 用群内首发事件（FirstOut/FirstUp/最早应报警）与同设备趋势解释报警群；报警活动时间线原样返回。
+public sealed record AlarmTimelineEvent(
+    int Id, int? RuleId, int? TagId, int? DeviceId, int? GatewayId, AlarmLevel Level, AlarmCategory Category,
+    long StartTs, long? EndTs, long? AckTs, string? AckUser, bool Shelved, bool Suppressed, bool Chattering,
+    bool FirstOut, bool FirstUp, double Value, string Message, string Source, bool Simulated);
+public sealed record AlarmTimelineActivity(long Id, int AlarmEventId, long Ts, string? User, string Action, string? Note);
+public sealed record AlarmDeviceTrendBucket(long StartTs, int Total, int Annunciated, int Critical, int Warning);
+public sealed record AlarmReviewCluster(
+    string Key, int? DeviceId, string? DeviceName, long StartTs, long EndTs, int Count, int Annunciated,
+    int Critical, int Warning, int Info, AlarmTimelineEvent? FirstOut, IReadOnlyList<int> EventIds,
+    IReadOnlyList<AlarmDeviceTrendBucket> DeviceTrend);
+public sealed record AlarmReviewResult(
+    long From, long To, int Total, int Loaded, bool Truncated,
+    IReadOnlyList<AlarmTimelineEvent> Timeline, IReadOnlyList<AlarmTimelineActivity> Activities,
+    IReadOnlyList<AlarmReviewCluster> Clusters);
+
 public sealed record AlarmVerifyRange(long From, long To, int Total, int Annunciated, int Critical, int Fleeting, int ChatterEpisodes);
 public sealed record AlarmVerifyResult(int RuleId, AlarmVerifyRange Before, AlarmVerifyRange After);
 
@@ -104,25 +121,57 @@ public sealed class AlarmAnalyticsService(IDbContextFactory<ConfigDbContext> fac
             ? includeSimulated ? db.AlarmEvents.AsNoTracking() : db.AlarmEvents.AsNoTracking().Where(x => !x.Simulated)
             : filter.Apply(includeSimulated ? db.AlarmEvents.AsNoTracking() : db.AlarmEvents.AsNoTracking().Where(x => !x.Simulated));
         var window = Base().Where(x => x.StartTs >= from && x.StartTs < to);
-        var inWindow = await Project(window.OrderByDescending(x => x.StartTs)).Take(max + 1).ToListAsync(ct);
+        var inWindow = await Project(window.OrderByDescending(x => x.StartTs).ThenByDescending(x => x.Id)).Take(max + 1).ToListAsync(ct);
         var truncated = inWindow.Count > max;
         if (truncated) inWindow.RemoveAt(inWindow.Count - 1);
         var matched = truncated ? await window.CountAsync(ct) : inWindow.Count;
-        var carried = await Project(Base().Where(x => x.StartTs < from && (x.EndTs == null || x.EndTs > from)))
-            .Take(50_000).ToListAsync(ct);
+        // 遗留行同样按稳定键排序；超出单次上限的旧数据由 CountCarriedAsync 给出明确范围，不在这里静默混入截断结果。
+        var carried = await Project(Base().Where(x => x.StartTs < from && (x.EndTs == null || x.EndTs > from))
+            .OrderBy(x => x.StartTs).ThenBy(x => x.Id)).Take(50_000).ToListAsync(ct);
         var all = inWindow.Concat(carried).Where(include).OrderBy(x => x.StartTs).ThenBy(x => x.Id).ToList();
         return (all, truncated, matched);
     }
 
-    // 统计“开始前已活动、到统计期起点仍未恢复”的上班遗留报警数（不受分析明细窗口限制）。
-    public async Task<int> CountCarriedAsync(long from, Func<AlarmSample, bool> include, CancellationToken ct, AlarmSampleFilter? filter = null)
+    public const int CarriedBatchSize = 2000;
+    // 仅在无法把过滤谓词下推（filter 为空、只能内存 include）时生效的读取上限；下推路径精确计数、不截断。
+    public const int CarriedReadCap = 50_000;
+
+    public async Task<AlarmCarriedOverInfo> CountCarriedAsync(long from, Func<AlarmSample, bool> include, CancellationToken ct,
+        AlarmSampleFilter? filter = null, int? maxRows = null)
     {
         await using var db = await runtime.CreateDbContextAsync(ct);
-        var q = db.AlarmEvents.AsNoTracking()
-            .Where(x => !x.Simulated && x.StartTs < from && (x.EndTs == null || x.EndTs > from));
-        if (filter is not null) q = filter.Apply(q);
-        var rows = await Project(q.Take(50_000)).ToListAsync(ct);
-        return rows.Count(include);
+        IQueryable<AlarmEvent> Base()
+        {
+            var q = db.AlarmEvents.AsNoTracking().Where(x => !x.Simulated && x.StartTs < from && (x.EndTs == null || x.EndTs > from));
+            return filter is null ? q : filter.Apply(q);
+        }
+        // 权限/区域/等级/规则/类别已由 filter 下推为数据库条件：直接 COUNT，不再把 5 万行拉进内存。
+        if (filter is not null) return new AlarmCarriedOverInfo(await Base().CountAsync(ct), false, 0, null, null);
+
+        // 旧调用只给了内存谓词：按 (StartTs, Id) 稳定键分批读取，最多扫描 cap 条；截断时给出实际覆盖的开始时间范围。
+        var cap = Math.Max(1, maxRows ?? CarriedReadCap);
+        var matched = 0; var scanned = 0; var truncated = false;
+        long? rangeFrom = null, rangeTo = null; long? lastTs = null; int lastId = 0;
+        while (true)
+        {
+            var take = Math.Min(CarriedBatchSize, cap + 1 - scanned);
+            if (take <= 0) break;
+            IQueryable<AlarmEvent> q = Base().OrderBy(x => x.StartTs).ThenBy(x => x.Id);
+            if (lastTs is long ts) { var cursorTs = ts; var cursorId = lastId; q = q.Where(x => x.StartTs > cursorTs || (x.StartTs == cursorTs && x.Id > cursorId)); }
+            var page = await Project(q.Take(take)).ToListAsync(ct);
+            if (page.Count == 0) break;
+            foreach (var row in page)
+            {
+                if (scanned >= cap) { truncated = true; break; }
+                if (include(row)) matched++;
+                rangeFrom = rangeFrom is null ? row.StartTs : Math.Min(rangeFrom.Value, row.StartTs);
+                rangeTo = rangeTo is null ? row.StartTs : Math.Max(rangeTo.Value, row.StartTs);
+                scanned++;
+            }
+            if (truncated || page.Count < take) break;
+            lastTs = page[^1].StartTs; lastId = page[^1].Id;
+        }
+        return new AlarmCarriedOverInfo(matched, truncated, scanned, truncated ? rangeFrom : null, truncated ? rangeTo : null);
     }
 
     public async Task<List<ShelveInterval>> LoadShelvesAsync(long from, long asOf, Func<AlarmSample, bool> include, CancellationToken ct)
@@ -213,8 +262,9 @@ public sealed class AlarmAnalyticsService(IDbContextFactory<ConfigDbContext> fac
             var rollups = await RollupRowsAsync(from, detailFrom, include, th, now, ct, filter);
             kpi = Merge(kpi, rollups, from, to, now, th, shelves);
         }
-        // “上班遗留”按整个统计期起点计算，不受明细窗口影响。
-        kpi = kpi with { CarriedOver = await CountCarriedAsync(from, include, ct, filter) };
+        // “上班遗留”按整个统计期起点计算，不受明细窗口影响；filter 非空时精确 COUNT 下推，否则稳定分批读取并标注截断范围。
+        var carried = await CountCarriedAsync(from, include, ct, filter);
+        kpi = kpi with { CarriedOver = carried.Count, CarriedOverInfo = carried };
         var rules = await LoadRulesAsync(ct);
         var suggestions = AlarmAnalytics.Suggest(kpi, samples, rules, th);
         var rate10 = AlarmAnalytics.Buckets10(samples, detailFrom, to);
@@ -332,7 +382,7 @@ public sealed class AlarmAnalyticsService(IDbContextFactory<ConfigDbContext> fac
         var matched = filter is not null ? await q.CountAsync(ct) : -1;
         // 有可下推过滤时只按展示上限读取；历史调用方依赖 include 在内存中过滤，保留原来的读取上限语义。
         var take = filter is not null ? Math.Clamp(limit, 1, 2000) : Math.Max(1000, _settings.AlarmAnalyticsMaxRows);
-        var rows = await Project(q.OrderByDescending(x => x.StartTs)).Take(take).ToListAsync(ct);
+        var rows = await Project(q.OrderByDescending(x => x.StartTs).ThenByDescending(x => x.Id)).Take(take).ToListAsync(ct);
         var list = rows.Where(include).ToList();
         var total = filter is not null ? Math.Max(matched, list.Count) : list.Count;
         var items = list.Take(Math.Clamp(limit, 1, 2000)).ToList();
@@ -363,6 +413,96 @@ public sealed class AlarmAnalyticsService(IDbContextFactory<ConfigDbContext> fac
         return q.Where(x => false);
     }
 
+    // 事件复盘：原始时间线 + 原始活动时间线 + 报警群（同设备按间隔切分，首发事件与同设备趋势解释）。
+    public async Task<AlarmReviewResult> ReviewAsync(long from, long to, Func<AlarmSample, bool> include, long now,
+        CancellationToken ct = default, AlarmSampleFilter? filter = null, bool includeSimulated = false,
+        int gapMinutes = 5, int? bucketMinutes = null)
+    {
+        if (to <= from) to = from + 1;
+        var max = Math.Max(1000, _settings.AlarmAnalyticsMaxRows);
+        await using var runtimeDb = await runtime.CreateDbContextAsync(ct);
+        IQueryable<AlarmEvent> Base() => includeSimulated ? runtimeDb.AlarmEvents.AsNoTracking() : runtimeDb.AlarmEvents.AsNoTracking().Where(x => !x.Simulated);
+        var q = Base().Where(x => x.StartTs >= from && x.StartTs < to);
+        if (filter is not null) q = filter.Apply(q);
+        var total = await q.CountAsync(ct);
+        var rows = await q.OrderBy(x => x.StartTs).ThenBy(x => x.Id).Take(max + 1).ToListAsync(ct);
+        var truncated = rows.Count > max;
+        if (truncated) rows.RemoveAt(rows.Count - 1);
+        var timeline = rows.Where(x => include(AlarmSample.From(x))).Select(x => new AlarmTimelineEvent(
+            x.Id, x.RuleId, x.TagId, x.DeviceId, x.GatewayId, x.Level, x.Category, x.StartTs, x.EndTs, x.AckTs, x.AckUser,
+            x.Shelved, x.Suppressed, x.Chattering, x.FirstOut, x.FirstUp, x.Value, x.Message,
+            AlarmSample.SourceOf(x.RuleId, x.TagId, x.DeviceId, x.GatewayId, x.Message), x.Simulated)).ToList();
+
+        var ids = timeline.Select(x => x.Id).ToList();
+        var activities = ids.Count == 0
+            ? []
+            : (await runtimeDb.AlarmActivities.AsNoTracking().Where(x => ids.Contains(x.AlarmEventId)).ToListAsync(ct))
+                .OrderBy(x => x.Ts).ThenBy(x => x.Id)
+                .Select(x => new AlarmTimelineActivity(x.Id, x.AlarmEventId, x.Ts, x.User, x.Action, x.Note)).ToList();
+
+        var deviceIds = timeline.Where(x => x.DeviceId is not null).Select(x => x.DeviceId!.Value).Distinct().ToList();
+        Dictionary<int, string> names;
+        if (deviceIds.Count == 0) names = [];
+        else
+        {
+            await using var configDb = await factory.CreateDbContextAsync(ct);
+            names = await configDb.Devices.AsNoTracking().Where(x => deviceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        }
+
+        var gapMs = Math.Clamp(gapMinutes, 1, 120) * 60_000L;
+        var bucketsByDevice = timeline.Where(x => x.DeviceId is not null).GroupBy(x => x.DeviceId!.Value)
+            .ToDictionary(g => g.Key, g => BuildDeviceTrend(g.ToList(), from, to, bucketMinutes));
+        var clusters = new List<AlarmReviewCluster>();
+        foreach (var group in timeline.GroupBy(x => x.DeviceId).OrderBy(g => g.Min(x => x.StartTs)).ThenBy(g => g.Key ?? int.MaxValue))
+        {
+            var list = group.OrderBy(x => x.StartTs).ThenBy(x => x.Id).ToList();
+            var start = 0;
+            for (var i = 1; i <= list.Count; i++)
+            {
+                if (i < list.Count && list[i].StartTs - list[i - 1].StartTs <= gapMs) continue;
+                var slice = list.GetRange(start, i - start);
+                clusters.Add(BuildCluster(slice, group.Key, group.Key is int id && names.TryGetValue(id, out var name) ? name : null,
+                    group.Key is int d && bucketsByDevice.TryGetValue(d, out var trend) ? trend : []));
+                start = i;
+            }
+        }
+        return new AlarmReviewResult(from, to, total, timeline.Count, truncated, timeline, activities, clusters);
+    }
+
+    private static AlarmReviewCluster BuildCluster(IReadOnlyList<AlarmTimelineEvent> slice, int? deviceId, string? deviceName,
+        IReadOnlyList<AlarmDeviceTrendBucket> trend)
+    {
+        var first = slice.FirstOrDefault(x => x.FirstOut) ?? slice.FirstOrDefault(x => x.FirstUp)
+            ?? slice.FirstOrDefault(x => !x.Shelved && !x.Suppressed && !x.Chattering) ?? slice[0];
+        var annunciated = slice.Count(x => !x.Shelved && !x.Suppressed && !x.Chattering);
+        return new AlarmReviewCluster(
+            $"{deviceId?.ToString() ?? "sys"}:{slice[0].StartTs}:{slice[0].Id}",
+            deviceId, deviceName, slice[0].StartTs, slice.Max(x => x.EndTs ?? x.StartTs),
+            slice.Count, annunciated, slice.Count(x => x.Level == AlarmLevel.Critical),
+            slice.Count(x => x.Level == AlarmLevel.Warning), slice.Count(x => x.Level == AlarmLevel.Info),
+            first, slice.Select(x => x.Id).ToList(), trend);
+    }
+
+    private static List<AlarmDeviceTrendBucket> BuildDeviceTrend(IReadOnlyList<AlarmTimelineEvent> events, long from, long to, int? bucketMinutes)
+    {
+        var span = to - from;
+        var bucketMs = bucketMinutes is > 0 ? Math.Clamp(bucketMinutes.Value, 1, 1440) * 60_000L
+            : span <= 3_600_000L ? 60_000L
+            : span <= 12 * 3_600_000L ? 5 * 60_000L
+            : span <= 2 * DayMs ? 3_600_000L
+            : DayMs;
+        var counts = events.GroupBy(e => (e.StartTs / bucketMs) * bucketMs)
+            .ToDictionary(g => g.Key, g => new { Total = g.Count(), Ann = g.Count(x => !x.Shelved && !x.Suppressed && !x.Chattering), Critical = g.Count(x => x.Level == AlarmLevel.Critical), Warning = g.Count(x => x.Level == AlarmLevel.Warning) });
+        var buckets = new List<AlarmDeviceTrendBucket>();
+        for (var b = (from / bucketMs) * bucketMs; b < to && buckets.Count < 2000; b += bucketMs)
+        {
+            if (counts.TryGetValue(b, out var c))
+                buckets.Add(new AlarmDeviceTrendBucket(b, c.Total, c.Ann, c.Critical, c.Warning));
+            else buckets.Add(new AlarmDeviceTrendBucket(b, 0, 0, 0, 0));
+        }
+        return buckets;
+    }
+
     // 治理效果验证：同一规则、同一区域与筛选条件，比较两个等长时段的抖动次数与严重报警是否仍正常报出。
     public async Task<AlarmVerifyResult> VerifyRuleAsync(int ruleId, long beforeFrom, long beforeTo, long afterFrom, long afterTo,
         Func<AlarmSample, bool> include, CancellationToken ct = default, AlarmSampleFilter? filter = null)
@@ -374,7 +514,7 @@ public sealed class AlarmAnalyticsService(IDbContextFactory<ConfigDbContext> fac
             var q = db.AlarmEvents.AsNoTracking()
                 .Where(x => !x.Simulated && x.RuleId == ruleId && x.StartTs >= from && x.StartTs < to);
             if (filter is not null) q = filter.Apply(q);
-            var rows = (await Project(q.OrderBy(x => x.StartTs)).ToListAsync(ct)).Where(include).ToList();
+            var rows = (await Project(q.OrderBy(x => x.StartTs).ThenBy(x => x.Id)).ToListAsync(ct)).Where(include).ToList();
             var (episodes, _) = AlarmAnalytics.ChatterEpisodes(rows.Select(x => x.StartTs).ToList(), th.ChatterCount, th.ChatterWindowSec * 1000L);
             return new AlarmVerifyRange(from, to, rows.Count, rows.Count(x => x.Annunciated),
                 rows.Count(x => x.Annunciated && x.Level == AlarmLevel.Critical),

@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using Scada.Desktop.Api;
 using Scada.Desktop.Configuration;
 using Scada.Desktop.Runtime;
@@ -64,6 +66,30 @@ public sealed class ClientSessionRecoveryTests
     }
 
     [Fact]
+    public async Task OfflineStartupKeepsRetryingWithActionableAdviceInsteadOfAFatalDialog()
+    {
+        using var client = new ServerApiClient("http://127.0.0.1:5080", new OfflineHandler());
+        var result = await client.LoginAsync("kiosk01", "secret");
+
+        Assert.Equal(LoginStatus.Network, result.Status);
+        var step = ClientSessionRecovery.ClassifyAcquire(result, 1, 0);
+        Assert.Equal(AcquireAction.Retry, step.Action);
+        Assert.Null(step.FatalMessage);
+        Assert.Equal("正在连接服务器…", step.OverlayTitle);
+        Assert.Equal(TimeSpan.FromSeconds(15), step.Delay);
+        Assert.Contains("处理建议", step.OverlayDetail);
+        Assert.Contains("第 1 次重试", step.OverlayDetail);
+        Assert.Contains("自动重试", step.Suggestion);
+        Assert.Contains("服务器", step.Suggestion);
+
+        var relogin = ClientSessionRecovery.ClassifyRelogin(result, 2);
+        Assert.Equal(ReloginAction.Retry, relogin.Action);
+        Assert.Contains("处理建议", relogin.OverlayDetail);
+        Assert.Contains("10 秒后重试", relogin.OverlayDetail);
+        Assert.NotNull(relogin.Suggestion);
+    }
+
+    [Fact]
     public void ReloginSpacingAndFailoverGate()
     {
         var now = new DateTime(2026, 11, 30, 8, 0, 0, DateTimeKind.Utc);
@@ -80,4 +106,11 @@ public sealed class ClientSessionRecoveryTests
 
     private static LoginResult Result(LoginStatus status, string message, TimeSpan? retryAfter = null) =>
         new(status, status == LoginStatus.Success ? new SessionData("token", "2099-01-01T00:00:00Z", "{}", "zh-CN", false) : null, message, retryAfter);
+
+    private sealed class OfflineHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(
+                new HttpRequestException("connection refused", new SocketException((int)SocketError.ConnectionRefused)));
+    }
 }

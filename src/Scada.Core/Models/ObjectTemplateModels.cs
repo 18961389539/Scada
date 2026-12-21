@@ -425,7 +425,7 @@ public static class ConfigurationValidator
             if (tag.Deadband != 0) issues.Add(Issue("tag.text.deadband", nameof(tag.Deadband), "字符串测点不支持死区"));
             if (tag.MinValue is not null || tag.MaxValue is not null) issues.Add(Issue("tag.text.range", nameof(tag.MinValue), "字符串测点不支持量程"));
             if (tag.BitOffset != 0) issues.Add(Issue("tag.text.bitOffset", nameof(tag.BitOffset), "字符串测点不能设置位偏移"));
-            if (device is not null && device.Protocol is not (ProtocolType.OpcUa or ProtocolType.ModbusTcp or ProtocolType.ModbusRtu or ProtocolType.ModbusAscii or ProtocolType.ModbusRtuOverTcp or ProtocolType.SiemensS7))
+            if (device is not null && !Scada.Core.Protocols.DriverCapabilityCatalog.For(device.Protocol).SupportsText)
                 issues.Add(Issue("tag.text.protocol", nameof(tag.DataType), "该协议不支持字符串测点"));
             return issues;
         }

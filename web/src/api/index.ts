@@ -1,6 +1,6 @@
 import { http, readPage } from './http'
 import { cachedCatalog } from './catalogCache'
-import type { CommandSubmissionResult, GatewayCommandStatus } from './commandTypes'
+import type { CommandSubmissionResult, CommandTrackingStatus } from './commandTypes'
 import { createCommandId } from './commandTypes'
 import type {
   ExcelImportPreview,
@@ -32,6 +32,7 @@ import type {
   MaintenancePlan,
   MaintenancePlanInput,
   MaintenanceWorkOrder,
+  WorkOrderCompletionReviewView,
   QualityDefectCode,
   QualityDefectCodeInput,
   QualityInspection,
@@ -44,6 +45,7 @@ import type {
   QualitySnBinding,
   QualitySnBindingInput,
   QualitySnMatch,
+  QualitySnTrace,
   QualityDisposition,
   QualityDispositionSummary,
   QualityDispositionState,
@@ -56,6 +58,7 @@ import type {
   SparePartInput,
   SparePartMovement,
   SparePartMovementType,
+  SpcBaseline,
   SpcChart,
   SpcChartInput,
   SpcSample,
@@ -94,6 +97,11 @@ export const authApi = {
   // 仅服务端 DemoMode 可用；非演示环境会 404。口令留在服务端，前端不携带默认密码。
   demoSession: async () => (await http.post<LoginResult>('/auth/demo-session')).data,
   me: async () => (await http.get<AuthUser>('/auth/me')).data,
+  // 登出时服务端会作废当前令牌并断开该令牌建立的实时连接；显式传令牌，避免本地已清空后被拦截器覆盖。
+  logout: async (token: string) => {
+    if (!token) return
+    await http.post('/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } })
+  },
   setLocale: async (locale: string) => { await http.put('/auth/me/locale', { locale }) },
   // 改密成功会连带换发令牌：服务端按口令哈希派生 CredentialsVersion，旧令牌随即失效。
   changePassword: async (currentPassword: string, newPassword: string) =>
@@ -438,9 +446,20 @@ export const alarmApi = {
     (await http.get<AlarmKpi>('/alarms/kpi', { params })).data
 }
 
-export interface OutboxFailure { id: number; alarmEventId: number; alarmMessage: string; routeId: number; channelId: number; action: string; attempts: number; lastError: string | null; finishedTs: number | null }
+export interface OutboxFailure {
+  id: number; alarmEventId: number; alarmMessage: string; routeId: number; channelId: number; action: string; attempts: number; lastError: string | null; finishedTs: number | null
+  deliveryKey?: string | null; mayDuplicate?: boolean; outcomeUnknown?: boolean; acceptedTs?: number | null; confirmedTs?: number | null; confirmedBy?: string | null
+}
+export interface OutboxDelivery {
+  id: number; deliveryKey: string; alarmEventId: number | null; alarmMessage: string | null; routeId: number; channelId: number; action: string
+  status: string; stage: 'Requested' | 'Accepted' | 'Confirmed' | 'Failed' | 'Reassigned'; requestedTs: number; acceptedTs: number | null
+  confirmedTs: number | null; confirmedBy: string | null; attempts: number; maxAttempts: number; outcomeUnknown: boolean; mayDuplicate: boolean
+  lastError: string | null; finishedTs: number | null
+}
 export const notificationApi = {
   failed: async (before?: number) => readPage(await http.get<OutboxFailure[]>('/notification-outbox/failed', { params: { before } })),
+  recent: async (take = 50) => (await http.get<OutboxDelivery[]>('/notification-outbox/recent', { params: { take } })).data,
+  confirm: async (id: number, note?: string) => (await http.post<OutboxDelivery>(`/notification-outbox/${id}/confirm`, { note })).data,
   acknowledge: async (ids: number[]) => (await http.post<{ acknowledged: number }>('/notification-outbox/acknowledge', { ids })).data,
   retry: async (ids: number[]) => (await http.post<{ retried: number; skipped: number; reasons: string[] }>('/notification-outbox/retry', { ids })).data,
   channels: async () => (await http.get<NotificationChannel[]>('/notification-channels')).data,
@@ -465,7 +484,7 @@ export const commandApi = {
       tagId,
       value, requestId, confirmed, text
     }, { timeout: 120000 })).data,
-  status: async (id: string, signal?: AbortSignal) => (await http.get<GatewayCommandStatus>(`/commands/${id}`, { signal })).data
+  status: async (id: string, signal?: AbortSignal) => (await http.get<CommandTrackingStatus>(`/commands/${id}`, { signal })).data
 }
 
 export const reportApi = {
@@ -506,8 +525,9 @@ export const workOrderApi = {
     status: WorkOrderStatus; resolution?: string; downtimeMinutes?: number; note?: string; restoreStatus?: AssetStatus
   }) => (await http.post<MaintenanceWorkOrder>(`/work-orders/${id}/status`, input)).data,
   parts: async (id: number) => (await http.get<SparePartMovement[]>(`/work-orders/${id}/parts`)).data,
-  issuePart: async (id: number, input: { partId: number; quantity: number; note?: string }) =>
-    (await http.post<{ partId: number; stock: number }>(`/work-orders/${id}/parts`, input)).data
+  issuePart: async (id: number, input: { partId: number; quantity: number; note?: string; requestNo?: string }) =>
+    (await http.post<{ partId: number; stock: number; balanceAfter: number; requestNo: string; movementId: number; reused: boolean }>(`/work-orders/${id}/parts`, input)).data,
+  review: async (id: number) => (await http.get<WorkOrderCompletionReviewView>(`/work-orders/${id}/review`)).data
 }
 
 export const sparePartApi = {
@@ -541,6 +561,8 @@ export const spcApi = {
   create: async (input: SpcChartInput) => (await http.post<SpcChart>('/spc/charts', input)).data,
   update: async (id: number, input: SpcChartInput) => (await http.put<SpcChart>(`/spc/charts/${id}`, input)).data,
   resetLimits: async (id: number) => (await http.post<SpcChart>(`/spc/charts/${id}/reset-limits`, {})).data,
+  baselines: async (id: number) => (await http.get<SpcBaseline[]>(`/spc/charts/${id}/baselines`)).data,
+  samplePiece: async (id: number, pieceId: string) => (await http.post<{ accepted: boolean; skipReason?: string | null }>(`/spc/charts/${id}/sample`, { pieceId })).data,
   remove: async (id: number) => http.delete(`/spc/charts/${id}`)
 }
 
@@ -573,6 +595,8 @@ export const qualityApi = {
     (await http.get<QualitySummary>('/quality/summary', { params })).data,
   snMatch: async (sn: string) =>
     (await http.get<QualitySnMatch>('/quality/sn-match', { params: { sn } })).data,
+  snTrace: async (sn: string) =>
+    (await http.get<QualitySnTrace>('/quality/inspections/trace', { params: { sn } })).data,
   snBindings: async (params?: { search?: string; areaId?: number; active?: boolean }) =>
     (await http.get<QualitySnBinding[]>('/quality/sn-bindings', { params })).data,
   createSnBinding: async (input: QualitySnBindingInput) =>
@@ -590,7 +614,7 @@ export const qualityApi = {
     (await http.post<QualityDisposition>(`/quality/inspections/${inspectionId}/disposition`, input)).data,
   decideDisposition: async (id: number, input: { method: 'Rework' | 'Scrap'; owner: string; basis: string; dueTs?: number | null }) =>
     (await http.post<QualityDisposition>(`/quality/dispositions/${id}/decide`, input)).data,
-  recheckDisposition: async (id: number, input: { result: QualityResult; defectCodeId: number | null; inspector: string; ts: number | null; note: string; items?: QualityInspectionInput['items'] }) =>
+  recheckDisposition: async (id: number, input: { result: QualityResult; defectCodeId: number | null; inspector: string; ts: number | null; note: string; items?: QualityInspectionInput['items']; instrument?: string | null; rawReading?: number | null }) =>
     (await http.post<QualityDisposition>(`/quality/dispositions/${id}/recheck`, input)).data,
   closeDisposition: async (id: number, note: string) =>
     (await http.post<QualityDisposition>(`/quality/dispositions/${id}/close`, { note })).data,

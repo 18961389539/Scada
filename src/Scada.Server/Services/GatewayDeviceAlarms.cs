@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
+using Scada.Core.Models;
 using Scada.Data;
 
 namespace Scada.Server.Services;
@@ -105,6 +106,9 @@ public sealed partial class GatewayCenterService
                     { state.OfflineSinceTs = null; if (alarm is not null) Close(alarm, "当前网关已确认设备通信恢复", true); continue; }
                     // Explicit current failure is evidence immediately. Unknown startup/configuration state gets a grace interval.
                     var knownFailure = observed && !state.Online;
+                    // 网关队列满/磁盘等存储暂停不是 PLC 通信离线：暂停区间由网关容量报告独立展示，不生成设备离线报警。
+                    if (knownFailure && DeviceErrorClassifier.Classify(state.Error) is (DeviceErrorCause.Storage or DeviceErrorCause.GatewayQueueFull))
+                    { state.OfflineSinceTs = null; continue; }
                     if (!knownFailure && Now - state.MonitoringSinceTs < _settings.DeviceStateGraceMs)
                     { state.OfflineSinceTs = null; continue; }
                     var since = knownFailure ? Math.Min(Now, Math.Max(state.MonitoringSinceTs, state.ObservedTs))

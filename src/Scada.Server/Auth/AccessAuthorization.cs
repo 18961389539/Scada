@@ -16,6 +16,13 @@ public static class AccessPolicies
     public static string Any(Permission permission) => "Perm:" + permission;
     public static string Global(Permission permission) => "Global:" + permission;
 
+    // 统一权限矩阵对应的授权策略：矩阵决定资源×动作需要哪个权限位和作用域，端点只声明资源与动作。
+    public static string For(AccessResource resource, AccessAction action)
+    {
+        var cell = PermissionMatrix.Require(resource, action);
+        return cell.Scope == AccessScope.Global ? Global(cell.Permission) : Any(cell.Permission);
+    }
+
     public const string View = "Perm:View";
     public const string Control = "Perm:Control";
     public const string AckAlarm = "Perm:AckAlarm";
@@ -122,7 +129,8 @@ public static class Audit
 {
     public static string Diff(object? before, object? after) => AuditDiff.Compute(before, after);
 
-    public static OperationLog Change(HttpContext http, string action, string targetType, object? targetId, object? before, object? after, string result = "成功") => new()
+    public static OperationLog Change(HttpContext http, string action, string targetType, object? targetId, object? before, object? after, string result = "成功",
+        string? reason = null, string? commandId = null) => new()
     {
         // 身份优先取 AuditContext（中间件已按请求填好，MCP 是 mcp:lan）：
         // 这样同一个操作无论走拦截器还是手写审计，记下的操作者都一致。
@@ -135,7 +143,11 @@ public static class Audit
         TargetType = targetType,
         TargetId = targetId?.ToString(),
         Details = Diff(before, after),
-        Result = result
+        Result = result,
+        // 统一审计字段：来源（身份中间件/请求头）、原因、命令号；缺失时回落到请求级上下文。
+        Source = Audit.SourceOf(http),
+        Reason = Audit.Clean(reason ?? AuditContext.CurrentReason, 500),
+        CommandId = Audit.Clean(commandId ?? AuditContext.CurrentCommandId, 100)
     };
 
     /// <summary>
@@ -143,8 +155,8 @@ public static class Audit
     /// 不再另开运行库上下文写 OperationLogs。新增实体请通过 <paramref name="lateTargetId"/> 回填主键。
     /// </summary>
     public static void Enqueue(ConfigDbContext db, HttpContext http, string action, string targetType, object? targetId, object? before, object? after,
-        string result = "成功", Func<object?>? lateTargetId = null) =>
-        AuditOutbox.Enqueue(db, Change(http, action, targetType, targetId, before, after, result), lateTargetId);
+        string result = "成功", Func<object?>? lateTargetId = null, string? reason = null, string? commandId = null) =>
+        AuditOutbox.Enqueue(db, Change(http, action, targetType, targetId, before, after, result, reason, commandId), lateTargetId);
 
     public static async Task DeniedAsync(IDbContextFactory<RuntimeDbContext> runtimeFactory, HttpContext http, string action, string reason, CancellationToken ct, string? targetType = null, object? targetId = null)
     {
@@ -157,7 +169,10 @@ public static class Audit
             Action = action.Length > 200 ? action[..200] : action,
             TargetType = targetType,
             TargetId = targetId?.ToString(),
-            Result = "拒绝：" + reason
+            Result = "拒绝：" + reason,
+            Source = SourceOf(http),
+            Reason = Clean(AuditContext.CurrentReason, 500),
+            CommandId = Clean(AuditContext.CurrentCommandId, 100)
         });
         await runtime.SaveChangesAsync(ct);
     }
@@ -174,12 +189,36 @@ public static class Audit
             TargetType = targetType,
             TargetId = targetId?.ToString(),
             Details = attempted is null ? null : Diff(null, attempted),
-            Result = Truncate("失败：" + reason, 500)
+            Result = Truncate("失败：" + reason, 500),
+            Source = SourceOf(http),
+            Reason = Clean(AuditContext.CurrentReason, 500),
+            CommandId = Clean(AuditContext.CurrentCommandId, 100)
         });
         await runtime.SaveChangesAsync(ct);
     }
 
-    private static string Truncate(string value, int max) => value.Length > max ? value[..max] : value;
+    // 来源：优先沿用审计身份中间件给出的来源（并补上客户端地址），没有请求身份时为 http。
+    public static string SourceOf(HttpContext http)
+    {
+        var actor = AuditContext.Current;
+        var source = actor == Scada.Core.Security.AuditActor.System ? "http" : actor.Source;
+        if (string.Equals(source, "http", StringComparison.Ordinal))
+        {
+            var address = http.Connection.RemoteIpAddress?.ToString();
+            var workstation = http.Request.Headers["X-Scada-Workstation"].ToString();
+            if (!string.IsNullOrWhiteSpace(address) || !string.IsNullOrWhiteSpace(workstation))
+            {
+                var detail = string.IsNullOrWhiteSpace(workstation) ? address : $"{address}/{workstation}";
+                source = $"{source}:{detail}";
+            }
+        }
+        return source.Length > 100 ? source[..100] : source;
+    }
+
+    public static string Truncate(string value, int max) => value.Length > max ? value[..max] : value;
+
+    public static string? Clean(string? value, int max) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim().Length > max ? value.Trim()[..max] : value.Trim();
 
     // 区域级拒绝：记审计并返回 403。
     public static async Task<IResult> ForbidAsync(HttpContext http, string action, string reason, string? targetType = null, object? targetId = null)

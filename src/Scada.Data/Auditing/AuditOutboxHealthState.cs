@@ -1,7 +1,17 @@
 namespace Scada.Data.Auditing;
 
-/// <summary>发件箱投递状态的只读快照，供健康检查与运维页面读取。</summary>
-public sealed record AuditOutboxHealthSnapshot(long LastSuccessTs, long LastFailureTs, int ConsecutiveFailures, string? LastError);
+/// <summary>
+/// 发件箱投递状态的只读快照，供健康检查与运维页面读取。
+/// <para><see cref="OldestPendingTs"/> 是最老一条仍留在发件箱里的审计写入时间（毫秒），
+/// 无积压时为 0；<see cref="PendingCount"/> 是当前积压条数。</para>
+/// </summary>
+public sealed record AuditOutboxHealthSnapshot(
+    long LastSuccessTs,
+    long LastFailureTs,
+    int ConsecutiveFailures,
+    string? LastError,
+    long OldestPendingTs = 0,
+    int PendingCount = 0);
 
 /// <summary>
 /// 投递器与健康告警共享的状态：投递器写，健康聚合只读。
@@ -17,6 +27,8 @@ public sealed class AuditOutboxHealthState
     private long _lastFailureTs;
     private int _failures;
     private string? _lastError;
+    private long _oldestPendingTs;
+    private int _pendingCount;
 
     public void RecordSuccess(long ts)
     {
@@ -39,8 +51,22 @@ public sealed class AuditOutboxHealthState
         }
     }
 
+    /// <summary>
+    /// 记录发件箱当前的积压水位：最老一条的写入时间与总条数。
+    /// 与最后一次成功/失败分开记录，是为了运行库一直写不进去时仍能看到“最老积压了多久”，
+    /// 而不只是“失败了 N 次”；清空后 oldest 归 0。
+    /// </summary>
+    public void RecordBacklog(long oldestPendingTs, int pendingCount)
+    {
+        lock (_gate)
+        {
+            _pendingCount = Math.Max(0, pendingCount);
+            _oldestPendingTs = _pendingCount == 0 ? 0 : oldestPendingTs;
+        }
+    }
+
     public AuditOutboxHealthSnapshot Snapshot()
     {
-        lock (_gate) return new(_lastSuccessTs, _lastFailureTs, _failures, _lastError);
+        lock (_gate) return new(_lastSuccessTs, _lastFailureTs, _failures, _lastError, _oldestPendingTs, _pendingCount);
     }
 }

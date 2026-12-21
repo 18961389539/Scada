@@ -18,6 +18,7 @@ public sealed class TraceabilityJobConfiguration : IEntityTypeConfiguration<Trac
         entity.Property(x => x.ScannerOptionsJson).IsRequired().HasDefaultValue("{}");
         entity.Property(x => x.DuplicateCheckEnabled).HasDefaultValue(false);
         entity.HasIndex(x => x.TriggerTagId).IsUnique();
+        entity.HasIndex(x => x.CycleTagId);
         entity.Property(x => x.Revision).IsConcurrencyToken();
         entity.HasOne<Tag>().WithMany().HasForeignKey(x => x.TriggerTagId).OnDelete(DeleteBehavior.Restrict);
     }

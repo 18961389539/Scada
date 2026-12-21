@@ -3,6 +3,7 @@ using System.Globalization;
 using Scada.Core.Interfaces;
 using Scada.Core.Security;
 using Scada.Engine.Reports;
+using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
@@ -33,10 +34,13 @@ public static class ReportEndpoints
                 return EndpointHelpers.BadRequest("请指定 tagIds");
             }
 
-            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "查询报表") is { } denied) return denied;
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.Report, AccessAction.Read, "查询报表") is { } denied) return denied;
             var report = await reportService.BuildWithPlaceholdersAsync(reportType, ids, fromMs, toMs, cancellationToken);
             return Results.Ok(report);
-        });
+        }).WithQueryBudget(QueryBudgetLane.Mes)
+            .Produces<ReportResult>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
 
         group.MapGet("/export", async (
             string? type,
@@ -60,9 +64,12 @@ public static class ReportEndpoints
                 return EndpointHelpers.BadRequest("请指定 tagIds");
             }
 
-            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "导出报表") is { } denied) return denied;
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.Report, AccessAction.Export, "导出报表") is { } denied) return denied;
             return await ExportAsync(reportService, config, reportType, ids, fromMs, toMs, Scada.Server.Localization.Localizer.RequestLocale(http), cancellationToken);
-        });
+        }).WithQueryBudget(QueryBudgetLane.Export)
+            .Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
     }
 
     private static async Task<IResult> ExportAsync(

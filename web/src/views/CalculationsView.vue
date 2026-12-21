@@ -40,8 +40,9 @@
           <span>{{ row.definitionError || row.current?.error }}</span>
         </template>
       </el-table-column>
-      <el-table-column :label="$t('calculationsView.actions')" width="125">
+      <el-table-column :label="$t('calculationsView.actions')" width="190">
         <template #default="{ row }">
+          <el-button link type="primary" data-test="calc-explain" @click="router.push({ path: '/calculations/explain', query: { tagId: row.tag.id } })">{{ $t('calculationExplain.open') }}</el-button>
           <el-button v-if="canEditCalc(row)" link type="primary" :disabled="saving" @click="open(row.tag)">{{ $t('calculationsView.edit') }}</el-button>
           <el-button v-if="canEditCalc(row)" link type="danger" :disabled="saving" @click="remove(row.tag)">{{ $t('calculationsView.delete') }}</el-button>
         </template>
@@ -97,7 +98,39 @@
         <el-button v-if="editing !== null" :disabled="saving" @click="reread">{{ $t('calculationsView.reloadDefinition') }}</el-button>
         <el-button :disabled="saving" @click="close">{{ $t('calculationsView.cancel') }}</el-button>
         <el-button :loading="previewing" :disabled="saving" @click="evaluate">{{ $t('calculationsView.validatePreview') }}</el-button>
+        <el-button data-test="calc-compare" :loading="comparing" :disabled="saving || !form.expression.trim()" @click="compare">{{ $t('calculationCompare.run') }}</el-button>
         <el-button type="primary" data-test="calc-save" :loading="saving" :disabled="!form.name.trim() || !form.expression.trim()" @click="save">{{ $t('calculationsView.saveCalculation') }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="compareOpen" :title="$t('calculationCompare.title')" width="920px" data-test="calc-compare-dialog">
+      <el-alert v-if="compareError" :title="compareError" type="error" :closable="false" show-icon data-test="calc-compare-error" />
+      <template v-if="compareResult">
+        <p class="tiny" data-test="calc-compare-summary">{{ compareResult.summary }}</p>
+        <p class="tiny muted">{{ $t('calculationCompare.window', [formatTime(compareResult.from), formatTime(compareResult.to), compareResult.timeZoneId, compareResult.calendarVersion]) }}</p>
+        <p class="tiny muted">{{ $t('calculationCompare.versions', [compareResult.oldFormulaVersion ?? '-', compareResult.newFormulaVersion]) }}</p>
+        <el-table :data="compareResult.outputs" size="small" data-test="calc-compare-outputs">
+          <el-table-column prop="output" :label="$t('calculationCompare.output')" min-width="120" />
+          <el-table-column :label="$t('calculationCompare.oldValue')" width="110"><template #default="{ row }">{{ formatValue(row.oldValue) }}</template></el-table-column>
+          <el-table-column :label="$t('calculationCompare.newValue')" width="110"><template #default="{ row }">{{ formatValue(row.newValue) }}</template></el-table-column>
+          <el-table-column :label="$t('calculationCompare.delta')" width="110"><template #default="{ row }">{{ formatValue(row.delta) }}</template></el-table-column>
+          <el-table-column :label="$t('calculationCompare.maxDelta')" width="110"><template #default="{ row }">{{ formatValue(row.maxAbsDelta) }}</template></el-table-column>
+          <el-table-column :label="$t('calculationCompare.changed')" width="110"><template #default="{ row }">{{ row.changedSamples }} / {{ row.sampleCount }}</template></el-table-column>
+          <el-table-column :label="$t('calculationCompare.abnormalAffected')" width="140"><template #default="{ row }">{{ row.changedDuringAbnormal }} / {{ row.abnormalInputSamples }}</template></el-table-column>
+        </el-table>
+        <div class="compare-title">{{ $t('calculationCompare.abnormalTitle') }}</div>
+        <p v-if="!compareResult.abnormalImpacts.length" class="tiny muted">{{ $t('calculationCompare.noAbnormal') }}</p>
+        <div v-for="impact in compareResult.abnormalImpacts" :key="impact.tagId" class="compare-impact" data-test="calc-compare-abnormal">
+          <div><strong>#{{ impact.tagId }} {{ impact.name }}</strong>
+            <el-tag v-for="(w, i) in impact.windows" :key="i" size="small" type="warning" style="margin-left: 6px">{{ w.kind }} · {{ formatTime(w.from) }} – {{ formatTime(w.to) }} · {{ w.reason }}</el-tag>
+          </div>
+          <el-table :data="impact.downstream" size="small">
+            <el-table-column prop="output" :label="$t('calculationCompare.downstream')" min-width="140" />
+            <el-table-column prop="abnormalSamples" :label="$t('calculationCompare.abnormalSamples')" width="120" />
+            <el-table-column prop="changedSamples" :label="$t('calculationCompare.changedSamples')" width="120" />
+            <el-table-column :label="$t('calculationCompare.maxDelta')" width="110"><template #default="{ row }">{{ formatValue(row.maxDelta) }}</template></el-table-column>
+            <el-table-column prop="example" :label="$t('calculationCompare.example')" min-width="180" show-overflow-tooltip />
+          </el-table>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -107,6 +140,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { calculationApi, type CalculationInfo, type CalculationInput, type CalculationPreview } from '../api/calculations'
+import { calculationInsightApi, type CalculationCompareResult } from '../api/calculationInsight'
 import { areaApi, deviceApi, ruleApi } from '../api'
 import { errorMessage } from '../api/http'
 import { archiveModeLabels, formatTime, formatValue, qualityLabels, withSimulationLabel } from '../utils'
@@ -128,6 +162,7 @@ function defaultCalcArea(): number | null {
 const automatic = ref(true)
 const loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), actionError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null), selectedInput = ref<number>()
 const preview = ref<CalculationPreview | null>(null), previewing = ref(false), lastRead = ref(0)
+const compareOpen = ref(false), comparing = ref(false), compareError = ref(''), compareResult = ref<CalculationCompareResult | null>(null)
 const { now: tick } = useNowTicker()
 const empty = (): CalculationInput => ({ name: '', expression: '', description: '', unit: '', enabled: true, intervalMs: 1000, inputMaxAgeMs: 15000, archiveMode: 'OnChange', deadband: 0, archivePeriodSec: 600, revision: 0, areaId: null })
 const form = reactive<CalculationInput>(empty()), baseline = ref('')
@@ -197,6 +232,16 @@ async function evaluate(): Promise<void> {
   catch (e) { if (alive && current === previewGeneration && !controller.signal.aborted) mutationError.value = errorMessage(e, tr('calculationsView.previewFailed')) }
   finally { if (alive && current === previewGeneration) previewing.value = false }
 }
+async function compare(): Promise<void> {
+  if (comparing.value) return
+  comparing.value = true; compareError.value = ''; compareResult.value = null
+  try {
+    const to = Date.now(), from = to - 3_600_000
+    compareResult.value = await calculationInsightApi.compareCalculated(editing.value, { ...form }, from, to)
+    compareOpen.value = true
+  } catch (e) { compareError.value = errorMessage(e, tr('calculationCompare.failed')); compareOpen.value = true }
+  finally { if (alive) comparing.value = false }
+}
 async function save(): Promise<void> {
   if (saving.value) return
   if (!form.name.trim() || !form.expression.trim()) { mutationError.value = tr('calculationsView.enterNameExpression'); return }
@@ -220,7 +265,7 @@ async function remove(tag: Tag): Promise<void> {
   catch (e) { if (alive) { actionError.value = errorMessage(e, tr('calculationsView.actionFailed')); await refresh(true) } }
   finally { if (alive) saving.value = false }
 }
-watch(() => JSON.stringify(form), () => { previewGeneration++; previewController?.abort(); preview.value = null; previewing.value = false })
+watch(() => JSON.stringify(form), () => { previewGeneration++; previewController?.abort(); preview.value = null; previewing.value = false; compareResult.value = null })
 watch(() => route.query.tagId, () => { void refresh() })
 onBeforeRouteLeave(async () => { const allowed = await permitClose(); if (allowed) { editor.value = false; previewController?.abort() } return allowed })
 // 计算点状态 2s 兜底轮询；关闭自动刷新、正在加载或保存时跳过本轮。
@@ -228,4 +273,4 @@ usePolling(() => refresh(false, true), 2000, { enabled: () => automatic.value &&
 onMounted(() => { void refresh() })
 onBeforeUnmount(() => { alive = false; generation++; previewGeneration++; readController?.abort(); previewController?.abort() })
 </script>
-<style scoped>.formula { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }.expression-help { margin: -10px 0 18px 125px; line-height: 1.6; }</style>
+<style scoped>.formula { overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }.expression-help { margin: -10px 0 18px 125px; line-height: 1.6; }.compare-title { margin: 14px 0 6px; font-weight: 600; }.compare-impact { margin-bottom: 10px; }</style>

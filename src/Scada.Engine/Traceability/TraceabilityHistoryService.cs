@@ -52,7 +52,8 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
                 && (from == null || row.StartedTs >= from) && (to == null || row.StartedTs <= to)
                 && (beforeTs == null || row.StartedTs <= beforeTs)
-                && (row.Reply != 2 || row.Error != null))
+                && (row.Reply != 2 || row.Error != null || row.Kind != TraceabilityAttemptKind.Capture ||
+                    row.RetryOfRecordId != null || row.RetryOfAttemptId != null || row.RetryCount > 0))
             .OrderByDescending(row => row.StartedTs).Take(pageSize + 2).ToListAsync(ct);
         var inspections = await runtime.QualityInspections.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId)
@@ -98,11 +99,13 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
         var events = new List<TraceabilityHistoryEvent>(records.Count + attempts.Count + inspections.Count
             + dispositions.Count + manual.Count + scanEvents.Count);
         events.AddRange(records.Select(row => new TraceabilityHistoryEvent($"record:{row.Id}", "capture", row.Ts, row.JobName,
-            $"结果 {row.Outcome}，{(row.Acknowledged ? "PLC 已确认" : "等待 PLC 确认")}", row.Id, null, null, null,
+            $"结果 {row.Outcome}，{(row.Acknowledged ? "PLC 已确认" : "等待 PLC 确认")}" +
+            (string.IsNullOrEmpty(row.CycleNo) ? "" : $"，循环 {row.CycleNo}") +
+            (string.IsNullOrEmpty(row.RawSn) || row.RawSn == row.Sn ? "" : $"，原始 SN {row.RawSn}"), row.Id, null, null, null,
             row.JobId, row.JobName, row.Outcome, row.RunKind.ToString(), null,
             row.Acknowledged ? "Acknowledged" : "AwaitingReply", null)));
         events.AddRange(attempts.Select(row => new TraceabilityHistoryEvent($"attempt:{row.Id}", "captureFailure", row.StartedTs,
-            row.JobName, row.Error ?? "采集异常", null, row.Id, null, null, row.JobId, row.JobName, null, null,
+            row.JobName, row.Error ?? row.Reason ?? "采集异常", null, row.Id, null, null, row.JobId, row.JobName, null, null,
             row.FailureKind.ToString(), row.Reply == 0 && row.ClosedTs == null ? "AwaitingPlc" : "Failed", null)));
         events.AddRange(scanEvents.Select(row => new TraceabilityHistoryEvent($"scan:{row.Id}", "scan", row.Ts, row.JobName,
             $"{ScanEventLabel(row.Kind)}{(string.IsNullOrWhiteSpace(row.Detail) ? "" : "：" + row.Detail)}",
@@ -147,7 +150,8 @@ public sealed class TraceabilityHistoryService(IDbContextFactory<RuntimeDbContex
             .OrderByDescending(row => row.Ts).ThenByDescending(row => row.Id).Take(3).ToListAsync(ct);
         var latestAttempts = beforeTs is null ? attempts.Take(3).ToList() : await runtime.TraceabilityAttempts.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId) && (from == null || row.StartedTs >= from) && (to == null || row.StartedTs <= to)
-                && (row.Reply != 2 || row.Error != null))
+                && (row.Reply != 2 || row.Error != null || row.Kind != TraceabilityAttemptKind.Capture ||
+                    row.RetryOfRecordId != null || row.RetryOfAttemptId != null || row.RetryCount > 0))
             .OrderByDescending(row => row.StartedTs).Take(3).ToListAsync(ct);
         var latestInspections = beforeTs is null ? inspections.Take(3).ToList() : await runtime.QualityInspections.AsNoTracking()
             .Where(row => row.Sn == value && areas.Contains(row.AreaId) && (from == null || row.Ts >= from) && (to == null || row.Ts <= to))

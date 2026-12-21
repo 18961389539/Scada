@@ -25,10 +25,14 @@ public sealed class AuditOutboxHealth(AuditOutboxHealthState state) : IHealthCon
         var age = snapshot.LastSuccessTs > 0
             ? $"上次成功投递在 {Math.Max(1, (ScadaTime.NowMs() - snapshot.LastSuccessTs) / 60_000)} 分钟前"
             : "本次启动以来尚未成功投递过";
+        // 最老积压时间比连续失败次数更能说明现场影响：积压越久，审计页缺的记录越多。
+        var backlog = snapshot.PendingCount > 0 && snapshot.OldestPendingTs > 0
+            ? $"；发件箱积压 {snapshot.PendingCount} 条，最老一条写入于 {Math.Max(1, (ScadaTime.NowMs() - snapshot.OldestPendingTs) / 60_000)} 分钟前"
+            : "";
         return
         [
             new SystemWarning("audit_outbox_failed",
-                $"审计投递连续失败 {snapshot.ConsecutiveFailures} 次（最近：{snapshot.LastError ?? "未知错误"}），{age}；" +
+                $"审计投递连续失败 {snapshot.ConsecutiveFailures} 次（最近：{snapshot.LastError ?? "未知错误"}），{age}{backlog}；" +
                 "配置变更的审计暂时积压在发件箱，审计页会缺少最近的记录。")
         ];
     }

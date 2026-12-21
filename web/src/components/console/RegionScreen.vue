@@ -37,7 +37,7 @@ import ScreenReplayControls from '../ScreenReplayControls.vue'
 import type { HmiRegion } from '../../api/hmiLayouts'
 const props = withDefaults(defineProps<{ region: HmiRegion; screenName: (id: number) => string; monitorMode?: boolean; focused?: boolean; layoutId?: number | null; monitorIndex?: number; asOfTs?: number | null; screenRevisions?: Record<number, number> | null; useSharedReplay?: boolean; sharedReplayAt?: number | null }>(), { monitorMode: false, focused: false, layoutId: null, monitorIndex: 0, asOfTs: null, screenRevisions: null, useSharedReplay: false, sharedReplayAt: null })
 const route = useRoute(), router = useRouter()
-const emit = defineEmits<{ popup: [id: number]; detach: [id: number]; 'screen-change': [screenId: number]; focus: [] }>()
+const emit = defineEmits<{ popup: [id: number]; detach: [id: number]; 'screen-change': [screenId: number]; focus: []; 'screen-loaded': [screen: { id: number; name: string; publishedRevision: number | null } | null] }>()
 const HISTORY_LIMIT = 50
 function historyKey(): string { return `scada-console-nav:${props.layoutId ?? 'preview'}:${props.monitorIndex}:${props.region.id}` }
 function readHistory(): { stack: number[]; index: number } | null {
@@ -60,7 +60,10 @@ const historicRevision = computed(() => props.screenRevisions?.[current.value] ?
 const loadedScreen = ref<{ id: number; name: string } | null>(null)
 const currentName = computed(() => loadedScreen.value?.id === current.value ? loadedScreen.value.name : props.screenName(current.value))
 const regionLabel = computed(() => props.region.title ? `${props.region.title} · ${currentName.value}` : currentName.value)
-function screenLoaded(screen: { id: number; name: string } | null): void { if (!screen || screen.id === current.value) loadedScreen.value = screen }
+function screenLoaded(screen: { id: number; name: string; publishedRevision: number | null } | null): void {
+  if (!screen || screen.id === current.value) loadedScreen.value = screen
+  emit('screen-loaded', screen)
+}
 watch(current, id => { loadedScreen.value = null; emit('screen-change', id) }, { immediate: true })
 watch([stack, index], () => writeHistory(stack.value, index.value), { deep: true })
 const editReturnTo = computed(() => router.resolve({ path: route.path, query: { ...route.query, runtimeRegion: props.region.id, runtimeScreen: String(current.value) } }).fullPath)

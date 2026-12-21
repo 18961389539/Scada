@@ -248,4 +248,183 @@ public sealed class ScreenPublicationTests(ControlTests.ControlSite site) : ICla
             .GetProperty("screens").EnumerateArray().Select(screen => screen.GetProperty("id").GetInt32());
         Assert.Contains(firstId, boundIds);
     }
+
+    private static object TagPayload(int deviceId, string name, int address, bool writable, string unit = "") => new
+    {
+        deviceId, name, description = "", area = "HoldingRegister", address, dataType = "Float", scale = 1.0, offset = 0.0,
+        writable, unit, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
+    };
+
+    [Fact]
+    public async Task ValidateCategorizesDeletedBindingNonWritableUnitHiddenActionAndRestrictedNavigation()
+    {
+        var admin = await site.ClientAsync("admin");
+        var cfgA = await site.ClientAsync("cfgA");
+        var key = Key();
+        async Task<int> CreateTag(string name, bool writable, string unit)
+        {
+            var created = await Ok(await admin.PostAsJsonAsync("/api/tags", TagPayload(site.DeviceA, name, site.NextTagAddress(), writable, unit)));
+            return created.GetProperty("id").GetInt32();
+        }
+        var unitTag = await CreateTag(key + "温度", true, "℃");
+        var readOnlyTag = await CreateTag(key + "只读", false, "");
+        var writableTag = await CreateTag(key + "可写", true, "");
+
+        var targetName = key + "-B区目标";
+        var target = await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = targetName, areaId = site.AreaB }));
+        var targetId = target.GetProperty("id").GetInt32();
+        var targetSaved = await Ok(await admin.PutAsJsonAsync($"/api/screens/{targetId}", new
+        {
+            name = targetName, revision = target.GetProperty("revision").GetInt32(),
+            document = new ScreenDocument { Nodes = [new ScreenNode { Id = "t", Type = "text", Text = "target" }] }
+        }));
+        await Ok(await admin.PostAsJsonAsync($"/api/screens/{targetId}/publish", new { revision = targetSaved.GetProperty("revision").GetInt32() }));
+
+        var document = new ScreenDocument
+        {
+            Nodes =
+            [
+                new() { Id = "deleted", Type = "button", Action = new() { Type = "command", Value = 1 } },
+                new() { Id = "readonly", Type = "button", Action = new() { Type = "command", TagId = readOnlyTag, Value = 1 } },
+                new() { Id = "unit", Type = "value", TagId = unitTag, Unit = "K" },
+                new() { Id = "hidden", Type = "button", Hidden = true, Action = new() { Type = "command", TagId = writableTag, Value = 1 } },
+                new() { Id = "nav", Type = "button", Action = new() { Type = "navigate", ScreenId = targetId } }
+            ]
+        };
+
+        // cfgA 只拥有 A 区域的查看与配置权限：跳转到 B 区域已发布画面应作为权限提示列出。
+        // 发布检查直接作用于设计器当前文档（尚未保存的改动也能一次列全）。
+        var screenName = key + "-A区画面";
+        var created = await Ok(await cfgA.PostAsJsonAsync("/api/screens", new { name = screenName, areaId = site.AreaA }));
+        var id = created.GetProperty("id").GetInt32();
+
+        var cfgResult = await Ok(await cfgA.PostAsJsonAsync($"/api/screens/validate?screenId={id}", document));
+        var issues = cfgResult.GetProperty("issues").EnumerateArray().ToList();
+        var warnings = cfgResult.GetProperty("warnings").EnumerateArray().ToList();
+        var deleted = Assert.Single(issues, issue => issue.GetProperty("nodeId").GetString() == "deleted");
+        Assert.Equal("missing-binding", deleted.GetProperty("category").GetString());
+        var readOnly = Assert.Single(issues, issue => issue.GetProperty("nodeId").GetString() == "readonly");
+        Assert.Equal("non-writable", readOnly.GetProperty("category").GetString());
+        CheckWarning("unit", "unit-mismatch", "单位不一致");
+        CheckWarning("hidden", "hidden-action", "隐藏控件仍关联动作");
+        var nav = CheckWarning("nav", "restricted-navigation", "受区域权限限制");
+        Assert.Contains(targetName, nav.GetProperty("message").GetString());
+        Assert.Contains("B车间", nav.GetProperty("message").GetString());
+
+        JsonElement CheckWarning(string nodeId, string category, string text)
+        {
+            var warning = Assert.Single(warnings, item => item.GetProperty("nodeId").GetString() == nodeId);
+            Assert.Equal(category, warning.GetProperty("category").GetString());
+            Assert.Contains(text, warning.GetProperty("message").GetString());
+            return warning;
+        }
+
+        // 管理员拥有全部区域查看权限，同一画面不应出现跨区域权限提示。
+        var adminResult = await Ok(await admin.PostAsJsonAsync($"/api/screens/validate?screenId={id}", document));
+        Assert.DoesNotContain(adminResult.GetProperty("warnings").EnumerateArray(),
+            item => item.GetProperty("category").GetString() == "restricted-navigation");
+    }
+
+    [Fact]
+    public async Task CopiedScreenCheckLocatesClearedBindingAndReadOnlyTargetWhileRuntimeRefusesAndOldVersionRestores()
+    {
+        var admin = await site.ClientAsync("admin");
+        var collector = site.Services.GetRequiredService<ControlTests.FakeCollector>();
+        var key = Key();
+        var deletedTag = (await Ok(await admin.PostAsJsonAsync("/api/tags", site.TagBody(site.DeviceA, key + "释放")))).GetProperty("id").GetInt32();
+        var readOnlyName = key + "改只读";
+        var readOnlyAddress = site.NextTagAddress();
+        var readOnlyTag = (await Ok(await admin.PostAsJsonAsync("/api/tags", TagPayload(site.DeviceA, readOnlyName, readOnlyAddress, true)))).GetProperty("id").GetInt32();
+
+        // 原画面：先发布仅含标题的 r1，再发布带两个控制按钮的 r2，最后保留一份未发布的草稿 r3。
+        var screenName = key + "-主画面";
+        var created = await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = screenName, areaId = site.AreaA }));
+        var id = created.GetProperty("id").GetInt32();
+        var titleOnly = new ScreenDocument { Nodes = [new ScreenNode { Id = "title", Type = "text", Text = "原版标题" }] };
+        var firstSave = await Ok(await admin.PutAsJsonAsync($"/api/screens/{id}", new { name = screenName, revision = created.GetProperty("revision").GetInt32(), document = titleOnly }));
+        var firstPublished = await Ok(await admin.PostAsJsonAsync($"/api/screens/{id}/publish", new { revision = firstSave.GetProperty("revision").GetInt32() }));
+        var oldPublishedRevision = firstPublished.GetProperty("publishedRevision").GetInt32();
+
+        ScreenNode Cmd(string nodeId, int tagId) => new() { Id = nodeId, Type = "button", Action = new() { Type = "command", TagId = tagId, Value = 1 } };
+        var withControls = new ScreenDocument { Nodes = [new() { Id = "title", Type = "text", Text = "原版标题" }, Cmd("cmdA", deletedTag), Cmd("cmdB", readOnlyTag)] };
+        var secondSave = await Ok(await admin.PutAsJsonAsync($"/api/screens/{id}", new { name = screenName, revision = firstPublished.GetProperty("revision").GetInt32(), document = withControls }));
+        var secondPublished = await Ok(await admin.PostAsJsonAsync($"/api/screens/{id}/publish", new { revision = secondSave.GetProperty("revision").GetInt32() }));
+        var publishedRevision = secondPublished.GetProperty("publishedRevision").GetInt32();
+        var draftDoc = new ScreenDocument { Nodes = [new() { Id = "title", Type = "text", Text = "草稿标题" }, Cmd("cmdA", deletedTag), Cmd("cmdB", readOnlyTag)] };
+        var thirdSave = await Ok(await admin.PutAsJsonAsync($"/api/screens/{id}", new { name = screenName, revision = secondPublished.GetProperty("revision").GetInt32(), document = draftDoc }));
+        var draftRevision = thirdSave.GetProperty("revision").GetInt32();
+
+        // 复制画面：读取原画面草稿另存为新画面副本。
+        var copied = JsonSerializer.Deserialize<ScreenDocument>(JsonSerializer.Serialize(draftDoc, Json), Json)!;
+        var copyName = key + "-副本";
+        var copyCreated = await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = copyName, areaId = site.AreaA }));
+        var copyId = copyCreated.GetProperty("id").GetInt32();
+        var copySave = await Ok(await admin.PutAsJsonAsync($"/api/screens/{copyId}", new { name = copyName, revision = copyCreated.GetProperty("revision").GetInt32(), document = copied }));
+
+        // 副本里删除 cmdA 的绑定点（尚未保存的编辑），并把 cmdB 指向的写点改为只读。
+        copied.Nodes.Single(node => node.Id == "cmdA").Action.TagId = null;
+        await Ok(await admin.PutAsJsonAsync($"/api/tags/{readOnlyTag}", TagPayload(site.DeviceA, readOnlyName, readOnlyAddress, false)));
+
+        // 发布检查能按图元定位两个控件，并分别归类为已删除绑定与不可写目标。
+        var validation = await Ok(await admin.PostAsJsonAsync($"/api/screens/validate?screenId={copyId}", copied));
+        var blocking = validation.GetProperty("issues").EnumerateArray().ToList();
+        Assert.Equal(2, blocking.Count);
+        var clearedIssue = Assert.Single(blocking, item => item.GetProperty("nodeId").GetString() == "cmdA");
+        Assert.Equal("missing-binding", clearedIssue.GetProperty("category").GetString());
+        var readOnlyIssue = Assert.Single(blocking, item => item.GetProperty("nodeId").GetString() == "cmdB");
+        Assert.Equal("non-writable", readOnlyIssue.GetProperty("category").GetString());
+        Assert.Contains("动作必须绑定可写测点", readOnlyIssue.GetProperty("message").GetString());
+
+        // 清空控制绑定的副本直接保存会被画面格式校验拒绝，并同样定位到 cmdA。
+        var copyRevision = copySave.GetProperty("revision").GetInt32();
+        var invalidSave = await admin.PutAsJsonAsync($"/api/screens/{copyId}", new { name = copyName, revision = copyRevision, document = copied });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidSave.StatusCode);
+        var invalidSaveBody = await invalidSave.Content.ReadAsStringAsync();
+        Assert.Contains("cmdA", invalidSaveBody);
+        Assert.Contains("missing-binding", invalidSaveBody);
+
+        // 副本已保存的草稿仍发布不了：cmdB 指向的测点已改为只读，发布结果定位到 cmdB。
+        var rejected = await admin.PostAsJsonAsync($"/api/screens/{copyId}/publish", new { revision = copyRevision });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        var rejectedBody = await rejected.Content.ReadAsStringAsync();
+        Assert.Contains("cmdB", rejectedBody);
+        Assert.Contains("non-writable", rejectedBody);
+        Assert.DoesNotContain("cmdA", rejectedBody);
+        var copyDraft = await Ok(await admin.GetAsync($"/api/screens/{copyId}?draft=true"));
+        Assert.Equal(JsonValueKind.Null, copyDraft.GetProperty("publishedRevision").ValueKind);
+        Assert.Equal(deletedTag, copyDraft.GetProperty("document").GetProperty("nodes").EnumerateArray()
+            .Single(node => node.GetProperty("id").GetString() == "cmdA").GetProperty("action").GetProperty("tagId").GetInt32());
+
+        // 运行端：已发布画面中的 cmdB 指向只读测点，拒绝下发且采集器无写入；cmdA 仍可正常控制。
+        var readOnlyBefore = collector.Count(readOnlyTag);
+        var deletedBefore = collector.Count(deletedTag);
+        var refused = await Ok(await admin.PostAsJsonAsync($"/api/screens/{id}/actions/cmdB",
+            new { publishedRevision, confirmed = true, requestId = Guid.NewGuid() }));
+        Assert.False(refused.GetProperty("success").GetBoolean(), refused.ToString());
+        Assert.Contains("不可写", refused.GetProperty("message").GetString());
+        Assert.Equal(readOnlyBefore, collector.Count(readOnlyTag));
+        var allowed = await Ok(await admin.PostAsJsonAsync($"/api/screens/{id}/actions/cmdA",
+            new { publishedRevision, confirmed = true, requestId = Guid.NewGuid() }));
+        Assert.True(allowed.GetProperty("success").GetBoolean(), allowed.ToString());
+        Assert.Equal(deletedBefore + 1, collector.Count(deletedTag));
+
+        // 旧发布版可恢复：回退到仅含标题的 r1，已发布文档回到旧版，草稿与修订号照常保留。
+        var rolledBack = await Ok(await admin.PostAsJsonAsync($"/api/screens/{id}/rollback",
+            new { revision = draftRevision, targetRevision = oldPublishedRevision, note = "恢复旧版" }));
+        var restoredRevision = rolledBack.GetProperty("publishedRevision").GetInt32();
+        Assert.True(restoredRevision > publishedRevision);
+        var restored = await Ok(await admin.GetAsync($"/api/screens/{id}"));
+        Assert.Equal(restoredRevision, restored.GetProperty("publishedRevision").GetInt32());
+        var restoredNodes = restored.GetProperty("document").GetProperty("nodes").EnumerateArray().ToList();
+        var restoredTitle = Assert.Single(restoredNodes);
+        Assert.Equal("title", restoredTitle.GetProperty("id").GetString());
+        Assert.Equal("原版标题", restoredTitle.GetProperty("text").GetString());
+        var keptDraft = await Ok(await admin.GetAsync($"/api/screens/{id}?draft=true"));
+        Assert.Equal(restoredRevision, keptDraft.GetProperty("revision").GetInt32());
+        var keptNodes = keptDraft.GetProperty("document").GetProperty("nodes").EnumerateArray().ToList();
+        Assert.Equal("title,cmdA,cmdB", string.Join(",", keptNodes.Select(node => node.GetProperty("id").GetString())));
+        Assert.Equal("草稿标题", keptNodes[0].GetProperty("text").GetString());
+        Assert.Equal(deletedTag, keptNodes[1].GetProperty("action").GetProperty("tagId").GetInt32());
+        Assert.Equal(readOnlyTag, keptNodes[2].GetProperty("action").GetProperty("tagId").GetInt32());
+    }
 }

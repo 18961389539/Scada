@@ -189,13 +189,20 @@
       <template v-else>
         <el-result v-if="!issues.length && !warnings.length" icon="success" :title="$t('screenDesignerView.validationPassed')" :sub-title="$t('screenDesignerView.validationPassedHint')" />
         <template v-else>
+          <p class="muted tiny" data-test="designer-issues-summary">{{ $t('publishValidation.prePublishSummary', [issues.length, warnings.length]) }}</p>
           <section v-if="issues.length" class="issue-section">
             <h4>{{ $t('publishValidation.blocking', [issues.length]) }}</h4>
-            <ul class="issue-list"><li v-for="(issue, i) in issues" :key="i"><button @click="focusIssue(issue)">{{ issueLabel(issue.nodeId) }}</button>：{{ issue.message }}</li></ul>
+            <div v-for="group in issueGroups" :key="group.category" class="issue-category" :data-category="group.category">
+              <h5>{{ $t(categoryLabelKeys[group.category]) }}（{{ group.issues.length }}）</h5>
+              <ul class="issue-list"><li v-for="(issue, i) in group.issues" :key="i" :data-category="group.category"><button @click="focusIssue(issue)">{{ issueLabel(issue.nodeId) }}</button>：{{ issue.message }}</li></ul>
+            </div>
           </section>
           <section v-if="warnings.length" class="issue-section" data-test="designer-warnings">
             <h4>{{ $t('publishValidation.warnings', [warnings.length]) }}</h4>
-            <ul class="issue-list"><li v-for="(warning, i) in warnings" :key="'w' + i"><button @click="focusIssue(warning)">{{ issueLabel(warning.nodeId) }}</button>：{{ warning.message }}</li></ul>
+            <div v-for="group in warningGroups" :key="group.category" class="issue-category" :data-category="group.category">
+              <h5>{{ $t(categoryLabelKeys[group.category]) }}（{{ group.issues.length }}）</h5>
+              <ul class="issue-list"><li v-for="(warning, i) in group.issues" :key="'w' + i" :data-category="group.category"><button @click="focusIssue(warning)">{{ issueLabel(warning.nodeId) }}</button>：{{ warning.message }}</li></ul>
+            </div>
           </section>
           <p class="muted tiny" data-test="designer-issues-hint">{{ $t('screenDesignerView.selectAnItemToLocateTheShapeOnTheCanvas') }}</p>
         </template>
@@ -203,6 +210,13 @@
     </el-dialog>
     <el-dialog v-model="publishDiffVisible" :title="$t('screenUx.publishDiffTitle')" width="560px" data-test="designer-publish-diff" @closed="settlePublishDiff(false)">
       <p>{{ $t('screenUx.publishDiffBody', [publishDiff.added.length, publishDiff.removed.length, publishDiff.changed.length]) }}</p>
+      <section v-if="publishDiff.actionChanged.length" class="publish-diff-actions" data-test="publish-diff-actions">
+        <h4>{{ $t('screenUx.publishDiffActions', [publishDiff.actionChanged.length]) }}</h4>
+        <ul class="issue-list">
+          <li v-for="(label, i) in publishDiff.actionChanged.slice(0, 8)" :key="'act-' + i"><el-tag type="danger" size="small">{{ $t('screenUx.controlActionChanged') }}</el-tag> {{ label }}</li>
+        </ul>
+        <p v-if="publishDiff.actionChanged.length > 8" class="muted tiny">{{ $t('screenUx.publishDiffMore', [publishDiff.actionChanged.length - 8]) }}</p>
+      </section>
       <ul class="issue-list">
         <li v-for="label in publishDiff.added.slice(0, 8)" :key="'a-' + label">+ {{ label }}</li>
         <li v-for="label in publishDiff.removed.slice(0, 8)" :key="'r-' + label">- {{ label }}</li>
@@ -216,7 +230,15 @@
     </el-dialog>
     <el-dialog v-model="warningConfirmVisible" :title="$t('publishValidation.title')" width="560px" data-test="designer-publish-warnings" @closed="settlePublishWarnings(false)">
       <p>{{ $t('publishValidation.body', [pendingWarnings.length]) }}</p>
-      <ul class="issue-list"><li v-for="(warning, i) in pendingWarnings" :key="i"><strong>{{ issueLabel(warning.nodeId) }}</strong>：{{ warning.message }}</li></ul>
+      <div v-for="group in pendingWarningGroups" :key="group.category" class="issue-category" :data-category="group.category">
+        <h5>{{ $t(categoryLabelKeys[group.category]) }}（{{ group.issues.length }}）</h5>
+        <ul class="issue-list">
+          <li v-for="(warning, i) in group.issues" :key="i" :data-category="group.category">
+            <el-tag type="warning" size="small">{{ $t(categoryLabelKeys[group.category]) }}</el-tag>
+            <button type="button" data-test="publish-warning-locate" @click="locatePublishWarning(warning)">{{ issueLabel(warning.nodeId) }}</button>：{{ warning.message }}
+          </li>
+        </ul>
+      </div>
       <template #footer>
         <el-button @click="settlePublishWarnings(false)">{{ $t('publishValidation.cancel') }}</el-button>
         <el-button type="primary" data-test="publish-warnings-confirm" @click="settlePublishWarnings(true)">{{ $t('publishValidation.confirm') }}</el-button>
@@ -255,8 +277,9 @@ import ScreenRuntime from '../components/ScreenRuntime.vue'
 import ScreenVersionsDialog from '../components/ScreenVersionsDialog.vue'
 import { ArrowDown, ArrowUp, Close, Hide, Lock, Menu as MenuIcon, Operation, Setting, Unlock, View } from '@element-plus/icons-vue'
 import { useScreenDesigner } from '../composables/useScreenDesigner'
-import { nextTick, watch } from 'vue'
-import type { ScreenDocument } from '../screens/model'
+import { computed, nextTick, watch } from 'vue'
+import type { ScreenDocument, ScreenIssue } from '../screens/model'
+import { groupPublishIssues, type PublishIssueCategory } from '../screens/publishCheck'
 import { sanitizeSvgForRender } from '../screens/symbols'
 import type { Tag } from '../types'
 const props = withDefaults(defineProps<{ embedded?: boolean; modelValue?: ScreenDocument; bindingTags?: Tag[]; disabled?: boolean }>(), { embedded: false, disabled: false })
@@ -264,6 +287,24 @@ const emit = defineEmits<{ 'update:modelValue': [document: ScreenDocument]; save
 // 用户符号来自服务端，调色板预览不能直接交给 v-html；内置符号同样是常量也一并过白名单，避免新增来源时漏网。
 function safeSvg(svg: string | null | undefined): string { return sanitizeSvgForRender(svg) ?? '' }
 const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issues, warnings, issuesError, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp } = useScreenDesigner(props, emit)
+
+// 发布前检查按固定分类集中列出：阻断项与提醒共用同一套分组与定位交互。
+const issueGroups = computed(() => groupPublishIssues(issues.value))
+const warningGroups = computed(() => groupPublishIssues(warnings.value))
+const pendingWarningGroups = computed(() => groupPublishIssues(pendingWarnings.value))
+const categoryLabelKeys: Record<PublishIssueCategory, string> = {
+  'missing-binding': 'publishValidation.categoryMissingBinding',
+  'non-writable': 'publishValidation.categoryNonWritable',
+  'unit-mismatch': 'publishValidation.categoryUnitMismatch',
+  'hidden-action': 'publishValidation.categoryHiddenAction',
+  'restricted-navigation': 'publishValidation.categoryRestrictedNavigation',
+  'other': 'publishValidation.categoryOther'
+}
+// 发布提醒确认框里的条目同样可以点回图元：先关闭确认框（按取消处理），再定位选中图元。
+function locatePublishWarning(issue: ScreenIssue): void {
+  warningConfirmVisible.value = false
+  void nextTick(() => { void focusIssue(issue) })
+}
 
 // 移动端两个侧栏是覆盖式浮层：打开后焦点必须进去，Tab 不能跑到画布或工具栏后面，
 // 关闭（按钮、遮罩、Esc、选中图元自动收起）后焦点要回到打开它的控件，而不是掉到 body。
@@ -369,6 +410,9 @@ function onPanelEscape(event: KeyboardEvent): void {
 .properties :deep(.el-select) { width: 100%; }
 .busy .designer-body { pointer-events: none; opacity: .75; }.busy .designer-toolbar { pointer-events: none; }.issue-list { line-height: 2; padding-left: 18px; }.issue-list button { border: 0; background: transparent; color: var(--scada-primary); cursor: pointer; }
 .issue-section + .issue-section { margin-top: 10px; }.issue-section h4 { margin: 0 0 4px; font-size: 13px; }
+.issue-category + .issue-category { margin-top: 6px; }.issue-category h5 { margin: 0 0 2px; font-size: 12px; color: var(--scada-text-muted); font-weight: 600; }
+.issue-list li .el-tag { margin-right: 4px; }.publish-diff-actions { margin: 8px 0 10px; padding: 8px 10px; border: 1px solid var(--el-color-danger-light-5); border-radius: 6px; background: var(--el-color-danger-light-9); }
+.publish-diff-actions h4 { margin: 0 0 4px; font-size: 13px; color: var(--el-color-danger); }
 @media (max-width: 1250px) { .designer-body { grid-template-columns: 140px minmax(260px, 1fr) 210px; }.palette, .properties { padding: 10px; }.revision { display: none; } }
 @media (max-width: 900px) {
   .designer { height: calc(100dvh - 56px); min-height: 500px; min-width: 0; }

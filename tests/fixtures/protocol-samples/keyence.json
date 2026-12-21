@@ -1,0 +1,73 @@
+{
+  "family": "keyence",
+  "note": "脱敏样本：基恩士 KV 上位链路 ASCII 命令与应答（CR 结尾，样本中省略 CR），软元件地址与值为合成数据。",
+  "samples": [
+    {
+      "id": "rds-dm100-two-uint16",
+      "protocol": "Keyence",
+      "description": "批量读 DM100、DM101 两个 UInt16：应答“12 34”，系数 0.1 → 1.2、3.4。",
+      "address": "DM100",
+      "dataType": "UInt16",
+      "count": 2,
+      "command": "RDS DM100.U 2",
+      "reply": "12 34",
+      "expect": { "values": [12, 34], "scale": 0.1, "engineering": [1.2, 3.4] }
+    },
+    {
+      "id": "rd-dm100-bit-on-word",
+      "protocol": "Keyence",
+      "description": "读 DM100 的第 1 位（Bool）：命令按字格式 DM100.U 读整字。",
+      "address": "DM100.1",
+      "dataType": "Bool",
+      "count": 1,
+      "command": "RD DM100.U",
+      "reply": "2",
+      "expect": { "values": [2] }
+    },
+    {
+      "id": "wr-dm100-bit-read-modify-write",
+      "protocol": "Keyence",
+      "description": "写 DM100 第 1 位为 1：读回 1，按位或后写整字 3。",
+      "address": "DM100.1",
+      "dataType": "Bool",
+      "writable": true,
+      "writeValue": 3,
+      "command": "WR DM100.U 3",
+      "reply": "OK",
+      "expect": { "ok": true }
+    },
+    {
+      "id": "rd-dm200-int32",
+      "protocol": "Keyence",
+      "description": "读 DM200 的 Int32（.L 格式）为 -1234，系数 0.1 → -123.4。",
+      "address": "DM200",
+      "dataType": "Int32",
+      "count": 1,
+      "command": "RD DM200.L",
+      "reply": "-1234",
+      "expect": { "values": [-1234], "scale": 0.1, "engineering": [-123.4] }
+    },
+    {
+      "id": "rd-dm300-float",
+      "protocol": "Keyence",
+      "description": "读 DM300 的 Float（.F 格式）为 12.5。",
+      "address": "DM300",
+      "dataType": "Float",
+      "count": 1,
+      "command": "RD DM300.F",
+      "reply": "12.5",
+      "expect": { "values": [12.5] }
+    },
+    {
+      "id": "reply-device-error-e0",
+      "protocol": "Keyence",
+      "description": "软元件编号无效返回 E0：只失败该条命令，连接保持。",
+      "address": "DM9000000",
+      "dataType": "UInt16",
+      "count": 1,
+      "command": "RD DM9000000.U",
+      "reply": "E0",
+      "expectErrorContains": "E0"
+    }
+  ]
+}

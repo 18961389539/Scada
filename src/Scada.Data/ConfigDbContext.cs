@@ -59,6 +59,7 @@ public class ConfigDbContext : DbContext
     public DbSet<MaintenancePlan> MaintenancePlans => Set<MaintenancePlan>();
     public DbSet<SparePart> SpareParts => Set<SparePart>();
     public DbSet<SparePartMovement> SparePartMovements => Set<SparePartMovement>();
+    public DbSet<AlarmWorkOrderCandidate> AlarmWorkOrderCandidates => Set<AlarmWorkOrderCandidate>();
     public DbSet<SpcChart> SpcCharts => Set<SpcChart>();
     public DbSet<QualityDefectCode> QualityDefectCodes => Set<QualityDefectCode>();
     public DbSet<QualityStandard> QualityStandards => Set<QualityStandard>();

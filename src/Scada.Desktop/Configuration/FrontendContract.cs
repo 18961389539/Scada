@@ -14,4 +14,7 @@ internal static class FrontendContract
     public const string MonitorOnlyKey = "scada_monitor_only";
     public const string LocaleKey = "scada_locale";
     public const string DesktopBootKey = "__scada_desktop_boot";
+
+    /// <summary>主备切换后由桌面端在文档创建前写入 sessionStorage，前端据此从服务器重新查询待处理控制。</summary>
+    public const string FailoverKey = "__scada_desktop_failover";
 }

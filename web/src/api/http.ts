@@ -23,6 +23,65 @@ export const TOKEN_KEY = 'scada_token'
 export const USER_KEY = 'scada_user'
 export const EXPIRES_KEY = 'scada_token_expires'
 export const MONITOR_ONLY_KEY = 'scada_monitor_only'
+export const SHARED_WORKSTATION_KEY = 'scada_shared_workstation'
+
+export function isSharedWorkstation(): boolean {
+  try { return localStorage.getItem(SHARED_WORKSTATION_KEY) === '1' } catch { return false }
+}
+
+export function setSharedWorkstation(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(SHARED_WORKSTATION_KEY, '1')
+    else localStorage.removeItem(SHARED_WORKSTATION_KEY)
+  } catch { /* 存储不可用时退回普通模式 */ }
+  clearStoredSession()
+}
+
+function safeStore(store: Storage): Storage | null {
+  try { return typeof store === 'undefined' ? null : store } catch { return null }
+}
+
+// 公共工位：令牌与用户信息只放 sessionStorage（关标签页即清）；普通工位沿用 localStorage。
+function sessionStore(): Storage {
+  if (isSharedWorkstation() && typeof sessionStorage !== 'undefined') return sessionStorage
+  return localStorage
+}
+
+export function readStoredToken(): string {
+  try { return sessionStore().getItem(TOKEN_KEY) ?? '' } catch { return '' }
+}
+
+export function readStoredUser(): string | null {
+  try { return sessionStore().getItem(USER_KEY) } catch { return null }
+}
+
+export function readStoredExpires(): string | null {
+  try { return sessionStore().getItem(EXPIRES_KEY) } catch { return null }
+}
+
+export function storeToken(token: string): void {
+  try { sessionStore().setItem(TOKEN_KEY, token) } catch { /* 存储不可用时保持内存态 */ }
+}
+
+export function storeUser(user: unknown): void {
+  try { sessionStore().setItem(USER_KEY, JSON.stringify(user)) } catch { /* ignore */ }
+}
+
+export function storeExpires(expiresAt: string): void {
+  try { sessionStore().setItem(EXPIRES_KEY, expiresAt) } catch { /* ignore */ }
+}
+
+// 切换账号/登出时两个存储一起清：旧账号的令牌与用户缓存不能留在共享电脑上。
+export function clearStoredSession(): void {
+  for (const store of [safeStore(localStorage), safeStore(sessionStorage)]) {
+    if (!store) continue
+    try {
+      store.removeItem(TOKEN_KEY)
+      store.removeItem(USER_KEY)
+      store.removeItem(EXPIRES_KEY)
+    } catch { /* ignore */ }
+  }
+}
 
 let monitorOnlySession: boolean | null = null
 
@@ -68,7 +127,7 @@ function isAuthEndpoint(url?: string): boolean {
 }
 
 function tokenExpiresAt(): number {
-  const parsed = Date.parse(localStorage.getItem(EXPIRES_KEY) ?? '')
+  const parsed = Date.parse(readStoredExpires() ?? '')
   return Number.isFinite(parsed) ? parsed : 0
 }
 
@@ -76,7 +135,7 @@ function tokenExpiresAt(): number {
 async function refreshSession(): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight
   refreshInFlight = (async () => {
-    const current = localStorage.getItem(TOKEN_KEY)
+    const current = readStoredToken()
     if (!current) return null
     try {
       const response = await axios.post('/api/auth/refresh', null, {
@@ -88,9 +147,9 @@ async function refreshSession(): Promise<string | null> {
       })
       const data = response.data as { token?: string; expiresAt?: string; user?: unknown }
       if (!data?.token) return null
-      localStorage.setItem(TOKEN_KEY, data.token)
-      if (data.expiresAt) localStorage.setItem(EXPIRES_KEY, data.expiresAt)
-      if (data.user) localStorage.setItem(USER_KEY, JSON.stringify(data.user))
+      storeToken(data.token)
+      if (data.expiresAt) storeExpires(data.expiresAt)
+      if (data.user) storeUser(data.user)
       notifySession({ token: data.token, expiresAt: data.expiresAt, user: data.user })
       return data.token
     } catch {
@@ -104,7 +163,7 @@ async function refreshSession(): Promise<string | null> {
 
 // 只有进入续期窗口才主动换令牌；旧会话没有到期时间时交给 401 兜底，避免每次请求都续期。
 async function freshToken(): Promise<string | null> {
-  const token = localStorage.getItem(TOKEN_KEY)
+  const token = readStoredToken()
   if (!token) return null
   const expires = tokenExpiresAt()
   if (expires === 0 || Date.now() < expires - REFRESH_WINDOW_MS) return token
@@ -112,10 +171,12 @@ async function freshToken(): Promise<string | null> {
 }
 
 http.interceptors.request.use(async (config) => {
-  const token = isAuthEndpoint(config.url) ? localStorage.getItem(TOKEN_KEY) : await freshToken()
+  const token = isAuthEndpoint(config.url) ? readStoredToken() : await freshToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  // 公共工位声明：登录接口据此签发更短的会话，其余请求保持一致。
+  if (isSharedWorkstation()) config.headers['X-Scada-Shared-Workstation'] = '1'
   // 本机登记的工作站：服务端据此执行“只监视工位不能下发”的策略。
   const workstation = localStorage.getItem('scada_workstation')
   const workstationId = localStorage.getItem('scada_workstation_id')
@@ -162,21 +223,19 @@ http.interceptors.response.use(
       }
     }
     if (status === 401) {
-      localStorage.removeItem(TOKEN_KEY)
-      localStorage.removeItem(USER_KEY)
-      localStorage.removeItem(EXPIRES_KEY)
+      clearStoredSession()
       if (!location.pathname.startsWith('/login')) {
         goToAuthPage('/login', { expired: true })
       }
     }
     // 428 = 还没改出厂口令。路由守卫已经会拦，这里兜住「缓存的用户信息还没带标记」的情况。
     if (error.response?.status === 428 && !location.pathname.startsWith('/change-password')) {
-      const raw = localStorage.getItem(USER_KEY)
+      const raw = readStoredUser()
       if (raw) {
         try {
           const stored = JSON.parse(raw) as { mustChangePassword?: boolean }
           stored.mustChangePassword = true
-          localStorage.setItem(USER_KEY, JSON.stringify(stored))
+          storeUser(stored)
         } catch { /* 缓存坏了就只跳转，改密页会再向服务端确认 */ }
       }
       goToAuthPage('/change-password')

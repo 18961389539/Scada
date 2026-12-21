@@ -7,6 +7,8 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
+using Scada.Data.Auditing;
+using Scada.Engine.Alarms;
 using Scada.Engine.Health;
 using Scada.Engine.History;
 using Scada.Engine.Maintenance;
@@ -37,7 +39,10 @@ public sealed class MetricsReport(
     // 可选依赖：未注册时指标里就少这几组，而不是让 /metrics 直接 500。
     HistoryQueryService? queries = null,
     LivenessRegistry? liveness = null,
-    MigrationTelemetry? migrations = null)
+    MigrationTelemetry? migrations = null,
+    AlarmEngine? alarms = null,
+    AuditOutboxHealthState? auditOutbox = null,
+    HistoryWriterService? historyWriter = null)
 {
     public async Task<string> RenderAsync(ScadaSettings settings, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct)
     {
@@ -90,10 +95,51 @@ public sealed class MetricsReport(
         w.Counter("scada_history_spool_spilled_batches_total", "写入暂存的批次", spool.SpilledBatches);
         w.Counter("scada_history_spool_rejected_batches_total", "暂存拒收的批次（丢数）", spool.DroppedBatches);
         w.Counter("scada_history_spool_corrupt_lines_total", "暂存损坏行", spool.CorruptLines);
+        if (historyWriter is not null)
+        {
+            var h = historyWriter.Diagnostics();
+            w.Gauge("scada_history_writer_degraded", "历史写入是否处于降级（1/0）", h.Degraded ? 1 : 0);
+            w.Gauge("scada_history_writer_memory_records", "历史写入内存缓冲当前记录数", h.PendingMemoryRecords);
+            w.Gauge("scada_history_writer_memory_bytes", "历史写入内存缓冲当前估算字节", h.PendingMemoryBytes);
+            w.Gauge("scada_history_writer_memory_peak_records", "历史写入内存缓冲记录数峰值", h.PeakMemoryRecords);
+            w.Gauge("scada_history_writer_memory_peak_bytes", "历史写入内存缓冲字节峰值", h.PeakMemoryBytes);
+            w.Gauge("scada_history_writer_spool_pending_samples", "历史写入暂存待补传样本数", h.PendingSpoolRecords);
+            w.Counter("scada_history_writer_lost_samples_total", "历史写入明确损失的样本数", h.Lost);
+            w.Counter("scada_history_writer_retry_attempts_total", "历史写入失败重试次数", h.RetryAttempts);
+            w.Gauge("scada_history_writer_retry_attempts_last_minute", "最近一分钟历史写入重试次数", h.RetryAttemptsLastMinute);
+            w.Gauge("scada_history_writer_max_retry_attempts_per_minute", "历史写入单分钟重试次数峰值", h.MaxRetryAttemptsPerMinute);
+            w.Counter("scada_history_writer_db_failures_total", "历史写入数据库失败次数", h.DbWriteFailures);
+            w.Counter("scada_history_writer_spool_failures_total", "历史写入暂存失败次数", h.SpoolWriteFailures);
+            w.Counter("scada_history_writer_drain_budget_stops_total", "暂存补传因单次时长预算暂停次数", h.DrainBudgetStops);
+            w.Gauge("scada_history_writer_recovery_seconds", "最近一次历史写入降级恢复耗时秒数", (h.LastRecoveryDurationMs ?? 0) / 1000.0);
+            w.Gauge("scada_history_writer_reconciliation_unaccounted", "历史样本对账未归类数量", h.Unaccounted);
+        }
         w.Gauge("scada_bus_backlog", "实时总线积压", bus.Backlog);
         w.Counter("scada_bus_dropped_total", "实时总线界面订阅丢弃", bus.DroppedTotal);
         w.Counter("scada_bus_history_rejected_total", "实时总线历史订阅拒收", bus.HistoryRejected);
         w.Counter("scada_bus_history_gap_rejected_total", "实时总线历史缺口标记队列溢出", bus.HistoryGapRejected);
+        // 报警、界面、历史三条通道分别给出队列深度、最老待处理等待时长与拒收累计，便于区分是谁积压。
+        foreach (var lane in new[] { RealtimeLane.Alarm, RealtimeLane.Ui, RealtimeLane.History })
+        {
+            var metrics = bus.LaneMetrics(lane);
+            var name = lane.ToString().ToLowerInvariant();
+            w.Gauge($"scada_bus_{name}_queue_depth", "实时总线分通道队列深度", metrics.Depth);
+            w.Gauge($"scada_bus_{name}_oldest_pending_seconds", "实时总线分通道最老待处理样本等待秒数", metrics.OldestPendingAgeMs / 1000.0);
+            w.Counter($"scada_bus_{name}_rejected_total", "实时总线分通道拒收/合并丢弃累计", metrics.Rejected);
+        }
+        // 报警引擎：先看报警订阅自己被拒收多少、边沿补放/丢失与缺口，再看积压。
+        if (alarms is { } engine)
+        {
+            var d = engine.Diagnostics();
+            w.Counter("scada_alarm_engine_subscription_dropped_total", "报警订阅自身被拒收的采样累计", d.SubscriptionDropped);
+            w.Gauge("scada_alarm_engine_subscription_backlog", "报警订阅队列当前积压", d.SubscriptionBacklog);
+            w.Counter("scada_alarm_engine_edges_processed_total", "报警关键边沿已处理条数", d.EdgesProcessed);
+            w.Counter("scada_alarm_engine_edges_replayed_total", "报警订阅拒收后由边沿日志补放条数", d.EdgesReplayedAfterDrop);
+            w.Counter("scada_alarm_engine_edges_lost_total", "关键边沿日志覆盖导致无法回放的丢失边沿条数", d.EdgesLost);
+            w.Gauge("scada_alarm_engine_edge_lag", "尚未消费的关键边沿数", d.EdgeLag);
+            w.Gauge("scada_alarm_engine_gap_open", "是否存在未闭合报警监控缺口（1/0）", d.OpenGap ? 1 : 0);
+            w.Counter("scada_alarm_engine_gaps_total", "已记录的报警监控缺口次数", d.GapsRecorded);
+        }
 
         var configPath = Path.GetFullPath(settings.ConfigDbPath);
         try
@@ -113,6 +159,17 @@ public sealed class MetricsReport(
             w.Gauge("scada_migrations_duration_seconds", "本次启动配置库迁移耗时（秒）", migrations.DurationSeconds);
             w.Gauge("scada_migrations_recorded_timestamp_seconds", "迁移快照记录时间", migrations.RecordedAt.ToUnixTimeSeconds());
         }
+        if (auditOutbox is not null)
+        {
+            // 审计积压水位：条数看积压规模，最老一条的时间戳/已积压秒数看影响持续了多久。
+            var snapshot = auditOutbox.Snapshot();
+            w.Gauge("scada_audit_outbox_pending", "审计发件箱待投递条数", snapshot.PendingCount);
+            w.Gauge("scada_audit_outbox_oldest_pending_timestamp_seconds",
+                "审计发件箱最老待投递记录的写入时间（无积压为 0）", snapshot.OldestPendingTs / 1000.0);
+            w.Gauge("scada_audit_outbox_oldest_pending_age_seconds",
+                "审计发件箱最老待投递记录已积压秒数",
+                snapshot.OldestPendingTs > 0 ? Math.Max(0, (now - snapshot.OldestPendingTs) / 1000.0) : 0);
+        }
         var capacity = watch.Current.History;
         w.Gauge("scada_history_db_bytes", "历史库总大小", (capacity?.RawBytes ?? 0) + (capacity?.AggregateBytes ?? 0));
         if (capacity is not null)
@@ -127,6 +184,9 @@ public sealed class MetricsReport(
             w.Gauge("scada_history_capacity_checked_timestamp_seconds", "历史容量最后检查时间", capacity.CheckedAt.ToUnixTimeSeconds());
             w.Gauge("scada_history_growth_bytes_per_day", "历史目录近期每日净增长估计", capacity.GrowthBytesPerDay ?? double.NaN);
             w.Gauge("scada_history_days_until_disk_warn", "预计距磁盘告警阈值天数", capacity.DaysUntilDiskWarn ?? double.NaN);
+            w.Gauge("scada_history_data_footprint_bytes", "历史目录加配置/运行库的数据体积（临时空间估算基数）", capacity.DataFootprintBytes);
+            w.Gauge("scada_history_temp_space_bytes", "备份暂存与恢复临时空间预留总量（估算）", capacity.TempSpaceBytes);
+            w.Gauge("scada_history_temp_space_on_history_disk_bytes", "其中落在历史盘上的临时空间预留", capacity.TempSpaceOnHistoryDiskBytes);
         }
         if (queries is not null)
         {

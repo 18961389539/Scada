@@ -33,6 +33,7 @@ public static class EndpointRegistration
         root.MapTagEndpoints();
         root.MapCalculatedTagEndpoints();
         root.MapCalcJobEndpoints();
+        root.MapCalculationInsightEndpoints();
         root.MapSerialProfileEndpoints();
         root.MapReportTemplateEndpoints();
         root.MapProjectEndpoints();

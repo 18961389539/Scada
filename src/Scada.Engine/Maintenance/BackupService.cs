@@ -21,8 +21,12 @@ public sealed record BackupManifest(
     bool Encrypted = false, string? Encryption = null, string? ReportsNote = null);
 public sealed record BackupSummary(string FileName, string Path, long Bytes, DateTimeOffset CreatedAt, bool Encrypted = false);
 public sealed record BackupVerification(bool Valid, IReadOnlyList<string> Problems, BackupManifest? Manifest);
-public sealed record RestoreReport(string TargetRoot, int Files, int Devices, int Tags, int AlarmRules);
-public sealed record BackupDrill(string FileName, bool Ok, IReadOnlyList<string> Problems, long DurationMs, int Devices, int Tags, int HistoryFiles, DateTimeOffset Ts);
+public sealed record RestoreReport(string TargetRoot, int Files, int Devices, int Tags, int AlarmRules,
+    // 追加在末尾并带默认值：还原耗时（毫秒）、恢复到的数据时间点（UTC 毫秒）、目标机仍需补齐的部署配置。
+    long DurationMs = 0, long? DataThroughTs = null, IReadOnlyList<string>? DeploymentRemaining = null);
+public sealed record BackupDrill(string FileName, bool Ok, IReadOnlyList<string> Problems, long DurationMs, int Devices, int Tags, int HistoryFiles, DateTimeOffset Ts,
+    // 恢复演练的抽查结果（历史趋势、签批报告、完整 SN 链路、画面/权限）、数据时间点与仍需补齐的部署配置。
+    BackupSpotChecks? SpotChecks = null, long? DataThroughTs = null, IReadOnlyList<string>? DeploymentRemaining = null);
 
 // 完整备份包：配置库 + 运行库 + 历史库 + 历史暂存 + 报表归档 + Data Protection 密钥 + OPC PKI + 清单。
 // 只做"可校验的备份"，恢复由运维在服务停止后按清单解包替换，避免运行中覆盖正在使用的库。
@@ -259,6 +263,7 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
     // 不通过 HTTP 暴露：运行中覆盖正在使用的库会同时破坏写入与缓存。
     public async Task<RestoreReport> RestoreAsync(string fileName, string targetRoot, CancellationToken cancellationToken)
     {
+        var started = Environment.TickCount64;
         var verification = await VerifyAsync(fileName, cancellationToken);
         if (!verification.Valid) throw new InvalidOperationException($"备份校验未通过，拒绝还原：{string.Join("；", verification.Problems)}");
 
@@ -304,7 +309,10 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
             var (devices, tags, rules) = await CountConfigurationAsync(Path.Combine(target, "scada.db"), cancellationToken);
             var files = Directory.EnumerateFiles(target, "*", SearchOption.AllDirectories).Count();
             logger.LogWarning("已从备份 {File} 还原到 {Target}，共 {Files} 个文件", fileName, target, files);
-            return new RestoreReport(target, files, devices, tags, rules);
+            // 空白机恢复的验收记录：耗时、恢复到的数据时间点、仍需补齐的部署配置（站点文件/口令/驱动包/网关身份/许可等）。
+            var dataThroughTs = BackupSpotCheckRunner.FindLatestDataTs(target);
+            var checklist = RecoveryChecklistBuilder.Build(_settings);
+            return new RestoreReport(target, files, devices, tags, rules, Environment.TickCount64 - started, dataThroughTs, checklist.RemainingDeployment);
         }
         finally
         {
@@ -351,6 +359,9 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
         var target = Path.Combine(Path.GetTempPath(), "scada-drill-" + Guid.NewGuid().ToString("N"));
         var problems = new List<string>();
         int devices = 0, tags = 0, historyFiles = 0;
+        BackupSpotChecks? spotChecks = null;
+        long? dataThroughTs = null;
+        var deploymentRemaining = RecoveryChecklistBuilder.Build(_settings).RemainingDeployment;
         try
         {
             var verification = await VerifyAsync(fileName, cancellationToken);
@@ -383,10 +394,15 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
                     var unknown = applied.Except(known).ToList();
                     if (unknown.Count > 0) problems.Add($"备份的数据结构比当前程序新（{unknown[^1]}），当前版本不能直接还原");
                     if (applied.Count == 0) problems.Add("还原出的配置库没有迁移记录");
-                    if (!await config.Users.AnyAsync(cancellationToken)) problems.Add("还原出的配置库没有任何用户，无法登录");
                 }
                 if (manifest.Files.Any(x => x.Path.StartsWith("keys/", StringComparison.Ordinal)) && !Directory.Exists(Path.Combine(target, "keys")))
                     problems.Add("缺少 Data Protection 密钥，设备口令与通知密钥将无法解密");
+
+                // 样本核验：一张历史趋势、一份签批报告、一条完整 SN 链路，以及画面/权限计数；无样本时跳过不算失败。
+                var spot = await BackupSpotCheckRunner.RunAsync(target, cancellationToken);
+                spotChecks = spot.Checks;
+                dataThroughTs = spot.DataThroughTs;
+                problems.AddRange(spot.Problems);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -398,7 +414,8 @@ public sealed class BackupService(IOptions<ScadaSettings> options, ILogger<Backu
             ClearStagingPools(target);
             try { if (Directory.Exists(target)) Directory.Delete(target, true); } catch { }
         }
-        var drill = new BackupDrill(fileName, problems.Count == 0, problems, Environment.TickCount64 - started, devices, tags, historyFiles, DateTimeOffset.UtcNow);
+        var drill = new BackupDrill(fileName, problems.Count == 0, problems, Environment.TickCount64 - started, devices, tags, historyFiles,
+            DateTimeOffset.UtcNow, spotChecks, dataThroughTs, deploymentRemaining);
         if (drill.Ok) logger.LogInformation("备份 {File} 恢复演练通过（{Ms} 毫秒）", fileName, drill.DurationMs);
         else logger.LogError("备份 {File} 恢复演练失败：{Problems}", fileName, string.Join("；", problems));
         return drill;

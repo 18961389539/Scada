@@ -30,7 +30,10 @@
         <el-tag v-if="row.status?.isRunning" type="warning" size="small">{{ $t('calcJobsView.scriptRunning') }}</el-tag>
         <div class="tiny" :class="row.status?.lastError ? 'danger' : 'muted'">{{ row.status?.lastError || row.status?.lastEvent || '' }}</div>
         <div v-if="row.status?.lastScriptMs != null" class="tiny muted">{{ row.job.kind === 'CSharp' ? `${row.status.lastScriptMs.toFixed(2)} ms` : $t('calcJobsView.scriptStepsMs', [row.status.lastScriptSteps, row.status.lastScriptMs.toFixed(2)]) }}</div></template></el-table-column>
-      <el-table-column :label="$t('calcJobsView.actions')" width="230"><template #default="{ row }">
+      <el-table-column :label="$t('calcJobsView.actions')" width="400"><template #default="{ row }">
+        <el-button v-if="row.outputs.length" link type="primary" data-test="calc-job-explain" @click="router.push({ path: '/calculations/explain', query: { tagId: row.outputs[0].tagId } })">{{ $t('calculationExplain.open') }}</el-button>
+        <el-button v-if="row.job.kind === 'CSharp'" link data-test="calc-job-executions" @click="openExecutions(row)">{{ $t('designReview2.scriptExecutions') }}</el-button>
+        <el-button link data-test="calc-job-settlement" @click="openSettlements(row)">{{ $t('shiftSettlement.open') }}</el-button>
         <el-button v-if="canEditArea(row.job.areaId)" link type="primary" @click="open(row.job)">{{ $t('calcJobsView.edit') }}</el-button>
         <el-button link @click="showSnapshots(row.job)">{{ $t('calcJobsView.snapshot') }}</el-button>
         <el-button v-if="canControlArea(row.job.areaId) && !isScript(row.job.kind)" link @click="reset(row)">{{ $t('calcJobsView.reset') }}</el-button>
@@ -307,6 +310,7 @@
       <el-button :disabled="saving" @click="closeEditor(() => editor = false)">{{ $t('calcJobsView.cancel') }}</el-button>
       <el-button v-if="isScript(form.kind) && editing" :loading="saving" data-test="calc-job-rollback" @click="openRollback">{{ $t('designReview2.scriptRollback') }}</el-button>
       <el-button v-if="isScript(form.kind)" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-publish" @click="publish">{{ $t('designReview2.scriptPublish') }}</el-button>
+      <el-button v-if="form.kind !== 'CSharp'" data-test="calc-job-compare" :loading="comparing" :disabled="saving" @click="compareJob">{{ $t('calculationCompare.run') }}</el-button>
       <el-button type="primary" :loading="saving" :disabled="csharpBlocked" data-test="calc-job-save" @click="save">{{ $t('calcJobsView.save') }}</el-button>
     </template>
   </el-dialog>
@@ -341,11 +345,14 @@
     </template>
   </el-dialog>
 
-  <el-dialog v-model="rollbackDialog" :title="$t('designReview2.scriptRollbackPick')" width="720px">
+  <el-dialog v-model="rollbackDialog" :title="$t('designReview2.scriptRollbackPick')" width="960px">
     <el-table :data="rollbackHistory" max-height="360" data-test="calc-job-rollback-list">
       <el-table-column :label="$t('calcJobsView.time')" width="170"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
-      <el-table-column prop="userName" :label="$t('designReview2.scriptPublicationUser')" width="120" show-overflow-tooltip />
-      <el-table-column prop="revision" width="80" />
+      <el-table-column prop="userName" :label="$t('designReview2.scriptPublicationUser')" width="110" show-overflow-tooltip />
+      <el-table-column prop="approver" :label="$t('designReview2.scriptApprover')" width="110" show-overflow-tooltip />
+      <el-table-column prop="revision" width="70" />
+      <el-table-column :label="$t('designReview2.scriptCompileMs')" width="90"><template #default="{ row }">{{ row.compileMs != null ? `${row.compileMs} ms` : '--' }}</template></el-table-column>
+      <el-table-column :label="$t('designReview2.scriptPreviousGood')" width="100"><template #default="{ row }">{{ row.previousGoodPublicationId ?? '--' }}</template></el-table-column>
       <el-table-column :label="$t('designReview2.scriptTrigger')" width="110"><template #default="{ row }">{{ triggerLabel(row.trigger) }}</template></el-table-column>
       <el-table-column show-overflow-tooltip><template #default="{ row }">{{ row.script }}</template></el-table-column>
       <el-table-column width="160">
@@ -355,6 +362,20 @@
           <span v-else class="tiny muted">{{ $t('designReview2.scriptRollbackCurrent') }}</span>
         </template>
       </el-table-column>
+    </el-table>
+  </el-dialog>
+
+  <el-dialog v-model="executionsDialog" :title="$t('designReview2.scriptExecutionTitle')" width="960px" data-test="calc-job-executions-dialog">
+    <el-alert v-if="executionsError" :title="executionsError" type="error" :closable="false" show-icon data-test="calc-job-executions-error" />
+    <p v-else class="tiny muted">{{ executionsJob?.job.name }} · {{ $t('designReview2.scriptExecutions') }}</p>
+    <el-table :data="executions" max-height="420" :empty-text="$t('designReview2.scriptExecutionEmpty')" data-test="calc-job-executions-table">
+      <el-table-column :label="$t('calcJobsView.time')" width="170"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+      <el-table-column prop="scriptRevision" :label="$t('designReview2.scriptExecutionVersion')" width="90" />
+      <el-table-column :label="$t('designReview2.scriptExecutionReason')" width="130"><template #default="{ row }"><el-tag :type="row.success ? 'success' : 'danger'" size="small">{{ row.terminationReason }}</el-tag></template></el-table-column>
+      <el-table-column :label="$t('designReview2.scriptExecutionElapsed')" width="90"><template #default="{ row }">{{ row.elapsedMs.toFixed(2) }} ms</template></el-table-column>
+      <el-table-column :label="$t('designReview2.scriptExecutionPolicy')" width="130" show-overflow-tooltip><template #default="{ row }">{{ row.policyVersion }} / {{ row.executorVersion.slice(0, 8) }}</template></el-table-column>
+      <el-table-column prop="libraryVersions" :label="$t('designReview2.scriptExecutionLibraries')" min-width="140" show-overflow-tooltip />
+      <el-table-column prop="error" :label="$t('designReview2.scriptExecutionError')" min-width="200" show-overflow-tooltip />
     </el-table>
   </el-dialog>
 
@@ -403,14 +424,89 @@
       <el-button type="primary" :loading="resetting" data-test="calc-job-reset-confirm" @click="confirmReset">{{ $t('calcJobsView.reset') }}</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="compareOpen" :title="$t('calculationCompare.title')" width="920px" data-test="calc-job-compare-dialog">
+    <el-alert v-if="compareError" :title="compareError" type="error" :closable="false" show-icon data-test="calc-job-compare-error" />
+    <template v-if="compareResult">
+      <p class="tiny" data-test="calc-job-compare-summary">{{ compareResult.summary }}</p>
+      <p class="tiny muted">{{ $t('calculationCompare.window', [formatTime(compareResult.from), formatTime(compareResult.to), compareResult.timeZoneId, compareResult.calendarVersion]) }}</p>
+      <p class="tiny muted">{{ $t('calculationCompare.versions', [compareResult.oldFormulaVersion ?? '-', compareResult.newFormulaVersion]) }}</p>
+      <el-table :data="compareResult.outputs" size="small" data-test="calc-job-compare-outputs">
+        <el-table-column prop="output" :label="$t('calculationCompare.output')" min-width="120" />
+        <el-table-column :label="$t('calculationCompare.oldValue')" width="110"><template #default="{ row }">{{ formatValue(row.oldValue) }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.newValue')" width="110"><template #default="{ row }">{{ formatValue(row.newValue) }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.delta')" width="110"><template #default="{ row }">{{ formatValue(row.delta) }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.maxDelta')" width="110"><template #default="{ row }">{{ formatValue(row.maxAbsDelta) }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.changed')" width="110"><template #default="{ row }">{{ row.changedSamples }} / {{ row.sampleCount }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.abnormalAffected')" width="140"><template #default="{ row }">{{ row.changedDuringAbnormal }} / {{ row.abnormalInputSamples }}</template></el-table-column>
+      </el-table>
+      <div class="compare-title">{{ $t('calculationCompare.abnormalTitle') }}</div>
+      <p v-if="!compareResult.abnormalImpacts.length" class="tiny muted">{{ $t('calculationCompare.noAbnormal') }}</p>
+      <div v-for="impact in compareResult.abnormalImpacts" :key="impact.tagId" class="compare-impact" data-test="calc-job-compare-abnormal">
+        <div><strong>#{{ impact.tagId }} {{ impact.name }}</strong>
+          <el-tag v-for="(w, i) in impact.windows" :key="i" size="small" type="warning" style="margin-left: 6px">{{ w.kind }} · {{ formatTime(w.from) }} – {{ formatTime(w.to) }} · {{ w.reason }}</el-tag>
+        </div>
+        <el-table :data="impact.downstream" size="small">
+          <el-table-column prop="output" :label="$t('calculationCompare.downstream')" min-width="140" />
+          <el-table-column prop="abnormalSamples" :label="$t('calculationCompare.abnormalSamples')" width="120" />
+          <el-table-column prop="changedSamples" :label="$t('calculationCompare.changedSamples')" width="120" />
+          <el-table-column :label="$t('calculationCompare.maxDelta')" width="110"><template #default="{ row }">{{ formatValue(row.maxDelta) }}</template></el-table-column>
+          <el-table-column prop="example" :label="$t('calculationCompare.example')" min-width="180" show-overflow-tooltip />
+        </el-table>
+      </div>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="settlementDialog" :title="$t('shiftSettlement.title')" width="960px" data-test="calc-job-settlement-dialog">
+    <el-alert v-if="settlementError" :title="settlementError" type="error" :closable="false" show-icon data-test="calc-job-settlement-error" />
+    <div class="toolbar">
+      <strong>{{ settlementJob?.job.name }}</strong>
+      <span class="spacer" />
+      <el-button type="primary" :loading="settlementBusy" data-test="calc-job-settle" @click="settleCurrent">{{ $t('shiftSettlement.settle') }}</el-button>
+    </div>
+    <el-table :data="settlementRows" size="small" :empty-text="$t('shiftSettlement.empty')" data-test="calc-job-settlement-table">
+      <el-table-column prop="shiftKey" :label="$t('shiftSettlement.shiftKey')" width="150" />
+      <el-table-column :label="$t('shiftSettlement.window')" width="190"><template #default="{ row }">{{ formatTime(row.fromTs) }}<br>{{ formatTime(row.toTs) }}</template></el-table-column>
+      <el-table-column :label="$t('shiftSettlement.pinned')" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ row.timeZoneId }} · {{ $t('shiftSettlement.calendar') }} v{{ row.calendarVersion }} · {{ $t('shiftSettlement.formulaVersion') }} v{{ row.formulaVersion }}</template></el-table-column>
+      <el-table-column :label="$t('shiftSettlement.values')" min-width="170" show-overflow-tooltip><template #default="{ row }"><span v-for="(v, k) in parseValues(row.valuesJson)" :key="k"><code>{{ k }}</code>={{ formatValue(v) }} </span></template></el-table-column>
+      <el-table-column :label="$t('shiftSettlement.settledAt')" width="160"><template #default="{ row }">{{ formatTime(row.settledAtTs) }}</template></el-table-column>
+      <el-table-column width="210"><template #default="{ row }">
+        <el-button link type="primary" data-test="calc-job-settlement-recompute" @click="recomputeSettlement(row)">{{ $t('shiftSettlement.recompute') }}</el-button>
+        <el-button link type="primary" data-test="calc-job-settlement-compare" @click="compareSettlement(row)">{{ $t('shiftSettlement.compare') }}</el-button>
+      </template></el-table-column>
+    </el-table>
+    <template v-if="settlementRecompute">
+      <div class="compare-title">{{ $t('shiftSettlement.differenceTitle') }} · <el-tag :type="settlementRecompute.consistent ? 'success' : 'danger'" size="small" data-test="calc-job-recompute-state">{{ settlementRecompute.consistent ? $t('shiftSettlement.consistent') : $t('shiftSettlement.inconsistent') }}</el-tag></div>
+      <p class="tiny" data-test="calc-job-recompute-summary">{{ settlementRecompute.summary }}</p>
+      <p class="tiny muted">
+        {{ $t('shiftSettlement.windowMatches') }}: {{ settlementRecompute.windowMatches ? '✓' : '✗' }} ·
+        {{ $t('shiftSettlement.timezoneMatches') }}: {{ settlementRecompute.timeZoneMatches ? '✓' : '✗' }} ·
+        {{ $t('shiftSettlement.calendarMatches') }}: {{ settlementRecompute.calendarVersionMatches ? '✓' : '✗' }} ·
+        {{ $t('shiftSettlement.valuesMatch') }}: {{ settlementRecompute.valuesMatch ? '✓' : '✗' }} ·
+        {{ $t('shiftSettlement.digestMatches') }}: {{ settlementRecompute.inputDigestMatches ? '✓' : '✗' }}
+      </p>
+    </template>
+    <template v-if="settlementCompare">
+      <div class="compare-title">{{ $t('shiftSettlement.compare') }} · {{ $t('shiftSettlement.oldValue', [settlementCompare.oldFormulaVersion]) }} → {{ $t('shiftSettlement.newValue', [settlementCompare.newFormulaVersion]) }}</div>
+      <p class="tiny" data-test="calc-job-settlement-compare-summary">{{ settlementCompare.summary }}</p>
+      <p v-for="(source, i) in settlementCompare.differenceSources" :key="i" class="tiny" data-test="calc-job-settlement-source">· {{ source }}</p>
+      <el-table :data="settlementCompare.differences" size="small" data-test="calc-job-settlement-differences">
+        <el-table-column prop="output" :label="$t('calculationCompare.output')" width="120" />
+        <el-table-column :label="$t('calculationCompare.oldValue')" width="120"><template #default="{ row }">{{ formatValue(row.oldValue) }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.newValue')" width="120"><template #default="{ row }">{{ formatValue(row.newValue) }}</template></el-table-column>
+        <el-table-column :label="$t('calculationCompare.delta')" width="120"><template #default="{ row }">{{ formatValue(row.delta) }}</template></el-table-column>
+      </el-table>
+    </template>
+  </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, VideoPlay } from '@element-plus/icons-vue'
-import { onBeforeRouteLeave } from 'vue-router'
-import { calcJobApi, type CalcJob, type CalcJobInfo, type CalcJobInput, type CalcJobKind, type CalcJobPublication, type CalcJobSnapshot, type CalcResetPeriod, type CalcTrigger, type CSharpScriptCapabilities, type CSharpScriptCheck, type ScriptDiagnosticSpan, type ScriptJobReference, type ScriptLibrary, type ScriptPreviewSample, type ScriptReferenceList } from '../api/calcJobs'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { calculationInsightApi, type CalculationCompareResult, type ShiftSettlement, type ShiftSettlementCompareResult, type ShiftSettlementRecomputeResult } from '../api/calculationInsight'
+import { calcJobApi, type CalcJob, type CalcJobExecution, type CalcJobInfo, type CalcJobInput, type CalcJobKind, type CalcJobPublication, type CalcJobSnapshot, type CalcResetPeriod, type CalcTrigger, type CSharpScriptCapabilities, type CSharpScriptCheck, type ScriptDiagnosticSpan, type ScriptJobReference, type ScriptLibrary, type ScriptPreviewSample, type ScriptReferenceList } from '../api/calcJobs'
 import { scriptSnippets } from '../components/scriptSnippets'
 import { areaApi, deviceApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
@@ -423,6 +519,7 @@ import type { Area, Device, Tag } from '../types'
 import { tr } from '../i18n'
 
 const auth = useAuthStore()
+const router = useRouter()
 const ScriptCodeEditor = defineAsyncComponent(() => import('../components/ScriptCodeEditor.vue'))
 const isScript = (kind: CalcJobKind) => kind === 'Script' || kind === 'CSharp'
 const canEditArea = (areaId: number) => can(auth.user, 'Configure', areaId)
@@ -445,10 +542,14 @@ const libraryForm = ref<{ id: number | null; name: string; source: string; revis
 const references = ref<ScriptReferenceList | null>(null)
 const referencesError = ref(''), referencesJobId = ref<number | null>(null), librariesError = ref(''), devicesError = ref('')
 const rollbackDialog = ref(false), rollbackHistory = ref<CalcJobPublication[]>([])
+const executionsDialog = ref(false), executions = ref<CalcJobExecution[]>([]), executionsJob = ref<CalcJobInfo | null>(null), executionsError = ref('')
 const loading = ref(false), saving = ref(false), readError = ref(''), areasError = ref(''), actionError = ref(''), mutationError = ref(''), editor = ref(false), editing = ref<number | null>(null)
 const snapshotDialog = ref(false), snapshots = ref<CalcJobSnapshot[]>([]), snapshotJob = ref<CalcJob | null>(null), snapshotError = ref('')
 // 复位影响预览：复位只清本周期量（键名以 period 开头的输出），终身累计保持不变。
 const resetDialog = ref(false), resetting = ref(false), resetRow = ref<CalcJobInfo | null>(null)
+const compareOpen = ref(false), comparing = ref(false), compareError = ref(''), compareResult = ref<CalculationCompareResult | null>(null)
+const settlementDialog = ref(false), settlementBusy = ref(false), settlementError = ref(''), settlementJob = ref<CalcJobInfo | null>(null)
+const settlementRows = ref<ShiftSettlement[]>([]), settlementRecompute = ref<ShiftSettlementRecomputeResult | null>(null), settlementCompare = ref<ShiftSettlementCompareResult | null>(null)
 const resetImpact = computed(() => {
   const zeroed: { name: string; value: string }[] = [], kept: { name: string; value: string }[] = []
   for (const [name, value] of Object.entries(resetRow.value?.status?.values ?? {})) (name.startsWith('period') ? zeroed : kept).push({ name, value: formatValue(value) })
@@ -817,6 +918,44 @@ onBeforeRouteLeave(async () => {
   try { await ElMessageBox.confirm(tr('calcJobsView.discardDraft'), tr('calcJobsView.unsavedDraft'), { type: 'warning' }); return true } catch { return false }
 })
 function beforeUnload(event: BeforeUnloadEvent): void { if (dirty()) { event.preventDefault(); event.returnValue = '' } }
+function parseValues(json: string): Record<string, number> {
+  try { return JSON.parse(json) as Record<string, number> } catch { return {} }
+}
+async function compareJob(): Promise<void> {
+  if (comparing.value) return
+  comparing.value = true; compareError.value = ''; compareResult.value = null
+  try {
+    const to = Date.now(), from = to - 3_600_000
+    compareResult.value = await calculationInsightApi.compareJob(editing.value, { ...form, touJson: JSON.stringify(tou.value) }, from, to)
+    compareOpen.value = true
+  } catch (e) { compareError.value = errorMessage(e, tr('calculationCompare.failed')); compareOpen.value = true }
+  finally { if (alive) comparing.value = false }
+}
+async function openSettlements(row: CalcJobInfo): Promise<void> {
+  settlementJob.value = row; settlementError.value = ''; settlementRecompute.value = null; settlementCompare.value = null
+  settlementRows.value = []; settlementDialog.value = true
+  try { settlementRows.value = await calculationInsightApi.settlements(row.job.id) }
+  catch (e) { settlementError.value = errorMessage(e, tr('shiftSettlement.failed')) }
+}
+async function settleCurrent(): Promise<void> {
+  if (!settlementJob.value || settlementBusy.value) return
+  settlementBusy.value = true; settlementError.value = ''
+  try {
+    await calculationInsightApi.settle(settlementJob.value.job.id)
+    settlementRows.value = await calculationInsightApi.settlements(settlementJob.value.job.id)
+  } catch (e) { settlementError.value = errorMessage(e, tr('shiftSettlement.failed')) }
+  finally { if (alive) settlementBusy.value = false }
+}
+async function recomputeSettlement(row: ShiftSettlement): Promise<void> {
+  settlementError.value = ''; settlementRecompute.value = null
+  try { settlementRecompute.value = await calculationInsightApi.recomputeSettlement(row.id) }
+  catch (e) { settlementError.value = errorMessage(e, tr('shiftSettlement.failed')) }
+}
+async function compareSettlement(row: ShiftSettlement): Promise<void> {
+  settlementError.value = ''; settlementCompare.value = null
+  try { settlementCompare.value = await calculationInsightApi.compareSettlement(row.id) }
+  catch (e) { settlementError.value = errorMessage(e, tr('shiftSettlement.failed')) }
+}
 async function save(): Promise<void> {
   if (!configurableAreas.value.some(a => a.id === form.areaId)) { mutationError.value = tr('calcJobsView.areaRequired'); return }
   saving.value = true; mutationError.value = ''
@@ -832,6 +971,11 @@ function applySaved(job: CalcJob, unit: string): void {
   Object.assign(form, { ...empty(), ...job, unit })
   if (isScript(job.kind)) { form.readTags = describeTags(job.readTags); form.writeTags = describeTags(job.writeTags) }
   baseline = fingerprint()
+}
+async function openExecutions(row: CalcJobInfo): Promise<void> {
+  executionsJob.value = row; executions.value = []; executionsError.value = ''; executionsDialog.value = true
+  try { executions.value = await calcJobApi.executions(row.job.id, 30) }
+  catch (e) { executionsError.value = errorMessage(e, tr('designReview2.scriptExecutionFailed')) }
 }
 async function openRollback(): Promise<void> {
   if (editing.value == null) return
@@ -957,4 +1101,5 @@ onBeforeUnmount(() => { alive = false; window.clearTimeout(compileTimer); window
   :global(.calc-editor .el-form-item__label) { width: auto !important; height: auto; padding-bottom: 4px; justify-content: flex-start; }
   :global(.calc-editor .el-form-item__content) { margin-left: 0 !important; min-width: 0; }
 }
+.compare-title { margin: 14px 0 6px; font-weight: 600; }.compare-impact { margin-bottom: 10px; }
 </style>

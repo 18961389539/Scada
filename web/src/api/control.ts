@@ -28,9 +28,25 @@ export interface ControlStep {
   target?: string | null; maxIterations?: number | null; onFailure?: 'stop' | 'continue' | 'goto' | null; onFailureGoto?: string | null
 }
 export interface ControlSequence { id: number; name: string; areaId: number; unitId?: number | null; description: string | null; dualApproval: boolean; revision: number; updatedTs: number; updatedBy: string | null; steps: ControlStep[] }
-export interface ControlStepPass { execution: number; status: string; message?: string | null; startedTs?: number | null; endedTs?: number | null; exitKind?: 'next' | 'then' | 'else' | 'target' | 'fail' | 'join' | null; exitTo?: string | null }
-export interface ControlStepResult { index: number; stepId?: string | null; type?: string; executions?: number; name: string; tagId: number | null; value: number; status: string; message: string | null; startedTs: number | null; endedTs: number | null; exitKind?: 'next' | 'then' | 'else' | 'target' | 'fail' | 'join' | null; exitTo?: string | null; recent?: ControlStepPass[] | null }
-export interface ControlRun { id: number; sequenceId: number; sequenceName: string; areaId: number; status: string; startedTs: number; endedTs: number | null; startedBy: string; approvedBy: string | null; message: string | null; steps: ControlStepResult[]; definition?: ControlStep[] | null }
+export interface ControlStepEvent {
+  ts: number; kind: string; message: string; tagId?: number | null; value?: number | null; readBack?: number | null; readBackText?: string | null
+  commandId?: string | null; outcome?: string | null; actor?: string | null; expression?: string | null; timeoutMs?: number | null
+  exitKind?: string | null; exitTo?: string | null; needsReview: boolean
+}
+export interface ControlStepPass { execution: number; status: string; message?: string | null; startedTs?: number | null; endedTs?: number | null; exitKind?: 'next' | 'then' | 'else' | 'target' | 'fail' | 'join' | null; exitTo?: string | null; events?: ControlStepEvent[] | null; needsFieldCheck?: boolean }
+export interface ControlStepResult {
+  index: number; stepId?: string | null; type?: string; executions?: number; name: string; tagId: number | null; value: number; status: string; message: string | null
+  startedTs: number | null; endedTs: number | null; exitKind?: 'next' | 'then' | 'else' | 'target' | 'fail' | 'join' | null; exitTo?: string | null
+  recent?: ControlStepPass[] | null; events?: ControlStepEvent[] | null; needsFieldCheck?: boolean; continueAuthority?: string | null
+  fieldCheckBy?: string | null; fieldCheckTs?: number | null; fieldCheckResolution?: string | null; fieldCheckNote?: string | null
+}
+export interface ControlRunHandoff {
+  needsFieldCheck: boolean
+  stoppedAt: { index: number; stepId?: string | null; name: string; status: string; message: string | null; continueAuthority?: string | null }[]
+  confirmedActions: { index: number; stepId?: string | null; name: string; commandIds: string[] }[]
+  responsibilityBoundary: string
+}
+export interface ControlRun { id: number; sequenceId: number; sequenceName: string; areaId: number; status: string; startedTs: number; endedTs: number | null; startedBy: string; approvedBy: string | null; message: string | null; steps: ControlStepResult[]; definition?: ControlStep[] | null; handoff?: ControlRunHandoff | null }
 export type ControlSubmission = CommandSubmissionResult & { pending?: boolean; approvalId?: string | null; refusals?: string[] | null }
 
 
@@ -80,6 +96,8 @@ export const controlApi = {
   runs: async (sequenceId?: number, before?: number) => readPage(await http.get<ControlRun[]>('/control/runs', { params: { sequenceId, before } })),
   run: async (id: number) => (await http.get<ControlRun>(`/control/runs/${id}`)).data,
   abort: async (id: number) => http.post(`/control/runs/${id}/abort`),
+  fieldCheck: async (id: number, stepIndex: number, resolution: string, note: string) =>
+    (await http.post(`/control/runs/${id}/field-check`, { stepIndex, resolution, note })).data as { ok: boolean; recorded: boolean; message?: string },
   externalWrites: async (take = 20) => (await http.get<ExternalWrite[]>('/control/external-writes', { params: { take } })).data,
   momentaryLeases: async () => (await http.get<MomentaryLease[]>('/control/momentary-leases')).data,
   audit: async (params: { from?: number; to?: number; areaId?: number | null; category?: string; keyword?: string; page?: number; pageSize?: number }) =>

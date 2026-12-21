@@ -233,6 +233,67 @@ public sealed class AlarmManagementApiTests : IClassFixture<AuthorizationTests.S
     }
 
     [Fact]
+    public async Task OutboxDeliveryStagesAndPersonnelConfirmationStayDistinctFromAlarmAck()
+    {
+        var alarmA = await ActiveAlarmAsync(_site.TagA, null);
+        var marker = "alarm:test:" + Guid.NewGuid().ToString("N");
+        long outboxId;
+        await using (var db = await Runtime().CreateDbContextAsync())
+        {
+            var now = ScadaTime.NowMs();
+            var row = new NotificationOutbox
+            {
+                DedupKey = marker, DeliveryKey = marker, AlarmEventId = alarmA, RouteId = 1, ChannelId = 1, Action = "raise",
+                Status = NotificationOutboxStatus.Sent, Attempts = 1, MaxAttempts = 3, CreatedTs = now, AcceptedTs = now, SentTs = now, FinishedTs = now,
+                MayDuplicate = true
+            };
+            db.NotificationOutbox.Add(row); await db.SaveChangesAsync(); outboxId = row.Id;
+        }
+        var op = await _site.ClientAsync("opA"); var cfg = await _site.ClientAsync("cfgA");
+        // 只有确认报警权限的值班人员可以查看投递记录并做人员确认。
+        Assert.Equal(HttpStatusCode.Forbidden, (await cfg.GetAsync("/api/notification-outbox/recent?take=200")).StatusCode);
+        var recent = await op.GetFromJsonAsync<JsonElement[]>("/api/notification-outbox/recent?take=200");
+        var mine = recent!.Single(x => x.GetProperty("deliveryKey").GetString() == marker);
+        Assert.Equal("Accepted", mine.GetProperty("stage").GetString());
+        Assert.Equal(1, mine.GetProperty("attempts").GetInt32());
+        Assert.True(mine.GetProperty("mayDuplicate").GetBoolean());
+        Assert.False(mine.GetProperty("outcomeUnknown").GetBoolean());
+        Assert.True(mine.GetProperty("acceptedTs").GetInt64() > 0);
+        Assert.Equal(JsonValueKind.Null, mine.GetProperty("confirmedTs").ValueKind);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await cfg.PostAsJsonAsync($"/api/notification-outbox/{outboxId}/confirm", new { note = "配置员无确认权" })).StatusCode);
+        var confirmed = await op.PostAsJsonAsync($"/api/notification-outbox/{outboxId}/confirm", new { note = "已电话确认" });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        var body = await confirmed.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("Confirmed", body.GetProperty("stage").GetString());
+        Assert.Equal("opA", body.GetProperty("confirmedBy").GetString());
+        Assert.True(body.GetProperty("confirmedTs").GetInt64() > 0);
+
+        await using (var db = await Runtime().CreateDbContextAsync())
+        {
+            var alarm = await db.AlarmEvents.AsNoTracking().SingleAsync(x => x.Id == alarmA);
+            Assert.Null(alarm.AckTs); // 人员确认通知不等于报警确认
+            var activity = await db.AlarmActivities.SingleAsync(x => x.AlarmEventId == alarmA && x.Action == "notify-confirm");
+            Assert.Equal("opA", activity.User);
+            Assert.Contains(marker, activity.Note);
+            Assert.Contains("已电话确认", activity.Note);
+            Assert.False(await db.AlarmActivities.AnyAsync(x => x.AlarmEventId == alarmA && x.Action == "ack"));
+        }
+        var confirmAudit = await _site.LastLogAsync(x => x.UserName == "opA" && x.Action == $"人员确认通知 #{outboxId}" && x.TargetType == "NotificationOutbox");
+        Assert.NotNull(confirmAudit);
+        Assert.Contains(marker, confirmAudit!.Details);
+
+        // 报警确认是另一条审计，与人员确认通知分开保留。
+        Assert.Equal(HttpStatusCode.OK, (await op.PostAsJsonAsync($"/api/alarms/{alarmA}/ack", new { note = "现场已处理" })).StatusCode);
+        var alarmAudit = await _site.LastLogAsync(x => x.UserName == "opA" && x.Action == $"报警确认 #{alarmA}" && x.TargetType == "AlarmEvent");
+        Assert.NotNull(alarmAudit);
+        await using var verify = await Runtime().CreateDbContextAsync();
+        Assert.NotNull(await verify.OperationLogs.AsNoTracking().SingleOrDefaultAsync(x => x.Id == confirmAudit.Id));
+        Assert.NotNull((await verify.AlarmEvents.AsNoTracking().SingleAsync(x => x.Id == alarmA)).AckTs);
+        Assert.NotNull((await verify.NotificationOutbox.AsNoTracking().SingleAsync(x => x.Id == outboxId)).ConfirmedTs);
+    }
+
+    [Fact]
     public async Task FailedNotificationsCanBeRetriedPerAreaWithAudit()
     {
         var alarmA = await ActiveAlarmAsync(_site.TagA, null); var alarmB = await ActiveAlarmAsync(_site.TagB, null);

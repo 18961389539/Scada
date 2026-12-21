@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 using Scada.Data.Auditing;
 using Scada.Server.Projects;
@@ -135,7 +136,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
 
     public async Task<ScreenCommandResult> PublishAsync(
         ConfigDbContext db, RuntimeDbContext runtime, int screenId, int revision, int? rollbackToRevision,
-        string? note, string actorName, int? actorUserId, CancellationToken cancellationToken)
+        string? note, string actorName, int? actorUserId, CancellationToken cancellationToken, AccessContext? access = null)
     {
         var text = note?.Trim() ?? "";
         if (text.Length > 500 || rollbackToRevision is not null && text.Length == 0)
@@ -186,7 +187,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         }
         else
         {
-            var publication = await ScreenPublication.PrepareAsync(db, document, screenId, cancellationToken);
+            var publication = await ScreenPublication.PrepareAsync(db, document, screenId, cancellationToken, access: access);
             if (publication.Issues.Count > 0)
                 return ScreenCommandResult.Failed(ScreenCommandError.ValidationFailed, "发布校验未通过", publication.Issues, publication.Warnings, screen);
             warnings = publication.Warnings;

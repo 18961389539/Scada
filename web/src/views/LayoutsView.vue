@@ -158,6 +158,11 @@
         <dl class="card-fields">
           <dt>{{ $t('layoutsView.layout') }}</dt>
           <dd>{{ row.layoutName || stationLayoutLabel(row.layoutId) }}</dd>
+          <dt>{{ $t('hmiVersioning.stationVersion') }}</dt>
+          <dd>
+            <el-tag size="small" :type="stationVersionType(row)" :title="stationVersionTitle(row)" :data-test="`station-version-${row.name}`">{{ stationVersionLabel(row) }}</el-tag>
+            <span v-if="row.expectedLayoutRevision != null || row.loadedLayoutRevision != null" class="tiny"> · {{ $t('hmiVersioning.expectedLoadedShort', [row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—', row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—']) }}</span>
+          </dd>
           <dt>{{ $t('layoutsView.control') }}</dt>
           <dd>
             <el-tag size="small" :type="row.allowControl ? undefined : 'warning'" :class="{ 'tag-quiet': row.allowControl }">{{ row.allowControl ? $t('layoutsView.allow') : $t('layoutsView.monitorOnly') }}</el-tag>
@@ -179,6 +184,12 @@
       </el-table-column>
       <el-table-column prop="description" :label="$t('layoutsView.description')" min-width="160" show-overflow-tooltip />
       <el-table-column :label="$t('layoutsView.layout')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.layoutName || stationLayoutLabel(row.layoutId) }}</template></el-table-column>
+      <el-table-column :label="$t('hmiVersioning.stationVersion')" min-width="170" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tag size="small" :type="stationVersionType(row)" :title="stationVersionTitle(row)" :data-test="`station-version-${row.name}`">{{ stationVersionLabel(row) }}</el-tag>
+          <span v-if="row.expectedLayoutRevision != null || row.loadedLayoutRevision != null" class="tiny station-version-meta">{{ $t('hmiVersioning.expectedLoadedShort', [row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—', row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—']) }}</span>
+        </template>
+      </el-table-column>
       <el-table-column :label="$t('layoutsView.control')" width="90" show-overflow-tooltip>
         <template #default="{ row }">
           <el-tag size="small" :type="row.allowControl ? undefined : 'warning'" :class="{ 'tag-quiet': row.allowControl }">{{ row.allowControl ? $t('layoutsView.allow') : $t('layoutsView.monitorOnly') }}</el-tag>
@@ -517,7 +528,23 @@ import LayoutThumbnail from '../components/console/LayoutThumbnail.vue'
 import LayoutCatalogActions from '../components/console/LayoutCatalogActions.vue'
 import LayoutGeometryTools from '../components/console/LayoutGeometryTools.vue'
 import { useLayoutsView } from '../composables/useLayoutsView'
+import type { HmiWorkstation } from '../api/hmiLayouts'
+import { tr } from '../i18n'
 const { router, rememberPopup, closePopups, lifecycle, quickCreate, layouts, stations, screens, areas, devices, loadError, layoutError, stationError, scopeCatalogError, savedDraft, rememberSavedDraft, actionError, deleteConflict, stationConflict, reloadAfterDeleteConflict, stationsError, screensError, loading, saving, stationSaving, editableKinds, localName, localInvalid, layoutStations, publishedLayouts, screenNames, localStation, localLayout, localReady, localSummaryMessage, layoutSearch, statusFilter, usageFilter, filteredLayouts, resetFilters, monitorSummary, stationsPanel, focusStations, stationLayoutLabel, load, visible, monitorTab, editorAdvanced, toggleAdvancedSettings, layoutSettingsOpen, monitorSettingsOpen, regionPropertiesOpen, issuesOpen, layoutConflict, form, selectedRegionIndex, runtimePreviewVisible, legacyConverted, regionClipboard, copiedFrom, templateKey, templateDocument, previewRatio, setPreviewSize, gridControlVersion, pendingGrid, pendingGridPreview, cancelGridResize, changeGridSize, applyGridResize, applyGeometry, selectedRegion, history, historyIndex, recordHistory, undo, redo, editorShortcut, layoutDirty, recoveries, recoveryError, recoverySavedAt, restoring, discardLocalDraft, restoreLocalDraft, closeLayout, closeStation, edit, reloadSavedDraft, replacePreset, removeMonitor, duplicateMonitor, moveMonitor, pasteIssue, copyRegion, pasteRegion, duplicateRegion, addMonitor, freeCell, addRegion, removeRegion, selectRegion, drag, gridStyle, previewFrameStyle, regionStyle, outOfBounds, regionOverlaps, alarmScope, setAlarmScope, onRegionKind, validScreen, screenLabel, monitorIssues, layoutIssues, draftShapeError, focusIssue, startDrag, startResize, regionKeydown, save, remove, stationVisible, stationForm, editStation, reloadStation, saveStation, removeStation, setLocal, isLocalWorkstation, formatTime, isMobile, layoutTemplateKeys, kinds } = useLayoutsView()
+function stationVersionStatus(row: HmiWorkstation): string { return row.versionStatus || 'unknown' }
+function stationVersionLabel(row: HmiWorkstation): string { return tr(`hmiVersioning.status_${stationVersionStatus(row)}`) }
+function stationVersionType(row: HmiWorkstation): 'success' | 'warning' | 'danger' | 'info' {
+  const status = stationVersionStatus(row)
+  return status === 'inSync' ? 'success' : status === 'downloadFailed' ? 'danger' : status === 'notRestarted' || status === 'topologyChanged' ? 'warning' : 'info'
+}
+function stationVersionTitle(row: HmiWorkstation): string {
+  if (row.expectedLayoutRevision == null && row.loadedLayoutRevision == null) return stationVersionLabel(row)
+  const expected = row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—'
+  const loaded = row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—'
+  const parts = [tr('hmiVersioning.expectedLoaded', [expected, loaded])]
+  if (row.runtimeLoadError) parts.push(row.runtimeLoadError)
+  return parts.join(' · ')
+}
 </script>
 
 <style scoped>
@@ -551,6 +578,7 @@ summary:focus-visible { outline: 2px solid var(--scada-primary); outline-offset:
 .card-fields { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px 12px; margin: 14px 0; font-size: 13px; line-height: 1.6; }
 .card-fields dt { color: var(--scada-text-muted); }.card-fields dd { margin: 0; }
 .station-card-actions, .region-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.station-version-meta { display: block; margin-top: 3px; }
 .station-card-actions :deep(.el-button), .region-actions :deep(.el-button) { margin: 0; }
 .station-card-actions :deep(.el-button) { min-height: 44px; padding-inline: 15px; font-size: 13px; }
 .local-workstation-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px; }

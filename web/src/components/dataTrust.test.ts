@@ -34,4 +34,10 @@ describe('deriveDataTrustState', () => {
   it('坏质量优先于快照未核实', () => {
     expect(deriveDataTrustState({ hasValue: true, quality: 'Bad', unverified: true, connected: true })).toBe('bad-quality')
   })
+
+  it('仿真数据单独成态，过期与坏质量仍优先', () => {
+    expect(deriveDataTrustState({ hasValue: true, quality: 'Good', stale: false, simulated: true, connected: true })).toBe('simulated')
+    expect(deriveDataTrustState({ hasValue: true, quality: 'Good', stale: true, simulated: true, connected: true })).toBe('stale')
+    expect(deriveDataTrustState({ hasValue: true, quality: 'Bad', stale: false, simulated: true, connected: true })).toBe('bad-quality')
+  })
 })

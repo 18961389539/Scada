@@ -36,21 +36,64 @@ Scada 是一套单站点优先的工业监控平台，由以下进程/组件构�
 
 ## 4. 数据流
 
-1. **采集**：`CollectorEngine` 为每台设备创建独立 `DeviceWorker`（独立采集循环与有界命令/读取/探针通道）；驱动返回 `RawTagValue`，经工程量换算后统一产出 `TagValue`（含质量码、时间戳、数据类型、单位、来源 `device:{id}` 与每测点单调递增序号），写入 `IRealtimeCache`、发布到 `IRealtimeBus`，必要时写入 `ICollectorJournal`（网关离线暂存）。
-2. **计算与报警**：`Engine` 订阅总线与缓存——计算测点/脚本计算任务（`CalculationGraph` 在加载时检测循环与缺失依赖）产出 `TagValue`（来源 `calc:{jobId}`）；`AlarmEngine` 按报警规则判定并写运行库；`HistoryWriterService` + `HistorySpool` 将实时值写入历史库（SQLite，按测点编号分文件/表结构由 `SqliteHistoryBackend` 实现），聚合任务由触发器与 `AggregationService` 推进。
+1. **采集**：`CollectorEngine` 为每台设备创建独立 `DeviceWorker`（独立采集循环与有界命令/读取/探针通道）；驱动返回 `RawTagValue`，经工程量换算后由 `TagValueFactory` 统一产出 `TagValue`（含质量码、时间戳、数据类型、单位、来源 `device:{id}`、每测点单调递增序号与工作实例来源代次 `sourceGeneration`），写入 `IRealtimeCache`、发布到 `IRealtimeBus`，必要时写入 `ICollectorJournal`（网关离线暂存）。
+2. **计算与报警**：`Engine` 订阅总线与缓存——计算测点产出 `TagValue`（来源 `calc-tag:{tagId}`），脚本/累加/能耗/运行时长等计算任务产出 `TagValue`（来源 `calc:{jobId}`），两者同样由 `TagValueFactory` 产出并携带运行实例代次与序号；`AlarmEngine` 按报警规则判定并写运行库；`HistoryWriterService` + `HistorySpool` 将实时值写入历史库（SQLite，按测点编号分文件/表结构由 `SqliteHistoryBackend` 实现），聚合任务由触发器与 `AggregationService` 推进。
 3. **控制**：`ControlCommandService` / `ControlWorkflowService` 负责审批（含双人确认）、超时、回执与状态流转（`ControlRequestStatus`）；命令经 `ICollectorControl` 下发到本机 `DeviceWorker` 或经网关中心转发，写入后由 `DeviceWriteVerifier` 回读校验。
 4. **网关**：`Gateway.Host` 在本地运行采集与 `GatewayAgentStore`（Outbox 有序号、容量上限、SHA-256 校验；命令日志支持中断恢复），通过 `Gateway {id}:{token}` 认证头与服务端 `GatewayCenterService` 会话/配置/命令/遥测接口交互。
-5. **脚本**：`Scada.Server` 通过匿名管道拉起 `Scada.ScriptWorker` 进程，先握手再发送编译/执行请求；`ScriptPolicy` 在编译期禁止文件、网络、反射、DllImport 等 API，运行时限制超时、内存与子进程。
-6. **接口与前端**：`Scada.Server` 暴露 `/api/*`（内部 UI，请求/响应头 `X-Scada-Api-Version: 1`，错误为 ProblemDetails + `message`/`issues` 兼容字段）、`/api/v1/*`（外部集成，API Key 认证）与 SignalR `RealtimeHub`（前端单一共享连接 `web/src/realtime/hub.ts`，引用计数订阅与断线重连）。OpenAPI（`/openapi/v1.json`）生成 `web/src/api/contract.ts`，由 `npm run api:types:check` 校验漂移。
+5. **脚本**：`Scada.Server` 通过匿名管道拉起 `Scada.ScriptWorker` 进程，先握手（协议版本、执行器版本）再发送携带策略版本/部署授权的编译/执行请求；`ScriptPolicy` 在编译期禁止文件、网络、反射、DllImport 等 API 并叠加部署额外禁用项，运行时限制超时、内存、子进程、授权串口/写点与工作目录。
+6. **接口与前端**：`Scada.Server` 暴露 `/api/*`（内部 UI，请求/响应头 `X-Scada-Api-Version: 1`，错误为 ProblemDetails + `message`/`issues` 兼容字段）、`/api/v1/*`（外部集成，API Key 认证）与 SignalR `RealtimeHub`（前端单一共享连接 `web/src/realtime/hub.ts`，引用计数订阅与断线重连）；`RealtimeBus` 按报警/界面/历史分通道计量队列深度、最老待处理时间与拒收数，重连后先取带时间戳的 `Snapshot` 对齐最新快照再按水位放行增量（旧连接迟到消息不会让时间回退）。OpenAPI（`/openapi/v1.json`）生成 `web/src/api/contract.ts`，由 `npm run api:types:check` 校验漂移。
+
+
+**单点命令账本、统一追踪与人工核对**
+
+- 本机数值与文本命令共用 `LocalCommandLedger`：`LocalControlCommand` 保存 `PayloadType`（`Number`/`Text`）、`Text` 与 `ContentHash`（数值按 `R` 格式、文本按 UTF-8 的 SHA-256）；迁移前的旧记录类型为空或 `Number` 且无内容标识，按数值解释。相同命令号再次提交时比对操作者（系统账号同时比对来源名）、设备、测点、载荷类型与内容标识，不一致返回 `NotSent` 且不新增下发；已有终态结果直接回放，`Running` 不重发，进程重启或超时由 `LocalCommandLedgerReconciler` 在启动受理请求前/定期收口为 `Unknown`。本机文本写入与数值写入一样经该账本落库后再调用采集器，回读文本 `ReadBackText` 随结果持久化。
+- 网关命令表同样按编号持久去重（含服务账号来源名），受理与回执审计写入 `CommandId`。`GET /api/commands/{id}` 由 `CommandTrackingService` 统一返回 `CommandTrackingStatus`：按编号汇总本机账本、网关命令表、待/已复核 `ControlRequest` 与运行库操作反馈（含接管核对记录），保留管理员或操作者/复核人及测点区域权限；本机与网关结果未知（或无结果的 `Unknown`）时返回 `ManualCheckRequired=true` 与人工核对提示，要求核对现场状态后再决定是否以新命令号重新下发。
+
+**顺控执行时间线与现场核对交接**
+
+顺控每一步把前置条件、已发命令、回读值、反馈条件、超时和退出原因写入持久事件时间线。断线回执丢失、执行中切备、挂牌和反馈迟到会立即取消本步等待并标记为结果未知：停止在原地、不自动续跑、不自动重发，并在运行详情的交接面板列出停在哪一步、哪些动作已确认、谁有权继续。现场核对接口只登记结论与依据，不恢复运行。`ResponsibilityBoundary` 明确上位机仅提出控制请求，必要联锁由设备侧控制逻辑保持，失联后由现场核对并由授权人员发起新命令。
+
+**C# 脚本策略、受限运行与发布审计**
+
+- **受限运行与显式授权**：`Scada:CSharpScripts` 支持 `RunAsUser/RunAsPassword/RunAsDomain`（Windows 下以受限账户启动 Worker，`RequireRestrictedIdentity=true` 时缺配置启动期失败）、`WorkingDirectoryRoot`（每个 Worker 在其下创建独立 `scada-script-<guid>` 工作目录并作为 `TEMP/TMP/HOME`，回收时删除）、`AuthorizedSerialProfiles` 与 `AuthorizedWriteTags`（非空时只允许列出的串口配置与可写测点；Host 在调度前拒绝未授权写点，Worker 在串口调用与请求校验时再次拒绝）。部署时须为受限账户仅授予工作目录、授权串口与必要可执行文件的权限；`/api/calc-jobs/csharp/capabilities` 返回策略版本、执行器版本、身份类型与授权清单。
+- **策略版本、执行器版本与缓存重校验**：`ScriptPolicyIdentity.Compose` 把配置的 `PolicyVersion`、基础策略表版本、额外 `DeniedTypes/DeniedNamespaces`、授权串口/写点组合成有效策略版本；Worker 握手报告其程序集 MVID 作为执行器版本。`CompileCache.Key` 显式包含模板/协议/Core 标识、执行器版本、策略版本、源码与库源码；Host 的 Worker 槽位缓存键与重启判断同样包含策略版本与执行器版本。只改策略（即使源码不变）时旧编译产物不会命中，首次调用必然重新编译并运行策略校验；Host 在策略变化后回收并重建 Worker。
+- **执行隔离、终止原因与版本定位**：`CSharpScriptHost` 对超时（`timeout`/`Timeout`）与进程退出（`worker_exited`/`WorkerExited`）立即回收 Worker 并返回明确分类；`CalcJobEngine` 在 `_gate` 外异步执行脚本，主采集与其它计算任务不受阻塞，失败时错误信息带 `脚本版本 v{PublishedRevision}：…`。成功/失败（含超时、进程退出、策略拒绝、取消、编译错误）都写入运行库 `CalcJobExecutions`（每任务保留最近 50 条），关联 `PublicationId`、`ScriptRevision`、`LibraryVersions`、`PolicyVersion`、`ExecutorVersion`、`TerminationReason`、`ElapsedMs`、`Success` 与 `Error`；`CalcJobStatus` 同步暴露脚本版本、发布版本、终止原因、策略/执行器版本，`GET /api/calc-jobs/{id}/executions` 查询执行记录。
+- **发布审计与回退复核**：配置库 `CalcJobPublications` 除脚本/库源码快照外，记录审批人与审批时间（`POST /api/calc-jobs/{id}/publish?revision=&approver=`，缺省为发布人）、所用脚本库版本快照（名称、修订号、SHA-256 的 JSON）、编译耗时 `CompileMs`、上一个发布版本 `PreviousPublicationId` 与上一个已知可用版本 `PreviousGoodPublicationId`（来自成功执行记录关联的发布版本）。回退会生成新的发布记录并恢复旧脚本/库源码快照及库版本元数据，再次执行的结果与旧版本一致且执行记录按新发布版本可复核；前端发布历史展示审批人/编译耗时/上一可用版本，计算任务页提供“执行记录”对话框。
+
+**计算解释、历史对比与跨夜班结算**
+
+- **计算结果解释**：`CalculationExplanationStore` 保存每个计算测点/任务输出的最新解释快照，并按公式版本保留最近 8 份、异常求值保留最近 20 份。解释包含公式版本（表达式测点取 `CalculationRevision`，任务输出取已发布/定义版本）、公式内容、求值时间与值/质量/仿真，以及每个输入的时间、单位、质量、仿真、年龄、允许有效期、新鲜度与异常原因；`CalculationExplanationService` 沿依赖链补齐上游节点并提供 `/api/calculations/explanations`、`/{tagId}`、`/{tagId}/versions`。三级计算链任一输入过期/坏质量/缺失时，经 `CalculationEvaluator` 逐级传播为 `Uncertain`，最终输出不会继续保持 `Good`，解释页可追到具体异常输入。引擎尚未产生快照（重启后）时按当前配置与实时缓存现场构造。
+- **发布前历史对比**：`CalculationReplayService` 只读历史原始样本，在样本事件时刻按与实时引擎相同的规则重放旧配置与候选配置：表达式测点按依赖拓扑逐节点重算，计算任务支持累加/运行时长/能耗/受限脚本（C# 脚本不支持离线重放）。结果将“新旧输出差异（逐样本变化数、最大/平均偏差）”与“异常输入对下游的影响”分开展示：缺失、坏质量、过期、仿真输入按连续区间列窗，并统计每个受影响下游节点/输出的异常样本数与变化样本数。`POST /api/calculated-tags/compare` 与 `POST /api/calc-jobs/compare` 为前端编辑器的“历史对比”提供数据，不写缓存与现场。
+- **跨午夜班次结算**：`FactoryCalendarService.CalendarVersion` 取自配置库 `SiteOperationsSettings.Revision` 并在实例重建后保持；`CalcJobMath.ShiftWindow(shiftStarts, at, zone)` 以半开时间窗 `[from,to)` 定位包含 `at` 的班次（如 `20:00,08:00` 在次日 02:00 归入前一日 20:00 班次）。结算时 `ShiftSettlementService` 把时区、日历版本、公式版本、任务配置快照、输入样本摘要、样本/异常计数与输出写入运行库 `ShiftSettlements`；重算只使用记录内冻结的时区/日历/配置与同一时间窗，因此同一班次重复重算产量与时间窗一致（工厂日历之后变化不影响已结算班次）。修改任务公式/配置后，`compare` 以同一冻结时间窗与新公式重放，逐输出列出差异并给出字段级差异来源（如系数/脚本变更、配置版本变化、结算后历史输入变化），同时保留异常输入下游影响。
+
+**驱动能力、采集阶段与写后回读约定**
+
+- 驱动能力：每个内置协议在 `DriverCapabilityCatalog` 声明 `DriverCapabilities`（读取上限 `MaxReadRegisters/MaxReadBits/MaxReadBytes`、`MaxReadTags`、文本能力 `SupportsText`、即时读取 `SupportsImmediateRead`、回读延迟窗口 `ReadBackDelayMs`、支持平台 `SupportedPlatforms`），外部插件在 `IDeviceDriverProvider.Capabilities` 声明；`DriverPluginCatalog.Snapshot()` 的每条驱动注册都带能力声明，声明不支持当前平台的插件拒绝加载。`ReadPlanBuilder` 的分块上限、`ConfigurationValidator` 的字符串测点校验与 `TraceabilityAcquisition.SupportsImmediateRead` 均以同一份声明为准。
+- 按设备阶段 P95：`DeviceDiagnostics` 为每台设备分别记录排队（到期/命令入队 → 驱动调用）、传输（`ReadAsync`/`WriteAsync` 调用）、解码（原始值 → 工程量/测点值）与回读（写后回读到拿到反馈，含只读复核窗口）耗时，快照 `metrics.stages` 给出四个阶段 P95 与样本数，同时写入 `scada.collector.stage.duration` 指标（按协议与阶段标记）。
+- 写后只读复核：`DeviceWriteVerifier` 写一次后回读；若驱动声明了 `ReadBackDelayMs`（覆盖 PLC 扫描周期），回读不匹配/质量未到位时只在窗口内重复只读读取，绝不重发写；`CollectorEngine.WriteIdentifiedAsync`/`WriteTextIdentifiedAsync` 与 `LocalCommandLedger`、网关命令把同一条命令编号带到采集任务，复核事件（`CommandReadbackRecheck`）与命令结果沿用原编号。
+- 旧工作实例退出保护：配置变化先停旧 `DeviceWorker`；旧任务卡在 I/O 时进入放弃名单，设备保持 `Stopping`/“旧采集 I/O 尚未退出”状态，不启动新实例，期间写命令与读取请求均以“旧采集 I/O 尚未退出”拒绝并保持写入保护，其他设备继续独立采集；旧任务退出后由 `SweepRetiredWorkers` 触发重建并恢复写入。
+
+**测点值时间与身份约定**
+
+- 时间：`Ts` 是采样时间（系统 UTC 毫秒），用于新鲜度、历史、显示与新旧排序；`SourceTs` 是设备/协议时间戳，仅用于溯源与计算源时间，不参与新旧判断；到达时间由接收侧另行记录（如网关收件箱处理时刻），不写入 `TagValue`，保证同一份样本在各节点身份不变。
+- 身份：`Source`（`device:{id}` / `calc-tag:{tagId}` / `calc:{jobId}`）＋`SourceGeneration`＋`TagId`＋`Sequence` 辨识同一生产者代次内的一份样本。`SourceGeneration` 在采集工作实例/计算运行实例重建后严格递增，重启后的新代次从低序号重新计数仍能正常更新缓存；旧代次迟到值即使时间或序号更大也会被 `TagValueOrdering` 拒绝。
+- 序号：同来源同代次内每测点单调递增，允许跳号（跳号不代表丢数）；同序号只有采样时间更新才接受，完全相同的“来源＋代次＋测点＋序号”视为重复样本。旧版不带这些字段的报文按旧语义兼容（无来源的裸值保持覆盖语义）。
+- 质量异常：缓存配置修订降级与采集路径切换标记 `Uncertain` 都保留原样本的 `Source/SourceGeneration/Sequence`，便于定位来源。
+- 新鲜度与漏边沿：常值点（数值/质量不变）不产生变更事件，由 `SignalRRealtimeBroadcaster` 按 `RealtimeHeartbeatMs` 周期把缓存中时间戳已推进的样本补发给界面校准新鲜度；采样冻结后时间戳不再推进，按 `TagFreshness` 的阈值标记过期。报警通道严格 FIFO，队列溢出拒收时按测点合并记录 `RealtimeMissedEdge`（测点、起止采样时间与条数），供 `AlarmEngine` 按当前缓存值重评以定位可能漏掉的边沿。
+- 报警边沿与监控缺口：`RealtimeBus` 维护仅记录状态变化（值/质量/文本/仿真标志/定义修订）的环形边沿日志（默认 65,536 条），按单调序号回放并暴露 `EdgeEvictedThrough` 淘汰水位；`AlarmEngine` 以独立订阅 `IRealtimeSubscription`（`alarm-engine`，容量/积压/拒收单独计量）消费边沿，按原始采样 `Ts` 顺序评估并限制每轮条数/耗时，使延时报警、暂挂/搁置到期与洪水退出按时执行。订阅拒收且可回放时补放边沿并计入 `EdgesReplayedAfterDrop`；边沿被覆盖或总线不支持回放时写入 `AlarmMonitoringGaps`（丢失序号区间、拒收数、原因、区域与追平闭合说明），追平后闭合；旧式无回放总线仍按缓存当前值重评并保留缺口。引擎诊断与缺口经 `/api/alarms/summary`、`/metrics`（`scada_alarm_engine_*`）、诊断包 `alarms.json` 与健康告警暴露。
+- 报警状态机：`AlarmStateMachine` 以显式转换表定义状态（`Normal/Unack/Acked/RtnUnack`）与事件（`Raise/Recover/Ack/Shelve/Unshelve/ShelveExpire/OutOfService/ReturnToService/EnterStandby/BecomeActive/Restart`）的迁移、效果与拒绝原因；`AlarmEngine` 主备切换/恢复/停用、`AlarmService.AckAsync` 与 `AlarmShelfService` 搁置/到期/解除均经 `Decide`/`DecideMode` 判定。
 
 ## 5. 存储与配置平面
 
-- 三个 SQLite 库：配置库（`config.db`）、运行库、历史库；迁移分别由独立的 EF Core 上下文管理，迁移链基线与 squash 规则见 `docs/quality/migration-baseline.md`，CI 有 EF 模型漂移与迁移条数体检。
+- 三个 SQLite 库：配置库（`config.db`）、运行库、历史库；迁移分别由独立的 EF Core 上下文管理，迁移链基线与 squash 规则见 `docs/quality/migration-baseline.md`。CI 同时有两类不同检查：迁移条数体检（`tools/migration-baseline/analyze.py`）与三个上下文的 EF 模型漂移检查（`has-pending-model-changes`）。三个库有待应用迁移时都先写 `pre-migrate-*` 回滚点；升级/恢复演练与验收清单见 `docs/quality/data-upgrade-drill.md`。
 - 配置分三层（详见 `docs/configuration-planes.md`）：
   1. 部署平面：站点配置文件 `data/appsettings.Site.json`、环境变量、命令行（数据目录、JWT 密钥、监听地址、HA、备份口令等本机项，不进备份）。
   2. 厂级运营组态：配置库（测点/设备、报警规则、画面、计算任务、权限、工厂日历）。
   3. 运行时：运行库与历史库（报警事件、回执、审计、历史数据）。
 - 备份：`BackupService` 打包含清单的完整备份；`tools/Scada.BackupTool` 提供 `verify` / `restore` / `reencrypt`；主备复制与密钥环说明见 `docs/high-availability.md`。
+- 跨库约定：查询不做跨库 `JOIN`/`ATTACH`，分库取数后按稳定 ID 组合；跨库写操作保存阶段进度与可重试标识（审计发件箱 `SourceId` 幂等 + `Attempts/NextAttemptTs`、网关收件箱认领与 `ProcessedThrough`、历史 `(TagId,Ts)` 幂等）。审计发件箱暴露积压条数与最老待投递时间（`AuditOutboxHealthSnapshot.OldestPendingTs`，健康告警与 `/metrics` 的 `scada_audit_outbox_*`）。
+- 工程变更（`ProjectService` / `ProjectPlanner` / `ProjectApplier`）：导出、导入、版本快照与回滚共用“预览 → 校验基准 → 事务应用 → 发布”流程；预览凭据绑定现场基线 SHA、目标包内容、方向与冲突策略，期间任何配置变化都返回 409 要求重新预览。发布结果把“配置已保存”（版本落库）、“运行时已加载”（重载成功）、“网关已应用”（各启用网关已确认当前配置修订）分为三个阶段展示。预览与回滚响应附 `ProjectImpactAnalyzer` 计算的影响面（受影响的可写点、在用配方、运行画面、报警规则、活动批次）；回滚完成后返回 `ProjectRollbackVerification`，核对运行快照版本、设备连接、网关应用状态，并确认站点级监听地址与本机凭据保持原值（部署平面与本机凭据不进入工程包、不被回滚覆盖）。
+- 设备对象模板与行业包（`ObjectTemplateEndpoints` / `ObjectTemplateService` / `IndustryPackService`）：模板文档由测点、报警与面板绑定组成，支持草稿、发布版本、批量实例化（`/api/object-templates/{id}/instantiate`）与按版本升级预览；实例的基线保存在 `ObjectInstanceBaseline`，现场修改（如单台报警阈值）作为本地覆盖，升级出现基线/本地/新版三方差异时必须在预览中显式选择 `keepLocal` 或 `useTemplate`，未选择冲突不能提交。`packs/pump-station` 与 `packs/test-bench` 为示例包，test-bench 含测试台非标设备的 7 个只读寄存器测点（状态、节拍、真空度、流量、判定、故障码、SN）与 3 条报警；行业包清单声明 `source`（`<来源>/<名称>@版本`，必须与版本一致）、`minProductVersion`、附件与 SHA-256，安装/预览响应返回 `pack` 校验结果（来源、版本兼容、校验和与逐附件校验）；重复安装不重复建点，旧版本包不会把已升级的模板草稿降级。`tools/industry-pack/build.py` 可读取附件并生成 `.scadapack` 与校验和，`--verify` 仅校验。
 
 ## 6. 部署形态
 
@@ -82,5 +125,6 @@ python tools/migration-baseline/analyze.py --warn 80
 - `docs/high-availability.md`：主备高可用
 - `docs/history-capacity.md`：历史容量规划
 - `docs/quality/migration-baseline.md`：迁移基线
+- `docs/quality/data-upgrade-drill.md`：三库升级/恢复演练与跨库约定（评审项 41）
 - `docs/quality/operator-diagnostics.md`：运维诊断
 - `docs/quality/baseline-2026-12.md`：构建/测试基线快照

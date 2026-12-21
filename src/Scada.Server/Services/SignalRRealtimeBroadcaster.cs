@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Scada.Core.Interfaces;
+using Scada.Core.Licensing;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Security;
@@ -16,27 +17,35 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
     private readonly IRealtimeBus _bus;
     private readonly IHubContext<RealtimeHub> _hub;
     private readonly RealtimeSubscriptionStore _subscriptions;
+    private readonly IRealtimeCache _cache;
     private readonly ScadaSettings _settings;
     private readonly ILogger<SignalRRealtimeBroadcaster> _logger;
     private readonly IConfigSnapshot _configuration;
     private readonly AccessModelProvider _access;
     private readonly SessionRegistry _sessions;
+    private readonly ILicenseEnforcement? _license;
+    // 每个测点最近一次真正推送给界面的采样时间戳；周期校准时只补发缓存时间戳已推进的常值点。
+    private readonly Dictionary<int, long> _lastSentTs = new();
 
     public SignalRRealtimeBroadcaster(
         IRealtimeBus bus,
         IHubContext<RealtimeHub> hub,
         RealtimeSubscriptionStore subscriptions,
+        IRealtimeCache cache,
         IOptions<ScadaSettings> settings,
         ILogger<SignalRRealtimeBroadcaster> logger,
         IConfigSnapshot configuration,
         AccessModelProvider access,
-        SessionRegistry sessions)
+        SessionRegistry sessions,
+        ILicenseEnforcement? license = null)
     {
         _access = access;
         _sessions = sessions;
+        _license = license;
         _bus = bus;
         _hub = hub;
         _subscriptions = subscriptions;
+        _cache = cache;
         _settings = settings.Value;
         _logger = logger;
         _configuration = configuration;
@@ -44,9 +53,12 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var subscription = _bus.Subscribe(out var reader);
+        // 界面通道允许合并中间值；真正每窗口只保留最新可显示样本由 BuildPayloadsAsync 再做一次。
+        using var subscription = _bus.SubscribeUi(out var reader);
         var buffer = new List<TagValue>();
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(Math.Max(_settings.PushIntervalMs, 100)));
+        var heartbeatMs = Math.Max(_settings.RealtimeHeartbeatMs, 0);
+        var lastHeartbeat = Environment.TickCount64;
 
         try
         {
@@ -55,6 +67,13 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                 while (reader.TryRead(out var value))
                 {
                     buffer.Add(value);
+                }
+
+                var now = Environment.TickCount64;
+                if (heartbeatMs > 0 && now - lastHeartbeat >= heartbeatMs)
+                {
+                    lastHeartbeat = now;
+                    CollectCalibration(buffer);
                 }
 
                 if (buffer.Count == 0)
@@ -79,6 +98,7 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                         }
                     });
 
+                foreach (var value in buffer) TrackSent(value);
                 buffer.Clear();
             }
         }
@@ -93,6 +113,27 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         }
     }
 
+    // 常值点周期校准：采样在持续（缓存时间戳在推进）但数值/质量没变时，总线上没有变更事件。
+    // 按心跳周期把缓存里时间戳已推进的样本补进本窗口，让界面和重连快照之外的长连接也能刷新新鲜度；
+    // 采样冻结后缓存时间戳不再推进，校准自然停止，客户端按 TagFreshness 的阈值标记过期。
+    private void CollectCalibration(List<TagValue> buffer)
+    {
+        var pending = new HashSet<int>();
+        foreach (var value in buffer) pending.Add(value.TagId);
+        foreach (var (tagId, current) in _cache.Snapshot())
+        {
+            if (pending.Contains(tagId)) continue;
+            if (_lastSentTs.TryGetValue(tagId, out var last) && current.Ts <= last) continue;
+            buffer.Add(current);
+        }
+    }
+
+    private void TrackSent(TagValue value)
+    {
+        if (!_lastSentTs.TryGetValue(value.TagId, out var last) || value.Ts > last)
+            _lastSentTs[value.TagId] = value.Ts;
+    }
+
     // 推送前按连接所属用户的当前授权逐条过滤：订阅后被降权、设备换区域，都会立即停止推送。
     // 用"测点 → 订阅连接"的反向索引组织，复杂度从 订阅者 × 变更点 降到 订阅关系数：
     // 原来的写法每个订阅者都要把整个变更集扫一遍，1000 连接 × 每周期 5000 个点就是 500 万次判断。
@@ -100,6 +141,9 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         IReadOnlyList<TagValue> buffer,
         CancellationToken cancellationToken)
     {
+        // 许可处置拒绝监视能力时停止推送（进入受限状态时 LicenseService 也会主动断开已建立的连接；这里是双保险）。
+        if (_license is not null && !_license.Allows(LicenseCapability.Monitoring)) return new();
+
         var model = await _access.GetAsync(cancellationToken);
 
         // 画面只显示最新值，趋势走历史接口。一个推送窗口里同一测点只留最后一条可显示采样。

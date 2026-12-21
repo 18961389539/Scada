@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 const source = readFileSync('src/components/PageState.vue', 'utf8')
 
-describe('PageState 四态契约', () => {
-  it('覆盖加载 / 空 / 错误 / 无权限四种状态', () => {
-    for (const state of ['loading', 'empty', 'error', 'forbidden']) {
+describe('PageState 状态契约', () => {
+  it('覆盖加载 / 空 / 错误 / 无权限 / 失联 / 过期 / 后台刷新', () => {
+    for (const state of ['loading', 'empty', 'error', 'forbidden', 'disconnected', 'stale', 'refreshing']) {
       expect(source).toContain(`state === '${state}'`)
       expect(source).toContain('page-state-${state}')
     }

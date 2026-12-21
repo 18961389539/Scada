@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -66,6 +67,40 @@ public class AlarmEngineIntegrationTests
         await using (var db = runtime.CreateDbContext()) { var alarm = await db.AlarmEvents.SingleAsync(); Assert.Null(alarm.EndTs); Assert.Equal("operator", alarm.AckUser); }
         await engine.StopAsync(default);
     }
+    [Fact]
+    public async Task MissedAlarmEdgeRangeIsLocatedAndTagIsReevaluatedFromLatestCache()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await using (var db = factory.CreateDbContext()) await db.Database.EnsureCreatedAsync();
+        var missed = new RealtimeMissedEdge(1, 1000, 1500, 3, 2000);
+        var bus = new MissedEdgeBus(missed);
+        var cache = new RealtimeCache();
+        var notifier = new Notifier();
+        // 边沿采样已被报警队列拒收，但缓存存有最新值：引擎靠漏边沿区间定位到测点后从缓存重评出报警。
+        cache.Set(new TagValue(1, 15, TagQuality.Good, ScadaTime.NowMs()));
+        using var engine = new AlarmEngine(bus, new Snapshot(), cache, factory, runtime, notifier, NullLogger<AlarmEngine>.Instance);
+        await engine.StartAsync(CancellationToken.None);
+
+        var alarm = await notifier.Raised.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, alarm.RuleId);
+        Assert.Equal(1, engine.MissedEdgeTotal);
+        Assert.Equal(missed, Assert.Single(engine.RecentMissedEdges));
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    private sealed class MissedEdgeBus(RealtimeMissedEdge edge) : IRealtimeBus
+    {
+        private int _drained;
+        public int Backlog => 0;
+        public long DroppedTotal => 0;
+        public void Publish(TagValue value) { }
+        public ChannelReader<TagValue> Subscribe() => Channel.CreateUnbounded<TagValue>().Reader;
+        public IReadOnlyList<RealtimeMissedEdge> DrainMissedEdges() =>
+            Interlocked.Exchange(ref _drained, 1) == 0 ? [edge] : [];
+    }
+
     private sealed class Factory(SqliteConnection connection) : IDbContextFactory<ConfigDbContext>
     {
         public ConfigDbContext CreateDbContext() => new(new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite(connection).Options);

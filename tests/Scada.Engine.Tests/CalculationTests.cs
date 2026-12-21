@@ -125,6 +125,42 @@ public class CalculationTests
     }
 
     [Fact]
+    public async Task CalculatedOutputsCarryIdentityAndRestartedEngineGetsNewGeneration()
+    {
+        var tag = Calc(2, "7"); tag.Unit = "kPa";
+        var snapshot = new Snapshot { Tags = [tag] };
+        var cache = new RealtimeCache(snapshot); using var bus = new RealtimeBus();
+        TagValue first;
+        using (var engine = new CalculatedTagEngine(snapshot, cache, bus, NullLogger<CalculatedTagEngine>.Instance))
+        {
+            await engine.TickAsync(1200);
+            first = cache.Get(2)!;
+            Assert.Equal(TagQuality.Good, first.Quality);
+            Assert.Equal(tag.DataType, first.DataType);
+            Assert.Equal("kPa", first.Unit);
+            Assert.Equal("calc-tag:2", first.Source);
+            Assert.NotNull(first.SourceGeneration);
+            Assert.Equal(1, first.Sequence);
+
+            await engine.TickAsync(2200);
+            var second = cache.Get(2)!;
+            Assert.Equal(first.SourceGeneration, second.SourceGeneration);
+            Assert.Equal(2, second.Sequence);
+        }
+
+        // 重启后的新引擎实例：新代次、低序号从 1 重新开始也能正常更新缓存（跳过旧代次）。
+        using (var restarted = new CalculatedTagEngine(snapshot, cache, bus, NullLogger<CalculatedTagEngine>.Instance))
+        {
+            await restarted.TickAsync(3200);
+            var updated = cache.Get(2)!;
+            Assert.NotEqual(first.SourceGeneration, updated.SourceGeneration);
+            Assert.Equal(1, updated.Sequence);
+            Assert.Equal(TagQuality.Good, updated.Quality);
+            Assert.Equal(7, updated.Value);
+        }
+    }
+
+    [Fact]
     public async Task OneArithmeticFailureDoesNotStopOtherCalculationsAndDisabledRevisionCannotRemainGood()
     {
         var broken = Calc(2, "1/0"); var good = Calc(3, "7"); var snapshot = new Snapshot { Tags = [broken, good] };

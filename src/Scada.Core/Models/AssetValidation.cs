@@ -30,6 +30,7 @@ public static class AssetValidation
         if (!Enum.IsDefined(order.Type) || !Enum.IsDefined(order.Priority) || !Enum.IsDefined(order.Status)) return "工单类型、优先级或状态无效";
         if (order.Description.Length > 2000 || order.Resolution.Length > 2000) return "工单描述或处理结果过长（最多 2000 个字符）";
         if (order.Assignee.Length > 100 || order.Reporter.Length > 100) return "负责人或报修人过长（最多 100 个字符）";
+        if (order.FaultCode.Length > 64) return "故障码过长（最多 64 个字符）";
         if (order.PlannedStartTs is long start && order.PlannedEndTs is long end && end < start) return "计划结束时间不能早于计划开始时间";
         if (order.DowntimeMinutes is < 0 or > 100000) return "停机分钟数须为 0～100000";
         return null;

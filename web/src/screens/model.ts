@@ -134,7 +134,7 @@ export interface ScreenRefs {
 }
 export interface ScreenSummary { id: number; name: string; areaId?: number | null; folderId?: number | null; revision: number; publishedRevision: number | null; updatedTs: number; updatedBy: string; hasDraftChanges: boolean; layoutCount?: number; layoutNames?: string[]; publishedBy?: string | null; publishedTs?: number | null; refs?: ScreenRefs | null }
 export interface ScreenDetail extends ScreenSummary { document: ScreenDocument; requiresRepublish?: boolean; message?: string | null }
-export interface ScreenIssue { nodeId: string; message: string }
+export interface ScreenIssue { nodeId: string; message: string; category?: string | null }
 export const palette: { type: NodeType; label: string }[] = PALETTE_ORDER.map(type => ({ type, label: tr(NODE_SPECS[type].labelKey) }))
 export function emptyDocument(): ScreenDocument { return { schemaVersion: 1, width: 1200, height: 720, background: '#101b2d', nodes: [] } }
 

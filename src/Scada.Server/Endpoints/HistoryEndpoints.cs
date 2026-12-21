@@ -11,6 +11,8 @@ using HistoryValue = Scada.Core.Models.HistoryValue;
 namespace Scada.Server.Endpoints;
 
 public sealed record HistorySnapshotItem(int TagId, double? Value, TagQuality? Quality, long? SourceTs, string? Error, string? Text = null, bool Simulated = false);
+public sealed record HistoryRangeResponse(string Resolution, bool Downsampled, int PointLimit, IReadOnlyList<HistorySeries> Series, IReadOnlyList<HistoryGap> Gaps, IReadOnlyList<HistoryHoldEvidence>? Holds = null);
+public sealed record HistorySnapshotResponse(long Ts, int Found, IReadOnlyList<HistorySnapshotItem> Items);
 
 public static class HistoryEndpoints
 {
@@ -36,7 +38,7 @@ public static class HistoryEndpoints
                 return EndpointHelpers.BadRequest("单次最多查询 50 个测点");
             }
 
-            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "查询历史") is { } denied) return denied;
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "查询历史") is { } denied) return denied;
 
             var toMs = EndpointHelpers.ParseTime(to, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromHours(1).TotalMilliseconds);
@@ -58,29 +60,39 @@ public static class HistoryEndpoints
                     return EndpointHelpers.BadRequest("原始数据查询区间不能超过 6 小时，请缩小框选范围");
                 }
                 var raw = await queryService.QueryRawExactResultAsync(ids, fromMs, toMs, cancellationToken);
-                return Results.Ok(new
-                {
-                    resolution = raw.Resolution.ToString(),
-                    downsampled = raw.Downsampled,
-                    pointLimit = raw.PointLimit,
-                    series = raw.Series,
-                    gaps = raw.Gaps ?? []
-                });
+                return Results.Ok(new HistoryRangeResponse(raw.Resolution.ToString(), raw.Downsampled, raw.PointLimit, raw.Series, raw.Gaps ?? [], raw.Holds ?? []));
             }
 
             var result = await queryService.QueryAsync(
                 ids, fromMs, toMs, cancellationToken, HistoryDownsampler.DefaultMaxPoints);
-            return Results.Ok(new
-            {
-                resolution = result.Resolution.ToString(),
-                downsampled = result.Downsampled,
-                pointLimit = result.PointLimit,
-                series = result.Series,
-                gaps = result.Gaps ?? []
-            });
-        });
+            return Results.Ok(new HistoryRangeResponse(result.Resolution.ToString(), result.Downsampled, result.PointLimit, result.Series, result.Gaps ?? [], result.Holds ?? []));
+        }).Produces<HistoryRangeResponse>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
 
         // 历史复盘：返回指定时刻之前每个测点的最后一条原始采样，用于还原整幅运行画面。
+        // 原始与小时汇总对账：同一工厂时区小时边界逐桶比较，返回不一致桶及差异原因。
+        app.MapGet("/api/history/reconcile", async (
+            string? tagIds,
+            string? from,
+            string? to,
+            HttpContext http,
+            HistoryQueryService queryService,
+            CancellationToken cancellationToken) =>
+        {
+            var ids = EndpointHelpers.ParseIds(tagIds);
+            if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
+            if (ids.Length > 50) return EndpointHelpers.BadRequest("单次最多查询 50 个测点");
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "对账历史") is { } denied) return denied;
+            var toMs = EndpointHelpers.ParseTime(to, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromHours(24).TotalMilliseconds);
+            if (toMs < fromMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
+            if (toMs - fromMs > (long)TimeSpan.FromDays(31).TotalMilliseconds) return EndpointHelpers.BadRequest("对账区间不能超过 31 天");
+            return Results.Ok(await queryService.ReconcileHourlyAsync(ids, fromMs, toMs, cancellationToken));
+        }).Produces<HistoryReconcileReport>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .WithSummary("Reconcile raw samples with hourly aggregates on identical hour boundaries");
+
         app.MapGet("/api/history/snapshot", async (
             string? tagIds,
             long? ts,
@@ -96,8 +108,8 @@ public static class HistoryEndpoints
             var requested = EndpointHelpers.ParseIds(tagIds);
             if (requested.Length > 300) return EndpointHelpers.BadRequest("单次最多还原 300 个测点");
             var access = await http.GetAccessAsync();
-            var visible = requested.Where(id => access.CanTag(Permission.View, id)).ToArray();
-            if (visible.Length == 0) return Results.Ok(new { ts = at, found = 0, items = Array.Empty<HistorySnapshotItem>() });
+            var visible = requested.Where(id => access.AllowsTag(AccessResource.History, AccessAction.Playback, id)).ToArray();
+            if (visible.Length == 0) return Results.Ok(new HistorySnapshotResponse(at, 0, Array.Empty<HistorySnapshotItem>()));
 
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
             var tags = await db.Tags.AsNoTracking()
@@ -117,8 +129,10 @@ public static class HistoryEndpoints
                     ? new HistorySnapshotItem(tag.Id, null, null, null, "该时刻之前没有历史数据")
                     : new HistorySnapshotItem(tag.Id, row.Value, row.Quality, row.Ts, null, row.Text, row.Simulated);
             }).OrderBy(x => x.TagId).ToArray();
-            return Results.Ok(new { ts = at, found = values.Count, items });
-        }).WithSummary("Restore the last historical sample of each tag before a timestamp");
+            return Results.Ok(new HistorySnapshotResponse(at, values.Count, items));
+        }).Produces<HistorySnapshotResponse>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .WithSummary("Restore the last historical sample of each tag before a timestamp");
         app.MapGet("/api/history/analysis", async (
             string? tagIds,
             string? from,
@@ -131,7 +145,7 @@ public static class HistoryEndpoints
             var ids = EndpointHelpers.ParseIds(tagIds);
             if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
             if (ids.Length > 20) return EndpointHelpers.BadRequest("单次最多分析 20 个测点");
-            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "查询历史分析") is { } denied) return denied;
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "查询历史分析") is { } denied) return denied;
             await using (var db = await factory.CreateDbContextAsync(cancellationToken))
             {
                 if (await db.Tags.AsNoTracking().AnyAsync(x => ids.Contains(x.Id) && x.DataType == TagDataType.String, cancellationToken))
@@ -143,14 +157,15 @@ public static class HistoryEndpoints
             if (toMs < fromMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
             if (toMs - fromMs > (long)TimeSpan.FromHours(24).TotalMilliseconds) return EndpointHelpers.BadRequest("历史分析区间不能超过 24 小时");
 
-            var raw = await queryService.QueryRawExactAsync(ids, fromMs, toMs, cancellationToken);
-            var analyzed = HistoryAnalysis.Analyze(raw, fromMs, toMs).ToDictionary(x => x.TagId);
+            var raw = await queryService.QueryRawExactResultAsync(ids, fromMs, toMs, cancellationToken);
+            var gaps = raw.Gaps ?? [];
+            var analyzed = HistoryAnalysis.Analyze(raw.Series, fromMs, toMs, gaps: gaps, holds: raw.Holds).ToDictionary(x => x.TagId);
             var tags = ids.Select(id => analyzed.TryGetValue(id, out var item)
                 ? item
                 : new HistoryTagAnalysis(id, 0, 0, toMs - fromMs, 0, 0, null, null, null, 0, [], false)).ToList();
-            var gaps = HistoryGapFinder.FromSeries(raw, fromMs, toMs, HistoryResolution.Raw);
-            return Results.Ok(new HistoryAnalysisResult(fromMs, toMs, nameof(HistoryResolution.Raw), tags, gaps));
-        });
+            return Results.Ok(new HistoryAnalysisResult(fromMs, toMs, nameof(HistoryResolution.Raw), tags, gaps, raw.Holds ?? []));
+        }).Produces<HistoryAnalysisResult>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden);
 
         app.MapGet("/api/history/drift", async (
             string? tagIds,
@@ -167,7 +182,7 @@ public static class HistoryEndpoints
             var ids = EndpointHelpers.ParseIds(tagIds);
             if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
             if (ids.Length > 20) return EndpointHelpers.BadRequest("单次最多分析 20 个测点");
-            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "查询趋势漂移") is { } denied) return denied;
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "查询趋势漂移") is { } denied) return denied;
             await using (var db = await factory.CreateDbContextAsync(cancellationToken))
             {
                 if (await db.Tags.AsNoTracking().AnyAsync(x => ids.Contains(x.Id) && x.DataType == TagDataType.String, cancellationToken))
@@ -195,7 +210,7 @@ public static class HistoryEndpoints
             var ids = EndpointHelpers.ParseIds(tagIds);
             if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
             if (ids.Length > 20) return EndpointHelpers.BadRequest("单次最多分析 20 个测点");
-            if (await EndpointHelpers.RequireTagsAsync(http, ids, Permission.View, "校验趋势漂移") is { } denied) return denied;
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "校验趋势漂移") is { } denied) return denied;
             await using (var db = await factory.CreateDbContextAsync(cancellationToken))
             {
                 if (await db.Tags.AsNoTracking().AnyAsync(x => ids.Contains(x.Id) && x.DataType == TagDataType.String, cancellationToken))

@@ -13,19 +13,31 @@ public static class HistoryAnalysis
         IReadOnlyList<HistorySeries> series,
         long from,
         long to,
-        int maxIntervals = MaxQualityIntervals)
+        int maxIntervals = MaxQualityIntervals,
+        IReadOnlyList<HistoryGap>? gaps = null,
+        IReadOnlyList<HistoryHoldEvidence>? holds = null)
     {
         if (to <= from) return [];
-        return series.Select(item => AnalyzeTag(item, from, to, maxIntervals)).ToList();
+        return series.Select(item => AnalyzeTag(item, from, to, maxIntervals, gaps, holds)).ToList();
     }
 
-    private static HistoryTagAnalysis AnalyzeTag(HistorySeries series, long from, long to, int maxIntervals)
+    private static HistoryTagAnalysis AnalyzeTag(HistorySeries series, long from, long to, int maxIntervals,
+        IReadOnlyList<HistoryGap>? gaps = null, IReadOnlyList<HistoryHoldEvidence>? holds = null)
     {
         var points = series.Points.Where(p => p.Ts >= from && p.Ts <= to).OrderBy(p => p.Ts).ToList();
         var span = to - from;
         if (points.Count == 0)
         {
-            return new HistoryTagAnalysis(series.TagId, 0, 0, span, 0, 0, null, null, null, 0, [], false);
+            // 仅变化归档在区间内可能没有任何新采样：由保持证据折算有效覆盖，而不是当作完全无数据。
+            var held = holds?.Where(h => h.TagId == series.TagId && h.To > h.From).ToList();
+            if (held is null || held.Count == 0)
+                return new HistoryTagAnalysis(series.TagId, 0, 0, span, 0, 0, null, null, null, 0, [], false);
+            var heldMs = held.Sum(h => h.To - h.From);
+            var heldWeighted = held.Sum(h => h.Value * (h.To - h.From));
+            return new HistoryTagAnalysis(series.TagId, 0, 0, span, heldMs, Math.Round(heldMs * 100d / span, 2),
+                heldMs == 0 ? null : Math.Round(heldWeighted / heldMs, 4),
+                Math.Round(held.Min(h => h.Value), 4), Math.Round(held.Max(h => h.Value), 4),
+                Math.Round(heldWeighted / 3_600_000d, 4), [], false);
         }
 
         var intervals = new List<HistoryQualityInterval>();
@@ -67,6 +79,26 @@ public static class HistoryAnalysis
             max = max is double hi ? Math.Max(hi, point.Value) : point.Value;
         }
 
+        // 失联、拒收、暂存丢弃与缺失区间不是有效保持时间：从有效时长/积分中扣除，避免恒定值把断线算成有效覆盖。
+        if (gaps is { Count: > 0 } && goodMs > 0)
+        {
+            var windows = MergeWindows(gaps
+                .Where(gap => (gap.TagId is null || gap.TagId == series.TagId)
+                    && gap.Kind is HistoryGapKind.Disconnected or HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Missing)
+                .Select(gap => (Math.Max(gap.From, from), Math.Min(gap.To, to)))
+                .Where(pair => pair.Item2 > pair.Item1));
+            var holdPoints = points.Where(p => p.Quality == TagQuality.Good && !p.Simulated).OrderBy(p => p.Ts).ToList();
+            foreach (var (start, end) in windows)
+            {
+                var length = Math.Min(end, to) - Math.Max(start, from);
+                if (length <= 0 || goodMs <= 0) continue;
+                var held = holdPoints.LastOrDefault(p => p.Ts <= start) ?? holdPoints.FirstOrDefault();
+                var deduct = Math.Min(length, goodMs);
+                goodMs -= deduct;
+                if (held is not null) weighted -= held.Value * deduct;
+            }
+        }
+
         double? stdDev = null, slopePerHour = null, maxRatePerMinute = null;
         if (goodPoints.Count > 1)
         {
@@ -106,6 +138,19 @@ public static class HistoryAnalysis
             slopePerHour is double slope ? Math.Round(slope, 4) : null,
             maxRatePerMinute is double rateValue ? Math.Round(rateValue, 4) : null);
     }
+    private static List<(long From, long To)> MergeWindows(IEnumerable<(long From, long To)> windows)
+    {
+        var ordered = windows.OrderBy(x => x.From).ThenBy(x => x.To).ToList();
+        var merged = new List<(long From, long To)>();
+        foreach (var window in ordered)
+        {
+            if (merged.Count > 0 && window.From <= merged[^1].To)
+                merged[^1] = (merged[^1].From, Math.Max(merged[^1].To, window.To));
+            else merged.Add(window);
+        }
+        return merged;
+    }
+
     // 官方越限时长：只统计非仿真 Good 保持段，口径与均值/可用时间一致。
     public static (long BelowMs, long AboveMs) OfficialLimitDurations(IReadOnlyList<HistoryPoint> points, long to, double? lowerLimit, double? upperLimit)
     {

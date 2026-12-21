@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "schemaVersion": 1,
   "minProductVersion": "2026.12",
+  "source": "scada-samples/pump-station@1.0.0",
   "dependencies": [],
   "checksum": ""
 }

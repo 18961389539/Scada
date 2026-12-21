@@ -1,0 +1,195 @@
+{
+  "family": "modbus",
+  "note": "脱敏样本：站号 1、站号 4 与寄存器地址均为合成数据，不对应任何现场设备。hex 字段空白仅为便于阅读。",
+  "samples": [
+    {
+      "id": "tcp-read-holding-float-cdab-engineering",
+      "protocol": "ModbusTcp",
+      "description": "保持寄存器 100 起 2 个寄存器为 Float，线序 CDAB（低字在前），换算系数 1。",
+      "request": "0001 0000 0006 01 03 00 64 00 02",
+      "response": "0001 0000 0007 01 03 04 00 00 42 CF",
+      "expect": {
+        "transactionId": 1,
+        "unitId": 1,
+        "function": 3,
+        "startAddress": 100,
+        "quantity": 2,
+        "registerHex": "000042CF",
+        "values": [
+          { "name": "outletTemp", "registerOffset": 0, "type": "Float", "byteOrder": "CDAB", "raw": 103.5, "scale": 1, "offset": 0, "engineering": 103.5 }
+        ]
+      }
+    },
+    {
+      "id": "tcp-read-holding-uint32-abcd-scale",
+      "protocol": "ModbusTcp",
+      "description": "保持寄存器 200 起 2 个寄存器为 UInt32（ABCD），同一块按偏移 1 读低字得到 UInt16，验证寄存器拼接与偏移。",
+      "request": "0002 0000 0006 01 03 00 C8 00 02",
+      "response": "0002 0000 0007 01 03 04 00 00 30 39",
+      "expect": {
+        "transactionId": 2,
+        "unitId": 1,
+        "function": 3,
+        "startAddress": 200,
+        "quantity": 2,
+        "registerHex": "00003039",
+        "values": [
+          { "name": "energyTotal", "registerOffset": 0, "type": "UInt32", "byteOrder": "ABCD", "raw": 12345, "scale": 0.01, "offset": 0, "engineering": 123.45 },
+          { "name": "energyLowWord", "registerOffset": 1, "type": "UInt16", "byteOrder": "ABCD", "raw": 12345, "scale": 0.1, "offset": 0, "engineering": 1234.5 }
+        ]
+      }
+    },
+    {
+      "id": "tcp-read-holding-int16-and-bool-offset",
+      "protocol": "ModbusTcp",
+      "description": "寄存器 10 为 Int16 -1，寄存器 11 为 Bool（取低字节 bit0）；验证负数与同一块内不同偏移。",
+      "request": "0003 0000 0006 01 03 00 0A 00 02",
+      "response": "0003 0000 0007 01 03 04 FF FF 00 01",
+      "expect": {
+        "transactionId": 3,
+        "unitId": 1,
+        "function": 3,
+        "startAddress": 10,
+        "quantity": 2,
+        "registerHex": "FFFF0001",
+        "values": [
+          { "name": "temperatureRaw", "registerOffset": 0, "type": "Int16", "byteOrder": "ABCD", "raw": -1, "scale": 0.1, "offset": -40, "engineering": -40.1 },
+          { "name": "pumpRun", "registerOffset": 1, "type": "Bool", "byteOrder": "ABCD", "raw": 1, "scale": 1, "offset": 0, "engineering": 1 }
+        ]
+      }
+    },
+    {
+      "id": "tcp-read-coils-packed",
+      "protocol": "ModbusTcp",
+      "description": "读线圈 0 起 4 点：状态字节 0x05，LSB 优先，coil0=1、coil1=0、coil2=1、coil3=0。",
+      "request": "0004 0000 0006 01 01 00 00 00 04",
+      "response": "0004 0000 0004 01 01 01 05",
+      "expect": {
+        "transactionId": 4,
+        "unitId": 1,
+        "function": 1,
+        "startAddress": 0,
+        "quantity": 4,
+        "bitBlockHex": "05",
+        "bits": [
+          { "bitOffset": 0, "value": true },
+          { "bitOffset": 1, "value": false },
+          { "bitOffset": 2, "value": true },
+          { "bitOffset": 3, "value": false }
+        ]
+      }
+    },
+    {
+      "id": "tcp-read-holding-string",
+      "protocol": "ModbusTcp",
+      "description": "保持寄存器 300 起 2 个寄存器拼成 ASCII 文本 ABCD（每寄存器高字节在前）。",
+      "request": "0005 0000 0006 01 03 01 2C 00 02",
+      "response": "0005 0000 0007 01 03 04 41 42 43 44",
+      "expect": {
+        "transactionId": 5,
+        "unitId": 1,
+        "function": 3,
+        "startAddress": 300,
+        "quantity": 2,
+        "registerHex": "41424344",
+        "text": "ABCD"
+      }
+    },
+    {
+      "id": "tcp-read-exception-illegal-address",
+      "protocol": "ModbusTcp",
+      "description": "读地址 1 的 1 个寄存器，从站返回异常码 0x02（非法数据地址）。",
+      "request": "0006 0000 0006 01 03 00 01 00 01",
+      "response": "0006 0000 0003 01 83 02",
+      "expect": {
+        "transactionId": 6,
+        "unitId": 1,
+        "function": 3,
+        "startAddress": 1,
+        "quantity": 1,
+        "exceptionCode": 2
+      }
+    },
+    {
+      "id": "rtu-read-holding-uint16",
+      "protocol": "ModbusRtu",
+      "description": "RTU 读保持寄存器 100 的 1 个字 0x3039（12345），换算系数 0.1 → 1234.5；帧尾为 CRC16。",
+      "request": "01 03 00 64 00 01 C5 D5",
+      "response": "01 03 02 30 39 6C 56",
+      "expect": {
+        "station": 1,
+        "function": 3,
+        "startAddress": 100,
+        "quantity": 1,
+        "registerHex": "3039",
+        "values": [
+          { "name": "voltage", "registerOffset": 0, "type": "UInt16", "byteOrder": "ABCD", "raw": 12345, "scale": 0.1, "offset": 0, "engineering": 1234.5 }
+        ]
+      }
+    },
+    {
+      "id": "rtu-read-holding-float-cdab",
+      "protocol": "ModbusRtu",
+      "description": "RTU 读保持寄存器 100 起 2 个寄存器为 Float，线序 CDAB。",
+      "request": "01 03 00 64 00 02 85 D4",
+      "response": "01 03 04 00 00 42 CF 8A C7",
+      "expect": {
+        "station": 1,
+        "function": 3,
+        "startAddress": 100,
+        "quantity": 2,
+        "registerHex": "000042CF",
+        "values": [
+          { "name": "outletTemp", "registerOffset": 0, "type": "Float", "byteOrder": "CDAB", "raw": 103.5, "scale": 1, "offset": 0, "engineering": 103.5 }
+        ]
+      }
+    },
+    {
+      "id": "rtu-write-single-register",
+      "protocol": "ModbusRtu",
+      "description": "RTU 写单个保持寄存器 100 为 0x1234，应答原样回显。",
+      "request": "01 06 00 64 12 34 C5 62",
+      "response": "01 06 00 64 12 34 C5 62",
+      "expect": {
+        "station": 1,
+        "function": 6,
+        "address": 100,
+        "writeValue": 4660
+      }
+    },
+    {
+      "id": "ascii-read-holding-uint16",
+      "protocol": "ModbusAscii",
+      "description": "ASCII 读保持寄存器 100 的 1 个字 0x3039，LRC 校验：请求 0x97、应答 0x91。",
+      "requestText": ":01030064000197\r\n",
+      "responseText": ":010302303991\r\n",
+      "expect": {
+        "station": 1,
+        "function": 3,
+        "startAddress": 100,
+        "quantity": 1,
+        "registerHex": "3039",
+        "values": [
+          { "name": "voltage", "registerOffset": 0, "type": "UInt16", "byteOrder": "ABCD", "raw": 12345, "scale": 0.1, "offset": 0, "engineering": 1234.5 }
+        ]
+      }
+    },
+    {
+      "id": "rtu-over-tcp-read-holding-uint16",
+      "protocol": "ModbusRtuOverTcp",
+      "description": "RTU over TCP：TCP 承载的仍是带 CRC 的 RTU 帧，无 MBAP 头。",
+      "request": "01 03 00 64 00 01 C5 D5",
+      "response": "01 03 02 30 39 6C 56",
+      "expect": {
+        "station": 1,
+        "function": 3,
+        "startAddress": 100,
+        "quantity": 1,
+        "registerHex": "3039",
+        "values": [
+          { "name": "voltage", "registerOffset": 0, "type": "UInt16", "byteOrder": "ABCD", "raw": 12345, "scale": 0.1, "offset": 0, "engineering": 1234.5 }
+        ]
+      }
+    }
+  ]
+}

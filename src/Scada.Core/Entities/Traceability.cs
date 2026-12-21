@@ -10,6 +10,7 @@ public enum TraceabilityScanTerminator { CrLf = 0, Lf = 1, Cr = 2 }
 public enum TraceabilityScanEncoding { Utf8 = 0, Ascii = 1 }
 public enum TraceabilityOutcome { NotEvaluated = 0, Passed = 1, Failed = 2, Unknown = 3 }
 public enum TraceabilityRunKind { Normal = 0, Rework = 1, Retest = 2 }
+public enum TraceabilityAttemptKind { Capture = 0, Retry = 1, ReplyRetry = 2, Rework = 3, Retest = 4 }
 public enum TraceabilityFailureKind
 {
     None = 0,
@@ -44,6 +45,8 @@ public sealed class TraceabilityJob : IAuditedEntity
     public string Name { get; set; } = "";
     public bool Enabled { get; set; }
     public int TriggerTagId { get; set; }
+    // 可选工位循环号/设备事务号寄存器：同循环重试复用原记录，新循环（含返工）追加。
+    public int? CycleTagId { get; set; }
     public TraceabilitySnSource SnSource { get; set; }
     public TraceabilitySnFormat SnFormat { get; set; }
     public string SnTagIdsJson { get; set; } = "[]";
@@ -83,6 +86,11 @@ public sealed class TraceabilityRecord
     public int AreaId { get; set; }
     public string JobName { get; set; } = "";
     public string Sn { get; set; } = "";
+    // 原始 SN 与规范化结果分列保留；带前导零或超长 SN 走文本路径，不转数值。
+    public string RawSn { get; set; } = "";
+    public string NormalizedSn { get; set; } = "";
+    public string SnPath { get; set; } = "";
+    public string CycleNo { get; set; } = "";
     public long Ts { get; set; }
     public long? SampledTs { get; set; }
     public string ValuesJson { get; set; } = "[]";
@@ -103,6 +111,16 @@ public sealed class TraceabilityAttempt
     public int AreaId { get; set; }
     public int? DeviceId { get; set; }
     public string? Sn { get; set; }
+    public string RawSn { get; set; } = "";
+    public string NormalizedSn { get; set; } = "";
+    public string SnPath { get; set; } = "";
+    public string CycleNo { get; set; } = "";
+    public TraceabilityAttemptKind Kind { get; set; }
+    public Guid? RetryOfAttemptId { get; set; }
+    public long? RetryOfRecordId { get; set; }
+    public long? RecordId { get; set; }
+    public int RetryCount { get; set; }
+    public string Reason { get; set; } = "";
     public long StartedTs { get; set; }
     public long? ClosedTs { get; set; }
     public int Reply { get; set; }
@@ -118,6 +136,8 @@ public sealed class TraceabilityPendingScan
 {
     public int JobId { get; set; }
     public string Sn { get; set; } = "";
+    public string RawSn { get; set; } = "";
+    public string? CycleNo { get; set; }
     public long ExpiresTs { get; set; }
     public long Revision { get; set; }
     public TraceabilityRunKind RunKind { get; set; }
@@ -134,6 +154,7 @@ public sealed class TraceabilityScanEvent
     public string JobName { get; set; } = "";
     public int AreaId { get; set; }
     public string Sn { get; set; } = "";
+    public string? CycleNo { get; set; }
     public TraceabilityScanEventKind Kind { get; set; }
     public TraceabilityRunKind RunKind { get; set; }
     public long Ts { get; set; }
@@ -158,6 +179,9 @@ public sealed class TraceabilityManualRecord
     public int AreaId { get; set; }
     public string JobName { get; set; } = "";
     public string Sn { get; set; } = "";
+    public string RawSn { get; set; } = "";
+    public string NormalizedSn { get; set; } = "";
+    public string? CycleNo { get; set; }
     public long Ts { get; set; }
     public string ValuesJson { get; set; } = "[]";
     public TraceabilityOutcome Outcome { get; set; }

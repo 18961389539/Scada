@@ -1,0 +1,70 @@
+{
+  "family": "mqtt-sparkplug",
+  "note": "脱敏样本：MQTT 通用载荷与 Sparkplug B protobuf 载荷（合成数据）。Sparkplug 载荷十六进制由标准 protobuf 线格式手工构造，不依赖本仓库编码器。",
+  "samples": [
+    {
+      "id": "mqtt-json-nested-with-timestamp",
+      "protocol": "Mqtt",
+      "description": "JSON 载荷经 $.data.temp 取数值，经 ts=$.ts 取源时间戳（毫秒）。",
+      "payload": "{\"ts\":1766145600000,\"data\":{\"temp\":23.5,\"running\":true}}",
+      "address": "plant/line1/telemetry|$.data.temp;ts=$.ts",
+      "expect": { "value": 23.5, "timestampMs": 1766145600000 }
+    },
+    {
+      "id": "mqtt-json-boolean-as-number",
+      "protocol": "Mqtt",
+      "description": "JSON 路径命中布尔值 true → 1。",
+      "payload": "{\"data\":{\"running\":true}}",
+      "address": "plant/line1/telemetry|$.data.running",
+      "expect": { "value": 1 }
+    },
+    {
+      "id": "mqtt-text-scalar-on",
+      "protocol": "Mqtt",
+      "description": "无 JSON 路径时纯文本 on 视为 1。",
+      "payload": "on",
+      "address": "plant/line1/state",
+      "expect": { "value": 1, "timestampMs": null }
+    },
+    {
+      "id": "mqtt-text-not-a-number",
+      "protocol": "Mqtt",
+      "description": "载荷既不是数值也不是 true/false/on/off，解码失败并给出中文原因。",
+      "payload": "not-a-number",
+      "address": "plant/line1/state",
+      "expectErrorContains": "不是数值"
+    },
+    {
+      "id": "mqtt-write-json-object-wrap",
+      "protocol": "Mqtt",
+      "description": "写入路径 $.setpoint 时把 Float 12.5 包成 JSON 对象。",
+      "writeValue": 12.5,
+      "writeType": "Float",
+      "writePath": "$.setpoint",
+      "expect": { "encodedText": "{\"setpoint\":12.5}" }
+    },
+    {
+      "id": "mqtt-write-plain-bool",
+      "protocol": "Mqtt",
+      "description": "无写入路径时 Bool 1 编码为纯文本 true。",
+      "writeValue": 1,
+      "writeType": "Bool",
+      "writePath": null,
+      "expect": { "encodedText": "true" }
+    },
+    {
+      "id": "sparkplug-ddata-double-and-boolean",
+      "protocol": "SparkplugB",
+      "description": "DDATA 载荷：timestamp=1797762615250、seq=7；temp(alias 1, Double)=23.5、running(alias 2, Boolean)=true。",
+      "payloadHex": "08D28F8298A934121A0A0474656D70100118D28F8298A934200A690000000000803740120F0A0772756E6E696E671002200B70011807",
+      "expect": {
+        "timestamp": 1797762615250,
+        "seq": 7,
+        "metrics": [
+          { "name": "temp", "alias": 1, "dataType": "Double", "value": 23.5, "timestamp": 1797762615250 },
+          { "name": "running", "alias": 2, "dataType": "Boolean", "value": 1 }
+        ]
+      }
+    }
+  ]
+}

@@ -52,6 +52,7 @@ public static class ProjectFormat
         ["areaRef"] = "areas", ["deviceRef"] = "devices", ["gatewayRef"] = null, ["standbyGatewayRef"] = null, ["emailChannelRef"] = null, ["jobRef"] = "calcJobs",
         ["tagRef"] = "tags", ["tagRefs"] = "tags", ["alarmTagRef"] = "tags", ["inputTagRef"] = "tags", ["suppressTagRef"] = "tags", ["readTagRefs"] = "tags", ["writeTagRefs"] = "tags", ["publishedReadTagRefs"] = "tags", ["publishedWriteTagRefs"] = "tags", ["screenRef"] = "screens", ["screenRefs"] = "screens",
         ["stateTagRef"] = "tags", ["goodCountTagRef"] = "tags", ["rejectCountTagRef"] = "tags", ["totalCountTagRef"] = "tags", ["productRef"] = "productionProducts",
+        ["stagingTagRef"] = "tags", ["stagingApplyTagRef"] = "tags",
         ["acquisitionChannelRef"] = "channels", ["standbyChannelRef"] = "channels", ["lineRef"] = "productionLines", ["unitRef"] = "processUnits", ["folderRef"] = "screenFolders", ["parentRef"] = "screenFolders"
     };
     public static readonly HashSet<string> ExpressionFields = ["expression", "script", "publishedScript", "permitExpression", "feedbackExpression", "confirmExpression"];
@@ -364,7 +365,9 @@ public static class ProjectExporter
                 ["name"] = playlist.Name,
                 ["screenRefs"] = refs,
                 ["intervalSeconds"] = playlist.IntervalSeconds,
-                ["monitorOnly"] = playlist.MonitorOnly
+                ["monitorOnly"] = playlist.MonitorOnly,
+                ["pauseOnAlarm"] = playlist.PauseOnAlarm,
+                ["pauseAlarmLevels"] = new JsonArray(Scada.Core.Kiosk.KioskPlaylistRules.ParsePauseLevels(playlist.AlarmPauseLevelsJson, playlist.PauseOnAlarm).Select(level => (JsonNode)level).ToArray())
             });
         }
         // 控制策略与顺控是工程设计的一部分，入包；挂牌、就地/远程、复核请求与运行记录是运行状态，不入包。
@@ -405,7 +408,8 @@ public static class ProjectExporter
             var node = Node(template, "revision", "updatedTs", "updatedBy", "parametersJson");
             Ref(node, "areaId", "areaRef", areaNames);
             Ref(node, "unitId", "unitRef", unitKeys);
-            node["parameters"] = new JsonArray(Scada.Engine.Control.RecipeService.Parameters(template).Select(p => { var n = Node(p); Ref(n, "tagId", "tagRef", tagKeys); return (JsonNode)n; }).ToArray());
+            Ref(node, "stagingApplyTagId", "stagingApplyTagRef", tagKeys);
+            node["parameters"] = new JsonArray(Scada.Engine.Control.RecipeService.Parameters(template).Select(p => { var n = Node(p); Ref(n, "tagId", "tagRef", tagKeys); Ref(n, "stagingTagId", "stagingTagRef", tagKeys); return (JsonNode)n; }).ToArray());
             node["recipes"] = new JsonArray(recipes.Where(x => x.TemplateId == template.Id).Select(r => (JsonNode)new JsonObject
             {
                 ["name"] = r.Name, ["description"] = r.Description,

@@ -107,6 +107,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/license/renewal-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["LicenseRenewalRequestBody"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/license/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/license/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/license/recovery/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/me": {
         parameters: {
             query?: never;
@@ -168,6 +304,39 @@ export interface paths {
                     content: {
                         "application/json": components["schemas"]["SessionResponse"];
                     };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -287,6 +456,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/protocols/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List protocol capability levels: configurable, driver installed, online verified */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/protocols/iec61850/scl/parse": {
         parameters: {
             query?: never;
@@ -328,6 +531,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** 当前值快照（原始质量码与采样时间；界面按 freshness 阈值另行标记过期） */
         get: {
             parameters: {
                 query?: {
@@ -344,7 +548,36 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["TagValue"][];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -383,6 +616,33 @@ export interface paths {
                         "application/json": components["schemas"]["RealtimeFreshness"][];
                     };
                 };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
             };
         };
         put?: never;
@@ -419,7 +679,121 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["HistoryRangeResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reconcile raw samples with hourly aggregates on identical hour boundaries */
+        get: {
+            parameters: {
+                query?: {
+                    tagIds?: string;
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryReconcileReport"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -456,7 +830,36 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["HistorySnapshotResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -493,7 +896,36 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["HistoryAnalysisResult"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -651,7 +1083,54 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["CommandResultResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -684,7 +1163,36 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["CommandTrackingStatus"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -712,6 +1220,39 @@ export interface paths {
                     page?: number | string;
                     pageSize?: number | string;
                 };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -2295,7 +2836,221 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["WorkOrderPartIssueResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-orders/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkOrderCompletionReviewView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-orders/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    status?: components["schemas"]["AlarmWorkOrderCandidateStatus"];
+                    deviceId?: number | string;
+                    faultCode?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmWorkOrderCandidateView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AlarmWorkOrderCandidateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmWorkOrderCandidateBatchResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-orders/candidates/from-alarms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AlarmWorkOrderCandidateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmWorkOrderCandidateBatchResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-orders/candidates/{id}/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmWorkOrderCandidateConvertResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/work-orders/candidates/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmWorkOrderCandidateView"];
+                    };
                 };
             };
         };
@@ -2872,6 +3627,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/spc/charts/{id}/baselines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpcBaselineView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/spc/charts/{id}/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SpcPieceSampleRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quality/defect-codes": {
         parameters: {
             query?: never;
@@ -3011,6 +3842,8 @@ export interface paths {
                     to?: number | string;
                     page?: number | string;
                     pageSize?: number | string;
+                    limit?: number | string;
+                    cursor?: string;
                     includeDeleted?: boolean;
                     dispositionOpen?: boolean;
                     dispositionOverdue?: boolean;
@@ -3027,7 +3860,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["QualityInspectionPageResponse"];
+                    };
                 };
             };
         };
@@ -3054,6 +3889,43 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/quality/inspections/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    sn?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnTraceView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3232,6 +4104,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/quality/sn-trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    sn?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["QualitySnTraceView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/quality/summary": {
         parameters: {
             query?: never;
@@ -3315,6 +4224,60 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -4152,6 +5115,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gateways/{id}/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    take?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GatewayBatchTraceInfo"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gateways/{id}/impact": {
         parameters: {
             query?: never;
@@ -4419,6 +5421,41 @@ export interface paths {
         trace?: never;
     };
     "/api/gateways/{id}/rotate-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/gateways/{id}/rotate-key/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -5955,6 +6992,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calculated-tags/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare old vs candidate expression outputs over historical samples and separately report abnormal input downstream impact */
+        post: operations["CompareCalculatedTagHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calculated-tags/{id}": {
         parameters: {
             query?: never;
@@ -6022,7 +7076,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get C# script availability and execution limits */
+        /** Get C# script availability, execution limits, policy version and deployment authorization */
         get: operations["GetCSharpScriptCapabilities"];
         put?: never;
         post?: never;
@@ -6560,6 +7614,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calc-jobs/{id}/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List recent script executions with script version, termination reason, elapsed time and error */
+        get: operations["ListCalcJobExecutions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calc-jobs/{id}/publish": {
         parameters: {
             query?: never;
@@ -6573,6 +7644,7 @@ export interface paths {
             parameters: {
                 query: {
                     revision: number | string;
+                    approver?: string;
                 };
                 header?: never;
                 path: {
@@ -6635,6 +7707,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calc-jobs/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compare old vs candidate calculation job outputs over historical samples and separately report abnormal input downstream impact */
+        post: operations["CompareCalcJobHistory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calc-jobs/{id}/invoke": {
         parameters: {
             query?: never;
@@ -6683,6 +7772,126 @@ export interface paths {
         put?: never;
         /** Acknowledge physically verified unknown commands without resending their values */
         post: operations["AcknowledgeScriptWrites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calculations/explanations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List latest calculation result explanations with formula version and input details */
+        get: operations["ListCalculationExplanations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calculations/explanations/{tagId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get calculation explanation including formula version, input timestamps/units/qualities/simulation and dependency chain */
+        get: operations["GetCalculationExplanation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calculations/explanations/{tagId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get retained explanation snapshots per formula version for a calculated output */
+        get: operations["GetCalculationExplanationVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calc-jobs/{id}/settlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List cross-midnight shift settlements with pinned timezone/calendar/formula versions */
+        get: operations["ListShiftSettlements"];
+        put?: never;
+        /** Settle a shift with pinned timezone, factory calendar version, formula version and input window */
+        post: operations["SettleShift"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calc-jobs/settlements/{settlementId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one shift settlement record */
+        get: operations["GetShiftSettlement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calc-jobs/settlements/{settlementId}/recompute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recompute a shift settlement with its pinned timezone/calendar/formula version and verify consistency */
+        post: operations["RecomputeShiftSettlement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/calc-jobs/settlements/{settlementId}/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replay the pinned shift window with old vs current formula on the pinned timezone/calendar and explain difference sources */
+        post: operations["CompareShiftSettlementFormula"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7072,6 +8281,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/report-templates/{id}/revision-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ReportRevisionPreviewRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportDiff"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-templates/{id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ReportRevisionRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportRevisionResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-templates/{id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ReportJobRequest"];
+                };
+            };
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/report-runs": {
         parameters: {
             query?: never;
@@ -7175,6 +8507,191 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-runs/{id}/revision-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    reason?: string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportDiff"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ReportRevisionPreviewRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportDiff"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-runs/{id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ReportRevisionRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportRevisionResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-runs/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    baseId?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportDiff"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-runs/{id}/revision-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["ReportRunRevisionJobRequest"];
+                };
+            };
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -7339,6 +8856,178 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    templateId?: number | string;
+                    status?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReportJobRequest"];
+                };
+            };
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/report-jobs/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReportJobView"];
+                    };
                 };
             };
         };
@@ -8260,6 +9949,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** Query visible live or historical alarms */
         get: {
             parameters: {
                 query?: {
@@ -8285,7 +9975,45 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown[];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -8338,6 +10066,42 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["AlarmPageResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
                 };
             };
@@ -8558,6 +10322,120 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    areaId?: number | string;
+                    fromTs?: number | string;
+                    cutoffTs?: number | string;
+                    handoverBy?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverChecklist"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    take?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverRecordView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/handover/records/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverRecordView"];
+                    };
                 };
             };
         };
@@ -8805,6 +10683,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/handover/drafts/from-diagnosis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HandoverDiagnosisDraftRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HandoverRecordView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarm-analytics": {
         parameters: {
             query?: never;
@@ -8931,6 +10848,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alarm-analytics/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    areaId?: number | string;
+                    levels?: string;
+                    rules?: string;
+                    categories?: string;
+                    gapMinutes?: number | string;
+                    bucketMinutes?: number | string;
+                    includeSimulated?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmReviewResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarm-analytics/verify": {
         parameters: {
             query?: never;
@@ -9007,6 +10969,60 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -10191,6 +12207,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/oee/counters/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CounterResetRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oee/counters/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: number | string;
+                    to?: number | string;
+                    lineId?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CounterEventView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oee/analytics": {
         parameters: {
             query?: never;
@@ -10261,6 +12353,60 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -10542,6 +12688,80 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": components["schemas"]["OutboxRetryRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notification-outbox/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    take?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notification-outbox/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["OutboxConfirmRequest"];
                 };
             };
             responses: {
@@ -10980,7 +13200,45 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ControlCheck"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -11017,7 +13275,45 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ControlCheck"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -11719,6 +14015,47 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/control/runs/{id}/field-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["FieldCheckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FieldCheckResponse"];
+                    };
                 };
             };
         };
@@ -12627,6 +14964,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recipes/downloads/{id}/recheck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": Record<string, never>;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recipes/downloads/{id}/abort": {
         parameters: {
             query?: never;
@@ -12723,6 +15097,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/production-batches/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    kind?: string;
+                    includeResolved?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/production-batches/{id}": {
         parameters: {
             query?: never;
@@ -12796,6 +15206,158 @@ export interface paths {
         trace?: never;
     };
     "/api/production-batches/{id}/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProductionBatchReviewRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/{id}/quantities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProductionBatchQuantitiesRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/{id}/reconcile-quantities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProductionBatchQuantitiesRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/production-batches/{id}/restore-recipe": {
         parameters: {
             query?: never;
             header?: never;
@@ -13025,7 +15587,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Query permitted captures by SN, time, job and saved inspection outcome. */
+        /** Query permitted captures by SN, time, job and saved inspection outcome. Use the opaque cursor for stable paging. */
         get: operations["GetTraceabilityRecords"];
         put?: never;
         post?: never;
@@ -13042,7 +15604,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Query failed capture attempts and PLC-pending attempts without a stored record. */
+        /** Query failed capture attempts and PLC-pending attempts without a stored record. Use the opaque cursor for stable paging. */
         get: operations["GetTraceabilityAttempts"];
         put?: never;
         post?: never;
@@ -13113,7 +15675,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Query manual traceability records, which never overwrite automatic captures. */
+        /** Query manual traceability records, which never overwrite automatic captures. Use the opaque cursor for stable paging. */
         get: operations["GetTraceabilityManualRecords"];
         put?: never;
         post: {
@@ -13172,7 +15734,63 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["ReportResult"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -13211,6 +15829,60 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -14599,6 +17271,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/hmi/library/{id}/upgrade-impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    version?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HmiLibraryUpgradeImpact"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/library/{id}/upgrade-preview/{screenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    version?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                    screenId: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HmiLibraryUpgradePreview"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/hmi/library/{id}/publish": {
         parameters: {
             query?: never;
@@ -14884,7 +17635,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown;
+                    };
                 };
             };
         };
@@ -14923,7 +17676,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown;
+                    };
                 };
             };
         };
@@ -14958,7 +17713,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown;
+                    };
                 };
             };
         };
@@ -14994,7 +17751,48 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/layouts/{id}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    targetRevision?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HmiLayoutManifest"];
+                    };
                 };
             };
         };
@@ -15257,7 +18055,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown;
+                    };
                 };
             };
         };
@@ -15468,6 +18268,168 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kiosk-playlists/{id}/duty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskDutyRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskDutyView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/duty/{dutyId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    dutyId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskDutyHeartbeatRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskDutyView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/duty/{dutyId}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                    dutyId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskDutyEndView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskPlaylistAckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskPlaylistAckView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kiosk-playlists/{id}/ack": {
         parameters: {
             query?: never;
@@ -15509,7 +18471,180 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kiosk-playlists/{id}/confirmations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskConfirmationView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/dwells": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskDwellView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["KioskDwellBatchRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskDwellReportResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kiosk-playlists/{id}/displays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["KioskDisplayView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/object-templates/examples/pump": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/object-templates/examples/test-bench": {
         parameters: {
             query?: never;
             header?: never;
@@ -16140,6 +19275,33 @@ export interface paths {
                         "application/json": components["schemas"]["ExternalHealthView"];
                     };
                 };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
             };
         };
         put?: never;
@@ -16174,6 +19336,33 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ExternalTagView"][];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
                 };
             };
@@ -16214,12 +19403,39 @@ export interface paths {
                         "application/json": components["schemas"]["ExternalTagView"];
                     };
                 };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
                 /** @description Not Found */
                 404: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16238,7 +19454,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 当前值（查询参数） */
+        /** 当前值（查询参数；过期值质量降级为 Bad 并标记 stale） */
         get: {
             parameters: {
                 query?: {
@@ -16257,6 +19473,33 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ExternalValueView"][];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
                 };
             };
@@ -16278,7 +19521,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 当前值（批量） */
+        /** 当前值（批量；过期值质量降级为 Bad 并标记 stale） */
         post: {
             parameters: {
                 query?: never;
@@ -16299,6 +19542,42 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ExternalValueView"][];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
                 };
             };
@@ -16339,6 +19618,60 @@ export interface paths {
                         "application/json": components["schemas"]["ExternalHistoryView"];
                     };
                 };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Service Unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Gateway Timeout */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
             };
         };
         put?: never;
@@ -16376,7 +19709,45 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": unknown[];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16397,7 +19768,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 下发控制（走现场控制闭环） */
+        /** 下发控制（走现场控制闭环；不可写测点返回 success=false 与 refusals） */
         post: {
             parameters: {
                 query?: never;
@@ -16418,6 +19789,51 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ExternalCommandView"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
                 };
             };
@@ -16444,12 +19860,23 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Unauthorized */
+                401: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16477,12 +19904,23 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Unauthorized */
+                401: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16500,12 +19938,32 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Bad Request */
+                400: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16535,12 +19993,32 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Unauthorized */
+                401: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16573,12 +20051,41 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description OK */
-                200: {
+                /** @description Bad Request */
+                400: {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -16887,6 +20394,66 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/field/shift-downtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 本班最久停机诊断
+         * @description Answers “本班最久停机” for the caller's visible production lines: finds the enabled shift window containing `at` (default now), ranks confirmed downtime events clipped to [shift start, at], and returns time range, devices, raw record links, quality/gaps, a verified event sequence and check candidates (never conclusions). Unconfirmed candidates and missing reasons are listed as gaps, not fabricated. Cross-area lineId/areaId/shiftId returns 403. Read-only.
+         */
+        get: operations["aiFieldShiftDowntime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/field/alarm-context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 报警发生前后 N 分钟现场上下文
+         * @description Explains what happened around one alarm. Window = [start − N min, max(end, start) + N min] (default N=5, 1..30), truncated to min(now, start + N min) while the alarm is still active. Returns lifecycle/related-alarm/quality-change events as a verified sequence, history signals with quality stats, missing/bad-quality intervals from the history gap finder, alarm monitoring gaps, raw record links, and rule Cause/Action text only as check candidates. Cross-area alarm returns 403. Read-only.
+         */
+        get: operations["aiFieldAlarmContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/field/sn-ng": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 这个 SN 为什么判 NG
+         * @description Explains why a serial number was judged NG. Looks back 30 days by default (bounded by the AI max range): returns the latest Failed capture (or manual record) with field-level outcomes (value vs PassValue/FailValue), nonconforming quality inspection items with measured value vs tolerances, failed attempts and scan events as a verified timeline, explicit data gaps (no record, outcome without failed field, bad quality, simulated, partial area visibility) and check candidates. Returns 403 when records exist only outside the caller's areas. Never fabricates a root cause. Read-only.
+         */
+        get: operations["aiFieldSnNg"];
         put?: never;
         post?: never;
         delete?: never;
@@ -17273,12 +20840,90 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["HaStatus"];
+                    };
                 };
             };
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HaPreflightReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/takeover-review/commands/{id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HaVerifyCommandRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HaVerifyCommandResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -17784,6 +21429,12 @@ export interface components {
             areaId: number | string;
             permissions: string[];
         };
+        AccessMatrixCellView: {
+            resource: string;
+            action: string;
+            permission: string;
+            scope: string;
+        };
         AccessRoleRequest: {
             name: string;
             description: null | string;
@@ -17792,6 +21443,7 @@ export interface components {
         AccessView: {
             global: string[];
             areas: components["schemas"]["AccessAreaView"][];
+            matrix: components["schemas"]["AccessMatrixCellView"][];
         };
         /**
          * @default Pulse
@@ -17810,6 +21462,95 @@ export interface components {
             from: number | string;
             /** Format: int64 */
             to: number | string;
+        };
+        AiAlarmContextAnswer: {
+            diagnosis: string;
+            question: string;
+            /** Format: int64 */
+            dataAsOf: number | string;
+            timeRange: components["schemas"]["AiDiagnosisTimeRange"];
+            answer: components["schemas"]["AiAlarmContextConclusion"];
+            devices: components["schemas"]["AiDiagnosisDevice"][];
+            relatedAlarms: components["schemas"]["AiAlarmContextItem"][];
+            signals: components["schemas"]["AiAlarmContextSignal"][];
+            verifiedSequence: components["schemas"]["AiDiagnosisEvent"][];
+            checkCandidates: components["schemas"]["AiDiagnosisCheckCandidate"][];
+            quality: components["schemas"]["AiDiagnosisQuality"];
+            gaps: components["schemas"]["AiDiagnosisGap"][];
+            links: components["schemas"]["AiDiagnosisLinks"];
+            hasAnswer?: boolean;
+            summary?: null | string;
+        };
+        AiAlarmContextConclusion: {
+            hasAnswer: boolean;
+            summary: string;
+            alarm: components["schemas"]["AiAlarmContextItem"];
+            /** Format: int64 */
+            windowMinutes: number | string;
+        };
+        AiAlarmContextItem: {
+            /** Format: int32 */
+            id: number | string;
+            isPrimary: boolean;
+            /** Format: int32 */
+            tagId: null | number | string;
+            tagName: null | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            message: string;
+            level: string;
+            state: string;
+            /** Format: double */
+            value: number | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            /** Format: int64 */
+            ackTs: null | number | string;
+            ackUser: null | string;
+            endReason: null | string;
+            shelved: boolean;
+            suppressed: boolean;
+            simulated: boolean;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            cause: null | string;
+            action: null | string;
+            uiPath: string;
+            apiPath: string;
+        };
+        AiAlarmContextSignal: {
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            unit: null | string;
+            isPrimary: boolean;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: int32 */
+            goodSamples: number | string;
+            /** Format: int32 */
+            badSamples: number | string;
+            /** Format: int32 */
+            simulatedSamples: number | string;
+            /** Format: int64 */
+            firstTs: null | number | string;
+            /** Format: int64 */
+            lastTs: null | number | string;
+            /** Format: double */
+            min: null | number | string;
+            /** Format: double */
+            max: null | number | string;
+            /** Format: double */
+            firstValue: null | number | string;
+            /** Format: double */
+            lastValue: null | number | string;
+            hasData: boolean;
+            qualityGaps: components["schemas"]["AiDiagnosisGap"][];
+            uiPath: string;
+            apiPath: string;
         };
         AiAlarmsResponse: {
             items: unknown[];
@@ -17854,6 +21595,160 @@ export interface components {
             /** Format: int64 */
             dataAsOf: number | string;
         };
+        AiDiagnosisCheckCandidate: {
+            topic: string;
+            reason: string;
+            basis: string;
+            link?: null | string;
+            recordType?: null | string;
+            recordId?: null | string;
+        };
+        AiDiagnosisDevice: {
+            /** Format: int32 */
+            id: null | number | string;
+            name: string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            areaName: null | string;
+            role: string;
+            online?: null | boolean;
+            /** Format: int64 */
+            lastPollTs?: null | number | string;
+            error?: null | string;
+        };
+        AiDiagnosisDraftLink: {
+            method: string;
+            path: string;
+            body: Record<string, never>;
+        };
+        AiDiagnosisEvent: {
+            /** Format: int64 */
+            ts: number | string;
+            kind: string;
+            title: string;
+            detail?: null | string;
+            recordType?: null | string;
+            recordId?: null | string;
+            link?: null | string;
+        };
+        AiDiagnosisGap: {
+            kind: string;
+            detail: string;
+            /** Format: int64 */
+            from?: null | number | string;
+            /** Format: int64 */
+            to?: null | number | string;
+            /** Format: int32 */
+            tagId?: null | number | string;
+            /** Format: int32 */
+            lineId?: null | number | string;
+            /** Format: int64 */
+            eventId?: null | number | string;
+        };
+        AiDiagnosisLinks: {
+            rawRecords: components["schemas"]["AiDiagnosisRawLink"][];
+            report: null | components["schemas"]["AiDiagnosisReportLink"];
+            handoverDraft: components["schemas"]["AiDiagnosisDraftLink"];
+        };
+        AiDiagnosisQuality: {
+            status: string;
+            summary: string;
+            /** Format: int32 */
+            gapCount: number | string;
+            tags?: null | components["schemas"]["AiDiagnosisTagQuality"][];
+        };
+        AiDiagnosisRawLink: {
+            kind: string;
+            id: string;
+            label: string;
+            uiPath: string;
+            apiPath?: null | string;
+        };
+        AiDiagnosisReportLink: {
+            label: string;
+            uiPath: string;
+            apiPath?: null | string;
+        };
+        AiDiagnosisTagQuality: {
+            /** Format: int32 */
+            tagId: number | string;
+            tagName: null | string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: int32 */
+            goodSamples: number | string;
+            /** Format: int32 */
+            badSamples: number | string;
+            /** Format: int32 */
+            simulatedSamples: number | string;
+            /** Format: int64 */
+            firstTs: null | number | string;
+            /** Format: int64 */
+            lastTs: null | number | string;
+            /** Format: double */
+            min: null | number | string;
+            /** Format: double */
+            max: null | number | string;
+            /** Format: double */
+            last: null | number | string;
+        };
+        AiDiagnosisTimeRange: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int64 */
+            anchorTs?: null | number | string;
+            /** Format: int64 */
+            shiftEndTs?: null | number | string;
+            /** Format: int32 */
+            shiftId?: null | number | string;
+            shiftName?: null | string;
+            /** Format: int32 */
+            windowMinutes?: null | number | string;
+            basis?: null | string;
+        };
+        AiDowntimeItem: {
+            /** Format: int64 */
+            eventId: number | string;
+            /** Format: int32 */
+            lineId: number | string;
+            lineName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            /** Format: int32 */
+            shiftId: number | string;
+            shiftName: string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            /** Format: int64 */
+            clippedStartTs: number | string;
+            /** Format: int64 */
+            clippedEndTs: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            durationMinutes: number | string;
+            ongoing: boolean;
+            clipped: boolean;
+            state: string;
+            classification: string;
+            source: string;
+            confirmed: boolean;
+            /** Format: int32 */
+            reasonId: null | number | string;
+            reasonCode: null | string;
+            reasonName: null | string;
+            isPlanned: boolean;
+            lossCategory: null | string;
+            /** Format: int32 */
+            alarmEventId: null | number | string;
+            note: null | string;
+            uiPath: string;
+            apiPath: string;
+        };
         AiRealtimeResponse: {
             items: unknown[];
             /** Format: int32 */
@@ -17871,6 +21766,141 @@ export interface components {
             series: unknown[];
             /** Format: int64 */
             dataAsOf: number | string;
+        };
+        AiShiftDowntimeAnswer: {
+            diagnosis: string;
+            question: string;
+            /** Format: int64 */
+            dataAsOf: number | string;
+            timeRange: components["schemas"]["AiDiagnosisTimeRange"];
+            answer: components["schemas"]["AiShiftDowntimeConclusion"];
+            devices: components["schemas"]["AiDiagnosisDevice"][];
+            verifiedSequence: components["schemas"]["AiDiagnosisEvent"][];
+            checkCandidates: components["schemas"]["AiDiagnosisCheckCandidate"][];
+            quality: components["schemas"]["AiDiagnosisQuality"];
+            gaps: components["schemas"]["AiDiagnosisGap"][];
+            links: components["schemas"]["AiDiagnosisLinks"];
+            hasAnswer?: boolean;
+            summary?: null | string;
+        };
+        AiShiftDowntimeConclusion: {
+            hasAnswer: boolean;
+            summary: string;
+            longest: null | components["schemas"]["AiDowntimeItem"];
+            top: components["schemas"]["AiDowntimeItem"][];
+            /** Format: int32 */
+            confirmedEventCount: number | string;
+            /** Format: int32 */
+            unconfirmedEventCount: number | string;
+            /** Format: int32 */
+            lineCount: number | string;
+            /** Format: int32 */
+            lineCountWithoutShift: number | string;
+            /** Format: int64 */
+            measuredTo: number | string;
+        };
+        AiSnNgAnswer: {
+            diagnosis: string;
+            question: string;
+            /** Format: int64 */
+            dataAsOf: number | string;
+            timeRange: components["schemas"]["AiDiagnosisTimeRange"];
+            answer: components["schemas"]["AiSnNgConclusion"];
+            devices: components["schemas"]["AiDiagnosisDevice"][];
+            verifiedSequence: components["schemas"]["AiDiagnosisEvent"][];
+            checkCandidates: components["schemas"]["AiDiagnosisCheckCandidate"][];
+            quality: components["schemas"]["AiDiagnosisQuality"];
+            gaps: components["schemas"]["AiDiagnosisGap"][];
+            links: components["schemas"]["AiDiagnosisLinks"];
+            hasAnswer?: boolean;
+            summary?: null | string;
+        };
+        AiSnNgConclusion: {
+            hasAnswer: boolean;
+            summary: string;
+            verdict: string;
+            targetRecord: null | components["schemas"]["AiSnNgRecord"];
+            /** Format: int32 */
+            recordCount: number | string;
+            /** Format: int32 */
+            failedFieldCount: number | string;
+            failedInspection: null | components["schemas"]["AiSnNgInspection"];
+            inspections: components["schemas"]["AiSnNgInspection"][];
+        };
+        AiSnNgField: {
+            name: string;
+            /** Format: int32 */
+            tagId: number | string;
+            tagName: null | string;
+            /** Format: double */
+            value: number | string;
+            unit: null | string;
+            outcome: null | string;
+            /** Format: double */
+            passValue: null | number | string;
+            /** Format: double */
+            failValue: null | number | string;
+            /** Format: int64 */
+            ts: null | number | string;
+            quality: null | string;
+            simulated: null | boolean;
+            explanation: null | string;
+        };
+        AiSnNgInspection: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            inspector: string;
+            result: string;
+            defectCode: null | string;
+            defectName: null | string;
+            note: string;
+            failedItems: components["schemas"]["AiSnNgQualityItem"][];
+            uiPath: string;
+            apiPath: string;
+        };
+        AiSnNgQualityItem: {
+            /** Format: int64 */
+            itemId: number | string;
+            /** Format: int32 */
+            seq: number | string;
+            name: string;
+            unit: null | string;
+            /** Format: double */
+            nominal: null | number | string;
+            /** Format: double */
+            lowerTolerance: null | number | string;
+            /** Format: double */
+            upperTolerance: null | number | string;
+            /** Format: double */
+            measuredValue: null | number | string;
+            passed: boolean;
+            note: null | string;
+            explanation: null | string;
+        };
+        AiSnNgRecord: {
+            /** Format: int64 */
+            id: number | string;
+            source: string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            sn: string;
+            /** Format: int64 */
+            ts: number | string;
+            outcome: string;
+            acknowledged: boolean;
+            simulated: boolean;
+            runKind: string;
+            /** Format: int64 */
+            sampledTs: null | number | string;
+            /** Format: int64 */
+            originalRecordId: null | number | string;
+            fields: components["schemas"]["AiSnNgField"][];
+            failedFields: components["schemas"]["AiSnNgField"][];
+            uiPath: string;
+            apiPath: string;
         };
         AiTagsResponse: {
             items: unknown[];
@@ -17937,6 +21967,18 @@ export interface components {
         AlarmCategory: "Process" | "Equipment" | "Safety" | "Diagnostic";
         /** @enum {unknown} */
         AlarmConsequence: "Minor" | "Major" | "Severe" | "Safety";
+        AlarmDeviceTrendBucket: {
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            annunciated: number | string;
+            /** Format: int32 */
+            critical: number | string;
+            /** Format: int32 */
+            warning: number | string;
+        };
         AlarmIncidentEvent: {
             /** Format: int64 */
             id: number | string;
@@ -17986,7 +22028,7 @@ export interface components {
             groups: components["schemas"]["AlarmIncidentGroup"][];
         };
         /** @enum {unknown} */
-        AlarmLevel: "Info" | "Warning" | "Critical" | null;
+        AlarmLevel: "Info" | "Warning" | "Critical";
         AlarmNoteRequest: {
             note: null | string;
         };
@@ -18003,6 +22045,43 @@ export interface components {
             /** Format: int32 */
             limit: number | string;
             capped: boolean;
+        };
+        AlarmReviewCluster: {
+            key: string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: number | string;
+            /** Format: int32 */
+            count: number | string;
+            /** Format: int32 */
+            annunciated: number | string;
+            /** Format: int32 */
+            critical: number | string;
+            /** Format: int32 */
+            warning: number | string;
+            /** Format: int32 */
+            info: number | string;
+            firstOut: null | components["schemas"]["AlarmTimelineEvent"];
+            eventIds: (number | string)[];
+            deviceTrend: components["schemas"]["AlarmDeviceTrendBucket"][];
+        };
+        AlarmReviewResult: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            loaded: number | string;
+            truncated: boolean;
+            timeline: components["schemas"]["AlarmTimelineEvent"][];
+            activities: components["schemas"]["AlarmTimelineActivity"][];
+            clusters: components["schemas"]["AlarmReviewCluster"][];
         };
         AlarmRollupRebuildRequest: {
             /** Format: int32 */
@@ -18153,6 +22232,48 @@ export interface components {
              */
             revision: number | string;
         };
+        AlarmTimelineActivity: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            alarmEventId: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            user: null | string;
+            action: string;
+            note: null | string;
+        };
+        AlarmTimelineEvent: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            gatewayId: null | number | string;
+            level: components["schemas"]["AlarmLevel"];
+            category: components["schemas"]["AlarmCategory"];
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            /** Format: int64 */
+            ackTs: null | number | string;
+            ackUser: null | string;
+            shelved: boolean;
+            suppressed: boolean;
+            chattering: boolean;
+            firstOut: boolean;
+            firstUp: boolean;
+            /** Format: double */
+            value: number | string;
+            message: string;
+            source: string;
+            simulated: boolean;
+        };
         AlarmUnshelveRequest: {
             reason: null | string;
         };
@@ -18196,6 +22317,63 @@ export interface components {
             before: components["schemas"]["AlarmVerifyRange"];
             after: components["schemas"]["AlarmVerifyRange"];
             delta: components["schemas"]["AlarmVerifyDelta"];
+        };
+        AlarmWorkOrderCandidateBatchResult: {
+            items: components["schemas"]["AlarmWorkOrderCandidateView"][];
+            /** Format: int32 */
+            created: number | string;
+            /** Format: int32 */
+            merged: number | string;
+        };
+        AlarmWorkOrderCandidateConvertResult: {
+            /** Format: int32 */
+            candidateId: number | string;
+            /** Format: int32 */
+            orderId: number | string;
+            reused: boolean;
+        };
+        AlarmWorkOrderCandidateRequest: {
+            alarmEventIds?: null | (number | string)[];
+            /** Format: int32 */
+            alarmEventId?: null | number | string;
+            faultCode?: null | string;
+            title?: null | string;
+            description?: null | string;
+            priority?: null | components["schemas"]["WorkOrderPriority"];
+            /** Format: int32 */
+            assetId?: null | number | string;
+        };
+        /** @enum {unknown} */
+        AlarmWorkOrderCandidateStatus: "Pending" | "Converted" | "Dismissed";
+        AlarmWorkOrderCandidateView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            assetId: null | number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            faultCode: string;
+            title: string;
+            description: string;
+            message: string;
+            priority: components["schemas"]["WorkOrderPriority"];
+            /** Format: int32 */
+            alarmCount: number | string;
+            alarmEventIds: (number | string)[];
+            /** Format: int64 */
+            firstAlarmTs: number | string;
+            /** Format: int64 */
+            lastAlarmTs: number | string;
+            maxAlarmLevel: components["schemas"]["AlarmLevel"];
+            status: components["schemas"]["AlarmWorkOrderCandidateStatus"];
+            /** Format: int32 */
+            workOrderId: null | number | string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
         };
         /** @enum {unknown} */
         AnnunciatorChannelKind: "Horn" | "Beacon" | "TowerRed" | "TowerYellow" | "TowerBlue" | "TowerGreen";
@@ -18298,6 +22476,7 @@ export interface components {
             orderNumber: null | string;
             operator: string;
             note: string;
+            requestNo?: null | string;
         };
         AssetRequest: {
             code: string;
@@ -18339,6 +22518,26 @@ export interface components {
         BadQualityPolicy: "Hold" | "Skip" | "Zero";
         /** @enum {unknown} */
         ByteOrder: "ABCD" | "BADC" | "CDAB" | "DCBA";
+        CalcJobExecution: {
+            /** Format: int64 */
+            id?: number | string;
+            /** Format: int32 */
+            jobId?: number | string;
+            /** Format: int64 */
+            publicationId?: null | number | string;
+            /** Format: int64 */
+            scriptRevision?: number | string;
+            libraryVersions?: string;
+            policyVersion?: string;
+            executorVersion?: string;
+            terminationReason?: string;
+            /** Format: double */
+            elapsedMs?: number | string;
+            success?: boolean;
+            error?: null | string;
+            /** Format: int64 */
+            ts?: number | string;
+        };
         /** @enum {unknown} */
         CalcJobKind: "Accumulator" | "RunHours" | "Energy" | "Script" | "CSharp";
         CalcJobRequest: {
@@ -18469,6 +22668,195 @@ export interface components {
             /** Format: int32 */
             areaId?: null | number | string;
         };
+        CalculationAbnormalImpact: {
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            windows: components["schemas"]["CalculationAbnormalWindow"][];
+            downstream: components["schemas"]["CalculationDownstreamEffect"][];
+        };
+        CalculationAbnormalWindow: {
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            kind: string;
+            reason: string;
+            /** Format: int32 */
+            samples: number | string;
+        };
+        CalculationCompareResult: {
+            kind: string;
+            /** Format: int32 */
+            targetId: null | number | string;
+            name: string;
+            oldFormula: string;
+            /** Format: int64 */
+            oldFormulaVersion: null | number | string;
+            newFormula: string;
+            /** Format: int64 */
+            newFormulaVersion: number | string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            timeZoneId: string;
+            /** Format: int64 */
+            calendarVersion: number | string;
+            outputs: components["schemas"]["CalculationOutputDiff"][];
+            abnormalImpacts: components["schemas"]["CalculationAbnormalImpact"][];
+            samples: components["schemas"]["CalculationReplaySample"][];
+            truncated: boolean;
+            summary: string;
+            jobSamples?: null | components["schemas"]["CalculationJobReplaySample"][];
+        };
+        CalculationDownstreamEffect: {
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            output: string;
+            /** Format: int32 */
+            abnormalSamples: number | string;
+            /** Format: int32 */
+            changedSamples: number | string;
+            /** Format: double */
+            maxDelta: null | number | string;
+            example: null | string;
+        };
+        CalculationExplanation: {
+            kind: string;
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            output: string;
+            unit: null | string;
+            /** Format: int64 */
+            formulaVersion: number | string;
+            formula: string;
+            /** Format: int64 */
+            evaluatedAtTs: number | string;
+            /** Format: double */
+            value: null | number | string;
+            quality: components["schemas"]["TagQuality"];
+            simulated: boolean;
+            error: null | string;
+            inputs: components["schemas"]["CalculationInputTrace"][];
+            /** Format: int32 */
+            jobId?: null | number | string;
+            periodKey?: null | string;
+            timeZoneId?: null | string;
+            /** Format: int64 */
+            calendarVersion?: null | number | string;
+            treatment?: null | string;
+            source?: null | string;
+            /** Format: int64 */
+            sourceTs?: null | number | string;
+            /** Format: int64 */
+            configVersion?: null | number | string;
+            chain?: null | components["schemas"]["CalculationNodeTrace"][];
+        };
+        CalculationExplanationDetail: {
+            explanation: components["schemas"]["CalculationExplanation"];
+            versions: components["schemas"]["CalculationExplanation"][];
+            /** Format: int64 */
+            currentFormulaVersion: null | number | string;
+        };
+        CalculationInputTrace: {
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            /** Format: double */
+            value: null | number | string;
+            /** Format: int64 */
+            ts: null | number | string;
+            unit: null | string;
+            quality: null | components["schemas"]["TagQuality"];
+            simulated: boolean;
+            /** Format: int64 */
+            ageMs: null | number | string;
+            /** Format: int32 */
+            maxAgeMs: null | number | string;
+            fresh: boolean;
+            abnormal: boolean;
+            issue: null | string;
+            treatment?: null | string;
+            /** Format: int64 */
+            sourceTs?: null | number | string;
+        };
+        CalculationJobReplaySample: {
+            /** Format: int64 */
+            ts: number | string;
+            oldOutputs: {
+                [key: string]: null | number | string;
+            };
+            newOutputs: {
+                [key: string]: null | number | string;
+            };
+            oldQuality: string;
+            newQuality: string;
+            simulated: boolean;
+            abnormalInput: boolean;
+        };
+        CalculationNodeTrace: {
+            /** Format: int32 */
+            tagId: number | string;
+            name: string;
+            formula: string;
+            /** Format: int64 */
+            formulaVersion: number | string;
+            /** Format: int64 */
+            evaluatedAtTs: number | string;
+            /** Format: double */
+            value: null | number | string;
+            quality: components["schemas"]["TagQuality"];
+            simulated: boolean;
+            error: null | string;
+            inputs: components["schemas"]["CalculationInputTrace"][];
+        };
+        CalculationOutputDiff: {
+            output: string;
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: double */
+            oldValue: null | number | string;
+            /** Format: double */
+            newValue: null | number | string;
+            /** Format: double */
+            delta: null | number | string;
+            /** Format: double */
+            maxAbsDelta: null | number | string;
+            /** Format: double */
+            meanAbsDelta: null | number | string;
+            /** Format: int32 */
+            sampleCount: number | string;
+            /** Format: int32 */
+            changedSamples: number | string;
+            /** Format: int32 */
+            oldGoodSamples: number | string;
+            /** Format: int32 */
+            newGoodSamples: number | string;
+            /** Format: int32 */
+            abnormalInputSamples: number | string;
+            /** Format: int32 */
+            changedDuringAbnormal: number | string;
+            /** Format: double */
+            maxDeltaDuringAbnormal: null | number | string;
+        };
+        CalculationReplaySample: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: double */
+            oldValue: null | number | string;
+            oldQuality: null | string;
+            /** Format: double */
+            newValue: null | number | string;
+            newQuality: null | string;
+            simulated: boolean;
+            abnormalInput: boolean;
+        };
         ChannelRequest: {
             name: string;
             protocol: components["schemas"]["ProtocolType"];
@@ -18523,6 +22911,39 @@ export interface components {
             commFailures: number | string;
             /** Format: int64 */
             statusTs?: null | number | string;
+            errorCause?: components["schemas"]["DeviceErrorCause"];
+        };
+        CommandApprovalInfo: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            status: string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: double */
+            value: null | number | string;
+            text: null | string;
+            requestedBy: string;
+            /** Format: int32 */
+            requestedByUserId: number | string;
+            /** Format: int64 */
+            requestedTs: number | string;
+            /** Format: int64 */
+            expiresTs: number | string;
+            decidedBy: null | string;
+            /** Format: int32 */
+            decidedByUserId: null | number | string;
+            /** Format: int64 */
+            decidedTs: null | number | string;
+            comment: null | string;
+            message: null | string;
+        };
+        CommandFeedbackEntry: {
+            /** Format: int64 */
+            ts: number | string;
+            userName: string;
+            action: string;
+            result: string;
         };
         CommandRequest: {
             /** Format: int32 */
@@ -18537,6 +22958,47 @@ export interface components {
             /** @default false */
             confirmed: boolean;
             text?: null | string;
+        };
+        CommandResultResponse: {
+            success: boolean;
+            message: string;
+            /** Format: double */
+            readBack: null | number | string;
+            readBackText: null | string;
+            /** Format: uuid */
+            commandId: null | string;
+            outcome: null | components["schemas"]["GatewayCommandOutcome"];
+            pending: boolean;
+            /** Format: uuid */
+            approvalId: null | string;
+            refusals: null | string[];
+        };
+        CommandTrackingStatus: {
+            /** Format: uuid */
+            id: string;
+            source: string;
+            payloadType: string;
+            /** Format: int32 */
+            gatewayId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: double */
+            value: null | number | string;
+            text: null | string;
+            state: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            expiresTs: null | number | string;
+            /** Format: int64 */
+            completedTs: null | number | string;
+            result: null | components["schemas"]["GatewayCommandResult"];
+            approval: null | components["schemas"]["CommandApprovalInfo"];
+            feedback: components["schemas"]["CommandFeedbackEntry"][];
+            manualCheckRequired: boolean;
+            manualCheckMessage: null | string;
         };
         /**
          * @default Skip
@@ -18570,6 +23032,28 @@ export interface components {
             pageSize: number | string;
             items: components["schemas"]["ControlAuditItem"][];
         };
+        ControlCheck: {
+            /** Format: int32 */
+            tagId: number | string;
+            tagName: string;
+            /** Format: double */
+            current: null | number | string;
+            refusals: string[];
+            requireConfirm: boolean;
+            dualApproval: boolean;
+            /** Format: double */
+            limitMin: null | number | string;
+            /** Format: double */
+            limitMax: null | number | string;
+            /** Format: double */
+            maxStep: null | number | string;
+            feedback: null | string;
+            mode: components["schemas"]["DeviceControlMode"];
+            lockouts: string[];
+            currentQuality?: null | components["schemas"]["TagQuality"];
+            qualityReason?: null | string;
+            refusalItems?: components["schemas"]["ControlRefusal"][];
+        };
         ControlCheckRequest: {
             /** Format: int32 */
             tagId: number | string;
@@ -18595,6 +23079,10 @@ export interface components {
             feedbackExpression: null | string;
             /** Format: int32 */
             feedbackTimeoutMs: number | string;
+        };
+        ControlRefusal: {
+            code: string;
+            message: string;
         };
         ControlSequenceStep: {
             id?: null | string;
@@ -18671,6 +23159,31 @@ export interface components {
             /** Format: int64 */
             createdTs: number | string;
         };
+        CounterEventView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            lineId: number | string;
+            lineName: null | string;
+            /** Format: int64 */
+            ts: number | string;
+            counter: string;
+            kind: string;
+            /** Format: double */
+            prevValue: number | string;
+            /** Format: double */
+            curValue: number | string;
+            /** Format: double */
+            delta: number | string;
+            note: null | string;
+        };
+        CounterResetRequest: {
+            /** Format: int32 */
+            lineId: number | string;
+            note: null | string;
+            /** Format: int64 */
+            ts?: null | number | string;
+        };
         CreateKeyRequest: {
             name: string;
             scopes: string[];
@@ -18704,6 +23217,19 @@ export interface components {
              * @default 16
              */
             maxWrites: number | string;
+            /** @default  */
+            policyVersion: string;
+            /** @default  */
+            executorVersion: string;
+            /** @default service-account */
+            identityKind: string;
+            /** @default false */
+            requireRestrictedIdentity: boolean;
+            /** @default  */
+            workingDirectoryRoot: string;
+            authorizedSerialProfiles?: null | string[];
+            authorizedWriteTags?: null | (number | string)[];
+            deniedTypes?: null | string[];
         };
         CSharpScriptCheckResponse: {
             success: boolean;
@@ -18920,6 +23446,11 @@ export interface components {
             /** Format: int64 */
             revision?: null | number | string;
         };
+        /**
+         * @default None
+         * @enum {unknown}
+         */
+        DeviceErrorCause: "None" | "Communication" | "GatewayQueueFull" | "ConfigurationMismatch" | "Storage" | "Other";
         DeviceModeRequest: {
             mode: components["schemas"]["DeviceControlMode"];
             reason: null | string;
@@ -19186,6 +23717,19 @@ export interface components {
             text?: null | string;
             /** @default false */
             simulated: boolean;
+            /** @default false */
+            stale: boolean;
+        };
+        FieldCheckRequest: {
+            /** Format: int32 */
+            stepIndex: number | string;
+            resolution: string;
+            note: null | string;
+        };
+        FieldCheckResponse: {
+            ok: boolean;
+            recorded: boolean;
+            message?: null | string;
         };
         GatewayAssignmentRequest: {
             /** Format: int32 */
@@ -19195,8 +23739,37 @@ export interface components {
             /** Format: int64 */
             expectedDisabledSinceTs?: null | number | string;
         };
+        GatewayBatchTraceInfo: {
+            /** Format: int32 */
+            gatewayId: number | string;
+            /** Format: uuid */
+            streamId: string;
+            /** Format: int64 */
+            sequence: number | string;
+            /** Format: int32 */
+            deviceId: number | string;
+            /** Format: int32 */
+            payloadBytes: number | string;
+            /** Format: int64 */
+            submittedTs: number | string;
+            /** Format: int64 */
+            receivedTs: number | string;
+            /** Format: int64 */
+            historyCompletedTs: null | number | string;
+            /** Format: int64 */
+            deadLetteredTs: null | number | string;
+            failure: null | string;
+        };
+        GatewayCommandJournalStatus: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            unreported: number | string;
+            /** Format: int32 */
+            limit: number | string;
+        };
         /** @enum {unknown} */
-        GatewayCommandOutcome: "Confirmed" | "Failed" | "NotSent" | "Unknown";
+        GatewayCommandOutcome: "Confirmed" | "Failed" | "NotSent" | "Unknown" | null;
         GatewayCommandReceipt: {
             /** Format: uuid */
             commandId: string;
@@ -19223,6 +23796,10 @@ export interface components {
             data: null | components["schemas"]["JsonElement"];
             error: null | string;
         };
+        GatewayFacet: {
+            ok: boolean;
+            detail?: null | string;
+        };
         GatewayHeartbeat: {
             appliedRevision: null | string;
             /** Format: int64 */
@@ -19234,6 +23811,8 @@ export interface components {
             error: null | string;
             devices?: null | components["schemas"]["CollectorDeviceStatus"][];
             capabilities?: null | string[];
+            storage?: null | components["schemas"]["GatewayStorageReport"];
+            health?: null | components["schemas"]["GatewayHostHealth"];
         };
         GatewayHello: {
             /** Format: int32 */
@@ -19244,6 +23823,15 @@ export interface components {
             streamId: string;
             agentVersion: string;
             capabilities?: null | string[];
+        };
+        GatewayHostHealth: {
+            processAlive: components["schemas"]["GatewayFacet"];
+            configurationUsable: components["schemas"]["GatewayFacet"];
+            acquisitionValid: components["schemas"]["GatewayFacet"];
+            uploadSmooth: components["schemas"]["GatewayFacet"];
+            commandDispatchAllowed: components["schemas"]["GatewayFacet"];
+            /** Format: int64 */
+            observedTs: number | string;
         };
         GatewayImpactDevice: {
             /** Format: int32 */
@@ -19271,6 +23859,61 @@ export interface components {
             oldestPendingTs: null | number | string;
             devices: components["schemas"]["GatewayImpactDevice"][];
         };
+        GatewayPauseInterval: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            resumedFirstSampleTs: null | number | string;
+            reason: string;
+            /** Format: int64 */
+            pendingBytesAtStart: number | string;
+            /** Format: int64 */
+            pendingBatchesAtStart: number | string;
+        };
+        GatewayStorageReport: {
+            level: string;
+            /** Format: int64 */
+            pendingBatches: number | string;
+            /** Format: int64 */
+            pendingBytes: number | string;
+            /** Format: int64 */
+            maxPendingBytes: number | string;
+            /** Format: double */
+            queueUsageRatio: number | string;
+            /** Format: int64 */
+            oldestPendingTs: null | number | string;
+            /** Format: int64 */
+            oldestPendingAgeMs: null | number | string;
+            /** Format: int64 */
+            diskFreeBytes: number | string;
+            /** Format: int64 */
+            diskTotalBytes: number | string;
+            /** Format: int64 */
+            diskReserveBytes: number | string;
+            /** Format: double */
+            netBytesPerSecond: number | string;
+            /** Format: int64 */
+            estimatedOfflineSeconds: null | number | string;
+            limitSource: null | string;
+            /** Format: int64 */
+            windowSeconds: number | string;
+            /** Format: int64 */
+            windowAddedBytes: number | string;
+            /** Format: int64 */
+            windowAcknowledgedBytes: number | string;
+            reasons: string[];
+            activePause: null | components["schemas"]["GatewayPauseInterval"];
+            recentPauses: components["schemas"]["GatewayPauseInterval"][];
+            /** Format: int32 */
+            pauseCount: number | string;
+            /** Format: int64 */
+            pausedTotalMs: number | string;
+            commandJournal: components["schemas"]["GatewayCommandJournalStatus"];
+            /** Format: int64 */
+            updatedTs: number | string;
+        };
         GatewayUpdateRequest: {
             name: string;
             enabled: boolean;
@@ -19285,6 +23928,25 @@ export interface components {
             /** @default false */
             force: boolean;
         };
+        HaControlPermissionFacet: {
+            allowed: boolean;
+            reason: string;
+            primary: boolean;
+            runtimeSessionsTrusted: boolean;
+            runtimeCaughtUp: boolean;
+            historyCaughtUp: boolean;
+            /** Format: int64 */
+            generation: number | string;
+        };
+        HaEvent: {
+            /** Format: int64 */
+            ts: number | string;
+            kind: string;
+            message: string;
+            /** Format: int64 */
+            term: number | string;
+            actor?: null | string;
+        };
         HaForwardRequest: {
             actor: string;
             reason: string;
@@ -19296,10 +23958,99 @@ export interface components {
             actor: string;
             reason: string;
         };
+        HaHostQualification: {
+            qualified: boolean;
+            state: string;
+            reason: string;
+            leaseHeld: boolean;
+            /** Format: int64 */
+            leaseExpiresTs: number | string;
+            /** Format: int64 */
+            term: number | string;
+            witnessAvailable: null | boolean;
+            witnessError: null | string;
+        };
+        HaLease: {
+            holder: string;
+            /** Format: int64 */
+            term: number | string;
+            /** Format: int64 */
+            expiresTs: number | string;
+            handoverTo?: null | string;
+        };
         HandoverAcceptRequest: {
             /** Format: int64 */
             version: number | string;
             note: null | string;
+        };
+        HandoverChecklist: {
+            /** Format: int64 */
+            generatedTs: number | string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            cutoffTs: number | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            items: components["schemas"]["HandoverChecklistItem"][];
+            sources: components["schemas"]["HandoverChecklistSource"][];
+            /** Format: int32 */
+            total?: number | string;
+            truncated?: boolean;
+        };
+        HandoverChecklistItem: {
+            key: string;
+            category: string;
+            sourceType: string;
+            sourceId: string;
+            title: string;
+            originalEvent: string;
+            linkPath: string;
+            owner: string;
+            /** Format: int64 */
+            dueTs: number | string;
+            /** Format: int64 */
+            eventTs: number | string;
+            eventId?: null | string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            deviceName?: null | string;
+        };
+        HandoverChecklistSource: {
+            key: string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            returned: number | string;
+            truncated: boolean;
+            error: null | string;
+        };
+        HandoverDiagnosisDraftRequest: {
+            source: null | string;
+            /** Format: int32 */
+            lineId?: null | number | string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            /** Format: int32 */
+            shiftId?: null | number | string;
+            /** Format: int64 */
+            at?: null | number | string;
+            /** Format: int32 */
+            top?: null | number | string;
+            /** Format: int32 */
+            alarmId?: null | number | string;
+            /** Format: int32 */
+            windowMinutes?: null | number | string;
+            sn?: null | string;
+            /** Format: int32 */
+            jobId?: null | number | string;
+            /** Format: int64 */
+            from?: null | number | string;
+            /** Format: int64 */
+            to?: null | number | string;
+            handoverBy?: null | string;
+            shiftName?: null | string;
+            areaName?: null | string;
         };
         HandoverDraftRequest: {
             /** Format: int32 */
@@ -19384,6 +24135,9 @@ export interface components {
             /** Format: int64 */
             acceptedVersion: null | number | string;
             acceptNote: null | string;
+            /** @default {} */
+            checklistJson: string;
+            acceptedSnapshotJson?: null | string;
         };
         HandoverStateView: {
             draft: null | components["schemas"]["HandoverRecordView"];
@@ -19404,6 +24158,249 @@ export interface components {
             cutoffTs: null | number | string;
             snapshotJson: null | string;
         };
+        HaPeerStatus: {
+            nodeId: string;
+            role: string;
+            /** Format: int64 */
+            term: number | string;
+            selfUrl: null | string;
+            /** Format: int64 */
+            ts: number | string;
+        };
+        HaPendingFacet: {
+            /** Format: int32 */
+            unknownCommands: number | string;
+            /** Format: int32 */
+            verifiedCommands: number | string;
+            /** Format: int32 */
+            interruptedSequences: number | string;
+            /** Format: int32 */
+            interruptedRecipes: number | string;
+            /** Format: int32 */
+            interruptedBatches: number | string;
+            /** Format: int32 */
+            unreleasedMomentary: number | string;
+        };
+        HaPreflightCheck: {
+            code: string;
+            category: string;
+            ok: boolean;
+            blocking: boolean;
+            message: string;
+        };
+        HaPreflightReport: {
+            enabled: boolean;
+            ready: boolean;
+            production: boolean;
+            /** Format: int64 */
+            checkedTs: number | string;
+            checks: components["schemas"]["HaPreflightCheck"][];
+        };
+        HaReplicationLagFacet: {
+            /** Format: int64 */
+            configSyncTs: number | string;
+            /** Format: int64 */
+            historySyncTs: number | string;
+            /** Format: int64 */
+            runtimeSyncTs: number | string;
+            /** Format: int64 */
+            configAgeMs: null | number | string;
+            /** Format: int64 */
+            historyAgeMs: null | number | string;
+            /** Format: int64 */
+            runtimeAgeMs: null | number | string;
+            /** Format: int64 */
+            historyRowsBehind: number | string;
+            /** Format: int64 */
+            runtimeRowsBehind: number | string;
+            /** Format: int32 */
+            historyLagStreak: number | string;
+            /** Format: int32 */
+            runtimeLagStreak: number | string;
+            runtimeLagTables: string[];
+            /** Format: int64 */
+            configApplied: number | string;
+            /** Format: int64 */
+            historyRowsApplied: number | string;
+            /** Format: int64 */
+            runtimeRowsApplied: number | string;
+            /** Format: int64 */
+            peerSpoolApproxCount: number | string;
+            /** Format: int64 */
+            peerSpoolBytes: number | string;
+            lastError: null | string;
+        };
+        HaStatus: {
+            enabled: boolean;
+            nodeId: string;
+            role: string;
+            /** Format: int64 */
+            term: number | string;
+            /** Format: int64 */
+            generation: number | string;
+            selfUrl: null | string;
+            peerUrl: null | string;
+            peer: null | components["schemas"]["HaPeerStatus"];
+            /** Format: int64 */
+            peerSeenTs: number | string;
+            witness: null | string;
+            lease: null | components["schemas"]["HaLease"];
+            witnessError: null | string;
+            autoFailover: boolean;
+            /** Format: int64 */
+            promotedTs: number | string;
+            /** Format: int64 */
+            configSyncTs: number | string;
+            /** Format: int64 */
+            historySyncTs: number | string;
+            /** Format: int64 */
+            historyRowsBehind: number | string;
+            /** Format: int64 */
+            configApplied: number | string;
+            /** Format: int64 */
+            historyRowsApplied: number | string;
+            /** Format: int64 */
+            runtimeSyncTs: number | string;
+            /** Format: int64 */
+            runtimeRowsApplied: number | string;
+            replicationError: null | string;
+            /** Format: int64 */
+            switchovers: number | string;
+            events: components["schemas"]["HaEvent"][];
+            /**
+             * Format: int64
+             * @default 0
+             */
+            runtimeRowsBehind: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            peerSpoolBytes: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            peerSpoolApproxCount: number | string;
+            /** @default true */
+            runtimeSessionsTrusted: boolean;
+            qualification?: null | components["schemas"]["HaHostQualification"];
+            control?: null | components["schemas"]["HaControlPermissionFacet"];
+            replication?: null | components["schemas"]["HaReplicationLagFacet"];
+            pending?: null | components["schemas"]["HaPendingFacet"];
+            historyBacklog?: null | components["schemas"]["HaUnreplayedHistoryFacet"];
+            takeovers?: null | components["schemas"]["HaTakeoverRecord"][];
+        };
+        HaTakeoverRecord: {
+            id?: string;
+            /** Format: int64 */
+            ts?: number | string;
+            nodeId?: string;
+            /** Format: int64 */
+            term?: number | string;
+            reasonKind?: string;
+            reason?: string;
+            actor?: null | string;
+            /** Format: int64 */
+            lastConfigSyncTs?: number | string;
+            /** Format: int64 */
+            lastHistorySyncTs?: number | string;
+            /** Format: int64 */
+            lastRuntimeSyncTs?: number | string;
+            /** Format: int64 */
+            historyRowsBehind?: number | string;
+            /** Format: int64 */
+            runtimeRowsBehind?: number | string;
+            configSha?: null | string;
+            syncCursors?: {
+                [key: string]: number | string;
+            };
+            /** Format: int64 */
+            runtimeWatermarkAtTakeover?: number | string;
+            /** Format: int64 */
+            recoveryFromTs?: null | number | string;
+            /** Format: int64 */
+            recoveryMs?: null | number | string;
+            /** Format: int64 */
+            lastPeerContactTs?: null | number | string;
+            /** Format: int64 */
+            gapFromTs?: null | number | string;
+            /** Format: int64 */
+            gapToTs?: null | number | string;
+            /** Format: int64 */
+            firstWriteTs?: null | number | string;
+            firstWriteTable?: null | string;
+            /** Format: int64 */
+            firstWriteWatermark?: null | number | string;
+        };
+        HaUnreplayedHistoryFacet: {
+            /** Format: int64 */
+            spoolApproxCount: number | string;
+            /** Format: int64 */
+            spoolBytes: number | string;
+            /** Format: int32 */
+            spoolSegments: number | string;
+            /** Format: int64 */
+            spoolFrom: null | number | string;
+            /** Format: int64 */
+            spoolTo: null | number | string;
+            /** Format: int32 */
+            lossWindows: number | string;
+            /** Format: int64 */
+            lossOldestFrom: null | number | string;
+        };
+        HaVerifyCommandRequest: {
+            result: null | string;
+            note: null | string;
+        };
+        HaVerifyCommandResponse: {
+            /** Format: uuid */
+            commandId: string;
+            result: string;
+            note: string;
+            /** Format: int64 */
+            verifiedTs: number | string;
+            verifiedBy: string;
+            /** Format: int32 */
+            pendingUnknownCommands: number | string;
+            /** Format: int32 */
+            verifiedCommands: number | string;
+        };
+        HistoryAnalysisResult: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            resolution: string;
+            tags: components["schemas"]["HistoryTagAnalysis"][];
+            gaps?: null | components["schemas"]["HistoryGap"][];
+            holds?: null | components["schemas"]["HistoryHoldEvidence"][];
+        };
+        HistoryGap: {
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            kind: components["schemas"]["HistoryGapKind"];
+            detail?: null | string;
+        };
+        /** @enum {unknown} */
+        HistoryGapKind: "BadQuality" | "Missing" | "Rejected" | "SpoolDropped" | "Simulated" | "Disconnected";
+        HistoryHoldEvidence: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: double */
+            value: number | string;
+            /** Format: int64 */
+            sampleTs: number | string;
+            archiveMode: string;
+        };
         HistoryPoint: {
             /** Format: int64 */
             ts: number | string;
@@ -19414,10 +24411,130 @@ export interface components {
             /** @default false */
             simulated: boolean;
         };
+        HistoryQualityInterval: {
+            quality: components["schemas"]["TagQuality"];
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** @default false */
+            simulated: boolean;
+        };
+        HistoryRangeResponse: {
+            resolution: string;
+            downsampled: boolean;
+            /** Format: int32 */
+            pointLimit: number | string;
+            series: components["schemas"]["HistorySeries"][];
+            gaps: components["schemas"]["HistoryGap"][];
+            holds?: null | components["schemas"]["HistoryHoldEvidence"][];
+        };
+        HistoryReconcileBucket: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            rawCount: number | string;
+            /** Format: int32 */
+            rawBadCount: number | string;
+            /** Format: int32 */
+            rawSimulatedCount: number | string;
+            /** Format: double */
+            rawAvg: null | number | string;
+            /** Format: double */
+            rawMin: null | number | string;
+            /** Format: double */
+            rawMax: null | number | string;
+            /** Format: int32 */
+            aggregateCount: null | number | string;
+            /** Format: int32 */
+            aggregateBadCount: null | number | string;
+            /** Format: int32 */
+            aggregateSimulatedCount: null | number | string;
+            /** Format: double */
+            aggregateAvg: null | number | string;
+            /** Format: double */
+            aggregateMin: null | number | string;
+            /** Format: double */
+            aggregateMax: null | number | string;
+            matched: boolean;
+            issue: null | string;
+        };
+        HistoryReconcileReport: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            resolution: string;
+            /** Format: int32 */
+            checked: number | string;
+            /** Format: int32 */
+            mismatches: number | string;
+            buckets: components["schemas"]["HistoryReconcileBucket"][];
+            note: string;
+        };
         HistorySeries: {
             /** Format: int32 */
             tagId?: number | string;
             points?: components["schemas"]["HistoryPoint"][];
+        };
+        HistorySnapshotItem: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: double */
+            value: null | number | string;
+            quality: null | components["schemas"]["TagQuality"];
+            /** Format: int64 */
+            sourceTs: null | number | string;
+            error: null | string;
+            text?: null | string;
+            /** @default false */
+            simulated: boolean;
+        };
+        HistorySnapshotResponse: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int32 */
+            found: number | string;
+            items: components["schemas"]["HistorySnapshotItem"][];
+        };
+        HistoryTagAnalysis: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: int32 */
+            samples: number | string;
+            /** Format: int32 */
+            goodSamples: number | string;
+            /** Format: int64 */
+            spanMs: number | string;
+            /** Format: int64 */
+            goodMs: number | string;
+            /** Format: double */
+            coverage: number | string;
+            /** Format: double */
+            timeWeightedAvg: null | number | string;
+            /** Format: double */
+            min: null | number | string;
+            /** Format: double */
+            max: null | number | string;
+            /** Format: double */
+            integralHours: number | string;
+            quality: components["schemas"]["HistoryQualityInterval"][];
+            qualityTruncated: boolean;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            simulatedMs: number | string;
+            /** Format: double */
+            stdDev?: null | number | string;
+            /** Format: double */
+            slopePerHour?: null | number | string;
+            /** Format: double */
+            maxRatePerMinute?: null | number | string;
         };
         HmiLayoutDeleteImpactStation: {
             /** Format: int32 */
@@ -19436,6 +24553,19 @@ export interface components {
         };
         HmiLayoutDocument: {
             monitors?: components["schemas"]["HmiMonitor"][];
+        };
+        HmiLayoutManifest: {
+            /** Format: int32 */
+            schemaVersion: number | string;
+            /** Format: int64 */
+            generatedTs: number | string;
+            fingerprint: string;
+            layout: components["schemas"]["HmiManifestLayout"];
+            screens: components["schemas"]["HmiManifestScreen"][];
+            library: components["schemas"]["HmiManifestLibraryItem"][];
+            boundObjects: components["schemas"]["HmiManifestBoundObjects"];
+            issues: string[];
+            counts: components["schemas"]["HmiManifestCounts"];
         };
         HmiLayoutMetaView: {
             /** Format: int32 */
@@ -19493,6 +24623,201 @@ export interface components {
         HmiLibraryRestoreRequest: {
             /** Format: int32 */
             revision: number | string;
+        };
+        HmiLibraryUpgradeImpact: {
+            item: components["schemas"]["HmiLibraryUpgradeItem"];
+            screens: components["schemas"]["HmiLibraryUpgradeScreen"][];
+            templates: components["schemas"]["HmiLibraryUpgradeTemplate"][];
+            layouts: string[];
+            workstations: string[];
+            summary: components["schemas"]["HmiLibraryUpgradeSummary"];
+            issues: string[];
+        };
+        HmiLibraryUpgradeItem: {
+            /** Format: int32 */
+            id: number | string;
+            key: string;
+            name: string;
+            kind: string;
+            /** Format: int32 */
+            latestVersion: number | string;
+            /** Format: int32 */
+            publishedVersion: number | string;
+            hasUnpublishedChanges: boolean;
+            /** Format: int32 */
+            targetVersion: null | number | string;
+            targetSource: string;
+            checksum: string;
+        };
+        HmiLibraryUpgradePreview: {
+            /** Format: int32 */
+            itemId: number | string;
+            itemKey: string;
+            itemKind: string;
+            /** Format: int32 */
+            targetVersion: null | number | string;
+            /** Format: int32 */
+            screenId: number | string;
+            name: string;
+            /** Format: int32 */
+            publishedRevision: null | number | string;
+            fromDraft: boolean;
+            document: null | components["schemas"]["ScreenDocument"];
+            issues: components["schemas"]["ScreenIssue"][];
+        };
+        HmiLibraryUpgradeScreen: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            /** Format: int32 */
+            publishedRevision: null | number | string;
+            published: boolean;
+            draftAffected: boolean;
+            publishedAffected: boolean;
+            indirect: boolean;
+            viaTemplates: string[];
+            /** Format: int32 */
+            currentVersion: null | number | string;
+            /** Format: int32 */
+            targetVersion: null | number | string;
+            change: string;
+            status: string;
+            layouts: string[];
+            workstations: string[];
+        };
+        HmiLibraryUpgradeSummary: {
+            /** Format: int32 */
+            affectedScreens: number | string;
+            /** Format: int32 */
+            publishedScreens: number | string;
+            /** Format: int32 */
+            draftOnlyScreens: number | string;
+            /** Format: int32 */
+            upgradeAvailable: number | string;
+            /** Format: int32 */
+            upToDate: number | string;
+            /** Format: int32 */
+            requiresRepublish: number | string;
+            /** Format: int32 */
+            templates: number | string;
+            /** Format: int32 */
+            layouts: number | string;
+            /** Format: int32 */
+            workstations: number | string;
+        };
+        HmiLibraryUpgradeTemplate: {
+            key: string;
+            name: string;
+            /** Format: int32 */
+            version: null | number | string;
+            referencesSymbol: boolean;
+            screens: string[];
+        };
+        HmiManifestArea: {
+            /** Format: int32 */
+            id: number | string;
+            name: null | string;
+            /** Format: int64 */
+            revision: number | string;
+            exists: boolean;
+        };
+        HmiManifestBoundObjects: {
+            tags: components["schemas"]["HmiManifestTag"][];
+            devices: components["schemas"]["HmiManifestDevice"][];
+            areas: components["schemas"]["HmiManifestArea"][];
+        };
+        HmiManifestCounts: {
+            /** Format: int32 */
+            screens: number | string;
+            /** Format: int32 */
+            symbols: number | string;
+            /** Format: int32 */
+            templates: number | string;
+            /** Format: int32 */
+            tags: number | string;
+            /** Format: int32 */
+            devices: number | string;
+            /** Format: int32 */
+            areas: number | string;
+        };
+        HmiManifestDevice: {
+            /** Format: int32 */
+            id: number | string;
+            name: null | string;
+            protocol: null | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            /** Format: int64 */
+            revision: number | string;
+            checksum: null | string;
+            exists: boolean;
+        };
+        HmiManifestLayout: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            /** Format: int32 */
+            revision: number | string;
+            documentChecksum: string;
+            /** Format: int32 */
+            monitorCount: number | string;
+        };
+        HmiManifestLibraryItem: {
+            kind: string;
+            key: string;
+            name: null | string;
+            /** Format: int32 */
+            version: null | number | string;
+            checksum: null | string;
+            screenIds: (number | string)[];
+        };
+        HmiManifestScreen: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            /** Format: int32 */
+            publishedRevision: null | number | string;
+            published: boolean;
+            checksum: null | string;
+            symbols: components["schemas"]["HmiManifestScreenSymbol"][];
+            templates: components["schemas"]["HmiManifestScreenTemplate"][];
+            tagIds: (number | string)[];
+        };
+        HmiManifestScreenSymbol: {
+            key: string;
+            name: null | string;
+            /** Format: int32 */
+            version: null | number | string;
+            frozenChecksum: null | string;
+            /** Format: int32 */
+            publishedVersion: null | number | string;
+            upToDate: boolean;
+        };
+        HmiManifestScreenTemplate: {
+            key: string;
+            name: null | string;
+            /** Format: int32 */
+            version: number | string;
+            checksum: null | string;
+            /** Format: int32 */
+            publishedVersion: null | number | string;
+            upToDate: boolean;
+        };
+        HmiManifestTag: {
+            /** Format: int32 */
+            id: number | string;
+            name: null | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            /** Format: int32 */
+            areaId: null | number | string;
+            kind: null | string;
+            writable: boolean;
+            /** Format: int64 */
+            revision: number | string;
+            checksum: null | string;
+            exists: boolean;
         };
         HmiMonitor: {
             name?: string;
@@ -19571,6 +24896,15 @@ export interface components {
              */
             conflicts: number | string;
         };
+        IndustryPackAttachment: {
+            key?: string;
+            name?: string;
+            kind?: string;
+            mediaType?: string;
+            sha256?: string;
+            content?: string;
+            file?: null | string;
+        };
         IndustryPackDependency: {
             packId?: string;
             version?: string;
@@ -19584,7 +24918,9 @@ export interface components {
             /** Format: int32 */
             schemaVersion?: number | string;
             minProductVersion?: string;
+            source?: string;
             dependencies?: components["schemas"]["IndustryPackDependency"][];
+            attachments?: components["schemas"]["IndustryPackAttachment"][];
             checksum?: string;
             payload?: null | components["schemas"]["ProjectPackage"];
         };
@@ -19595,9 +24931,148 @@ export interface components {
         };
         JsonElement: unknown;
         JsonObject: Record<string, never>;
+        KioskConfirmationView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            playlistRevision: number | string;
+            dutyId: string;
+            terminalId: string;
+            /** Format: int32 */
+            userId: number | string;
+            userName: string;
+            workstation: null | string;
+            /** Format: int32 */
+            screenId: null | number | string;
+            /** Format: int32 */
+            screenRevision: null | number | string;
+            requestId: null | string;
+            /** Format: int64 */
+            confirmedTs: number | string;
+        };
+        KioskDisplayView: {
+            dutyId: string;
+            terminalId: string;
+            /** Format: int32 */
+            userId: number | string;
+            userName: string;
+            /** Format: int32 */
+            screenId: null | number | string;
+            screenName: null | string;
+            /** Format: int32 */
+            screenRevision: null | number | string;
+            siteName: string;
+            /** Format: int64 */
+            lastValidDataTs: null | number | string;
+            /** Format: int64 */
+            lastSeenTs: number | string;
+            /** Format: int64 */
+            startedTs: number | string;
+            online: boolean;
+        };
+        KioskDutyEndView: {
+            dutyId: string;
+            ended: boolean;
+        };
+        KioskDutyHeartbeatRequest: {
+            /** Format: int32 */
+            screenId?: null | number | string;
+            /** Format: int32 */
+            screenRevision?: null | number | string;
+            /** Format: int64 */
+            lastValidDataTs?: null | number | string;
+        };
+        KioskDutyRequest: {
+            terminalId?: null | string;
+            /** Format: int32 */
+            screenId?: null | number | string;
+            /** Format: int32 */
+            screenRevision?: null | number | string;
+            /** Format: int64 */
+            lastValidDataTs?: null | number | string;
+        };
+        KioskDutyView: {
+            dutyId: string;
+            /** Format: int32 */
+            playlistId: number | string;
+            terminalId: string;
+            /** Format: int32 */
+            userId: number | string;
+            userName: string;
+            siteName: string;
+            /** Format: int64 */
+            startedTs: number | string;
+            /** Format: int64 */
+            expiresTs: number | string;
+            /** Format: int32 */
+            screenId: null | number | string;
+            /** Format: int32 */
+            screenRevision: null | number | string;
+            /** Format: int64 */
+            lastValidDataTs: null | number | string;
+            /** Format: int64 */
+            lastSeenTs: number | string;
+        };
+        KioskDwellBatchRequest: {
+            dutyId?: null | string;
+            entries?: null | components["schemas"]["KioskDwellEntryRequest"][];
+        };
+        KioskDwellEntryRequest: {
+            entryId?: null | string;
+            /** Format: int32 */
+            screenId?: number | string;
+            /** Format: int32 */
+            screenRevision?: null | number | string;
+            /** Format: int64 */
+            playlistRevision?: null | number | string;
+            /** Format: int64 */
+            startedTs?: number | string;
+            /** Format: int64 */
+            endedTs?: number | string;
+            trigger?: null | string;
+            endReason?: null | string;
+        };
+        KioskDwellReportResult: {
+            /** Format: int32 */
+            recorded: number | string;
+            /** Format: int32 */
+            duplicates: number | string;
+        };
+        KioskDwellView: {
+            /** Format: int64 */
+            id: number | string;
+            entryId: string;
+            dutyId: string;
+            terminalId: string;
+            /** Format: int32 */
+            userId: number | string;
+            userName: string;
+            /** Format: int32 */
+            screenId: number | string;
+            /** Format: int32 */
+            screenRevision: null | number | string;
+            /** Format: int64 */
+            playlistRevision: number | string;
+            trigger: string;
+            /** Format: int64 */
+            startedTs: number | string;
+            /** Format: int64 */
+            endedTs: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            endReason: string;
+            /** Format: int64 */
+            recordedTs: number | string;
+        };
         KioskPlaylistAckRequest: {
             /** Format: int64 */
             revision?: number | string;
+            dutyId?: null | string;
+            requestId?: null | string;
+            /** Format: int32 */
+            screenId?: null | number | string;
+            /** Format: int32 */
+            screenRevision?: null | number | string;
         };
         KioskPlaylistAckView: {
             /** Format: int32 */
@@ -19607,6 +25082,11 @@ export interface components {
             /** Format: int64 */
             ackTs: number | string;
             ackBy: string;
+            /** Format: int64 */
+            confirmationId?: null | number | string;
+            /** @default false */
+            alreadyConfirmed: boolean;
+            dutyId?: null | string;
         };
         KioskPlaylistRequest: {
             name?: null | string;
@@ -19614,11 +25094,18 @@ export interface components {
             /** Format: int32 */
             intervalSeconds?: number | string;
             monitorOnly?: boolean;
+            pauseOnAlarm?: boolean;
+            pauseAlarmLevels?: null | string[];
             /** Format: int64 */
             revision?: null | number | string;
         };
         LicenseActivateRequest: {
             code: string;
+        };
+        LicenseRenewalRequestBody: {
+            purpose: null | string;
+            previousMachineId: null | string;
+            note: null | string;
         };
         /** @enum {unknown} */
         LineState: "Unknown" | "Running" | "Stopped" | "Fault" | "Setup";
@@ -19695,6 +25182,7 @@ export interface components {
             /** Format: int32 */
             downtimeMinutes?: number | string;
             resolution?: string;
+            faultCode?: string;
             /** Format: int32 */
             planId?: null | number | string;
             /** Format: int64 */
@@ -19721,6 +25209,7 @@ export interface components {
             from?: null | string;
             url?: null | string;
             headerName?: null | string;
+            supportsIdempotency?: boolean;
             /** Format: int32 */
             timeoutMs?: number | string;
         };
@@ -19756,6 +25245,9 @@ export interface components {
             /** Format: int32 */
             escalateAfterMinutes?: null | number | string;
             includeSimulated?: boolean;
+            shiftSwitch?: components["schemas"]["NotificationShiftSwitch"];
+            /** Format: int32 */
+            fallbackChannelId?: null | number | string;
             /** Format: int64 */
             revision?: number | string;
         };
@@ -19778,7 +25270,12 @@ export interface components {
             revision?: null | number | string;
             /** @default false */
             includeSimulated: boolean;
+            shiftSwitch?: components["schemas"]["NotificationShiftSwitch"];
+            /** Format: int32 */
+            fallbackChannelId?: null | number | string;
         };
+        /** @enum {unknown} */
+        NotificationShiftSwitch: "Keep" | "FollowOnDuty" | "FallbackChannel";
         ObjectAlarmDefinition: {
             key?: string;
             tagKey?: string;
@@ -19919,6 +25416,9 @@ export interface components {
         OutboxAcknowledgeRequest: {
             ids: null | (number | string)[];
         };
+        OutboxConfirmRequest: {
+            note: null | string;
+        };
         OutboxRetryRequest: {
             ids: null | (number | string)[];
         };
@@ -19970,6 +25470,24 @@ export interface components {
             /** Format: int32 */
             unitId: number | string;
         };
+        ProductionBatchQuantitiesRequest: {
+            /** Format: int32 */
+            goodCount: number | string;
+            /** Format: int32 */
+            scrapCount: number | string;
+            /** Format: int32 */
+            reworkCount: number | string;
+            /** Format: int32 */
+            pendingInspectionCount: number | string;
+            /** Format: int32 */
+            totalCount?: null | number | string;
+            note?: null | string;
+        };
+        ProductionBatchReviewRequest: {
+            kind: null | string;
+            result: null | string;
+            note: null | string;
+        };
         ProductionBatchStartRequest: {
             batchNumber: string;
             /** Format: int32 */
@@ -20011,6 +25529,13 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+            stateMapStrict?: null | boolean;
+            /** Format: int32 */
+            stateFreshnessSec?: null | number | string;
+            /** Format: int32 */
+            countFreshnessSec?: null | number | string;
+            /** Format: int64 */
+            counterModulus?: null | number | string;
         };
         ProductionProductRequest: {
             name: string;
@@ -20045,6 +25570,20 @@ export interface components {
              */
             revision: number | string;
         };
+        ProjectGatewayApplyStatus: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+            enabled: boolean;
+            online: boolean;
+            agentVersion: null | string;
+            currentRevision: null | string;
+            appliedRevision: null | string;
+            applied: boolean;
+            /** Format: int64 */
+            lastSeenTs: number | string;
+            error: null | string;
+        };
         ProjectImportRequest: {
             package: null | components["schemas"]["ProjectPackage"];
             resolution?: components["schemas"]["ConflictResolution"];
@@ -20074,6 +25613,16 @@ export interface components {
         ProjectPublishInfo: {
             stage: string;
             error: null | string;
+            status?: null | components["schemas"]["ProjectPublishStatus"];
+        };
+        ProjectPublishStatus: {
+            saved: boolean;
+            /** Format: int32 */
+            versionId: null | number | string;
+            runtimeLoaded: boolean;
+            runtimeError: null | string;
+            gatewaysApplied: boolean;
+            gateways: components["schemas"]["ProjectGatewayApplyStatus"][];
         };
         ProjectRollbackRequest: {
             baseSha: null | string;
@@ -20144,6 +25693,11 @@ export interface components {
             category: string;
             /** Format: int32 */
             count: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            uniqueUnits: number | string;
         };
         QualityDeleteRequest: {
             reason: null | string;
@@ -20293,6 +25847,49 @@ export interface components {
             note: null | string;
             /** Format: int32 */
             seq?: null | number | string;
+            instrument?: null | string;
+            /** Format: double */
+            rawReading?: null | number | string;
+        };
+        QualityInspectionItemView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            standardItemId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int32 */
+            seq: number | string;
+            name: string;
+            unit: string;
+            /** Format: double */
+            nominal: null | number | string;
+            /** Format: double */
+            lowerTolerance: null | number | string;
+            /** Format: double */
+            upperTolerance: null | number | string;
+            /** Format: double */
+            measuredValue: null | number | string;
+            passed: boolean;
+            note: string;
+            required: boolean;
+            measured: boolean;
+            /** @default  */
+            instrument: string;
+            /** Format: double */
+            rawReading?: null | number | string;
+        };
+        QualityInspectionPageResponse: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["QualityInspectionView"][];
+            nextCursor?: null | string;
+            /** @default false */
+            hasMore: boolean;
         };
         QualityInspectionRequest: {
             sn: null | string;
@@ -20328,6 +25925,69 @@ export interface components {
             /** Format: int32 */
             recheckOfId?: null | number | string;
             items?: null | components["schemas"]["QualityInspectionItemRequest"][];
+            instrument?: null | string;
+            /** Format: double */
+            rawReading?: null | number | string;
+        };
+        QualityInspectionView: {
+            /** Format: int32 */
+            id: number | string;
+            sn: string;
+            batchNo: string;
+            product: string;
+            /** Format: int32 */
+            areaId: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            result: components["schemas"]["QualityResult"];
+            /** Format: int32 */
+            defectCodeId: null | number | string;
+            defectCode: null | string;
+            defectName: null | string;
+            defectCategory: null | string;
+            inspector: string;
+            /** Format: int64 */
+            ts: number | string;
+            note: string;
+            createdBy: string;
+            deviceName: null | string;
+            tagName: null | string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
+            amendmentReason: string;
+            /** Format: int64 */
+            deletedTs: null | number | string;
+            deletedBy: null | string;
+            deleteReason: null | string;
+            /** Format: int64 */
+            version: number | string;
+            /** Format: int32 */
+            recheckOfId: null | number | string;
+            /** Format: int32 */
+            productId: null | number | string;
+            productName: null | string;
+            /** Format: int32 */
+            processUnitId: null | number | string;
+            processUnitName: null | string;
+            /** Format: int32 */
+            standardId: null | number | string;
+            /** Format: int32 */
+            standardVersion: null | number | string;
+            matchSource: string;
+            /** Format: int32 */
+            snBindingId: null | number | string;
+            dispositionStatus: null | components["schemas"]["QualityDispositionStatus"];
+            /** Format: int32 */
+            dispositionId: null | number | string;
+            items: components["schemas"]["QualityInspectionItemView"][];
+            /** @default  */
+            instrument: string;
+            standardName?: null | string;
         };
         QualityProcessUnitPoint: {
             /** Format: int32 */
@@ -20351,6 +26011,9 @@ export interface components {
             ts: null | number | string;
             note: null | string;
             items: null | components["schemas"]["QualityInspectionItemRequest"][];
+            instrument?: null | string;
+            /** Format: double */
+            rawReading?: null | number | string;
         };
         QualityRecipeContextView: {
             batchNo: string;
@@ -20364,7 +26027,7 @@ export interface components {
             endedTs: null | number | string;
         };
         /** @enum {unknown} */
-        QualityResult: "Passed" | "Failed" | "Rework" | "Scrap" | null;
+        QualityResult: "Passed" | "Failed" | "Rework" | "Scrap";
         QualitySnBindingRequest: {
             sn: null | string;
             batchNo: null | string;
@@ -20436,6 +26099,22 @@ export interface components {
         QualitySnMatchView: {
             status: string;
             candidates: components["schemas"]["QualitySnCandidateView"][];
+        };
+        QualitySnTraceView: {
+            sn: string;
+            product: null | string;
+            batchNo: null | string;
+            finalStatus: string;
+            firstPassed: boolean;
+            /** Format: int32 */
+            firstPassCount: number | string;
+            /** Format: int32 */
+            recheckCount: number | string;
+            /** Format: int32 */
+            dispositionCount: number | string;
+            timeline: components["schemas"]["QualityTraceEventView"][];
+            inspections: components["schemas"]["QualityInspectionView"][];
+            dispositions: components["schemas"]["QualityDispositionView"][];
         };
         QualityStandardItemRequest: {
             /** Format: int32 */
@@ -20565,6 +26244,40 @@ export interface components {
             byArea: components["schemas"]["QualityAreaPoint"][];
             byDevice: components["schemas"]["QualityDevicePoint"][];
             byProcessUnit: components["schemas"]["QualityProcessUnitPoint"][];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            productionUnits: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            firstPassFailed: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            finalProductFailed: number | string;
+        };
+        QualityTraceEventView: {
+            kind: string;
+            /** Format: int64 */
+            ts: number | string;
+            title: string;
+            /** Format: int32 */
+            inspectionId: null | number | string;
+            /** Format: int32 */
+            dispositionId: null | number | string;
+            result: null | string;
+            note: null | string;
+            actor: null | string;
+            /** Format: int32 */
+            standardId: null | number | string;
+            /** Format: int32 */
+            standardVersion: null | number | string;
+            standardName: null | string;
+            items: null | components["schemas"]["QualityInspectionItemView"][];
         };
         RealtimeBatchRequest: {
             tagIds: (number | string)[];
@@ -20596,6 +26309,8 @@ export interface components {
             max?: null | number | string;
             /** Format: double */
             defaultValue?: null | number | string;
+            /** Format: int32 */
+            stagingTagId?: null | number | string;
         };
         RecipeRequest: {
             /** Format: int32 */
@@ -20624,6 +26339,8 @@ export interface components {
             revision: number | string;
             /** Format: int32 */
             unitId?: null | number | string;
+            /** Format: int32 */
+            stagingApplyTagId?: null | number | string;
         };
         RecipeUploadRequest: {
             /** Format: int32 */
@@ -20667,6 +26384,79 @@ export interface components {
         };
         /** @enum {unknown} */
         ReportColumnKind: "TagAvg" | "TagMax" | "TagMin" | "TagDiff" | "TagSum" | "CalcSnapshot" | "AlarmCount" | "Formula" | "AlarmKpi" | "OeeKpi";
+        ReportDiff: {
+            /** Format: int64 */
+            baseRunId: number | string;
+            /** Format: int32 */
+            baseVersion: number | string;
+            /** Format: int32 */
+            currentVersion: null | number | string;
+            /** Format: int32 */
+            templateId: number | string;
+            templateName: string;
+            periodKey: string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            hasChanges: boolean;
+            /** Format: int32 */
+            changedRowCount: number | string;
+            /** Format: int32 */
+            changedCellCount: number | string;
+            /** Format: double */
+            totalAbsDelta: number | string;
+            /** Format: int64 */
+            baseDataCutoffTs: number | string;
+            /** Format: int64 */
+            currentDataCutoffTs: null | number | string;
+            /** Format: int64 */
+            baseGapDurationMs: number | string;
+            /** Format: int64 */
+            currentGapDurationMs: null | number | string;
+            /** Format: double */
+            baseAggregationProgress: number | string;
+            /** Format: double */
+            currentAggregationProgress: null | number | string;
+            /** Format: int64 */
+            baseCalendarVersion: number | string;
+            /** Format: int64 */
+            currentCalendarVersion: null | number | string;
+            /** Format: int64 */
+            baseTemplateRevision: number | string;
+            /** Format: int64 */
+            currentTemplateRevision: null | number | string;
+            reason: string;
+            /** Format: int64 */
+            generatedTs: number | string;
+            rows: components["schemas"]["ReportDiffRow"][];
+            changes: components["schemas"]["ReportDiffCell"][];
+        };
+        ReportDiffCell: {
+            rowLabel: string;
+            /** Format: int64 */
+            rowFrom: number | string;
+            /** Format: int64 */
+            rowTo: number | string;
+            columnKey: string;
+            columnTitle: string;
+            /** Format: double */
+            baseValue: null | number | string;
+            /** Format: double */
+            newValue: null | number | string;
+            /** Format: double */
+            delta: null | number | string;
+            reason: string;
+        };
+        ReportDiffRow: {
+            label: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            reason: string;
+            changes: components["schemas"]["ReportDiffCell"][];
+        };
         ReportGeneratePreview: {
             periodKey: string;
             /** Format: int64 */
@@ -20683,9 +26473,112 @@ export interface components {
         ReportGenerateRequest: {
             /** Format: int64 */
             at: null | number | string;
+            reason?: null | string;
+        };
+        ReportJobRequest: {
+            /** Format: int32 */
+            templateId: number | string;
+            /** Format: int64 */
+            at: null | number | string;
+            /** Format: int64 */
+            revisionOfRunId: null | number | string;
+            reason: null | string;
+        };
+        ReportJobView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            templateId: number | string;
+            templateName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            periodKey: string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            /** Format: int64 */
+            atTs: null | number | string;
+            trigger: string;
+            /** Format: int32 */
+            requestedById: null | number | string;
+            requestedBy: string;
+            /** Format: int64 */
+            requestedTs: number | string;
+            status: string;
+            /** Format: int32 */
+            progress: number | string;
+            stage: string;
+            /** Format: int32 */
+            attempts: number | string;
+            error: string;
+            /** Format: int64 */
+            runId: null | number | string;
+            /** Format: int64 */
+            startedTs: null | number | string;
+            /** Format: int64 */
+            completedTs: null | number | string;
+            /** Format: int64 */
+            cancelledTs: null | number | string;
+            /** Format: int64 */
+            revisionOfRunId: null | number | string;
+            revisionReason: string;
         };
         /** @enum {unknown} */
         ReportPeriod: "Shift" | "Day" | "Month";
+        ReportPoint: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: double */
+            avg: number | string;
+            /** Format: double */
+            min: number | string;
+            /** Format: double */
+            max: number | string;
+            /** Format: int32 */
+            count: number | string;
+        };
+        ReportResult: {
+            type: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            series: components["schemas"]["ReportSeries"][];
+            /** Format: int32 */
+            selected?: number | string;
+            /** Format: int32 */
+            withData?: number | string;
+        };
+        ReportRevisionPreviewRequest: {
+            /** Format: int64 */
+            at: null | number | string;
+            reason: null | string;
+        };
+        ReportRevisionRequest: {
+            /** Format: int64 */
+            at: null | number | string;
+            reason: null | string;
+        };
+        ReportRevisionResult: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            runId: number | string;
+            /** Format: int32 */
+            version: number | string;
+            run: unknown;
+            diff: components["schemas"]["ReportDiff"];
+        };
+        ReportRunRevisionJobRequest: {
+            reason: null | string;
+        };
+        ReportSeries: {
+            /** Format: int32 */
+            tagId?: number | string;
+            points?: components["schemas"]["ReportPoint"][];
+            noDataReason?: null | string;
+        };
         ReportSignRequest: {
             step: string;
             decision: string;
@@ -20831,6 +26724,11 @@ export interface components {
             /** Format: double */
             to: number | string;
             color: string;
+        };
+        ScreenIssue: {
+            nodeId: string;
+            message: string;
+            category?: null | string;
         };
         ScreenNode: {
             id?: string;
@@ -21208,6 +27106,115 @@ export interface components {
             mustChangePassword: boolean;
             access: components["schemas"]["AccessView"];
         };
+        ShiftOutputDifference: {
+            output: string;
+            /** Format: double */
+            oldValue: null | number | string;
+            /** Format: double */
+            newValue: null | number | string;
+            /** Format: double */
+            delta: null | number | string;
+            /** Format: double */
+            relativePercent: null | number | string;
+        };
+        ShiftSettlement: {
+            /** Format: int64 */
+            id?: number | string;
+            /** Format: int32 */
+            jobId?: number | string;
+            shiftKey?: string;
+            shiftStarts?: string;
+            /** Format: int64 */
+            fromTs?: number | string;
+            /** Format: int64 */
+            toTs?: number | string;
+            timeZoneId?: string;
+            /** Format: int64 */
+            calendarVersion?: number | string;
+            /** Format: int64 */
+            formulaVersion?: number | string;
+            formulaHash?: string;
+            formula?: string;
+            configJson?: string;
+            valuesJson?: string;
+            /** Format: int32 */
+            sampleCount?: number | string;
+            /** Format: int32 */
+            abnormalSamples?: number | string;
+            includesSimulation?: boolean;
+            /** Format: double */
+            holdSec?: number | string;
+            /** Format: double */
+            zeroSec?: number | string;
+            /** Format: double */
+            skipSec?: number | string;
+            inputDigest?: string;
+            /** Format: int64 */
+            settledAtTs?: number | string;
+            settledBy?: string;
+            note?: null | string;
+        };
+        ShiftSettlementCompareResult: {
+            /** Format: int64 */
+            settlementId: number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            shiftKey: string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            timeZoneId: string;
+            /** Format: int64 */
+            calendarVersion: number | string;
+            oldFormula: string;
+            /** Format: int64 */
+            oldFormulaVersion: number | string;
+            newFormula: string;
+            /** Format: int64 */
+            newFormulaVersion: number | string;
+            oldValues: {
+                [key: string]: number | string;
+            };
+            newValues: {
+                [key: string]: number | string;
+            };
+            differences: components["schemas"]["ShiftOutputDifference"][];
+            abnormalImpacts: components["schemas"]["CalculationAbnormalImpact"][];
+            differenceSources: string[];
+            summary: string;
+        };
+        ShiftSettlementRecomputeResult: {
+            /** Format: int64 */
+            settlementId: number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            shiftKey: string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            timeZoneId: string;
+            /** Format: int64 */
+            calendarVersion: number | string;
+            /** Format: int64 */
+            formulaVersion: number | string;
+            values: {
+                [key: string]: number | string;
+            };
+            timeZoneMatches: boolean;
+            calendarVersionMatches: boolean;
+            windowMatches: boolean;
+            valuesMatch: boolean;
+            inputDigestMatches: boolean;
+            consistent: boolean;
+            differences: components["schemas"]["ShiftOutputDifference"][];
+            /** Format: int32 */
+            sampleCount: number | string;
+            /** Format: int32 */
+            abnormalSamples: number | string;
+            summary: string;
+        };
         ShiftTimeZoneRequest: {
             timeZone: null | string;
         };
@@ -21272,6 +27279,7 @@ export interface components {
             balanceAfter?: number | string;
             /** Format: int32 */
             workOrderId?: null | number | string;
+            requestNo?: null | string;
             operator?: string;
             note?: string;
             /** Format: int64 */
@@ -21284,6 +27292,7 @@ export interface components {
             note: null | string;
             /** Format: int32 */
             workOrderId: null | number | string;
+            requestNo?: null | string;
         };
         /** @enum {unknown} */
         SparePartMovementType: "In" | "Out" | "Adjust";
@@ -21304,6 +27313,37 @@ export interface components {
             /** @default true */
             enabled: boolean;
             stockReason?: null | string;
+        };
+        SpcBaselineView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            chartId: number | string;
+            /** Format: int32 */
+            revision: number | string;
+            /** Format: int32 */
+            productId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            processVersion: string;
+            /** Format: int64 */
+            establishedTs: number | string;
+            /** Format: int32 */
+            subgroupCount: number | string;
+            /** Format: double */
+            centerLine: number | string;
+            /** Format: double */
+            upperControlLimit: number | string;
+            /** Format: double */
+            lowerControlLimit: number | string;
+            /** Format: double */
+            rangeCenter: null | number | string;
+            /** Format: double */
+            rangeUpperControlLimit: null | number | string;
+            /** Format: double */
+            rangeLowerControlLimit: null | number | string;
+            /** Format: double */
+            sigmaWithin: number | string;
         };
         SpcChartRequest: {
             name: string;
@@ -21344,9 +27384,23 @@ export interface components {
             /** @default false */
             alarmDuringBaseline: boolean;
             formalAlarmLevel?: null | components["schemas"]["AlarmLevel"];
+            samplingMode?: components["schemas"]["SpcSamplingMode"];
+            /** Format: int32 */
+            productId?: null | number | string;
+            /** Format: int32 */
+            deviceId?: null | number | string;
+            processVersion?: null | string;
         };
         /** @enum {unknown} */
         SpcChartType: "Individuals" | "XbarR";
+        SpcPieceSampleRequest: {
+            pieceId: null | string;
+        };
+        /**
+         * @default Timer
+         * @enum {unknown}
+         */
+        SpcSamplingMode: "Timer" | "PerPiece" | "PerNewSample";
         Tag: {
             /** Format: int32 */
             id?: number | string;
@@ -21501,7 +27555,7 @@ export interface components {
         /** @enum {unknown} */
         TagKind: "Physical" | "Calculated" | "Derived";
         /** @enum {unknown} */
-        TagQuality: "Good" | "Bad" | "CommFailure" | "Uncertain" | null;
+        TagQuality: "Good" | "Bad" | "CommFailure" | "Uncertain";
         TagRebindRequest: {
             /** Format: int32 */
             targetTagId: number | string;
@@ -21601,6 +27655,36 @@ export interface components {
             unreadable: boolean;
             layouts?: null | components["schemas"]["TagUsageLayoutRef"][];
         };
+        TagValue: {
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: double */
+            value: number | string;
+            quality: components["schemas"]["TagQuality"];
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int64 */
+            sourceTs?: null | number | string;
+            error?: null | string;
+            /** Format: int64 */
+            definitionRevision?: null | number | string;
+            text?: null | string;
+            /** @default false */
+            simulated: boolean;
+            dataType?: null | components["schemas"]["TagDataType"];
+            unit?: null | string;
+            source?: null | string;
+            /** Format: int64 */
+            sequence?: null | number | string;
+            /** Format: int64 */
+            sourceGeneration?: null | number | string;
+            isText?: boolean;
+        };
+        /**
+         * @default Capture
+         * @enum {unknown}
+         */
+        TraceabilityAttemptKind: "Capture" | "Retry" | "ReplyRetry" | "Rework" | "Retest";
         TraceabilityAttemptPageResponse: {
             /** Format: int32 */
             total: number | string;
@@ -21609,6 +27693,9 @@ export interface components {
             /** Format: int32 */
             pageSize: number | string;
             items: components["schemas"]["TraceabilityAttemptResponse"][];
+            nextCursor?: null | string;
+            /** @default false */
+            hasMore: boolean;
         };
         TraceabilityAttemptResponse: {
             /** Format: uuid */
@@ -21635,6 +27722,28 @@ export interface components {
             /** Format: int32 */
             windowDays: null | number | string;
             error: null | string;
+            /** @default  */
+            cycleNo: string;
+            /** @default  */
+            rawSn: string;
+            /** @default  */
+            normalizedSn: string;
+            /** @default  */
+            snPath: string;
+            kind?: components["schemas"]["TraceabilityAttemptKind"];
+            /** Format: uuid */
+            retryOfAttemptId?: null | string;
+            /** Format: int64 */
+            retryOfRecordId?: null | number | string;
+            /** Format: int64 */
+            recordId?: null | number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            retryCount: number | string;
+            /** @default  */
+            reason: string;
         };
         TraceabilityDiagnosis: {
             state: string;
@@ -21765,6 +27874,8 @@ export interface components {
             duplicateCheckWindowDays: number | string;
             /** @default false */
             allowSimulated: boolean;
+            /** Format: int32 */
+            cycleTagId?: null | number | string;
         };
         TraceabilityJobResponse: {
             /** Format: int32 */
@@ -21792,6 +27903,8 @@ export interface components {
             warning: null | string;
             /** @default false */
             allowSimulated: boolean;
+            /** Format: int32 */
+            cycleTagId?: null | number | string;
         };
         TraceabilityJobVersionResponse: {
             /** Format: int32 */
@@ -21811,6 +27924,9 @@ export interface components {
             /** Format: int32 */
             pageSize: number | string;
             items: components["schemas"]["TraceabilityManualRecordResponse"][];
+            nextCursor?: null | string;
+            /** @default false */
+            hasMore: boolean;
         };
         TraceabilityManualRecordRequest: {
             sn: string;
@@ -21828,6 +27944,7 @@ export interface components {
             originalRecordId?: null | number | string;
             /** Format: uuid */
             attemptId?: null | string;
+            cycleNo?: null | string;
         };
         TraceabilityManualRecordResponse: {
             /** Format: int64 */
@@ -21850,9 +27967,14 @@ export interface components {
             operator: string;
             /** Format: date-time */
             createdAt: string;
+            /** @default  */
+            rawSn: string;
+            /** @default  */
+            normalizedSn: string;
+            cycleNo?: null | string;
         };
         /** @enum {unknown} */
-        TraceabilityOutcome: "NotEvaluated" | "Passed" | "Failed" | "Unknown" | null;
+        TraceabilityOutcome: "NotEvaluated" | "Passed" | "Failed" | "Unknown";
         TraceabilityOutcomeMapping: {
             /** Format: double */
             passValue: number | string;
@@ -21872,6 +27994,60 @@ export interface components {
             /** Format: int64 */
             originalRecordId: null | number | string;
             triggerTagName: string;
+            cycleNo?: null | string;
+            /** @default  */
+            rawSn: string;
+        };
+        TraceabilityRecordPageResponse: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["TraceabilityRecordResponse"][];
+            nextCursor?: null | string;
+            /** @default false */
+            hasMore: boolean;
+        };
+        TraceabilityRecordResponse: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            sn: string;
+            /** Format: date-time */
+            capturedAt: string;
+            /** Format: int64 */
+            sampledAt: null | number | string;
+            acknowledged: boolean;
+            outcome: components["schemas"]["TraceabilityOutcome"];
+            values: components["schemas"]["TraceabilityValue"][];
+            /** @default false */
+            simulated: boolean;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            jobRevision: number | string;
+            snSource?: null | components["schemas"]["TraceabilitySnSource"];
+            runKind?: components["schemas"]["TraceabilityRunKind"];
+            /** Format: int64 */
+            originalRecordId?: null | number | string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            occurrenceCount: number | string;
+            /** @default  */
+            cycleNo: string;
+            /** @default  */
+            rawSn: string;
+            /** @default  */
+            normalizedSn: string;
+            /** @default  */
+            snPath: string;
         };
         /**
          * @default Normal
@@ -21905,6 +28081,7 @@ export interface components {
             runKind?: components["schemas"]["TraceabilityRunKind"];
             /** Format: int64 */
             originalRecordId?: null | number | string;
+            cycleNo?: null | string;
         };
         /** @enum {unknown} */
         TraceabilityScanTerminator: "CrLf" | "Lf" | "Cr";
@@ -21925,6 +28102,8 @@ export interface components {
             runKind?: components["schemas"]["TraceabilityRunKind"];
             /** Format: int64 */
             originalRecordId?: null | number | string;
+            cycleNo?: null | string;
+            rawSn?: null | string;
         };
         /** @enum {unknown} */
         TraceabilityTcpMode: "Client" | "Server";
@@ -22045,15 +28224,92 @@ export interface components {
             role: components["schemas"]["UserRole"];
             enabled: boolean;
         };
+        WorkOrderCompletionReviewView: {
+            /** Format: int32 */
+            workOrderId: number | string;
+            number: string;
+            title: string;
+            /** Format: int32 */
+            assetId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            type: components["schemas"]["WorkOrderType"];
+            status: components["schemas"]["WorkOrderStatus"];
+            priority: components["schemas"]["WorkOrderPriority"];
+            faultCode: string;
+            description: string;
+            /** Format: int64 */
+            startedTs: null | number | string;
+            /** Format: int64 */
+            completedTs: null | number | string;
+            /** Format: int32 */
+            downtimeMinutes: number | string;
+            /** Format: int32 */
+            elapsedMinutes: null | number | string;
+            reason: string;
+            resolution: string;
+            assignee: string;
+            reporter: string;
+            consumables: components["schemas"]["WorkOrderConsumableView"][];
+            isRecurrence: boolean;
+            /** Format: int32 */
+            recurrenceCount: number | string;
+            previousOrders: components["schemas"]["WorkOrderRecurrenceView"][];
+        };
+        WorkOrderConsumableView: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int32 */
+            partId: number | string;
+            partCode: string;
+            partName: string;
+            specification: string;
+            unit: string;
+            /** Format: double */
+            quantity: number | string;
+            operator: string;
+            note: string;
+            requestNo: null | string;
+        };
+        WorkOrderPartIssueResult: {
+            /** Format: int32 */
+            partId: number | string;
+            /** Format: double */
+            stock: number | string;
+            /** Format: double */
+            balanceAfter: number | string;
+            requestNo: string;
+            /** Format: int32 */
+            movementId: number | string;
+            reused: boolean;
+        };
         WorkOrderPartRequest: {
             /** Format: int32 */
             partId: number | string;
             /** Format: double */
             quantity: number | string;
             note: null | string;
+            requestNo?: null | string;
+            bizNo?: null | string;
         };
         /** @enum {unknown} */
         WorkOrderPriority: "Low" | "Normal" | "High" | "Urgent";
+        WorkOrderRecurrenceView: {
+            /** Format: int32 */
+            workOrderId: number | string;
+            number: string;
+            title: string;
+            faultCode: string;
+            resolution: string;
+            /** Format: int32 */
+            downtimeMinutes: number | string;
+            /** Format: int64 */
+            completedTs: null | number | string;
+            /** Format: int32 */
+            daysBetween: null | number | string;
+        };
         WorkOrderRequest: {
             title: string;
             /** Format: int32 */
@@ -22073,6 +28329,7 @@ export interface components {
             plannedEndTs: null | number | string;
             /** Format: int32 */
             planId?: null | number | string;
+            faultCode?: null | string;
         };
         /** @enum {unknown} */
         WorkOrderStatus: "Open" | "InProgress" | "OnHold" | "Completed" | "Cancelled";
@@ -22199,6 +28456,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionResponse"];
                 };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CompareCalculatedTagHistory: {
+        parameters: {
+            query?: {
+                id?: number | string;
+                from?: number | string;
+                to?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalculatedTagRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalculationCompareResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Found */
             404: {
@@ -22385,6 +28691,93 @@ export interface operations {
             };
         };
     };
+    ListCalcJobExecutions: {
+        parameters: {
+            query?: {
+                take?: number | string;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalcJobExecution"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CompareCalcJobHistory: {
+        parameters: {
+            query?: {
+                id?: number | string;
+                from?: number | string;
+                to?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalcJobRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalculationCompareResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     AcknowledgeScriptWrites: {
         parameters: {
             query?: never;
@@ -22405,15 +28798,314 @@ export interface operations {
             };
         };
     };
+    ListCalculationExplanations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalculationExplanation"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetCalculationExplanation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tagId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalculationExplanationDetail"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetCalculationExplanationVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tagId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalculationExplanation"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ListShiftSettlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSettlement"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    SettleShift: {
+        parameters: {
+            query?: {
+                atTs?: number | string;
+                note?: string;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSettlement"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetShiftSettlement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                settlementId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSettlement"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RecomputeShiftSettlement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                settlementId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSettlementRecomputeResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    CompareShiftSettlementFormula: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                settlementId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShiftSettlementCompareResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     GetTraceabilityRecords: {
         parameters: {
             query?: {
                 sn?: string;
+                cycleNo?: string;
                 jobId?: number | string;
                 from?: number | string;
                 to?: number | string;
                 page?: number | string;
                 pageSize?: number | string;
+                limit?: number | string;
+                cursor?: string;
                 outcome?: components["schemas"]["TraceabilityOutcome"];
                 includeSimulated?: boolean;
                 duplicateOnly?: boolean;
@@ -22430,7 +29122,54 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["TraceabilityRecordPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
             };
         };
     };
@@ -22438,6 +29177,7 @@ export interface operations {
         parameters: {
             query?: {
                 sn?: string;
+                cycleNo?: string;
                 jobId?: number | string;
                 deviceId?: number | string;
                 from?: number | string;
@@ -22447,6 +29187,8 @@ export interface operations {
                 pendingOnly?: boolean;
                 page?: number | string;
                 pageSize?: number | string;
+                limit?: number | string;
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -22461,6 +29203,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraceabilityAttemptPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };
@@ -22492,17 +29279,47 @@ export interface operations {
                     "application/json": components["schemas"]["TraceabilityHistoryResponse"];
                 };
             };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
         };
     };
     GetTraceabilityManualRecords: {
         parameters: {
             query?: {
                 sn?: string;
+                cycleNo?: string;
                 jobId?: number | string;
                 from?: number | string;
                 to?: number | string;
                 page?: number | string;
                 pageSize?: number | string;
+                limit?: number | string;
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -22517,6 +29334,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraceabilityManualRecordPageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    aiFieldShiftDowntime: {
+        parameters: {
+            query?: {
+                lineId?: number | string;
+                areaId?: number | string;
+                shiftId?: number | string;
+                at?: string;
+                top?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiShiftDowntimeAnswer"];
+                };
+            };
+        };
+    };
+    aiFieldAlarmContext: {
+        parameters: {
+            query?: {
+                alarmId?: number | string;
+                windowMinutes?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiAlarmContextAnswer"];
+                };
+            };
+        };
+    };
+    aiFieldSnNg: {
+        parameters: {
+            query?: {
+                sn?: string;
+                jobId?: number | string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSnNgAnswer"];
                 };
             };
         };

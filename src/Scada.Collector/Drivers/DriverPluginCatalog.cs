@@ -6,6 +6,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Core.Protocols;
 
 namespace Scada.Collector.Drivers;
 
@@ -56,6 +57,12 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
     public bool IsDriverAvailable(ProtocolType protocol) =>
         DeviceDriverFactory.BuiltInProtocols.Contains(protocol) || _plugins.ContainsKey(protocol);
 
+    public DriverCapabilities Capabilities(ProtocolType protocol)
+    {
+        DriverCapabilities? declared = _plugins.TryGetValue(protocol, out var entry) ? entry.Provider.Capabilities : null;
+        return declared ?? DriverCapabilityCatalog.For(protocol);
+    }
+
     public bool TryCreate(ProtocolType protocol, out IDeviceDriver? driver, out string? providerName)
     {
         driver = null;
@@ -72,12 +79,12 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
         foreach (var (protocol, name, version) in builtIns)
         {
             drivers.Add(_plugins.TryGetValue(protocol, out var plugin)
-                ? new DriverRegistration(protocol, plugin.Provider.Name, plugin.Provider.Version, true, plugin.AssemblyPath, true)
-                : new DriverRegistration(protocol, name, version, false, null, false));
+                ? new DriverRegistration(protocol, plugin.Provider.Name, plugin.Provider.Version, true, plugin.AssemblyPath, true, plugin.Provider.Capabilities ?? DriverCapabilities.Default)
+                : new DriverRegistration(protocol, name, version, false, null, false, DriverCapabilityCatalog.For(protocol)));
         }
         // 只由插件提供的协议（内置不实现，例如 IEC 61850）单独列出。
         foreach (var (protocol, entry) in _plugins.Where(x => builtIns.All(b => b.Protocol != x.Key)))
-            drivers.Add(new DriverRegistration(protocol, entry.Provider.Name, entry.Provider.Version, true, entry.AssemblyPath, false));
+            drivers.Add(new DriverRegistration(protocol, entry.Provider.Name, entry.Provider.Version, true, entry.AssemblyPath, false, entry.Provider.Capabilities ?? DriverCapabilities.Default));
         return new DriverPluginCatalogSnapshot(ScadaTime.NowMs(), _root, LoadingEnabled,
             drivers.OrderBy(x => x.Protocol).ToList(), _failures.ToList());
     }
@@ -130,6 +137,14 @@ public sealed class DriverPluginCatalog : IProtocolDriverAvailability
             {
                 _failures.Add(new DriverPluginLoadFailure(path, protocolReason!));
                 _log.LogWarning("拒绝注册驱动插件 {Name}（{File}）：{Reason}", provider.Name, path, protocolReason);
+                continue;
+            }
+            var capabilities = provider.Capabilities ?? DriverCapabilities.Default;
+            if (!capabilities.SupportsCurrentPlatform)
+            {
+                var platformReason = $"插件声明的支持平台为 {string.Join("/", capabilities.SupportedPlatforms)}，当前平台 {DriverCapabilities.CurrentPlatform} 不受支持";
+                _failures.Add(new DriverPluginLoadFailure(path, platformReason));
+                _log.LogWarning("拒绝注册驱动插件 {Name}（{File}）：{Reason}", provider.Name, path, platformReason);
                 continue;
             }
             if (_plugins.TryGetValue(provider.Protocol, out var existing))

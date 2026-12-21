@@ -55,14 +55,14 @@ public static class HistoryDownsampler
             if (point.Text is not null) { _text[bucket] = point; return; }
             if (_min[bucket] is not { } minimum || point.Value < minimum.Value) _min[bucket] = point;
             if (_max[bucket] is not { } maximum || point.Value > maximum.Value) _max[bucket] = point;
-            if (point.Quality != TagQuality.Good) _bad[bucket] ??= point;
+            if (point.Quality != TagQuality.Good || point.Simulated) _bad[bucket] ??= point;
         }
 
         public List<HistoryPoint> Points()
         {
             if (!Downsampled) return _exact.OrderBy(x => x.Ts).ToList();
             if (target < 4) return new[] { _first!, _last! }.DistinctBy(x => x.Ts).ToList();
-            var selected = _min.Concat(_max).Concat(_text).Concat(_slots == 3 ? _bad : []).Append(_first).Append(_last);
+            var selected = _min.Concat(_max).Concat(_text).Concat(_bad).Append(_first).Append(_last);
             return selected.OfType<HistoryPoint>().DistinctBy(x => x.Ts).OrderBy(x => x.Ts).ToList();
         }
     }
@@ -114,22 +114,35 @@ public static class HistoryDownsampler
         var minIndex = new int[buckets];
         var maxIndex = new int[buckets];
         var textIndex = new int[buckets];
+        var badFirst = new int[buckets];
+        var badLast = new int[buckets];
         Array.Fill(minIndex, -1);
         Array.Fill(maxIndex, -1);
         Array.Fill(textIndex, -1);
+        Array.Fill(badFirst, -1);
+        Array.Fill(badLast, -1);
 
         for (var i = 1; i < last; i++)
         {
-            var bucket = (int)Math.Clamp((points[i].Ts - firstTs) / width, 0, buckets - 1);
-            if (points[i].Text is not null) { textIndex[bucket] = i; continue; }
-            if (minIndex[bucket] < 0 || points[i].Value < points[minIndex[bucket]].Value) minIndex[bucket] = i;
-            if (maxIndex[bucket] < 0 || points[i].Value > points[maxIndex[bucket]].Value) maxIndex[bucket] = i;
+            var point = points[i];
+            var bucket = (int)Math.Clamp((point.Ts - firstTs) / width, 0, buckets - 1);
+            // 坏质量/仿真点单独保留，不能因为值不是极值而被抽稀掉；该桶的坏质量首尾用于画出虚线/点线断段。
+            if (point.Quality != TagQuality.Good || point.Simulated)
+            {
+                if (badFirst[bucket] < 0) badFirst[bucket] = i;
+                badLast[bucket] = i;
+            }
+            if (point.Text is not null) { textIndex[bucket] = i; continue; }
+            if (minIndex[bucket] < 0 || point.Value < points[minIndex[bucket]].Value) minIndex[bucket] = i;
+            if (maxIndex[bucket] < 0 || point.Value > points[maxIndex[bucket]].Value) maxIndex[bucket] = i;
         }
 
         var selected = new SortedSet<int> { 0, last };
         foreach (var index in minIndex) if (index > 0) selected.Add(index);
         foreach (var index in maxIndex) if (index > 0) selected.Add(index);
         foreach (var index in textIndex) if (index > 0) selected.Add(index);
+        foreach (var index in badFirst) if (index > 0) selected.Add(index);
+        foreach (var index in badLast) if (index > 0) selected.Add(index);
         return selected.Select(index => points[index]).ToList();
     }
 }

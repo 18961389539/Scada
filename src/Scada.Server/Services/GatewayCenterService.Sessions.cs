@@ -30,7 +30,7 @@ public sealed partial class GatewayCenterService
             {
                 if (gateway.InstanceId != hello.InstanceId || gateway.ActiveStreamId != hello.StreamId) throw new GatewayRequestException(409, "此网关已有活动进程，请等待租约到期或由管理员释放会话", "session_in_use");
             }
-            else { gateway.SessionId = Guid.NewGuid(); gateway.AppliedRevision = null; }
+            else { gateway.SessionId = Guid.NewGuid(); gateway.AppliedRevision = null; ForgetHostHealth(caller.Id); }
             gateway.InstanceId = hello.InstanceId; gateway.ActiveStreamId = hello.StreamId; gateway.AgentVersion = hello.AgentVersion;
             gateway.CapabilitiesJson = JsonSerializer.Serialize((hello.Capabilities ?? []).Distinct().OrderBy(x => x, StringComparer.Ordinal), GatewayProtocol.Json);
             gateway.LastSeenTs = now; gateway.LeaseUntilTs = now + _settings.LeaseSeconds * 1000L;
@@ -67,7 +67,8 @@ public sealed partial class GatewayCenterService
     public async Task<GatewaySession> HeartbeatAsync(GatewayCaller caller, Guid sessionId, GatewayHeartbeat heartbeat, CancellationToken ct)
     {
         if (heartbeat.PendingBatches < 0 || heartbeat.PendingBytes < 0 || heartbeat.OldestPendingTs is < 1 || heartbeat.Error?.Length > 1000
-            || heartbeat.AppliedRevision is not null && !GatewayProtocol.IsRevision(heartbeat.AppliedRevision) || heartbeat.Devices?.Count > 5000 || !GatewayProtocol.ValidCapabilities(heartbeat.Capabilities))
+            || heartbeat.AppliedRevision is not null && !GatewayProtocol.IsRevision(heartbeat.AppliedRevision) || heartbeat.Devices?.Count > 5000 || !GatewayProtocol.ValidCapabilities(heartbeat.Capabilities)
+            || !ValidStorageReport(heartbeat.Storage, Now) || heartbeat.Health is not null && !GatewayHostHealthRules.IsWellFormed(heartbeat.Health))
             throw new GatewayRequestException(400, "网关心跳参数无效");
         await _mutations.WaitAsync(ct);
         try
@@ -83,6 +84,7 @@ public sealed partial class GatewayCenterService
             if (heartbeat.Capabilities is not null) gateway.CapabilitiesJson = JsonSerializer.Serialize(heartbeat.Capabilities.Distinct().OrderBy(x => x, StringComparer.Ordinal), GatewayProtocol.Json);
             gateway.OldestPendingTs = heartbeat.OldestPendingTs; gateway.LastError = heartbeat.Error; gateway.LastSeenTs = Now; gateway.LeaseUntilTs = Now + _settings.LeaseSeconds * 1000L;
             var stream = await runtime.GatewayStreams.FindAsync([caller.Id, gateway.ActiveStreamId!.Value], ct);
+            if (heartbeat.Storage is not null) SaveStorageReport(runtime, caller.Id, heartbeat.Storage);
             var health = new List<GatewayDeviceHealth>();
             if (heartbeat.AppliedRevision is not null && heartbeat.Devices?.Count > 0)
             {
@@ -101,6 +103,8 @@ public sealed partial class GatewayCenterService
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway);
             await runtime.SaveChangesAsync(ct);
             RememberHealth(health);
+            // 五态随心跳一起上报：属于当前会话才记入展示，旧会话残留的五态在下次握手/断开时清除。
+            if (heartbeat.Health is not null) RememberHostHealth(caller.Id, sessionId, heartbeat.Health); else ForgetHostHealth(caller.Id);
             foreach (var status in heartbeat.Devices ?? []) _deviceStatuses[status.DeviceId] = status with { Name = owned[status.DeviceId].Name };
             return new(GatewayProtocol.Version, sessionId, Now, gateway.LeaseUntilTs, stream!.ReceivedThrough, [GatewayProtocol.EngineeringCapability]);
         }
@@ -115,7 +119,7 @@ public sealed partial class GatewayCenterService
             await using var db = await OpenAsync(ct); await using var tx = await db.Database.BeginTransactionAsync(ct);
             var gateway = await SessionAsync(db, caller, sessionId, ct); var stream = gateway.ActiveStreamId!.Value;
             gateway.SessionId = null; gateway.InstanceId = null; gateway.ActiveStreamId = null; gateway.LeaseUntilTs = 0;
-            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); return new(stream, 0);
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); ForgetHostHealth(caller.Id); return new(stream, 0);
         }
         finally { _mutations.Release(); }
     }
@@ -155,6 +159,7 @@ public sealed partial class GatewayCenterService
             if (bytes > _settings.MaxInboxPendingBytes - pending) throw new GatewayRequestException(429, "中心持久收件箱已满，请保留网关数据并稍后重试");
             runtime.GatewayInbox.Add(new() { GatewayId = caller.Id, StreamId = packet.StreamId, Sequence = packet.Sequence, SessionId = sessionId, DeviceId = packet.DeviceId,
                 Revision = packet.ConfigurationRevision, PayloadJson = payload, PayloadHash = actualHash, PayloadBytes = bytes, ReceivedTs = Now });
+            RecordAcceptedTrace(runtime, caller.Id, packet, bytes, Now);
             stream.ReceivedThrough = packet.Sequence; stream.LastPayloadHash = actualHash;
             await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); return new(packet.StreamId, packet.Sequence);
@@ -162,10 +167,22 @@ public sealed partial class GatewayCenterService
         finally { _mutations.Release(); }
     }
 
-    private static async Task<AcquisitionGateway> AuthorizedAsync(ConfigDbContext db, GatewayCaller caller, CancellationToken ct)
+    private async Task<AcquisitionGateway> AuthorizedAsync(ConfigDbContext db, GatewayCaller caller, CancellationToken ct)
     {
         var gateway = await db.Gateways.SingleOrDefaultAsync(x => x.Id == caller.Id, ct);
-        if (gateway is null || !gateway.Enabled || gateway.TokenHash != caller.KeyStamp) throw new GatewayRequestException(401, "网关身份已失效", "identity_revoked"); return gateway;
+        if (gateway is null || !gateway.Enabled) throw new GatewayRequestException(401, "网关身份已失效", "identity_revoked");
+        if (gateway.TokenHash == caller.KeyStamp) return gateway;
+        // 双阶段轮换第二阶段：目标机首次用宽限期内的新密钥通过认证，才把新密钥转正、作废旧密钥，并结束旧会话。
+        if (!KeyRotationPending(gateway, Now) || gateway.PendingTokenHash != caller.KeyStamp)
+            throw new GatewayRequestException(401, "网关身份已失效", "identity_revoked");
+        gateway.TokenHash = gateway.PendingTokenHash!;
+        gateway.PendingTokenHash = null; gateway.PendingTokenExpiresTs = 0;
+        gateway.KeyRotationCompletedTs = Now; gateway.KeyRotationCompletedBy = "目标机新密钥首次认证";
+        gateway.SessionId = null; gateway.InstanceId = null; gateway.ActiveStreamId = null; gateway.LeaseUntilTs = 0; gateway.AppliedRevision = null;
+        AuditChange(db, 0, "gateway", $"完成网关密钥轮换（第二阶段）：#{gateway.Id} {gateway.Name} 新密钥首次通过认证，旧密钥作废");
+        await db.SaveChangesAsync(ct);
+        Remember(gateway); ForgetHostHealth(gateway.Id);
+        return gateway;
     }
     private async Task<AcquisitionGateway> SessionAsync(ConfigDbContext db, GatewayCaller caller, Guid sessionId, CancellationToken ct)
     {

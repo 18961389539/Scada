@@ -6,9 +6,17 @@ type ApiSchema = components['schemas']
 export type Role = 'Admin' | 'Operator' | 'Viewer' | 'None'
 export type Permission = 'View' | 'Control' | 'AckAlarm' | 'Configure' | 'ManageUsers' | 'System'
 
+export interface AccessMatrixCell {
+  resource: string
+  action: string
+  permission: Permission
+  scope: 'Area' | 'Global'
+}
+
 export interface UserAccess {
   global: Permission[]
   areas: { areaId: number; permissions: Permission[] }[]
+  matrix?: AccessMatrixCell[]
 }
 
 export interface Area {
@@ -139,6 +147,33 @@ export interface DeviceAcquisitionPathInfo {
   port: number | null
   serialPort: string | null
 }
+export interface AcquisitionValueSnapshot { tagId: number; name: string; value: number; text: string | null; unit: string | null; quality: TagQuality; ts: number }
+export interface AcquisitionOldPathLastValid { goodCount: number; totalCount: number; lastGoodTs: number | null; values: AcquisitionValueSnapshot[] }
+export interface AcquisitionNewPathFirstFrame { ts: number; latencyMs: number; goodCount: number; totalCount: number; values: AcquisitionValueSnapshot[] }
+export interface AcquisitionSwitchEvidence {
+  deviceId: number
+  fromPathId: number
+  toPathId: number
+  fromLabel: string
+  toLabel: string
+  reason: string
+  changedBy: string
+  changedTs: number
+  manualLock: boolean
+  oldPathLastValid: AcquisitionOldPathLastValid | null
+  newPathFirstFrame: AcquisitionNewPathFirstFrame | null
+  barrierGeneration?: number
+}
+export interface AcquisitionSwitchbackCondition {
+  onPrimary: boolean
+  autoSwitchbackAllowed: boolean
+  manualLock: boolean
+  blockedByLocalCollection: boolean
+  holdMs: number
+  primaryHealthySince: number | null
+  eligibleAtTs: number | null
+}
+
 export interface DeviceAcquisitionInfo {
   deviceId: number
   name: string
@@ -156,6 +191,8 @@ export interface DeviceAcquisitionInfo {
   activeSerialPort?: string | null
   activePathId?: number
   paths?: DeviceAcquisitionPathInfo[]
+  lastSwitch?: AcquisitionSwitchEvidence | null
+  switchback?: AcquisitionSwitchbackCondition | null
 }
 
 export interface DeviceBusPeer {
@@ -423,6 +460,7 @@ export interface NotificationChannelSettings {
   from?: string | null
   url?: string | null
   headerName?: string | null
+  supportsIdempotency?: boolean
   timeoutMs?: number
 }
 
@@ -469,7 +507,11 @@ export interface NotificationRoute {
   onRecover: boolean
   escalateAfterMinutes: number | null
   includeSimulated?: boolean
+  shiftSwitch?: NotificationShiftSwitch
+  fallbackChannelId?: number | null
 }
+
+export type NotificationShiftSwitch = 'Keep' | 'FollowOnDuty' | 'FallbackChannel'
 
 export interface AlarmEvent {
   id: number
@@ -518,10 +560,12 @@ export interface TagValue {
   dataType?: ApiSchema['TagDataType'] | null
   /** 工程量单位快照（换算后的值对应 Unit）。 */
   unit?: string | null
-  /** 数据来源标识，如 device:3 / calc:12。 */
+  /** 数据来源标识，如 device:3 / calc-tag:5 / calc:12。 */
   source?: string | null
-  /** 每测点单调递增的样本序号。 */
+  /** 每测点单调递增的样本序号；跳号合法，不代表丢数。 */
   sequence?: number | null
+  /** 来源代次：采集工作实例或计算运行实例重建后递增，旧代次的迟到值不会覆盖当前值。 */
+  sourceGeneration?: number | null
 }
 
 export interface HistoryPoint {
@@ -552,7 +596,7 @@ export interface HistorySnapshotResult {
   items: HistorySnapshotItem[]
 }
 
-export type HistoryGapKind = 'BadQuality' | 'Missing' | 'Rejected' | 'SpoolDropped' | 'Simulated'
+export type HistoryGapKind = 'BadQuality' | 'Missing' | 'Rejected' | 'SpoolDropped' | 'Simulated' | 'Disconnected'
 
 export interface HistoryGap {
   tagId?: number | null
@@ -562,12 +606,22 @@ export interface HistoryGap {
   detail?: string | null
 }
 
+export interface HistoryHoldEvidence {
+  tagId: number
+  from: number
+  to: number
+  value: number
+  sampleTs: number
+  archiveMode: string
+}
+
 export interface HistoryResult {
   resolution: string
   downsampled?: boolean
   pointLimit?: number
   series: HistorySeries[]
   gaps?: HistoryGap[]
+  holds?: HistoryHoldEvidence[] | null
 }
 
 export interface HistoryQualityInterval {
@@ -602,6 +656,7 @@ export interface HistoryAnalysisResult {
   resolution: string
   tags: HistoryTagAnalysis[]
   gaps?: HistoryGap[]
+  holds?: HistoryHoldEvidence[] | null
 }
 
 export interface TrendBaselineBatch {
@@ -703,6 +758,9 @@ export interface OperationLog {
   targetType?: string | null
   targetId?: string | null
   details?: string | null
+  source?: string | null
+  reason?: string | null
+  commandId?: string | null
 }
 
 export interface UserItem {
@@ -712,6 +770,8 @@ export interface UserItem {
   role: Role
   enabled: boolean
 }
+
+export type DeviceErrorCause = 'none' | 'communication' | 'gateway_queue_full' | 'configuration_mismatch' | 'storage' | 'other'
 
 export interface DeviceStatus {
   deviceId: number
@@ -723,6 +783,7 @@ export interface DeviceStatus {
   tagCount: number
   reconnectAttempts: number
   commFailures: number
+  errorCause?: DeviceErrorCause
 }
 
 export interface HistoryCapacity {
@@ -792,6 +853,8 @@ export interface Health {
     unreplayedSpool?: { segments: number; bytes: number; approxCount: number; from?: number | null; to?: number | null } | null
     lossWindows?: number
     lossOldestFrom?: number | null
+    unreleasedMomentary?: number
+    verifiedCommands?: number
   } | null
   alarmWebhook?: {
     enabled: boolean
@@ -819,6 +882,57 @@ export interface ImportResult {
   errors: string[]
 }
 
+export interface ImportIssue {
+  row: number
+  field: string
+  message: string
+  code?: string | null
+}
+
+export interface TagImportFieldChange {
+  field: string
+  before?: string | null
+  after?: string | null
+  meaningChange?: boolean
+  readOnlyToWritable?: boolean
+}
+
+export interface TagImportChange {
+  row: number
+  device: string
+  name: string
+  action: string
+  fields: TagImportFieldChange[]
+}
+
+export interface TagImportDeviceChange {
+  row: number
+  device: string
+  field: string
+  before?: string | null
+  after?: string | null
+}
+
+export interface TagImportRangeImpact {
+  tagName: string
+  category: string
+  name: string
+  detail: string
+  value?: number | null
+}
+
+export interface TagImportSample {
+  row: number
+  device: string
+  name: string
+  dataType: string
+  unit?: string | null
+  rawValue: string
+  convertedValue: string
+  writeBack: string
+  writeBackOk: boolean
+}
+
 export interface ExcelImportPreview {
   id: string
   created: number
@@ -829,6 +943,11 @@ export interface ExcelImportPreview {
   warnings: string[]
   canApply: boolean
   expiresAt: string
+  issues?: ImportIssue[]
+  changes?: TagImportChange[]
+  deviceChanges?: TagImportDeviceChange[]
+  impacts?: TagImportRangeImpact[]
+  samples?: TagImportSample[]
 }
 
 export interface Paged<T> {
@@ -886,6 +1005,7 @@ export interface MaintenanceWorkOrder {
   completedTs: number | null
   downtimeMinutes: number
   resolution: string
+  faultCode: string
   planId: number | null
   createdTs: number
   updatedTs: number
@@ -893,7 +1013,7 @@ export interface MaintenanceWorkOrder {
 }
 
 export type WorkOrderInput = Pick<MaintenanceWorkOrder,
-  'title' | 'assetId' | 'deviceId' | 'areaId' | 'type' | 'priority' | 'description' | 'assignee' | 'reporter' | 'plannedStartTs' | 'plannedEndTs' | 'planId'>
+  'title' | 'assetId' | 'deviceId' | 'areaId' | 'type' | 'priority' | 'description' | 'assignee' | 'reporter' | 'plannedStartTs' | 'plannedEndTs' | 'planId' | 'faultCode'>
 
 /** 按日历周期重复的保养计划：完成后推进下次到期日。 */
 export interface MaintenancePlan {
@@ -927,6 +1047,57 @@ export interface AssetPartUsage {
   orderNumber: string | null
   operator: string
   note: string
+  requestNo: string | null
+}
+
+export interface WorkOrderConsumableView {
+  ts: number
+  partId: number
+  partCode: string
+  partName: string
+  specification: string
+  unit: string
+  quantity: number
+  operator: string
+  note: string
+  requestNo: string | null
+}
+
+export interface WorkOrderRecurrenceView {
+  workOrderId: number
+  number: string
+  title: string
+  faultCode: string
+  resolution: string
+  downtimeMinutes: number
+  completedTs: number | null
+  daysBetween: number | null
+}
+
+export interface WorkOrderCompletionReviewView {
+  workOrderId: number
+  number: string
+  title: string
+  assetId: number | null
+  deviceId: number | null
+  areaId: number
+  type: WorkOrderType
+  status: WorkOrderStatus
+  priority: WorkOrderPriority
+  faultCode: string
+  description: string
+  startedTs: number | null
+  completedTs: number | null
+  downtimeMinutes: number
+  elapsedMinutes: number | null
+  reason: string
+  resolution: string
+  assignee: string
+  reporter: string
+  consumables: WorkOrderConsumableView[]
+  isRecurrence: boolean
+  recurrenceCount: number
+  previousOrders: WorkOrderRecurrenceView[]
 }
 
 export interface AssetMaintenanceView {
@@ -964,10 +1135,12 @@ export interface SparePartMovement {
   workOrderId: number | null
   operator: string
   note: string
+  requestNo: string | null
   ts: number
 }
 
 export type SpcChartType = NonNullable<ApiSchema['SpcChartType']>
+export type SpcSamplingMode = 'Timer' | 'PerPiece' | 'PerNewSample'
 export type SpcViolationRule = 'Beyond3Sigma' | 'TwoOfThreeBeyond2Sigma' | 'FourOfFiveBeyond1Sigma' | 'EightOnOneSide' | 'RangeBeyondLimit'
 
 export interface SpcSample {
@@ -1001,7 +1174,11 @@ export interface SpcChart {
   unit: string | null
   chartType: SpcChartType
   subgroupSize: number
+  samplingMode: SpcSamplingMode
   samplingIntervalSec: number
+  productId: number | null
+  deviceId: number | null
+  processVersion: string
   baselineSubgroups: number
   autoLimits: boolean
   centerLine: number | null
@@ -1036,7 +1213,11 @@ export interface SpcChartInput {
   tagId: number
   chartType: SpcChartType
   subgroupSize: number
+  samplingMode?: SpcSamplingMode
   samplingIntervalSec: number
+  productId?: number | null
+  deviceId?: number | null
+  processVersion?: string
   baselineSubgroups: number
   autoLimits: boolean
   centerLine: number | null
@@ -1053,6 +1234,24 @@ export interface SpcChartInput {
   revision: number
   alarmDuringBaseline?: boolean
   formalAlarmLevel?: 'Info' | 'Warning' | 'Critical' | null
+}
+
+export interface SpcBaseline {
+  id: number
+  chartId: number
+  revision: number
+  productId: number | null
+  deviceId: number | null
+  processVersion: string
+  establishedTs: number
+  subgroupCount: number
+  centerLine: number
+  upperControlLimit: number
+  lowerControlLimit: number
+  rangeCenter: number | null
+  rangeUpperControlLimit: number | null
+  rangeLowerControlLimit: number | null
+  sigmaWithin: number
 }
 
 export interface SpcViolation {
@@ -1154,6 +1353,8 @@ export interface QualityInspectionItem {
   note: string
   required: boolean
   measured: boolean
+  instrument: string
+  rawReading: number | null
 }
 
 export interface QualityInspectionItemInput {
@@ -1166,6 +1367,8 @@ export interface QualityInspectionItemInput {
   measuredValue: number | null
   note?: string
   seq?: number
+  instrument?: string | null
+  rawReading?: number | null
 }
 
 export interface QualityDispositionEvent {
@@ -1323,6 +1526,8 @@ export interface QualityInspection {
   dispositionStatus: QualityDispositionState | null
   dispositionId: number | null
   items: QualityInspectionItem[]
+  instrument: string
+  standardName: string | null
 }
 
 export interface QualityRevision {
@@ -1358,6 +1563,8 @@ export interface QualityInspectionInput {
   snBindingId?: number | null
   recheckOfId?: number | null
   items?: QualityInspectionItemInput[]
+  instrument?: string | null
+  rawReading?: number | null
 }
 
 export interface QualityInspectionPage {
@@ -1385,6 +1592,7 @@ export interface QualityDefectPoint {
   name: string
   category: string
   count: number
+  uniqueUnits: number
 }
 
 export interface QualityAreaPoint {
@@ -1443,6 +1651,38 @@ export interface QualitySummary {
   byArea: QualityAreaPoint[]
   byDevice: QualityDevicePoint[]
   byProcessUnit: QualityProcessUnitPoint[]
+  productionUnits: number
+  firstPassFailed: number
+  finalProductFailed: number
+}
+
+export interface QualityTraceEvent {
+  kind: string
+  ts: number
+  title: string
+  inspectionId: number | null
+  dispositionId: number | null
+  result: string | null
+  note: string | null
+  actor: string | null
+  standardId: number | null
+  standardVersion: number | null
+  standardName: string | null
+  items: QualityInspectionItem[] | null
+}
+
+export interface QualitySnTrace {
+  sn: string
+  product: string | null
+  batchNo: string | null
+  finalStatus: 'Released' | 'Rejected' | 'Pending'
+  firstPassed: boolean
+  firstPassCount: number
+  recheckCount: number
+  dispositionCount: number
+  timeline: QualityTraceEvent[]
+  inspections: QualityInspection[]
+  dispositions: QualityDisposition[]
 }
 
 export interface QualityRecipeContext {

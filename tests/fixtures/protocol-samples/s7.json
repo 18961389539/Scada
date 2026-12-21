@@ -1,0 +1,60 @@
+{
+  "family": "s7",
+  "note": "脱敏样本：DB 区块字节为合成数据。S7 STRING 带 2 字节头（最大长度、实际长度）；数值走与 Modbus 相同的寄存器值层。",
+  "samples": [
+    {
+      "id": "db-string-ascii-hello",
+      "protocol": "S7",
+      "description": "DB 中 S7 STRING：最大 10 字节、实际 5 字节，内容 HELLO。",
+      "block": "0A 05 48 45 4C 4C 4F 00 00 00 00 00",
+      "expect": { "maxLength": 10, "text": "HELLO" }
+    },
+    {
+      "id": "db-string-utf8-chinese",
+      "protocol": "S7",
+      "description": "S7 STRING 内 UTF-8 中文“温度”占 6 字节，最大长度 10。",
+      "block": "0A 06 E6 B8 A9 E5 BA A6 00 00 00 00",
+      "expect": { "maxLength": 10, "text": "温度" }
+    },
+    {
+      "id": "db-string-truncated-by-config-length",
+      "protocol": "S7",
+      "description": "PLC 中字符串为 HELLO，组态长度 3：只解码前 3 字节 HEL，不越界。",
+      "block": "0A 05 48 45 4C 4C 4F 00 00 00 00 00",
+      "expect": { "maxLength": 3, "text": "HEL" }
+    },
+    {
+      "id": "db-real-abcd-engineering",
+      "protocol": "S7",
+      "description": "DB 偏移 0 的 4 字节 Float（ABCD）12.5，换算系数 0.1 → 1.25。",
+      "block": "41 48 00 00",
+      "expect": {
+        "values": [
+          { "name": "flow", "registerOffset": 0, "type": "Float", "byteOrder": "ABCD", "raw": 12.5, "scale": 0.1, "offset": 0, "engineering": 1.25 }
+        ]
+      }
+    },
+    {
+      "id": "db-real-cdab-engineering",
+      "protocol": "S7",
+      "description": "DB 偏移 0 的 4 字节 Float（线序 CDAB）12.5，换算系数 0.1 → 1.25。",
+      "block": "00 00 41 48",
+      "expect": {
+        "values": [
+          { "name": "flow", "registerOffset": 0, "type": "Float", "byteOrder": "CDAB", "raw": 12.5, "scale": 0.1, "offset": 0, "engineering": 1.25 }
+        ]
+      }
+    },
+    {
+      "id": "db-int16-scale-and-offset",
+      "protocol": "S7",
+      "description": "DB 偏移 0 的 Int16 原始值 100，系数 0.1、偏置 -40 → -30.0。",
+      "block": "00 64",
+      "expect": {
+        "values": [
+          { "name": "temperature", "registerOffset": 0, "type": "Int16", "byteOrder": "ABCD", "raw": 100, "scale": 0.1, "offset": -40, "engineering": -30.0 }
+        ]
+      }
+    }
+  ]
+}

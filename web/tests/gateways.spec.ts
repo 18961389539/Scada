@@ -38,9 +38,12 @@ test('gateway identities are isolated, sessions are exclusive and idempotent, ro
   expect((await request.post(`/api/gateways/${identity.id}/release-session`, { headers: adminHeaders })).ok()).toBeTruthy()
   expect((await request.post('/api/gateway-agent/heartbeat', { headers: first.headers, data: { appliedRevision: null, pendingBatches: 0, pendingBytes: 0 } })).status()).toBe(409)
   const replacement = await hello(request, identity.headers); expect(replacement.sessionId).not.toBe(first.sessionId)
-  const rotation = await request.post(`/api/gateways/${identity.id}/rotate-key`, { headers: adminHeaders }); const next = await rotation.json(); expect(next.token).not.toBe(identity.token)
-  expect((await request.get('/api/gateway-agent/configuration', { headers: replacement.headers })).status()).toBe(401)
+  const rotation = await request.post(`/api/gateways/${identity.id}/rotate-key`, { headers: adminHeaders }); const next = await rotation.json(); expect(next.token).not.toBe(identity.token); expect(next.phase).toBe('pending')
+  // 双阶段轮换：第一阶段旧密钥在宽限期内继续有效、现有会话不中断，避免目标机尚未切换就失联。
+  expect((await request.get('/api/gateway-agent/configuration', { headers: replacement.headers })).status()).toBe(200)
   const rotated = { Authorization: `Gateway ${identity.id}:${next.token}` }; const restarted = await hello(request, rotated)
+  // 第二阶段：目标机首次用新密钥认证后新密钥转正，旧密钥随即失效。
+  expect((await request.get('/api/gateway-agent/configuration', { headers: replacement.headers })).status()).toBe(401)
   expect((await request.put(`/api/gateways/${identity.id}`, { headers: adminHeaders, data: { name: `Disabled-Gateway-${Date.now()}`, enabled: false } })).ok()).toBeTruthy()
   expect((await request.get('/api/gateway-agent/configuration', { headers: restarted.headers })).status()).toBe(401)
 })

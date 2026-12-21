@@ -1,20 +1,6 @@
-namespace Scada.Server.Licensing;
+using Scada.Core.Licensing;
 
-public enum LicenseStatus
-{
-    /// <summary>试用期内。</summary>
-    Trial,
-    /// <summary>已激活且有效。</summary>
-    Active,
-    /// <summary>已激活，但临近到期（前端需弹窗提醒）。</summary>
-    ExpiringSoon,
-    /// <summary>试用或授权已到期。</summary>
-    Expired,
-    /// <summary>激活码无效（签名、机器码、格式）。</summary>
-    Invalid,
-    /// <summary>检测到系统时间被回拨。</summary>
-    Tampered
-}
+namespace Scada.Server.Licensing;
 
 /// <summary>对外暴露的授权快照，同时用于 <c>/api/license</c> 响应。</summary>
 public sealed record LicenseSnapshot(
@@ -29,13 +15,17 @@ public sealed record LicenseSnapshot(
     int MaxTags,
     string[] Features,
     DateTimeOffset? TrialEndsAt,
-    int TrialDays)
+    int TrialDays,
+    LicenseImpactItem[] Impact,
+    LicenseReminderStage[] Reminders,
+    DateTimeOffset? NextReminderAt,
+    string RenewalContact)
 {
-    /// <summary>过期、无效或时钟异常时，除登录与激活外全部功能不可用。</summary>
-    public bool Blocked => Status is LicenseStatus.Expired or LicenseStatus.Invalid or LicenseStatus.Tampered;
+    /// <summary>过期、无效或时钟异常时，除登录、授权与健康检查等恢复入口外，按 <see cref="Impact"/> 的处置规则执行。</summary>
+    public bool Blocked => LicensePolicy.IsBlocked(Status);
 }
 
-/// <summary>激活前预览：新激活码的内容与本机当前用量（Devices / Tags）。</summary>
+/// <summary>激活前预览：新激活码的内容、变更类型与本机当前用量（Devices / Tags）。</summary>
 public sealed record LicensePreview(
     string LicenseId,
     string Customer,
@@ -45,15 +35,71 @@ public sealed record LicensePreview(
     int MaxTags,
     string[] Features,
     int Devices,
-    int Tags);
+    int Tags,
+    LicenseChangeKind ChangeKind = LicenseChangeKind.New,
+    string? PreviousLicenseId = null,
+    DateTimeOffset? PreviousExpiresAt = null);
 
-/// <summary>落盘状态：试用起点、激活码、最近一次运行时间（防时钟回拨）。</summary>
+/// <summary>授权状态迁移与激活事件（落盘保留最近若干条，供现场续期对账）。</summary>
+public static class LicenseHistoryEvents
+{
+    public const string Activated = "activated";
+    public const string Renewed = "renewed";
+    public const string MachineReplaced = "machine-replaced";
+    public const string Shortened = "shortened";
+    public const string Reissued = "reissued";
+    public const string ExpiringSoon = "expiring-soon";
+    public const string Expired = "expired";
+    public const string Invalid = "invalid";
+    public const string Tampered = "tampered";
+    public const string Recovered = "recovered";
+
+    public static string ForChange(LicenseChangeKind kind) => kind switch
+    {
+        LicenseChangeKind.New => Activated,
+        LicenseChangeKind.Renewal => Renewed,
+        LicenseChangeKind.MachineReplacement => MachineReplaced,
+        LicenseChangeKind.Shortened => Shortened,
+        _ => Reissued
+    };
+}
+
+public sealed record LicenseHistoryEntry(
+    long Ts,
+    string Event,
+    string Status,
+    string? LicenseId,
+    string? Customer,
+    string? Detail);
+
+/// <summary>
+/// 恢复后的复核结果：重新校验会话（实时连接已随受限断开，客户端须重连重订阅）与未决操作
+/// （审批中的控制申请、配方下载、点动保持租约在恢复时逐项复核；过期申请标记作废，不自动执行）。
+/// </summary>
+public sealed record LicenseRecoveryReport(
+    DateTimeOffset VerifiedAt,
+    string Trigger,
+    string Status,
+    string? LicenseId,
+    string? Customer,
+    DateTimeOffset? ExpiresAt,
+    int RealtimeSessionsActive,
+    int RealtimeSessionsAborted,
+    int PendingControlRequests,
+    int ExpiredControlRequests,
+    int PendingRecipeDownloads,
+    int ActiveMomentaryLeases,
+    string Summary);
+
+/// <summary>落盘状态：试用起点、激活码、最近一次运行时间（防时钟回拨）、事件历史与最近一次恢复复核。</summary>
 public sealed class LicenseStateFile
 {
     public long TrialStartedAt { get; set; }
     public string? ActivationCode { get; set; }
     public long LastSeenUtc { get; set; }
     public bool ClockTampered { get; set; }
+    public List<LicenseHistoryEntry> History { get; set; } = [];
+    public LicenseRecoveryReport? LastRecovery { get; set; }
 }
 
 public sealed class LicenseOptions
@@ -63,6 +109,18 @@ public sealed class LicenseOptions
     public int TrialDays { get; set; } = 365;
     /// <summary>剩余天数低于该值时进入 ExpiringSoon，前端弹窗提醒。</summary>
     public int WarningDays { get; set; } = 15;
+    /// <summary>
+    /// 到期前提示节奏（天）：到期前这些天数各提醒一次，从大到小。
+    /// 与客户约定的提醒节奏改这里；留空表示只按 WarningDays 进入临期，不做分档提醒。
+    /// </summary>
+    public int[] ReminderDays { get; set; } = [30, 15, 7, 3, 1];
+    /// <summary>
+    /// 合同约定在受限状态下仍可继续使用的能力（默认全部拒绝）。
+    /// 例如合同要求到期后仍可监视：填 ["Monitoring", "Alarms"]，闸门按能力分类放行，其余能力仍拒绝。
+    /// </summary>
+    public LicenseCapability[] AllowedWhenBlocked { get; set; } = [];
+    /// <summary>续期责任人/联系方式（站点管理员与厂商接口人），显示在授权页与到期提醒中。</summary>
+    public string RenewalContact { get; set; } = "";
     /// <summary>允许的时钟回拨容差（秒）。</summary>
     public int ClockSkewSeconds { get; set; } = 300;
     /// <summary>公钥 PEM；留空时使用程序集内嵌公钥（推荐，防止替换公钥伪造授权）。</summary>

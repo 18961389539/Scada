@@ -1,6 +1,7 @@
 import type { EChartsOption, GridComponentOption, LineSeriesOption, XAXisComponentOption, YAXisComponentOption } from 'echarts'
 import type { HistoryGap, HistoryPoint, HistorySeries } from '../types'
 import type { ChartPalette } from '../theme'
+import { downsamplePointsByPixel } from './pixelSampling'
 
 export interface TrendTrace extends HistorySeries {
   name: string
@@ -49,7 +50,7 @@ type DataItem = [number, number | null]
 
 /** Only recorded acquisition/archive loss windows are confirmed gaps; heuristic Missing gaps must not break the line. */
 export function isConfirmedGap(gap: HistoryGap): boolean {
-  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped'
+  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected'
 }
 
 function confirmedGapsFor(tagId: number, gaps: HistoryGap[]): HistoryGap[] {
@@ -83,10 +84,33 @@ interface TraceLines {
   bad: DataItem[]
   sim: DataItem[]
   hasSpecial: boolean
+  originalCount: number
+  keptCount: number
+  sampled: boolean
 }
 
-function buildTraceLines(trace: TrendTrace, gaps: HistoryGap[]): TraceLines {
-  const points = [...trace.points].sort((a, b) => a.ts - b.ts)
+interface PixelSamplingWindow {
+  /** 绘图区像素宽度（已扣除左右留白） */
+  width: number
+  from: number
+  to: number
+}
+
+function buildTraceLines(trace: TrendTrace, gaps: HistoryGap[], pixel?: PixelSamplingWindow): TraceLines {
+  let points = [...trace.points].sort((a, b) => a.ts - b.ts)
+  let sampled = false
+  let originalCount = points.length
+  let keptCount = points.length
+  if (pixel && pixel.width >= 4) {
+    // 只对「显示」做按像素保峰抽稀：导出仍使用 series 原始点，tooltip 仍取邻近原始点。
+    const reduced = downsamplePointsByPixel(points, {
+      widthPx: pixel.width, from: pixel.from, to: pixel.to, tagId: trace.tagId, gaps
+    })
+    points = reduced.points
+    sampled = reduced.sampled
+    originalCount = reduced.originalCount
+    keptCount = reduced.keptCount
+  }
   const confirmed = confirmedGapsFor(trace.tagId, gaps)
   const runs: { cls: TracePointClass; points: HistoryPoint[] }[] = []
   for (let index = 0; index < points.length; index++) {
@@ -149,7 +173,7 @@ function buildTraceLines(trace: TrendTrace, gaps: HistoryGap[]): TraceLines {
 
   const bad = flatten(specialSegments.bad)
   const sim = flatten(specialSegments.sim)
-  return { main, bad, sim, hasSpecial: bad.length > 0 || sim.length > 0 }
+  return { main, bad, sim, hasSpecial: bad.length > 0 || sim.length > 0, originalCount, keptCount, sampled }
 }
 
 export function buildTrendChart(traces: TrendTrace[], options: {
@@ -160,10 +184,18 @@ export function buildTrendChart(traces: TrendTrace[], options: {
   labels: TrendChartLabels
   marks?: TrendAlarmMark[]
   gaps?: HistoryGap[]
+  /** 图表容器像素宽度；提供后按绘图区像素宽度对序列做保峰降采样，避免超长序列拖慢渲染。 */
+  pixelWidth?: number
 }) {
   const { from, to, palette, labels } = options
   const aggregated = options.resolution !== 'Raw'
   const gaps = options.gaps ?? []
+  // 绘图区左右留白与 grid 配置保持一致（left: 64, right: 24）。
+  const plotWidth = Math.max(0, Math.floor(options.pixelWidth ?? 0) - 88)
+  const pixelWindow: PixelSamplingWindow | undefined = plotWidth >= 4 ? { width: plotWidth, from, to } : undefined
+  let pixelOriginal = 0
+  let pixelKept = 0
+  let pixelSampled = false
   const hasGap = (tagId: number) => gaps.some(gap => gap.tagId == null || gap.tagId === tagId)
   const tracks: { key: string; label: string; isBoolean: boolean; traces: TrendTrace[] }[] = []
   for (const trace of traces.filter(trace => trace.points.length || hasGap(trace.tagId))) {
@@ -207,7 +239,10 @@ export function buildTrendChart(traces: TrendTrace[], options: {
     })
     for (const trace of track.traces) {
       const baseName = trace.unit && !trace.isBoolean ? `${trace.name} [${trace.unit}]` : trace.name
-      const lines = buildTraceLines(trace, gaps)
+      const lines = buildTraceLines(trace, gaps, pixelWindow)
+      pixelOriginal += lines.originalCount
+      pixelKept += lines.keptCount
+      if (lines.sampled) pixelSampled = true
       const step = trace.isBoolean && !aggregated ? 'end' as const : false
       const hasConfirmed = gaps.some(gap => (gap.tagId == null || gap.tagId === trace.tagId) && isConfirmedGap(gap))
       const tooltip = { valueFormatter: (value: unknown) => formatTrendValue(Number(Array.isArray(value) ? value[1] : value), trace, aggregated, labels) }
@@ -219,7 +254,8 @@ export function buildTrendChart(traces: TrendTrace[], options: {
         step,
         connectNulls: false,
         showSymbol: lines.main.length === 1 && trace.points.length === 1, symbolSize: 6,
-        sampling: trace.isBoolean || hasConfirmed || lines.hasSpecial ? undefined : 'lttb',
+        // 已按像素保留极值/坏质量/尖峰后不再交给 LTTB 二次抽稀，避免单点尖峰在采样阶段被抹掉。
+        sampling: trace.isBoolean || hasConfirmed || lines.hasSpecial || lines.sampled ? undefined : 'lttb',
         lineStyle: { width: 1.6 }, itemStyle: { color: trace.color },
         tooltip,
         data: lines.main,
@@ -269,7 +305,7 @@ export function buildTrendChart(traces: TrendTrace[], options: {
       { type: 'slider', xAxisIndex: axisIndices, filterMode: 'none', height: 18, bottom: 8, showDetail: false, ...palette.zoom, handleSize: '80%', moveHandleSize: 3 }
     ]
   }
-  return { tracks, height, option }
+  return { tracks, height, option, pixelSampled, pixelOriginal, pixelKept }
 }
 
 
@@ -279,6 +315,7 @@ function gapAreas(tagId: number, gaps: HistoryGap[]): LineSeriesOption['markArea
   const color = (kind: HistoryGap['kind']) => kind === 'BadQuality' ? 'rgba(200, 80, 80, 0.18)'
     : kind === 'Rejected' ? 'rgba(180, 120, 0, 0.22)'
     : kind === 'SpoolDropped' ? 'rgba(160, 60, 160, 0.18)'
+    : kind === 'Disconnected' ? 'rgba(170, 60, 30, 0.22)'
     : kind === 'Simulated' ? 'rgba(30, 120, 180, 0.18)'
     : 'rgba(120, 120, 120, 0.16)'
   return {

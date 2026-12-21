@@ -146,6 +146,70 @@ public static class AiToolManifest
                         additionalProperties = false
                     }
                 }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_shift_longest_downtime",
+                    description = "Answer “本班最久停机” (longest downtime this shift) for visible production lines. Uses the enabled shift containing 'at' (default now) and ranks confirmed downtime events clipped to [shift start, at]. Returns timeRange, devices, raw record links (uiPath/apiPath), quality, gaps (no shift configured, unconfirmed events, missing reason), verifiedSequence (facts with record IDs) and checkCandidates (causes to verify, not conclusions). Cross-area lineId/areaId/shiftId returns 403. Read-only; never triggers control.",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["lineId"] = new { type = "integer", description = "Optional production line ID. Must be inside the caller's areas." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID to restrict visible lines." },
+                            ["shiftId"] = new { type = "integer", description = "Optional explicit shift definition ID (must be enabled and visible)." },
+                            ["at"] = new { type = "string", description = "Reference time as Unix milliseconds or ISO-8601. Default now. The shift containing this time is treated as the current shift." },
+                            ["top"] = new { type = "integer", description = "How many longest events to list, 1 to 20. Default 5." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_alarm_context",
+                    description = "Answer “这次报警发生前后五分钟” for one alarm: returns the window [start − N min, max(end, start) + N min] (default N=5), the alarm and related alarms, tag history signals with quality stats, missing/bad-quality intervals, alarm monitoring gaps, a verified event sequence (alarm raise/ack/recover, related alarms, quality changes) and checkCandidates (rule Cause/Action only as unverified configuration text). Cross-area alarm returns 403.",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["alarmId"] = new { type = "integer", description = "Alarm event ID to inspect." },
+                            ["windowMinutes"] = new { type = "integer", description = "Minutes before/after the alarm occurrence, 1 to 30. Default 5." }
+                        },
+                        required = new[] { "alarmId" },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_sn_ng",
+                    description = "Answer “这个 SN 为什么判 NG”: finds the latest Failed traceability capture (or manual record) and nonconforming quality inspection for a serial number within the last 30 days (bounded by max range). Returns field-level outcomes (value vs PassValue/FailValue), nonconforming inspection items (measured value vs tolerances), failed attempts/scan events, data gaps (no record, Failed without failed field, bad quality, simulated, partial area visibility), raw record links and checkCandidates. Never fabricates a root cause. Cross-area SN returns 403.",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["sn"] = new { type = "string", description = "Serial number to explain." },
+                            ["jobId"] = new { type = "integer", description = "Optional traceability job ID to narrow the records." },
+                            ["from"] = new { type = "string", description = "Start time as Unix milliseconds or ISO-8601. Default 30 days before 'to'." },
+                            ["to"] = new { type = "string", description = "End time as Unix milliseconds or ISO-8601. Default now." }
+                        },
+                        required = new[] { "sn" },
+                        additionalProperties = false
+                    }
+                }
             }
         }
     };

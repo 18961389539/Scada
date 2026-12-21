@@ -35,6 +35,10 @@ public class RuntimeDbContext : DbContext
     public DbSet<OeeLineSample> OeeLineSamples => Set<OeeLineSample>();
     public DbSet<OeeRollup> OeeRollups => Set<OeeRollup>();
     public DbSet<OeeRollupState> OeeRollupStates => Set<OeeRollupState>();
+    public DbSet<OeeExcludedInterval> OeeExcludedIntervals => Set<OeeExcludedInterval>();
+    public DbSet<OeeCounterEvent> OeeCounterEvents => Set<OeeCounterEvent>();
+    public DbSet<OeeCounterReset> OeeCounterResets => Set<OeeCounterReset>();
+    public DbSet<SpcBaseline> SpcBaselines => Set<SpcBaseline>();
     public DbSet<SpcSample> SpcSamples => Set<SpcSample>();
     public DbSet<SpcViolation> SpcViolations => Set<SpcViolation>();
     public DbSet<TraceabilityRecord> TraceabilityRecords => Set<TraceabilityRecord>();
@@ -46,8 +50,11 @@ public class RuntimeDbContext : DbContext
     public DbSet<RecipeDownloadVerification> RecipeDownloadVerifications => Set<RecipeDownloadVerification>();
     public DbSet<ReportRun> ReportRuns => Set<ReportRun>();
     public DbSet<ReportApproval> ReportApprovals => Set<ReportApproval>();
+    public DbSet<ReportJob> ReportJobs => Set<ReportJob>();
     public DbSet<CalcJobState> CalcJobStates => Set<CalcJobState>();
     public DbSet<CalcJobSnapshot> CalcJobSnapshots => Set<CalcJobSnapshot>();
+    public DbSet<CalcJobExecution> CalcJobExecutions => Set<CalcJobExecution>();
+    public DbSet<ShiftSettlement> ShiftSettlements => Set<ShiftSettlement>();
     public DbSet<OperationLog> OperationLogs => Set<OperationLog>();
     public DbSet<QualityInspection> QualityInspections => Set<QualityInspection>();
     public DbSet<QualityInspectionRevision> QualityInspectionRevisions => Set<QualityInspectionRevision>();
@@ -69,8 +76,14 @@ public class RuntimeDbContext : DbContext
     public DbSet<GatewayDataStream> GatewayStreams => Set<GatewayDataStream>();
     public DbSet<GatewayArchiveCursor> GatewayArchiveCursors => Set<GatewayArchiveCursor>();
     public DbSet<GatewayDeviceHealth> GatewayDeviceHealth => Set<GatewayDeviceHealth>();
+    public DbSet<GatewayBatchTrace> GatewayBatchTraces => Set<GatewayBatchTrace>();
+    public DbSet<GatewayStorageReportRow> GatewayStorageReports => Set<GatewayStorageReportRow>();
     public DbSet<ShiftHandover> ShiftHandovers => Set<ShiftHandover>();
     public DbSet<ShiftHandoverFollowUp> ShiftHandoverFollowUps => Set<ShiftHandoverFollowUp>();
+    public DbSet<AlarmMonitoringGap> AlarmMonitoringGaps => Set<AlarmMonitoringGap>();
+    public DbSet<KioskDutySession> KioskDutySessions => Set<KioskDutySession>();
+    public DbSet<KioskDwellRecord> KioskDwellRecords => Set<KioskDwellRecord>();
+    public DbSet<KioskConfirmationRecord> KioskConfirmationRecords => Set<KioskConfirmationRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -80,6 +93,40 @@ public class RuntimeDbContext : DbContext
         // 否则另一个 DbContext 的实体会被一起建进当前模型（凭空多出几十张表）。
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RuntimeDbContext).Assembly,
             type => type.Namespace == "Scada.Data.Configurations.Runtime");
+
+        // SPC 基线留档：沿用内联配置，不新增配置类（避免扰动配置发现计数门禁）。
+        modelBuilder.Entity<SpcBaseline>(entity =>
+        {
+            entity.ToTable("SpcBaseline");
+            entity.Property(x => x.ProcessVersion).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => new { x.ChartId, x.Revision });
+            entity.HasIndex(x => new { x.ChartId, x.ProductId, x.DeviceId, x.ProcessVersion });
+        });
+
+        // OEE 采集异常与计数器事件：沿用内联配置，不新增配置类（避免扰动配置发现计数门禁）。
+        modelBuilder.Entity<OeeExcludedInterval>(entity =>
+        {
+            entity.ToTable("OeeExcludedInterval");
+            entity.Property(x => x.Reason).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.RawCode).HasMaxLength(64);
+            entity.HasIndex(x => new { x.LineId, x.StartTs });
+            entity.HasIndex(x => new { x.LineId, x.EndTs });
+        });
+        modelBuilder.Entity<OeeCounterEvent>(entity =>
+        {
+            entity.ToTable("OeeCounterEvent");
+            entity.Property(x => x.Counter).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Kind).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Note).HasMaxLength(500);
+            entity.HasIndex(x => new { x.LineId, x.Ts });
+        });
+        modelBuilder.Entity<OeeCounterReset>(entity =>
+        {
+            entity.ToTable("OeeCounterReset");
+            entity.Property(x => x.DeclaredBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Note).HasMaxLength(500);
+            entity.HasIndex(x => new { x.LineId, x.ConsumedTs });
+        });
 
         // 值班交接与跨班跟进：沿用内联配置，不新增配置类（避免扰动配置发现计数门禁）。
         modelBuilder.Entity<ShiftHandover>(entity =>
@@ -93,6 +140,7 @@ public class RuntimeDbContext : DbContext
             entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100).HasDefaultValue("");
             entity.Property(x => x.DraftJson).IsRequired().HasDefaultValue("{}");
             entity.Property(x => x.SnapshotJson).IsRequired().HasDefaultValue("{}");
+            entity.Property(x => x.ChecklistJson).IsRequired().HasDefaultValue("{}");
             entity.Property(x => x.AcceptedBy).HasMaxLength(100);
             entity.Property(x => x.AcceptNote).HasMaxLength(500);
             entity.HasIndex(x => x.Status);
@@ -124,6 +172,58 @@ public class RuntimeDbContext : DbContext
             entity.HasIndex(x => new { x.RecipeDownloadId, x.Ts });
             entity.Property(x => x.UserName).HasMaxLength(100);
             entity.Property(x => x.Note).HasMaxLength(500);
+        });
+        // 报警监控缺口内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<AlarmMonitoringGap>(entity =>
+        {
+            entity.ToTable("AlarmMonitoringGaps");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Reason).IsRequired().HasMaxLength(500).HasDefaultValue("");
+            entity.Property(x => x.AreaIds).HasMaxLength(200);
+            entity.Property(x => x.Detail).HasMaxLength(2000);
+            entity.Property(x => x.EndNote).HasMaxLength(200);
+            entity.HasIndex(x => x.StartTs);
+            entity.HasIndex(x => new { x.StartTs, x.EndTs });
+        });
+        // Kiosk 值守、轮播停留与人工确认记录内联配置（同样不新增 IEntityTypeConfiguration 类）。
+        modelBuilder.Entity<KioskDutySession>(entity =>
+        {
+            entity.ToTable("KioskDutySessions");
+            entity.HasKey(x => x.DutyId);
+            entity.Property(x => x.DutyId).HasMaxLength(64);
+            entity.Property(x => x.TerminalId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.UserName).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.SessionId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.SiteName).IsRequired().HasMaxLength(120);
+            entity.Property(x => x.RevokeReason).HasMaxLength(40);
+            entity.HasIndex(x => new { x.TerminalId, x.RevokedTs });
+            entity.HasIndex(x => x.PlaylistId);
+            entity.HasIndex(x => x.ExpiresTs);
+        });
+        modelBuilder.Entity<KioskDwellRecord>(entity =>
+        {
+            entity.ToTable("KioskDwellRecords");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.EntryId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.DutyId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.TerminalId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.UserName).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Trigger).IsRequired().HasMaxLength(20);
+            entity.Property(x => x.EndReason).IsRequired().HasMaxLength(20);
+            entity.HasIndex(x => x.EntryId).IsUnique();
+            entity.HasIndex(x => new { x.PlaylistId, x.StartedTs });
+        });
+        modelBuilder.Entity<KioskConfirmationRecord>(entity =>
+        {
+            entity.ToTable("KioskConfirmationRecords");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.DutyId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.TerminalId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.UserName).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Workstation).HasMaxLength(100);
+            entity.Property(x => x.RequestId).HasMaxLength(64);
+            entity.HasIndex(x => new { x.PlaylistId, x.PlaylistRevision }).IsUnique();
+            entity.HasIndex(x => x.RequestId);
         });
     }
 }

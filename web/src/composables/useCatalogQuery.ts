@@ -1,6 +1,8 @@
 import { computed, reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+const DRAFT_PREFIX = 'scada_catalog_draft:'
+
 export function useCatalogQuery(defaults: Record<string, string>) {
   const route = useRoute(), router = useRouter()
   const applied = computed(() => {
@@ -11,8 +13,35 @@ export function useCatalogQuery(defaults: Record<string, string>) {
     }
     return values
   })
-  const draft = reactive({ ...applied.value })
+  // 弱网下尚未点「查询」的输入内容按路由暂存在 sessionStorage：
+  // 断网重载/崩溃恢复后草稿仍在，已应用的筛选条件则始终在地址栏里。
+  const draftKey = (): string => `${DRAFT_PREFIX}${route.path}`
+  function readStoredDraft(): Record<string, string> {
+    try {
+      const raw = sessionStorage.getItem(draftKey())
+      if (!raw) return {}
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      const restored: Record<string, string> = {}
+      for (const key of Object.keys(defaults)) {
+        const value = parsed[key]
+        if (typeof value === 'string' && value !== applied.value[key]) restored[key] = value
+      }
+      return restored
+    } catch {
+      return {}
+    }
+  }
+  const draft = reactive({ ...applied.value, ...readStoredDraft() })
   watch(() => JSON.stringify(applied.value), () => Object.assign(draft, applied.value))
+  watch(draft, value => {
+    try {
+      const pendingKeys = Object.keys(defaults).filter(key => (value[key] ?? '').trim() !== applied.value[key])
+      if (!pendingKeys.length) sessionStorage.removeItem(draftKey())
+      else sessionStorage.setItem(draftKey(), JSON.stringify(Object.fromEntries(pendingKeys.map(key => [key, value[key]]))))
+    } catch {
+      // sessionStorage 不可用（隐私模式/配额满）时仅失去草稿恢复，不影响筛选本身。
+    }
+  }, { deep: true })
   const pending = computed(() => Object.keys(defaults).some(key => draft[key]?.trim() !== applied.value[key]))
   async function apply(reset = false): Promise<boolean> {
     const query = { ...route.query }

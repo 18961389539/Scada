@@ -6,7 +6,50 @@ export function createCommandId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 export interface CommandSubmissionResult { success: boolean; message: string; readBack: number | null; commandId?: string | null; outcome?: CommandOutcome | null }
+export interface CommandResultView {
+  outcome: CommandOutcome
+  message: string
+  readBack: number | null
+  readBackText?: string | null
+}
 export interface GatewayCommandStatus {
   id: string; gatewayId: number; deviceId: number; tagId: number; value: number; state: string; createdTs: number; expiresTs: number; completedTs: number | null
   result: { outcome: CommandOutcome; message: string; readBack: number | null } | null
+}
+export interface CommandApprovalInfo {
+  id: string
+  kind: string
+  status: string
+  tagId: number | null
+  value: number | null
+  text: string | null
+  requestedBy: string
+  requestedByUserId: number
+  requestedTs: number
+  expiresTs: number
+  decidedBy: string | null
+  decidedByUserId: number | null
+  decidedTs: number | null
+  comment: string | null
+  message: string | null
+}
+export interface CommandFeedbackEntry { ts: number; userName: string; action: string; result: string }
+export interface CommandTrackingStatus {
+  id: string
+  source: string
+  payloadType: string
+  gatewayId: number | null
+  deviceId: number | null
+  tagId: number | null
+  value: number | null
+  text: string | null
+  state: string
+  createdTs: number
+  expiresTs: number | null
+  completedTs: number | null
+  result: CommandResultView | null
+  approval: CommandApprovalInfo | null
+  feedback: CommandFeedbackEntry[]
+  manualCheckRequired: boolean
+  manualCheckMessage: string | null
 }

@@ -35,6 +35,10 @@ public sealed class HmiLayoutVersion
     public string Kind { get; set; } = "publish";
     /// <summary>发布时记下的画面修订，JSON 对象如 {"12":3}。缺省时预览按发布时间查找。</summary>
     public string? ScreenRevisionsJson { get; set; }
+    /// <summary>发布时生成的依赖版本清单（布局、画面、图元与绑定对象），JSON。</summary>
+    public string? ManifestJson { get; set; }
+    /// <summary>依赖清单指纹（不含生成时间），用于和发布前预览比对。</summary>
+    public string? ManifestFingerprint { get; set; }
 }
 
 // 操作员工作站：浏览器在本机登记工作站名称后，自动打开分配给它的运行布局。属于现场环境，不随工程包迁移。
@@ -58,6 +62,18 @@ public sealed class HmiWorkstation : IAuditedEntity
     [NotMapped] public string? LayoutName { get; set; }
     [NotMapped] public IReadOnlyList<HmiMonitorMapping>? MonitorMap { get; set; }
     [NotMapped] public IReadOnlyList<HmiReportedDisplay>? ReportedDisplays { get; set; }
+    // 期望（服务端已发布布局/画面版本）与实际加载（控制台上报）对照，不落库。
+    [NotMapped] public bool RuntimeReported { get; set; }
+    [NotMapped] public int? ExpectedLayoutRevision { get; set; }
+    [NotMapped] public int? ExpectedMonitorCount { get; set; }
+    [NotMapped] public IReadOnlyDictionary<int, int>? ExpectedScreenRevisions { get; set; }
+    [NotMapped] public int? LoadedLayoutId { get; set; }
+    [NotMapped] public int? LoadedLayoutRevision { get; set; }
+    [NotMapped] public int? LoadedMonitorCount { get; set; }
+    [NotMapped] public IReadOnlyDictionary<int, int>? LoadedScreenRevisions { get; set; }
+    [NotMapped] public string? RuntimeLoadError { get; set; }
+    [NotMapped] public long? RuntimeReportedTs { get; set; }
+    [NotMapped] public string VersionStatus { get; set; } = HmiWorkstationVersion.Unknown;
 
     [JsonIgnore] public string AuditTargetType => "HmiWorkstation";
     [JsonIgnore] public string AuditLabel => "工作站";

@@ -13,6 +13,7 @@ export interface AlarmPriorityItem { level: AlarmLevel; band: 'low' | 'medium' |
 export interface AlarmActiveItem { id: number; source: string; ruleId: number | null; tagId: number | null; message: string; level: AlarmLevel; startTs: number; hours: number; acked: boolean }
 export interface AlarmShelveStat { ruleId: number; count: number; hours: number }
 export interface AlarmRateBucket { startTs: number; count: number }
+export interface AlarmCarriedOverInfo { count: number; truncated: boolean; scanned: number; rangeFromTs: number | null; rangeToTs: number | null }
 export interface AlarmAnalyticsKpi {
   from: number; to: number; asOf: number; hours: number
   total: number; annunciated: number; shelved: number; suppressed: number; chattering: number; operatorPositions: number
@@ -20,7 +21,7 @@ export interface AlarmAnalyticsKpi {
   pctBucketsAcceptable: number; pctBucketsManageable: number; pctBucketsDemanding: number; pctBucketsFlood: number
   percentTimeInFlood: number; floods: AlarmFloodPeriod[]
   ackCount: number; avgAckSec: number | null; medianAckSec: number | null; clearCount: number; avgClearSec: number | null; medianClearSec: number | null
-  standing: AlarmActiveItem[]; stale: AlarmActiveItem[]; standingDuringWindow: number; carriedOver: number
+  standing: AlarmActiveItem[]; stale: AlarmActiveItem[]; standingDuringWindow: number; carriedOver: number; carriedOverInfo?: AlarmCarriedOverInfo | null
   shelveCount: number; shelvedHours: number; shelvedByRule: AlarmShelveStat[]; suppressedHours: number
   priority: AlarmPriorityItem[]; top: AlarmBadActor[]; chatteringSources: AlarmChatterItem[]; fleeting: AlarmFleetingItem[]; fleetingTotal: number
   consequential: AlarmConsequentialPair[]
@@ -53,6 +54,23 @@ export interface AlarmIncidentGroup {
   firstEvent: AlarmIncidentEvent; rootCause: AlarmRootCauseHint | null
 }
 export interface AlarmIncidentReport { from: number; to: number; windowMinutes: number; groups: AlarmIncidentGroup[] }
+export interface AlarmTimelineEvent {
+  id: number; ruleId: number | null; tagId: number | null; deviceId: number | null; gatewayId: number | null
+  level: AlarmLevel; category: AlarmCategory; startTs: number; endTs: number | null; ackTs: number | null; ackUser: string | null
+  shelved: boolean; suppressed: boolean; chattering: boolean; firstOut: boolean; firstUp: boolean; value: number
+  message: string; source: string; simulated: boolean
+}
+export interface AlarmTimelineActivity { id: number; alarmEventId: number; ts: number; user: string | null; action: string; note: string | null }
+export interface AlarmDeviceTrendBucket { startTs: number; total: number; annunciated: number; critical: number; warning: number }
+export interface AlarmReviewCluster {
+  key: string; deviceId: number | null; deviceName: string | null; startTs: number; endTs: number
+  count: number; annunciated: number; critical: number; warning: number; info: number
+  firstOut: AlarmTimelineEvent | null; eventIds: number[]; deviceTrend: AlarmDeviceTrendBucket[]
+}
+export interface AlarmReviewResult {
+  from: number; to: number; total: number; loaded: number; truncated: boolean
+  timeline: AlarmTimelineEvent[]; activities: AlarmTimelineActivity[]; clusters: AlarmReviewCluster[]
+}
 
 function params(f: AlarmAnalyticsFilter): Record<string, unknown> {
   return { from: f.from, to: f.to, areaId: f.areaId ?? undefined, levels: f.levels?.length ? f.levels.join(',') : undefined, rules: f.rules?.length ? f.rules.join(',') : undefined, categories: f.categories?.length ? f.categories.join(',') : undefined, top: f.top }
@@ -61,6 +79,7 @@ function params(f: AlarmAnalyticsFilter): Record<string, unknown> {
 export const alarmAnalyticsApi = {
   analyze: async (f: AlarmAnalyticsFilter) => (await http.get<AlarmAnalyticsReport>('/alarm-analytics', { params: params(f), timeout: 120000 })).data,
   trend: async (f: AlarmAnalyticsFilter) => (await http.get<{ granularity: 'hour' | 'day'; points: AlarmTrendPoint[] }>('/alarm-analytics/trend', { params: params(f), timeout: 120000 })).data,
+  review: async (f: AlarmAnalyticsFilter) => (await http.get<AlarmReviewResult>('/alarm-analytics/review', { params: params(f), timeout: 120000 })).data,
   events: async (f: AlarmAnalyticsFilter, drill: { source?: string; kind?: string; ids?: number[]; limit?: number }) =>
     (await http.get<AlarmEventPage>('/alarm-analytics/events', { params: { ...params(f), source: drill.source, kind: drill.kind, ids: drill.ids?.length ? drill.ids.join(',') : undefined, limit: drill.limit ?? 500 } })).data,
   verify: async (p: { ruleId: number; areaId?: number | null; levels?: number[]; rules?: number[]; categories?: number[]; beforeFrom: number; beforeTo: number; afterFrom: number; afterTo: number }) =>

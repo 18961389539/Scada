@@ -1,0 +1,73 @@
+{
+  "family": "bacnet",
+  "note": "脱敏样本：BACnet/IP 对象地址与 Status_Flags 品质映射（位串顺序：in_alarm fault overridden out_of_service）。",
+  "samples": [
+    {
+      "id": "address-ai-1",
+      "protocol": "BacnetIp",
+      "description": "模拟量输入 AI:1 → Instance 1，无写优先级，非二值、不可写。",
+      "address": "AI:1",
+      "expect": { "kind": "AI", "instance": 1, "priority": null, "isBinary": false, "isCommandable": false }
+    },
+    {
+      "id": "address-av-10-pri-12",
+      "protocol": "BacnetIp",
+      "description": "模拟量值 AV:10;pri=12 → Instance 10、优先级 12、可写。",
+      "address": "AV:10;pri=12",
+      "expect": { "kind": "AV", "instance": 10, "priority": 12, "isBinary": false, "isCommandable": true }
+    },
+    {
+      "id": "address-bo-3",
+      "protocol": "BacnetIp",
+      "description": "二值输出 BO:3 → 二值、可写。",
+      "address": "BO:3",
+      "expect": { "kind": "BO", "instance": 3, "priority": null, "isBinary": true, "isCommandable": true }
+    },
+    {
+      "id": "address-instance-out-of-range",
+      "protocol": "BacnetIp",
+      "description": "对象实例号 4194303 超出 0～4194302。",
+      "address": "AI:4194303",
+      "expectErrorContains": "对象实例号"
+    },
+    {
+      "id": "address-priority-6-reserved",
+      "protocol": "BacnetIp",
+      "description": "写优先级 6 保留给最小开/关时间，拒绝。",
+      "address": "AV:1;pri=6",
+      "expectErrorContains": "优先级 6"
+    },
+    {
+      "id": "flags-in-alarm-only-good",
+      "protocol": "BacnetIp",
+      "description": "Status_Flags=1000（仅 in_alarm）不影响品质 → Good。",
+      "flags": "1000",
+      "presentValue": 21.5,
+      "expect": { "value": 21.5, "quality": "Good" }
+    },
+    {
+      "id": "flags-fault-bad",
+      "protocol": "BacnetIp",
+      "description": "Status_Flags=0100（fault）→ Bad，带“对象故障（FAULT）”。",
+      "flags": "0100",
+      "presentValue": 21.5,
+      "expect": { "value": 21.5, "quality": "Bad", "errorContains": "FAULT" }
+    },
+    {
+      "id": "flags-overridden-uncertain",
+      "protocol": "BacnetIp",
+      "description": "Status_Flags=0010（overridden）→ Uncertain，带“本地超驰（OVERRIDDEN）”。",
+      "flags": "0010",
+      "presentValue": 21.5,
+      "expect": { "value": 21.5, "quality": "Uncertain", "errorContains": "OVERRIDDEN" }
+    },
+    {
+      "id": "flags-out-of-service-uncertain",
+      "protocol": "BacnetIp",
+      "description": "Status_Flags=0001（out_of_service）→ Uncertain，带“对象停用（OUT_OF_SERVICE）”。",
+      "flags": "0001",
+      "presentValue": 21.5,
+      "expect": { "value": 21.5, "quality": "Uncertain", "errorContains": "OUT_OF_SERVICE" }
+    }
+  ]
+}

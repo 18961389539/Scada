@@ -21,15 +21,21 @@ public static class OeeExport
         {
             "counts_outside_shift" => L("存在落在班次外的产量，未计入 A/P/Q"),
             "no_shift_configured" => L("该区域未配置有效班次，计划时间不可用"),
+            "counter_abnormal_decrease" => L("计数器异常下降，未猜测为回绕或复位"),
             _ => reason
         };
         var k = report.Kpi;
+        string Mode(string mode) => mode == "strict" ? L("严格") : L("宽松");
         return
         [
             new(L("KPI 总览"), [L("指标"), L("值")],
             [
                 [L("可用率 %"), Pct(k.Availability)], [L("表现率 %"), Pct(k.Performance)], [L("质量率 %"), Pct(k.Quality)], [L("OEE %"), Pct(k.Oee)],
                 [L("计划小时"), Num(k.PlannedMs / (double)OeeMath.HourMs)], [L("运行小时"), Num(k.RunMs / (double)OeeMath.HourMs)], [L("停机小时"), Num(k.DownMs / (double)OeeMath.HourMs)],
+                [L("排除小时"), Num(k.ExcludedMs / (double)OeeMath.HourMs)],
+                [L("可用率分子-运行秒"), Num(k.RunMs / 1000.0)], [L("可用率分母-计划秒"), Num(k.PlannedMs / 1000.0)],
+                [L("表现率分子-理想秒"), Num(k.IdealSeconds)], [L("表现率分母-运行秒"), Num(k.RunMs / 1000.0)],
+                [L("质量率分子-好品"), Num(k.Good)], [L("质量率分母-总量"), Num(k.Total)],
                 [L("好品"), Num(k.Good)], [L("废品"), Num(k.Reject + k.Scrap)], [L("废品率 %"), Pct(k.ScrapRate)],
                 [L("MTBF 小时"), Num(k.MtbfHours)], [L("MTTR 小时"), Num(k.MttrHours)], [L("故障次数"), k.FaultCount],
                 report.UsedRollups
@@ -44,6 +50,15 @@ public static class OeeExport
                 (k.DowntimeParetoAll ?? k.DowntimePareto).Select(d => (IReadOnlyList<object?>)[d.Code, d.IsOther ? L("其他") : d.Name, d.Category, d.IsPlanned ? L("是") : L("否"), Num(d.Hours), d.Count, d.Percent, d.CumulativePercent]).ToList()),
             new(L("数据完整性"), [L("产线"), L("指标"), L("原因")],
                 (k.DataGaps ?? []).Select(g => (IReadOnlyList<object?>)[g.LineName ?? "", g.Metric, Gap(g.Reason)]).ToList()),
+            new(L("未映射状态码"), [L("产线"), L("原始码"), L("小时"), L("次数"), L("严格排除")],
+                (report.UnmappedCodes ?? []).Select(u => (IReadOnlyList<object?>)[u.LineName ?? "", u.RawCode, Num(u.Ms / (double)OeeMath.HourMs), u.Count, u.StrictExcluded ? L("是") : L("否")]).ToList()),
+            new(L("口径对比"), [L("口径"), L("可用率%"), L("表现率%"), L("质量率%"), L("OEE%"), L("计划小时"), L("运行小时"), L("排除小时"), L("好品"), L("总量")],
+                report.StrictComparison is null ? [] :
+                new[] { report.StrictComparison.Strict, report.StrictComparison.Loose }
+                    .Select(s => (IReadOnlyList<object?>)[Mode(s.Mode), Pct(s.Availability), Pct(s.Performance), Pct(s.Quality), Pct(s.Oee),
+                        Num(s.PlannedMs / (double)OeeMath.HourMs), Num(s.RunMs / (double)OeeMath.HourMs), Num(s.ExcludedMs / (double)OeeMath.HourMs), Num(s.Good), Num(s.Total)]).ToList()),
+            new(L("计数器事件"), [L("时间"), L("产线"), L("计数器"), L("类型"), L("旧值"), L("新值"), L("增量")],
+                (report.CounterEvents ?? []).Select(c => (IReadOnlyList<object?>)[Ts(c.Ts), c.LineName ?? "", c.Counter, c.Kind, Num(c.PrevValue), Num(c.CurValue), Num(c.Delta)]).ToList()),
             new(L("按班次"), [L("班次"), L("可用率%"), L("表现率%"), L("质量率%"), L("OEE%"), L("好品"), L("总量")],
                 k.ByShift.Select(r => (IReadOnlyList<object?>)[r.ShiftName ?? r.Label, Pct(r.Availability), Pct(r.Performance), Pct(r.Quality), Pct(r.Oee), Num(r.Good), Num(r.Total)]).ToList()),
             new(L("按产品"), [L("产品"), L("可用率%"), L("表现率%"), L("质量率%"), L("OEE%"), L("好品"), L("废品")],

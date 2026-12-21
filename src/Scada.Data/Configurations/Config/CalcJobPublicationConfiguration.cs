@@ -15,6 +15,7 @@ public sealed class CalcJobPublicationConfiguration : IEntityTypeConfiguration<C
         entity.ToTable("CalcJobPublications");
         entity.HasIndex(x => x.JobId);
         entity.Property(x => x.UserName).HasMaxLength(100);
+        entity.Property(x => x.Approver).HasMaxLength(100);
         entity.HasOne<CalcJob>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.Cascade);
     }
 }

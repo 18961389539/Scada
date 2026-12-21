@@ -13,6 +13,8 @@ public sealed class RecipeParameter
     public double? Min { get; set; }
     public double? Max { get; set; }
     public double? DefaultValue { get; set; }
+    // 可选：设备支持暂存区时，先把目标值写到该测点，核对全部通过后再写整组生效信号。
+    public int? StagingTagId { get; set; }
 }
 
 public class RecipeTemplate
@@ -25,6 +27,8 @@ public class RecipeTemplate
     public string? Description { get; set; }
     // 整批下发需双人复核（参数测点自身要求复核时，下发也一律走复核）。
     public bool DualApproval { get; set; }
+    // 可选：整组生效信号测点。配置后参数先写暂存区并逐项核对，全部一致再写该信号；为空保持逐项直接下发。
+    public int? StagingApplyTagId { get; set; }
     public string ParametersJson { get; set; } = "[]";
     public long Revision { get; set; } = 1;
     public long UpdatedTs { get; set; }
@@ -58,6 +62,7 @@ public class RecipeVersion
     public int Version { get; set; }
     public string ValuesJson { get; set; } = "[]"; // RecipeValue 数组
     public string ParametersJson { get; set; } = "[]"; // 保存/发布时冻结的模板参数快照
+    public int? StagingApplyTagId { get; set; } // 保存/发布时冻结的整组生效信号测点
     public long TemplateRevision { get; set; }
     public RecipeVersionStatus Status { get; set; }
     public long? PublishedTs { get; set; }
@@ -95,6 +100,12 @@ public class RecipeDownload
     public int Written { get; set; }
     public string ResultsJson { get; set; } = "[]"; // RecipeParameterResult 数组
     public string? Message { get; set; }
+    // 暂存区整组生效流程：先写暂存区核对，全部一致后再写生效信号；老设备为空。
+    public int? StagingApplyTagId { get; set; }
+    public string? StagingApplyCommandId { get; set; }
+    public double? StagingApplyReadBack { get; set; }
+    public string? StagingApplyStatus { get; set; } // pending | done | failed | unknown
+    public string? StagingApplyMessage { get; set; }
     // 以下字段保留“最近一次核对”的快照；完整历史在 RecipeDownloadVerification 追加表。
     public int? VerifiedByUserId { get; set; }
     public string? VerifiedBy { get; set; }
@@ -125,7 +136,19 @@ public sealed class RecipeParameterResult
     public double Target { get; set; }
     public double? Before { get; set; }
     public double? ReadBack { get; set; }
-    // pending | done | failed | unknown | skipped
+    // 核对依据：容差、命令号、确认人/复核人（旧记录为空，按需回退显示）。
+    public double? Tolerance { get; set; }
+    public string? CommandId { get; set; }
+    public string? ConfirmedBy { get; set; }
+    public string? ApprovedBy { get; set; }
+    // 暂存区测点（仅暂存区流程）；ReadBack 为该测点的回读值。
+    public int? StagingTagId { get; set; }
+    // 只读重新核对的最新实读值与核对人；不会改变原下发状态，也不会重发命令。
+    public double? LatestReadBack { get; set; }
+    public long? LatestCheckedTs { get; set; }
+    public string? LatestCheckedBy { get; set; }
+    public bool? LatestMatches { get; set; }
+    // pending | staged | done | failed | unknown | skipped
     public string Status { get; set; } = "pending";
     public string? Message { get; set; }
     public long? CheckedTs { get; set; }

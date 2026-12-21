@@ -204,7 +204,10 @@ public sealed class AlarmService
 
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
         var now = ScadaTime.NowMs();
-        var first = alarm.AckTs is null;
+        // 确认走状态转换表：Unack→Acked、RtnUnack→Normal 为首次确认；Acked/Normal 仅追加备注。
+        var decision = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), AlarmLifecycleEvent.Ack);
+        if (!decision.Allowed) return null;
+        var first = decision.From is AlarmLifecycleState.Unack or AlarmLifecycleState.RtnUnack;
         if (first)
         {
             alarm.AckUser = user;
@@ -212,6 +215,13 @@ public sealed class AlarmService
         }
         if (first || note is not null)
             db.AlarmActivities.Add(new AlarmActivity { AlarmEventId = id, Ts = now, User = user, Action = first ? "ack" : "comment", Note = note });
+        // 报警确认单独写入操作审计（与声光试响/消音审计分开，TargetType 区分为 AlarmEvent）。
+        if (first)
+            db.OperationLogs.Add(new OperationLog
+            {
+                UserName = user, Ts = now, Action = $"报警确认 #{id}", Result = "已确认",
+                TargetType = "AlarmEvent", TargetId = id.ToString(System.Globalization.CultureInfo.InvariantCulture), Details = note
+            });
         await db.SaveChangesAsync(cancellationToken);
         if (!first) return alarm;
         try

@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -106,6 +109,7 @@ public sealed class ProductionBatchService(
         var (unit, unitError) = await ProcessUnitRules.RequireAsync(db, unitId, template.AreaId, template.UnitId, sequence?.UnitId, ct);
         if (unitError is not null)
             throw new ControlWorkflowException(unitError, 400);
+        var snapshot = await BuildSnapshotAsync(db, unit, template, recipe, version, sequence, ct);
         ProductionBatch batch;
         await using (var transaction = await runtime.Database.BeginTransactionAsync(ct))
         {
@@ -118,11 +122,21 @@ public sealed class ProductionBatchService(
                 AreaId = template.AreaId,
                 UnitId = unit.Id,
                 UnitName = unit.Name,
+                UnitRevision = unit.Revision,
+                UnitSnapshotJson = snapshot.UnitJson,
+                ProductName = recipe.Name,
                 RecipeId = recipe.Id,
                 RecipeName = recipe.Name,
                 RecipeVersion = version.Version,
+                RecipeTemplateId = template.Id,
+                RecipeTemplateRevision = version.TemplateRevision,
+                RecipeSnapshotJson = snapshot.RecipeJson,
                 SequenceId = sequence?.Id,
                 SequenceName = sequence?.Name,
+                SequenceRevision = sequence?.Revision,
+                SequenceSnapshotJson = snapshot.SequenceJson,
+                KeyPointMappingJson = snapshot.MappingJson,
+                KeyPointMappingVersion = snapshot.MappingVersion,
                 Status = ProductionBatchStatus.Starting,
                 StartedTs = ScadaTime.NowMs(),
                 StartedByUserId = actor.UserId,
@@ -159,6 +173,11 @@ public sealed class ProductionBatchService(
                 runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"批次失败 {number}", batch.Message, batch.Id));
                 await runtime.SaveChangesAsync(ct);
                 return batch;
+            }
+            if (download.Status == RecipeDownloadStatus.Completed)
+            {
+                batch.RecipeEffective = true;
+                batch.RecipeEffectiveTs = ScadaTime.NowMs();
             }
             await runtime.SaveChangesAsync(ct);
         }
@@ -244,6 +263,12 @@ public sealed class ProductionBatchService(
                 await FinishAsync(runtime, batch, failed, "配方下发失败，整批失败，未启动顺控。" + (download.Message ?? RecipeService.Label(download.Status)), actor, actor.UserName);
                 return;
             }
+            if (!batch.RecipeEffective)
+            {
+                batch.RecipeEffective = true;
+                batch.RecipeEffectiveTs = ScadaTime.NowMs();
+                await runtime.SaveChangesAsync(ct);
+            }
 
             if (batch.SequenceId is not int sequenceId)
             {
@@ -279,12 +304,18 @@ public sealed class ProductionBatchService(
                         await FinishAsync(runtime, batch, ProductionBatchStatus.Failed, "顺控复核未通过或已过期，批次失败（配方已下发）", actor, actor.UserName);
                         return;
                     }
+                    if (batch.SequenceStartedTs is null)
+                    {
+                        batch.SequenceStartedTs = ScadaTime.NowMs();
+                        await runtime.SaveChangesAsync(ct);
+                    }
                     await workflow.WaitAsync(approvedRun);
                 }
                 else
                 {
                     var run = await workflow.StartAsync(sequence, actor, null, ct);
                     batch.ControlSequenceRunId = run.Id;
+                    batch.SequenceStartedTs = ScadaTime.NowMs();
                     await runtime.SaveChangesAsync(ct);
                     await workflow.WaitAsync(run.Id);
                 }
@@ -393,16 +424,78 @@ public sealed class ProductionBatchService(
             if (request.RunId is int runId && batch.ControlSequenceRunId is null)
             {
                 batch.ControlSequenceRunId = runId;
+                batch.SequenceStartedTs ??= ScadaTime.NowMs();
                 await runtime.SaveChangesAsync(ct);
             }
             return;
         }
     }
 
+    private static async Task<(string UnitJson, string RecipeJson, string? SequenceJson, string MappingJson, string MappingVersion)> BuildSnapshotAsync(
+        ConfigDbContext db, ProcessUnit unit, RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlSequence? sequence, CancellationToken ct)
+    {
+        var parameters = RecipeService.Parameters(version, template);
+        var values = RecipeService.Values(version);
+        IReadOnlyList<ControlSequenceStep> steps = sequence is null ? [] : ControlWorkflowService.Steps(sequence);
+        var tagIds = parameters.Select(p => p.TagId)
+            .Concat(parameters.Where(p => p.StagingTagId is int).Select(p => p.StagingTagId!.Value))
+            .Concat(version.StagingApplyTagId is int applyTagId ? [applyTagId] : [])
+            .Concat(steps.Where(s => s.TagId is int).Select(s => s.TagId!.Value))
+            .Distinct()
+            .ToList();
+        var tags = await db.Tags.AsNoTracking().Where(x => tagIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+        var deviceIds = tags.Values.Where(x => x.DeviceId is int).Select(x => x.DeviceId!.Value).Distinct().ToList();
+        var devices = await db.Devices.AsNoTracking().Where(x => deviceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+
+        ProductionBatchPointMapping Map(string source, string key, string name, int tagId, int? stagingTagId = null)
+        {
+            tags.TryGetValue(tagId, out var tag);
+            tags.TryGetValue(stagingTagId ?? 0, out var stagingTag);
+            Device? device = null;
+            if (tag?.DeviceId is int deviceId) devices.TryGetValue(deviceId, out device);
+            return new ProductionBatchPointMapping(
+                source, key, name, tagId, tag?.Name, tag?.DeviceId, device?.Name, device?.Protocol.ToString(),
+                tag?.Address, tag?.NodeId, tag?.DataType.ToString(), tag?.Scale, tag?.Offset, tag?.Unit,
+                stagingTagId, stagingTag?.Name ?? (stagingTagId is int ? $"#{stagingTagId}" : null));
+        }
+
+        var mappings = new List<ProductionBatchPointMapping>();
+        foreach (var p in parameters)
+            mappings.Add(Map("recipe", p.Key, p.Name, p.TagId, p.StagingTagId));
+        if (version.StagingApplyTagId is int applyId)
+            mappings.Add(Map("recipe-staging-apply", "stagingApply", "stagingApply", applyId));
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            if (step.TagId is not int stepTagId) continue;
+            mappings.Add(Map("sequence", step.Id ?? $"step-{i + 1}", string.IsNullOrWhiteSpace(step.Name) ? $"#{i + 1}" : step.Name, stepTagId));
+        }
+
+        var mappingJson = JsonSerializer.Serialize(mappings, RecipeService.Json);
+        var mappingVersion = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(mappingJson))).ToLowerInvariant();
+        var unitJson = JsonSerializer.Serialize(new ProductionBatchUnitSnapshot(
+            unit.Id, unit.AreaId, unit.Name, unit.Description, ProcessUnitRules.ParseModules(unit.EquipmentModulesJson),
+            unit.Revision, unit.UpdatedTs, unit.UpdatedBy), RecipeService.Json);
+        var recipeJson = JsonSerializer.Serialize(new ProductionBatchRecipeSnapshot(
+            recipe.Id, recipe.Name, template.Id, template.Name, version.TemplateRevision, version.Version, version.Id,
+            version.Note, version.Source, version.StagingApplyTagId, version.PublishedBy, version.PublishedTs,
+            parameters, values), RecipeService.Json);
+        var sequenceJson = sequence is null ? null : JsonSerializer.Serialize(new ProductionBatchSequenceSnapshot(
+            sequence.Id, sequence.Name, sequence.AreaId, sequence.UnitId, sequence.Description, sequence.DualApproval,
+            sequence.Revision, steps), RecipeService.Json);
+        return (unitJson, recipeJson, sequenceJson, mappingJson, mappingVersion);
+    }
+
     private static async Task FinishAsync(RuntimeDbContext runtime, ProductionBatch batch, ProductionBatchStatus status, string message, ControlActor actor, string userName)
     {
         if (batch.Status is ProductionBatchStatus.Aborted or ProductionBatchStatus.NeedsConfirmation && status != batch.Status)
             return;
+        // 有顺控但未取得运行记录时，不能把“仅配方生效”误记为正常完成。
+        if (status == ProductionBatchStatus.Completed && batch.SequenceId is not null && batch.ControlSequenceRunId is null)
+        {
+            status = ProductionBatchStatus.Failed;
+            message = "配方已生效但顺控未开工，不能计为正常完成：" + message;
+        }
         batch.Status = status;
         batch.EndedTs = ScadaTime.NowMs();
         batch.Message = Trim(message);

@@ -55,6 +55,7 @@
               <template #default="{ row }">
                 <router-link v-if="row.sn" :to="{ path: '/traceability', query: { sn: row.sn } }" class="link">{{ row.sn }}</router-link>
                 <span v-else class="muted">-</span>
+                <el-button v-if="row.sn" link type="primary" size="small" data-test="quality-sn-trace" @click="openTrace(row.sn)">{{ $t('quality.trace') }}</el-button>
                 <el-tag v-if="row.recheckOfId" type="info" size="small" class="tag-gap">{{ $t('quality.recheckOf') }} #{{ row.recheckOfId }}</el-tag>
               </template>
             </el-table-column>
@@ -131,11 +132,13 @@
           <el-alert v-if="summaryError" :title="summaryError" type="error" :closable="false" show-icon data-test="quality-summary-error" />
           <template v-if="summary">
             <div class="kpi-row">
+              <div class="kpi-card" data-test="quality-production-units-kpi"><span class="kpi-label">{{ $t('quality.productionUnits') }}</span><strong>{{ summary.productionUnits }}</strong></div>
               <div class="kpi-card"><span class="kpi-label">{{ $t('quality.total') }}</span><strong>{{ summary.total }}</strong></div>
               <div class="kpi-card" data-test="quality-first-pass-yield">
                 <span class="kpi-label">{{ $t('quality.firstPassYield') }} <el-tooltip :content="$t('quality.firstPassHint')"><span class="info-dot">i</span></el-tooltip></span>
                 <strong>{{ formatPercent(summary.firstPassYield) }}</strong>
                 <span class="tiny muted">{{ summary.firstPassPassed }}/{{ summary.firstPassTotal }}</span>
+                <span class="tiny muted">{{ $t('quality.firstPassFailed') }} {{ summary.firstPassFailed }}</span>
                 <span class="tiny muted">{{ $t('quality.firstPassHint') }}</span>
               </div>
               <div class="kpi-card" data-test="quality-pass-rate">
@@ -148,6 +151,7 @@
                 <span class="kpi-label">{{ $t('quality.finalProductYield') }} <el-tooltip :content="$t('quality.finalProductHint')"><span class="info-dot">i</span></el-tooltip></span>
                 <strong>{{ formatPercent(summary.finalProductYield) }}</strong>
                 <span class="tiny muted">{{ summary.finalProductPassed }}/{{ summary.finalProductSettled }}</span>
+                <span class="tiny muted">{{ $t('quality.finalProductFailed') }} {{ summary.finalProductFailed }}</span>
                 <span class="tiny muted">{{ $t('quality.finalProductHint') }}</span>
               </div>
               <div class="kpi-card" data-test="quality-pending-units-kpi">
@@ -178,6 +182,13 @@
               <div><div class="panel-subtitle">{{ $t('quality.yieldTrend') }}</div><div ref="trendChartRef" class="quality-chart" data-test="quality-trend-chart" /></div>
               <div><div class="panel-subtitle">{{ $t('quality.pareto') }} <span class="muted tiny">{{ $t('quality.paretoHint') }}</span></div><div ref="paretoChartRef" class="quality-chart" data-test="quality-pareto-chart" /></div>
             </div>
+            <div class="panel-subtitle">{{ $t('quality.byDefect') }}</div>
+            <el-table :data="summary.byDefect" size="small" :empty-text="$t('quality.noData')" data-test="quality-by-defect">
+              <el-table-column prop="name" :label="$t('quality.defectName')" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="category" :label="$t('quality.defectCategory')" min-width="120" show-overflow-tooltip />
+              <el-table-column prop="uniqueUnits" :label="$t('quality.uniqueUnits')" width="120" />
+              <el-table-column prop="count" :label="$t('quality.occurrences')" width="120" />
+            </el-table>
             <div class="panel-subtitle">{{ $t('quality.byDevice') }}</div>
             <el-table :data="summary.byDevice" size="small" :empty-text="$t('quality.noData')" data-test="quality-by-device" @row-click="drillDevice">
               <el-table-column prop="deviceName" :label="$t('quality.device')" min-width="160" show-overflow-tooltip />
@@ -391,6 +402,7 @@
             </el-form-item>
           </el-col>
           <el-col :span="8"><el-form-item :label="$t('quality.inspector')"><el-input v-model="inspectionForm.inspector" /></el-form-item></el-col>
+          <el-col :span="8"><el-form-item :label="$t('quality.instrument')"><el-input v-model="inspectionForm.instrument" /></el-form-item></el-col>
           <el-col :span="24"><el-form-item :label="$t('quality.note')"><el-input v-model="inspectionForm.note" type="textarea" :rows="2" /></el-form-item></el-col>
           <el-col v-if="inspectionForm.id" :span="24">
             <el-form-item :label="$t('quality.amendmentReason')" required>
@@ -422,6 +434,12 @@
             <el-table-column :label="$t('quality.nominal')" width="80"><template #default="{ row }">{{ row.nominal ?? '-' }}</template></el-table-column>
             <el-table-column :label="$t('quality.lowerTolerance')" width="90"><template #default="{ row }">{{ row.lowerTolerance ?? '-' }}</template></el-table-column>
             <el-table-column :label="$t('quality.upperTolerance')" width="90"><template #default="{ row }">{{ row.upperTolerance ?? '-' }}</template></el-table-column>
+            <el-table-column :label="$t('quality.instrument')" width="120">
+              <template #default="{ row }"><el-input v-model="row.instrument" size="small" /></template>
+            </el-table-column>
+            <el-table-column :label="$t('quality.rawReading')" width="110">
+              <template #default="{ row }"><el-input-number v-model="row.rawReading" :controls="false" size="small" style="width: 90px" /></template>
+            </el-table-column>
             <el-table-column :label="$t('quality.measuredValue')" width="150">
               <template #default="{ row, $index }"><el-input-number v-model="row.measuredValue" :controls="false" size="small" style="width: 110px" :data-test="`quality-item-measured-${$index}`" /></template>
             </el-table-column>
@@ -534,6 +552,7 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('quality.inspector')"><el-input v-model="recheckForm.inspector" /></el-form-item>
+        <el-form-item :label="$t('quality.instrument')"><el-input v-model="recheckForm.instrument" /></el-form-item>
         <el-form-item :label="$t('quality.time')"><el-date-picker v-model="recheckForm.tsDate" type="datetime" style="width: 100%" /></el-form-item>
         <el-form-item :label="$t('quality.note')"><el-input v-model="recheckForm.note" type="textarea" :rows="2" /></el-form-item>
       </el-form>
@@ -548,6 +567,12 @@
         <el-table-column :label="$t('quality.nominal')" width="80"><template #default="{ row }">{{ row.nominal ?? '-' }}</template></el-table-column>
         <el-table-column :label="$t('quality.lowerTolerance')" width="90"><template #default="{ row }">{{ row.lowerTolerance ?? '-' }}</template></el-table-column>
         <el-table-column :label="$t('quality.upperTolerance')" width="90"><template #default="{ row }">{{ row.upperTolerance ?? '-' }}</template></el-table-column>
+        <el-table-column :label="$t('quality.instrument')" width="110">
+          <template #default="{ row }"><el-input v-model="row.instrument" size="small" /></template>
+        </el-table-column>
+        <el-table-column :label="$t('quality.rawReading')" width="110">
+          <template #default="{ row }"><el-input-number v-model="row.rawReading" :controls="false" size="small" style="width: 90px" /></template>
+        </el-table-column>
         <el-table-column :label="$t('quality.measuredValue')" width="160">
           <template #default="{ row, $index }"><el-input-number v-model="row.measuredValue" :controls="false" size="small" :data-test="`quality-recheck-measured-${$index}`" /></template>
         </el-table-column>
@@ -672,6 +697,44 @@
         <el-button v-if="context.trendTagId" class="context-trend" type="primary" plain data-test="quality-context-trend" @click="openContextTrend">{{ $t('quality.viewTrend') }}</el-button>
       </template>
     </el-drawer>
+
+    <el-drawer v-model="traceOpen" :title="$t('quality.traceTitle', [trace?.sn ?? ''])" size="min(760px, 100%)" data-test="quality-trace-drawer">
+      <div v-if="traceLoading" v-loading="true" style="min-height: 120px" data-test="quality-trace-loading" />
+      <el-alert v-if="traceError" :title="traceError" type="error" :closable="false" show-icon data-test="quality-trace-error" />
+      <template v-else-if="trace">
+        <el-descriptions :column="2" border size="small" data-test="quality-trace-summary">
+          <el-descriptions-item label="SN">{{ trace.sn }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('quality.traceFinalStatus')">
+            <el-tag :type="trace.finalStatus === 'Released' ? 'success' : trace.finalStatus === 'Rejected' ? 'danger' : 'warning'" size="small">{{ traceStatusLabel(trace.finalStatus) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item :label="$t('quality.product')">{{ trace.product || '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('quality.batchNo')">{{ trace.batchNo || '-' }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('quality.traceFirstPass')">{{ trace.firstPassed ? $t('quality.resultPassed') : $t('quality.resultFailed') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('quality.traceCounts')">{{ $t('quality.traceCountsValue', [trace.firstPassCount, trace.recheckCount, trace.dispositionCount]) }}</el-descriptions-item>
+        </el-descriptions>
+        <div class="panel-subtitle">{{ $t('quality.traceTimeline') }}</div>
+        <el-timeline data-test="quality-trace-timeline">
+          <el-timeline-item v-for="(event, index) in trace.timeline" :key="index" :timestamp="formatTime(event.ts)"
+            :type="event.kind === 'final_release' ? 'success' : event.kind === 'scrap' || event.result === 'Failed' || event.result === 'Scrap' ? 'danger' : event.kind === 'rework' ? 'warning' : 'primary'">
+            <div class="trace-event-head">
+              <strong>{{ traceKindLabel(event.kind) }}</strong>
+              <el-tag v-if="event.result" :type="traceResultType(event.result)" size="small">{{ traceResultLabel(event.result) }}</el-tag>
+              <span v-if="event.standardVersion" class="tiny muted">{{ $t('quality.standardVersion') }} v{{ event.standardVersion }}{{ event.standardName ? ` · ${event.standardName}` : '' }}</span>
+            </div>
+            <div class="tiny muted">{{ event.title }}<template v-if="event.actor"> · {{ event.actor }}</template><template v-if="event.note"> · {{ event.note }}</template></div>
+            <div v-if="event.items?.length" class="trace-items">
+              <div v-for="item in event.items" :key="item.id" class="tiny">
+                {{ item.name }}: {{ item.measuredValue ?? '-' }} {{ item.unit }}
+                ({{ $t('quality.lowerTolerance') }} {{ item.lowerTolerance ?? '-' }} / {{ $t('quality.upperTolerance') }} {{ item.upperTolerance ?? '-' }})
+                <span v-if="item.instrument"> · {{ item.instrument }}</span>
+                <span v-if="item.rawReading != null"> · {{ $t('quality.rawReading') }} {{ item.rawReading }}</span>
+                <el-tag :type="item.passed ? 'success' : 'danger'" size="small">{{ item.passed ? $t('quality.itemPassed') : $t('quality.itemFailed') }}</el-tag>
+              </div>
+            </div>
+          </el-timeline-item>
+        </el-timeline>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
@@ -692,7 +755,7 @@ import type {
   Area, Device, ProcessUnitItem, ProductionProductItem, QualityDefectCode, QualityDefectCodeInput,
   QualityDisposition, QualityDispositionState, QualityInspection, QualityInspectionContext, QualityInspectionInput,
   QualityMatchStatus, QualityResult, QualityRevision, QualitySnBinding,
-  QualitySnBindingInput, QualitySnCandidate, QualityStandard, QualityStandardItemInput,
+  QualitySnBindingInput, QualitySnCandidate, QualitySnTrace, QualityStandard, QualityStandardItemInput,
   QualityStandardState, QualitySummary, Tag
 } from '../types'
 
@@ -783,7 +846,7 @@ const inspectionForm = reactive({
   areaId: null as number | null, deviceId: null as number | null, tagId: null as number | null,
   productId: null as number | null, processUnitId: null as number | null,
   result: '' as QualityResult | '', defectCodeId: null as number | null,
-  inspector: '', note: '', amendmentReason: '', version: 0,
+  inspector: '', instrument: '', note: '', amendmentReason: '', version: 0,
   matchSource: 'Manual' as QualityInspection['matchSource'], snBindingId: null as number | null
 })
 const inspectionStandard = ref<QualityStandard | null>(null)
@@ -794,7 +857,7 @@ const missingRequiredItems = computed(() => inspectionItems.value
 const inspectionItems = ref<Array<{
   standardItemId: number | null; tagId: number | null; seq: number; name: string; unit: string; nominal: number | null;
   lowerTolerance: number | null; upperTolerance: number | null; required: boolean;
-  measuredValue: number | null; note: string
+  measuredValue: number | null; instrument: string; rawReading: number | null; note: string
 }>>([])
 const originalKey = ref<{ sn: string; result: QualityResult; ts: number; areaId: number } | null>(null)
 
@@ -803,12 +866,12 @@ const dispositionForm = reactive({
 })
 const recheckForm = reactive({
   result: '' as QualityResult | '', defectCodeId: null as number | null,
-  inspector: '', tsDate: new Date() as Date | null, note: ''
+  inspector: '', instrument: '', tsDate: new Date() as Date | null, note: ''
 })
 const recheckItems = ref<Array<{
   standardItemId: number | null; seq: number; name: string; unit: string;
   nominal: number | null; lowerTolerance: number | null; upperTolerance: number | null;
-  required: boolean; measuredValue: number | null; note: string
+  required: boolean; measuredValue: number | null; instrument: string; rawReading: number | null; note: string
 }>>([])
 
 const defectForm = reactive({ id: 0, code: '', name: '', category: '', description: '', enabled: true })
@@ -1179,6 +1242,37 @@ function openContextTrend(): void {
   if (!value?.trendTagId) return
   void router.push({ path: '/trends', query: { tagId: String(value.trendTagId), from: String(value.trendFrom), to: String(value.trendTo) } })
 }
+const traceOpen = ref(false), traceLoading = ref(false), traceError = ref('')
+const trace = ref<QualitySnTrace | null>(null)
+async function openTrace(sn: string): Promise<void> {
+  traceOpen.value = true; traceLoading.value = true; traceError.value = ''; trace.value = null
+  try { trace.value = await qualityApi.snTrace(sn) }
+  catch (e) { traceError.value = errorMessage(e, tr('quality.traceLoadFailed')) }
+  finally { traceLoading.value = false }
+}
+function traceStatusLabel(status: QualitySnTrace['finalStatus']): string {
+  if (status === 'Released') return tr('quality.traceReleased')
+  if (status === 'Rejected') return tr('quality.traceRejected')
+  return tr('quality.tracePending')
+}
+function traceKindLabel(kind: string): string {
+  const labels: Record<string, string> = {
+    first: tr('quality.traceKindFirst'), recheck: tr('quality.traceKindRecheck'),
+    disposition_open: tr('quality.traceKindDispositionOpen'), rework: tr('quality.traceKindRework'),
+    recheck_pass: tr('quality.traceKindRecheckPass'), recheck_fail: tr('quality.traceKindRecheckFail'),
+    final_release: tr('quality.traceKindFinalRelease'), scrap: tr('quality.traceKindScrap')
+  }
+  return labels[kind] ?? kind
+}
+function traceResultLabel(result: string): string {
+  return resultLabels[result as QualityResult] ?? result
+}
+function traceResultType(result: string): string {
+  if (result === 'Passed') return 'success'
+  if (result === 'Failed' || result === 'Scrap') return 'danger'
+  if (result === 'Rework') return 'warning'
+  return 'info'
+}
 function openPendingRecords(allTime: boolean) {
   applyDashboardToRecords()
   recordDispositionOpen.value = true
@@ -1248,6 +1342,7 @@ function openInspection(row?: QualityInspection) {
   inspectionForm.result = row?.result ?? ''
   inspectionForm.defectCodeId = row?.defectCodeId ?? null
   inspectionForm.inspector = row?.inspector ?? ''
+  inspectionForm.instrument = row?.instrument ?? ''
   inspectionForm.note = row?.note ?? ''
   inspectionForm.amendmentReason = ''
   inspectionForm.version = row?.version ?? 0
@@ -1260,7 +1355,7 @@ function openInspection(row?: QualityInspection) {
   inspectionItems.value = (row?.items ?? []).map(item => ({
     standardItemId: item.standardItemId, tagId: item.tagId, seq: item.seq, name: item.name, unit: item.unit,
     nominal: item.nominal, lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
-    required: true, measuredValue: item.measuredValue, note: item.note
+    required: true, measuredValue: item.measuredValue, instrument: item.instrument ?? '', rawReading: item.rawReading ?? null, note: item.note
   }))
   originalKey.value = row ? { sn: row.sn, result: row.result, ts: row.ts, areaId: row.areaId } : null
   dialogError.value = ''; versionConflict.value = false
@@ -1312,7 +1407,7 @@ async function loadStandard() {
     inspectionItems.value = standard.items.map(item => ({
       standardItemId: item.id, tagId: item.tagId, seq: item.seq, name: item.name, unit: item.unit,
       nominal: item.nominal, lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
-      required: item.required, measuredValue: null, note: ''
+      required: item.required, measuredValue: null, instrument: '', rawReading: null, note: ''
     }))
     standardLoadState.value = 'loaded'
   } catch (e) {
@@ -1360,14 +1455,16 @@ async function saveInspection() {
       sn: inspectionForm.sn.trim(), batchNo: inspectionForm.batchNo.trim(), product: inspectionForm.product.trim(),
       areaId: inspectionForm.areaId, deviceId: inspectionForm.deviceId, tagId: inspectionForm.tagId,
       result: inspectionForm.result, defectCodeId: inspectionForm.defectCodeId,
-      inspector: inspectionForm.inspector.trim(), ts: nextTs, note: inspectionForm.note.trim(),
+      inspector: inspectionForm.inspector.trim(), instrument: inspectionForm.instrument.trim(),
+      ts: nextTs, note: inspectionForm.note.trim(),
       productId: inspectionForm.productId, processUnitId: inspectionForm.processUnitId,
       standardId: inspectionStandard.value?.id ?? null, standardVersion: inspectionStandard.value?.version ?? null,
       matchSource: inspectionForm.matchSource, snBindingId: inspectionForm.snBindingId,
       items: inspectionItems.value.map(item => ({
         standardItemId: item.standardItemId, name: item.name, unit: item.unit, nominal: item.nominal,
         lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
-        measuredValue: item.measuredValue, note: item.note, seq: item.seq
+        measuredValue: item.measuredValue, instrument: item.instrument.trim(), rawReading: item.rawReading,
+        note: item.note, seq: item.seq
       })),
       amendmentReason: inspectionForm.id ? inspectionForm.amendmentReason.trim() : undefined
     }
@@ -1462,11 +1559,12 @@ async function decideDisposition() {
 function openRecheck() {
   if (!disposition.value) return
   recheckForm.result = ''; recheckForm.defectCodeId = null; recheckForm.inspector = auth.user?.displayName || ''
+  recheckForm.instrument = dispositionRow.value?.instrument ?? ''
   recheckForm.tsDate = new Date(); recheckForm.note = ''; recheckError.value = ''
   recheckItems.value = (dispositionRow.value?.items ?? []).map(item => ({
     standardItemId: item.standardItemId, seq: item.seq, name: item.name, unit: item.unit,
     nominal: item.nominal, lowerTolerance: item.lowerTolerance, upperTolerance: item.upperTolerance,
-    required: item.required, measuredValue: null, note: ''
+    required: item.required, measuredValue: null, instrument: recheckForm.instrument, rawReading: null, note: ''
   }))
   recheckDialog.value = true
 }
@@ -1482,9 +1580,13 @@ async function saveRecheck() {
   try {
     disposition.value = await qualityApi.recheckDisposition(disposition.value.id, {
       result: recheckForm.result, defectCodeId: recheckForm.defectCodeId,
-      inspector: recheckForm.inspector.trim(), ts: recheckForm.tsDate?.getTime() ?? null,
+      inspector: recheckForm.inspector.trim(), instrument: recheckForm.instrument.trim(),
+      ts: recheckForm.tsDate?.getTime() ?? null,
       note: recheckForm.note.trim(),
-      items: recheckItems.value.map(item => ({ standardItemId: item.standardItemId, measuredValue: item.measuredValue, note: item.note, seq: item.seq }))
+      items: recheckItems.value.map(item => ({
+        standardItemId: item.standardItemId, measuredValue: item.measuredValue,
+        instrument: item.instrument.trim(), rawReading: item.rawReading, note: item.note, seq: item.seq
+      }))
     })
     recheckDialog.value = false
     await Promise.all([loadRecords(), loadSummary()])
@@ -1703,6 +1805,8 @@ onUnmounted(() => {
 .standard-box { border-top: 1px solid var(--el-border-color); margin-top: 8px; padding-top: 4px; }
 .form-block { margin-top: 12px; }
 .timeline-box { margin-top: 16px; }
+.trace-event-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trace-items { margin-top: 4px; line-height: 20px; }
 .diff-row { line-height: 20px; }
 .add-item { margin-top: 8px; }
 </style>

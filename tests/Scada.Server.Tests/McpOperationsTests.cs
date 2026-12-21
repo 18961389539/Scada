@@ -331,12 +331,14 @@ public sealed class McpOperationsTests : IClassFixture<McpOperationsTests.Site>
 
         var contract = await RpcAsync(client, "resources/read", new { uri = "scada://contract" });
         using var contractJson = JsonDocument.Parse(contract.GetProperty("contents")[0].GetProperty("text").GetString()!);
-        Assert.Equal("1.4", contractJson.RootElement.GetProperty("contractVersion").GetString());
+        Assert.Equal("1.5", contractJson.RootElement.GetProperty("contractVersion").GetString());
         Assert.False(contractJson.RootElement.GetProperty("readOnly").GetBoolean());
         Assert.Equal("mcp:lan", contractJson.RootElement.GetProperty("writeActor").GetString());
         Assert.False(string.IsNullOrWhiteSpace(contractJson.RootElement.GetProperty("writeSemantics").GetProperty("pipeline").GetString()));
         var codes = contractJson.RootElement.GetProperty("errorCodes").EnumerateArray().ToArray();
-        Assert.Equal(10, codes.Length);
+        Assert.Equal(14, codes.Length);
+        foreach (var code in new[] { McpErrorCodes.Forbidden, McpErrorCodes.PreviewInvalid, McpErrorCodes.PreviewExpired, McpErrorCodes.PreviewStale })
+            Assert.False(codes.Single(x => x.GetProperty("code").GetString() == code).GetProperty("retryable").GetBoolean());
         Assert.True(codes.Single(x => x.GetProperty("code").GetString() == McpErrorCodes.QueryBusy)
             .GetProperty("retryable").GetBoolean());
         Assert.True(codes.Single(x => x.GetProperty("code").GetString() == McpErrorCodes.IdempotencyInProgress)

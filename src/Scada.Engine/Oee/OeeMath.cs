@@ -5,9 +5,9 @@ namespace Scada.Engine.Oee;
 // OEE 纯计算：输入时间切片（状态区间、产量、班次/计划），输出 A/P/Q/OEE、MTBF/MTTR、停机帕累托等。
 // 不访问数据库，便于用构造序列单测；查询、区域过滤、预聚合由 OeeService / OeeRollupService 负责。
 
-public enum OeeStateKind { Running, Stopped, Fault, Setup, PlannedDown, OutsideShift }
+public enum OeeStateKind { Running, Stopped, Fault, Setup, PlannedDown, OutsideShift, Unknown }
 
-public sealed record OeeInterval(long StartTs, long EndTs, OeeStateKind Kind, int? ReasonId = null, string? ReasonCode = null, string? ReasonName = null, bool IsPlanned = false);
+public sealed record OeeInterval(long StartTs, long EndTs, OeeStateKind Kind, int? ReasonId = null, string? ReasonCode = null, string? ReasonName = null, bool IsPlanned = false, string? RawCode = null);
 public sealed record OeeCountSlice(long StartTs, long EndTs, double Good, double Reject, double Scrap, double IdealCycleSec, double TargetPerHour, int? ProductId = null, string? ProductName = null);
 public sealed record OeeShiftWindow(long StartTs, long EndTs, int ShiftId, string ShiftName);
 
@@ -29,7 +29,8 @@ public sealed record OeeBreakdownRow(
     // PerformanceRaw：封顶前的原始表现率，便于「封顶 100% 但实际 118%」这类情况同屏解释。
     // IdealSeconds：Σ(产量 × 各自理想节拍)，性能率的分子；产品换型时不能用一个平均节拍乘总产量。
     // RunTimeUnattributed：该行所在产线同班生产了多个产品，运行时间无法按产品拆分，OEE 仅供参考。
-    double? PerformanceRaw = null, double IdealSeconds = 0, bool RunTimeUnattributed = false);
+    // ExcludedMs：未映射状态/断线等被排除的时长，已从计划时间分母中扣除。
+    double? PerformanceRaw = null, double IdealSeconds = 0, bool RunTimeUnattributed = false, long ExcludedMs = 0);
 
 public sealed record OeeKpiResult(
     long From, long To, long AsOf, double Hours,
@@ -48,7 +49,9 @@ public sealed record OeeKpiResult(
     double IdealSeconds = 0, double? PerformanceRaw = null,
     // DowntimePareto：默认只列影响 OEE 的损失（不含计划停机）；DowntimeParetoAll 是含计划停机的完整排行。
     IReadOnlyList<OeeDowntimeItem>? DowntimeParetoAll = null,
-    IReadOnlyList<OeeDataGap>? DataGaps = null);
+    IReadOnlyList<OeeDataGap>? DataGaps = null,
+    // ExcludedMs：未映射状态/断线等被排除的时长，不计入可用率分母。
+    long ExcludedMs = 0);
 
 public sealed class OeeThresholds
 {
@@ -149,7 +152,7 @@ public static class OeeMath
         int? lineId = null, string? lineName = null, int? productId = null, string? productName = null,
         int? shiftId = null, string? shiftName = null, bool runTimeUnattributed = false)
     {
-        long plannedMs = 0, runMs = 0, downMs = 0, plannedDownMs = 0, faultMs = 0, setupMs = 0;
+        long plannedMs = 0, runMs = 0, downMs = 0, plannedDownMs = 0, faultMs = 0, setupMs = 0, excludedMs = 0;
         var faults = new List<OeeFaultItem>();
         var inShift = planned.Where(p => p.InShift).ToList();
 
@@ -176,10 +179,12 @@ public static class OeeMath
                         break;
                     case OeeStateKind.Setup: setupMs += ms; downMs += ms; break;
                     case OeeStateKind.Stopped: downMs += ms; break;
+                    case OeeStateKind.Unknown: excludedMs += ms; break;
                 }
             }
         }
-        plannedMs = Math.Max(0, plannedMs - plannedDownMs);
+        // 未知/断线时长从计划时间分母中扣除（排除时长），不混入停机也不混入运行。
+        plannedMs = Math.Max(0, plannedMs - plannedDownMs - excludedMs);
 
         double good = 0, reject = 0, scrap = 0, idealSeconds = 0, idealWeighted = 0, idealWeight = 0, target = 0;
         // 产量与运行时间、目标产量取同一个窗口：切片只按落在班次内的比例计入，班次外的产量不算（另有数据完整性提示）。
@@ -232,7 +237,7 @@ public static class OeeMath
         return new OeeBreakdownRow(from, to, label, lineId, lineName, productId, productName, shiftId, shiftName,
             plannedMs, runMs, downMs, plannedDownMs, faultMs, setupMs,
             good, reject, scrap, total, avail, perf, quality, oee, ideal > 0 ? ideal : null, target,
-            mtbf, mttr, faults.Count, over || clamped, perfRaw, idealSeconds, runTimeUnattributed);
+            mtbf, mttr, faults.Count, over || clamped, perfRaw, idealSeconds, runTimeUnattributed, excludedMs);
     }
 
     // 按时长降序取前 topN，其余合并为一行「其他」；占比与累计占比按全部原因的总时长计算。
@@ -363,14 +368,14 @@ public static class OeeMath
             overall.Total > 0 ? (overall.Reject + overall.Scrap) / overall.Total : null,
             overall.MtbfHours, overall.MttrHours, overall.FaultCount,
             perfOver, clamped, pareto, faults, byShift, byProduct, byDay,
-            overall.IdealSeconds, overall.PerformanceRaw, paretoAll, dataGaps);
+            overall.IdealSeconds, overall.PerformanceRaw, paretoAll, dataGaps, overall.ExcludedMs);
     }
 
     // 从分钟/小时预聚合行直接汇总 KPI（长区间快速路径）。
     public static OeeBreakdownRow FromRollups(
         long from, long to, string label, IEnumerable<(long PlannedMs, long RunMs, long DownMs, long PlannedDownMs, long FaultMs, long SetupMs, double Good, double Reject, double Scrap, double IdealCycleSec, double TargetCount)> rows,
         OeeThresholds th, int? lineId = null, string? lineName = null, int? productId = null, string? productName = null,
-        IReadOnlyList<int?>? faultCounts = null)
+        IReadOnlyList<int?>? faultCounts = null, long excludedMs = 0)
     {
         long planned = 0, run = 0, down = 0, pdown = 0, fault = 0, setup = 0;
         double good = 0, reject = 0, scrap = 0, idealW = 0, idealT = 0, idealSeconds = 0, target = 0;
@@ -406,6 +411,6 @@ public static class OeeMath
         double? mttr = known is > 0 ? fault / (double)known.Value / HourMs : null;
         return new OeeBreakdownRow(from, to, label, lineId, lineName, productId, productName, null, null,
             planned, run, down, pdown, fault, setup, good, reject, scrap, total, avail, perf, quality, oee,
-            ideal > 0 ? ideal : null, target, mtbf, mttr, known ?? 0, over || clamped, perfRaw, idealSeconds, false);
+            ideal > 0 ? ideal : null, target, mtbf, mttr, known ?? 0, over || clamped, perfRaw, idealSeconds, false, excludedMs);
     }
 }

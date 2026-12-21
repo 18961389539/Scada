@@ -18,7 +18,17 @@ public sealed record SpcChartRequest(
     double? SpecUpperLimit, double? SpecLowerLimit,
     bool RuleBeyond3Sigma, bool RuleTwoOfThreeBeyond2Sigma, bool RuleFourOfFiveBeyond1Sigma,
     bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, string? Description, int Revision = 0,
-    bool AlarmDuringBaseline = false, AlarmLevel? FormalAlarmLevel = null);
+    bool AlarmDuringBaseline = false, AlarmLevel? FormalAlarmLevel = null,
+    SpcSamplingMode SamplingMode = SpcSamplingMode.Timer, int? ProductId = null, int? DeviceId = null, string? ProcessVersion = null);
+
+public sealed record SpcBaselineView(
+    long Id, int ChartId, int Revision, int? ProductId, int? DeviceId, string ProcessVersion,
+    long EstablishedTs, int SubgroupCount, double CenterLine, double UpperControlLimit, double LowerControlLimit,
+    double? RangeCenter, double? RangeUpperControlLimit, double? RangeLowerControlLimit, double SigmaWithin);
+
+public sealed record SpcPieceSampleRequest(string? PieceId);
+
+public sealed record SpcPieceSampleView(bool Accepted, string? SkipReason);
 
 public sealed record SpcSampleView(
     long Id, long Ts, double Mean, double Range, int SubgroupSize, string ValuesJson,
@@ -36,7 +46,8 @@ public sealed record SpcChartView(
     bool RuleBeyond3Sigma, bool RuleTwoOfThreeBeyond2Sigma, bool RuleFourOfFiveBeyond1Sigma,
     bool RuleEightOnOneSide, bool RuleRangeBeyondLimit, bool AlarmDuringBaseline, AlarmLevel? FormalAlarmLevel,
     string Description, int Revision, int ValidSubgroups,
-    SpcSampleView? LatestSample, IReadOnlyList<string> ActiveRules, string? SkipReason = null);
+    SpcSampleView? LatestSample, IReadOnlyList<string> ActiveRules, string? SkipReason = null,
+    SpcSamplingMode SamplingMode = SpcSamplingMode.Timer, int? ProductId = null, int? DeviceId = null, string? ProcessVersion = null);
 
 public sealed record SpcViolationView(
     long Id, int ChartId, long SampleId, string Rule, long Ts, int? AlarmEventId, long? RecoveredTs,
@@ -202,7 +213,9 @@ public static class SpcEndpoints
             // 只有影响采样口径的变化才切换采样代次；改名、说明、启用、规则或规格限变化保留历史样本。
             var samplingChanged = chart.TagId != request.TagId || chart.ChartType != request.ChartType ||
                 chart.SubgroupSize != requestSubgroupSize || chart.SamplingIntervalSec != request.SamplingIntervalSec ||
-                chart.BaselineSubgroups != request.BaselineSubgroups || chart.AutoLimits != request.AutoLimits;
+                chart.BaselineSubgroups != request.BaselineSubgroups || chart.AutoLimits != request.AutoLimits ||
+                chart.SamplingMode != request.SamplingMode || chart.ProductId != request.ProductId ||
+                chart.DeviceId != request.DeviceId || chart.ProcessVersion != (request.ProcessVersion?.Trim() ?? "");
             chart.ConfigVersion++;
             if (samplingChanged)
             {
@@ -248,6 +261,38 @@ public static class SpcEndpoints
             return Results.Ok(await BuildViewAsync(db, runtimeFactory, chart, ct));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
+        group.MapGet("/charts/{id:int}/baselines", async (int id, HttpContext http,
+            IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var chart = await db.SpcCharts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (chart is null) return Results.NotFound();
+            var access = await http.GetAccessAsync();
+            if (!access.Has(Permission.View, chart.AreaId) || !access.CanTag(Permission.View, chart.TagId)) return Results.NotFound();
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var rows = await runtime.SpcBaselines.AsNoTracking()
+                .Where(x => x.ChartId == id)
+                .OrderByDescending(x => x.EstablishedTs).ThenByDescending(x => x.Id)
+                .Take(200).ToListAsync(ct);
+            return Results.Ok(rows.Select(x => new SpcBaselineView(
+                x.Id, x.ChartId, x.Revision, x.ProductId, x.DeviceId, x.ProcessVersion, x.EstablishedTs, x.SubgroupCount,
+                x.CenterLine, x.UpperControlLimit, x.LowerControlLimit, x.RangeCenter, x.RangeUpperControlLimit, x.RangeLowerControlLimit,
+                x.SigmaWithin)).ToList());
+        }).Produces<List<SpcBaselineView>>();
+
+        group.MapPost("/charts/{id:int}/sample", async (int id, SpcPieceSampleRequest request, HttpContext http,
+            IDbContextFactory<ConfigDbContext> factory, SpcMonitorService monitor, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var chart = await db.SpcCharts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (chart is null) return Results.NotFound();
+            if (await EndpointHelpers.RequireAreaAsync(http, chart.AreaId, Permission.Control, $"SPC 每件采样：{chart.Name}") is { } denied)
+                return denied;
+            if (chart.SamplingMode != SpcSamplingMode.PerPiece) return EndpointHelpers.BadRequest("仅每件一次采样模式支持按件触发");
+            var accepted = await monitor.SamplePieceAsync(chart.Id, request.PieceId ?? "", ScadaTime.NowMs(), ct);
+            return Results.Ok(new SpcPieceSampleView(accepted, monitor.GetSkipReason(chart.Id)));
+        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
+
         group.MapDelete("/charts/{id:int}", async (int id, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -277,7 +322,11 @@ public static class SpcEndpoints
         chart.TagId = request.TagId;
         chart.ChartType = request.ChartType;
         chart.SubgroupSize = request.ChartType == SpcChartType.Individuals ? 1 : request.SubgroupSize;
+        chart.SamplingMode = request.SamplingMode;
         chart.SamplingIntervalSec = request.SamplingIntervalSec;
+        chart.ProductId = request.ProductId;
+        chart.DeviceId = request.DeviceId;
+        chart.ProcessVersion = request.ProcessVersion?.Trim() ?? "";
         chart.BaselineSubgroups = request.BaselineSubgroups;
         chart.AutoLimits = request.AutoLimits;
         if (!request.AutoLimits)
@@ -328,7 +377,8 @@ public static class SpcEndpoints
             chart.AlarmDuringBaseline, chart.FormalAlarmLevel,
             chart.Description, chart.ConfigVersion, validSubgroups,
             latest is null ? null : SampleView(latest),
-            active.OrderBy(x => x.Rule).Select(x => x.Rule.ToString()).Distinct().ToList());
+            active.OrderBy(x => x.Rule).Select(x => x.Rule.ToString()).Distinct().ToList(),
+            null, chart.SamplingMode, chart.ProductId, chart.DeviceId, chart.ProcessVersion);
 
     private static SpcSampleView SampleView(SpcSample sample) =>
         new(sample.Id, sample.Ts, sample.Mean, sample.Range, sample.SubgroupSize, sample.ValuesJson,

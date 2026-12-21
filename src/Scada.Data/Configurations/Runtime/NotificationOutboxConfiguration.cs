@@ -16,7 +16,11 @@ public sealed class NotificationOutboxConfiguration : IEntityTypeConfiguration<N
         entity.HasKey(x => x.Id);
         entity.Property(x => x.DedupKey).IsRequired().HasMaxLength(120);
         entity.HasIndex(x => x.DedupKey).IsUnique();
+        // 历史行在升级后 DeliveryKey 为 NULL（SQLite 唯一索引允许多个 NULL）；新行一律写入稳定投递标识。
+        entity.Property(x => x.DeliveryKey).HasMaxLength(160);
+        entity.HasIndex(x => x.DeliveryKey).IsUnique();
         entity.Property(x => x.Action).IsRequired().HasMaxLength(40);
+        entity.Property(x => x.ConfirmedBy).HasMaxLength(100);
         entity.Property(x => x.Status).IsRequired().HasMaxLength(20);
         entity.Property(x => x.LastError).HasMaxLength(500);
         entity.HasIndex(x => new { x.Status, x.NextAttemptTs });

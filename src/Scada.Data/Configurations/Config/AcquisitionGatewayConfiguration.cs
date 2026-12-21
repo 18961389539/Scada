@@ -18,5 +18,8 @@ public sealed class AcquisitionGatewayConfiguration : IEntityTypeConfiguration<A
         entity.Property(x => x.AgentVersion).HasMaxLength(64); entity.Property(x => x.AppliedRevision).HasMaxLength(64);
         entity.Property(x => x.CapabilitiesJson).HasMaxLength(512).HasDefaultValue("[]");
         entity.Property(x => x.LastError).HasMaxLength(1000);
+        entity.Property(x => x.PendingTokenHash).HasMaxLength(64);
+        entity.Property(x => x.KeyRotationStartedBy).HasMaxLength(100);
+        entity.Property(x => x.KeyRotationCompletedBy).HasMaxLength(100);
     }
 }

@@ -34,6 +34,10 @@ public sealed class McpAccessTests : IClassFixture<McpAccessTests.RestrictedSite
         Assert.True(options.Enabled);
         Assert.False(options.AllowControlWrites);
         Assert.False(options.AllowConfigurationWrites);
+        Assert.False(options.AllowProductionRecordWrites);
+        Assert.False(options.AllowMasterDataWrites);
+        Assert.False(options.AllowEngineeringPublishes);
+        Assert.Equal(300, options.PreviewTtlSeconds);
         Assert.Empty(options.AllowedCidrs);
     }
 
@@ -118,6 +122,11 @@ public sealed class McpAccessTests : IClassFixture<McpAccessTests.RestrictedSite
         Assert.Equal("any", mcp.GetProperty("sourceRestriction").GetString());
         Assert.False(mcp.GetProperty("allowControlWrites").GetBoolean());
         Assert.False(mcp.GetProperty("allowConfigurationWrites").GetBoolean());
+        Assert.False(mcp.GetProperty("allowProductionRecordWrites").GetBoolean());
+        Assert.False(mcp.GetProperty("allowMasterDataWrites").GetBoolean());
+        Assert.False(mcp.GetProperty("allowEngineeringPublishes").GetBoolean());
+        Assert.Equal(300, mcp.GetProperty("previewTtlSeconds").GetInt32());
+        Assert.Empty(mcp.GetProperty("authorizationItems").EnumerateArray());
         Assert.True(mcp.GetProperty("recent").GetArrayLength() >= 0);
         Assert.True(mcp.TryGetProperty("lastActivityTs", out _));
     }

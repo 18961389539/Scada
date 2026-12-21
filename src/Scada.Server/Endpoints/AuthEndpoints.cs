@@ -74,7 +74,10 @@ public static class AuthEndpoints
                         UserName = user.UserName,
                         Ts = ScadaTime.NowMs(),
                         Action = "登录",
-                        Result = user.Enabled ? "失败：密码错误" : "失败：账号已停用"
+                        Result = user.Enabled ? "失败：密码错误" : "失败：账号已停用",
+                        Source = Audit.SourceOf(http),
+                        TargetType = "User",
+                        TargetId = user.Id.ToString(CultureInfo.InvariantCulture)
                     });
                     await db.SaveChangesAsync(cancellationToken);
                     await runtime.SaveChangesAsync(cancellationToken);
@@ -88,6 +91,7 @@ public static class AuthEndpoints
             }
 
             throttle.Reset(key);
+            var sharedWorkstation = http.Request.Headers["X-Scada-Shared-Workstation"].ToString() is "1" or "true" or "True";
             // 存量口令哈希（旧三段式或迭代数低于当前标准）在登录成功后原地升级：
             // 用户无感，也不用一次性迁移全库；新标准（60 万次）只对新口令生效。
             if (PasswordHasher.NeedsRehash(user.PasswordHash))
@@ -103,8 +107,11 @@ public static class AuthEndpoints
                 UserId = user.Id,
                 UserName = user.UserName,
                 Ts = ScadaTime.NowMs(),
-                Action = "登录",
-                Result = "成功"
+                Action = sharedWorkstation ? "登录（公共工位）" : "登录",
+                Result = "成功",
+                Source = Audit.SourceOf(http),
+                TargetType = "User",
+                TargetId = user.Id.ToString(CultureInfo.InvariantCulture)
             });
             await db.SaveChangesAsync(cancellationToken);
             await runtime.SaveChangesAsync(cancellationToken);
@@ -114,7 +121,7 @@ public static class AuthEndpoints
             // 不在这里 LeaveUser：Invalidate 只清 5 秒校验缓存，不会作废其他客户端已签发的令牌；
             // 若解开全部监视锁，大屏上仍有效的令牌会重新能下发。改密/撤销/删除仍会清理。
             tokenCache.Invalidate(user.Id);
-            var (token, expiresAt) = tokenService.Create(user);
+            var (token, expiresAt) = tokenService.Create(user, sharedWorkstation);
             return Results.Ok(new SessionResponse(token, expiresAt, new SessionUserView(user.Id, user.UserName, user.DisplayName,
                 user.Role.ToString(), user.Locale, user.MustChangePassword, AccessEndpoints.Describe(await access.ForUserAsync(user.Id, cancellationToken)))));
         }).Produces<SessionResponse>().MarkConfigurationWrite();
@@ -122,6 +129,7 @@ public static class AuthEndpoints
         // 仅 DemoMode：为网页和桌面签发默认管理员会话，客户端不必保存或填写口令。
         // 非演示部署返回 404，避免把这条入口暴露成“免密登录”。
         group.MapPost("/demo-session", async (
+            HttpContext http,
             IOptions<ScadaSettings> options,
             IDbContextFactory<ConfigDbContext> contextFactory,
             IDbContextFactory<RuntimeDbContext> runtimeFactory,
@@ -152,7 +160,10 @@ public static class AuthEndpoints
                 UserName = user.UserName,
                 Ts = ScadaTime.NowMs(),
                 Action = "演示登录",
-                Result = "成功"
+                Result = "成功",
+                Source = Audit.SourceOf(http),
+                TargetType = "User",
+                TargetId = user.Id.ToString(CultureInfo.InvariantCulture)
             });
             await runtime.SaveChangesAsync(cancellationToken);
 
@@ -191,6 +202,8 @@ public static class AuthEndpoints
             HttpContext http,
             IDbContextFactory<ConfigDbContext> contextFactory,
             JwtTokenService tokenService,
+            RevokedSessionStore revokedSessions,
+            SessionRegistry sessions,
             KioskMonitorSessionStore kioskMonitors,
             Scada.Data.AccessModelProvider access,
             CancellationToken cancellationToken) =>
@@ -201,14 +214,50 @@ public static class AuthEndpoints
             var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == userId, cancellationToken);
             if (user is null || !user.Enabled) return Results.Unauthorized();
             var previousSession = http.User.GetSessionId();
-            var (token, expiresAt) = tokenService.Create(user);
+            var previousExpires = http.User.GetTokenExpiresTs();
+            // 公共工位签发的短会话续期后仍是短会话，不能借续期升级成 8 小时长会话。
+            var sharedWorkstation = http.User.GetSharedWorkstation();
+            var (token, expiresAt) = tokenService.Create(user, sharedWorkstation);
             var refreshed = new SessionResponse(token, expiresAt, new SessionUserView(user.Id, user.UserName, user.DisplayName,
                 user.Role.ToString(), user.Locale, user.MustChangePassword, AccessEndpoints.Describe(await access.ForUserAsync(user.Id, cancellationToken))));
             var principal = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(token);
             http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(principal.Claims, "Bearer"));
+            // 服务端续期：旧令牌立即作废（防重放），已建立的实时连接改挂到新会话号下。
+            var newSession = principal.Claims.FirstOrDefault(c => c.Type == System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti)?.Value;
+            if (previousSession is not null && previousSession != newSession)
+                revokedSessions.Revoke(previousSession, previousExpires is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null);
+            sessions.RenameSession(previousSession, newSession);
             kioskMonitors.Transfer(previousSession, http);
             return Results.Ok(refreshed);
         }).Produces<SessionResponse>().RequireAuthorization().MarkConfigurationWrite();
+
+        // 登出：当前令牌立即作废并断开它建立的实时连接，避免共用电脑上离开后旧页面/旧订阅继续收数据。
+        app.MapPost("/api/auth/logout", async (
+            HttpContext http,
+            RevokedSessionStore revokedSessions,
+            SessionRegistry sessions,
+            IDbContextFactory<RuntimeDbContext> runtimeFactory) =>
+        {
+            var sessionId = http.User.GetSessionId();
+            revokedSessions.Revoke(sessionId, http.User.GetTokenExpiresTs() is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null);
+            sessions.RevokeSession(sessionId ?? string.Empty);
+            try
+            {
+                await using var runtime = await runtimeFactory.CreateDbContextAsync();
+                runtime.OperationLogs.Add(new OperationLog
+                {
+                    UserId = http.User.GetUserId(),
+                    UserName = http.User.GetUserName(),
+                    Ts = ScadaTime.NowMs(),
+                    Action = "退出登录",
+                    Result = "成功",
+                    Source = Audit.SourceOf(http)
+                });
+                await runtime.SaveChangesAsync();
+            }
+            catch (Exception ex) { AuditFailures.Report(http.RequestServices, "logout-audit", ex); }
+            return Results.NoContent();
+        }).RequireAuthorization().Produces(StatusCodes.Status204NoContent).MarkConfigurationWrite();
 
         // 自助改密：首装管理员与管理员重置过口令的账号必须由本人换掉，换完立刻签发新令牌。
         // 口令变了 CredentialsVersion 就变，旧令牌会失效，所以这里必须连新令牌一起返回，

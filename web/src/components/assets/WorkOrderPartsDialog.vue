@@ -6,7 +6,8 @@
         <el-option v-for="p in props.enabledParts" :key="p.id" :label="`${p.code} ${p.name} (${props.formatQty(p.stock)} ${p.unit})`" :value="p.id" />
       </el-select>
       <el-input-number v-model="form.quantity" :min="0.001" :step="1" data-test="wo-part-qty" />
-      <el-input v-model="form.note" :placeholder="$t('assets.workOrder.note')" style="width: 180px" />
+      <el-input v-model="form.requestNo" :placeholder="$t('assets.workOrder.requestNo')" style="width: 190px" data-test="wo-part-request-no" />
+      <el-input v-model="form.note" :placeholder="$t('assets.workOrder.note')" style="width: 160px" />
       <el-button type="primary" :loading="saving" data-test="wo-part-issue" @click="submit">{{ $t('assets.workOrder.issuePart') }}</el-button>
     </div>
     <el-table :data="movements" size="small" :empty-text="$t('assets.workOrder.partEmpty')" data-test="wo-parts-table">
@@ -23,6 +24,7 @@
         <template #default="{ row }">{{ props.formatQty(row.balanceAfter) }}</template>
       </el-table-column>
       <el-table-column prop="operator" :label="$t('assets.part.operator')" width="110" show-overflow-tooltip />
+      <el-table-column prop="requestNo" :label="$t('assets.workOrder.requestNo')" width="150" show-overflow-tooltip />
       <el-table-column prop="note" :label="$t('assets.part.note')" min-width="120" show-overflow-tooltip />
     </el-table>
   </el-dialog>
@@ -51,8 +53,12 @@ const saving = ref(false)
 const error = ref('')
 const target = ref<MaintenanceWorkOrder | null>(null)
 const movements = ref<SparePartMovement[]>([])
-const form = reactive({ partId: null as number | null, quantity: 1, note: '' })
+const form = reactive({ partId: null as number | null, quantity: 1, requestNo: '', note: '' })
 let detailSeq = 0
+
+function newRequestNo(): string {
+  return `WO-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 async function open(row: MaintenanceWorkOrder): Promise<void> {
   const seq = ++detailSeq
@@ -60,6 +66,7 @@ async function open(row: MaintenanceWorkOrder): Promise<void> {
   movements.value = []
   form.partId = null
   form.quantity = 1
+  form.requestNo = newRequestNo()
   form.note = ''
   error.value = ''
   visible.value = true
@@ -83,11 +90,13 @@ async function submit(): Promise<void> {
   error.value = ''
   try {
     await workOrderApi.issuePart(target.value.id, {
-      partId: form.partId, quantity: form.quantity, note: form.note.trim()
+      partId: form.partId, quantity: form.quantity, note: form.note.trim(),
+      requestNo: form.requestNo.trim() || newRequestNo()
     })
     movements.value = await workOrderApi.parts(target.value.id)
     emit('changed')
     form.quantity = 1
+    form.requestNo = newRequestNo()
     form.note = ''
     ElMessage.success(tr('assets.saved'))
   } catch (reason) {

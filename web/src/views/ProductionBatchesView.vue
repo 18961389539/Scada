@@ -4,6 +4,7 @@
       <el-input v-model="search" clearable :placeholder="$t('productionBatches.search')" :aria-label="$t('productionBatches.search')" class="search" data-test="batch-search" @clear="reload" @keyup.enter="reload" />
       <el-button type="primary" :disabled="mobileBlocked || !canStart" data-test="batch-start" @click="openStart()">{{ $t('productionBatches.start') }}</el-button>
       <el-button data-test="batch-units" @click="openUnits">{{ $t('productionBatches.manageUnits') }}</el-button>
+      <el-button data-test="batch-reviews" @click="openReviews">{{ $t('productionBatches.reviews') }}</el-button>
       <el-button :loading="loading" data-test="batch-refresh" @click="reload">{{ $t('productionBatches.refresh') }}</el-button>
     </div>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
@@ -11,6 +12,9 @@
       <el-table-column prop="batchNumber" :label="$t('productionBatches.batchNumber')" min-width="140" show-overflow-tooltip />
       <el-table-column :label="$t('productionBatches.unit')" min-width="140" show-overflow-tooltip>
         <template #default="{ row }">{{ row.unitName || (row.unitId ? `#${row.unitId}` : '—') }}</template>
+      </el-table-column>
+      <el-table-column :label="$t('productionBatches.product')" min-width="130" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.productName || row.recipeName || '—' }}</template>
       </el-table-column>
       <el-table-column prop="recipeName" :label="$t('productionBatches.recipe')" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ row.recipeName }} v{{ row.recipeVersion }}</template>
@@ -39,6 +43,57 @@
         <p><strong>{{ $t('productionBatches.batchNumber') }}</strong> {{ detail.batch.batchNumber }} · {{ detail.batch.statusLabel }}</p>
         <p>{{ $t('productionBatches.unit') }}：{{ detail.batch.unitName || (detail.batch.unitId ? `#${detail.batch.unitId}` : '—') }}</p>
         <p class="muted">{{ detail.batch.message }}</p>
+        <div class="snapshot-box" data-test="batch-snapshot">
+          <div class="section-head">
+            <h4>{{ $t('productionBatches.frozenVersions') }}</h4>
+            <el-button v-if="canRestoreRecipe" size="small" :loading="restoring" data-test="batch-restore-recipe" @click="restoreRecipe">{{ $t('productionBatches.restoreRecipe') }}</el-button>
+          </div>
+          <p class="tiny">{{ $t('productionBatches.product') }}：{{ detail.snapshot.productName || detail.batch.productName || '—' }}</p>
+          <p class="tiny">{{ $t('productionBatches.unit') }}：{{ detail.snapshot.unit?.name || detail.batch.unitName }} · {{ $t('productionBatches.revision', [detail.snapshot.unit?.revision ?? detail.batch.unitRevision]) }}</p>
+          <p class="tiny">{{ $t('productionBatches.recipe') }}：{{ detail.snapshot.recipe?.recipeName || detail.batch.recipeName }} v{{ detail.snapshot.recipe?.version ?? detail.batch.recipeVersion }} · {{ $t('productionBatches.templateRevision', [detail.snapshot.recipe?.templateRevision ?? detail.batch.recipeTemplateRevision]) }}</p>
+          <p class="tiny">{{ $t('productionBatches.sequence') }}：{{ detail.snapshot.sequence?.name || detail.batch.sequenceName || '—' }} · {{ $t('productionBatches.revision', [detail.snapshot.sequence?.revision ?? detail.batch.sequenceRevision ?? '—']) }}</p>
+          <p class="tiny">{{ $t('productionBatches.mappingVersion') }}：<span class="mono">{{ detail.snapshot.keyPointMappingVersion || detail.batch.keyPointMappingVersion || '—' }}</span></p>
+          <p class="tiny">
+            <el-tag size="small" :type="detail.batch.recipeEffective ? 'success' : 'info'" data-test="batch-recipe-effective">{{ detail.batch.recipeEffective ? $t('productionBatches.recipeEffectiveYes') : $t('productionBatches.recipeEffectiveNo') }}</el-tag>
+            <span v-if="detail.batch.recipeEffectiveTs"> · {{ $t('productionBatches.recipeEffectiveEvidence') }} {{ formatTime(detail.batch.recipeEffectiveTs) }}</span>
+            <span v-if="detail.batch.sequenceStartedTs"> · {{ $t('productionBatches.sequenceStartedAt') }} {{ formatTime(detail.batch.sequenceStartedTs) }}</span>
+          </p>
+          <template v-if="detail.snapshot.keyPointMapping?.length">
+            <p class="tiny muted">{{ $t('productionBatches.mappingTable') }}</p>
+            <el-table :data="detail.snapshot.keyPointMapping" size="small" data-test="batch-point-mapping">
+              <el-table-column prop="source" :label="$t('productionBatches.mappingSource')" width="110" />
+              <el-table-column prop="key" :label="$t('productionBatches.mappingKey')" min-width="90" show-overflow-tooltip />
+              <el-table-column :label="$t('productionBatches.mappingTag')" min-width="130" show-overflow-tooltip><template #default="{ row }">{{ row.name }} (#{{ row.tagId }}{{ row.tagName ? ` ${row.tagName}` : '' }})</template></el-table-column>
+              <el-table-column :label="$t('productionBatches.mappingDevice')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.deviceName || (row.deviceId ? `#${row.deviceId}` : '—') }}</template></el-table-column>
+              <el-table-column :label="$t('productionBatches.mappingAddress')" width="100"><template #default="{ row }">{{ row.address ?? '—' }}</template></el-table-column>
+              <el-table-column :label="$t('productionBatches.mappingStaging')" min-width="110" show-overflow-tooltip><template #default="{ row }">{{ row.stagingTagId ? `#${row.stagingTagId}${row.stagingTagName ? ` ${row.stagingTagName}` : ''}` : '—' }}</template></el-table-column>
+            </el-table>
+          </template>
+        </div>
+        <div v-if="detail.review.kind && detail.review.kind !== 'None'" class="review-box" data-test="batch-review-box">
+          <h4>{{ $t('productionBatches.reviewSection') }}</h4>
+          <p class="tiny">
+            <strong>{{ $t('productionBatches.reviewKind') }}：</strong>{{ detail.review.kindLabel }}
+            <el-tag size="small" :type="detail.review.resolved ? 'success' : 'warning'">{{ detail.review.resolved ? $t('productionBatches.reviewResolved') : $t('productionBatches.reviewOpen') }}</el-tag>
+          </p>
+          <p class="tiny muted">{{ $t('productionBatches.reviewDetailHint') }}</p>
+          <p v-if="detail.review.reviewedTs" class="tiny">{{ $t('productionBatches.reviewStatus') }}：{{ detail.review.reviewedBy }} · {{ formatTime(detail.review.reviewedTs) }} · {{ detail.review.result || '—' }}<template v-if="detail.review.note"> · {{ detail.review.note }}</template></p>
+          <p v-if="detail.traceability.attempts.length" class="tiny">{{ $t('productionBatches.traceabilityAttempts') }}：{{ detail.traceability.attempts.length }}</p>
+          <el-table v-if="detail.traceability.attempts.length" :data="detail.traceability.attempts" size="small" data-test="batch-traceability-attempts">
+            <el-table-column :label="$t('productionBatches.traceabilityAttemptTime')" width="150"><template #default="{ row }">{{ formatTime(row.startedTs) }}</template></el-table-column>
+            <el-table-column prop="jobName" :label="$t('productionBatches.traceabilityJob')" min-width="120" show-overflow-tooltip />
+            <el-table-column prop="sn" label="SN" min-width="110" show-overflow-tooltip />
+            <el-table-column :label="$t('productionBatches.traceabilityFailure')" width="120"><template #default="{ row }"><el-tag v-if="row.interruption" size="small" type="danger">{{ row.failureKind }}</el-tag><span v-else>{{ row.failureKind }}</span></template></el-table-column>
+            <el-table-column prop="error" :label="$t('productionBatches.traceabilityError')" min-width="180" show-overflow-tooltip />
+          </el-table>
+          <template v-if="!detail.review.resolved && canControlDetail">
+            <el-input v-model="reviewNote" type="textarea" :rows="2" maxlength="500" :placeholder="$t('productionBatches.reviewNotePlaceholder')" data-test="batch-review-note" />
+            <div class="review-actions">
+              <el-button type="primary" :loading="reviewSubmitting" data-test="batch-review-resolve" @click="submitReview('Resolved')">{{ $t('productionBatches.reviewResolve') }}</el-button>
+              <el-button :loading="reviewSubmitting" data-test="batch-review-pending" @click="submitReview('Pending')">{{ $t('productionBatches.reviewPending') }}</el-button>
+            </div>
+          </template>
+        </div>
         <div v-if="detail.download" class="download-receipt" data-test="batch-download-receipt">
           <p class="tiny">
             <strong>{{ $t('productionBatches.downloadReceipt') }}</strong>
@@ -66,6 +121,26 @@
           <el-table-column prop="message" :label="$t('productionBatches.message')" min-width="160" show-overflow-tooltip />
         </el-table>
         <p v-else class="muted">{{ $t('productionBatches.noSequence') }}</p>
+        <div class="quantity-box" data-test="batch-quantity-box">
+          <div class="section-head">
+            <h4>{{ $t('productionBatches.quantitySection') }}</h4>
+            <el-tag size="small" :type="detail.batch.quantityReconciled ? 'success' : 'info'" data-test="batch-quantity-status">{{ detail.batch.quantityReconciled ? $t('productionBatches.quantityReconciled') : $t('productionBatches.quantityNotReconciled') }}</el-tag>
+          </div>
+          <p class="tiny muted">{{ $t('productionBatches.quantityHint') }}</p>
+          <p v-if="detail.batch.quantityReconciledBy" class="tiny">{{ $t('productionBatches.quantityReconciledBy') }}：{{ detail.batch.quantityReconciledBy }} · {{ formatTime(detail.batch.quantityReconciledTs) }}<template v-if="detail.batch.quantityNote"> · {{ detail.batch.quantityNote }}</template></p>
+          <el-form :inline="true" size="small" class="quantity-form">
+            <el-form-item :label="$t('productionBatches.goodCount')"><el-input-number v-model="quantityForm.goodCount" :min="0" :step="1" :disabled="!canReconcileQuantity" data-test="batch-good-count" /></el-form-item>
+            <el-form-item :label="$t('productionBatches.scrapCount')"><el-input-number v-model="quantityForm.scrapCount" :min="0" :step="1" :disabled="!canReconcileQuantity" data-test="batch-scrap-count" /></el-form-item>
+            <el-form-item :label="$t('productionBatches.reworkCount')"><el-input-number v-model="quantityForm.reworkCount" :min="0" :step="1" :disabled="!canReconcileQuantity" data-test="batch-rework-count" /></el-form-item>
+            <el-form-item :label="$t('productionBatches.pendingInspectionCount')"><el-input-number v-model="quantityForm.pendingInspectionCount" :min="0" :step="1" :disabled="!canReconcileQuantity" data-test="batch-pending-count" /></el-form-item>
+          </el-form>
+          <p class="tiny">{{ $t('productionBatches.quantityTotal') }}：{{ quantityTotal }}</p>
+          <el-input v-model="quantityForm.note" maxlength="500" :disabled="!canReconcileQuantity" :placeholder="$t('productionBatches.quantityNote')" data-test="batch-quantity-note" />
+          <p v-if="!canReconcileQuantity" class="tiny muted">{{ $t('productionBatches.quantityNotEnded') }}</p>
+          <div v-if="canReconcileQuantity" class="review-actions">
+            <el-button type="primary" size="small" :loading="quantitySubmitting" data-test="batch-quantity-submit" @click="submitQuantities">{{ $t('productionBatches.quantityReconcile') }}</el-button>
+          </div>
+        </div>
         <h4>{{ $t('productionBatches.audits') }}</h4>
         <el-table :data="detail.audits" size="small" data-test="batch-audits">
           <el-table-column :label="$t('productionBatches.time')" width="150"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
@@ -129,6 +204,25 @@
         <el-table-column width="90"><template #default="{ row }"><el-button size="small" type="danger" link @click="removeUnit(row)">{{ $t('screensView.delete') }}</el-button></template></el-table-column>
       </el-table>
     </el-dialog>
+    <el-dialog v-model="reviewsOpen" :title="$t('productionBatches.reviewQueueTitle')" width="900px" data-test="batch-reviews-dialog">
+      <div class="review-toolbar">
+        <el-radio-group v-model="reviewTab" size="small" data-test="batch-review-tabs">
+          <el-radio-button value="recipe">{{ $t('productionBatches.reviewRecipeNotStarted') }} ({{ reviews?.counts.recipeEffectiveNotStarted ?? 0 }})</el-radio-button>
+          <el-radio-button value="traceability">{{ $t('productionBatches.reviewTraceabilityInterrupted') }} ({{ reviews?.counts.startedTraceabilityInterrupted ?? 0 }})</el-radio-button>
+        </el-radio-group>
+        <el-button size="small" :loading="reviewsLoading" data-test="batch-review-refresh" @click="loadReviews">{{ $t('productionBatches.reviewRefresh') }}</el-button>
+      </div>
+      <el-alert v-if="reviewsError" :title="reviewsError" type="error" :closable="false" show-icon style="margin: 8px 0" />
+      <el-table :data="reviewRows" size="small" data-test="batch-review-rows" :empty-text="$t('productionBatches.reviewEmpty')">
+        <el-table-column :label="$t('productionBatches.batchNumber')" min-width="130" show-overflow-tooltip><template #default="{ row }">{{ row.batch.batchNumber }}</template></el-table-column>
+        <el-table-column :label="$t('productionBatches.unit')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.batch.unitName || `#${row.batch.unitId}` }}</template></el-table-column>
+        <el-table-column :label="$t('productionBatches.product')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.batch.productName || row.batch.recipeName }}</template></el-table-column>
+        <el-table-column :label="$t('productionBatches.status')" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType[row.batch.status]">{{ row.batch.statusLabel }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('productionBatches.message')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ reviewEvidence(row) }}</template></el-table-column>
+        <el-table-column :label="$t('productionBatches.reviewStatus')" width="120"><template #default="{ row }"><el-tag size="small" :type="row.resolved ? 'success' : 'warning'">{{ row.resolved ? $t('productionBatches.reviewResolved') : $t('productionBatches.reviewOpen') }}</el-tag></template></el-table-column>
+        <el-table-column width="140"><template #default="{ row }"><el-button size="small" link data-test="batch-review-open" @click="openReviewItem(row)">{{ $t('productionBatches.reviewOpenDetail') }}</el-button></template></el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -136,7 +230,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { productionBatchApi, type ProductionBatch, type ProductionBatchCheck, type ProductionBatchDetail } from '../api/productionBatches'
+import { productionBatchApi, type ProductionBatch, type ProductionBatchCheck, type ProductionBatchDetail, type ProductionBatchReviewItem, type ProductionBatchReviewQueue } from '../api/productionBatches'
 import { recipeApi, type Recipe } from '../api/recipes'
 import { processUnitApi, type ProcessUnit } from '../api/processUnits'
 import { areaApi } from '../api'
@@ -256,14 +350,132 @@ usePolling(reload, 1000, { enabled: () => !loading.value && active.value })
 const detailOpen = ref(false)
 const detail = ref<ProductionBatchDetail | null>(null)
 const detailTitle = computed(() => detail.value ? `${tr('productionBatches.detail')} ${detail.value.batch.batchNumber}` : tr('productionBatches.detail'))
+const quantityForm = reactive({ goodCount: 0, scrapCount: 0, reworkCount: 0, pendingInspectionCount: 0, note: '' })
+const quantitySubmitting = ref(false)
+const restoring = ref(false)
+const reviewNote = ref('')
+const reviewSubmitting = ref(false)
+const quantityTotal = computed(() => (quantityForm.goodCount || 0) + (quantityForm.scrapCount || 0) + (quantityForm.reworkCount || 0) + (quantityForm.pendingInspectionCount || 0))
+const canControlDetail = computed(() => !!detail.value && can(auth.user, 'Control', detail.value.batch.areaId))
+const canRestoreRecipe = computed(() => !!detail.value && can(auth.user, 'Configure', detail.value.batch.areaId) && detail.value.batch.recipeId > 0)
+const canReconcileQuantity = computed(() => canControlDetail.value && !!detail.value && !['Starting', 'Running'].includes(detail.value.batch.status))
+
+function syncQuantityForm(batch: ProductionBatch): void {
+  quantityForm.goodCount = batch.goodCount ?? 0
+  quantityForm.scrapCount = batch.scrapCount ?? 0
+  quantityForm.reworkCount = batch.reworkCount ?? 0
+  quantityForm.pendingInspectionCount = batch.pendingInspectionCount ?? 0
+  quantityForm.note = batch.quantityNote ?? ''
+}
 
 async function openDetail(row: ProductionBatch): Promise<void> {
   try {
     detail.value = await productionBatchApi.get(row.id)
+    syncQuantityForm(detail.value.batch)
+    reviewNote.value = detail.value.review?.note ?? ''
     detailOpen.value = true
   } catch (e) {
     ElMessage.error(errorMessage(e, tr('productionBatches.loadFailed')))
   }
+}
+
+async function reloadDetail(): Promise<void> {
+  if (!detail.value) return
+  detail.value = await productionBatchApi.get(detail.value.batch.id)
+}
+
+async function submitReview(result: 'Resolved' | 'Pending'): Promise<void> {
+  const current = detail.value
+  if (!current || reviewSubmitting.value) return
+  reviewSubmitting.value = true
+  try {
+    await productionBatchApi.review(current.batch.id, current.review.kind, result, reviewNote.value.trim() || null)
+    ElMessage.success(tr('productionBatches.reviewSubmitted'))
+    await reloadDetail()
+    await reload()
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('productionBatches.reviewFailed')))
+  } finally { reviewSubmitting.value = false }
+}
+
+async function submitQuantities(): Promise<void> {
+  const current = detail.value
+  if (!current || quantitySubmitting.value) return
+  const values = [quantityForm.goodCount, quantityForm.scrapCount, quantityForm.reworkCount, quantityForm.pendingInspectionCount]
+  if (values.some(value => !Number.isInteger(value) || value < 0)) {
+    ElMessage.warning(tr('productionBatches.quantityInvalid'))
+    return
+  }
+  quantitySubmitting.value = true
+  try {
+    await productionBatchApi.reconcileQuantities(current.batch.id, {
+      goodCount: quantityForm.goodCount,
+      scrapCount: quantityForm.scrapCount,
+      reworkCount: quantityForm.reworkCount,
+      pendingInspectionCount: quantityForm.pendingInspectionCount,
+      note: quantityForm.note.trim() || null
+    })
+    ElMessage.success(tr('productionBatches.quantitySaved'))
+    await reloadDetail()
+    syncQuantityForm(detail.value!.batch)
+    await reload()
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('productionBatches.quantityFailed')))
+  } finally { quantitySubmitting.value = false }
+}
+
+async function restoreRecipe(): Promise<void> {
+  const current = detail.value
+  if (!current || restoring.value) return
+  try {
+    await ElMessageBox.confirm(
+      tr('productionBatches.restoreRecipeConfirm', [current.batch.batchNumber, current.batch.recipeVersion]),
+      tr('productionBatches.restoreRecipe'), { type: 'warning' })
+  } catch { return }
+  restoring.value = true
+  try {
+    const restored = await productionBatchApi.restoreRecipe(current.batch.id)
+    ElMessage.success(tr('productionBatches.restoreRecipeDone', [restored.version]))
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('productionBatches.restoreRecipeFailed')))
+  } finally { restoring.value = false }
+}
+
+const reviewsOpen = ref(false)
+const reviewsLoading = ref(false)
+const reviewsError = ref('')
+const reviews = ref<ProductionBatchReviewQueue | null>(null)
+const reviewTab = ref<'recipe' | 'traceability'>('recipe')
+const reviewRows = computed<ProductionBatchReviewItem[]>(() => reviewTab.value === 'recipe'
+  ? reviews.value?.recipeEffectiveNotStarted ?? []
+  : reviews.value?.startedTraceabilityInterrupted ?? [])
+
+async function loadReviews(): Promise<void> {
+  reviewsLoading.value = true
+  try {
+    reviews.value = await productionBatchApi.reviews()
+    reviewsError.value = ''
+  } catch (e) {
+    reviewsError.value = errorMessage(e, tr('productionBatches.loadFailed'))
+  } finally { reviewsLoading.value = false }
+}
+
+async function openReviews(): Promise<void> {
+  reviewsOpen.value = true
+  await loadReviews()
+}
+
+async function openReviewItem(item: ProductionBatchReviewItem): Promise<void> {
+  reviewsOpen.value = false
+  await openDetail(item.batch)
+}
+
+function reviewEvidence(item: ProductionBatchReviewItem): string {
+  if (item.reviewKind === 'RecipeEffectiveNotStarted') {
+    const suffix = item.evidence.recipeDownloadId ? ` · #${item.evidence.recipeDownloadId}` : ''
+    return tr('productionBatches.recipeNotStartedEvidence') + suffix
+  }
+  return `${tr('productionBatches.traceabilityEvidence')} (${item.evidence.traceabilityAttempts.length})`
 }
 
 async function abort(row: ProductionBatch): Promise<void> {
@@ -416,4 +628,10 @@ onBeforeUnmount(() => { disposed = true; seq++ })
 .muted { color: var(--el-text-color-secondary); }
 .tiny { font-size: 12px; }
 .refusals { margin: 0 0 8px; padding-left: 1.2em; color: var(--el-color-danger); }
+.snapshot-box, .review-box, .quantity-box { margin: 10px 0; padding: 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 4px; }
+.section-head, .review-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.section-head h4 { margin: 0 0 6px; }
+.review-actions { display: flex; gap: 8px; margin-top: 8px; }
+.quantity-form { margin: 6px 0; }
+.mono { font-family: monospace; word-break: break-all; }
 </style>

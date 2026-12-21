@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "packId": "test-bench",
+  "name": "测试台非标设备资源包",
+  "version": "1.0.0",
+  "schemaVersion": 1,
+  "minProductVersion": "2026.12",
+  "source": "scada-samples/test-bench@1.0.0",
+  "dependencies": [],
+  "attachments": [
+    {
+      "key": "simulation-points",
+      "name": "模拟点表",
+      "kind": "simulationPoints",
+      "mediaType": "text/csv; charset=utf-8",
+      "file": "simulation-points.csv"
+    },
+    {
+      "key": "demo-screen",
+      "name": "演示画面",
+      "kind": "demoScreen",
+      "mediaType": "application/json",
+      "file": "demo-screen.json"
+    },
+    {
+      "key": "alarm-script",
+      "name": "报警触发脚本说明",
+      "kind": "alarmScript",
+      "mediaType": "text/markdown; charset=utf-8",
+      "file": "alarm-trigger.md"
+    },
+    {
+      "key": "self-check",
+      "name": "自检清单",
+      "kind": "checklist",
+      "mediaType": "text/markdown; charset=utf-8",
+      "file": "self-check.md"
+    }
+  ],
+  "checksum": ""
+}

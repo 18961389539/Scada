@@ -16,6 +16,8 @@ if ($Scope -eq 'AllUsers') { Assert-Admin }
 $InstallRoot = Resolve-InstallRoot -InstallRoot $InstallRoot -Scope $Scope
 $release = Join-Path $InstallRoot "releases\$Version"
 if (-not (Test-Path (Join-Path $release 'Scada.Desktop.exe'))) { throw "版本 $Version 不存在：$release" }
+# 回滚目标也要通过发布者、版本与哈希核对，避免切到半套或不可启动的旧目录。
+Test-DesktopPackage -PackagePath $release -ExpectedVersion $Version | Out-Null
 
 Stop-DesktopClient -TaskName $TaskName
 Set-CurrentRelease -InstallRoot $InstallRoot -Release $release

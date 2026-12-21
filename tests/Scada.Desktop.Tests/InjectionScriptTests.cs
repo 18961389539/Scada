@@ -70,6 +70,20 @@ public sealed class InjectionScriptTests
         Assert.Contains(JsonSerializer.Serialize("scada_monitor_only"), bound);
     }
 
+    [Fact]
+    public void FailoverScriptSeedsMarkerOnlyWhenSwitchingServer()
+    {
+        var normal = InjectionScript.Build(Settings("screen", screenId: 1), Session(), "boot-1");
+        Assert.DoesNotContain("__scada_desktop_failover", normal);
+
+        var switched = InjectionScript.Build(Settings("screen", screenId: 1), Session(), "boot-1",
+            serverUrl: "http://primary:5080", failoverFrom: "http://standby:5080");
+        Assert.Contains(JsonSerializer.Serialize("__scada_desktop_failover"), switched);
+        Assert.Contains(JsonSerializer.Serialize("http://standby:5080"), switched);
+        Assert.Contains("http://primary:5080", switched);
+        Assert.Contains("sessionStorage.setItem", switched);
+    }
+
     private static DesktopSettings Settings(string kind, int? screenId = null, int? workstationId = null, bool monitorOnly = false) => new()
     {
         ServerUrl = "http://localhost:5080",

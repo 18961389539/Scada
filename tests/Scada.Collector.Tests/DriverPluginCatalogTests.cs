@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Collector;
 using Scada.Collector.Drivers;
+using Scada.Core;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
@@ -147,6 +148,67 @@ public class DriverPluginCatalogTests
         Assert.True(allowed.HasPlugin(ProtocolType.Iec61850));
     }
 
+    [Fact]
+    public void EveryBuiltInDriverDeclaresCapabilitiesInSnapshot()
+    {
+        var catalog = Catalog(new ScadaSettings());
+        var builtIns = DeviceDriverFactory.BuiltInProtocols.Select(p => (p, p.ToString(), "built-in")).ToList();
+        var snapshot = catalog.Snapshot(builtIns);
+
+        Assert.Equal(DeviceDriverFactory.BuiltInProtocols.Count, snapshot.Drivers.Count);
+        Assert.All(snapshot.Drivers, driver =>
+        {
+            var capabilities = Assert.IsType<DriverCapabilities>(driver.Capabilities);
+            Assert.NotEmpty(capabilities.SupportedPlatforms);
+            Assert.True(capabilities.MaxReadTags > 0);
+            Assert.Equal(TraceabilityAcquisition.SupportsImmediateRead(driver.Protocol), capabilities.SupportsImmediateRead);
+        });
+        var modbus = snapshot.Drivers.Single(x => x.Protocol == ProtocolType.ModbusTcp).Capabilities!;
+        Assert.Equal(125, modbus.MaxReadRegisters);
+        Assert.Equal(2000, modbus.MaxReadBits);
+        Assert.True(modbus.SupportsText);
+        Assert.True(modbus.SupportsImmediateRead);
+        Assert.Equal(100, modbus.ReadBackDelayMs);
+        var s7 = snapshot.Drivers.Single(x => x.Protocol == ProtocolType.SiemensS7).Capabilities!;
+        Assert.Equal(200, s7.MaxReadBytes);
+        Assert.True(s7.SupportsText);
+        Assert.DoesNotContain("linux", snapshot.Drivers.Single(x => x.Protocol == ProtocolType.OpcDa).Capabilities!.SupportedPlatforms);
+        Assert.False(snapshot.Drivers.Single(x => x.Protocol == ProtocolType.Mqtt).Capabilities!.SupportsImmediateRead);
+        Assert.All(Enum.GetValues<ProtocolType>(), protocol => Assert.NotNull(DriverCapabilityCatalog.For(protocol)));
+    }
+
+    [Fact]
+    public void PluginCapabilitiesAreExposedAndUnsupportedPlatformIsRejected()
+    {
+        using var plugin = new CompiledPlugin("CapPlugin", ProtocolType.Iec61850, "Cap Provider",
+            capabilitiesExpression: "new DriverCapabilities { MaxReadRegisters = 64, MaxReadTags = 32, SupportsText = true, ReadBackDelayMs = 150, SupportedPlatforms = [\"windows\", \"linux\"] }");
+        var catalog = Catalog(new ScadaSettings
+        {
+            DriverPluginRoot = plugin.Root,
+            DriverPluginAllowSha256 = [plugin.Sha256]
+        });
+        Assert.True(catalog.HasPlugin(ProtocolType.Iec61850));
+        var capabilities = catalog.Capabilities(ProtocolType.Iec61850);
+        Assert.Equal(64, capabilities.MaxReadRegisters);
+        Assert.Equal(32, capabilities.MaxReadTags);
+        Assert.True(capabilities.SupportsText);
+        Assert.Equal(150, capabilities.ReadBackDelayMs);
+        var registration = Assert.Single(catalog.Snapshot([]).Drivers, x => x.Protocol == ProtocolType.Iec61850);
+        Assert.Equal(150, registration.Capabilities!.ReadBackDelayMs);
+        Assert.Equal(64, registration.Capabilities.MaxReadRegisters);
+
+        var otherPlatform = OperatingSystem.IsWindows() ? "linux" : "windows";
+        using var unsupported = new CompiledPlugin("OtherPlatform", ProtocolType.Iec61850, "Other Platform",
+            capabilitiesExpression: $"new DriverCapabilities {{ SupportedPlatforms = [\"{otherPlatform}\"] }}");
+        var rejected = Catalog(new ScadaSettings
+        {
+            DriverPluginRoot = unsupported.Root,
+            DriverPluginAllowSha256 = [unsupported.Sha256]
+        });
+        Assert.False(rejected.HasPlugin(ProtocolType.Iec61850));
+        Assert.Contains(rejected.Snapshot([]).Failures, x => x.Reason.Contains("支持平台") && x.Reason.Contains(otherPlatform));
+    }
+
     private static DriverPluginCatalog Catalog(ScadaSettings settings) =>
         new(Options.Create(settings), new PlainCredentials(), NullLogger<DriverPluginCatalog>.Instance);
 
@@ -175,7 +237,7 @@ public class DriverPluginCatalogTests
         public string? DependencySha256 { get; }
         private readonly string _workspace;
 
-        public CompiledPlugin(string assemblyName, ProtocolType protocol, string providerName, bool withDependency = false)
+        public CompiledPlugin(string assemblyName, ProtocolType protocol, string providerName, bool withDependency = false, string? capabilitiesExpression = null)
         {
             _workspace = Path.Combine(Path.GetTempPath(), "scada-plugin-tests", $"{assemblyName}-{Guid.NewGuid():N}");
             Directory.CreateDirectory(_workspace);
@@ -205,6 +267,7 @@ public class DriverPluginCatalogTests
 
             // 依赖类型进基类列表：GetTypes() 必须解析 PluginDep，才能验证依赖也被允许列表覆盖。
             var baseList = withDependency ? " : DepBase, IDeviceDriverProvider" : " : IDeviceDriverProvider";
+            var capabilitiesMember = capabilitiesExpression is null ? "" : $"public DriverCapabilities Capabilities => {capabilitiesExpression};";
             File.WriteAllText(Path.Combine(_workspace, "src", "Plugin.cs"),
                 $$"""
                 using Scada.Core.Entities;
@@ -217,6 +280,7 @@ public class DriverPluginCatalogTests
                     public ProtocolType Protocol => ProtocolType.{{protocol}};
                     public string Name => "{{providerName}}";
                     public string Version => "test";
+                    {{capabilitiesMember}}
                     public IDeviceDriver Create(DriverHostContext context) => new TestDriver();
                 }
 

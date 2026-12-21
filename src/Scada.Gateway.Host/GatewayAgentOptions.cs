@@ -15,12 +15,17 @@ public sealed class GatewayAgentOptions
     public int ConfigurationPollMs { get; set; } = 5000;
     public int RetryDelayMs { get; set; } = 1000;
     public long MaxPendingBytes { get; set; } = 256L * 1024 * 1024;
+    // 容量预警：队列占用比例达到阈值、磁盘扣掉预留后不足或剩余可离线时长低于阈值时上报 Warning/Full。
+    public double CapacityWarnRatio { get; set; } = 0.8;
+    public long DiskReserveBytes { get; set; } = 64L * 1024 * 1024;
+    public int OfflineWarnSeconds { get; set; } = 600;
     public int CommandTimeoutMs { get; set; } = 5000;
     public Uri Server { get; private set; } = null!;
     public IReadOnlyList<Uri> Servers { get; private set; } = [];
     private int _current;
     public Uri CurrentServer => Servers.Count == 0 ? Server : Servers[Volatile.Read(ref _current) % Servers.Count];
     public bool HasFailover => Servers.Count > 1;
+    public GatewayCapacityThresholds Thresholds() => new(CapacityWarnRatio, DiskReserveBytes, OfflineWarnSeconds);
     public Uri Rotate() { Interlocked.Increment(ref _current); return CurrentServer; }
     public void Validate()
     {
@@ -39,7 +44,8 @@ public sealed class GatewayAgentOptions
         if (string.IsNullOrEmpty(ServiceName) || ServiceName.Length > 80 || !char.IsAsciiLetter(ServiceName[0]) || ServiceName.Any(x => !char.IsAsciiLetterOrDigit(x) && x is not ('-' or '_')))
             throw new ArgumentException("网关服务名称无效");
         if (string.IsNullOrWhiteSpace(DataRoot) || MaxPendingBytes < 1024 || HttpTimeoutMs is < 100 or > 60000 || HeartbeatIntervalMs is < 500 or > 10000
-            || ConfigurationPollMs is < 500 or > 60000 || RetryDelayMs is < 100 or > 30000 || CommandTimeoutMs is < 100 or > 120000)
+            || ConfigurationPollMs is < 500 or > 60000 || RetryDelayMs is < 100 or > 30000 || CommandTimeoutMs is < 100 or > 120000
+            || double.IsNaN(CapacityWarnRatio) || CapacityWarnRatio is <= 0 or > 1 || DiskReserveBytes < 0 || OfflineWarnSeconds is < 1 or > 86_400)
             throw new ArgumentException("网关目录、容量或时间参数无效");
         DataRoot = Path.GetFullPath(DataRoot, AppContext.BaseDirectory);
     }

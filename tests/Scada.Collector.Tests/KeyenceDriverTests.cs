@@ -57,6 +57,38 @@ public class KeyenceDriverTests
         await serving;
     }
 
+    [Fact]
+    public async Task DisconnectAndReconnectRecoverWhileDeviceErrorIsPointScoped()
+    {
+        var plc = new HostLinkPlc();
+        plc.Set("DM", 100, "U", "7");
+        await using var server = new HostLinkServer(plc);
+        await using var driver = new KeyenceDriver();
+        var device = Device(server.Port);
+        await driver.ConnectAsync(device);
+        var plan = Plan(Tag(1, "DM100", TagDataType.UInt16), Tag(2, "DM9000000", TagDataType.UInt16));
+
+        // 正常 + 异常质量：设备错误码只让该测点变 Bad，链路与其它测点保持正常。
+        var normal = await driver.ReadAsync(device, plan);
+        Assert.Equal(7, normal.Single(x => x.TagId == 1).Value);
+        Assert.Equal(TagQuality.Good, normal.Single(x => x.TagId == 1).Quality);
+        Assert.Equal(TagQuality.Bad, normal.Single(x => x.TagId == 2).Quality);
+        Assert.True(driver.IsConnected);
+
+        // 断线：对端关闭连接后读取抛 IO 异常并标记未连接。
+        server.DropClients();
+        await Assert.ThrowsAsync<IOException>(() => driver.ReadAsync(device, plan));
+        Assert.False(driver.IsConnected);
+        Assert.False(string.IsNullOrWhiteSpace(driver.LastError));
+
+        // 重连：重新 Connect 后恢复采集。
+        await driver.ConnectAsync(device);
+        var recovered = await driver.ReadAsync(device, plan);
+        Assert.True(driver.IsConnected);
+        Assert.Equal(7, recovered.Single(x => x.TagId == 1).Value);
+        Assert.Equal(TagQuality.Bad, recovered.Single(x => x.TagId == 2).Quality);
+    }
+
     private static Device Device(int port) => new()
     {
         Id = 1, Name = "kv", Protocol = Scada.Core.Enums.ProtocolType.Keyence, Host = "127.0.0.1", Port = port, TimeoutMs = 2000
@@ -103,6 +135,88 @@ public class KeyenceDriverTests
         }
         catch (OperationCanceledException) { }
         finally { listener.Stop(); }
+    }
+
+    private sealed class HostLinkServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cts = new();
+        private readonly HostLinkPlc _plc;
+        private readonly List<TcpClient> _clients = new();
+
+        public HostLinkServer(HostLinkPlc plc)
+        {
+            _plc = plc;
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(AcceptAsync);
+        }
+
+        public int Port { get; }
+
+        public void DropClients()
+        {
+            lock (_clients)
+            {
+                foreach (var client in _clients) { try { client.Close(); } catch { } }
+                _clients.Clear();
+            }
+        }
+
+        private async Task AcceptAsync()
+        {
+            try
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                    lock (_clients) _clients.Add(client);
+                    _ = Task.Run(() => ServeAsync(client));
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        private async Task ServeAsync(TcpClient client)
+        {
+            try
+            {
+                using var _ = client;
+                var stream = client.GetStream();
+                var buffer = new byte[4096];
+                var count = 0;
+                while (!_cts.IsCancellationRequested)
+                {
+                    var read = await stream.ReadAsync(buffer.AsMemory(count), _cts.Token);
+                    if (read == 0) return;
+                    count += read;
+                    while (true)
+                    {
+                        var end = Array.IndexOf(buffer, (byte)'\r', 0, count);
+                        if (end < 0) break;
+                        var command = Encoding.ASCII.GetString(buffer, 0, end);
+                        var reply = Encoding.ASCII.GetBytes(_plc.Handle(command) + "\r");
+                        await stream.WriteAsync(reply, _cts.Token);
+                        var rest = count - (end + 1);
+                        Buffer.BlockCopy(buffer, end + 1, buffer, 0, rest);
+                        count = rest;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            DropClients();
+            _listener.Stop();
+            _cts.Dispose();
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class HostLinkPlc

@@ -89,6 +89,50 @@
         <p v-else class="tiny muted">{{ $t('hmiLibraryView.none') }}</p>
       </section>
     </el-dialog>
+    <el-dialog v-model="impactVisible" :title="$t('hmiVersioning.impactTitle', [impactItem?.name ?? ''])" width="min(900px, calc(100vw - 24px))" data-test="library-impact-dialog">
+      <div v-loading="impactLoading">
+        <el-alert v-if="impactError" :title="impactError" type="error" :closable="false" show-icon data-test="library-impact-error" />
+        <template v-else-if="impact">
+          <p class="tiny muted" data-test="library-impact-summary">{{ $t('hmiVersioning.impactSummary', [impact.item.targetVersion != null ? `V${impact.item.targetVersion}` : '—', impact.summary.affectedScreens, impact.summary.upgradeAvailable, impact.summary.upToDate, impact.summary.requiresRepublish, impact.summary.layouts, impact.summary.workstations]) }}</p>
+          <p v-if="impact.item.hasUnpublishedChanges" class="tiny" data-test="library-impact-draft-note">{{ $t('hmiVersioning.impactDraftNote') }}</p>
+          <el-alert v-for="(issue, index) in impact.issues" :key="index" :title="issue" type="warning" :closable="false" show-icon />
+          <el-table :data="impact.screens" size="small" data-test="library-impact-screens" :empty-text="$t('hmiVersioning.impactEmpty')">
+            <el-table-column prop="name" :label="$t('hmiVersioning.screen')" min-width="140" show-overflow-tooltip />
+            <el-table-column :label="$t('hmiVersioning.versionChange')" min-width="110">
+              <template #default="{ row }">{{ row.currentVersion != null ? `V${row.currentVersion}` : '—' }} → {{ row.targetVersion != null ? `V${row.targetVersion}` : '—' }}</template>
+            </el-table-column>
+            <el-table-column :label="$t('hmiVersioning.change')" min-width="150">
+              <template #default="{ row }">
+                <el-tag size="small" :type="impactStatusType(row.status)" :data-test="`library-impact-status-${row.id}`">{{ $t(`hmiVersioning.impactStatus_${row.status}`) }}</el-tag>
+                <span v-if="row.indirect" class="tiny"> · {{ $t('hmiVersioning.indirectVia', [row.viaTemplates.join(', ')]) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('hmiVersioning.affectedLayouts')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.layouts.join(', ') || '—' }}<template v-if="row.workstations.length"> · {{ row.workstations.join(', ') }}</template></template></el-table-column>
+            <el-table-column :label="$t('hmiVersioning.preview')" width="100">
+              <template #default="{ row }">
+                <el-button size="small" :loading="previewLoadingId === row.id" :data-test="`library-impact-preview-${row.id}`" @click="openUpgradePreview(row)">{{ $t('hmiVersioning.preview') }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <section v-if="impact.templates.length" class="impact-templates">
+            <strong>{{ $t('hmiVersioning.affectedTemplates') }}</strong>
+            <p v-for="template in impact.templates" :key="template.key" class="tiny">{{ template.name }} ({{ template.key }}) · {{ template.screens.join(', ') || '—' }}</p>
+          </section>
+        </template>
+      </div>
+    </el-dialog>
+    <el-dialog v-model="previewVisible" :title="$t('hmiVersioning.previewTitle', [preview?.name ?? ''])" width="min(1100px, calc(100vw - 24px))" top="3vh" destroy-on-close data-test="library-upgrade-preview">
+      <div v-loading="previewLoading" class="upgrade-preview-body">
+        <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" show-icon />
+        <template v-else-if="preview">
+          <p class="tiny muted">{{ preview.fromDraft ? $t('hmiVersioning.previewFromDraft') : $t('hmiVersioning.previewFromPublished', [preview.publishedRevision != null ? `V${preview.publishedRevision}` : '—']) }} · {{ $t('hmiVersioning.previewTarget', [preview.targetVersion != null ? `V${preview.targetVersion}` : '—']) }}</p>
+          <ul v-if="preview.issues.length" class="upgrade-preview-issues"><li v-for="(issue, index) in preview.issues" :key="index" class="tiny">{{ issue.message }}</li></ul>
+          <div v-if="preview.document" class="upgrade-preview-stage">
+            <ScreenRuntime :preview-document="preview.document" :preview-name="preview.name" published-preview fill initial-zoom="fit" />
+          </div>
+        </template>
+      </div>
+    </el-dialog>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon data-test="library-load-error" />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon data-test="library-action-error" />
     <p class="page-desc">{{ $t('hmiTemplateEditing.description') }}</p>
@@ -141,7 +185,8 @@
               <span v-else class="tiny muted" data-used-by="0">{{ $t('hmiLibraryView.unused') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('hmiLibraryView.actions')" width="160"><template #default="{ row }">
+          <el-table-column :label="$t('hmiLibraryView.actions')" width="230"><template #default="{ row }">
+            <el-button size="small" :data-test="`library-impact-${row.key}`" @click.stop="openImpact(row)">{{ $t('hmiVersioning.impactAction') }}</el-button>
             <el-button size="small" :data-test="`library-versions-${row.key}`" @click.stop="openVersions(row)">{{ $t('hmiLibraryView.versions') }}</el-button>
             <el-button v-if="row.kind === 'template'" size="small" :data-test="`library-edit-${row.key}`" @click.stop="editTemplate(row)">{{ $t('hmiLibraryView.edit') }}</el-button>
             <el-button size="small" type="danger" :data-test="`library-delete-${row.key}`" @click.stop="remove(row)">{{ $t('hmiLibraryView.delete') }}</el-button>
@@ -194,8 +239,9 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ScreenDesignerView from './ScreenDesignerView.vue'
 import ScreenThumbnail from '../components/ScreenThumbnail.vue'
+import ScreenRuntime from '../components/ScreenRuntime.vue'
 import type { ScreenThumbnail as ScreenThumbnailData } from '../api/screens'
-import { hmiLibraryApi, type LibraryInput, type LibraryVersion } from '../api/hmiLibrary'
+import { hmiLibraryApi, type LibraryInput, type LibraryUpgradeImpact, type LibraryUpgradePreview, type LibraryUpgradeScreen, type LibraryVersion } from '../api/hmiLibrary'
 import { errorMessage } from '../api/http'
 import { useLibraryStore } from '../stores/library'
 import { builtinSymbols, isaColors, sanitizeSvg, sanitizeSvgForRender } from '../screens/symbols'
@@ -333,6 +379,32 @@ function exportLibrary(): void {
 }
 
 const versionsVisible = ref(false), versions = ref<LibraryVersion[]>([]), versionItem = ref<LibraryItem | null>(null)
+const impactVisible = ref(false), impactLoading = ref(false), impactError = ref(''), impact = ref<LibraryUpgradeImpact | null>(null), impactItem = ref<LibraryItem | null>(null)
+let impactToken = 0
+async function openImpact(row: LibraryItem): Promise<void> {
+  const token = ++impactToken
+  impactItem.value = row; impact.value = null; impactError.value = ''; impactVisible.value = true; impactLoading.value = true
+  try {
+    const result = await hmiLibraryApi.upgradeImpact(row.id)
+    if (token === impactToken && impactVisible.value) impact.value = result
+  } catch (e) {
+    if (token === impactToken) impactError.value = errorMessage(e, tr('hmiVersioning.impactFailed'))
+  } finally {
+    if (token === impactToken) impactLoading.value = false
+  }
+}
+function impactStatusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
+  return status === 'upToDate' ? 'success' : status === 'upgradeAvailable' ? 'warning' : status === 'requiresRepublish' ? 'danger' : 'info'
+}
+const previewVisible = ref(false), previewLoading = ref(false), previewError = ref(''), preview = ref<LibraryUpgradePreview | null>(null), previewLoadingId = ref<number | null>(null)
+async function openUpgradePreview(row: LibraryUpgradeScreen): Promise<void> {
+  const item = impactItem.value
+  if (!item) return
+  previewLoadingId.value = row.id; previewError.value = ''; preview.value = null; previewVisible.value = true; previewLoading.value = true
+  try { preview.value = await hmiLibraryApi.upgradePreview(item.id, row.id) }
+  catch (e) { previewError.value = errorMessage(e, tr('hmiVersioning.previewFailed')) }
+  finally { previewLoading.value = false; previewLoadingId.value = null }
+}
 const versionsItemId = ref<number | null>(null), versionsLoading = ref(false), versionsError = ref('')
 const publishNote = ref(''), versionSaving = ref(false)
 let versionsToken = 0
@@ -582,4 +654,8 @@ figcaption small { display: block; color: #adb5bd; font-size: 10px; }
 .detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .detail-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .placeholder-use { max-width: 100%; }
+.impact-templates { margin-top: 10px; display: grid; gap: 4px; }
+.upgrade-preview-body { display: grid; gap: 8px; min-height: 200px; }
+.upgrade-preview-issues { margin: 0; padding-left: 18px; color: var(--scada-warning); }
+.upgrade-preview-stage { height: min(70vh, 720px); min-height: 320px; display: flex; flex-direction: column; border: 1px solid var(--scada-border); border-radius: 6px; overflow: hidden; }
 </style>

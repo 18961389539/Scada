@@ -74,6 +74,8 @@ public sealed class AlarmShelfService
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
             foreach (var alarm in await runtime.AlarmEvents.Where(x => x.RuleId == ruleId && x.EndTs == null && !x.Shelved).ToListAsync(ct))
             {
+                // 状态表：Shelve 是正交修饰位，只标记 Shelved 并静默，不改变 Unack/Acked 基础状态。
+                if (!AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), AlarmLifecycleEvent.Shelve).Allowed) continue;
                 alarm.Shelved = true;
                 runtime.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "shelve", Note = $"暂挂 {minutes} 分钟：{shelve.Reason}" });
                 notify.Add(alarm);
@@ -90,7 +92,7 @@ public sealed class AlarmShelfService
     }
 
     public async Task<bool> UnshelveAsync(int ruleId, string? user, string note, CancellationToken ct = default,
-        Action<ConfigDbContext, IReadOnlyList<AlarmShelve>>? audit = null)
+        Action<ConfigDbContext, IReadOnlyList<AlarmShelve>>? audit = null, AlarmLifecycleEvent evt = AlarmLifecycleEvent.Unshelve)
     {
         await EnsureLoadedAsync(ct);
         var notify = new List<AlarmEvent>();
@@ -110,6 +112,9 @@ public sealed class AlarmShelfService
             await using var runtime = await _runtime.CreateDbContextAsync(ct);
             foreach (var alarm in await runtime.AlarmEvents.Where(x => x.RuleId == ruleId && x.EndTs == null && x.Shelved).ToListAsync(ct))
             {
+                // 状态表：手工解除与暂挂到期走同一转换（正交修饰位不变），是否重新外发由调用方 action 决定。
+                var decision = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), evt);
+                if (!decision.Allowed) continue;
                 alarm.Shelved = false;
                 runtime.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "unshelve", Note = note });
                 notify.Add(alarm);
@@ -129,7 +134,7 @@ public sealed class AlarmShelfService
     {
         await EnsureLoadedAsync(ct);
         var due = _active.Values.Where(x => x.UntilTs <= now).Select(x => x.RuleId).ToList();
-        foreach (var ruleId in due) await UnshelveAsync(ruleId, null, "暂挂到期自动解除", ct);
+        foreach (var ruleId in due) await UnshelveAsync(ruleId, null, "暂挂到期自动解除", ct, evt: AlarmLifecycleEvent.ShelveExpire);
         return due.Count;
     }
 

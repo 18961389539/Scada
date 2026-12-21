@@ -134,6 +134,18 @@ if (!builder.Environment.IsDevelopment() && !HasHttpsEndpoint(app.Configuration)
         "或在 Kestrel:Endpoints 增加 Https 端点并配置证书（配置示例见 appsettings.json）");
 }
 
+// 主备部署预检：生产环境启动时评估一次并写日志（只提醒不阻断），完整结果可查 GET /api/ha/preflight。
+try
+{
+    var preflight = app.Services.GetRequiredService<Scada.Server.Ha.HaPreflightService>().Evaluate();
+    if (preflight.Enabled && !preflight.Ready && builder.Environment.IsProduction())
+    {
+        var failed = preflight.Checks.Where(x => x.Blocking && !x.Ok).Select(x => x.Message).ToArray();
+        app.Logger.LogWarning("主备部署预检未通过：{Checks}", string.Join("；", failed));
+    }
+}
+catch (Exception ex) { app.Logger.LogWarning(ex, "主备部署预检执行失败"); }
+
 // 桌面交互运行（双击发布版、dotnet run 调试）没有窗口可循：就绪后按需打开浏览器，并保留托盘入口。
 // 服务模式与无交互会话不创建托盘；自动化/测试用 SCADA_NO_TRAY=1 关闭。
 // 浏览器自动打开另由 Scada:OpenBrowserOnStart、SCADA_NO_BROWSER=1 控制（开发环境默认不自动打开）。

@@ -32,6 +32,9 @@ internal sealed class ClientHeartbeat : IDisposable
 
     public event Action<string>? PrimaryUrlDiscovered;
     public event Action<string>? LicenseBlocked;
+    /// <summary>心跳成功/失败观测事件，供诊断状态记录；订阅方异常不能影响心跳。</summary>
+    public event Action<HeartbeatResult>? Succeeded;
+    public event Action<string>? Failed;
 
     /// <summary>
     /// 按服务端下发的周期启动。周期由服务端配置（DesktopClient.HeartbeatSeconds），
@@ -65,6 +68,8 @@ internal sealed class ClientHeartbeat : IDisposable
             {
                 _lastError = null;
             }
+            try { Succeeded?.Invoke(result); }
+            catch (Exception inner) { DesktopLogger.Warn("处理心跳成功事件失败：" + inner.Message); }
             return result;
         }
         catch (ApiException exception)
@@ -80,11 +85,13 @@ internal sealed class ClientHeartbeat : IDisposable
                 catch (Exception inner) { DesktopLogger.Warn("处理授权阻断信号失败：" + inner.Message); }
             }
             LogOnce(exception.Message);
+            NotifyFailed(exception.Message);
             return null;
         }
         catch (Exception exception)
         {
             LogOnce(exception.Message);
+            NotifyFailed(exception.Message);
             return null;
         }
         finally
@@ -103,6 +110,12 @@ internal sealed class ClientHeartbeat : IDisposable
         {
             // 心跳失败已在 SendNowAsync 内记录。
         }
+    }
+
+    private void NotifyFailed(string message)
+    {
+        try { Failed?.Invoke(message); }
+        catch (Exception inner) { DesktopLogger.Warn("处理心跳失败事件失败：" + inner.Message); }
     }
 
     private void LogOnce(string message)

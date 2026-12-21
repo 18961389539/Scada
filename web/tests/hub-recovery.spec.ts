@@ -26,11 +26,14 @@ interface RecoveryHarness {
     failStarts: number
     holdSubscriptions: boolean
     failSubscriptions: number
+    holdSnapshots: boolean
+    snapshot: { tagId: number; value?: number; quality?: string; ts?: number; source?: string; sourceGeneration?: number; sequence?: number }[]
   }
   subscriptions: Record<string, TagSubscription>
   pending: Record<string, Promise<void>>
   disposers: Record<string, () => void>
   seen: Record<string, number[]>
+  values: { tagId: number; ts?: number; value?: number }[]
   snapshots: number[][]
   closed: number
   alarms: number
@@ -48,9 +51,9 @@ const hubJavaScript = ts.transpileModule(readFileSync(fileURLToPath(new URL('../
 // Only dependencies are stubbed; each browser imports the real production module in isolation.
 const signalRStub = `
 export const HubConnectionState = { Disconnected: 'Disconnected', Connecting: 'Connecting', Connected: 'Connected', Reconnecting: 'Reconnecting' }
-export const mock = { connections: [], holdStarts: false, failStarts: 0, holdSubscriptions: false, failSubscriptions: 0 }
+export const mock = { connections: [], holdStarts: false, failStarts: 0, holdSubscriptions: false, failSubscriptions: 0, holdSnapshots: false, snapshot: [] }
 class Hub {
-  state = 'Disconnected'; startCalls = 0; stopCalls = 0; calls = []; subscribed = new Set(); events = {}; pendingInvokes = []
+  state = 'Disconnected'; startCalls = 0; stopCalls = 0; calls = []; subscribed = new Set(); events = {}; pendingInvokes = []; pendingSnapshots = []
   on(event, handler) { this.events[event] = handler }
   onclose(handler) { this.closed = handler }
   onreconnecting(handler) { this.reconnectingHandler = handler }
@@ -78,14 +81,18 @@ class Hub {
     }
     return new Promise(resolve => {
       const finish = () => {
-        for (const id of ids) method === 'Subscribe' ? this.subscribed.add(id) : this.subscribed.delete(id)
-        resolve()
+        if (method === 'Subscribe') for (const id of ids) this.subscribed.add(id)
+        else if (method === 'Unsubscribe') for (const id of ids) this.subscribed.delete(id)
+        if (method === 'Snapshot') resolve(mock.snapshot.map(item => ({ ...item })))
+        else resolve()
       }
       if (method === 'Subscribe' && mock.holdSubscriptions) this.pendingInvokes.push(finish)
+      else if (method === 'Snapshot' && mock.holdSnapshots) this.pendingSnapshots.push(finish)
       else finish()
     })
   }
   finishInvoke() { this.pendingInvokes.shift()?.() }
+  finishSnapshot() { this.pendingSnapshots.shift()?.() }
 }
 export class HubConnectionBuilder {
   withUrl() { return this }
@@ -121,7 +128,7 @@ test.beforeEach(async ({ page }) => {
     if (path === '/src/realtime/hub.js') return route.fulfill({ contentType: 'text/javascript', body: hubJavaScript })
     if (path === '/signalr.js') return route.fulfill({ contentType: 'text/javascript', body: signalRStub })
     if (path === '/vue.js') return route.fulfill({ contentType: 'text/javascript', body: 'export const ref = value => ({ value })' })
-    if (path === '/src/api/http') return route.fulfill({ contentType: 'text/javascript', body: "export const TOKEN_KEY = 'scada_token'" })
+    if (path === '/src/api/http') return route.fulfill({ contentType: 'text/javascript', body: "export const readStoredToken = () => localStorage.getItem('scada_token') ?? ''" })
     return route.abort()
   })
   await page.goto('http://hub-recovery.test/')
@@ -130,7 +137,7 @@ test.beforeEach(async ({ page }) => {
     const hubUrl = '/src/realtime/hub.js', stubUrl = '/signalr.js'
     const api = await import(hubUrl), { mock } = await import(stubUrl)
     const h: RecoveryHarness = window.hubRecovery = {
-      api, mock, subscriptions: {}, pending: {}, disposers: {}, seen: {}, snapshots: [], closed: 0, alarms: 0,
+      api, mock, subscriptions: {}, pending: {}, disposers: {}, seen: {}, values: [], snapshots: [], closed: 0, alarms: 0,
       watch: () => {
         h.disposers.reconnected = api.onHubReconnected(() => { h.snapshots.push([...mock.connections.at(-1).subscribed]) })
         h.disposers.closed = api.onHubClosed(() => { h.closed++ })
@@ -166,7 +173,9 @@ test('terminal close retries once, restores only live tags and notifies snapshot
   expect((await state(page)).connections).toBe(1)
   await page.clock.runFor(1)
   await recovered(page, 2, 1)
-  expect((await state(page)).calls[1]).toEqual([{ method: 'Subscribe', ids: [12, 13] }])
+  expect((await state(page)).calls[1]).toEqual([
+    { method: 'Subscribe', ids: [12, 13] }, { method: 'Snapshot', ids: [12, 13] }
+  ])
   expect((await state(page)).snapshots).toEqual([[12, 13]])
   await page.evaluate(() => {
     window.hubRecovery.mock.connections[1].emit('values', [{ tagId: 12 }])
@@ -191,7 +200,8 @@ test('automatic reconnect restores current refs, isolates callbacks and waits fo
   await page.evaluate(() => { window.hubRecovery.mock.connections[0].finishInvoke() })
   await recovered(page, 1, 1)
   expect((await state(page)).calls[0]).toEqual([
-    { method: 'Subscribe', ids: [21, 22] }, { method: 'Subscribe', ids: [22] }
+    { method: 'Subscribe', ids: [21, 22] }, { method: 'Subscribe', ids: [22] },
+    { method: 'Snapshot', ids: [22] }
   ])
   expect((await state(page)).snapshots).toEqual([[22]])
 })
@@ -333,7 +343,9 @@ test('a new consumer starts immediately during retry delay without leaving a sec
     await h.subscribe('popup', [81, 82])
   })
   await recovered(page, 2, 1)
-  expect((await state(page)).calls[1]).toEqual([{ method: 'Subscribe', ids: [81, 82] }])
+  expect((await state(page)).calls[1]).toEqual([
+    { method: 'Subscribe', ids: [81, 82] }, { method: 'Snapshot', ids: [81, 82] }
+  ])
   await page.clock.runFor(60000)
   expect((await state(page)).connections).toBe(2)
 })
@@ -360,6 +372,11 @@ test('references changed during recovery converge before snapshots and shared co
     const h = window.hubRecovery; h.mock.connections[0].finishInvoke(); await h.pending.new
   })
   await recovered(page, 1, 1)
+  expect((await state(page)).calls[0]).toEqual([
+    { method: 'Subscribe', ids: [91, 92] }, { method: 'Subscribe', ids: [91, 92] },
+    { method: 'Unsubscribe', ids: [91] }, { method: 'Subscribe', ids: [93] },
+    { method: 'Snapshot', ids: [92, 93] }
+  ])
   expect((await state(page)).snapshots).toEqual([[92, 93]])
 })
 
@@ -405,9 +422,65 @@ test('automatic reconnect racing start completion does not stop the current conn
   expect(await page.evaluate(() => window.hubRecovery.mock.connections[0].stopCalls)).toBe(0)
   await page.evaluate(() => { window.hubRecovery.mock.connections[0].reconnected() })
   await recovered(page, 1, 0)
+  // 首次成功恢复前从未连通过：按首次连接处理，只恢复订阅，不发快照对齐。
   expect((await state(page)).calls[0]).toEqual([{ method: 'Subscribe', ids: [111] }])
   await page.evaluate(() => {
     const hub = window.hubRecovery.mock.connections[0]; hub.reconnecting(); hub.reconnected()
   })
   await recovered(page, 1, 1)
+  expect((await state(page)).calls[0]).toEqual([
+    { method: 'Subscribe', ids: [111] },
+    { method: 'Subscribe', ids: [111] }, { method: 'Snapshot', ids: [111] }
+  ])
+})
+
+test('reconnect aligns timestamped snapshot before buffered increments and late old messages cannot roll time back', async ({ page }) => {
+  await page.evaluate(async () => {
+    const h = window.hubRecovery; h.watch()
+    await h.subscribe('main', [121, 122])
+    await h.api.subscribeTags([121, 122], value => { h.values.push({ tagId: value.tagId, ts: value.ts, value: value.value }) })
+    h.mock.connections[0].emit('values', [{ tagId: 121, ts: 1000, value: 1, quality: 'Good' }])
+  })
+  expect(await page.evaluate(() => window.hubRecovery.values)).toEqual([{ tagId: 121, ts: 1000, value: 1 }])
+
+  await page.evaluate(() => {
+    const h = window.hubRecovery, hub = h.mock.connections[0]
+    h.mock.holdSnapshots = true
+    h.mock.snapshot = [
+      { tagId: 121, ts: 3000, value: 30, quality: 'Good' },
+      { tagId: 122, ts: 2500, value: 25, quality: 'Good' }
+    ]
+    hub.reconnecting()
+    // 旧传输在重连握手期间迟到的消息：时间更早，必须丢弃。
+    hub.emit('values', [{ tagId: 121, ts: 500, value: -1, quality: 'Good' }])
+    hub.reconnected()
+  })
+  await expect.poll(async () => (await state(page)).calls[0].at(-1)).toEqual({ method: 'Snapshot', ids: [121, 122] })
+  expect(await state(page)).toMatchObject({ state: 'reconnecting', snapshots: [] })
+
+  await page.evaluate(() => {
+    const h = window.hubRecovery, hub = h.mock.connections[0]
+    // 快照请求在途时到达的增量：先缓存，等快照对齐后再按时间戳过滤放行。
+    hub.emit('values', [
+      { tagId: 121, ts: 2000, value: 20, quality: 'Good' },
+      { tagId: 121, ts: 3500, value: 35, quality: 'Good' },
+      { tagId: 122, ts: 2500, value: 25, quality: 'Good' }
+    ])
+    hub.finishSnapshot()
+  })
+  await recovered(page, 1, 1)
+  // 订阅数回到重连前的原值，快照先于缓冲增量生效；早于快照水位的增量与等时重复被丢弃。
+  expect(await page.evaluate(() => [...window.hubRecovery.mock.connections[0].subscribed].sort((a, b) => a - b))).toEqual([121, 122])
+  expect(await page.evaluate(() => window.hubRecovery.values)).toEqual([
+    { tagId: 121, ts: 1000, value: 1 },
+    { tagId: 121, ts: 3000, value: 30 },
+    { tagId: 122, ts: 2500, value: 25 },
+    { tagId: 121, ts: 3500, value: 35 }
+  ])
+
+  // 重连完成后旧连接又迟到一条更早的消息，同样不能让时间回退。
+  await page.evaluate(() => {
+    window.hubRecovery.mock.connections[0].emit('values', [{ tagId: 121, ts: 1500, value: -5, quality: 'Good' }])
+  })
+  expect(await page.evaluate(() => window.hubRecovery.values.map(item => item.ts))).toEqual([1000, 3000, 2500, 3500])
 })

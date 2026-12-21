@@ -1,0 +1,12 @@
+{
+  "siteName": "一厂 1 号线",
+  "siteConfigLocation": "D:\\scada\\data\\appsettings.Site.json",
+  "credentialCustodian": "自动化科 张三（JWT 密钥 / 备份口令 / 报表签名证书口令）",
+  "driverPackages": "仅内置协议；外部驱动插件 D:\\scada\\drivers + DriverPluginAllowSha256 清单在自动化科",
+  "gatewayIdentity": "网关 #2；GatewayAgent 本地配置与令牌在网关本机 D:\\scada-gateway\\data",
+  "databases": "config.db / runtime.db / history 均随完整备份恢复",
+  "archiveDirectories": "reports 随备份；backups 本机目录与异地 NAS 需在目标机重建；opc-pki 随备份",
+  "licenseHandling": "换机后取新机器码，由采购联系人重新签发激活码；同机恢复沿用 license.json",
+  "lastReviewedAt": "2026-12-20",
+  "notes": "把本文件放在备份包旁（或数据目录），Scada.BackupTool drill/restore 会自动读取。"
+}

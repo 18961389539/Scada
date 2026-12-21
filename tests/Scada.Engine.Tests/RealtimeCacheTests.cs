@@ -86,6 +86,63 @@ public sealed class RealtimeCacheTests
     }
 
     [Fact]
+    public void CacheRejectsPreviousGenerationAndDuplicatesButAllowsSequenceGaps()
+    {
+        var tag = new Tag { Id = 5, Kind = TagKind.Physical, DataType = TagDataType.Float, Unit = "MPa", CalculationRevision = 4 };
+        var cache = new RealtimeCache(new Snapshot(tag));
+        var oldGeneration = SourceGeneration.Next();
+        var newGeneration = SourceGeneration.Next();
+        Assert.True(newGeneration > oldGeneration);
+
+        cache.Set(TagValueFactory.DevicePoint(tag, 3, newGeneration, 1, 22, TagQuality.Good, ConfigLoadedAt + 100));
+        // 上一代迟到值：采样时间与序号都更大也不能覆盖新代次的当前值。
+        cache.Set(TagValueFactory.DevicePoint(tag, 3, oldGeneration, 999, 11, TagQuality.Good, ConfigLoadedAt + 200));
+        Assert.Equal(22, cache.Get(5)!.Value);
+        Assert.Equal(newGeneration, cache.Get(5)!.SourceGeneration);
+
+        // 序号跳号合法（1 → 7）。
+        cache.Set(TagValueFactory.DevicePoint(tag, 3, newGeneration, 7, 23, TagQuality.Good, ConfigLoadedAt + 150));
+        Assert.Equal(23, cache.Get(5)!.Value);
+        Assert.Equal(7, cache.Get(5)!.Sequence);
+
+        // 旧序号与同序号旧时间/重复样本都不覆盖。
+        cache.Set(TagValueFactory.DevicePoint(tag, 3, newGeneration, 3, 30, TagQuality.Good, ConfigLoadedAt + 160));
+        cache.Set(TagValueFactory.DevicePoint(tag, 3, newGeneration, 7, 31, TagQuality.Good, ConfigLoadedAt + 150));
+        Assert.Equal(23, cache.Get(5)!.Value);
+
+        // 配置修订变化导致的读取降级仍保留来源、代次与序号。
+        cache.Set(TagValueFactory.DevicePoint(tag, 3, newGeneration, 8, 24, TagQuality.Good, ConfigLoadedAt + 300));
+        tag.CalculationRevision = 5;
+        var degraded = cache.Get(5)!;
+        Assert.Equal(TagQuality.Uncertain, degraded.Quality);
+        Assert.Equal("device:3", degraded.Source);
+        Assert.Equal(newGeneration, degraded.SourceGeneration);
+        Assert.Equal(8, degraded.Sequence);
+    }
+
+    [Fact]
+    public void ConstantValueStaysFreshWhileSamplingAdvancesAndExpiresAfterSamplingFreezes()
+    {
+        var device = new Device { Id = 1, PollIntervalMs = 1000 };
+        var tag = new Tag { Id = 6, DeviceId = 1, DataType = TagDataType.Float, ScanRateMs = 1000 };
+        var start = 1_000_000L;
+        TagValue current = default!;
+        // 温度保持恒定 10 分钟：值、质量、文本全部相同，只有采样时间戳随每次采样推进。
+        for (var second = 0; second <= 600; second++)
+            current = new TagValue(6, 25.0, TagQuality.Good, start + second * 1000L);
+
+        var now = start + 600_000;
+        Assert.False(TagFreshness.IsStale(current, now, tag, device));
+        Assert.Equal(TagQuality.Good, TagFreshness.Apply(current, now, tag, device).Quality);
+
+        // 之后冻结采样：缓存里仍是同一份样本，超过 TagFreshness 的过期窗口即标为过期。
+        var frozenAt = current.Ts;
+        var staleAfter = TagFreshness.StaleAfterMs(tag, device);
+        Assert.True(TagFreshness.IsStale(current, frozenAt + staleAfter + 1, tag, device));
+        Assert.Equal(TagQuality.Bad, TagFreshness.Apply(current, frozenAt + staleAfter + 1, tag, device).Quality);
+    }
+
+    [Fact]
     public void SnapshotAndGetManyAgreeWithGet()
     {
         var cache = new RealtimeCache(new Snapshot(new Tag { Id = 1, Kind = TagKind.Calculated, CalculationRevision = 1 }));

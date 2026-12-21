@@ -21,7 +21,11 @@ public sealed record OeeThresholdsRequest(OeeThresholds Thresholds, long Revisio
 public sealed record OeeRollupRebuildRequest(int Days);
 public sealed record ProductionLineRequest(string Name, int AreaId, string? Description, int? StateTagId, string? StateMapJson,
     int? GoodCountTagId, int? RejectCountTagId, int? TotalCountTagId, int? ProductId,
-    double IdealCycleSec, double? RatedUnitsPerHour, double? TargetUnitsPerHour, bool Enabled, long Revision = 0);
+    double IdealCycleSec, double? RatedUnitsPerHour, double? TargetUnitsPerHour, bool Enabled, long Revision = 0,
+    bool? StateMapStrict = null, int? StateFreshnessSec = null, int? CountFreshnessSec = null, long? CounterModulus = null);
+public sealed record CounterResetRequest(int LineId, string? Note, long? Ts = null);
+public sealed record CounterResetView(long Id, int LineId, string? LineName, long DeclaredTs, string DeclaredBy, string? Note, long? ConsumedTs, double? PrevValue, double? NewValue);
+public sealed record CounterEventView(long Id, int LineId, string? LineName, long Ts, string Counter, string Kind, double PrevValue, double CurValue, double Delta, string? Note);
 public sealed record ProductionProductRequest(string Name, string? Code, int? AreaId, double IdealCycleSec, double? RatedUnitsPerHour, string? Description, long Revision = 0);
 public sealed record ProductionShiftRequest(string Name, int AreaId, int StartMinute, int EndMinute, int Days, bool Enabled, long Revision = 0);
 public sealed record DowntimeReasonRequest(string Code, string Name, int? AreaId, OeeLossCategory Category, bool IsPlanned, bool Enabled, long Revision = 0);
@@ -258,6 +262,43 @@ public static class OeeEndpoints
             return Results.Ok(row);
         }).RequireControlSession();
 
+        // 计数器复位声明：操作员声明复位后，采集器在下一拍计数下降时按复位事件核算（新值即复位后产量）。
+        group.MapPost("/counters/reset", async (CounterResetRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        {
+            await using var db = await f.CreateDbContextAsync(ct);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var line = await db.ProductionLines.AsNoTracking().SingleOrDefaultAsync(x => x.Id == r.LineId, ct);
+            if (line is null) return Results.NotFound();
+            if (!(await http.GetAccessAsync()).Has(Permission.Control, line.AreaId)) return await Audit.ForbidAsync(http, "声明计数复位", "无该区域的控制权限", "OeeCounterReset", null);
+            var now = ScadaTime.NowMs();
+            var declaredTs = r.Ts ?? now;
+            if (declaredTs > now + 60_000) return EndpointHelpers.BadRequest("复位声明时间不能晚于当前时间");
+            var row = new OeeCounterReset
+            {
+                LineId = r.LineId, DeclaredTs = declaredTs, DeclaredBy = http.User.GetUserName(), Note = Trunc(r.Note, 500)
+            };
+            runtime.OeeCounterResets.Add(row);
+            runtime.OperationLogs.Add(Audit.Change(http, $"声明计数复位 产线{line.Name}", "OeeCounterReset", null, null, new { r.LineId, declaredTs, row.Note }));
+            await db.SaveChangesAsync(ct);
+            await runtime.SaveChangesAsync(ct);
+            return Results.Ok(CounterResetViewOf(row, line.Name));
+        }).RequireControlSession();
+        group.MapGet("/counters/events", async (long? from, long? to, int? lineId, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var now = ScadaTime.NowMs();
+            var toMs = to ?? now; var fromMs = from ?? toMs - OeeService.DayMs;
+            if (fromMs >= toMs || (double)toMs - fromMs > MaxRangeMs) return EndpointHelpers.BadRequest("请选择有效且不超过 366 天的时间范围");
+            await using var db = await f.CreateDbContextAsync(ct);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var lines = (await db.ProductionLines.AsNoTracking().ToListAsync(ct)).Where(x => access.Has(Permission.View, x.AreaId)).ToDictionary(x => x.Id);
+            var lineIds = lines.Keys.ToArray();
+            var q = runtime.OeeCounterEvents.AsNoTracking().Where(x => lineIds.Contains(x.LineId) && x.Ts >= fromMs && x.Ts < toMs);
+            if (lineId is int l) q = q.Where(x => x.LineId == l);
+            var rows = await q.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id).Take(1000).ToListAsync(ct);
+            return Results.Ok(rows.Select(x => new CounterEventView(x.Id, x.LineId, lines.GetValueOrDefault(x.LineId)?.Name, x.Ts, x.Counter, x.Kind, x.PrevValue, x.CurValue, x.Delta, x.Note)));
+        }).Produces<List<CounterEventView>>();
+
         // 产量修正留痕：交班时需要能回看某笔修正的产线、修正量、原因、操作人与影响时段。
         group.MapGet("/corrections", async (long? from, long? to, int? lineId, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -284,7 +325,7 @@ public static class OeeEndpoints
             if (filter.Error is not null) return filter.Error;
             var th = (await oee.GetThresholdsAsync(ct)).Thresholds;
             return Results.Ok(await oee.AnalyzeAsync(filter.From, filter.To, filter.LineIds, productId, shiftId, ScadaTime.NowMs(), th, ct));
-        });
+        }).WithQueryBudget(QueryBudgetLane.Mes);
         group.MapGet("/export", async (string? format, string? from, string? to, int? areaId, int? lineId, int? productId, int? shiftId,
             HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeService oee, Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> options, CancellationToken ct) =>
         {
@@ -312,7 +353,11 @@ public static class OeeEndpoints
             await runtime.SaveChangesAsync(ct);
             var fileName = $"oee-{DateTime.UtcNow:yyyyMMddHHmmss}.{(pdf ? "pdf" : "xlsx")}";
             return Results.File(bytes, pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
-        });
+        }).WithQueryBudget(QueryBudgetLane.Export)
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
         group.MapGet("/shift-timezone", (ShiftTimeZoneService zones) => Results.Ok(zones.Get()));
         group.MapPut("/shift-timezone", async (ShiftTimeZoneRequest request, HttpContext http, ShiftTimeZoneService zones, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -395,6 +440,10 @@ public static class OeeEndpoints
     {
         if (string.IsNullOrWhiteSpace(r.Name)) return EndpointHelpers.BadRequest("名称不能为空");
         if (r.IdealCycleSec <= 0 && r.RatedUnitsPerHour is not > 0) return EndpointHelpers.BadRequest("须设置理想节拍或额定产量");
+        if (r.StateFreshnessSec is < 0 or > 86400 || r.CountFreshnessSec is < 0 or > 86400)
+            return EndpointHelpers.BadRequest("状态/计数新鲜度须为 0～86400 秒");
+        if (r.CounterModulus is long modulus && (modulus < 0 || modulus == 1))
+            return EndpointHelpers.BadRequest("计数器模须为 0 或 ≥2 的整数");
         await using var db = await f.CreateDbContextAsync(ct);
         var access = await http.GetAccessAsync();
         var action = $"{(id is null ? "新建" : "修改")}产线";
@@ -413,6 +462,10 @@ public static class OeeEndpoints
         row.GoodCountTagId = r.GoodCountTagId; row.RejectCountTagId = r.RejectCountTagId; row.TotalCountTagId = r.TotalCountTagId;
         row.ProductId = r.ProductId; row.IdealCycleSec = r.IdealCycleSec; row.RatedUnitsPerHour = r.RatedUnitsPerHour;
         row.TargetUnitsPerHour = r.TargetUnitsPerHour; row.Enabled = r.Enabled;
+        if (r.StateMapStrict is bool strictMode) row.StateMapStrict = strictMode;
+        if (r.StateFreshnessSec is int stateFresh) row.StateFreshnessSec = stateFresh;
+        if (r.CountFreshnessSec is int countFresh) row.CountFreshnessSec = countFresh;
+        if (r.CounterModulus is long counterModulus) row.CounterModulus = counterModulus;
         row.Revision = (row.Revision <= 0 ? 1 : row.Revision) + (id is null ? 0 : 1); if (id is null) row.Revision = 1;
         row.UpdatedTs = ScadaTime.NowMs(); row.UpdatedBy = http.User.GetUserName();
         await db.SaveChangesAsync(ct);
@@ -483,16 +536,19 @@ public static class OeeEndpoints
 
     private static object LineView(ProductionLine x, string? freezeReason = null) => new
     {
-        x.Id, x.Name, x.AreaId, x.Description, x.StateTagId, x.StateMapJson, x.GoodCountTagId, x.RejectCountTagId, x.TotalCountTagId,
+        x.Id, x.Name, x.AreaId, x.Description, x.StateTagId, x.StateMapJson, x.StateMapStrict, x.StateFreshnessSec, x.CountFreshnessSec, x.CounterModulus,
+        x.GoodCountTagId, x.RejectCountTagId, x.TotalCountTagId,
         x.ProductId, x.IdealCycleSec, x.RatedUnitsPerHour, x.TargetUnitsPerHour, x.Enabled, x.Revision, x.UpdatedTs, x.UpdatedBy,
         freezeReason
     };
+    private static CounterResetView CounterResetViewOf(OeeCounterReset x, string? lineName) =>
+        new(x.Id, x.LineId, lineName, x.DeclaredTs, x.DeclaredBy, x.Note, x.ConsumedTs, x.PrevValue, x.NewValue);
     private static object ProductView(ProductionProduct x) => new { x.Id, x.Name, x.Code, x.AreaId, x.IdealCycleSec, x.RatedUnitsPerHour, x.Description, x.Revision, x.UpdatedTs, x.UpdatedBy };
     private static object ShiftView(ProductionShift x) => new { x.Id, x.Name, x.AreaId, x.StartMinute, x.EndMinute, x.Days, x.Enabled, x.Revision, x.UpdatedTs, x.UpdatedBy };
     private static object ReasonView(DowntimeReason x) => new { x.Id, x.Code, x.Name, x.AreaId, category = x.Category.ToString(), x.IsPlanned, x.Enabled, x.Revision, x.UpdatedTs, x.UpdatedBy };
     private static object DowntimeView(DowntimeEvent e, string? lineName) => new
     {
-        e.Id, e.LineId, lineName, startTs = e.StartTs, endTs = e.EndTs, e.ReasonId, state = e.State.ToString(), e.Source,
+        e.Id, e.LineId, lineName, startTs = e.StartTs, endTs = e.EndTs, e.ReasonId, state = e.State.ToString(), e.Source, e.RawCode,
         e.AlarmEventId, e.Note, e.Confirmed, e.CreatedBy, e.CreatedTs, e.UpdatedBy, e.UpdatedTs
     };
     private static async Task<IResult?> RequireTagConfigureAsync(HttpContext http, ConfigDbContext db, string action, IEnumerable<int?> tagIds)

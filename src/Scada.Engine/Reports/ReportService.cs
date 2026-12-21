@@ -57,6 +57,10 @@ public sealed class ReportService
     public Task<IReadOnlyList<HistorySeries>> RawAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default) =>
         _store.QueryRawAsync(tagIds, from, to, cancellationToken);
 
+    /// <summary>小时聚合最近一次写入时间（UTC 毫秒）；未落库或旧后端返回 null。</summary>
+    public Task<long?> LatestAggregateUpdatedTsAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default) =>
+        _store.GetAggregateUpdatedTsAsync(tagIds, from, to, HistoryResolution.Hour, cancellationToken);
+
     public async Task<ReportResult> BuildAsync(
         string type,
         IReadOnlyCollection<int> tagIds,

@@ -1,5 +1,5 @@
 <template>
-  <div class="page page--fill">
+  <div class="page page--fill" :data-presence="pagePresence">
     <div class="panel">
       <div class="toolbar">
         <el-select v-model="filterDevice" clearable filterable :placeholder="$t('tagsView.allDevices')" :aria-label="$t('tagsView.allDevices')" style="width: 180px" data-test="tag-filter-device">
@@ -50,7 +50,108 @@
       <el-alert v-if="batchProgress" :title="batchCancel ? $t('batchUx.stopping') : batchProgress" type="info" :closable="false" show-icon style="margin-bottom: 8px" data-test="tag-batch-progress" />
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
 
+      <!-- 大页（200/500 行）切换到可视区渲染：只挂载视口附近的行，DOM 行数不随页大小增长 -->
+      <div
+        v-if="virtualMode"
+        ref="virtualScrollRef"
+        v-loading="loading"
+        class="tags-virtual"
+        data-test="tags-table"
+        role="grid"
+        :aria-rowcount="tags.length"
+        @scroll.passive="onVirtualScroll"
+      >
+        <div class="tags-virtual-inner" role="presentation" :style="{ minWidth: `${virtualMinWidth}px` }">
+          <div class="tags-virtual-header" role="row" :style="{ gridTemplateColumns: virtualGridColumns }">
+            <div class="tv-cell tv-center" role="columnheader">
+              <el-checkbox
+                :model-value="allPageSelected"
+                :indeterminate="somePageSelected"
+                :disabled="!selectableTags.length"
+                @change="toggleAllPageEvent($event)"
+              />
+            </div>
+            <div v-if="showEngineering" class="tv-cell tv-num" role="columnheader">
+              <button type="button" class="tv-sort" data-test="tag-sort-id" @click="toggleVirtualSort('id')">
+                ID<span class="tv-sort-mark" aria-hidden="true">{{ virtualSortOrder('id') === 'ascending' ? '▲' : virtualSortOrder('id') === 'descending' ? '▼' : '' }}</span>
+              </button>
+            </div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.device') }}</div>
+            <div class="tv-cell" role="columnheader">
+              <button type="button" class="tv-sort" data-test="tag-sort-name" @click="toggleVirtualSort('name')">
+                {{ $t('tagsView.tagName') }}<span class="tv-sort-mark" aria-hidden="true">{{ virtualSortOrder('name') === 'ascending' ? '▲' : virtualSortOrder('name') === 'descending' ? '▼' : '' }}</span>
+              </button>
+            </div>
+            <div v-if="showEngineering" class="tv-cell" role="columnheader">{{ $t('tagsView.description') }}</div>
+            <div v-if="showEngineering" class="tv-cell" role="columnheader">{{ $t('tagsView.area') }}</div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.address') }}</div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.type') }}</div>
+            <div v-if="showEngineering" class="tv-cell tv-num" role="columnheader">{{ $t('tagsView.scaleOffset') }}</div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.unit') }}</div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.writable') }}</div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.storage') }}</div>
+            <div v-if="showEngineering" class="tv-cell tv-num" role="columnheader">{{ $t('tagsView.deadband') }}</div>
+            <div v-if="showEngineering" class="tv-cell tv-num" role="columnheader">{{ $t('tagsView.scanRate') }}</div>
+            <div class="tv-cell" role="columnheader">{{ $t('tagsView.actions') }}</div>
+          </div>
+          <div class="tags-virtual-canvas" role="rowgroup" :style="{ height: `${virtualWindow.totalHeight}px` }">
+            <div
+              v-for="(row, index) in visibleTags"
+              :key="row.id"
+              class="tags-virtual-row"
+              role="row"
+              :data-tag-id="row.id"
+              :style="{
+                gridTemplateColumns: virtualGridColumns,
+                transform: `translateY(${virtualWindow.offset + index * VIRTUAL_ROW_HEIGHT}px)`,
+                height: `${VIRTUAL_ROW_HEIGHT}px`
+              }"
+            >
+              <div class="tv-cell tv-center" role="gridcell">
+                <el-checkbox :model-value="selectedIds.has(row.id)" :disabled="!canSelect(row)" @change="toggleRowSelectEvent(row, $event)" />
+              </div>
+              <div v-if="showEngineering" class="tv-cell tv-num" role="gridcell">{{ row.id }}</div>
+              <div class="tv-cell tv-ellipsis" role="gridcell" :title="deviceName(row.deviceId)">{{ deviceName(row.deviceId) }}</div>
+              <div class="tv-cell" role="gridcell">
+                <div class="tv-ellipsis" :title="row.name">{{ row.name }}</div>
+                <router-link v-if="canConfigureTag(row)" :to="{ path: '/config/rules', query: { tagId: String(row.id) } }" class="tiny" data-test="tag-rules">{{ $t('tagsView.viewRules') }}</router-link>
+              </div>
+              <div v-if="showEngineering" class="tv-cell tv-ellipsis" role="gridcell" :title="row.description ?? ''">{{ row.description }}</div>
+              <div v-if="showEngineering" class="tv-cell tv-ellipsis" role="gridcell" :title="tagAreaLabel(row)">{{ tagAreaLabel(row) }}</div>
+              <div class="tv-cell" role="gridcell" :title="addressLabel(row)">
+                <div class="tv-ellipsis">{{ addressLabel(row) }}</div>
+                <div class="tiny muted tv-ellipsis">{{ tagAreaLabel(row) }}</div>
+              </div>
+              <div class="tv-cell tv-ellipsis" role="gridcell">{{ dataTypeLabels[row.dataType] }}</div>
+              <div v-if="showEngineering" class="tv-cell tv-num" role="gridcell">{{ formatValue(row.scale) }} / {{ formatValue(row.offset) }}</div>
+              <div class="tv-cell tv-ellipsis" role="gridcell">{{ row.unit }}</div>
+              <div class="tv-cell" role="gridcell">{{ row.writable ? $t('tagsView.yes') : $t('tagsView.no') }}</div>
+              <div class="tv-cell tv-ellipsis" role="gridcell">{{ archiveModeLabels[row.archiveMode] }}</div>
+              <div v-if="showEngineering" class="tv-cell tv-num" role="gridcell">{{ formatValue(row.deadband) }}</div>
+              <div v-if="showEngineering" class="tv-cell tv-num" role="gridcell">{{ row.kind === 'Physical' && row.scanRateMs ? `${row.scanRateMs} ms` : '—' }}</div>
+              <div class="tv-cell tv-actions" role="gridcell">
+                <div class="engineering-actions">
+                  <el-button link type="primary" v-if="canConfigureTag(row)" @click="openEdit(row)">{{ row.kind === 'Calculated' ? $t('tagsView.calculationDefinition') : row.kind === 'Derived' ? $t('tagsView.job') : $t('tagsView.edit') }}</el-button>
+                  <template v-if="row.kind === 'Physical' && canConfigureTag(row)">
+                    <el-dropdown v-if="rowMenuId === row.id" :ref="setRowMenuRef" trigger="click" @command="onRowMenuCommand" @visible-change="onRowMenuVisible">
+                      <el-button link data-test="tag-more">{{ $t('ux.tables.more') }}</el-button>
+                      <template #dropdown><el-dropdown-menu>
+                        <el-dropdown-item command="rules" data-test="tag-add-rule">{{ $t('tagsView.configureAlarms') }}</el-dropdown-item>
+                        <el-dropdown-item command="copy" data-test="tag-copy">{{ $t('tagsView.copy') }}</el-dropdown-item>
+                        <el-dropdown-item command="usage" data-test="tag-usage">{{ $t('tagUsage.title') }}</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided data-test="tag-delete">{{ $t('tagsView.delete') }}</el-dropdown-item>
+                      </el-dropdown-menu></template>
+                    </el-dropdown>
+                    <el-button v-else link data-test="tag-more" @click="openRowMenu(row)">{{ $t('ux.tables.more') }}</el-button>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
       <el-table
+        v-else
         ref="tableRef"
         v-loading="loading"
         :data="tags"
@@ -64,7 +165,8 @@
         @sort-change="onSortChange"
       >
         <template #empty>
-          <PageState v-if="loadError" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="load(true)" />
+          <PageState v-if="pagePresence === 'forbidden'" state="forbidden" compact />
+          <PageState v-else-if="loadError" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="load(true)" />
           <PageState v-else-if="filterDevice !== undefined || search.trim()" state="empty" :description="$t('listFilters.noMatches')" compact>
             <el-button link type="primary" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
           </PageState>
@@ -126,7 +228,7 @@
           </div></template>
         </el-table-column>
       </el-table>
-      <el-pagination v-model:current-page="page" :page-size="PAGE_SIZE" :total="tagTotal" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="tag-pagination" @current-change="clearSelection" />
+      <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="PAGE_SIZE_OPTIONS" :total="tagTotal" :pager-count="5" layout="total, sizes, prev, pager, next" hide-on-single-page data-test="tag-pagination" @current-change="clearSelection" @size-change="onPageSizeChange" />
     </div>
 
     <el-dialog
@@ -295,6 +397,8 @@ import { applyFieldErrors, clearFieldErrors, serverFormErrors, type FieldErrorMa
 import { positiveQueryId } from '../nav/query'
 import { focusFormError, useEditDialog } from '../composables/useEditDialog'
 import { useCatalogQuery } from '../composables/useCatalogQuery'
+import { useVirtualRows } from '../composables/useVirtualRows'
+import { derivePagePresence, isForbiddenError, useBrowserOnline } from '../composables/pagePresence'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import PageState from '../components/PageState.vue'
 import TagBatchDialog from '../components/tags/TagBatchDialog.vue'
@@ -308,6 +412,12 @@ import { confirmExcelImportPreview } from '../composables/importPreview'
 const auth = useAuthStore()
 const route = useRoute()
 const PAGE_SIZE = 100
+const PAGE_SIZE_OPTIONS = [100, 200, 500]
+// 超过该行数切换为可视区渲染（只挂载视口附近的行）；默认 100 行/页仍走 el-table，保持原有交互与用例选择器。
+const VIRTUAL_ROW_THRESHOLD = 120
+const VIRTUAL_ROW_HEIGHT = 48
+const rememberedPageSize = readLastNumber('tag-page-size')
+const pageSize = ref(rememberedPageSize != null && PAGE_SIZE_OPTIONS.includes(rememberedPageSize) ? rememberedPageSize : PAGE_SIZE)
 const devices = ref<Device[]>([])
 const tags = ref<Tag[]>([])
 const tagTotal = ref(0)
@@ -371,22 +481,95 @@ const displayedQuery = ref<{ deviceId?: number; search?: string } | null>(null)
 const requestedQuery = computed(() => ({ deviceId: appliedDeviceId.value, search: catalog.applied.value.search.trim() || undefined }))
 const pendingQuery = computed(() => catalog.pending.value || !!displayedQuery.value && JSON.stringify(displayedQuery.value) !== JSON.stringify(requestedQuery.value))
 const queryScope = computed(() => [displayedQuery.value?.deviceId ? deviceName(displayedQuery.value.deviceId) : '', displayedQuery.value?.search].filter(Boolean).join(' · ') || tr('configurationUx.all'))
-// 一次加载的唯一签名：筛选、页码、排序任一变化才发请求，watch 与手动刷新共用同一份去重依据。
-const requestKey = computed(() => JSON.stringify({ query: requestedQuery.value, page: page.value, sort: sortParam.value, order: orderParam.value }))
+// 一次加载的唯一签名：筛选、页码、每页条数、排序任一变化才发请求，watch 与手动刷新共用同一份去重依据。
+const requestKey = computed(() => JSON.stringify({ query: requestedQuery.value, page: page.value, pageSize: pageSize.value, sort: sortParam.value, order: orderParam.value }))
+// 大页（200/500 行）时按可视区渲染：只渲染滚动容器视口内的行，DOM 规模不随页大小增长。
+const virtualMode = computed(() => tags.value.length > VIRTUAL_ROW_THRESHOLD)
+const { containerRef: virtualScrollRef, window: virtualWindow, onScroll: onVirtualScroll, reset: resetVirtualScroll } =
+  useVirtualRows(() => tags.value.length, { rowHeight: VIRTUAL_ROW_HEIGHT, overscan: 6, fallbackViewportHeight: 560 })
+const visibleTags = computed(() => tags.value.slice(virtualWindow.value.start, virtualWindow.value.end))
+const selectedIds = computed(() => new Set(selected.value.map(tag => tag.id)))
+const selectableTags = computed(() => tags.value.filter(canSelect))
+const allPageSelected = computed(() => selectableTags.value.length > 0 && selectableTags.value.every(tag => selectedIds.value.has(tag.id)))
+const somePageSelected = computed(() => !allPageSelected.value && selectableTags.value.some(tag => selectedIds.value.has(tag.id)))
+function toggleRowSelect(tag: Tag, checked: boolean): void {
+  if (checked) {
+    if (!selectedIds.value.has(tag.id)) selected.value = [...selected.value, tag]
+  } else {
+    selected.value = selected.value.filter(item => item.id !== tag.id)
+  }
+}
+function toggleRowSelectEvent(tag: Tag, value: unknown): void { toggleRowSelect(tag, Boolean(value)) }
+function toggleAllPageEvent(value: unknown): void { toggleAllPage(Boolean(value)) }
+function toggleAllPage(checked: boolean): void {
+  if (checked) {
+    const existing = new Set(selected.value.map(tag => tag.id))
+    selected.value = [...selected.value, ...selectableTags.value.filter(tag => !existing.has(tag.id))]
+  } else {
+    const selectable = new Set(selectableTags.value.map(tag => tag.id))
+    selected.value = selected.value.filter(tag => !selectable.has(tag.id))
+  }
+}
+function onPageSizeChange(size: number): void {
+  pageSize.value = PAGE_SIZE_OPTIONS.includes(size) ? size : PAGE_SIZE
+  rememberNumber('tag-page-size', pageSize.value)
+  resetVirtualScroll()
+  if (page.value !== 1) page.value = 1
+}
+// 虚拟表头仅对 ID / 测点名两列提供排序，与 el-table 的 sortable="custom" 列保持一致。
+function virtualSortOrder(column: 'id' | 'name'): 'ascending' | 'descending' | null {
+  return sortKey.value === column ? sortOrder.value : null
+}
+function toggleVirtualSort(column: 'id' | 'name'): void {
+  const current = virtualSortOrder(column)
+  const next = current === 'ascending' ? 'descending' : current === 'descending' ? null : 'ascending'
+  onSortChange({ prop: column, order: next })
+}
+function tagAreaLabel(row: Tag): string {
+  return row.kind === 'Calculated' ? tr('tagsView.expression') : row.kind === 'Derived' ? tr('tagsView.calculationJobs') : areaLabels[row.area]
+}
+function setRowMenuRef(el: unknown): void {
+  if (el) rowMenuRef.value = el as DropdownInstance
+}
+const virtualGridColumns = computed(() => [
+  '44px',
+  ...(showEngineering.value ? ['64px'] : []),
+  '130px minmax(180px, 1.4fr)',
+  ...(showEngineering.value ? ['minmax(140px, 1fr)', '90px'] : []),
+  'minmax(150px, 1fr) 76px',
+  ...(showEngineering.value ? ['100px'] : []),
+  '70px 56px 90px',
+  ...(showEngineering.value ? ['60px', '90px'] : []),
+  '150px'
+].join(' '))
+const virtualMinWidth = computed(() => 44 + 130 + 180 + 150 + 76 + 70 + 56 + 90 + 150 + (showEngineering.value ? 64 + 140 + 90 + 100 + 60 + 90 : 0))
 const showEngineering = ref(false)
 const loading = ref(false)
 const loadError = ref('')
+const loadErrorForbidden = ref(false)
+// 浏览器恢复联网后补拉一次失败过的测点表；已应用的筛选/页码在 URL 里，草稿在 sessionStorage 里。
+const online = useBrowserOnline(() => { if (!disposed && loadError.value) void load(true) })
 const devicesError = ref('')
 const actionError = ref('')
 const usageCheckTag = ref<Tag | null>(null)
 // 加载、设备目录和操作错误统一交给状态条：单条原位展开，多条折叠，避免首屏被多条 alert 占满。
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
-  if (loadError.value) issues.push({ id: 'load', test: 'tags-load-error', level: 'error', message: loadError.value, detail: tr('configurationUx.loadHelp'), action: tr('common.retry'), actionTest: 'tags-load-retry' })
+  if (!online.value && tags.value.length) issues.push({ id: 'offline', test: 'tags-offline', level: 'warning', message: tr('pageState.offline') })
+  if (loadError.value) issues.push({ id: 'load', test: 'tags-load-error', level: 'error', message: loadError.value, detail: tags.value.length ? tr('pageState.staleRefresh') : tr('configurationUx.loadHelp'), action: tr('common.retry'), actionTest: 'tags-load-retry' })
   if (devicesError.value) issues.push({ id: 'devices', test: 'tags-devices-error', level: 'error', message: devicesError.value, detail: tr('configurationUx.loadHelp'), action: tr('common.retry'), actionTest: 'tags-devices-retry' })
   if (actionError.value) issues.push({ id: 'action', test: 'tags-action-error', level: 'error', message: actionError.value, action: usageCheckTag.value ? tr('common.retry') : undefined, actionTest: usageCheckTag.value ? 'tags-usage-retry' : undefined })
   return issues
 })
+// 统一存在态：空数据 / 失联 / 未授权 / 过期 / 加载（见 pagePresence.ts）。
+const pagePresence = computed(() => derivePagePresence({
+  loading: loading.value,
+  hasData: tags.value.length > 0,
+  error: loadError.value || undefined,
+  forbidden: loadErrorForbidden.value,
+  stale: !!loadError.value && tags.value.length > 0,
+  disconnected: !online.value
+}))
 function onStatusAction(id: string): void {
   if (id === 'load') void load(true)
   else if (id === 'devices') void loadDevices()
@@ -512,29 +695,33 @@ async function load(force = false): Promise<void> {
   try {
     const result = await tagApi.page({
       ...query,
-      skip: (requestedPage - 1) * PAGE_SIZE,
-      take: PAGE_SIZE,
+      skip: (requestedPage - 1) * pageSize.value,
+      take: pageSize.value,
       sort: sortParam.value,
       order: orderParam.value
     })
     if (version !== loadVersion) return
     tagTotal.value = result.total
-    const lastPage = Math.max(1, Math.ceil(result.total / PAGE_SIZE))
+    const lastPage = Math.max(1, Math.ceil(result.total / pageSize.value))
     if (!result.items.length && requestedPage > lastPage) {
       // 删掉当前页最后一条后会停在空页：回到最后一页，页码变化会重新触发一次加载。
       loadedKey = ''
       page.value = lastPage
       displayedQuery.value = query
       loadError.value = ''
+      loadErrorForbidden.value = false
       return
     }
     tags.value = result.items
+    resetVirtualScroll()
     displayedQuery.value = query
     loadedKey = key
     loadError.value = ''
+    loadErrorForbidden.value = false
   } catch (error) {
     if (version !== loadVersion) return
     loadError.value = errorMessage(error, tr('tagsView.failedLoadTags'))
+    loadErrorForbidden.value = isForbiddenError(error)
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -948,6 +1135,66 @@ onMounted(async () => { await Promise.all([loadDevices(), load()]) })
 .label-hint { color: var(--scada-text-muted); cursor: help; }
 .label-hint:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: 1px; border-radius: 50%; }
 .more-caret { margin-left: 4px; }
+
+/* 大页测点表的可视区渲染：固定表头 + 绝对定位行，DOM 只保留视口附近的行。 */
+.tags-virtual {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--scada-border);
+  border-radius: var(--scada-radius-sm);
+  background: var(--scada-panel);
+  font-size: 13px;
+}
+.tags-virtual-inner { position: relative; }
+.tags-virtual-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  align-items: center;
+  min-height: 36px;
+  background: var(--scada-panel-muted);
+  border-bottom: 1px solid var(--scada-border);
+  font-weight: 600;
+}
+.tags-virtual-header .tv-cell {
+  padding: 6px 8px;
+  color: var(--scada-text-secondary);
+}
+.tags-virtual-canvas { position: relative; }
+.tags-virtual-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  align-items: center;
+  border-bottom: 1px solid var(--scada-border);
+  will-change: transform;
+}
+.tags-virtual-row:hover { background: var(--scada-panel-hover); }
+.tv-cell { min-width: 0; padding: 2px 8px; }
+.tv-center { display: flex; justify-content: center; }
+.tv-num { text-align: right; font-variant-numeric: tabular-nums; }
+.tv-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-actions { overflow: visible; }
+.tv-actions .engineering-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; }
+.tv-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tv-sort:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: 2px; }
+.tv-sort-mark { font-size: 10px; color: var(--scada-primary); }
+.tags-virtual-row :deep(.el-checkbox) { height: auto; min-height: 0; margin: 0; }
+.tags-virtual-row :deep(.el-button.is-link) { min-height: 30px; padding: 2px 4px; }
 
 @media (max-width: 768px) {
   .tag-form :deep(.el-form-item__label) {

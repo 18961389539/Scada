@@ -15,10 +15,12 @@ namespace Scada.Engine.Control;
 public sealed record RecipeCheckRefusal(string Code, string Message);
 public sealed record RecipeLastDownload(int Id, int Version, long Ts);
 public sealed record RecipeParameterCheck(string Key, string Name, int TagId, string TagName, string? Unit, double Target, double? Current, double CurrentTolerance, long CheckedTs, IReadOnlyList<string> Refusals, bool DualApproval, IReadOnlyList<RecipeCheckRefusal>? RefusalItems = null, double? LastValue = null);
-public sealed record RecipeCheck(int RecipeId, int Version, bool DualApproval, IReadOnlyList<RecipeParameterCheck> Parameters, RecipeLastDownload? LastDownload = null)
+public sealed record RecipeCheck(int RecipeId, int Version, bool DualApproval, IReadOnlyList<RecipeParameterCheck> Parameters, RecipeLastDownload? LastDownload = null,
+    bool Staging = false, int? StagingApplyTagId = null, string? StagingApplyTagName = null, IReadOnlyList<RecipeCheckRefusal>? StagingApplyRefusals = null)
 {
-    public IEnumerable<string> Refusals => Parameters.SelectMany(p => p.Refusals.Select(r => $"{p.Name}：{r}"));
-    public bool Ok => Parameters.All(p => p.Refusals.Count == 0);
+    public IEnumerable<string> Refusals => Parameters.SelectMany(p => p.Refusals.Select(r => $"{p.Name}：{r}"))
+        .Concat((StagingApplyRefusals ?? []).Select(r => $"整组生效信号：{r.Message}"));
+    public bool Ok => Parameters.All(p => p.Refusals.Count == 0) && (StagingApplyRefusals?.Count ?? 0) == 0;
 }
 
 // 配方下发：整体预检查（全部参数通过才开始）→ 双人复核（按模板或参数测点策略，整批一次复核）→ 逐个经控制闭环写入并回读核对 →
@@ -71,8 +73,9 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
                 var results = Results(d);
                 foreach (var r in results.Where(x => x.Status == "pending")) r.Status = "skipped";
                 d.ResultsJson = JsonSerializer.Serialize(results, Json);
-                d.Status = d.Written > 0 || results.Any(x => x.Status is "done" or "unknown") ? RecipeDownloadStatus.PartiallyApplied : RecipeDownloadStatus.Failed;
-                d.EndedTs = ScadaTime.NowMs(); d.Message = Trim(prefix + Summary(results) + "；请核对现场后重新下发");
+                d.Status = d.Written > 0 || results.Any(x => x.Status is "done" or "unknown" or "staged") ? RecipeDownloadStatus.PartiallyApplied : RecipeDownloadStatus.Failed;
+                if (d.StagingApplyTagId is not null && d.StagingApplyStatus == "pending") d.StagingApplyStatus = "unknown";
+                d.EndedTs = ScadaTime.NowMs(); d.Message = Trim(prefix + Summary(results, d) + "；请核对现场后重新下发");
                 runtime.OperationLogs.Add(Audit(d.RequestedByUserId, "system", $"配方下发中断 {d.RecipeName} v{d.Version}", d.Message, d.Id));
             }
             await runtime.SaveChangesAsync(stoppingToken);
@@ -111,15 +114,33 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
     public async Task<RecipeCheck> CheckAsync(RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlActor actor, CancellationToken ct)
     {
         var values = Values(version).ToDictionary(x => x.Key, x => x.Value);
+        var parameters = Parameters(version, template);
+        var applyTagId = version.StagingApplyTagId;
+        var staging = applyTagId is int && parameters.Count > 0 && parameters.All(p => p.StagingTagId is int);
         var last = await LastDownloadAsync(recipe.Id, ct);
         var lastValues = new Dictionary<string, double>();
         if (last is not null)
             foreach (var result in Results(last))
-                if (result.Status is "done" or "unknown" && (result.ReadBack ?? result.Before) is double value)
+                if ((result.Status is "done" or "unknown" or "staged") && (result.ReadBack ?? result.Before) is double value)
                     lastValues[result.Key] = value;
         var list = new List<RecipeParameterCheck>();
         var checkedTs = ScadaTime.NowMs();
-        foreach (var p in Parameters(version, template))
+        var stagingDual = false;
+        List<RecipeCheckRefusal>? applyRefusals = null;
+        string? applyTagName = null;
+        if (staging)
+        {
+            var applyCheck = await commands.CheckAsync(applyTagId!.Value, 1, actor, ct);
+            applyTagName = applyCheck?.TagName ?? (config.TryGetTag(applyTagId.Value, out var at) ? at.Name : $"#{applyTagId.Value}");
+            applyRefusals = [];
+            if (applyCheck is null) applyRefusals.Add(new("staging.applyNotFound", $"测点 #{applyTagId.Value} 不存在"));
+            else
+            {
+                applyRefusals.AddRange(applyCheck.RefusalItems.Select(x => new RecipeCheckRefusal("staging." + x.Code, x.Message)));
+                stagingDual = applyCheck.DualApproval;
+            }
+        }
+        foreach (var p in parameters)
         {
             var refusals = new List<string>();
             var items = new List<RecipeCheckRefusal>();
@@ -135,13 +156,25 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
                 refusals.AddRange(check.Refusals);
                 items.AddRange(check.RefusalItems.Select(x => new RecipeCheckRefusal(x.Code, x.Message)));
             }
+            if (staging && p.StagingTagId is int stagingTagId)
+            {
+                var stageCheck = has ? await commands.CheckAsync(stagingTagId, target, actor, ct) : null;
+                if (has && stageCheck is null) Refuse("staging.notFound", $"暂存区测点 #{stagingTagId} 不存在");
+                if (stageCheck is not null)
+                {
+                    refusals.AddRange(stageCheck.Refusals.Select(x => $"暂存区：{x}"));
+                    items.AddRange(stageCheck.RefusalItems.Select(x => new RecipeCheckRefusal("staging." + x.Code, "暂存区：" + x.Message)));
+                    if (stageCheck.DualApproval) stagingDual = true;
+                }
+            }
             var tolerance = CurrentTolerance(p.TagId);
             list.Add(new(p.Key, p.Name, p.TagId, check?.TagName ?? (config.TryGetTag(p.TagId, out var t) ? t.Name : $"#{p.TagId}"),
                 p.Unit, target, check?.Current, tolerance, checkedTs, refusals, check?.DualApproval ?? false, items,
                 lastValues.TryGetValue(p.Key, out var lastValue) ? lastValue : null));
         }
-        return new(recipe.Id, version.Version, template.DualApproval || list.Any(x => x.DualApproval), list,
-            last is null ? null : new RecipeLastDownload(last.Id, last.Version, last.CreatedTs));
+        return new(recipe.Id, version.Version, template.DualApproval || stagingDual || list.Any(x => x.DualApproval), list,
+            last is null ? null : new RecipeLastDownload(last.Id, last.Version, last.CreatedTs),
+            staging, staging ? applyTagId : null, applyTagName, applyRefusals);
     }
 
     private async Task<RecipeDownload?> LastDownloadAsync(int recipeId, CancellationToken ct)
@@ -275,6 +308,13 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
             download = await runtime.RecipeDownloads.AsNoTracking().SingleAsync(x => x.Id == downloadId);
             results = Results(download);
         }
+        foreach (var r in results)
+        {
+            r.ConfirmedBy ??= actor.UserName;
+            r.ApprovedBy = approvedBy;
+            r.Tolerance ??= CurrentTolerance(r.TagId);
+        }
+        var staged = download.StagingApplyTagId is int && results.Count > 0 && results.All(x => x.StagingTagId is int);
         var status = RecipeDownloadStatus.Completed; string? failure = null;
         try
         {
@@ -283,10 +323,70 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
             foreach (var r in results)
                 if (await commands.CheckAsync(r.TagId, r.Target, actor, CancellationToken.None) is not { } check) refusals.Add($"{r.Name}：测点不存在");
                 else refusals.AddRange(check.Refusals.Select(x => $"{r.Name}：{x}"));
+            if (staged)
+            {
+                if (await commands.CheckAsync(download.StagingApplyTagId!.Value, 1, actor, CancellationToken.None) is not { } applyCheck)
+                    refusals.Add($"整组生效信号：测点 #{download.StagingApplyTagId} 不存在");
+                else refusals.AddRange(applyCheck.Refusals.Select(x => $"整组生效信号：{x}"));
+                foreach (var r in results)
+                    if (await commands.CheckAsync(r.StagingTagId!.Value, r.Target, actor, CancellationToken.None) is not { } stageCheck)
+                        refusals.Add($"{r.Name}（暂存区）：测点 #{r.StagingTagId} 不存在");
+                    else refusals.AddRange(stageCheck.Refusals.Select(x => $"{r.Name}（暂存区）：{x}"));
+            }
             if (refusals.Count > 0)
             {
                 status = RecipeDownloadStatus.Failed; failure = "下发前复查未通过，未下发任何参数：" + string.Join("；", refusals);
                 foreach (var r in results) r.Status = "skipped";
+            }
+            else if (staged)
+            {
+                var n = 0;
+                foreach (var r in results)
+                {
+                    n++;
+                    if (ct.IsCancellationRequested) { status = RecipeDownloadStatus.Aborted; failure = $"在第 {n} 个参数之前中止"; break; }
+                    r.Before = cache.Get(r.TagId) is { Quality: TagQuality.Good } v ? v.Value : null;
+                    var commandId = Guid.NewGuid();
+                    r.CommandId = commandId.ToString();
+                    var result = await commands.SubmitAsync(new ControlSubmission(r.StagingTagId!.Value, r.Target, actor, ControlOrigin.Recipe,
+                        $"配方 {download.RecipeName} v{download.Version} 暂存参数 {r.Name}", Confirmed: true, RequestId: commandId, PreApproved: approvedBy is not null, ApprovedBy: approvedBy), CancellationToken.None);
+                    r.CommandId = (result.CommandId ?? commandId).ToString();
+                    r.CheckedTs = ScadaTime.NowMs();
+                    r.ReadBack = result.ReadBack;
+                    if (result.Success && !ReadBackMatches(r.TagId, r.Target, result.ReadBack))
+                        result = result with { Success = false, Outcome = GatewayCommandOutcome.Unknown, Message = $"暂存区回读值 {Fmt(result.ReadBack)} 与目标 {Fmt(r.Target)} 不一致" };
+                    if (result.Success) { r.Status = "staged"; r.Message = Trim(result.Message); download.Written++; }
+                    else
+                    {
+                        r.Status = result.Outcome == GatewayCommandOutcome.Unknown ? "unknown" : "failed";
+                        r.Message = Trim(result.Message); status = RecipeDownloadStatus.Failed;
+                        failure = $"暂存参数“{r.Name}”{(r.Status == "unknown" ? "结果未知" : "失败")}：{result.Message}";
+                    }
+                    await SaveAsync(downloadId, results, download.Written, null, null);
+                    if (status != RecipeDownloadStatus.Completed) break;
+                }
+                if (status == RecipeDownloadStatus.Completed)
+                {
+                    var applyCommandId = Guid.NewGuid();
+                    var applyResult = await commands.SubmitAsync(new ControlSubmission(download.StagingApplyTagId!.Value, 1, actor, ControlOrigin.Recipe,
+                        $"配方 {download.RecipeName} v{download.Version} 整组生效", Confirmed: true, RequestId: applyCommandId, PreApproved: approvedBy is not null, ApprovedBy: approvedBy), CancellationToken.None);
+                    download.StagingApplyCommandId = (applyResult.CommandId ?? applyCommandId).ToString();
+                    download.StagingApplyReadBack = applyResult.ReadBack;
+                    if (applyResult.Success && !ReadBackMatches(download.StagingApplyTagId.Value, 1, applyResult.ReadBack))
+                        applyResult = applyResult with { Success = false, Outcome = GatewayCommandOutcome.Unknown, Message = $"生效信号回读值 {Fmt(applyResult.ReadBack)} 与目标 1 不一致" };
+                    if (applyResult.Success)
+                    {
+                        download.StagingApplyStatus = "done"; download.StagingApplyMessage = Trim(applyResult.Message);
+                        foreach (var r in results.Where(x => x.Status == "staged")) { r.Status = "done"; r.Message = Trim("暂存区核对一致，整组生效信号已确认"); }
+                    }
+                    else
+                    {
+                        download.StagingApplyStatus = applyResult.Outcome == GatewayCommandOutcome.Unknown ? "unknown" : "failed";
+                        download.StagingApplyMessage = Trim(applyResult.Message);
+                        status = RecipeDownloadStatus.Failed;
+                        failure = $"整组生效信号{(download.StagingApplyStatus == "unknown" ? "结果未知" : "失败")}：{applyResult.Message}；参数已写入暂存区但未确认生效";
+                    }
+                }
             }
             else
             {
@@ -296,8 +396,11 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
                     n++;
                     if (ct.IsCancellationRequested) { status = RecipeDownloadStatus.Aborted; failure = $"在第 {n} 个参数之前中止"; break; }
                     r.Before = cache.Get(r.TagId) is { Quality: TagQuality.Good } v ? v.Value : null;
+                    var commandId = Guid.NewGuid();
+                    r.CommandId = commandId.ToString();
                     var result = await commands.SubmitAsync(new ControlSubmission(r.TagId, r.Target, actor, ControlOrigin.Recipe, $"配方 {download.RecipeName} v{download.Version} 参数 {r.Name}",
-                        Confirmed: true, PreApproved: approvedBy is not null, ApprovedBy: approvedBy), CancellationToken.None);
+                        Confirmed: true, RequestId: commandId, PreApproved: approvedBy is not null, ApprovedBy: approvedBy), CancellationToken.None);
+                    r.CommandId = (result.CommandId ?? commandId).ToString();
                     r.CheckedTs = ScadaTime.NowMs();
                     r.ReadBack = result.ReadBack;
                     if (result.Success && !ReadBackMatches(r.TagId, r.Target, result.ReadBack))
@@ -315,20 +418,56 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
         }
         catch (Exception ex) { status = RecipeDownloadStatus.Failed; failure = "配方下发异常：" + ex.Message; logger.LogError(ex, "配方 {Name} 下发异常", download.RecipeName); }
         foreach (var r in results.Where(x => x.Status == "pending")) r.Status = "skipped";
-        var touched = results.Any(x => x.Status is "done" or "unknown");
+        var touched = results.Any(x => x.Status is "done" or "unknown" or "staged");
         if (status is RecipeDownloadStatus.Failed or RecipeDownloadStatus.Aborted && touched) status = RecipeDownloadStatus.PartiallyApplied;
-        var message = status == RecipeDownloadStatus.Completed ? $"全部 {results.Count} 个参数已下发并回读一致"
-            : status == RecipeDownloadStatus.PartiallyApplied ? $"部分下发：{failure}；{Summary(results)}；现场处于新旧配方混合状态，请核对后处理（不会自动重发或回退）"
-            : failure;
+        var message = status == RecipeDownloadStatus.Completed
+            ? (staged ? $"全部 {results.Count} 个参数已写入暂存区核对一致，整组生效信号已确认" : $"全部 {results.Count} 个参数已下发并回读一致")
+            : status == RecipeDownloadStatus.PartiallyApplied
+                ? (staged
+                    ? $"部分下发：{failure}；{Summary(results, download)}；暂存区流程未确认整组生效，现场仍为原配方，请核对后处理（不会自动重发或回退）"
+                    : $"部分下发：{failure}；{Summary(results, download)}；现场处于新旧配方混合状态，请核对后处理（不会自动重发或回退）")
+                : failure;
         try
         {
-            await SaveAsync(downloadId, results, download.Written, status, message);
+            await SaveAsync(downloadId, results, download.Written, status, message, download);
             await using var runtime = await runtimeFactory.CreateDbContextAsync();
             runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"配方下发结束 {download.RecipeName} v{download.Version}", $"{Label(status)}：{message}", downloadId));
             await runtime.SaveChangesAsync();
         }
         finally { _running.TryRemove(downloadId, out var cts); cts?.Dispose(); }
     }
+
+    // 只读重新核对：读取当前实时值并记录核对人/时间，不改变原下发结果、不重发任何参数。
+    public async Task<RecipeDownload?> RecheckAsync(int downloadId, ControlActor actor, CancellationToken ct)
+    {
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        var d = await runtime.RecipeDownloads.SingleOrDefaultAsync(x => x.Id == downloadId, ct);
+        if (d is null) return null;
+        var results = Results(d);
+        var now = ScadaTime.NowMs();
+        foreach (var r in results)
+        {
+            var readTagId = r.Status == "staged" && r.StagingTagId is int stagingTagId ? stagingTagId : r.TagId;
+            var actual = cache.Get(readTagId) is { Quality: TagQuality.Good } value ? value.Value : (double?)null;
+            r.LatestReadBack = actual;
+            r.LatestCheckedTs = now;
+            r.LatestCheckedBy = actor.UserName;
+            var tolerance = Math.Max(r.Tolerance ?? CurrentTolerance(r.TagId), 1e-9 * Math.Abs(r.Target));
+            r.LatestMatches = actual is double readBack && Math.Abs(readBack - r.Target) <= tolerance;
+        }
+        d.ResultsJson = JsonSerializer.Serialize(results, Json);
+        if (d.StagingApplyTagId is int applyTagId && cache.Get(applyTagId) is { Quality: TagQuality.Good } applyValue)
+            d.StagingApplyReadBack = applyValue.Value;
+        runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"重新核对配方下发 #{downloadId}（只读，不重发）",
+            $"已读取 {results.Count} 个参数当前实读值，未重复下发任何参数", downloadId));
+        await runtime.SaveChangesAsync(ct);
+        return d;
+    }
+
+    // 整套配方是否已生效：完成（含整组生效）或人工核对关闭问题后才算生效；部分下发/结果未知在核实前不算生效。
+    public static bool IsEffective(RecipeDownload d) =>
+        d.Status == RecipeDownloadStatus.Completed
+        || (d.VerifyResolvedTs is not null && d.VerifyResult is RecipeVerifyResult.Matched or RecipeVerifyResult.Adjusted);
 
     // 下发链路已按编码后的原始值做同点回读比对；这里再按工程值核对一次（容差为一个原始量化单位）。
     private bool ReadBackMatches(int tagId, double target, double? readBack)
@@ -419,35 +558,56 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
         return (template, recipe, version);
     }
 
-    private static RecipeDownload New(RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlActor actor, RecipeCheck check) => new()
+    private RecipeDownload New(RecipeTemplate template, Recipe recipe, RecipeVersion version, ControlActor actor, RecipeCheck check)
     {
-        RecipeId = recipe.Id, RecipeName = recipe.Name, Version = version.Version, TemplateId = template.Id, AreaId = template.AreaId, Status = RecipeDownloadStatus.Pending,
-        RequestedByUserId = actor.UserId, RequestedBy = actor.UserName, CreatedTs = ScadaTime.NowMs(),
-        ResultsJson = JsonSerializer.Serialize(check.Parameters.Select(p => new RecipeParameterResult
+        var parameters = Parameters(version, template);
+        var staging = version.StagingApplyTagId is int && parameters.Count > 0 && parameters.All(p => p.StagingTagId is int);
+        var definitions = parameters.ToDictionary(p => p.Key);
+        return new()
         {
-            Key = p.Key, Name = p.Name, TagId = p.TagId, Target = p.Target, Before = p.Current,
-            Status = p.Refusals.Count > 0 ? "failed" : "pending", Message = p.Refusals.Count > 0 ? Trim(string.Join("；", p.Refusals)) : null
-        }).ToList(), Json)
-    };
+            RecipeId = recipe.Id, RecipeName = recipe.Name, Version = version.Version, TemplateId = template.Id, AreaId = template.AreaId, Status = RecipeDownloadStatus.Pending,
+            RequestedByUserId = actor.UserId, RequestedBy = actor.UserName, CreatedTs = ScadaTime.NowMs(),
+            StagingApplyTagId = staging ? version.StagingApplyTagId : null,
+            StagingApplyStatus = staging ? "pending" : null,
+            ResultsJson = JsonSerializer.Serialize(check.Parameters.Select(p => new RecipeParameterResult
+            {
+                Key = p.Key, Name = p.Name, TagId = p.TagId, Target = p.Target, Before = p.Current,
+                Tolerance = p.CurrentTolerance, ConfirmedBy = actor.UserName,
+                StagingTagId = staging && definitions.TryGetValue(p.Key, out var definition) ? definition.StagingTagId : null,
+                Status = p.Refusals.Count > 0 || !check.Ok ? "failed" : "pending",
+                Message = p.Refusals.Count > 0 ? Trim(string.Join("；", p.Refusals)) : !check.Ok ? Trim(string.Join("；", check.Refusals.Take(3))) : null
+            }).ToList(), Json)
+        };
+    }
 
-    private async Task SaveAsync(int id, List<RecipeParameterResult> results, int written, RecipeDownloadStatus? status, string? message)
+    private async Task SaveAsync(int id, List<RecipeParameterResult> results, int written, RecipeDownloadStatus? status, string? message, RecipeDownload? staging = null)
     {
         await using var runtime = await runtimeFactory.CreateDbContextAsync();
         var d = await runtime.RecipeDownloads.SingleAsync(x => x.Id == id);
         d.ResultsJson = JsonSerializer.Serialize(results, Json); d.Written = written;
+        if (staging is not null)
+        {
+            d.StagingApplyTagId = staging.StagingApplyTagId; d.StagingApplyCommandId = staging.StagingApplyCommandId;
+            d.StagingApplyReadBack = staging.StagingApplyReadBack; d.StagingApplyStatus = staging.StagingApplyStatus;
+            d.StagingApplyMessage = staging.StagingApplyMessage;
+        }
         if (status is RecipeDownloadStatus s) { d.Status = s; d.EndedTs = ScadaTime.NowMs(); d.Message = message is null ? null : Trim(message); }
         await runtime.SaveChangesAsync();
     }
 
-    private static string Summary(List<RecipeParameterResult> results)
+    private static string Summary(List<RecipeParameterResult> results, RecipeDownload? download = null)
     {
-        var done = results.Where(x => x.Status == "done").Select(x => $"{x.Name}（原值 {Fmt(x.Before)}→{Fmt(x.Target)}）").ToList();
+        var done = results.Where(x => x.Status is "done" or "staged").Select(x => $"{x.Name}（原值 {Fmt(x.Before)}→{Fmt(x.Target)}）").ToList();
+        var staged = results.Count(x => x.Status == "staged");
         var unknown = results.Where(x => x.Status == "unknown").Select(x => x.Name).ToList();
         var text = $"已写入 {done.Count}/{results.Count}";
+        if (staged > 0) text += $"（其中暂存区待生效 {staged} 个）";
         if (done.Count > 0) text += "：" + string.Join("、", done);
         if (unknown.Count > 0) text += $"；结果未知 {string.Join("、", unknown)}";
         var skipped = results.Count(x => x.Status is "skipped" or "failed");
         if (skipped > 0) text += $"；未写入 {skipped} 个";
+        if (download?.StagingApplyStatus is "failed" or "unknown")
+            text += $"；整组生效信号{(download.StagingApplyStatus == "unknown" ? "结果未知" : "失败")}";
         return text;
     }
 

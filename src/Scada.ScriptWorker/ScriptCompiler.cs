@@ -12,11 +12,13 @@ internal sealed record ScriptCompileResult(CompiledScript? Script, ScriptDiagnos
 /// 把用户方法体包进固定模板、编译、跑策略检查并写入缓存。
 /// 模板一变就必须提升 <see cref="CompileCache"/> 的 TemplateVersion，否则会命中用旧模板编出的产物。
 /// </summary>
-internal sealed class ScriptCompiler(IReadOnlyList<MetadataReference> references, CompileCache cache)
+internal sealed class ScriptCompiler(IReadOnlyList<MetadataReference> references, CompileCache cache, string executorVersion)
 {
-    public ScriptCompileResult Compile(string source, string? librarySource)
+    public ScriptCompileResult Compile(string source, string? librarySource, string policyVersion = "",
+        IReadOnlyCollection<string>? deniedTypes = null, IReadOnlyCollection<string>? deniedNamespaces = null)
     {
-        var key = CompileCache.Key(source, librarySource);
+        var effectivePolicy = string.IsNullOrWhiteSpace(policyVersion) ? "1" : policyVersion;
+        var key = CompileCache.Key(source, librarySource, effectivePolicy, executorVersion);
         if (cache.TryGet(key, out var cached)) return new(cached, new ScriptDiagnosticBag(), true);
         var body = string.IsNullOrEmpty(librarySource)
             ? "#line 1 \"script.cs\"\n" + source
@@ -46,7 +48,7 @@ internal sealed class ScriptCompiler(IReadOnlyList<MetadataReference> references
         var names = DiscoverOutputs(tree.GetRoot(), model, bag);
         // 策略检查不因编译错误而跳过：语法错误与"用了不该用的 API"常常同时出现，
         // 只报编译器消息会让人以为改语法就能过。
-        ScriptPolicy.Analyze(tree.GetRoot(), model, bag);
+        ScriptPolicy.Analyze(tree.GetRoot(), model, bag, deniedTypes, deniedNamespaces);
         using var image = new MemoryStream();
         using var pdb = new MemoryStream();
         if (bag.Messages.Count == 0)

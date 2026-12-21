@@ -15,6 +15,9 @@ using Scada.Engine.Reports;
 namespace Scada.Server.Reports;
 
 // 报表生成与归档：计算 → 渲染 Excel/PDF → 写入归档目录（只读属性 + SHA256）→ 追加 ReportRun（同周期版本号递增）→ 可选邮件入发件箱。
+public sealed class ReportRevisionException(string message) : Exception(message);
+
+// 报表生成与归档：计算 → 渲染 Excel/PDF → 写入归档目录（只读属性 + SHA256）→ 追加 ReportRun（同周期版本号递增）→ 可选邮件入发件箱。
 public sealed class ReportArchiveService(
     IDbContextFactory<ConfigDbContext> factory,
     IDbContextFactory<RuntimeDbContext> runtimeFactory,
@@ -22,30 +25,102 @@ public sealed class ReportArchiveService(
     AlarmNotificationDispatcher dispatcher,
     IOptions<ScadaSettings> options,
     ReportSigner signer,
-    ILogger<ReportArchiveService> logger)
+    ILogger<ReportArchiveService> logger,
+    IFactoryCalendar? calendar = null)
 {
     public string Root => Path.GetFullPath(options.Value.ReportsRoot);
     public TimeZoneInfo Zone => CalcJobEngine.ResolveZone(options.Value.ShiftTimeZone);
 
-    public async Task<ReportRun> GenerateAsync(ReportTemplate template, long at, string trigger, int? userId, string userName, CancellationToken ct)
+    public async Task<ReportRun> GenerateAsync(ReportTemplate template, long at, string trigger, int? userId, string userName, CancellationToken ct,
+        Action<int, string>? progress = null)
     {
         var (key, from, to) = ReportPeriods.Range(template.Period, template.ShiftStarts, at, Zone);
-        var table = await builder.BuildAsync(template, key, from, to, Zone, ct);
+        var dataCutoffTs = ScadaTime.NowMs();
+        var table = await builder.BuildAsync(template, key, from, to, Zone, ct, progress);
+        return (await PersistAsync(template, key, from, to, table, dataCutoffTs, trigger, userId, userName, ct, progress, null, "")).Run;
+    }
+
+    public async Task<ReportDiff> PreviewRevisionAsync(ReportRun baseRun, string? reason, CancellationToken ct,
+        Action<int, string>? progress = null)
+    {
+        var template = TemplateFromRun(baseRun);
+        var dataCutoffTs = ScadaTime.NowMs();
+        var table = await builder.BuildAsync(template, baseRun.PeriodKey, baseRun.FromTs, baseRun.ToTs, Zone, ct, progress);
+        return ReportDiffBuilder.Build(baseRun, table, reason ?? "", dataCutoffTs, calendar?.CalendarVersion ?? 0, baseRun.TemplateRevision, null);
+    }
+
+    public async Task<(ReportRun Run, ReportDiff Diff)> GenerateRevisionAsync(ReportRun baseRun, string reason, int? userId, string userName,
+        CancellationToken ct, Action<int, string>? progress = null)
+    {
+        var trimmed = reason?.Trim() ?? "";
+        if (trimmed.Length == 0) throw new ReportRevisionException("请填写修订理由");
+        if (trimmed.Length > 500) throw new ReportRevisionException("修订理由过长（最多 500 个字符）");
+        var template = TemplateFromRun(baseRun);
+        var dataCutoffTs = ScadaTime.NowMs();
+        var table = await builder.BuildAsync(template, baseRun.PeriodKey, baseRun.FromTs, baseRun.ToTs, Zone, ct, progress);
+        var (run, diff) = await PersistAsync(template, baseRun.PeriodKey, baseRun.FromTs, baseRun.ToTs, table, dataCutoffTs,
+            "revision", userId, userName, ct, progress, baseRun, trimmed);
+        return (run, diff!);
+    }
+
+    public static ReportTemplate TemplateFromRun(ReportRun run)
+    {
+        ReportTemplate? template = null;
+        try { template = JsonSerializer.Deserialize<ReportTemplate>(string.IsNullOrWhiteSpace(run.TemplateJson) ? "{}" : run.TemplateJson, ReportTemplates.Json); }
+        catch (JsonException) { }
+        if (template is null || string.IsNullOrWhiteSpace(template.ColumnsJson) || template.ColumnsJson == "[]")
+            throw new ReportRevisionException("原归档缺少模板快照，无法生成修订版");
+        template.Id = run.TemplateId;
+        template.Name = run.TemplateName;
+        template.AreaId = run.AreaId;
+        template.Revision = run.TemplateRevision;
+        return template;
+    }
+
+    private async Task<(ReportRun Run, ReportDiff? Diff)> PersistAsync(ReportTemplate template, string key, long from, long to, ReportTable table,
+        long dataCutoffTs, string trigger, int? userId, string userName, CancellationToken ct, Action<int, string>? progress,
+        ReportRun? revisionOf, string revisionReason)
+    {
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         for (var attempt = 0; ; attempt++)
         {
+            ct.ThrowIfCancellationRequested();
             var version = (await runtime.ReportRuns.Where(x => x.TemplateId == template.Id && x.PeriodKey == key).MaxAsync(x => (int?)x.Version, ct) ?? 0) + 1;
-            var label = $"v{version} · 模板版本 {template.Revision} · {(trigger == "schedule" ? "定时生成" : "手动生成：" + userName)}";
+            var calendarVersion = calendar?.CalendarVersion ?? 0;
+            var gapDurationMs = ReportDiffBuilder.GapDurationMs(table);
+            var aggregationProgress = ReportDiffBuilder.AggregationProgress(table);
+            ReportDiff? diff = null;
+            if (revisionOf is not null)
+            {
+                diff = ReportDiffBuilder.Build(revisionOf, table, revisionReason, dataCutoffTs, calendarVersion, template.Revision, version);
+                if (!diff.HasChanges) throw new ReportRevisionException("归档区间数据未发生变化，无需修订");
+            }
+            var label = $"v{version} · 模板版本 {template.Revision} · {(trigger == "schedule" ? "定时生成" : trigger == "revision" ? "修订版：" + userName : "手动生成：" + userName)}";
             // 文件名带随机后缀：库被还原或换库后目录中可能残留同名旧文件，绝不覆盖也不因此失败。
             var stem = $"{template.Id}_{Sanitize(key)}_v{version}_{Guid.NewGuid().ToString("N")[..8]}";
             var directory = Path.Combine(Root, template.Id.ToString()); Directory.CreateDirectory(directory);
             var xlsx = Path.Combine(directory, stem + ".xlsx"); var pdf = Path.Combine(directory, stem + ".pdf");
             if (File.Exists(xlsx) || File.Exists(pdf)) throw new IOException("归档文件已存在，拒绝覆盖");
             var locale = Scada.Server.Localization.Localizer.Normalize(options.Value.ReportLocale);
-            var xlsxBytes = ReportExcel.Render(table, label, Zone, locale); var pdfBytes = ReportPdf.Render(table, label, Zone, options.Value.ReportFontPath, locale);
-            var xlsxHash = Write(xlsx, xlsxBytes);
-            var pdfHash = Write(pdf, pdfBytes);
+            byte[] xlsxBytes, pdfBytes; string xlsxHash, pdfHash;
+            try
+            {
+                progress?.Invoke(92, "rendering");
+                ct.ThrowIfCancellationRequested();
+                xlsxBytes = ReportExcel.Render(table, label, Zone, locale); pdfBytes = ReportPdf.Render(table, label, Zone, options.Value.ReportFontPath, locale);
+                ct.ThrowIfCancellationRequested();
+                progress?.Invoke(96, "writing");
+                xlsxHash = Write(xlsx, xlsxBytes);
+                pdfHash = Write(pdf, pdfBytes);
+                ct.ThrowIfCancellationRequested();
+            }
+            catch
+            {
+                TryDelete(xlsx); TryDelete(pdf);
+                throw;
+            }
+            progress?.Invoke(98, "signing");
             // 数字签名与归档同一次写入；签名失败（证书不可用）不阻止归档，但记录原因并写审计，验证时显示“未签名”。
             string? xlsxSig = null, pdfSig = null, thumbprint = null, subject = null, signError = null; long? signedTs = null;
             if (signer.Enabled)
@@ -65,23 +140,32 @@ public sealed class ReportArchiveService(
                 PeriodKey = key, FromTs = from, ToTs = to, Version = version, Trigger = trigger, GeneratedBy = userName, GeneratedTs = ScadaTime.NowMs(),
                 TemplateJson = JsonSerializer.Serialize(template, ReportTemplates.Json), DataJson = JsonSerializer.Serialize(table, ReportTemplates.Json),
                 XlsxPath = ReportArchivePaths.Relativize(Root, xlsx), XlsxSha256 = xlsxHash, PdfPath = ReportArchivePaths.Relativize(Root, pdf), PdfSha256 = pdfHash,
-                XlsxSignature = xlsxSig, PdfSignature = pdfSig, SignerThumbprint = thumbprint, SignerSubject = subject, SignedTs = signedTs, SignatureError = signError
+                XlsxSignature = xlsxSig, PdfSignature = pdfSig, SignerThumbprint = thumbprint, SignerSubject = subject, SignedTs = signedTs, SignatureError = signError,
+                CalendarVersion = calendarVersion, DataCutoffTs = dataCutoffTs, GapDurationMs = gapDurationMs,
+                AggregationProgress = aggregationProgress, AggregationUpdatedTs = table.AggregateUpdatedTs,
+                RevisionOfRunId = revisionOf?.Id, RevisionReason = revisionReason,
+                RevisionDiffJson = diff is null ? "{}" : JsonSerializer.Serialize(diff, ReportTemplates.Json)
             };
             runtime.ReportRuns.Add(run);
             runtime.OperationLogs.Add(new OperationLog
             {
-                UserId = userId, UserName = userName, Ts = run.GeneratedTs, Action = $"生成报表：{template.Name} {key} v{version}", Result = signError is null ? (signedTs is null ? "成功（未启用签名）" : "成功，已签名") : $"成功，但{signError}",
-                TargetType = "ReportRun", Details = JsonSerializer.Serialize(new { templateId = template.Id, templateRevision = template.Revision, periodKey = key, version, trigger, xlsxSha256 = xlsxHash, pdfSha256 = pdfHash, signerThumbprint = thumbprint })
+                UserId = userId, UserName = userName, Ts = run.GeneratedTs,
+                Action = revisionOf is null ? $"生成报表：{template.Name} {key} v{version}" : $"修订报表：{template.Name} {key} v{version}（原 v{revisionOf.Version}）",
+                Result = signError is null ? (signedTs is null ? "成功（未启用签名）" : "成功，已签名") : $"成功，但{signError}",
+                TargetType = "ReportRun", Details = JsonSerializer.Serialize(new { templateId = template.Id, templateRevision = template.Revision, periodKey = key, version, trigger, xlsxSha256 = xlsxHash, pdfSha256 = pdfHash, signerThumbprint = thumbprint, calendarVersion, dataCutoffTs, gapDurationMs, aggregationProgress, revisionOfRunId = revisionOf?.Id, revisionReason })
             });
-            try { await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct); }
-            catch (DbUpdateException) when (attempt < 5)
+            try
+            {
+                await db.SaveChangesAsync(ct); await runtime.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException) when (attempt < 5 && !ct.IsCancellationRequested)
             {
                 // 并发生成撞上 (模板, 周期, 版本) 唯一约束：删掉本次文件，换下一个版本号重试。
-                db.ChangeTracker.Clear(); TryDelete(xlsx); TryDelete(pdf); continue;
+                db.ChangeTracker.Clear(); runtime.ChangeTracker.Clear(); TryDelete(xlsx); TryDelete(pdf); continue;
             }
             catch
             {
-                // 非并发异常（磁盘、权限、运行时库）也必须清掉本次已写文件，避免留下无记录的孤儿归档。
+                // 非并发异常（磁盘、权限、运行时库、取消）也必须清掉本次已写文件，避免留下无记录的孤儿归档。
                 TryDelete(xlsx); TryDelete(pdf);
                 throw;
             }
@@ -90,8 +174,9 @@ public sealed class ReportArchiveService(
                 await dispatcher.EnqueueReportAsync(run.Id, channelId, template.EmailRecipients, ct);
                 _ = Task.Run(async () => { try { await dispatcher.DrainAsync(CancellationToken.None); } catch (Exception ex) { logger.LogWarning(ex, "报表邮件投递失败"); } });
             }
+            progress?.Invoke(100, "completed");
             logger.LogInformation("已生成报表 {Template} {Period} v{Version}", template.Name, key, version);
-            return run;
+            return (run, diff);
         }
     }
 

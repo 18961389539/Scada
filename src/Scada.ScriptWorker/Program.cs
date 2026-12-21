@@ -26,21 +26,23 @@ if (inputHandle is null || outputHandle is null)
     Fatal("Scada.ScriptWorker must be started by the server: --in/--out pipe handles are missing.");
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 var roslynVersion = typeof(CSharpCompilation).Assembly.GetName().Version?.ToString() ?? "unknown";
+// 执行器版本：Worker 程序集内容标识，进入编译缓存键与执行记录；升级 Worker 后旧缓存自动失效。
+var executorVersion = typeof(ScriptPolicy).Assembly.ManifestModule.ModuleVersionId.ToString("N");
 var trustedAssemblies = (string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES");
 if (string.IsNullOrEmpty(trustedAssemblies))
     Fatal("ScriptWorker requires a framework-dependent deployment: TRUSTED_PLATFORM_ASSEMBLIES is unavailable (single-file or trimmed publish is unsupported).");
 var references = trustedAssemblies!.Split(Path.PathSeparator)
     .Append(typeof(ScriptContext).Assembly.Location).Where(File.Exists).Distinct().Select(path => MetadataReference.CreateFromFile(path)).ToArray();
 var cache = new CompileCache(ResolveCacheDirectory());
-var compiler = new ScriptCompiler(references, cache);
-WorkerLog.Write("info", $"start pid={Environment.ProcessId} protocol={ScriptProtocol.Version} runtime={Environment.Version} roslyn={roslynVersion} references={references.Length} cache={cache.Directory}");
+var compiler = new ScriptCompiler(references, cache, executorVersion);
+WorkerLog.Write("info", $"start pid={Environment.ProcessId} protocol={ScriptProtocol.Version} executor={executorVersion} runtime={Environment.Version} roslyn={roslynVersion} references={references.Length} cache={cache.Directory}");
 // 预热放在握手之前：宿主读握手时顺带把 Roslyn 的装配与 JIT 等掉，第一个业务请求不必再付这笔钱。
 WarmupCompilation();
 using var input = new AnonymousPipeClientStream(PipeDirection.In, inputHandle!);
 using var output = new AnonymousPipeClientStream(PipeDirection.Out, outputHandle!);
 // 第一帧必须是握手：宿主据此判断通道可用、版本是否匹配，而不是等到第一个请求超时。
 await ScriptFrames.WriteAsync(output,
-    JsonSerializer.SerializeToUtf8Bytes(new CSharpScriptHello(ScriptProtocol.Version, Environment.Version.ToString(), roslynVersion), json),
+    JsonSerializer.SerializeToUtf8Bytes(new CSharpScriptHello(ScriptProtocol.Version, Environment.Version.ToString(), roslynVersion, executorVersion), json),
     CancellationToken.None);
 while (true)
 {
@@ -76,6 +78,9 @@ async Task<CSharpScriptReply> HandleAsync(byte[] frame)
         if (request.ProtocolVersion != ScriptProtocol.Version)
             throw new WorkerRequestException(ScriptProtocol.ErrorProtocol,
                 $"脚本工作进程协议版本为 {ScriptProtocol.Version}，请求携带的版本为 {request.ProtocolVersion}，请把服务器和 ScriptWorker 从同一发布包重新部署。");
+        if (!string.IsNullOrEmpty(request.ExecutorVersion) && !string.Equals(request.ExecutorVersion, executorVersion, StringComparison.Ordinal))
+            throw new WorkerRequestException(ScriptProtocol.ErrorProtocol,
+                "脚本工作进程执行器版本与服务器不一致，请把服务器和 ScriptWorker 从同一发布包重新部署。");
         if (request.Operation == "warmup") return Warmup(request);
         if (request.Source is null || request.Source.Length is 0 or > CSharpScriptLimits.MaxSourceChars
             || request.LibrarySource?.Length > CSharpScriptLimits.MaxLibraryChars
@@ -83,24 +88,57 @@ async Task<CSharpScriptReply> HandleAsync(byte[] frame)
             throw new WorkerRequestException(ScriptProtocol.ErrorLimits, "脚本或输入超出限制。");
         if (request.Operation is not ("compile" or "run"))
             throw new WorkerRequestException(ScriptProtocol.ErrorProtocol, "未知操作。");
-        var compiled = compiler.Compile(request.Source, request.LibrarySource);
+        if (request.AuthorizedWriteTags is { } allowedWrites && (request.WritableTags ?? []).Any(id => !allowedWrites.Contains(id)))
+            throw new WorkerRequestException(ScriptProtocol.ErrorPolicy, "请求包含未在部署策略中授权的可写测点。");
+        var compiled = compiler.Compile(request.Source, request.LibrarySource, request.PolicyVersion, request.DeniedTypes, request.DeniedNamespaces);
         if (compiled.Script is null)
+        {
+            var policyRejected = compiled.Diagnostics.Messages.Any(message =>
+                message.Contains("outside the script sandbox", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("unsafe code", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("DllImport", StringComparison.OrdinalIgnoreCase));
             return new(request.Id, false, [], new(), new(), compiled.Diagnostics.Messages.ToArray(),
-                Spans: compiled.Diagnostics.Spans.ToArray(), ErrorDetail: new ScriptError(ScriptProtocol.ErrorCompile, "编译失败。"));
+                Spans: compiled.Diagnostics.Spans.ToArray(), ErrorDetail: new ScriptError(ScriptProtocol.ErrorCompile, "编译失败。"),
+                TerminationReason: policyRejected ? ScriptTerminationReasons.PolicyRejected : ScriptTerminationReasons.CompileError,
+                PolicyVersion: request.PolicyVersion, ExecutorVersion: executorVersion);
+        }
         if (request.Operation == "compile")
-            return new(request.Id, true, compiled.Script.Outputs, new(), new(), []);
-        return await ScriptRunner.RunAsync(request, compiled.Script,
-            (profile, command, timeoutMs, token) => SerialGateway.ExchangeAsync(request!.SerialProfiles, profile, command, timeoutMs, token),
+            return new(request.Id, true, compiled.Script.Outputs, new(), new(), [],
+                TerminationReason: ScriptTerminationReasons.Completed, PolicyVersion: request.PolicyVersion, ExecutorVersion: executorVersion);
+        var reply = await ScriptRunner.RunAsync(request, compiled.Script,
+            (profile, command, timeoutMs, token) =>
+            {
+                if (request.AuthorizedSerialProfiles is { } allowedSerials
+                    && !allowedSerials.Contains(profile, StringComparer.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"串口配置「{profile}」未在部署策略中授权。");
+                return SerialGateway.ExchangeAsync(request.SerialProfiles, profile, command, timeoutMs, token);
+            },
             execution);
+        return reply with
+        {
+            TerminationReason = reply.Success ? ScriptTerminationReasons.Completed : ScriptTerminationReasons.ScriptError,
+            PolicyVersion = request.PolicyVersion,
+            ExecutorVersion = executorVersion
+        };
     }
     catch (Exception exception)
     {
         var detail = ScriptRunner.Describe(exception);
         WorkerLog.Write("warn", $"request failed: {detail.Code} {detail.Message}");
+        var reason = detail.Code switch
+        {
+            ScriptProtocol.ErrorCanceled => ScriptTerminationReasons.Canceled,
+            ScriptProtocol.ErrorCompile => ScriptTerminationReasons.CompileError,
+            ScriptProtocol.ErrorLimits => ScriptTerminationReasons.Limits,
+            ScriptProtocol.ErrorProtocol => ScriptTerminationReasons.ProtocolError,
+            ScriptProtocol.ErrorPolicy => ScriptTerminationReasons.PolicyRejected,
+            _ => ScriptTerminationReasons.ScriptError
+        };
         return new(request?.Id ?? "", false, [], new(), new(), [], detail.Message,
             Spans: detail.File is not null && detail.Line is { } errorLine ? new[] { ScriptRunner.FailureSpan(detail, errorLine) } : null,
             SerialUses: execution.Context?.Snapshot().SerialUses,
-            ErrorDetail: detail);
+            ErrorDetail: detail, TerminationReason: reason,
+            PolicyVersion: request?.PolicyVersion ?? "", ExecutorVersion: executorVersion);
     }
 }
 

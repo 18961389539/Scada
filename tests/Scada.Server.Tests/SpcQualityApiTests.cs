@@ -127,6 +127,150 @@ public sealed class SpcQualityApiTests : IClassFixture<AuthorizationTests.Site>
         var view = await Json(await admin.GetAsync($"/api/spc/charts/{chartId}"));
         Assert.NotEqual(JsonValueKind.Null, view.GetProperty("limitsEstablishedTs").ValueKind);
         Assert.False(view.GetProperty("limitsProvisional").GetBoolean());
+        await using (var runtime = await Runtime().CreateDbContextAsync())
+        {
+            var baseline = Assert.Single(runtime.SpcBaselines.Where(x => x.ChartId == chartId));
+            Assert.Equal(45, baseline.SubgroupCount);
+            Assert.Equal(1, baseline.Revision);
+        }
+    }
+
+    [Fact]
+    public async Task PerNewSampleDeduplicatesFrozenFrameAndAcceptsSameValueNewSamples()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var body = new
+        {
+            name = Unique("SPC-NEW-"), enabled = true, areaId = _site.AreaA, tagId = _site.TagA,
+            chartType = "XbarR", subgroupSize = 5, samplingMode = "PerNewSample", samplingIntervalSec = 5,
+            baselineSubgroups = 5, autoLimits = false, centerLine = 10.0, upperControlLimit = 20.0, lowerControlLimit = 0.0,
+            specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+            ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+            ruleEightOnOneSide = false, ruleRangeBeyondLimit = false, description = "", revision = 0
+        };
+        var created = await Json(await admin.PostAsJsonAsync("/api/spc/charts", body));
+        var chartId = created.GetProperty("id").GetInt32();
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var monitor = _site.Services.GetRequiredService<SpcMonitorService>();
+        var t0 = ScadaTime.NowMs() + 40L * 86_400_000;
+
+        // 冻结一帧质量仍为 Good 的数据，连续触发五次“新样本”采样。
+        cache.Set(new TagValue(_site.TagA, 10.0, TagQuality.Good, t0));
+        for (var i = 0; i < 5; i++)
+            await monitor.SampleOnceAsync(t0 + i * 1000L, default, forceReload: true);
+        var none = await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/samples?from={t0 - 1000}&to={t0 + 20_000}"));
+        Assert.Empty(none.EnumerateArray());
+        var view = await Json(await admin.GetAsync($"/api/spc/charts/{chartId}"));
+        Assert.Contains("重复", view.GetProperty("skipReason").GetString() ?? "");
+
+        // 随后五个数值相同、时间独立的新样本，应正常凑满一个五件子组。
+        for (var i = 0; i < 5; i++)
+        {
+            var ts = t0 + 10_000 + i * 1000L;
+            cache.Set(new TagValue(_site.TagA, 10.0, TagQuality.Good, ts));
+            await monitor.SampleOnceAsync(ts, default, forceReload: true);
+        }
+        var rows = (await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/samples?from={t0 - 1000}&to={t0 + 30_000}")))
+            .EnumerateArray().ToArray();
+        var sample = Assert.Single(rows);
+        Assert.Equal(5, sample.GetProperty("subgroupSize").GetInt32());
+        Assert.Equal(10.0, sample.GetProperty("mean").GetDouble());
+        var values = JsonSerializer.Deserialize<double[]>(sample.GetProperty("valuesJson").GetString()!)!;
+        Assert.Equal(new[] { 10.0, 10.0, 10.0, 10.0, 10.0 }, values);
+    }
+
+    [Fact]
+    public async Task StaleTagDataIsSkippedAndClearsPendingSubgroup()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var body = new
+        {
+            name = Unique("SPC-STALE-"), enabled = true, areaId = _site.AreaA, tagId = _site.TagA,
+            chartType = "XbarR", subgroupSize = 3, samplingMode = "Timer", samplingIntervalSec = 5,
+            baselineSubgroups = 5, autoLimits = false, centerLine = 10.0, upperControlLimit = 20.0, lowerControlLimit = 0.0,
+            specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+            ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+            ruleEightOnOneSide = false, ruleRangeBeyondLimit = false, description = "", revision = 0
+        };
+        var created = await Json(await admin.PostAsJsonAsync("/api/spc/charts", body));
+        var chartId = created.GetProperty("id").GetInt32();
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var monitor = _site.Services.GetRequiredService<SpcMonitorService>();
+        var t0 = ScadaTime.NowMs() + 50L * 86_400_000;
+
+        cache.Set(new TagValue(_site.TagA, 1.0, TagQuality.Good, t0));
+        await monitor.SampleOnceAsync(t0, default, forceReload: true);
+        cache.Set(new TagValue(_site.TagA, 2.0, TagQuality.Good, t0 + 5_000));
+        await monitor.SampleOnceAsync(t0 + 5_000, default, forceReload: true);
+        // 测点不再更新，超过 TagFreshness 阈值后必须跳过并清空未成组数据。
+        await monitor.SampleOnceAsync(t0 + 300_000, default, forceReload: true);
+        var staleView = await Json(await admin.GetAsync($"/api/spc/charts/{chartId}"));
+        Assert.Contains("过期", staleView.GetProperty("skipReason").GetString() ?? "");
+
+        for (var i = 0; i < 3; i++)
+        {
+            var ts = t0 + 400_000 + i * 5_000L;
+            cache.Set(new TagValue(_site.TagA, 10.0 + i, TagQuality.Good, ts));
+            await monitor.SampleOnceAsync(ts, default, forceReload: true);
+        }
+        var rows = (await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/samples?from={t0 - 1000}&to={t0 + 500_000}")))
+            .EnumerateArray().ToArray();
+        var sample = Assert.Single(rows);
+        var values = JsonSerializer.Deserialize<double[]>(sample.GetProperty("valuesJson").GetString()!)!;
+        Assert.Equal(new[] { 10.0, 11.0, 12.0 }, values);
+    }
+
+    [Fact]
+    public async Task PerPieceSamplingTriggersOncePerPieceAndSeparatesContextBaselines()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var body = new
+        {
+            name = Unique("SPC-PIECE-"), enabled = true, areaId = _site.AreaA, tagId = _site.TagA,
+            chartType = "XbarR", subgroupSize = 2, samplingMode = "PerPiece", samplingIntervalSec = 5,
+            productId = 101, deviceId = 202, processVersion = "P-1.0",
+            baselineSubgroups = 5, autoLimits = false, centerLine = 10.0, upperControlLimit = 20.0, lowerControlLimit = 0.0,
+            specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+            ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+            ruleEightOnOneSide = false, ruleRangeBeyondLimit = false, description = "", revision = 0
+        };
+        var created = await Json(await admin.PostAsJsonAsync("/api/spc/charts", body));
+        var chartId = created.GetProperty("id").GetInt32();
+        Assert.Equal("PerPiece", created.GetProperty("samplingMode").GetString());
+        Assert.Equal(101, created.GetProperty("productId").GetInt32());
+        Assert.Equal(202, created.GetProperty("deviceId").GetInt32());
+        Assert.Equal("P-1.0", created.GetProperty("processVersion").GetString());
+
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var now = ScadaTime.NowMs();
+        cache.Set(new TagValue(_site.TagA, 10.0, TagQuality.Good, now));
+        var first = await Json(await admin.PostAsJsonAsync($"/api/spc/charts/{chartId}/sample", new { pieceId = "P1" }));
+        Assert.True(first.GetProperty("accepted").GetBoolean());
+        var dup = await Json(await admin.PostAsJsonAsync($"/api/spc/charts/{chartId}/sample", new { pieceId = "P1" }));
+        Assert.False(dup.GetProperty("accepted").GetBoolean());
+        Assert.Contains("同一件", dup.GetProperty("skipReason").GetString() ?? "");
+        Assert.True((await Json(await admin.PostAsJsonAsync($"/api/spc/charts/{chartId}/sample", new { pieceId = "P2" }))).GetProperty("accepted").GetBoolean());
+
+        var rows = (await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/samples?from={now - 1000}&to={now + 1000}")))
+            .EnumerateArray().ToArray();
+        Assert.Single(rows);
+
+        // 工艺版本变化会切换采样代次并清空旧基线，避免跨版本复用控制限。
+        var revision = created.GetProperty("revision").GetInt32();
+        var update = new
+        {
+            name = created.GetProperty("name").GetString(), enabled = true, areaId = _site.AreaA, tagId = _site.TagA,
+            chartType = "XbarR", subgroupSize = 2, samplingMode = "PerPiece", samplingIntervalSec = 5,
+            productId = 102, deviceId = 202, processVersion = "P-2.0",
+            baselineSubgroups = 5, autoLimits = false, centerLine = 10.0, upperControlLimit = 20.0, lowerControlLimit = 0.0,
+            specUpperLimit = (double?)null, specLowerLimit = (double?)null,
+            ruleBeyond3Sigma = true, ruleTwoOfThreeBeyond2Sigma = false, ruleFourOfFiveBeyond1Sigma = false,
+            ruleEightOnOneSide = false, ruleRangeBeyondLimit = false, description = "", revision
+        };
+        var updated = await Json(await admin.PutAsJsonAsync($"/api/spc/charts/{chartId}", update));
+        Assert.Equal(revision + 1, updated.GetProperty("revision").GetInt32());
+        var baselines = await Json(await admin.GetAsync($"/api/spc/charts/{chartId}/baselines"));
+        Assert.Empty(baselines.EnumerateArray());
     }
 
     [Fact]

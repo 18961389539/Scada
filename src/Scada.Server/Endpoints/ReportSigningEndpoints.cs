@@ -221,12 +221,8 @@ public static class ReportSigningEndpoints
         }).MarkConfigurationWrite();
     }
 
-    // 签名清单：绑定报表文件哈希与签名内容；字段顺序固定，验证时按记录重新构造比对。
-    public static string Manifest(ReportApproval a, ReportRun run) => JsonSerializer.Serialize(new
-    {
-        type = "scada.report.esign/v1", runId = run.Id, run.TemplateName, run.PeriodKey, run.Version, run.XlsxSha256, run.PdfSha256,
-        step = a.Step, decision = a.Decision, userId = a.UserId, userName = a.UserName, displayName = a.DisplayName, reason = a.Reason, ts = a.Ts
-    });
+    // 签名清单：绑定报表文件哈希与签名内容；字段顺序固定，验证时按记录重新构造比对（构造逻辑与恢复演练抽查共用）。
+    public static string Manifest(ReportApproval a, ReportRun run) => ReportApprovalManifest.Build(a, run);
 
-    public static bool ManifestMatches(ReportApproval a, ReportRun run) => string.Equals(a.ManifestJson, Manifest(a, run), StringComparison.Ordinal);
+    public static bool ManifestMatches(ReportApproval a, ReportRun run) => ReportApprovalManifest.Matches(a, run);
 }

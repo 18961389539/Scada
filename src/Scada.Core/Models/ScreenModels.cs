@@ -238,7 +238,7 @@ public static class ScreenExpander
             if (template is null) { yield return new(node.Id, $"模板 {node.TemplateKey} 不存在"); continue; }
             var bound = (node.Bindings ?? []).Where(x => x.TagId is not null).Select(x => x.Key).ToHashSet();
             var missing = template.Placeholders.Where(p => !bound.Contains(p)).ToList();
-            if (missing.Count > 0) yield return new(node.Id, $"模板占位符未绑定：{string.Join("、", missing)}");
+            if (missing.Count > 0) yield return new(node.Id, $"模板占位符未绑定：{string.Join("、", missing)}") { Category = ScreenIssueCategories.MissingBinding };
         }
     }
 }
@@ -281,7 +281,21 @@ public static class ScreenActionRules
     }
 }
 
-public sealed record ScreenIssue(string NodeId, string Message);
+public sealed record ScreenIssue(string NodeId, string Message)
+{
+    // 发布检查分类：用于在发布前集中分组列出并定位到图元；旧调用方不填时保持 null 不序列化。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Category { get; init; }
+}
+
+// 发布前检查的固定分类（前后端共用稳定字符串）。
+public static class ScreenIssueCategories
+{
+    public const string MissingBinding = "missing-binding";
+    public const string UnitMismatch = "unit-mismatch";
+    public const string NonWritable = "non-writable";
+    public const string HiddenAction = "hidden-action";
+    public const string RestrictedNavigation = "restricted-navigation";
+}
 
 public static partial class ScreenValidator
 {
@@ -296,7 +310,7 @@ public static partial class ScreenValidator
         bool expandedDocument = false)
     {
         var issues = new List<ScreenIssue>();
-        void Add(string id, string message) => issues.Add(new(id, message));
+        void Add(string id, string message, string? category = null) => issues.Add(new(id, message) { Category = category });
         if (document.SymbolAssets is not null && !publishedDocument) Add("", "符号快照只能由发布生成，不能写入草稿或模板");
         if (document.SchemaVersion != 1) Add("", "画面格式版本不支持");
         if (!Finite(document.Width, 320, 7680) || !Finite(document.Height, 200, 4320)) Add("", "画布尺寸超出范围");
@@ -346,7 +360,15 @@ public static partial class ScreenValidator
                 foreach (var command in panelCommands.Where(command => command is not null))
                 {
                     if (templateDocument ? command.TagId is not null || command.Bind is null || !KeyPattern().IsMatch(command.Bind)
-                        : command.Bind is not null || command.TagId is not > 0 || tags is not null && (!tags.TryGetValue(command.TagId.Value, out var panelTag) || !panelTag.Writable)) Add(id, "设备面板命令必须绑定可写测点或模板占位符");
+                        : command.Bind is not null || command.TagId is not > 0)
+                        Add(id, "设备面板命令必须绑定可写测点或模板占位符", ScreenIssueCategories.MissingBinding);
+                    else if (!templateDocument && tags is not null)
+                    {
+                        if (!tags.TryGetValue(command.TagId!.Value, out var panelTag))
+                            Add(id, "设备面板命令绑定的测点不存在或已删除", ScreenIssueCategories.MissingBinding);
+                        else if (!panelTag.Writable)
+                            Add(id, "设备面板命令必须绑定可写测点或模板占位符", ScreenIssueCategories.NonWritable);
+                    }
                     if (!double.IsFinite(command.Value)) Add(id, "设备面板命令值无效");
                     else if (tags is not null && command.TagId is int commandTagId && tags.TryGetValue(commandTagId, out var commandTag)
                         && !CommandValuePolicy.TryGetRawValue(commandTag, command.Value, out _, out var error)) Add(id, error);
@@ -355,7 +377,7 @@ public static partial class ScreenValidator
             if (node.Tags is { } chartTags)
             {
                 if (chartTags.Count > 12) Add(id, "图表绑定的测点过多");
-                if (chartTags.Any(t => t <= 0 || tags is not null && !tags.ContainsKey(t))) Add(id, "图表绑定的测点不存在");
+                if (chartTags.Any(t => t <= 0 || tags is not null && !tags.ContainsKey(t))) Add(id, "图表绑定的测点不存在", ScreenIssueCategories.MissingBinding);
             }
             if (templateDocument)
             {
@@ -377,7 +399,7 @@ public static partial class ScreenValidator
             {
                 if (anim.Type is not ("rotate" or "level" or "flow")) Add(id, "动画类型不支持");
                 if (anim.Source is not ("value" or "state")) Add(id, "动画触发方式不支持");
-                if (anim.TagId is int animTag && (animTag <= 0 || tags is not null && !tags.ContainsKey(animTag))) Add(id, "动画绑定的测点不存在");
+                if (anim.TagId is int animTag && (animTag <= 0 || tags is not null && !tags.ContainsKey(animTag))) Add(id, "动画绑定的测点不存在", ScreenIssueCategories.MissingBinding);
                 if (!double.IsFinite(anim.From) || !double.IsFinite(anim.To) || anim.From >= anim.To
                     || !double.IsFinite(anim.OutFrom) || !double.IsFinite(anim.OutTo) || anim.OutFrom >= anim.OutTo)
                     Add(id, "动画映射区间无效");
@@ -454,14 +476,14 @@ public static partial class ScreenValidator
                 else if (node.TemplateKey is null || !KeyPattern().IsMatch(node.TemplateKey)) Add(id, "模板键无效");
                 if (node.Bindings is { Count: > 100 } || node.Bindings?.Any(b => b is null || !KeyPattern().IsMatch(b.Key ?? "")) == true
                     || node.Bindings is { } bindings && bindings.Select(b => b?.Key).Distinct().Count() != bindings.Count) Add(id, "模板绑定无效或占位符重复");
-                foreach (var b in node.Bindings ?? []) if (b?.TagId is int bt && (bt <= 0 || tags is not null && !tags.ContainsKey(bt))) Add(id, $"占位符 {b.Key} 绑定的测点不存在");
+                foreach (var b in node.Bindings ?? []) if (b?.TagId is int bt && (bt <= 0 || tags is not null && !tags.ContainsKey(bt))) Add(id, $"占位符 {b.Key} 绑定的测点不存在", ScreenIssueCategories.MissingBinding);
             }
             if (node.Texts is { } texts && (texts.Count > 10 || texts.Any(x => x.Key.Length is 0 or > 10 || x.Value is null || x.Value.Length > 500))) Add(id, "多语言文字无效");
             if (!templateDocument && (node.Bind is not null || node.AlarmBind is not null || node.Action?.Bind is not null)) Add(id, "占位符只能用于图库模板");
             if (templateDocument && (node.TagId is not null || node.AlarmTagId is not null || node.Action?.TagId is not null)) Add(id, "模板内请使用占位符而不是具体测点");
             foreach (var bind in new[] { node.Bind, node.AlarmBind, node.Action?.Bind }) if (bind is not null && !KeyPattern().IsMatch(bind)) Add(id, $"占位符 {bind} 无效");
-            if (node.AlarmTagId is int alarmTagId && (alarmTagId <= 0 || tags is not null && !tags.ContainsKey(alarmTagId))) Add(id, "报警状态测点不存在");
-            if (node.TagId is int tagId && (tagId <= 0 || tags is not null && !tags.ContainsKey(tagId))) Add(id, "绑定的测点不存在");
+            if (node.AlarmTagId is int alarmTagId && (alarmTagId <= 0 || tags is not null && !tags.ContainsKey(alarmTagId))) Add(id, "报警状态测点不存在", ScreenIssueCategories.MissingBinding);
+            if (node.TagId is int tagId && (tagId <= 0 || tags is not null && !tags.ContainsKey(tagId))) Add(id, "绑定的测点不存在", ScreenIssueCategories.MissingBinding);
             var action = node.Action;
             if (action is null) { Add(id, "动作不能为空"); continue; }
             if (action.Type is not ("none" or "navigate" or "popup" or "command" or "sequence" or "recipe" or "script")) Add(id, "动作类型不支持");
@@ -480,8 +502,14 @@ public static partial class ScreenValidator
             }
             else if (action.Type == "command")
             {
-                if (action.TagId is not > 0 || tags is not null && (!tags.TryGetValue(action.TagId.Value, out var tag) || !tag.Writable))
-                    Add(id, "动作必须绑定可写测点");
+                if (action.TagId is not > 0) Add(id, "动作必须绑定可写测点", ScreenIssueCategories.MissingBinding);
+                else if (tags is not null)
+                {
+                    if (!tags.TryGetValue(action.TagId.Value, out var tag))
+                        Add(id, "动作绑定的测点不存在或已删除", ScreenIssueCategories.MissingBinding);
+                    else if (!tag.Writable)
+                        Add(id, "动作必须绑定可写测点", ScreenIssueCategories.NonWritable);
+                }
                 if (!double.IsFinite(action.Value)) Add(id, "命令值无效");
                 else if (tags is not null && action.TagId is int commandTagId && tags.TryGetValue(commandTagId, out var commandTag)
                     && !CommandValuePolicy.TryGetRawValue(commandTag, action.Value, out _, out var error))

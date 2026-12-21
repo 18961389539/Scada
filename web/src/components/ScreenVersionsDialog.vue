@@ -34,8 +34,12 @@
           <h4>{{ $t('screenVersions.diffTitle') }}</h4>
           <p v-if="!diffRows.length" class="help" data-test="screen-version-diff-none">{{ $t('screenVersions.diffNone') }}</p>
           <p v-else class="help" data-test="screen-version-diff-summary">{{ $t('screenVersions.diffSummary', [diffRows.length]) }}</p>
+          <el-alert v-if="actionChangedCount" :title="$t('screenVersions.diffActionSummary', [actionChangedCount])" type="warning" :closable="false" show-icon class="diff-action-alert" data-test="screen-version-diff-action" />
           <ul v-if="diffRows.length" class="diff-list">
-            <li v-for="(row, index) in diffRows.slice(0, 8)" :key="index"><strong>{{ row.label }}</strong>：{{ row.fields.join(', ') }}</li>
+            <li v-for="(row, index) in diffRows.slice(0, 8)" :key="index" :data-action-changed="row.actionChanged ? 'true' : undefined">
+              <el-tag v-if="row.actionChanged" type="danger" size="small" data-test="screen-version-diff-action-tag">{{ $t('screenVersions.diffActionTag') }}</el-tag>
+              <strong>{{ row.label }}</strong>：{{ row.fields.join(', ') }}
+            </li>
             <li v-if="diffRows.length > 8" class="help">{{ $t('screenVersions.diffMore', [diffRows.length - 8]) }}</li>
           </ul>
         </section>
@@ -68,6 +72,7 @@ import { isAxiosError } from 'axios'
 import { screenApi, type ScreenPublicationResult, type ScreenVersion, type ScreenVersionSummary } from '../api/screens'
 import { errorMessage } from '../api/http'
 import type { ScreenDocument, ScreenIssue, ScreenNode } from '../screens/model'
+import { controlActionChanged, hasControlAction } from '../screens/controlActions'
 import { tr } from '../i18n'
 import { formatTime } from '../utils'
 import ScreenRuntime from './ScreenRuntime.vue'
@@ -88,8 +93,8 @@ const diffGroups: { labelKey: string; keys: (keyof ScreenNode)[] }[] = [
   { labelKey: 'screenVersions.diffText', keys: ['text', 'texts', 'fontSize'] },
   { labelKey: 'screenVersions.diffStyle', keys: ['color', 'activeColor'] },
   { labelKey: 'screenVersions.diffData', keys: ['tagId', 'alarmTagId', 'unit', 'min', 'max', 'decimals', 'activeThreshold', 'states', 'tags', 'tagBinds', 'windowSec', 'lineId', 'animation', 'animationBind'] },
-  { labelKey: 'screenVersions.diffAction', keys: ['action'] },
-  { labelKey: 'screenVersions.diffStructure', keys: ['type', 'symbol', 'templateKey', 'bindings', 'bind', 'alarmBind', 'points', 'source', 'target', 'commands'] }
+  { labelKey: 'screenVersions.diffAction', keys: ['action', 'commands'] },
+  { labelKey: 'screenVersions.diffStructure', keys: ['type', 'symbol', 'templateKey', 'bindings', 'bind', 'alarmBind', 'points', 'source', 'target'] }
 ]
 function nodeLabel(node: ScreenNode): string { return `${node.text || node.type} (#${node.id})` }
 const diffRows = computed(() => {
@@ -98,16 +103,19 @@ const diffRows = computed(() => {
   if (!current || !version) return []
   const currentNodes = new Map(current.nodes.map(node => [node.id, node]))
   const versionNodes = new Map(version.nodes.map(node => [node.id, node]))
-  const rows: { label: string; fields: string[] }[] = []
+  const actionLabel = tr('screenVersions.diffAction')
+  const rows: { label: string; fields: string[]; actionChanged: boolean }[] = []
   for (const [id, node] of currentNodes) {
     const previous = versionNodes.get(id)
-    if (!previous) { rows.push({ label: nodeLabel(node), fields: [tr('screenVersions.diffAdded')] }); continue }
+    if (!previous) { rows.push({ label: nodeLabel(node), fields: [tr('screenVersions.diffAdded')], actionChanged: hasControlAction(node) }); continue }
     const fields = diffGroups.filter(group => JSON.stringify(group.keys.map(key => previous[key])) !== JSON.stringify(group.keys.map(key => node[key]))).map(group => tr(group.labelKey))
-    if (fields.length) rows.push({ label: nodeLabel(node), fields })
+    if (fields.length) rows.push({ label: nodeLabel(node), fields, actionChanged: fields.includes(actionLabel) || controlActionChanged(previous, node) })
   }
-  for (const [id, node] of versionNodes) if (!currentNodes.has(id)) rows.push({ label: nodeLabel(node), fields: [tr('screenVersions.diffRemoved')] })
-  return rows
+  for (const [id, node] of versionNodes) if (!currentNodes.has(id)) rows.push({ label: nodeLabel(node), fields: [tr('screenVersions.diffRemoved')], actionChanged: hasControlAction(node) })
+  // 控制动作变更排在前面：组态人员最需要先核对“发布后哪些按钮会写现场”。
+  return rows.sort((left, right) => Number(right.actionChanged) - Number(left.actionChanged))
 })
+const actionChangedCount = computed(() => diffRows.value.filter(row => row.actionChanged).length)
 
 function invalidate(): void { generation++; listGeneration++; detailGeneration++; previewVisible.value = false; listLoading.value = false; detailLoading.value = false }
 function close(done?: () => void): void {
@@ -193,6 +201,6 @@ h3 { font-size: 15px; overflow-wrap: anywhere; }
 .version-row.selected { border-color: var(--scada-primary); }.version-row:focus-visible { outline: 2px solid var(--scada-primary); outline-offset: -3px; }.version-row:disabled { cursor: not-allowed; opacity: .6; }
 .version-row > span:not(:first-child) { font-size: 12px; }.version-note { overflow-wrap: anywhere; white-space: pre-wrap; }
 .version-detail { min-height: 80px; margin-top: 16px; }.version-preview { margin-top: 12px; max-height: 600px; overflow: auto; border: 1px solid var(--scada-border); padding: 8px; }.rollback-effect { margin: 18px 0 12px; }
-.issues { overflow-wrap: anywhere; }.el-checkbox { height: auto; white-space: normal; }:deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
+.issues { overflow-wrap: anywhere; }.diff-action-alert { margin: 8px 0; }.diff-list li[data-action-changed] { font-weight: 600; }.el-checkbox { height: auto; white-space: normal; }:deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }
 @media (max-width: 600px) { :global(.screen-versions-dialog .el-dialog__footer) { display: flex; gap: 8px; flex-wrap: wrap; } :global(.screen-versions-dialog .el-dialog__footer .el-button) { margin: 0; } }
 </style>

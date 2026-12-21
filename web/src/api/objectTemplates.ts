@@ -21,6 +21,7 @@ export const objectTemplateApi = {
   get: async (id: number) => (await http.get<TemplateDetail>(`/object-templates/${id}`)).data,
   version: async (id: number, version: number) => (await http.get<{ version: number; document: ObjectTemplateDocument }>(`/object-templates/${id}/versions/${version}`)).data,
   pump: async () => (await http.get<ObjectTemplateDocument>('/object-templates/examples/pump')).data,
+  testBench: async () => (await http.get<ObjectTemplateDocument>('/object-templates/examples/test-bench')).data,
   create: async (name: string, document: ObjectTemplateDocument) => (await http.post<{ id: number; revision: number }>('/object-templates', { name, revision: 0, document })).data,
   save: async (id: number, name: string, revision: number, document: ObjectTemplateDocument) => (await http.put<{ revision: number }>(`/object-templates/${id}`, { name, revision, document })).data,
   validate: async (document: ObjectTemplateDocument) => (await http.post<{ errors: string[] }>('/object-templates/validate', document)).data.errors,

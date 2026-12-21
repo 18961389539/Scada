@@ -52,7 +52,10 @@ public sealed class McpAuditWriter : IAsyncDisposable
     public long Dropped => Interlocked.Read(ref _dropped);
     public long TimedOut => Interlocked.Read(ref _timedOut);
 
-    public async Task RecordAsync(string targetType, string action, string targetId, string outcome)
+    // 调用方（source）、业务编号（commandId）与结构化明细（details）与工具级审计同一行落库：
+    // 明细 JSON 保留外部调用方、站内执行身份 mcp:lan、授权项、业务编号与结果，结果文案仍是 Result 列。
+    public async Task RecordAsync(string targetType, string action, string targetId, string outcome,
+        string? source = null, string? commandId = null, string? details = null)
     {
         var entry = new Entry(new OperationLog
         {
@@ -61,7 +64,10 @@ public sealed class McpAuditWriter : IAsyncDisposable
             Action = action,
             TargetType = targetType,
             TargetId = targetId,
-            Result = outcome
+            Result = outcome,
+            Source = source,
+            CommandId = commandId,
+            Details = details
         }, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
 
         Interlocked.Increment(ref _pending);

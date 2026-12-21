@@ -39,6 +39,8 @@ export function useScreenCatalogs(ctx: { isDisposed: () => boolean; monitorMode:
     if (tagId == null) return false
     const tag = tagsById.value.get(tagId)
     if (!tag) return false
+    // 写点被改为只读或不再是物理测点后，运行端直接禁用入口，不再发起必然被服务端拒绝的失效操作。
+    if (!tag.writable || tag.kind !== 'Physical') return false
     if (tag.areaId != null) return can(auth.user, 'Control', tag.areaId)
     if (tag.deviceId != null) return canActOnDevice(auth.user, 'Control', devices.value, tag.deviceId)
     return canGlobal(auth.user, 'Control')

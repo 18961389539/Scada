@@ -118,9 +118,14 @@ public sealed class SecurityBoundaryTests
     {
         var method = typeof(ExternalRestEndpoints).GetMethod("ParseScopes", BindingFlags.NonPublic | BindingFlags.Static)!;
         ExternalApiScope Parse(params string[] names) => (ExternalApiScope)method.Invoke(null, [names])!;
-        Assert.Equal(ExternalApiScope.None, Parse("31", "999"));
+        Assert.Equal(ExternalApiScope.None, Parse("511", "999"));
         Assert.Equal(ExternalApiScope.ReadTags | ExternalApiScope.Write, Parse("ReadTags", "Write"));
         Assert.Equal(ExternalApiScope.ReadTags | ExternalApiScope.Write, Parse("ReadTags, Write"));
+        // MCP 的四项写授权是合法独立位，可按数值或名称组合；但 All 仍不包含它们。
+        Assert.Equal(ExternalApiScope.All | ExternalApiScope.McpProductionRecordWrite, Parse("31"));
+        Assert.Equal(ExternalApiScope.McpProductionRecordWrite | ExternalApiScope.McpFieldControl, Parse("16", "128"));
+        Assert.Equal(ExternalApiScope.ReadTags | ExternalApiScope.McpFieldControl, Parse("ReadTags, McpFieldControl"));
+        Assert.Equal(ExternalApiScope.None, Parse("ReadTags, 256"));
         Assert.Equal(ExternalApiScope.All, Parse("All"));
     }
 

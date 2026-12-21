@@ -26,6 +26,9 @@ public sealed class HistorySpool
     private readonly bool _dropOldestOnFull;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private long _dropped, _spilled, _corrupt, _pruneFailures, _isolateFailures;
+    // 待补传样本数（约等于，损坏行不计）：首次查询扫描分段，此后随写入/补传增量维护。
+    // -1 表示未知，下次 PendingSamples 会扫描；淘汰分段或合入目录时重置为未知。
+    private long _pendingSamples = -1;
     private string? _activePath;
     private int _nextSequence = 1;
 
@@ -91,7 +94,55 @@ public sealed class HistorySpool
         }
     }
 
-    public async Task AppendAsync(IReadOnlyCollection<HistoryValue> batch, CancellationToken cancellationToken)
+    // 待补传样本数（约等于；首次调用扫描分段，后续增量维护）。用于写入对账与健康指标，避免每次健康检查都读全部文件。
+    public long PendingSamples
+    {
+        get
+        {
+            var known = Interlocked.Read(ref _pendingSamples);
+            if (known >= 0) return known;
+            _gate.Wait();
+            try
+            {
+                EnsurePendingSamplesLocked();
+                return Interlocked.Read(ref _pendingSamples);
+            }
+            finally { _gate.Release(); }
+        }
+    }
+
+    private void EnsurePendingSamplesLocked()
+    {
+        if (Interlocked.Read(ref _pendingSamples) >= 0) return;
+        var pending = ComputePendingLocked();
+        Interlocked.Exchange(ref _pendingSamples, pending.ApproxCount);
+    }
+
+    private HistorySpoolPending ComputePendingLocked()
+    {
+        var files = ListPendingFiles();
+        long bytes = 0, count = 0, from = long.MaxValue, to = long.MinValue;
+        foreach (var path in files)
+        {
+            try { bytes += new FileInfo(path).Length; } catch { }
+            IEnumerable<string> lines;
+            try { lines = File.ReadLines(path); }
+            catch { continue; }
+            foreach (var line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                // 每行是一批样本的 JSON 数组（AppendAsync 一次写入一批），大约条数按样本计，不是按行计。
+                InspectPendingLine(line, ref count, ref from, ref to);
+            }
+        }
+        return new HistorySpoolPending(files.Count, bytes, count,
+            count == 0 || from == long.MaxValue ? null : from,
+            count == 0 || to == long.MinValue ? null : to);
+    }
+
+    // recordDrop=false 供 HistoryWriterService 使用：暂存拒收后样本仍可能留在内存重试，
+    // 由写入服务在真正溢出/丢弃时统一记录（避免「暂存已记丢、内存后来补写」的重复计数）。
+    public async Task AppendAsync(IReadOnlyCollection<HistoryValue> batch, CancellationToken cancellationToken, bool recordDrop = true)
     {
         if (batch.Count == 0) return;
         var line = JsonSerializer.Serialize(batch.ToArray(), Json);
@@ -104,8 +155,11 @@ public sealed class HistorySpool
 
             if (IsDiskCriticallyLow())
             {
-                Interlocked.Increment(ref _dropped);
-                RecordDrop(batch, "磁盘可用空间低于拒收门槛");
+                if (recordDrop)
+                {
+                    Interlocked.Increment(ref _dropped);
+                    RecordDrop(batch, "磁盘可用空间低于拒收门槛");
+                }
                 throw new IOException($"历史根目录可用空间低于拒收门槛 {_minFreeMb} MB，本批次 {batch.Count} 条未能落盘");
             }
 
@@ -117,8 +171,11 @@ public sealed class HistorySpool
 
                 if (pending + bytes > _maxBytes)
                 {
-                    Interlocked.Increment(ref _dropped);
-                    RecordDrop(batch, "暂存已达上限");
+                    if (recordDrop)
+                    {
+                        Interlocked.Increment(ref _dropped);
+                        RecordDrop(batch, "暂存已达上限");
+                    }
                     throw new IOException($"历史暂存已达上限（{_maxBytes} 字节），本批次 {batch.Count} 条未能落盘");
                 }
             }
@@ -141,6 +198,8 @@ public sealed class HistorySpool
             }
 
             Interlocked.Increment(ref _spilled);
+            var knownPending = Interlocked.Read(ref _pendingSamples);
+            if (knownPending >= 0) Interlocked.Exchange(ref _pendingSamples, knownPending + batch.Count);
             if (current + bytes >= _segmentBytes) _activePath = null;
         }
         finally { _gate.Release(); }
@@ -204,24 +263,9 @@ public sealed class HistorySpool
         try
         {
             DiscoverState();
-            var files = ListPendingFiles();
-            long bytes = 0, count = 0, from = long.MaxValue, to = long.MinValue;
-            foreach (var path in files)
-            {
-                try { bytes += new FileInfo(path).Length; } catch { }
-                IEnumerable<string> lines;
-                try { lines = File.ReadLines(path); }
-                catch { continue; }
-                foreach (var line in lines)
-                {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    // 每行是一批样本的 JSON 数组（AppendAsync 一次写入一批），大约条数按样本计，不是按行计。
-                    InspectPendingLine(line, ref count, ref from, ref to);
-                }
-            }
-            return new HistorySpoolPending(files.Count, bytes, count,
-                count == 0 || from == long.MaxValue ? null : from,
-                count == 0 || to == long.MinValue ? null : to);
+            var pending = ComputePendingLocked();
+            Interlocked.Exchange(ref _pendingSamples, pending.ApproxCount);
+            return pending;
         }
         finally { _gate.Release(); }
     }
@@ -243,6 +287,7 @@ public sealed class HistorySpool
                 imported++;
             }
             DiscoverState();
+            Interlocked.Exchange(ref _pendingSamples, -1);
             return imported;
         }
         finally { _gate.Release(); }
@@ -291,22 +336,29 @@ public sealed class HistorySpool
         return null;
     }
     // 按写入顺序补传；任一批次写失败立即停止，剩余批次原序写回磁盘等待下一轮。
-    public async Task DrainAsync(Func<IReadOnlyCollection<HistoryValue>, Task> write, CancellationToken cancellationToken)
+    // timeBudget 限制单次排空时长：到点停在已完成的批次之间，剩余留在磁盘等下一周期，不当作失败。
+    public async Task DrainAsync(Func<IReadOnlyCollection<HistoryValue>, Task> write, CancellationToken cancellationToken, TimeSpan? timeBudget = null)
     {
+        var budget = timeBudget is { } value && value > TimeSpan.Zero ? value : Timeout.InfiniteTimeSpan;
         await _gate.WaitAsync(cancellationToken);
         try
         {
             DiscoverState();
+            EnsurePendingSamplesLocked();
             var files = ListPendingFiles();
             if (files.Count == 0) return;
-
+            // 预算只约束实际补传阶段：等锁与列目录不计入，且每轮至少尝试一批，避免高负载下零进度空转。
+            var watch = budget == Timeout.InfiniteTimeSpan ? null : System.Diagnostics.Stopwatch.StartNew();
+            var attemptedAny = false;
             var failed = false;
             Exception? failure = null;
 
             foreach (var path in files)
             {
                 if (failed) break;
-                var (remaining, fileFailed, _, fileFailure) = await DrainFileAsync(path, write, cancellationToken);
+                if (watch is not null && attemptedAny && watch.Elapsed >= budget) break;
+                attemptedAny = true;
+                var (remaining, fileFailed, _, fileFailure) = await DrainFileAsync(path, write, cancellationToken, watch, budget);
                 if (fileFailed)
                 {
                     failed = true;
@@ -329,17 +381,30 @@ public sealed class HistorySpool
     private async Task<(List<string> Remaining, bool Failed, bool Progressed, Exception? Failure)> DrainFileAsync(
         string path,
         Func<IReadOnlyCollection<HistoryValue>, Task> write,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        System.Diagnostics.Stopwatch? watch = null,
+        TimeSpan budget = default)
     {
         var remaining = new List<string>();
         var failed = false;
         var progressed = false;
         Exception? failure = null;
         var lines = await ReadLinesRepairingTailAsync(path, cancellationToken);
-        foreach (var line in lines)
+        var attemptedAny = false;
+        for (var index = 0; index < lines.Count; index++)
         {
+            var line = lines[index];
             if (string.IsNullOrWhiteSpace(line)) continue;
             if (failed) { remaining.Add(line); continue; }
+            if (watch is not null && attemptedAny && watch.Elapsed >= budget)
+            {
+                // 预算用完：当前及后续行原样留在磁盘，下一次继续，不记失败。
+                remaining.Add(line);
+                for (var rest = index + 1; rest < lines.Count; rest++)
+                    if (!string.IsNullOrWhiteSpace(lines[rest])) remaining.Add(lines[rest]);
+                break;
+            }
+            attemptedAny = true;
 
             HistoryValue[]? batch;
             try { batch = JsonSerializer.Deserialize<HistoryValue[]>(line, Json); }
@@ -360,6 +425,8 @@ public sealed class HistorySpool
             try
             {
                 await write(batch);
+                var known = Interlocked.Read(ref _pendingSamples);
+                if (known >= 0) Interlocked.Exchange(ref _pendingSamples, Math.Max(0, known - batch.Length));
                 progressed = true;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -541,6 +608,7 @@ public sealed class HistorySpool
                 var length = new FileInfo(path).Length;
                 if (length <= 0) continue;
                 File.Delete(path);
+                Interlocked.Exchange(ref _pendingSamples, -1);
                 Interlocked.Increment(ref _dropped);
                 _lossLog?.Record(HistoryGapKind.SpoolDropped, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), detail: $"丢弃暂存分段 {Path.GetFileName(path)}");
                 pending -= length;

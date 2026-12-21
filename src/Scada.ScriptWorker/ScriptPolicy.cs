@@ -5,12 +5,15 @@ namespace Scada.ScriptWorker;
 
 /// <summary>
 /// 脚本编译期策略表。这是"防误用"加上一条硬限制：文件与网络 API 默认禁止，
-/// 避免已授权的脚本读写配置库或外送数据。它仍不是完整沙箱；Worker 与服务器同账户运行，
-/// Windows 上的 Job Object 只限制内存和子进程，安装形态下不便再改运行账户。
+/// 避免已授权的脚本读写配置库或外送数据。
+/// 它不是完整沙箱：OS 级隔离由部署形态提供（CSharpScriptOptions 的受限运行身份、
+/// 授权串口/写点与工作目录根），策略表本身带基础版本并叠加部署下发的 DeniedTypes/DeniedNamespaces，
+/// 策略版本会写入编译缓存键，策略变化后即使源码不变也必须重新校验。
 /// </summary>
 internal static class ScriptPolicy
 {
-    public static void Analyze(SyntaxNode root, SemanticModel model, ScriptDiagnosticBag bag)
+    public static void Analyze(SyntaxNode root, SemanticModel model, ScriptDiagnosticBag bag,
+        IReadOnlyCollection<string>? deniedTypes = null, IReadOnlyCollection<string>? deniedNamespaces = null)
     {
         foreach (var node in root.DescendantNodes())
         {
@@ -20,14 +23,14 @@ internal static class ScriptPolicy
                 bag.Add("DllImport is not allowed in scripts.", node);
             if (bag.Full) return;
             var symbol = model.GetSymbolInfo(node).Symbol;
-            if (symbol is not null && Forbidden(symbol))
+            if (symbol is not null && Forbidden(symbol, deniedTypes, deniedNamespaces))
                 bag.Add("This API is outside the script sandbox.", node);
         }
     }
 
     // 按"成员 + 类型 + 命名空间"三级判断：Console 是类型而不是命名空间，
     // 只查命名空间会漏掉它（System 命名空间显然不能整体禁掉）。
-    public static bool Forbidden(ISymbol symbol)
+    public static bool Forbidden(ISymbol symbol, IReadOnlyCollection<string>? deniedTypes = null, IReadOnlyCollection<string>? deniedNamespaces = null)
     {
         // Environment 只禁会终止进程或改环境的三项，读取环境变量仍可用于诊断
         // （Worker 的环境本身已被宿主清空，见 CSharpScriptHost 的 start.Environment）。
@@ -35,8 +38,34 @@ internal static class ScriptPolicy
             && method.Name is "Exit" or "FailFast" or "SetEnvironmentVariable") return true;
         for (var current = symbol; current is not null; current = current.ContainingSymbol)
         {
-            if (current is INamespaceSymbol { IsGlobalNamespace: false } space && ForbiddenNamespace(space.ToDisplayString())) return true;
-            if (current is INamedTypeSymbol type && ForbiddenType(type.ToDisplayString())) return true;
+            if (current is INamespaceSymbol { IsGlobalNamespace: false } space
+                && (ForbiddenNamespace(space.ToDisplayString()) || MatchesNamespace(space.ToDisplayString(), deniedNamespaces))) return true;
+            if (current is INamedTypeSymbol type
+                && (ForbiddenType(type.ToDisplayString()) || MatchesType(type.ToDisplayString(), deniedTypes))) return true;
+        }
+        return false;
+    }
+
+    private static bool MatchesNamespace(string name, IReadOnlyCollection<string>? denied)
+    {
+        if (denied is null || denied.Count == 0) return false;
+        foreach (var item in denied)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var normalized = item.Trim();
+            if (string.Equals(name, normalized, StringComparison.Ordinal)
+                || name.StartsWith(normalized + ".", StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private static bool MatchesType(string name, IReadOnlyCollection<string>? denied)
+    {
+        if (denied is null || denied.Count == 0) return false;
+        foreach (var item in denied)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            if (string.Equals(name, item.Trim(), StringComparison.Ordinal)) return true;
         }
         return false;
     }

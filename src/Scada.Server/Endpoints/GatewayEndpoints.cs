@@ -23,6 +23,8 @@ public static class GatewayEndpoints
         admin.MapGet("/{id:int}", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         { var gateway = (await service.ListAsync(ct)).SingleOrDefault(x => x.Id == id); return gateway is null ? Results.NotFound() : Results.Ok(gateway); }));
         admin.MapGet("/{id:int}/devices", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.ManagedDevicesAsync(id, ct))));
+        admin.MapGet("/{id:int}/batches", (int id, int? take, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
+            Results.Ok(await service.ListBatchTracesAsync(id, take ?? 50, ct)))).Produces<IReadOnlyList<GatewayBatchTraceInfo>>();
         admin.MapGet("/{id:int}/impact", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.ImpactAsync(id, ct)))).Produces<GatewayImpactInfo>();
         admin.MapGet("/{id:int}/dead-letters", (int id, long? beforeTs, long? beforeSequence, Guid? beforeStream, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
@@ -49,8 +51,17 @@ public static class GatewayEndpoints
         })).MarkConfigurationWrite();
         admin.MapPut("/{id:int}", (int id, GatewayUpdateRequest request, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         { await service.ChangeAsync(id, request.Name, request.Enabled, false, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(); })).MarkConfigurationWrite();
+        // 双阶段轮换：第一阶段只签发待生效密钥（旧密钥宽限期内继续有效）；目标机首次用新密钥认证自动完成第二阶段。
         admin.MapPost("/{id:int}/rotate-key", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
-        { var token = await service.ChangeAsync(id, null, null, true, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(new { token }); })).MarkConfigurationWrite();
+        {
+            var issued = (await service.ChangeAsync(id, null, null, true, false, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)))!;
+            return Results.Ok(new { token = issued.Token, expiresTs = issued.ExpiresTs, phase = GatewayKeyRotationPhases.Pending });
+        })).MarkConfigurationWrite();
+        admin.MapPost("/{id:int}/rotate-key/cancel", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
+        {
+            await service.CancelKeyRotationAsync(id, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http));
+            return Results.Ok();
+        })).MarkConfigurationWrite();
         admin.MapPost("/{id:int}/release-session", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         { await service.ChangeAsync(id, null, null, false, true, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, ExpectedRevision(http)); return Results.Ok(); })).MarkConfigurationWrite();
         admin.MapPost("/assignments/{deviceId:int}", (int deviceId, GatewayAssignmentRequest request, GatewayCenterService service, ConfigReloader reloader, HttpContext http, CancellationToken ct) => Run(http, async () =>

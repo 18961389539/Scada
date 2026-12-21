@@ -44,9 +44,11 @@ internal sealed class CompileCache
         Sweep();
     }
 
-    public static string Key(string source, string? library) =>
+    // 策略版本与执行器版本显式进入键：只改策略不改源码时，旧编译产物必须整体失效并重新校验；
+    // 执行器（Worker 程序集）升级后同理，避免把旧执行器编出的产物交给新执行器。
+    public static string Key(string source, string? library, string policyVersion, string executorVersion) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"{TemplateVersion}\0{ScriptProtocol.Version}\0{CoreIdentity}\0{source}\0{library ?? ""}"))).ToLowerInvariant();
+            $"{TemplateVersion}\0{ScriptProtocol.Version}\0{CoreIdentity}\0{executorVersion}\0{policyVersion}\0{source}\0{library ?? ""}"))).ToLowerInvariant();
 
     public bool TryGet(string key, out CompiledScript script)
     {

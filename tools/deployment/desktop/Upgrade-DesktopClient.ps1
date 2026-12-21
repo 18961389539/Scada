@@ -16,8 +16,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DesktopClient.Common.ps1')
 if ($Scope -eq 'AllUsers') { Assert-Admin }
+# 在停止正在运行的客户端之前先核对发布者、版本和哈希；不合格的更新包不打断现场画面。
+Test-DesktopPackage -PackagePath $PackagePath -ExpectedVersion $Version | Out-Null
 $InstallRoot = Resolve-InstallRoot -InstallRoot $InstallRoot -Scope $Scope
 $previous = Get-CurrentRelease -InstallRoot $InstallRoot
+if ($previous -and -not (Test-Path -LiteralPath (Join-Path $previous 'Scada.Desktop.exe') -PathType Leaf)) { $previous = $null }
 
 Stop-DesktopClient -TaskName $TaskName
 try {

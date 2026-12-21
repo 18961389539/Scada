@@ -19,6 +19,7 @@
             <el-table-column :label="$t('notificationsView.minimumLevel')" width="90" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.minLevel) }}</template></el-table-column>
             <el-table-column :label="$t('notificationsView.shifts')" width="100" show-overflow-tooltip><template #default="{ row }">{{ row.shiftId ? shiftName(row.shiftId) : $t('notificationsView.unlimited') }}</template></el-table-column>
             <el-table-column :label="$t('notificationsView.channel')" width="130" show-overflow-tooltip><template #default="{ row }">{{ channelName(row.channelId) }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.retryRule')" width="150" show-overflow-tooltip><template #default="{ row }">{{ retryRuleLabel(row) }}</template></el-table-column>
             <el-table-column :label="$t('notificationsView.trigger')" width="160" show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="row.escalateAfterMinutes">{{ $t('notificationsView.escalateAfterMinUnacknowledged', [row.escalateAfterMinutes]) }}</span>
@@ -110,12 +111,43 @@
             <el-table-column :label="$t('notificationsView.alarms')" min-width="200" show-overflow-tooltip><template #default="{ row }">#{{ row.alarmEventId }} {{ row.alarmMessage }}</template></el-table-column>
             <el-table-column prop="action" :label="$t('notificationsView.action')" width="90" show-overflow-tooltip />
             <el-table-column prop="attempts" :label="$t('notificationsView.count')" width="70" show-overflow-tooltip />
+            <el-table-column :label="$t('notificationsView.duplicateRisk')" width="110" show-overflow-tooltip>
+              <template #default="{ row }"><el-tag v-if="row.mayDuplicate" type="danger" size="small" data-test="outbox-may-duplicate">{{ $t('notificationsView.mayDuplicate') }}</el-tag></template>
+            </el-table-column>
             <el-table-column prop="lastError" :label="$t('notificationsView.lastError')" min-width="220" show-overflow-tooltip />
             <el-table-column :label="$t('notificationsView.failed')" width="170" show-overflow-tooltip><template #default="{ row }">{{ row.finishedTs ? formatTime(row.finishedTs) : '--' }}</template></el-table-column>
             <el-table-column :label="$t('notificationsView.actions')" width="160">
               <template #default="{ row }">
                 <el-button link type="warning" @click="acknowledge([row.id])">{{ $t('notificationsView.acknowledged2') }}</el-button>
                 <el-button link type="primary" data-test="outbox-retry-one" @click="retry([row.id])">{{ $t('designReview.retryOutbox') }}</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="$t('notificationsView.deliveries')" name="deliveries">
+          <div class="toolbar">
+            <span class="tiny muted">{{ $t('notificationsView.deliveriesHint') }}</span>
+            <span class="spacer" />
+            <el-button data-test="deliveries-refresh" @click="loadDeliveries">{{ $t('notificationsView.refresh') }}</el-button>
+          </div>
+          <el-alert v-if="deliveriesError" :title="deliveriesError" type="error" :closable="false" show-icon data-test="deliveries-error" />
+          <el-table :data="deliveries" size="small" :empty-text="$t('notificationsView.noDeliveries')" data-test="outbox-deliveries-table">
+            <el-table-column prop="id" label="ID" width="70" />
+            <el-table-column :label="$t('notificationsView.alarms')" min-width="180" show-overflow-tooltip><template #default="{ row }">#{{ row.alarmEventId ?? '-' }} {{ row.alarmMessage }}</template></el-table-column>
+            <el-table-column prop="action" :label="$t('notificationsView.action')" width="80" />
+            <el-table-column :label="$t('notificationsView.stage')" width="150">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.stage === 'Confirmed' ? 'success' : row.stage === 'Failed' || row.stage === 'Reassigned' ? 'warning' : row.stage === 'Accepted' ? undefined : 'info'" :title="row.deliveryKey">{{ $t(`notificationsView.stage${row.stage}`) }}</el-tag>
+                <el-tag v-if="row.mayDuplicate" type="danger" size="small" style="margin-left: 4px" data-test="delivery-may-duplicate">{{ $t('notificationsView.mayDuplicate') }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column :label="$t('notificationsView.requested')" width="150" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.requestedTs) }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.accepted')" width="150" show-overflow-tooltip><template #default="{ row }">{{ row.acceptedTs ? formatTime(row.acceptedTs) : '--' }}</template></el-table-column>
+            <el-table-column :label="$t('notificationsView.confirmed')" width="170" show-overflow-tooltip><template #default="{ row }">{{ row.confirmedTs ? `${formatTime(row.confirmedTs)} ${row.confirmedBy ?? ''}` : '--' }}</template></el-table-column>
+            <el-table-column prop="attempts" :label="$t('notificationsView.count')" width="60" />
+            <el-table-column :label="$t('notificationsView.actions')" width="110">
+              <template #default="{ row }">
+                <el-button v-if="canAck && !row.confirmedTs && row.stage !== 'Failed' && row.stage !== 'Reassigned'" link type="primary" data-test="delivery-confirm" @click="confirmDelivery(row)">{{ $t('notificationsView.confirmReceipt') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -147,6 +179,18 @@
         <el-form-item :label="$t('notificationsView.shifts')">
           <el-select v-model="routeForm.shiftId" clearable :placeholder="$t('notificationsView.unlimited')" style="width: 100%">
             <el-option v-for="s in shifts" :key="s.id" :label="`${s.name} ${minuteToTime(s.startMinute)}-${minuteToTime(s.endMinute)}`" :value="s.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('notificationsView.shiftSwitch')">
+          <el-select v-model="routeForm.shiftSwitch" style="width: 100%" data-test="route-shift-switch">
+            <el-option value="Keep" :label="$t('notificationsView.shiftSwitchKeep')" />
+            <el-option value="FollowOnDuty" :label="$t('notificationsView.shiftSwitchFollowOnDuty')" />
+            <el-option value="FallbackChannel" :label="$t('notificationsView.shiftSwitchFallbackChannel')" />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="$t('notificationsView.fallbackChannel')">
+          <el-select v-model="routeForm.fallbackChannelId" clearable :placeholder="$t('notificationsView.noFallbackChannel')" style="width: 100%" data-test="route-fallback">
+            <el-option v-for="c in fallbackChannels" :key="c.id" :label="`${c.name}（${channelTypeLabels[c.type]}）`" :value="c.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="routeForm.channelId && routeChannelType !== 'Webhook'" :label="$t('notificationsView.recipients')">
@@ -199,6 +243,10 @@
           </el-form-item>
         </template>
         <el-form-item :label="$t('notificationsView.timeoutMs')"><el-input-number v-model="channelForm.settings.timeoutMs" :min="500" :max="channelForm.type === 'Email' ? 120000 : 30000" :step="500" /></el-form-item>
+        <el-form-item v-if="channelForm.type !== 'Email'" :label="$t('notificationsView.idempotency')">
+          <el-switch v-model="channelForm.settings.supportsIdempotency" data-test="channel-idempotency" />
+          <span class="tiny muted" style="margin-left: 8px">{{ $t('notificationsView.idempotencyHint') }}</span>
+        </el-form-item>
         <el-form-item :label="$t('notificationsView.enable')"><el-switch v-model="channelForm.enabled" /></el-form-item>
         <el-form-item v-if="channelDialog.hasSecret" label="">
           <el-checkbox v-model="channelDialog.clearSecret">{{ $t('notificationsView.clearSavedCredentials') }}</el-checkbox>
@@ -240,7 +288,7 @@ import { computed, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
-import { areaApi, notificationApi, type OutboxFailure } from '../api'
+import { areaApi, notificationApi, type OutboxDelivery, type OutboxFailure } from '../api'
 import { continueFrom, errorMessage } from '../api/http'
 import { useEditDialog } from '../composables/useEditDialog'
 import { useAuthStore } from '../stores/auth'
@@ -251,13 +299,15 @@ import { tr } from '../i18n'
 
 const auth = useAuthStore()
 const globalConfigure = computed(() => canGlobal(auth.user, 'Configure'))
+const canAck = computed(() => can(auth.user, 'AckAlarm'))
 const canRoute = (areaId: number | null) => areaId == null ? globalConfigure.value : can(auth.user, 'Configure', areaId)
 const pageRoute = useRoute()
 const pageRouter = useRouter()
-const notificationTabs = ['routes', 'channels', 'shifts', 'failed'] as const
+const notificationTabs = ['routes', 'channels', 'shifts', 'failed', 'deliveries'] as const
 const tab = ref<(typeof notificationTabs)[number]>(notificationTabs.includes(pageRoute.query.tab as (typeof notificationTabs)[number]) ? pageRoute.query.tab as (typeof notificationTabs)[number] : 'routes')
 watch(tab, value => {
   if (pageRoute.query.tab !== value) void pageRouter.replace({ query: { ...pageRoute.query, tab: value } })
+  if (value === 'deliveries') void loadDeliveries()
 })
 watch(() => pageRoute.query.tab, value => {
   if (typeof value === 'string' && (notificationTabs as readonly string[]).includes(value) && tab.value !== value) {
@@ -275,12 +325,18 @@ const areasError = ref('')
 const configurableAreas = computed(() => areas.value.filter(a => can(auth.user, 'Configure', a.id)))
 
 const routeDialog = reactive({ visible: false, id: 0 })
-const emptyRoute = (): Omit<NotificationRoute, 'id'> => ({ name: '', enabled: true, channelId: 0, areaId: null, minLevel: 'Warning', shiftId: null, recipients: '', onRaise: true, onRecover: false, escalateAfterMinutes: null, includeSimulated: false, revision: undefined })
+const emptyRoute = (): Omit<NotificationRoute, 'id'> => ({ name: '', enabled: true, channelId: 0, areaId: null, minLevel: 'Warning', shiftId: null, recipients: '', onRaise: true, onRecover: false, escalateAfterMinutes: null, includeSimulated: false, shiftSwitch: 'Keep', fallbackChannelId: null, revision: undefined })
 const routeForm = reactive(emptyRoute())
 const routeEscalate = ref(false)
 const routeEscalateMinutes = ref(15)
 // Webhook 的请求体不使用收件人；仅邮件和短信网关需要填写。
 const routeChannelType = computed(() => channels.value.find(c => c.id === routeForm.channelId)?.type ?? '')
+const fallbackChannels = computed(() => channels.value.filter(c => c.id !== routeForm.channelId))
+function retryRuleLabel(row: NotificationRoute): string {
+  if (row.shiftSwitch === 'FollowOnDuty') return tr('notificationsView.shiftSwitchFollowOnDuty')
+  if (row.shiftSwitch === 'FallbackChannel' || row.fallbackChannelId) return row.fallbackChannelId ? `${tr('notificationsView.shiftSwitchFallbackChannel')} · ${channelName(row.fallbackChannelId)}` : tr('notificationsView.shiftSwitchFallbackChannel')
+  return tr('notificationsView.shiftSwitchKeep')
+}
 
 const channelDialog = reactive({ visible: false, id: 0, hasSecret: false, clearSecret: false })
 function outboundMessage(message: string): string {
@@ -293,7 +349,7 @@ function outboundError(error: unknown, fallback: string): string {
   return outboundMessage(errorMessage(error, fallback))
 }
 
-const emptyChannel = (): NotificationChannelInput => ({ name: '', type: 'Webhook', enabled: true, settings: { port: 25, useSsl: false, timeoutMs: 5000, url: '', host: '', from: '', userName: '', headerName: '' }, secret: '', revision: undefined })
+const emptyChannel = (): NotificationChannelInput => ({ name: '', type: 'Webhook', enabled: true, settings: { port: 25, useSsl: false, timeoutMs: 5000, url: '', host: '', from: '', userName: '', headerName: '', supportsIdempotency: false }, secret: '', revision: undefined })
 const channelForm = reactive<NotificationChannelInput>(emptyChannel())
 
 const shiftDialog = reactive({ visible: false, id: 0 })
@@ -402,7 +458,8 @@ async function saveChannel(): Promise<void> {
   saving.value = true
   // 留空 = 保持原凭据（发 ***），勾选清除 = 发空串。
   const secret = channelDialog.clearSecret ? '' : channelForm.secret ? channelForm.secret : channelDialog.id ? '***' : null
-  const input: NotificationChannelInput = { ...channelForm, settings: { ...channelForm.settings }, secret }
+  const settings = { ...channelForm.settings, supportsIdempotency: channelForm.type !== 'Email' && !!channelForm.settings.supportsIdempotency }
+  const input: NotificationChannelInput = { ...channelForm, settings, secret }
   channelError.value = ''
   try {
     if (channelDialog.id) await notificationApi.updateChannel(channelDialog.id, input)
@@ -557,5 +614,21 @@ async function retry(ids: number[] | null): Promise<void> {
   if (!failure) ElMessage.success(tr('designReview.retryOutboxSuccess', [retried, skipped]))
   else retryError.value = tr('designReview.retryOutboxPartial', [retried, skipped, unattempted]) + ' ' + failure
 }
-onMounted(() => { void load(); void loadFailed() })
+// 投递记录：区分发送请求/服务商受理/人员确认，展示重复风险并可做人员确认（独立于报警确认）。
+const deliveries = ref<OutboxDelivery[]>([])
+const deliveriesError = ref('')
+async function loadDeliveries(): Promise<void> {
+  if (!canAck.value) { deliveries.value = []; return }
+  try { deliveries.value = await notificationApi.recent(100); deliveriesError.value = '' }
+  catch (e) { deliveriesError.value = errorMessage(e, tr('notificationsView.deliveriesLoadFailed')) }
+}
+async function confirmDelivery(row: OutboxDelivery): Promise<void> {
+  try { await ElMessageBox.confirm(tr('notificationsView.confirmReceiptConfirm', [row.id, row.deliveryKey]), tr('notificationsView.confirmReceipt'), { type: 'info' }) } catch { return }
+  try {
+    await notificationApi.confirm(row.id)
+    ElMessage.success(tr('notificationsView.confirmReceiptDone'))
+    await loadDeliveries()
+  } catch (e) { deliveriesError.value = errorMessage(e, tr('notificationsView.operationFailed')) }
+}
+onMounted(() => { void load(); void loadFailed(); if (tab.value === 'deliveries') void loadDeliveries() })
 </script>

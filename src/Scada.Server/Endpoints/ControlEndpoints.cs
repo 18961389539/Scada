@@ -21,6 +21,8 @@ public sealed record DeviceModeRequest(DeviceControlMode Mode, string? Reason);
 public sealed record LockoutRequest(int? DeviceId, int? TagId, ControlLockoutKind Kind, string? Reason);
 public sealed record ReasonRequest(string? Reason);
 public sealed record DecisionRequest(string? Comment);
+public sealed record FieldCheckRequest(int StepIndex, string Resolution, string? Note);
+public sealed record FieldCheckResponse(bool Ok, bool Recorded, string? Message = null);
 public sealed record SequenceRequest(string Name, int AreaId, string? Description, bool DualApproval, List<ControlSequenceStep> Steps, long Revision = 0, int? UnitId = null);
 public sealed record SequenceStartRequest(bool Confirmed, string? Challenge = null);
 
@@ -41,13 +43,17 @@ public static class ControlEndpoints
             if (!(await http.GetAccessAsync()).CanTag(Permission.Control, request.TagId)) return Results.Forbid();
             var check = await commands.CheckAndGrantAsync(request.TagId, request.Value, Actor(http), ct);
             return check is null ? Results.NotFound() : Results.Ok(check);
-        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
+        }).Produces<ControlCheck>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound)
+            .RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
         group.MapPost("/check-text", async (ControlTextCheckRequest request, HttpContext http, ControlCommandService commands, CancellationToken ct) =>
         {
             if (!(await http.GetAccessAsync()).CanTag(Permission.Control, request.TagId)) return Results.Forbid();
             var check = await commands.CheckTextAndGrantAsync(request.TagId, request.Text ?? "", Actor(http), ct);
             return check is null ? Results.NotFound() : Results.Ok(check);
-        }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
+        }).Produces<ControlCheck>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound)
+            .RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
 
         // ---- 控制点策略 ----
         group.MapGet("/points", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -109,7 +115,7 @@ public static class ControlEndpoints
         });
         group.MapPut("/modes/{deviceId:int}", async (int deviceId, DeviceModeRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
-            if (!(await http.GetAccessAsync()).CanDevice(Permission.Control, deviceId))
+            if (!(await http.GetAccessAsync()).AllowsDevice(AccessResource.Device, AccessAction.Control, deviceId))
                 return await Audit.ForbidAsync(http, $"切换就地/远程：设备 #{deviceId}", "无该设备区域的控制权限", "Device", deviceId);
             if (!Enum.IsDefined(request.Mode))
             {
@@ -126,11 +132,11 @@ public static class ControlEndpoints
             if (state is null) { state = new DeviceControlState { DeviceId = deviceId }; runtime.DeviceControlStates.Add(state); }
             state.Mode = request.Mode; state.Reason = request.Reason.Trim(); state.ChangedTs = ScadaTime.NowMs(); state.ChangedBy = http.User.GetUserName();
             runtime.OperationLogs.Add(Audit.Change(http, $"切换控制权：{device.Name} → {(request.Mode == DeviceControlMode.Local ? "就地" : "远程")}", "Device", deviceId,
-                new { mode = before.ToString() }, new { mode = request.Mode.ToString(), reason = state.Reason }));
+                new { mode = before.ToString() }, new { mode = request.Mode.ToString(), reason = state.Reason }, reason: state.Reason));
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             return Results.Ok(state);
-        }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.Device, AccessAction.Control)).RequireControlSession();
 
         // ---- 挂牌 ----
         group.MapGet("/lockouts", async (bool? all, int? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -367,6 +373,27 @@ public static class ControlEndpoints
             if (!(await http.GetAccessAsync()).Has(Permission.Control, run.AreaId)) return await Audit.ForbidAsync(http, $"中止顺控运行 #{id}", "无该区域的控制权限", "ControlSequenceRun", id);
             return await workflow.AbortAsync(id, Actor(http), ct) ? Results.Accepted() : ApiProblem.Conflict("运行已结束");
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
+
+        // 现场核对：结果未知的步骤只能登记核对结论，绝不恢复运行/重发命令。必须有该区域控制权限。
+        group.MapPost("/runs/{id:int}/field-check", async (int id, FieldCheckRequest request, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlFieldCheckService fieldChecks, CancellationToken ct) =>
+        {
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var run = await runtime.ControlSequenceRuns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (run is null) return Results.NotFound();
+            if (!(await http.GetAccessAsync()).Has(Permission.Control, run.AreaId))
+                return await Audit.ForbidAsync(http, $"顺控现场核对 #{id}", "无该区域的控制权限", "ControlSequenceRun", id);
+            var result = await fieldChecks.RecordAsync(id, request.StepIndex, request.Resolution, request.Note, http.User.GetUserId(), http.User.GetUserName(), ct);
+            return result.Error switch
+            {
+                ControlFieldCheckError.None => Results.Ok(new { ok = true, recorded = true }),
+                ControlFieldCheckError.InvalidRequest => EndpointHelpers.BadRequest(result.Message ?? "核对请求无效"),
+                ControlFieldCheckError.RunNotFound or ControlFieldCheckError.StepNotFound => Results.NotFound(),
+                ControlFieldCheckError.NotUncertain => ApiProblem.Conflict(result.Message ?? "该步骤不需要现场核对"),
+                ControlFieldCheckError.AlreadyChecked => Results.Ok(new { ok = true, recorded = false, message = result.Message }),
+                _ => throw new InvalidOperationException(result.Message ?? result.Error.ToString())
+            };
+        }).Produces<FieldCheckResponse>(StatusCodes.Status200OK)
+            .RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         // 操作许可审计：集中查询挂牌/摘牌、控制权切换、复核结果、顺控与写入审计，支持按区域与时间筛选。
         group.MapGet("/audit", async (
@@ -676,10 +703,18 @@ public static class ControlEndpoints
     {
         var steps = ReadSteps(x.StepsJson);
         if (!includePasses)
-            foreach (var step in steps) step.Recent = [];
+            foreach (var step in steps) { step.Recent = []; step.Events = []; }
+        var handoff = new
+        {
+            needsFieldCheck = steps.Any(s => s.NeedsFieldCheck && s.FieldCheckBy is null),
+            stoppedAt = steps.Where(s => s.NeedsFieldCheck && s.FieldCheckBy is null).Select(s => new { s.Index, s.StepId, s.Name, s.Status, s.Message, s.ContinueAuthority }).ToList(),
+            confirmedActions = steps.Where(s => s.Status == "done" && s.Events.Any(e => e.Kind == "command" && e.CommandId is not null))
+                .Select(s => new { s.Index, s.StepId, s.Name, commandIds = s.Events.Where(e => e.Kind == "command" && e.CommandId is not null).Select(e => e.CommandId!.Value.ToString("D")).ToList() }).ToList(),
+            responsibilityBoundary = ControlWorkflowService.ResponsibilityBoundary
+        };
         if (!includeDefinition)
-            return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps };
-        return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, definition = DefinitionOf(x) };
+            return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, handoff };
+        return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, definition = DefinitionOf(x), handoff };
     }
 
     // StepsJson 来自历史运行，可能为空或损坏：单条坏数据不能让整个运行列表 500，也不能让前端拿到 null。

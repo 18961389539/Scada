@@ -1,0 +1,102 @@
+# 内部 API 与外部系统集成语义
+
+本文档是评审项 33 的接口语义基线，覆盖界面实时链路、内部 REST、外部 REST v1、外部 TCP、OPC UA、Modbus TCP 从站、IEC 104 从站与 MCP。各通道在**读、写、审批、质量码、空值与过期值**上的实现必须与本文一致；新增端点或协议时同步更新本表。
+
+## 1. 通用约定
+
+- **内部 REST**：`/api/*`，JWT 会话 + 区域/资源权限。请求可选声明 `X-Scada-Api-Version: 1`，未声明按 1 处理；不支持的版本返回 `400 ProblemDetails`（`code=unsupported_api_version`）。所有 `/api` 响应回写 `X-Scada-Api-Version: 1`。
+- **外部 REST**：`/api/v1/*`，路径版本；`X-Api-Key`、`Authorization: Bearer`（API Key 或允许 JWT）认证，按 Key Scope 与区域裁剪数据。请求受密钥级限流（超限 `429`，`Retry-After`）。
+- **统一错误体**：`application/problem+json`（RFC 9457），包含 `status`、`title`、`detail`、`code`、`category`、`message`，可带 `issues` / `traceId` 与扩展字段；`message` 保留给旧客户端。常用端点在 OpenAPI 中同时声明成功响应与 `ProblemDetails` 失败响应。
+- **内部错误码**：参数错误 `bad_request` / `invalid_cursor`；未认证 `unauthorized`；权限不足 `forbidden`；不存在 `not_found`；冲突 `conflict`；限流 `rate_limited`；并发预算耗尽 `query_budget_exhausted`；历史查询 `history_query_busy` / `history_query_timeout`。
+- **质量码**：`Good` / `Uncertain` / `Bad` 三态，与 `Scada.Core.Enums.TagQuality` 一致；原始采样码不因传输层丢失。仅 OPC UA 与从站按各自协议表达（见第 2 节）。
+- **过期口径**：`StaleAfterMs = max(15000, 3 × 有效扫描/计算周期)`（`TagFreshness.StaleAfterMs`），与报警引擎、周期归档共用。`now - ts > StaleAfterMs` 即过期；过期值不再视为有效当前值。
+
+## 2. 通道语义矩阵
+
+| 通道 | 读 | 写 | 审批 / 确认 | 质量码 | 空值（无缓存/无样本） | 过期值 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 界面（SignalR + `/api/realtime`） | `/api/realtime` 返回快照，SignalR 推送变化；按区域权限过滤 | 通过 `/api/control/check` + `/api/commands`，见控制闭环 | 支持 `confirmed`、检查授权、双人复核（`pending=true` + `approvalId`） | 原样显示原始 `quality`，同时附 `simulated` 标签 | 未缓存测点不出现在快照/推送中；历史无样本为缺点，不补零 | 界面用 `/api/realtime/freshness` 返回的 `staleAfterMs` 本地判定，过期后以“过期”状态覆盖显示；保留最后数值与原始质量码 |
+| 内部 REST `/api/history*`、`/api/alarms*` | 按权限与时间窗查询；历史原始/降采样、报警列表/分页 | 仅报警确认/备注等专用端点写运行库 | 报警确认走 `AckAlarm` 权限与控制会话；严重报警强制说明 | 历史点逐点保留 `quality` 与 `simulated`；报警视图带 `state` | 无样本不补零；`/api/history/snapshot` 对无数据测点给 `value=null, quality=null` 与原因；`gaps` 单列缺口 | 历史是归档事实，不因当前时间变“过期”；实时看板按新鲜度标记 |
+| 外部 REST `/api/v1/*` | `tags`、`realtime`、`realtime/batch`、`history`、`alarms`，按 Scope + 区域权限过滤 | `POST /commands` 走 `ControlCommandService` | `confirmed` + 检查授权；双人复核返回 `pending=true` 与 `approvalId`；`requestId` 幂等 | 与内部原始质量一致；过期时 `quality` 降为 `Bad` 且 `stale=true`；仿真点保留 `simulated=true` 与原质量 | 未缓存测点从 `realtime` 结果中省略；历史无样本不补零 | 复用 `TagFreshness`：`quality=Bad`、`stale=true`，保留最后数值、`ts` 与 `error` |
+| 外部 TCP | `subscribe` 后由服务端推送并可用 `poll` 拉快照；按区域过滤 | `write` 走 `ControlCommandService` | 同外部 REST：`confirmed` + 检查授权；双人复核返回 `pending=true` | 原始质量 + `simulated`；过期按 `TagFreshness` 降为 `Bad` | 未缓存测点不出现在 `snapshot` 中 | 同外部 REST，复用 `TagFreshness` |
+| OPC UA | `Scada/Area*/...` 地址空间读取；每次读/订阅刷新取缓存；按身份与区域权限过滤 | 仅 `tag.Writable && External:OpcUa:AllowWrite` 的变量可写，写入走 `ControlCommandService` | 控制策略中的确认/双人复核/互锁由控制服务执行；拒绝原因放在 StatusCode 消息中 | `Good→Good`、`Uncertain→Uncertain`、`Bad→Bad`；仿真值按 `Uncertain` 上送；无缓存/无质量→`BadNoData` | 读取 StatusCode=`BadNoData`，值 Variant 为空；不伪造 0 | 复用 `TagFreshness`，StatusCode 为 `Bad`，Variant 为空 |
+| Modbus TCP 从站 | 线圈/离散输入/保持/输入寄存器；未映射地址读 0 | 仅 `AllowWrite=true` 且点表槽位 `Writable=true`；所有写入交 `ExportWriteRouter` → `ControlCommandService` | 从站写入视为自动化指令（`Confirmed=true`），双人复核点会被控制层拒绝，主站收到异常码 `0x04` | Modbus 无质量位：默认可配置坏质量替代值（`BadQualityValue`），未配置时保持最后正式好值；仿真点默认按 `Uncertain` 替代上送（`SimulationExportQuality`） | 未缓存测点按坏质量处理（替代值/最后好值/0，时标取当前时间）；未映射地址读 0 | 复用 `TagFreshness`；按坏质量处理，不把冻结值当作当前有效值送出 |
+| IEC 104 从站 | 总召唤 / 变化上送单点与短浮点；按公共地址与点表过滤 | 单/双点命令走 `ExportWriteRouter` → `ControlCommandService` | `AllowControl=true` 才受理；支持选择-执行（Select/Execute）；拒绝返回否定确认 `COT=7` | 品质描述词置 `IV`（bit7）表示无效，保留原始值；仿真点按 `SimulationExportQuality`（默认 `Uncertain` 也置 `IV`） | 未缓存测点以 `CommFailure`/无效质量上送，值 0，时标取当前时间 | 复用 `TagFreshness`，置无效位，不把过期值当作有效值 |
+| MCP | 只读工具；按区域权限与参数上限返回；游标为 `beforeId` / `afterId` / `nextBeforeId` | 写工具按四项独立授权项（`production-record-write` / `master-data-write` / `engineering-publish` / `field-control`）判定：无名调用方走 `Mcp:Allow*Writes` 开关，外部 API 密钥走 `Mcp*` 授权项；首次调用只返回影响/差异预览，同参携带 `confirmToken` 确认后才执行 | 预览令牌绑定调用方、工具、参数指纹、对象版本与有效期（默认 300s）；权限撤销/对象版本变化/过期返回 `forbidden`/`preview_stale`/`preview_expired`；同令牌重复确认返回首次结果，`requestId` 幂等只产生一次业务变更 | 与数据源一致，不另造质量码 | 缺失聚合不补零；缺失对象报 `not_found` | 生产查询按底层口径；历史查询预算超时返回 `query_timeout` |
+
+### 2.1 禁止写入的点在各通道的结果
+
+`tag.Writable == false`（或非物理测点）时，所有通道都**拒绝且不改变缓存/设备值**，但协议表达不同：
+
+| 通道 | 结果 |
+| --- | --- |
+| 界面 / 内部 `POST /api/commands` | `200`，`success=false`，`refusals` 含 `tag.notWritable` 对应提示（`测点不可写`）；/api/control/check 同样在 `refusals` 中返回，不授予检查令牌 |
+| 外部 REST `POST /api/v1/commands` | 同内部闭环：`200`，`success=false`，`message`/`refusals` 说明不可写 |
+| 外部 TCP `write` | `writeResult`：`success=false`，`message`/`refusals` 说明不可写 |
+| OPC UA | 变量 AccessLevel 为只读，写请求返回 `BadNotWritable`（若变量可写但身份无控制权限则 `BadUserAccessDenied`；控制闭环拒绝则 `Bad` + 原因） |
+| Modbus TCP 从站 | 异常响应 `0x83/0x86/0x8F` + `0x03 IllegalDataValue`（槽位不可写）；控制链路拒绝为 `0x04 ServerDeviceFailure`；未启用写为 `0x01 IllegalFunction` |
+| IEC 104 从站 | 否定确认（`COT=7`），不执行命令 |
+
+## 3. 常见端点响应类型
+
+| 端点 | 成功响应 | 失败响应（`ProblemDetails`） |
+| --- | --- | --- |
+| `GET /api/realtime` | `200 IReadOnlyList<TagValue>` | 400 / 401 / 403 |
+| `GET /api/realtime/freshness` | `200 List<RealtimeFreshness>` | 400 / 401 / 403 |
+| `GET /api/history` | `200 HistoryRangeResponse` | 400 / 401 / 403 / 503 / 504 |
+| `GET /api/history/snapshot` | `200 HistorySnapshotResponse` | 400 / 401 / 403 |
+| `GET /api/history/analysis` | `200 HistoryAnalysisResult` | 400 / 401 / 403 |
+| `POST /api/commands` | `200 CommandResultResponse` | 400 / 401 / 403 / 409 / 429 |
+| `GET /api/commands/{id}` | `200 GatewayCommandStatus` | 401 / 403 / 404 |
+| `POST /api/control/check`、`/check-text` | `200 ControlCheck` | 400 / 401 / 403 / 404 |
+| `GET /api/alarms`、`/api/alarms/page` | `200 IReadOnlyList<object>` / `AlarmPageResponse` | 400 / 401 / 403 / 429 |
+| `GET /api/traceability/records`、`/attempts`、`/manual-records` | `200 Traceability*PageResponse` | 400 / 401 / 403 / 429 / 503 |
+| `GET /api/quality/inspections` | `200 QualityInspectionPageResponse` | 400 / 401 / 403 / 429 / 503 |
+| `GET /api/quality/summary` | `200 QualitySummaryView` | 400 / 401 / 403 / 429 / 503 |
+| `GET /api/v1/health`、`/tags`、`/tags/{id}` | `200 External*View` | 401 / 403 / 404 / 429 |
+| `GET /api/v1/realtime`、`POST /realtime/batch` | `200 IReadOnlyList<ExternalValueView>`（含 `stale`） | 400 / 401 / 403 / 429 |
+| `GET /api/v1/history` | `200 ExternalHistoryView` | 400 / 401 / 403 / 429 / 503 / 504 |
+| `GET /api/v1/alarms` | `200 IReadOnlyList<object>` | 400 / 401 / 403 / 429 |
+| `POST /api/v1/commands` | `200 ExternalCommandView` | 400 / 401 / 403 / 409 / 429 |
+| `GET /api/quality/export`、`/api/oee/export`、`/api/alarm-analytics/export`、`/api/reports/export` | `200` PDF/XLSX 二进制 | 400 / 401 / 403 / 429 / 503 / 504 |
+
+OpenAPI 文档由 `/openapi/v1.json` 输出，前端契约由 `npm run api:types` 生成，覆盖门禁记录在 `web/contract-coverage.json`。
+
+## 4. 并发预算与稳定游标
+
+### 4.1 独立并发预算
+
+配置节 `QueryBudget`（`src/Scada.Server/appsettings.json`）：
+
+| 项 | 默认 | 说明 |
+| --- | --- | --- |
+| `MesMaxConcurrent` | 2 | MES/生产分析类大查询并发槽位数 |
+| `ExportMaxConcurrent` | 1 | 文件导出并发槽位数 |
+| `MesTimeoutSeconds` | 30 | MCP 生产查询在 MES 槽位内的执行超时 |
+| `ExportTimeoutSeconds` | 120 | MCP/后台导出调用在导出槽位内的执行超时 |
+| `RetryAfterSeconds` | 5 | 预算耗尽响应的 `Retry-After` |
+
+- **MES 大查询槽位**：`/api/traceability/records`、`/attempts`、`/manual-records`、`/api/quality/inspections`、`/api/quality/summary`、`/api/oee/analytics`、`/api/alarm-analytics`（根、`/trend`、`/events`）、`/api/reports`，以及 MCP 的生产分析工具（`query_oee`、`query_downtimes`、`query_traceability`、`query_report`）。
+- **导出槽位**：`/api/quality/export`、`/api/oee/export`、`/api/alarm-analytics/export`、`/api/reports/export`。
+- 两类槽位互不共享；实时端点（`/api/realtime`、SignalR）、报警列表/分页、控制检查与命令、历史查询（使用自身历史查询预算）都不占用这两类槽位。
+- 槽位已满时立即拒绝、不排队：HTTP 返回 `503`、`Content-Type: application/problem+json`、`code=query_budget_exhausted`、`detail` 明确说明 MES/导出预算已满、扩展字段 `lane` / `limit` / `active` / `retryAfterSeconds`，并带 `Retry-After` 与 `X-Scada-Query-Budget` 响应头。MCP 映射为 `query_busy`（可重试）。
+- 端点过滤器在 `finally` 中释放槽位，客户端取消/异常不会泄漏槽位。
+
+### 4.2 稳定游标
+
+适用于高频业务表：`/api/traceability/records`、`/api/traceability/attempts`、`/api/traceability/manual-records`、`/api/quality/inspections`。
+
+- 原有 `page` / `pageSize` 偏移分页保留兼容；同时支持 `cursor=<不透明游标>` 与 `limit`（等价 `pageSize`，默认 50，范围 1～200）。
+- 排序键：记录/人工补录/质量检验为 `(`Ts` DESC, `Id` DESC)`；采集尝试为 `(`StartedTs` DESC, `Id` ASC)`。游标封装最后一条记录的排序键（Base64Url），下一页条件为严格小于（或尝试的同一时间戳内 Guid 大于）该键，新数据插入或旧数据删除不会造成重复/漏行。
+- 响应体新增 `nextCursor`（还有下一页时非空）与 `hasMore`；响应头 `X-Scada-More: 1|0` 与 `X-Scada-Next: <游标>` 同步给出。游标模式返回的 `total` 仍是符合筛选条件的总数；`page` 保留原偏移页码，游标模式仅作展示。
+- 非法/损坏游标返回 `400 ProblemDetails`，`code=invalid_cursor`，提示从第一页重新查询。
+- 使用 `cursor` 时忽略 `page`（两者同时出现以 `cursor` 为准）。
+
+## 5. 验收对照
+
+| 验收项 | 核对方法 |
+| --- | --- |
+| 同一测点在界面、REST、OPC UA、已启用从站中数值与质量一致 | 构造同一缓存样本（见证值）：界面 `/api/realtime` 与 SignalR 显示原值/原质量；外部 REST 返回同值且过期时 `Bad+stale`；OPC UA 读取同值且同状态（无缓存 `BadNoData`、仿真 `Uncertain`）；Modbus/IEC 按点表编码同值且无效位只在坏质量/过期/仿真（按配置）时置位。设备层测试与外部接口测试覆盖 |
+| 禁止写入的点在各通道结果一致 | 可写性统一由 `Tag.Writable` 判定：REST/TCP 返回 `success=false` 与拒绝原因，OPC UA 返回 `BadNotWritable`，Modbus 返回 `0x03` 异常，IEC 104 返回否定确认；所有路径均不改变缓存值与设备输出 |
+| 查询超过预算时返回明确提示，正常画面仍能刷新 | 占满 MES 或导出槽位后，对应查询/导出返回 `503 query_budget_exhausted`（含中文/英文明确提示与 `Retry-After`）；同时 `/api/realtime`、`/api/alarms/page`、`/api/commands` 继续正常返回。释放槽位后下一次重查询成功 |
+| 分页保持稳定游标 | 第一页取 `nextCursor` 后插入更新的记录，再以 `cursor` 取下一页：不重复、不跳过旧记录；非法游标返回 `400 invalid_cursor` |

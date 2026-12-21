@@ -12,7 +12,8 @@ public sealed record QualityDispositionDecideRequest(string? Method, string? Own
 public sealed record QualityDispositionCloseRequest(string? Note);
 public sealed record QualityRecheckRequest(
     QualityResult? Result, int? DefectCodeId, string? Inspector, long? Ts, string? Note,
-    IReadOnlyList<QualityInspectionItemRequest>? Items);
+    IReadOnlyList<QualityInspectionItemRequest>? Items,
+    string? Instrument = null, double? RawReading = null);
 
 public sealed record QualityDispositionEventView(
     long Id, long Ts, string User, string Action, QualityDispositionStatus FromStatus,
@@ -188,13 +189,25 @@ public static class QualityDispositionEndpoints
             if (original is null) return Results.NotFound();
             if (await EndpointHelpers.RequireAreaAsync(http, original.AreaId, Permission.Control, "录入复检") is { } denied)
                 return denied;
+            // 复检按“当前生效标准”判定：标准变更后可按新版本复检合格；原首检记录及其标准快照保持不变。
+            var activeStandard = original.ProductId is int originalProduct && original.ProcessUnitId is int originalUnit
+                ? await db.QualityStandards.AsNoTracking()
+                    .Where(x => x.ProductId == originalProduct && x.ProcessUnitId == originalUnit &&
+                        x.Status == QualityStandardStatus.Active)
+                    .OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct)
+                : null;
+            var recheckStandardId = activeStandard?.Id ?? original.StandardId;
+            var recheckStandardVersion = activeStandard?.Version ?? original.StandardVersion;
+            var recheckItems = await MapRecheckItemsAsync(db, original, recheckStandardId, request.Items, ct);
+            if (recheckItems.Error is not null) return EndpointHelpers.BadRequest(recheckItems.Error);
             var requestForItems = new QualityInspectionRequest(original.Sn, original.BatchNo, original.Product, original.AreaId,
                 original.DeviceId, original.TagId, request.Result, request.DefectCodeId, request.Inspector, request.Ts,
-                request.Note, null, null, original.ProductId, original.ProcessUnitId, original.StandardId,
-                original.StandardVersion, original.MatchSource.ToString(), original.SnBindingId, original.Id, request.Items);
+                request.Note, null, null, original.ProductId, original.ProcessUnitId, recheckStandardId,
+                recheckStandardVersion, original.MatchSource.ToString(), original.SnBindingId, original.Id,
+                recheckItems.Items, request.Instrument, request.RawReading);
             var items = await BuildItems(db, requestForItems, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
-            if (await QualityEndpoints.ValidateStandardItemsAsync(db, original.StandardId, original.ProductId,
+            if (await QualityEndpoints.ValidateStandardItemsAsync(db, recheckStandardId, original.ProductId,
                     original.ProcessUnitId, request.Result.Value, items.Rows, ct) is { } standardError)
                 return EndpointHelpers.BadRequest(standardError);
             if (items.Rows.Any(x => !x.Passed) && request.Result == QualityResult.Passed)
@@ -205,9 +218,10 @@ public static class QualityDispositionEndpoints
                 Sn = original.Sn, BatchNo = original.BatchNo, Product = original.Product, AreaId = original.AreaId,
                 DeviceId = original.DeviceId, TagId = original.TagId, Result = request.Result.Value,
                 DefectCodeId = request.DefectCodeId, Inspector = request.Inspector?.Trim() ?? "",
+                Instrument = request.Instrument is null ? original.Instrument : request.Instrument.Trim(),
                 Ts = request.Ts ?? now, Note = request.Note?.Trim() ?? "", RecheckOfId = original.Id,
-                ProductId = original.ProductId, ProcessUnitId = original.ProcessUnitId, StandardId = original.StandardId,
-                StandardVersion = original.StandardVersion, MatchSource = original.MatchSource,
+                ProductId = original.ProductId, ProcessUnitId = original.ProcessUnitId, StandardId = recheckStandardId,
+                StandardVersion = recheckStandardVersion, MatchSource = original.MatchSource,
                 SnBindingId = original.SnBindingId, Version = 1, CreatedTs = now, UpdatedTs = now,
                 CreatedBy = http.User.GetUserName()
             };
@@ -281,6 +295,49 @@ public static class QualityDispositionEndpoints
         ConfigDbContext db, QualityInspectionRequest request, CancellationToken ct) =>
         QualityEndpoints.BuildItemsAsync(db, request, ct);
 
+    // 标准换版后复检：前端可能仍提交旧版标准项 ID，按名称映射到新版标准项，保留测量值并重新按新版上下限判定。
+    private static async Task<(IReadOnlyList<QualityInspectionItemRequest>? Items, string? Error)> MapRecheckItemsAsync(
+        ConfigDbContext db, QualityInspection original, int? recheckStandardId,
+        IReadOnlyList<QualityInspectionItemRequest>? requested, CancellationToken ct)
+    {
+        if (requested is null || requested.Count == 0 || recheckStandardId is null ||
+            recheckStandardId == original.StandardId)
+            return (requested, null);
+        var activeItems = await db.QualityStandardItems.AsNoTracking()
+            .Where(x => x.StandardId == recheckStandardId.Value).ToListAsync(ct);
+        var activeIds = activeItems.Select(x => x.Id).ToHashSet();
+        var activeByName = activeItems
+            .GroupBy(x => x.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.Seq).First().Id, StringComparer.OrdinalIgnoreCase);
+        var oldNames = original.StandardId is int oldStandardId
+            ? await db.QualityStandardItems.AsNoTracking()
+                .Where(x => x.StandardId == oldStandardId)
+                .ToDictionaryAsync(x => x.Id, x => x.Name, ct)
+            : new Dictionary<int, string>();
+        var mapped = new List<QualityInspectionItemRequest>(requested.Count);
+        foreach (var item in requested)
+        {
+            if (item.StandardItemId is int oldId && !activeIds.Contains(oldId))
+            {
+                var name = oldNames.GetValueOrDefault(oldId) ?? item.Name?.Trim();
+                if (!string.IsNullOrWhiteSpace(name) &&
+                    activeByName.TryGetValue(name.Trim(), out var mappedId))
+                {
+                    mapped.Add(item with { StandardItemId = mappedId });
+                }
+                else
+                {
+                    return (null, $"检验项目「{name ?? item.Name ?? oldId.ToString()}」不属于当前标准");
+                }
+            }
+            else
+            {
+                mapped.Add(item);
+            }
+        }
+        return (mapped, null);
+    }
+
     private static async Task<QualityDispositionView> LoadViewAsync(RuntimeDbContext runtime, int id, CancellationToken ct)
     {
         var disposition = await runtime.QualityDispositions.AsNoTracking().FirstAsync(x => x.Id == id, ct);
@@ -289,7 +346,7 @@ public static class QualityDispositionEndpoints
         return View(disposition, events);
     }
 
-    private static QualityDispositionView View(QualityDisposition x, IReadOnlyList<QualityDispositionEvent> events) => new(
+    internal static QualityDispositionView View(QualityDisposition x, IReadOnlyList<QualityDispositionEvent> events) => new(
         x.Id, x.InspectionId, x.Round, x.Status, x.Method, x.Owner, x.Basis, x.OpenedTs, x.OpenedBy,
         x.DueTs, x.DecidedTs, x.DecidedBy, x.ClosedTs, x.ClosedBy, x.CloseNote, x.RecheckInspectionId,
         x.UpdatedTs, events.Select(e => new QualityDispositionEventView(e.Id, e.Ts, e.User, e.Action,

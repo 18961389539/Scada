@@ -15,6 +15,10 @@ public class OperationLog
     public string? TargetType { get; set; }
     public string? TargetId { get; set; }
     public string? Details { get; set; }
+    // 统一操作记录字段：来源（http:ip/工作站、mcp、system 等）、原因、命令号（幂等键/请求号）。
+    public string? Source { get; set; }
+    public string? Reason { get; set; }
+    public string? CommandId { get; set; }
     // 由审计发件箱投递时记录发件箱行号：崩溃后重试不会写出两条一样的审计。
     public long? SourceId { get; set; }
 }

@@ -100,4 +100,29 @@ describe('trend chart honesty', () => {
     expect(model.tracks.map(track => track.traces.map(item => item.tagId))).toEqual([[1], [2]])
     expect(formatTrendValue(1, trace(3, [{ ts: 1, value: 1 }]), false, { ...labels })).toBe('1.000 C')
   })
+
+  it('按绘图区像素宽度做保峰降采样，不丢失单点尖峰', () => {
+    const points = Array.from({ length: 6000 }, (_, index) => ({
+      ts: Math.round(index * 1_000_000 / 6000),
+      value: index === 3210 ? 500 : Math.sin(index / 10) * 100
+    }))
+    const sampled = buildTrendChart([trace(1, points)], {
+      from: 0, to: 1_000_000, resolution: 'Raw', palette, labels, pixelWidth: 388
+    })
+    expect(sampled.pixelSampled).toBe(true)
+    expect(sampled.pixelOriginal).toBe(6000)
+    expect(sampled.pixelKept).toBeLessThan(6000)
+    const sampledData = lineSeries(sampled)[0].data as unknown as [number, number | null][]
+    expect(sampledData.some(([, value]) => value === 500)).toBe(true)
+    expect(sampledData[0][0]).toBe(0)
+    expect(sampledData[sampledData.length - 1][0]).toBe(points[points.length - 1].ts)
+
+    // 没有像素宽度（或在阈值内）时保持原始数据，供导出与既有行为使用。
+    const full = buildTrendChart([trace(1, points)], {
+      from: 0, to: 1_000_000, resolution: 'Raw', palette, labels
+    })
+    expect(full.pixelSampled).toBe(false)
+    expect(full.pixelKept).toBe(6000)
+    expect(lineSeries(full)[0].data).toHaveLength(6000)
+  })
 })

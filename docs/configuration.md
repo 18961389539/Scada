@@ -77,7 +77,7 @@
 | `ConfigDbPath` | `"data/scada.db"` | ✓ | — |
 | `DriverPluginRoot` | `（无）` | — | 外部驱动插件目录。为空时（默认）不加载任何外部程序集。 配置目录后仍须把 DLL 的 SHA-256 写入 DriverPluginAllowSha256；插件自带的托管/非托管依赖 也要逐一并入允许列表，未列入的程序集一律拒绝（只校验主文件等于给替换依赖留后门）。 覆盖已有内置协议还须写入 DriverPluginOverrideProtocols；IEC 61850 无内置实现，只需通过允许列表。 |
 | `RuntimeDbPath` | `""` | — | 空字符串表示与配置库同目录的 runtime.db。报警、命令账本、网关收件箱和 OEE 采样写在这里。 |
-| `OpcPkiRoot` | `（无）` | — | **敏感** — |
+| `OpcPkiRoot` | `（无）` | — | — |
 | `DiskFreeWarnGb` | `5` | ✓ | 运维告警阈值：低于/高于这些值时 /health 转为 degraded 并写日志。 |
 | `FullBackupIntervalHours` | `168` | ✓ | 定时全量备份间隔（小时）；0 表示关闭，默认每周一次。 |
 | `SpaceReclaimVacuumTimeoutSeconds` | `60` | — | 一次性 VACUUM 的命令超时（秒）。维护任务在历史查询空闲时对尚未 incremental 的老库执行；超时或锁冲突则跳过。 |
@@ -101,7 +101,7 @@
 | 配置键 | 默认值 | 配置文件 | 说明 |
 |---|---|---|---|
 | `HistoryRoot` | `"data/history"` | ✓ | — |
-| `HistoryRetentionMonths` | `6` | ✓ | **敏感** 原始月库保留月数。按 UTC 月删除截止月之前的完整月库；运行时小于 1 时按 1 处理。 |
+| `HistoryRetentionMonths` | `6` | ✓ | 原始月库保留月数。按 UTC 月删除截止月之前的完整月库；运行时小于 1 时按 1 处理。 |
 | `HistorySynchronous` | `HistorySyncMode.Normal` | — | 历史写入的 SQLite synchronous 级别。默认 NORMAL：进程崩溃最多丢最后一个未提交事务， 主机掉电还可能回滚已提交但未 fsync 的事务；需要更强保证时改 Full。 配置库/运行库固定 FULL（见 SqlitePragmaInterceptor），不受此设置影响。 |
 | `Agg5MinRetentionDays` | `365` | ✓ | — |
 | `AggHourRetentionDays` | `（无）` | ✓ | — |
@@ -109,6 +109,11 @@
 | `HistoryCapacityWarnDays` | `7` | ✓ | — |
 | `ArchiveFlushIntervalMs` | `1000` | ✓ | — |
 | `ArchiveBatchSize` | `2000` | ✓ | — |
+| `HistoryMemoryMaxRecords` | `100_000` | — | 历史写入内存缓冲上限：记录数与估算字节数同时生效。数据库与暂存同时不可写时， 缓冲达到上限会按点位重要性执行溢出策略（关键点优先保留）并记录明确丢失窗口。 |
+| `HistoryMemoryMaxBytes` | `32L * 1024 * 1024` | — | — |
+| `ArchiveRetryBaseMs` | `1000` | — | 写入失败后的重试退避：首次延迟 Base，按 2 的幂递增至 Max，成功后立即复位。 |
+| `ArchiveRetryMaxMs` | `30_000` | — | — |
+| `ArchiveDrainBudgetMs` | `1000` | — | 单次暂存补传/排空的时间预算（毫秒）：到点后停在已完成的批次处，剩余留待下一周期，避免饿死采集与写入循环。 |
 | `HistoryQueryMaxConcurrent` | `4` | ✓ | — |
 | `HistoryQueryTimeoutSeconds` | `30` | ✓ | — |
 | `HistoryQueryMaxReadPoints` | `2_000_000` | ✓ | — |
@@ -217,7 +222,8 @@
 | 配置键 | 默认值 | 配置文件 | 说明 |
 |---|---|---|---|
 | `BusBacklogWarn` | `10_000` | — | — |
-| `RealtimeBusHistoryWaitMs` | `（无）` | — | 历史队列满之后，历史侧再等多久（毫秒）才拒收。0 = 发布方立即拒收并计入 HistoryRejected。配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回；时限内能补进队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。 |
+| `RealtimeBusHistoryWaitMs` | `（无）` | — | 历史队列满之后，历史侧再等多久（毫秒）才拒收。0 = 发布方立即拒收并计入 HistoryRejected。 配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回； 时限内能补进历史队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。 |
+| `RealtimeHeartbeatMs` | `5000` | ✓ | 常值点周期校准（轻量心跳）间隔毫秒：采集在数值/质量不变时不推总线，缓存时间戳仍随采样推进； 推送侧按此周期把时间戳已推进的常值点补发给界面，刷新新鲜度。0 关闭。 |
 
 ### Control
 
@@ -274,6 +280,7 @@
 | `DriverPluginOverrideProtocols` | `string[]` | — |
 | `BackupTargets` | `List<BackupTargetOptions>` | — |
 | `CollectorTargetAllowlist` | `List<string>` | 采集侧出站目标策略：默认只允许环回与内网地址，避免把公网 IP 误配成设备后对外发起连接。 白名单支持精确 IP、CIDR（如 10.20.0.0/16）与 *.域 后缀；配置白名单后主机名也必须命中。 |
+| `NotificationTargetAllowlist` | `List<string>` | 通知出站白名单：公网 IP 必须命中此名单或内置云邮件/短信网关。域名默认放行。 |
 
 ## 需要单独展开的段落
 

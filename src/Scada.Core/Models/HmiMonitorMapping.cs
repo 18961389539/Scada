@@ -21,6 +21,79 @@ public sealed class HmiReportedDisplay
     public bool Primary { get; set; }
 }
 
+// 控制台心跳随附的运行态上报：实际加载的布局/画面版本、已加载的显示器数量与最近一次加载错误。
+public sealed class HmiWorkstationHeartbeatRequest
+{
+    public int? LayoutId { get; set; }
+    public int? LoadedLayoutRevision { get; set; }
+    public int? LoadedMonitorCount { get; set; }
+    public Dictionary<int, int>? LoadedScreenRevisions { get; set; }
+    public List<HmiReportedDisplay>? Displays { get; set; }
+    public string? LoadError { get; set; }
+}
+
+public static class HmiWorkstationVersion
+{
+    public const string Unknown = "unknown";
+    public const string InSync = "inSync";
+    public const string NotRestarted = "notRestarted";
+    public const string DownloadFailed = "downloadFailed";
+    public const string TopologyChanged = "topologyChanged";
+
+    // 区分：上报了加载错误（下载失败）、显示器拓扑与期望不一致、实际加载版本落后于期望（尚未重启/应用）、一致。
+    public static string Assess(
+        int? assignedLayoutId,
+        int? expectedLayoutRevision,
+        int? loadedLayoutId,
+        int? loadedLayoutRevision,
+        bool runtimeReported,
+        string? loadError,
+        int expectedMonitorCount,
+        int? loadedMonitorCount,
+        IReadOnlyDictionary<int, int>? expectedScreenRevisions,
+        IReadOnlyDictionary<int, int>? loadedScreenRevisions,
+        IReadOnlyList<HmiReportedDisplay>? reportedDisplays,
+        IReadOnlyList<HmiMonitorMapping>? monitorMap)
+    {
+        if (assignedLayoutId is null || expectedLayoutRevision is null) return Unknown;
+        if (!runtimeReported) return Unknown;
+        if (!string.IsNullOrWhiteSpace(loadError)) return DownloadFailed;
+        if (IsTopologyChanged(expectedMonitorCount, loadedMonitorCount, reportedDisplays, monitorMap)) return TopologyChanged;
+
+        if (loadedLayoutId is int loadedId && loadedId != assignedLayoutId.Value) return NotRestarted;
+        if (loadedLayoutRevision != expectedLayoutRevision) return NotRestarted;
+        if (expectedScreenRevisions is { Count: > 0 } expected)
+        {
+            var loaded = loadedScreenRevisions ?? new Dictionary<int, int>();
+            foreach (var (screenId, revision) in expected)
+                if (!loaded.TryGetValue(screenId, out var loadedRevision) || loadedRevision != revision) return NotRestarted;
+        }
+        return InSync;
+    }
+
+    private static bool IsTopologyChanged(
+        int expectedMonitorCount,
+        int? loadedMonitorCount,
+        IReadOnlyList<HmiReportedDisplay>? reportedDisplays,
+        IReadOnlyList<HmiMonitorMapping>? monitorMap)
+    {
+        var displays = reportedDisplays ?? [];
+        if (displays.Count == 0) return false;
+        if (expectedMonitorCount > displays.Count) return true;
+        if (loadedMonitorCount is int loaded && loaded > displays.Count) return true;
+        if (monitorMap is not { Count: > 0 }) return false;
+        var names = displays.Select(x => x.DeviceName?.Trim()).Where(x => !string.IsNullOrWhiteSpace(x))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var mapping in monitorMap)
+        {
+            if (mapping.LogicalIndex < 0 || mapping.LogicalIndex >= expectedMonitorCount) continue;
+            if (string.IsNullOrWhiteSpace(mapping.DeviceName)) continue;
+            if (!names.Contains(mapping.DeviceName.Trim())) return true;
+        }
+        return false;
+    }
+}
+
 public static class HmiWorkstationPresence
 {
     public const int OnlineWindowMs = 45_000;
@@ -84,6 +157,30 @@ public static class HmiWorkstationPresence
             return NormalizeDisplays(items);
         }
         catch (JsonException) { return []; }
+    }
+
+    public static string? SerializeScreenRevisions(IReadOnlyDictionary<int, int>? revisions)
+    {
+        if (revisions is null || revisions.Count == 0) return null;
+        var map = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (key, value) in revisions)
+            if (key > 0 && value > 0) map[key.ToString(System.Globalization.CultureInfo.InvariantCulture)] = value;
+        return map.Count == 0 ? null : JsonSerializer.Serialize(map, Json);
+    }
+
+    public static IReadOnlyDictionary<int, int> ParseScreenRevisions(string? json)
+    {
+        var result = new Dictionary<int, int>();
+        if (string.IsNullOrWhiteSpace(json)) return result;
+        try
+        {
+            var raw = JsonSerializer.Deserialize<Dictionary<string, int>>(json, Json);
+            if (raw is null) return result;
+            foreach (var (key, value) in raw)
+                if (int.TryParse(key, out var id) && id > 0 && value > 0) result[id] = value;
+        }
+        catch (JsonException) { /* 忽略损坏的上报内容 */ }
+        return result;
     }
 
     public static string? SerializeDisplays(IEnumerable<HmiReportedDisplay>? items)

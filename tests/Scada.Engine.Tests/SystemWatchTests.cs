@@ -58,6 +58,17 @@ public sealed class SystemWatchTests
     }
 
     [Fact]
+    public void AlarmBusRejectionsAreReportedSeparatelyFromUiDrops()
+    {
+        var bus = new RealtimeBus(); bus.SubscribeAlarm(out _);
+        for (var i = 0; i < 20_001; i++) bus.Publish(new TagValue(1, i, TagQuality.Good, ScadaTime.NowMs(), 0));
+        var watch = new SystemWatch(Options.Create(Settings(backlogWarn: 1_000_000)), bus, new HistorySpool(System.IO.Path.GetTempPath()), NullLogger<SystemWatch>.Instance);
+
+        Assert.Contains(watch.Evaluate().Warnings, x => x.Code == "alarm_bus_rejected");
+        Assert.DoesNotContain(watch.Evaluate().Warnings, x => x.Code == "alarm_bus_rejected");
+    }
+
+    [Fact]
     public void HistoryCapacityIncludesJournalsSpoolAndUsesItsOwnDiskEvenWhenFull()
     {
         using var dir = new TempDir();
@@ -108,13 +119,45 @@ public sealed class SystemWatchTests
         File.WriteAllBytes(path, new byte[200]);
         var grown = watch.Evaluate();
         Assert.Equal(14400d, grown.History!.GrowthBytesPerDay);
-        Assert.Equal(1000d / 14400, grown.History.DaysUntilDiskWarn);
+        // 暂存与恢复各按一份数据体积预留临时空间；探针只有一块盘时，两部分都计入历史盘。
+        Assert.Equal(200, grown.History.DataFootprintBytes);
+        Assert.Equal(200, grown.History.BackupStagingBytes);
+        Assert.Equal(200, grown.History.RestoreTempBytes);
+        Assert.Equal(400, grown.History.TempSpaceBytes);
+        Assert.Equal(400, grown.History.TempSpaceOnHistoryDiskBytes);
+        Assert.Equal((1000d - grown.History.TempSpaceOnHistoryDiskBytes) / 14400, grown.History.DaysUntilDiskWarn);
         Assert.Contains(grown.Warnings, warning => warning.Code == "history_capacity_forecast");
         clock.Now = clock.Now.AddMinutes(10);
         File.WriteAllBytes(path, new byte[50]);
         var shrunk = watch.Evaluate().History!;
         Assert.Equal(0d, shrunk.GrowthBytesPerDay);
         Assert.Null(shrunk.DaysUntilDiskWarn);
+    }
+
+    [Fact]
+    public void TempSpaceReserveCountsOnlyVolumesSharedWithHistory()
+    {
+        using var dir = new TempDir();
+        var settings = Settings();
+        settings.HistoryRoot = dir.Path;
+        settings.ConfigDbPath = Path.Combine(dir.Path, "config", "scada.db");
+        settings.BackupRoot = Path.Combine(dir.Path, "backups");
+        File.WriteAllBytes(Path.Combine(dir.Path, "raw_202601.db"), new byte[100]);
+        var watch = new SystemWatch(Options.Create(settings), new RealtimeBus(), new HistorySpool(dir.Path), NullLogger<SystemWatch>.Instance,
+            diskProbe: path => new DiskCapacity(path.StartsWith(dir.Path, StringComparison.OrdinalIgnoreCase) ? "data-volume" : "other-volume", 10000, 1000));
+        var capacity = Assert.IsType<HistoryCapacity>(watch.Evaluate().History);
+        Assert.Equal(100, capacity.DataFootprintBytes);
+        Assert.Equal(100, capacity.BackupStagingBytes);
+        Assert.Equal(100, capacity.RestoreTempBytes);
+        Assert.Equal(200, capacity.TempSpaceBytes);
+        // 备份目录与历史同盘计入暂存临时空间；系统临时目录探针为 other-volume，不计入历史盘。
+        Assert.Equal(100, capacity.TempSpaceOnHistoryDiskBytes);
+
+        var tight = new SystemWatch(Options.Create(settings), new RealtimeBus(), new HistorySpool(dir.Path), NullLogger<SystemWatch>.Instance,
+            diskProbe: path => new DiskCapacity("shared-volume", 10000, 50));
+        var snapshot = tight.Evaluate();
+        Assert.Contains(snapshot.Warnings, warning => warning.Code == "history_temp_space_low");
+        Assert.Equal(200, snapshot.History!.TempSpaceOnHistoryDiskBytes);
     }
 
     private sealed class Clock : TimeProvider

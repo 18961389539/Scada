@@ -72,7 +72,10 @@ public sealed class OeeRollupService(
                 var events = await runtime.DowntimeEvents.AsNoTracking()
                     .Where(x => x.LineId == line.Id && x.Confirmed && x.StartTs < dayEnd && (x.EndTs == null || x.EndTs > day))
                     .ToListAsync(ct);
-                var intervals = OeeService.BuildIntervals(day, dayEnd, events, reasons);
+                var anomalies = await runtime.OeeExcludedIntervals.AsNoTracking()
+                    .Where(x => x.LineId == line.Id && x.StartTs < dayEnd && (x.EndTs == null || x.EndTs > day))
+                    .ToListAsync(ct);
+                var intervals = OeeService.BuildIntervals(day, dayEnd, events, reasons, anomalies, line.StateMapStrict);
                 var corrections = await runtime.ProductionCountCorrections.AsNoTracking()
                     .Where(x => x.LineId == line.Id && x.PeriodFrom < dayEnd && x.PeriodTo > day).ToListAsync(ct);
 
@@ -128,7 +131,7 @@ public sealed class OeeRollupService(
     }
 
     private static bool HasData(OeeRollup r) =>
-        r.PlannedMs > 0 || r.RunMs > 0 || r.DownMs > 0 || r.GoodCount != 0 || r.RejectCount != 0 || r.ScrapCount != 0;
+        r.PlannedMs > 0 || r.RunMs > 0 || r.DownMs > 0 || r.UnknownMs > 0 || r.GoodCount != 0 || r.RejectCount != 0 || r.ScrapCount != 0;
 
     private static OeeRollup Sum(ProductionLine line, long bucket, int gran, List<OeeRollup> src)
     {
@@ -138,7 +141,7 @@ public sealed class OeeRollupService(
         foreach (var s in src)
         {
             row.PlannedMs += s.PlannedMs; row.RunMs += s.RunMs; row.DownMs += s.DownMs; row.PlannedDownMs += s.PlannedDownMs;
-            row.FaultMs += s.FaultMs; row.SetupMs += s.SetupMs;
+            row.FaultMs += s.FaultMs; row.SetupMs += s.SetupMs; row.UnknownMs += s.UnknownMs;
             faults = s.FaultCount is int n && faults is int soFar ? soFar + n : null;
             row.GoodCount += s.GoodCount; row.RejectCount += s.RejectCount; row.ScrapCount += s.ScrapCount;
             row.TargetCount += s.TargetCount;
@@ -161,7 +164,7 @@ public sealed class OeeRollupService(
         {
             Granularity = gran, BucketTs = from, LineId = line.Id, ProductId = line.ProductId,
             PlannedMs = b.PlannedMs, RunMs = b.RunMs, DownMs = b.DownMs, PlannedDownMs = b.PlannedDownMs,
-            FaultMs = b.FaultMs, FaultCount = b.FaultCount, SetupMs = b.SetupMs,
+            FaultMs = b.FaultMs, FaultCount = b.FaultCount, SetupMs = b.SetupMs, UnknownMs = b.ExcludedMs,
             GoodCount = b.Good, RejectCount = b.Reject, ScrapCount = b.Scrap,
             IdealCycleSec = b.IdealCycleSec ?? 0, TargetCount = b.Target
         };

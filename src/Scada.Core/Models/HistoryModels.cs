@@ -43,7 +43,8 @@ public sealed record HistoryAnalysisResult(
     long To,
     string Resolution,
     IReadOnlyList<HistoryTagAnalysis> Tags,
-    IReadOnlyList<HistoryGap>? Gaps = null);
+    IReadOnlyList<HistoryGap>? Gaps = null,
+    IReadOnlyList<HistoryHoldEvidence>? Holds = null);
 
 public enum HistoryResolution
 {

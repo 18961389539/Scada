@@ -82,6 +82,40 @@ public class DeltaTests
     }
 
     [Fact]
+    public async Task RejectedPointIsBadWhileLinkStaysUpAndReconnectRecoversAfterDisconnect()
+    {
+        await using var server = new TinyModbusSlave { RejectStart = 4106 };
+        server.Registers[4196] = 0x1234;
+        var device = Device("{\"series\":\"DVP\",\"transport\":\"Tcp\"}");
+        device.Port = server.Port;
+        device.TimeoutMs = 1000;
+        var plan = new ReadPlan
+        {
+            DeviceId = 1,
+            Tags =
+            [
+                new Tag { Id = 1, Name = "d10", Area = TagArea.Address, NodeId = "D10", DataType = TagDataType.Int16 },
+                new Tag { Id = 2, Name = "d100", Area = TagArea.Address, NodeId = "D100", DataType = TagDataType.Int16 }
+            ]
+        };
+        await using var driver = new DeltaDriver();
+        await driver.ConnectAsync(device);
+        var values = await driver.ReadAsync(device, plan);
+        Assert.Equal(TagQuality.Bad, values.Single(x => x.TagId == 1).Quality);
+        Assert.Equal(TagQuality.Good, values.Single(x => x.TagId == 2).Quality);
+        Assert.Equal(0x1234, values.Single(x => x.TagId == 2).Value);
+        Assert.True(driver.IsConnected);
+
+        server.DropClients();
+        await Assert.ThrowsAsync<IOException>(() => driver.ReadAsync(device, plan));
+        Assert.False(driver.IsConnected);
+
+        await driver.ConnectAsync(device);
+        Assert.True(driver.IsConnected);
+        Assert.Equal(0x1234, (await driver.ReadAsync(device, plan)).Single(x => x.TagId == 2).Value);
+    }
+
+    [Fact]
     public async Task InvalidOperationsAndConnectionFailuresAreReported()
     {
         var device = Device("{\"series\":\"DVP\",\"transport\":\"Tcp\"}");
@@ -136,9 +170,11 @@ public class DeltaTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _cts = new();
+        private readonly List<TcpClient> _clients = new();
         public ushort[] Registers { get; } = new ushort[65536];
         public bool[] Coils { get; } = new bool[65536];
         public bool[] Inputs { get; } = new bool[65536];
+        public int? RejectStart { get; set; }
         public int Port { get; }
 
         public TinyModbusSlave()
@@ -155,7 +191,17 @@ public class DeltaTests
                 TcpClient client;
                 try { client = await _listener.AcceptTcpClientAsync(_cts.Token); }
                 catch (Exception) { return; }
+                lock (_clients) _clients.Add(client);
                 _ = Task.Run(() => ServeAsync(client));
+            }
+        }
+
+        public void DropClients()
+        {
+            lock (_clients)
+            {
+                foreach (var client in _clients) { try { client.Close(); } catch { } }
+                _clients.Clear();
             }
         }
 
@@ -173,7 +219,9 @@ public class DeltaTests
                 var pdu = body.AsSpan(1);
                 var function = pdu[0];
                 var start = (pdu[1] << 8) | pdu[2];
-                byte[] payload = function switch
+                byte[] payload = RejectStart is int rejected && function is 1 or 2 or 3 && start == rejected
+                    ? [(byte)(function | 0x80), 2]
+                    : function switch
                 {
                     1 => PackBits(1, Coils, start, (pdu[3] << 8) | pdu[4]),
                     2 => PackBits(2, Inputs, start, (pdu[3] << 8) | pdu[4]),

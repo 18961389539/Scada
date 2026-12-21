@@ -278,7 +278,8 @@ public class AlarmManagementTests
         Assert.Empty(await dispatcher.ProcessAsync(alarmA, "unshelve"));
 
         var critB = await AddAlarmAsync(runtime, tagId: 2, AlarmLevel.Critical, clock.ToUnixTimeMilliseconds());
-        Assert.Equal([2, 3], (await dispatcher.ProcessAsync(critB, "raise")).Select(x => x.RouteId).Order());
+        // 路由 2（B区）与路由 3（全厂严重）同通道且 webhook 收件方相同：按投递标识（事件+动作+渠道+接收方）合并为一条通知。
+        Assert.Equal([2], (await dispatcher.ProcessAsync(critB, "raise")).Select(x => x.RouteId).Order());
 
         var infoA = await AddAlarmAsync(runtime, tagId: 1, AlarmLevel.Info, clock.ToUnixTimeMilliseconds());
         Assert.Empty(await dispatcher.ProcessAsync(infoA, "raise")); // 白班时 Info 只走夜班路由

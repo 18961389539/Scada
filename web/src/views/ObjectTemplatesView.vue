@@ -5,6 +5,7 @@
       <span class="hint">{{ $t('objectTemplatesView.bulkGenerateTagsAlarmsDevice') }}</span>
       <span class="spacer" />
       <el-button @click="load">{{ $t('objectTemplatesView.refresh') }}</el-button>
+      <el-button data-test="object-template-new-test-bench" @click="createTestBenchTemplate">{{ $t('objectTemplatesView.newTestBenchTemplate') }}</el-button>
       <el-button type="primary" @click="createTemplate">{{ $t('objectTemplatesView.newTemplate') }}</el-button>
     </div>
     <TemplateSafetyNotice data-test="object-template-safety" />
@@ -257,6 +258,14 @@ async function createTemplate(): Promise<void> {
   catch { return }
   actionError.value = ''
   try { const created = await objectTemplateApi.create(name, await objectTemplateApi.pump()); actionError.value = ''; await router.push(`/config/object-templates/${created.id}`) }
+  catch (e) { actionError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')) }
+}
+async function createTestBenchTemplate(): Promise<void> {
+  let name = ''
+  try { name = (await ElMessageBox.prompt(tr('objectTemplatesView.enterTestBenchTemplateName'), tr('objectTemplatesView.newTestBenchTemplate'), { inputValue: tr('objectTemplatesView.testBenchTemplate'), inputValidator: (v: string) => !!v?.trim() && v.trim().length <= 100 || tr('objectTemplatesView.enter1100Characters') })).value }
+  catch { return }
+  actionError.value = ''
+  try { const created = await objectTemplateApi.create(name, await objectTemplateApi.testBench()); actionError.value = ''; await router.push(`/config/object-templates/${created.id}`) }
   catch (e) { actionError.value = errorMessage(e, tr('objectTemplatesView.actionFailed')) }
 }
 async function deleteTemplate(template: TemplateSummary): Promise<void> {

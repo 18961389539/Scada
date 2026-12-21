@@ -97,7 +97,7 @@ public static class AnnunciatorEndpoints
         {
             var existing = await svc.GetAsync(id, ct);
             if (existing is null) return Results.NotFound();
-            if (await RequireAckAsync(http, existing.AreaId, $"声光试验 {existing.Name}") is { } denied) return denied;
+            if (await RequireAckAsync(http, existing.AreaId, $"声光试响 {existing.Name}") is { } denied) return denied;
             var (status, error) = await svc.TestAsync(id, http.User.GetUserName(), ct);
             if (error == "not found") return Results.NotFound();
             return Results.Ok(status);

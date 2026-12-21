@@ -10,6 +10,7 @@ using Scada.Engine.Alarms;
 using Scada.Server.Auth;
 using Scada.Server.Localization;
 using Scada.Server.Reports;
+using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
@@ -115,7 +116,7 @@ public static class AlarmAnalyticsEndpoints
             var th = (await analytics.GetThresholdsAsync(ct)).Thresholds;
             if (top is int n) th.TopN = Math.Clamp(n, 1, 100);
             return Results.Ok(await analytics.AnalyzeAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), th, ct, f.Query));
-        });
+        }).WithQueryBudget(QueryBudgetLane.Mes);
 
         group.MapGet("/trend", async (string? from, string? to, int? areaId, string? levels, string? rules, string? categories, HttpContext http, AlarmAnalyticsService analytics, CancellationToken ct) =>
         {
@@ -123,7 +124,7 @@ public static class AlarmAnalyticsEndpoints
             if (f.Error is not null) return f.Error;
             var (granularity, points) = await analytics.TrendAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), ct, f.Query);
             return Results.Ok(new { granularity, points });
-        });
+        }).WithQueryBudget(QueryBudgetLane.Mes);
 
         group.MapGet("/events", async (string? from, string? to, int? areaId, string? levels, string? rules, string? categories, string? source, string? kind, string? ids, int? limit, bool? includeSimulated,
             HttpContext http, AlarmAnalyticsService analytics, CancellationToken ct) =>
@@ -134,9 +135,23 @@ public static class AlarmAnalyticsEndpoints
             if (idSet is { Count: > 2000 }) return EndpointHelpers.BadRequest("一次最多查询 2000 条报警");
             var page = await analytics.EventsAsync(f.From, f.To, f.Include, source, kind, idSet, limit ?? 500, ct, includeSimulated == true, f.Query);
             return Results.Ok(new { total = page.Total, returned = page.Returned, partial = page.Partial, items = page.Items.Select(x => new { x.Id, x.RuleId, x.TagId, x.DeviceId, x.GatewayId, x.Level, x.Category, x.StartTs, x.EndTs, x.AckTs, x.AckUser, x.Shelved, x.Suppressed, x.Chattering, x.Message, x.Source, x.Simulated }) });
-        });
+        }).WithQueryBudget(QueryBudgetLane.Mes);
 
         // 治理效果验证：同一规则、区域与筛选条件下比较两个等长时段（抖动次数是否下降、严重报警是否仍报出）。
+        // 事件复盘：返回原始事件/活动时间线，以及按首发事件与同设备趋势解释的报警群。
+        group.MapGet("/review", async (string? from, string? to, int? areaId, string? levels, string? rules, string? categories,
+            int? gapMinutes, int? bucketMinutes, bool? includeSimulated, HttpContext http, AlarmAnalyticsService analytics, CancellationToken ct) =>
+        {
+            var f = await FilterAsync(http, from, to, areaId, levels, rules, categories);
+            if (f.Error is not null) return f.Error;
+            if (f.To - f.From > 31 * AlarmAnalyticsService.DayMs) return EndpointHelpers.BadRequest("复盘区间不能超过 31 天");
+            if (gapMinutes is < 1 or > 120) return EndpointHelpers.BadRequest("报警群间隔须在 1～120 分钟之间");
+            if (bucketMinutes is < 1 or > 1440) return EndpointHelpers.BadRequest("趋势桶粒度须在 1～1440 分钟之间");
+            var result = await analytics.ReviewAsync(f.From, f.To, f.Include, ScadaTime.NowMs(), ct, f.Query, includeSimulated == true,
+                gapMinutes ?? 5, bucketMinutes);
+            return Results.Ok(result);
+        }).Produces<AlarmReviewResult>();
+
         group.MapGet("/verify", async (int? ruleId, string? beforeFrom, string? beforeTo, string? afterFrom, string? afterTo,
             int? areaId, string? levels, string? rules, string? categories, HttpContext http, AlarmAnalyticsService analytics, CancellationToken ct) =>
         {
@@ -195,7 +210,11 @@ public static class AlarmAnalyticsEndpoints
             var name = $"alarm-analytics-{DateTimeOffset.FromUnixTimeMilliseconds(f.From):yyyyMMdd}-{DateTimeOffset.FromUnixTimeMilliseconds(f.To):yyyyMMdd}";
             return pdf ? Results.File(bytes, "application/pdf", name + ".pdf")
                 : Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name + ".xlsx");
-        });
+        }).WithQueryBudget(QueryBudgetLane.Export)
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
 
         group.MapGet("/thresholds", async (AlarmAnalyticsService analytics, CancellationToken ct) =>
         {

@@ -26,6 +26,10 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
         public void RequestReload() { }
         // 测试用：写入这些测点时模拟设备拒绝（未写入）。
         public readonly HashSet<int> Fail = [];
+        // 测试用：底层已有效写入并更新实时值，但回执丢失（Unknown）。覆盖“按下后断网”。
+        public readonly HashSet<int> UnknownAfterWrite = [];
+        // 测试用：写入成功但回读值异常（模拟现场回读与目标不一致）。
+        public readonly Dictionary<int, double> ReadBackOverride = [];
         private readonly Dictionary<int, Queue<GatewayCommandOutcome>> _scripted = [];
         public void Script(int tagId, params GatewayCommandOutcome[] outcomes)
         {
@@ -42,8 +46,9 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
                     if (outcome == GatewayCommandOutcome.Confirmed)
                     {
                         Writes.Add((tag.Id, value));
-                        cache.Set(new TagValue(tag.Id, value, TagQuality.Good, ScadaTime.NowMs()));
-                        return Task.FromResult(new CommandExecutionResult(true, "写入成功", value, outcome));
+                        var scriptedReadBack = ReadBackOverride.TryGetValue(tag.Id, out var overrideValue) ? overrideValue : value;
+                        cache.Set(new TagValue(tag.Id, scriptedReadBack, TagQuality.Good, ScadaTime.NowMs()));
+                        return Task.FromResult(new CommandExecutionResult(true, "写入成功", scriptedReadBack, outcome));
                     }
                     var message = outcome switch
                     {
@@ -56,8 +61,11 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
                 if (Fail.Contains(tag.Id)) return Task.FromResult(new CommandExecutionResult(false, "模拟设备拒绝写入", null, GatewayCommandOutcome.Failed));
             }
             lock (Writes) Writes.Add((tag.Id, value));
-            cache.Set(new TagValue(tag.Id, value, TagQuality.Good, ScadaTime.NowMs()));
-            return Task.FromResult(new CommandExecutionResult(true, "写入成功", value, GatewayCommandOutcome.Confirmed));
+            var actualReadBack = ReadBackOverride.TryGetValue(tag.Id, out var readBackOverride) ? readBackOverride : value;
+            cache.Set(new TagValue(tag.Id, actualReadBack, TagQuality.Good, ScadaTime.NowMs()));
+            if (UnknownAfterWrite.Contains(tag.Id))
+                return Task.FromResult(new CommandExecutionResult(false, "已写入但回执丢失（模拟断网）", actualReadBack, GatewayCommandOutcome.Unknown));
+            return Task.FromResult(new CommandExecutionResult(true, "写入成功", actualReadBack, GatewayCommandOutcome.Confirmed));
         }
         public int Count(int tagId) { lock (Writes) return Writes.Count(x => x.TagId == tagId); }
     }

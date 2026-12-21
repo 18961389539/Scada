@@ -158,7 +158,7 @@ public sealed class GatewayAgentStoreTests
     }
 
     [Theory]
-    [InlineData(2)] [InlineData(-1)]
+    [InlineData(3)] [InlineData(-1)]
     public void UnsupportedGatewaySchemaIsNotOverwritten(int version)
     {
         using var temp = new StoreDirectory(); temp.Open();

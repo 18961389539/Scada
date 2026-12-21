@@ -61,6 +61,11 @@ export interface AnnunciatorStatus {
   flashing: boolean
   silenced: boolean
   silenceUntilTs: number | null
+  silenceStartedTs?: number | null
+  silenceRemainingMs?: number | null
+  silenceScope?: string | null
+  silenceByUser?: string | null
+  silenceReason?: string | null
   soundKey: string | null
   lastError: string | null
 }

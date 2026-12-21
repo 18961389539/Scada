@@ -32,7 +32,8 @@ public sealed partial class GatewayCenterService
             var existing = await runtime.GatewayCommands.FindAsync([id], ct);
             if (existing is not null)
             {
-                if (existing.UserId != owner || existing.DeviceId != deviceId || existing.TagId != tagId || existing.Value != value || existing.Text != text)
+                if (existing.UserId != owner || existing.DeviceId != deviceId || existing.TagId != tagId || existing.Value != value || existing.Text != text
+                    || owner == 0 && existing.UserName != actor.UserName)
                     return new(false, "相同命令 ID 的账户或内容不一致，未新增下发", Outcome: GatewayCommandOutcome.NotSent);
                 await runtimeTx.CommitAsync(ct);
             }
@@ -58,7 +59,7 @@ public sealed partial class GatewayCenterService
                     Finish(command, new(GatewayCommandOutcome.NotSent, "此网关待处理命令已达到限额，命令未下发"));
                 Audit(runtime, owner.Value, actor.UserName, text is null
                     ? $"受理远程命令 {id:D}：测点 #{tagId}，值 {value:R}"
-                    : $"受理远程命令 {id:D}：测点 #{tagId}，文本");
+                    : $"受理远程命令 {id:D}：测点 #{tagId}，文本", id.ToString("D"));
                 await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
                 await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             }
@@ -232,7 +233,7 @@ public sealed partial class GatewayCenterService
                 Finish(command, receipt.Result); command.ReceiptHash = hash;
                 var auditResult = $"{receipt.Result.Outcome}：{receipt.Result.Message}";
                 runtime.OperationLogs.Add(new() { UserId = command.UserId, UserName = command.UserName, Ts = Now, Action = $"远程命令回执 {command.Id:D}", TagId = command.TagId,
-                    NewValue = command.Value.ToString("R"), Result = auditResult[..Math.Min(500, auditResult.Length)] });
+                    NewValue = command.Value.ToString("R"), Result = auditResult[..Math.Min(500, auditResult.Length)], CommandId = command.Id.ToString("D") });
                 await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
                 await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

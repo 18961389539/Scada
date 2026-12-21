@@ -13,6 +13,16 @@ public static class GatewayAgentConfiguration
         return value ?? false;
     }
 
+    // 升级前目标机兼容性预检：明确指定 true/false，避免误写参数被当成"没有要求校验"。
+    public static bool UpgradeValidationRequested(string[] args)
+    {
+        using var commandLine = new ConfigurationManager(); commandLine.AddCommandLine(args);
+        var value = commandLine.GetValue<bool?>("ValidateUpgrade");
+        if (value is null && args.Any(x => x.Equals("--ValidateUpgrade", StringComparison.OrdinalIgnoreCase) || x.StartsWith("--ValidateUpgrade=", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("ValidateUpgrade 须明确指定 true 或 false");
+        return value ?? false;
+    }
+
     public static GatewayAgentOptions Read(IConfiguration configuration)
     {
         var path = configuration["GatewayConfig"];

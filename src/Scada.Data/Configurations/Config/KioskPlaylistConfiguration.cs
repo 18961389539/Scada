@@ -14,6 +14,8 @@ public sealed class KioskPlaylistConfiguration : IEntityTypeConfiguration<KioskP
         entity.Property(x => x.ScreenIdsJson).IsRequired().HasMaxLength(4000);
         entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
         entity.Property(x => x.AckBy).HasMaxLength(100);
+        entity.Property(x => x.AlarmPauseLevelsJson).HasMaxLength(100);
+        entity.Property(x => x.PauseOnAlarm).HasDefaultValue(true);
         entity.HasIndex(x => x.Name).IsUnique();
     }
 }

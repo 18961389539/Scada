@@ -7,6 +7,7 @@ ETC="${SCADA_ETC:-/etc/scada}"
 SERVICE="${SCADA_SERVICE:-scada}"
 RUN_USER="${SCADA_USER:-scada}"
 PORT="${SCADA_PORT:-5080}"
+SYSTEMD_DIR="${SCADA_SYSTEMD_DIR:-/etc/systemd/system}"
 
 die() { echo "错误：$*" >&2; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || die "需要 root 权限"; }

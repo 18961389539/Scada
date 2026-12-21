@@ -1,0 +1,76 @@
+{
+  "family": "opc",
+  "note": "脱敏样本：OPC DA 品质字（QQSSSSLL）与时间戳映射、OPC UA 源时间/质量约定。",
+  "samples": [
+    {
+      "id": "opcda-quality-good",
+      "protocol": "OpcDa",
+      "description": "品质字 0xC0（QQ=11, sub=0）→ Good。",
+      "quality": 192,
+      "expect": { "quality": "Good", "detail": null }
+    },
+    {
+      "id": "opcda-quality-uncertain",
+      "protocol": "OpcDa",
+      "description": "品质字 0x40（QQ=01, sub=0）→ Uncertain。",
+      "quality": 64,
+      "expect": { "quality": "Uncertain", "detail": "不确定" }
+    },
+    {
+      "id": "opcda-quality-bad",
+      "protocol": "OpcDa",
+      "description": "品质字 0x00（QQ=00, sub=0）→ Bad 坏值。",
+      "quality": 0,
+      "expect": { "quality": "Bad", "detail": "坏值" }
+    },
+    {
+      "id": "opcda-quality-good-local-override",
+      "protocol": "OpcDa",
+      "description": "品质字 0xD8（QQ=11, sub=6 本地超驰）→ Uncertain 本地超驰。",
+      "quality": 216,
+      "expect": { "quality": "Uncertain", "detail": "本地超驰（Local Override）" }
+    },
+    {
+      "id": "opcda-quality-uncertain-sensor-inaccurate",
+      "protocol": "OpcDa",
+      "description": "品质字 0x50（QQ=01, sub=4 传感器不准确）→ Uncertain。",
+      "quality": 80,
+      "expect": { "quality": "Uncertain", "detail": "传感器不准确" }
+    },
+    {
+      "id": "opcda-quality-bad-comm-failure",
+      "protocol": "OpcDa",
+      "description": "品质字 0x18（QQ=00, sub=6 通信故障）→ Bad 通信故障。",
+      "quality": 24,
+      "expect": { "quality": "Bad", "detail": "通信故障" }
+    },
+    {
+      "id": "opcda-sample-utc-timestamp",
+      "protocol": "OpcDa",
+      "description": "品质 0xC0、值 12.5、UTC 时间 2026-12-20T10:30:15.250Z → 源时间 1797762615250 ms；系数 0.1 → 1.25。",
+      "quality": 192,
+      "value": 12.5,
+      "timestampUtc": "2026-12-20T10:30:15.250Z",
+      "scale": 0.1,
+      "expect": { "quality": "Good", "sourceTimeMs": 1797762615250, "raw": 12.5, "engineering": 1.25 }
+    },
+    {
+      "id": "opcda-sample-hr-error",
+      "protocol": "OpcDa",
+      "description": "读取错误码 0x80070005（E_ACCESSDENIED）→ Bad，错误文本带十六进制 HRESULT。",
+      "quality": 192,
+      "value": null,
+      "error": -2147024891,
+      "expect": { "quality": "Bad", "errorContains": "0x80070005" }
+    },
+    {
+      "id": "opcda-sample-before-1980-no-source-time",
+      "protocol": "OpcDa",
+      "description": "服务器时间戳早于 1980（无意义）→ 源时间为空而不是 1970 年。",
+      "quality": 192,
+      "value": 1,
+      "timestampLocal": "0001-01-01T00:00:00",
+      "expect": { "quality": "Good", "sourceTimeMs": null }
+    }
+  ]
+}

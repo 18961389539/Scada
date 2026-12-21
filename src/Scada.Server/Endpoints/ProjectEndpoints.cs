@@ -166,11 +166,15 @@ public static class ProjectEndpoints
             return ids.Length == 0 ? access.HasGlobal(Permission.View) : ids.Any(a => access.Has(Permission.View, a));
         }
         var visible = plan.Entries.Where(Visible).ToList();
+        var impact = result is null ? null : await ProjectImpactAnalyzer.AnalyzeAsync(db, runtimeFactory, visible, ct);
         return new
         {
             baseSha = result?.BaseSha, versionId = result?.VersionId,
             saved = result?.VersionId is not null, previewToken = result?.PreviewToken,
-            publish = result?.Publish is null ? null : new { stage = result.Publish.Stage, error = result.Publish.Error },
+            publish = result?.Publish is null ? null : new { stage = result.Publish.Stage, error = result.Publish.Error, status = result.Publish.Status },
+            status = result?.Publish?.Status,
+            verification = result?.Verification,
+            impact,
             counts = visible.GroupBy(x => x.Action).ToDictionary(g => g.Key, g => g.Count()),
             entries = visible.Where(x => x.Action != "unchanged").Select(x => new { x.Section, sectionLabel = ProjectFormat.SectionLabels[x.Section], x.Key, x.FinalKey, x.Action, x.Areas, x.Changes }),
             hidden = plan.Entries.Count - visible.Count,

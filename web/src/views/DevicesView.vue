@@ -20,6 +20,7 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <el-button data-test="protocol-capabilities-open" @click="openProtocolCapabilities">{{ $t('devicesView.protocolCapabilities') }}</el-button>
         <el-button v-if="configurableAreas.length" type="primary" :icon="Plus" data-test="device-create" @click="openCreate">{{ $t('devicesView.addDevice') }}</el-button>
       </div>
       <form class="catalog-filters" @submit.prevent="applyQuery">
@@ -110,6 +111,9 @@
               <el-tag size="small" :type="activePathKind(row) === 'Standby' ? 'warning' : 'success'">{{ activePathLabel(row) }}</el-tag>
               <el-tag v-if="acquisitionByDevice[row.id]?.manualLock" size="small" type="danger" data-test="device-path-locked">{{ $t('devicesView.pathLocked') }}</el-tag>
               <div v-if="pathChangeText(row)" class="tiny muted" data-test="device-path-reason">{{ pathChangeText(row) }}</div>
+              <div v-if="lastSwitchText(row)" class="tiny muted" data-test="device-path-last-switch">{{ lastSwitchText(row) }}</div>
+              <div v-if="firstFrameText(row)" class="tiny muted" data-test="device-path-first-frame">{{ firstFrameText(row) }}</div>
+              <div v-if="switchbackText(row)" class="tiny muted" data-test="device-path-switchback">{{ switchbackText(row) }}</div>
               <el-button
                 v-for="path in switchablePaths(row)" :key="path.pathId" link :type="path.sortOrder === 0 ? 'primary' : 'warning'"
                 :disabled="!!acquisitionError" :loading="switchingPath === row.id"
@@ -129,8 +133,13 @@
         <el-table-column v-if="showEngineering" :label="$t('devicesView.commFailures')" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ deviceHealth(row.id)?.commFailures ?? '--' }}</template>
         </el-table-column>
-        <el-table-column v-if="showEngineering" :label="$t('devicesView.lastError')" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }">{{ deviceHealth(row.id)?.error || '—' }}</template>
+        <el-table-column v-if="showEngineering" :label="$t('devicesView.lastError')" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tag v-if="deviceHealth(row.id)?.error && deviceHealth(row.id)?.errorCause !== 'none'" size="small" class="cause-tag" :type="errorCauseTagType(deviceHealth(row.id)?.errorCause)" data-test="device-error-cause">
+              {{ errorCauseLabel(deviceHealth(row.id)?.errorCause) }}
+            </el-tag>
+            {{ deviceHealth(row.id)?.error || '—' }}
+          </template>
         </el-table-column>
         <el-table-column :label="$t('devicesView.enable')" width="80" show-overflow-tooltip>
           <template #default="{ row }">
@@ -165,6 +174,32 @@
     <GatewayAssignmentDialog v-if="assignmentDeviceId" v-model="assignmentVisible" :device-id="assignmentDeviceId" :suggested-gateway-id="assignmentSuggested" @changed="load" />
     <CollectorDiagnosticsDialog v-if="diagnosticDevice" v-model="diagnosticsVisible" :device="diagnosticDevice" />
     <OpcBrowserDialog v-if="browseDevice" v-model="browseVisible" :device="browseDevice" @imported="load" />
+    <el-dialog v-model="capabilitiesVisible" :title="$t('devicesView.protocolCapabilities')" width="780px" top="8vh" data-test="protocol-capabilities-dialog">
+      <el-alert v-if="protocolCapabilityError" :title="$t('devicesView.protocolCapabilitiesUnavailable')" type="warning" :closable="false" show-icon style="margin-bottom: 8px" />
+      <p class="tiny muted">{{ $t('devicesView.protocolCapabilitiesHint') }}</p>
+      <el-table v-loading="protocolCapabilityLoading" :data="protocolCapabilities" size="small" max-height="60vh" data-test="protocol-capabilities-table">
+        <el-table-column :label="$t('devicesView.protocol')" min-width="150">
+          <template #default="{ row }">{{ protocolLabel(row.protocol) }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityConfigurable')" width="120">
+          <template #default="{ row }">
+            <el-tag :type="row.configurable ? 'success' : 'info'" size="small">{{ row.configurable ? $t('devicesView.capabilityConfigurable') : $t('devicesView.capabilityNotConfigurable') }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityDriverInstalled')" min-width="150">
+          <template #default="{ row }">
+            <el-tag :type="row.driverInstalled ? 'success' : 'danger'" size="small">{{ row.driverInstalled ? $t('devicesView.capabilityDriverInstalled') : $t('devicesView.capabilityDriverMissing') }}</el-tag>
+            <span v-if="row.driverName" class="tiny muted" style="margin-left: 6px">{{ row.driverName }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityOnlineVerified')" min-width="190">
+          <template #default="{ row }">
+            <el-tag :type="row.onlineVerified ? 'success' : 'warning'" size="small">{{ row.onlineVerified ? $t('devicesView.capabilityVerified') : $t('devicesView.capabilityNotVerified') }}</el-tag>
+            <span v-if="row.onlineVerified" class="tiny muted" style="margin-left: 6px">{{ $t('devicesView.capabilityVerifiedCount', [row.verifiedDeviceCount, row.deviceCount]) }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
@@ -177,9 +212,10 @@ import { areaApi, deviceApi, healthApi } from '../api'
 import { channelApi, type ChannelInfo } from '../api/channels'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
-import type { Area, Device, DeviceDeleteBlocker, DeviceDeleteImpact, DeviceStatus } from '../types'
+import type { AcquisitionValueSnapshot, Area, Device, DeviceDeleteBlocker, DeviceDeleteImpact, DeviceStatus } from '../types'
+import { errorCauseLabel, errorCauseTagType } from '../errorCause'
 import { can, canGlobal } from '../access/policies'
-import { protocolLabel } from '../protocols'
+import { protocolLabel, protocolCapabilities, protocolCapabilityError, protocolCapabilityLoading, refreshProtocolCapabilities } from '../protocols'
 import OpcCertificatesDialog from '../components/OpcCertificatesDialog.vue'
 import { opcApi } from '../api/opc'
 import { summarizeCertificateExpiry } from '../composables/opcCertificateExpiry'
@@ -355,6 +391,39 @@ function pathChangeText(device: Device): string {
   const parts = [acq.reason, acq.changedBy, acq.changedTs ? formatTime(acq.changedTs) : ''].filter(Boolean)
   return parts.join(' · ')
 }
+function snapshotValueText(snapshot: AcquisitionValueSnapshot): string {
+  const text = snapshot.text ?? String(snapshot.value)
+  return `${snapshot.name} ${text}${snapshot.unit ?? ''}`
+}
+// 切换证据：旧路径最后有效值、新路径首帧、回切条件——只看设备这一行就能回答“切前是什么值、接管多快、什么条件才切回”。
+function lastSwitchText(device: Device): string {
+  const evidence = acquisitionOf(device)?.lastSwitch
+  if (!evidence) return ''
+  const last = evidence.oldPathLastValid
+  const old = !last
+    ? tr('devicesView.lastSwitchOldUnknown')
+    : last.goodCount > 0 && last.values.length
+      ? tr('devicesView.lastSwitchOldValue', [last.values.slice(0, 2).map(snapshotValueText).join('、'), formatTime(last.lastGoodTs ?? 0), last.goodCount, last.totalCount])
+      : tr('devicesView.lastSwitchOldNone', [last.goodCount, last.totalCount])
+  return tr('devicesView.lastSwitchLine', [evidence.fromLabel, evidence.toLabel, old])
+}
+function firstFrameText(device: Device): string {
+  const evidence = acquisitionOf(device)?.lastSwitch
+  if (!evidence) return ''
+  const frame = evidence.newPathFirstFrame
+  return frame
+    ? tr('devicesView.firstFrameLine', [frame.latencyMs, frame.values.length ? snapshotValueText(frame.values[0]) : '', frame.goodCount, frame.totalCount])
+    : tr('devicesView.firstFrameWaiting')
+}
+function switchbackText(device: Device): string {
+  const condition = acquisitionOf(device)?.switchback
+  if (!condition) return ''
+  if (condition.onPrimary) return tr('devicesView.switchbackOnPrimary')
+  if (condition.manualLock) return tr('devicesView.switchbackManualLock')
+  if (condition.blockedByLocalCollection) return tr('devicesView.switchbackLocalDisabled')
+  if (condition.primaryHealthySince === null || condition.eligibleAtTs === null) return tr('devicesView.switchbackWaitingPrimary', [condition.holdMs])
+  return tr('devicesView.switchbackEligibleAt', [formatTime(condition.eligibleAtTs), condition.holdMs])
+}
 function activeEndpointText(device: Device): string {
   const acq = acquisitionByDevice.value[device.id]
   if (!acq || (!acq.hasStandby && acq.activePath !== 'Standby')) return endpointText(device)
@@ -468,6 +537,7 @@ async function scanCertificates(): Promise<void> {
 }
 const diagnosticsVisible = ref(false), diagnosticDevice = ref<Device | null>(null)
 const simulationVisible = ref(false), simulationDevice = ref<Device | null>(null)
+const capabilitiesVisible = ref(false)
 function openSimulation(device: Device): void { simulationDevice.value = device; simulationVisible.value = true }
 function openBrowse(device: Device): void { browseDevice.value = device; browseVisible.value = true }
 
@@ -590,9 +660,15 @@ async function loadAreasAndChannels(): Promise<void> {
 async function load(): Promise<void> {
   const healthTask = loadHealth()
   const catalogTask = loadAreasAndChannels()
+  const capabilityTask = refreshProtocolCapabilities().catch(() => {})
   if (filterHealth.value !== 'all') await healthTask
-  await Promise.all([loadDevices(), catalogTask, healthTask, loadAcquisition()])
+  await Promise.all([loadDevices(), catalogTask, healthTask, loadAcquisition(), capabilityTask])
   void scanCertificates()
+}
+
+async function openProtocolCapabilities(): Promise<void> {
+  capabilitiesVisible.value = true
+  await refreshProtocolCapabilities().catch(() => {})
 }
 usePolling(loadHealth, 15000)
 
@@ -747,4 +823,5 @@ onMounted(load)
 
 <style scoped>
 .more-caret { margin-left: 4px; }
+.cause-tag { margin-right: 4px; }
 </style>

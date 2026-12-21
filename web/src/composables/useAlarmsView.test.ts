@@ -27,7 +27,9 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   registerShortcuts: vi.fn(() => () => {}),
   onHubEvent: vi.fn(() => () => {}),
-  onHubReconnected: vi.fn((..._args: unknown[]) => () => {})
+  onHubReconnected: vi.fn((..._args: unknown[]) => () => {}),
+  hubState: () => ({ value: 'connected' }),
+  onHubStateChange: (listener: (next: string) => void) => { listener('connected'); return () => {} }
 }))
 
 vi.mock('../api', () => ({
@@ -52,7 +54,12 @@ vi.mock('../api/http', () => ({
   errorMessage: (error: unknown, fallback?: string) => fallback ?? (error instanceof Error ? error.message : String(error))
 }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => mocks.auth }))
-vi.mock('../realtime/hub', () => ({ onHubEvent: mocks.onHubEvent, onHubReconnected: mocks.onHubReconnected }))
+vi.mock('../realtime/hub', () => ({
+  onHubEvent: mocks.onHubEvent,
+  onHubReconnected: mocks.onHubReconnected,
+  hubState: mocks.hubState,
+  onHubStateChange: mocks.onHubStateChange
+}))
 vi.mock('../shortcuts/registry', () => ({
   registerShortcuts: mocks.registerShortcuts,
   openShortcutHelp: vi.fn()
@@ -351,6 +358,72 @@ describe('useAlarmsView', () => {
 
     expect(view.alarmValueText(alarm(1, { tagId: 11, value: 1 }))).toBe('1')
     expect(view.alarmValueText(alarm(2, { tagId: 12, value: 500 }))).toBe('500.00 kPa')
+    unmount()
+  })
+
+  it('restores history page/size from the URL and keeps them in the URL when paging', async () => {
+    const route = reactive(mocks.route)
+    route.query = { tab: 'history', hpage: '3', hsize: '200', from: '1000', to: '2000' }
+    mocks.queryPage.mockResolvedValue({ items: [alarm(1)], total: 1000, capped: false })
+    const { view, unmount } = await mountView()
+
+    expect(view.historyPage.value).toBe(3)
+    expect(view.historyPageSize.value).toBe(200)
+    expect(mocks.queryPage).toHaveBeenCalledWith(expect.objectContaining({ from: 1000, to: 2000, offset: 400, limit: 200 }))
+
+    mocks.router.replace.mockClear()
+    mocks.queryPage.mockClear()
+    view.onHistoryPageChange(2)
+    await flush()
+
+    expect(mocks.queryPage).toHaveBeenCalledWith(expect.objectContaining({ offset: 200, limit: 200 }))
+    expect(mocks.router.replace).toHaveBeenCalledWith({ query: expect.objectContaining({ hpage: '2', hsize: '200', tab: 'history' }) })
+    unmount()
+  })
+
+  it('keeps rows and marks the page stale when a refresh fails; 403 without data is forbidden', async () => {
+    const { view, unmount } = await mountView()
+    mocks.queryPage.mockResolvedValueOnce({ items: [alarm(1)], total: 1, capped: false })
+    await view.reload()
+    await flush()
+    expect(view.pagePresence.value).toBe('ready')
+
+    mocks.queryPage.mockRejectedValueOnce({ response: { status: 503 } })
+    await view.reload()
+    await flush()
+    expect(view.alarms.value).toHaveLength(1)
+    expect(view.pagePresence.value).toBe('stale')
+    expect(view.pageIssues.value.some(issue => issue.test === 'alarms-load-error' && issue.level === 'error')).toBe(true)
+    unmount()
+
+    mocks.queryPage.mockRejectedValue({ response: { status: 403 } })
+    const denied = await mountView()
+    expect(denied.view.alarms.value).toHaveLength(0)
+    expect(denied.view.pagePresence.value).toBe('forbidden')
+    denied.unmount()
+  })
+
+  it('exposes background refresh without clearing rows or blocking the list', async () => {
+    const { view, unmount } = await mountView()
+    mocks.queryPage.mockResolvedValueOnce({ items: [alarm(1)], total: 1, capped: false })
+    await view.reload()
+    await flush()
+
+    let finish!: (value: unknown) => void
+    mocks.queryPage.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const refresh = view.backgroundRefresh()
+    await flush()
+
+    expect(view.loading.value).toBe(false)
+    expect(view.alarms.value).toHaveLength(1)
+    expect(view.pagePresence.value).toBe('refreshing')
+    expect(view.pageIssues.value.some(issue => issue.test === 'alarms-refreshing' && issue.level === 'info')).toBe(true)
+
+    finish({ items: [alarm(1)], total: 1, capped: false })
+    await refresh
+    await flush()
+    expect(view.pagePresence.value).toBe('ready')
+    expect(view.pageIssues.value.some(issue => issue.test === 'alarms-refreshing')).toBe(false)
     unmount()
   })
 })

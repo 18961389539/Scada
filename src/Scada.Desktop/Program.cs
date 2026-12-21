@@ -26,6 +26,7 @@ internal static class Program
         DesktopLogger.Info($"客户端启动：{Environment.ProcessPath}");
 
         if (ProvisionCommand.IsRequested(args)) return ProvisionCommand.Run(args, paths);
+        if (DiagnosticsCommand.IsRequested(args)) return DiagnosticsCommand.Run(args, paths);
 
         var isClient = args.Any(arg => string.Equals(arg, "--client", StringComparison.OrdinalIgnoreCase));
         return isClient ? RunClient(paths, args) : RunSupervisor(paths);
@@ -49,6 +50,11 @@ internal static class Program
         var settings = resolved?.Settings;
         if (settings is null || resolved?.Error is not null || user is null)
         {
+            DesktopRuntimeStatusStore.Update(paths.RuntimeStatusFile, status =>
+            {
+                status.FailureCode = FailureCodes.ConfigInvalid;
+                status.FailureReason = resolved?.Error ?? userError ?? machineError ?? "桌面客户端配置缺失或无效";
+            });
             try
             {
                 DesktopLogger.Info("显示配置窗口");
@@ -90,6 +96,12 @@ internal static class Program
         {
             var error = resolved?.Error ?? userError ?? machineError ?? "桌面客户端配置无效";
             DesktopLogger.Error("画面进程启动失败：" + error);
+            DesktopLaunchError.Write(paths, error);
+            DesktopRuntimeStatusStore.Update(paths.RuntimeStatusFile, status =>
+            {
+                status.FailureCode = FailureCodes.ConfigInvalid;
+                status.FailureReason = error;
+            });
             MessageBox.Show(error, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return ExitCodes.Configuration;
         }
@@ -106,6 +118,11 @@ internal static class Program
         catch (Exception exception)
         {
             DesktopLogger.Error("画面进程启动失败", exception);
+            DesktopRuntimeStatusStore.Update(paths.RuntimeStatusFile, status =>
+            {
+                status.FailureCode = FailureCodes.StartupFailed;
+                status.FailureReason = exception.Message;
+            });
             MessageBox.Show("画面进程启动失败：" + exception.Message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return ExitCodes.Configuration;
         }

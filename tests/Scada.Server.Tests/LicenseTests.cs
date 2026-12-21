@@ -101,15 +101,18 @@ public sealed class LicenseTests : IDisposable
     [Fact]
     public void Service_Activates_Valid_License()
     {
-        var service = Create(new MutableTimeProvider(DateTimeOffset.UtcNow));
-        var code = LicenseToken.Create(Payload(expiresInDays: 10, machineId: service.Current.MachineId), _signingKey);
+        // 到期时间与注入时钟取自同一时刻，避免 UtcNow 在两次读取之间跨 tick 导致剩余天数向上取整成 11。
+        var now = DateTimeOffset.UtcNow;
+        var service = Create(new MutableTimeProvider(now));
+        var payload = Payload(expiresInDays: 10, machineId: service.Current.MachineId) with { ExpiresAt = now.AddDays(10).ToUnixTimeSeconds() };
+        var code = LicenseToken.Create(payload, _signingKey);
 
         var (ok, error) = service.Activate(code);
 
         Assert.True(ok, error);
         Assert.Equal(LicenseStatus.ExpiringSoon, service.Current.Status);
         Assert.Equal("SC-TEST", service.Current.LicenseId);
-        Assert.InRange(service.Current.DaysRemaining, 9, 10);
+        Assert.Equal(10, service.Current.DaysRemaining);
         Assert.False(service.Current.Blocked);
     }
 

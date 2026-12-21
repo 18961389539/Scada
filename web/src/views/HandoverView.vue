@@ -76,9 +76,65 @@
               </li>
             </ul>
           </details>
+          <details v-if="latestAcceptedSnapshot" class="record-items" data-test="handover-record-accepted-snapshot">
+            <summary>{{ $t('dutyHandover.recordAcceptedSnapshot', [latestAcceptedSnapshot.followUps.length, latestAcceptedSnapshot.checklist?.items.length ?? 0]) }}</summary>
+            <ul>
+              <li v-for="item in latestAcceptedSnapshot.followUps" :key="item.id">{{ item.title }} · {{ $t('dutyHandover.followUpOwner', [item.owner]) }}</li>
+            </ul>
+          </details>
+          <p v-if="latestChecklist && latestRecord.status !== 'Accepted'" class="tiny muted" data-test="handover-record-checklist-meta">{{ $t('dutyHandover.recordChecklistCount', [latestChecklist.items.length]) }}</p>
         </template>
         <p v-else class="tiny muted" data-test="handover-record-empty">{{ $t('dutyHandover.noSubmittedRecord') }}</p>
       </template>
+    </div>
+
+    <div class="panel handover-checklist no-print" data-test="handover-checklist">
+      <div class="followups-head">
+        <h2>{{ $t('dutyHandover.checklistTitle') }}</h2>
+        <el-button v-if="canOperate" size="small" :loading="checklistLoading" data-test="handover-checklist-refresh" @click="loadChecklist">{{ $t('dutyHandover.refresh') }}</el-button>
+      </div>
+      <p class="tiny muted">{{ $t('dutyHandover.checklistHint') }}</p>
+      <p v-if="checklistError" class="danger" data-test="handover-checklist-error">{{ checklistError }}</p>
+      <template v-else-if="checklist">
+        <p class="tiny muted" data-test="handover-checklist-meta">{{ $t('dutyHandover.checklistMeta', [checklist.items.length, formatTime(checklist.fromTs), formatTime(checklist.cutoffTs)]) }}</p>
+        <p v-if="!checklist.items.length" class="tiny muted" data-test="handover-checklist-empty">{{ $t('dutyHandover.checklistEmpty') }}</p>
+        <ul v-else class="followup-list" data-test="handover-checklist-items">
+          <li v-for="item in checklist.items" :key="item.key" class="followup-row" data-test="handover-checklist-item">
+            <div>
+              <el-tag size="small" effect="plain">{{ checklistCategoryLabel(item.category) }}</el-tag>
+              <router-link :to="linkTarget(item.linkPath)" data-test="handover-checklist-link">{{ item.title }}</router-link>
+              <span class="tiny muted"> · {{ item.originalEvent }}</span>
+              <span> · {{ $t('dutyHandover.followUpOwner', [item.owner]) }}</span>
+              <span> · {{ $t('dutyHandover.checklistDue', [formatTime(item.dueTs)]) }}</span>
+            </div>
+          </li>
+        </ul>
+        <p v-for="source in checklist.sources.filter(item => item.error)" :key="source.key" class="tiny danger" data-test="handover-checklist-source-error">
+          {{ checklistCategoryLabel(source.key) }}：{{ source.error }}
+        </p>
+      </template>
+    </div>
+
+    <div class="panel handover-history no-print" data-test="handover-records-panel">
+      <h2>{{ $t('dutyHandover.recordsTitle') }}</h2>
+      <p class="tiny muted">{{ $t('dutyHandover.recordsHint') }}</p>
+      <p v-if="recordsError" class="danger" data-test="handover-records-error">{{ recordsError }}</p>
+      <p v-else-if="!records.length" class="tiny muted" data-test="handover-records-empty">{{ $t('dutyHandover.noSubmittedRecord') }}</p>
+      <ul v-else class="followup-list" data-test="handover-records">
+        <li v-for="rec in records" :key="rec.id" class="followup-row" data-test="handover-record-row">
+          <details style="width: 100%">
+            <summary>
+              #{{ rec.id }} · {{ recordStatusLabel(rec.status) }} · {{ rec.shiftName || '--' }} / {{ rec.areaName || '--' }}
+              · {{ formatTime(rec.submittedTs ?? rec.createdTs) }} · {{ recordCounts(rec) }}
+            </summary>
+            <ul class="record-history-items">
+              <li v-for="item in acceptedFollowUps(rec)" :key="item.id">
+                {{ sourceTypeLabel(item.sourceType) }} · {{ item.title }} · {{ $t('dutyHandover.followUpOwner', [item.owner]) }}
+              </li>
+            </ul>
+          </details>
+        </li>
+      </ul>
     </div>
 
     <div v-if="latestSnapshot" class="panel handover-changes no-print" data-test="handover-post-changes">
@@ -469,7 +525,7 @@ import { errorMessage } from '../api/http'
 import { alarmMessage, formatTime, levelLabel } from '../utils'
 import { tr } from '../i18n'
 import { traceabilityApi, type TraceabilityAttempt } from '../api/traceability'
-import { handoverApi, type HandoverFollowUp, type HandoverState } from '../api/handover'
+import { handoverApi, type HandoverAcceptedSnapshot, type HandoverChecklist, type HandoverFollowUp, type HandoverRecord, type HandoverState } from '../api/handover'
 import {
   buildSnapshot, diffSnapshot, isComplete, missingSections, parseSnapshot,
   type HandoverSnapshot, type LiveMetric, type SectionStatus, type SnapshotItem, type SnapshotMetric
@@ -1019,6 +1075,74 @@ const latestSnapshot = computed<HandoverSnapshot | null>(() => parseSnapshot(lat
 const draftId = ref<number | null>(null)
 const draftVersion = ref<number | null>(null)
 
+function parseChecklist(json: string | null | undefined): HandoverChecklist | null {
+  if (!json) return null
+  try {
+    const raw = JSON.parse(json) as Partial<HandoverChecklist> | null
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null
+    return raw as HandoverChecklist
+  } catch {
+    return null
+  }
+}
+
+function parseAcceptedSnapshot(json: string | null | undefined): HandoverAcceptedSnapshot | null {
+  if (!json) return null
+  try {
+    const raw = JSON.parse(json) as Partial<HandoverAcceptedSnapshot> | null
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.followUps)) return null
+    return raw as HandoverAcceptedSnapshot
+  } catch {
+    return null
+  }
+}
+
+const latestChecklist = computed<HandoverChecklist | null>(() => parseChecklist(latestRecord.value?.checklistJson))
+const latestAcceptedSnapshot = computed<HandoverAcceptedSnapshot | null>(() => parseAcceptedSnapshot(latestRecord.value?.acceptedSnapshotJson))
+const checklist = ref<HandoverChecklist | null>(null)
+const checklistLoading = ref(false)
+const checklistError = ref('')
+const records = ref<HandoverRecord[]>([])
+const recordsError = ref('')
+
+function checklistCategoryLabel(key: string): string {
+  return tr(`dutyHandover.checklistCategories.${key}`)
+}
+
+function acceptedFollowUps(rec: HandoverRecord): HandoverFollowUp[] {
+  return parseAcceptedSnapshot(rec.acceptedSnapshotJson)?.followUps ?? []
+}
+
+function recordCounts(rec: HandoverRecord): string {
+  const accepted = parseAcceptedSnapshot(rec.acceptedSnapshotJson)
+  const frozen = accepted?.checklist ?? parseChecklist(rec.checklistJson)
+  return tr('dutyHandover.recordCounts', [frozen?.items.length ?? 0, accepted?.followUps.length ?? 0])
+}
+
+async function loadChecklist(): Promise<void> {
+  checklistLoading.value = true
+  checklistError.value = ''
+  try {
+    checklist.value = await handoverApi.checklist({
+      areaId: areaIdByName(),
+      handoverBy: handoverBy.value.trim() || operator.value
+    })
+  } catch (err) {
+    checklistError.value = errorMessage(err, tr('dutyHandover.checklistFailed'))
+  } finally {
+    checklistLoading.value = false
+  }
+}
+
+async function loadRecords(): Promise<void> {
+  try {
+    records.value = await handoverApi.records(20)
+    recordsError.value = ''
+  } catch (err) {
+    recordsError.value = errorMessage(err, tr('dutyHandover.recordsLoadFailed'))
+  }
+}
+
 async function loadHandoverState(): Promise<void> {
   try {
     const state = await handoverApi.state()
@@ -1060,6 +1184,10 @@ function sourceTypeLabel(type: string): string {
     sequence: tr('dutyHandover.sourceSequence'),
     control: tr('dutyHandover.sourceControl'),
     alarm: tr('dutyHandover.sourceAlarm'),
+    repeatAlarm: tr('dutyHandover.sourceRepeatAlarm'),
+    alarmShelf: tr('dutyHandover.sourceAlarmShelf'),
+    device: tr('dutyHandover.sourceDevice'),
+    command: tr('dutyHandover.sourceCommand'),
     manual: tr('dutyHandover.sourceManual')
   }
   return labels[type] ?? type
@@ -1410,6 +1538,7 @@ async function submitHandover(): Promise<void> {
     writeStored(AREA_KEY, areaName.value.trim())
     actionMessage.value = tr('dutyHandover.submittedMessage', [submitted.version])
     ElMessage.success(tr('dutyHandover.submittedMessage', [submitted.version]))
+    await Promise.all([loadHandoverState(), loadChecklist(), loadRecords()])
   } catch (err) {
     actionError.value = errorMessage(err, tr('dutyHandover.submitFailed'))
   } finally {
@@ -1434,6 +1563,7 @@ async function acceptHandover(): Promise<void> {
     if (handoverState.value) handoverState.value = { ...handoverState.value, latest: accepted }
     actionMessage.value = tr('dutyHandover.acceptedMessage', [accepted.version])
     ElMessage.success(tr('dutyHandover.acceptedMessage', [accepted.version]))
+    await Promise.all([loadHandoverState(), loadRecords()])
   } catch (err) {
     actionError.value = errorMessage(err, tr('dutyHandover.acceptFailed'))
   } finally {
@@ -1459,6 +1589,7 @@ async function load(): Promise<void> {
       loadLockouts(), loadModes(), loadCaptureExceptions(), loadQuality(), loadWorkOrders(), loadLeases(),
       loadDesktops(), loadExternalWrites(), refreshHealth().catch(() => undefined), loadHandoverState(), loadAreas()
     ])
+    await Promise.all([loadChecklist(), loadRecords()])
     generatedAt.value = formatTime(Date.now())
     if (isComplete(loadStatuses)) lastCompleteRefreshTs.value = Date.now()
   } catch (err) {

@@ -512,6 +512,97 @@ public class AlarmAnalyticsTests
     }
 
     [Fact]
+    public async Task CarriedOverCountPushesFilterDownAndMarksLegacyTruncationRange()
+    {
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        var (connection, factory, analytics, _) = await Setup(runtime);
+        await using var __ = connection;
+        await using (var db = runtime.CreateDbContext())
+        {
+            db.AlarmEvents.AddRange(
+                E(1, T0 - 4 * M), E(1, T0 - 3 * M), E(2, T0 - 2 * M), E(2, T0 - M),
+                E(1, T0 - 2 * M, end: T0 - M), // 已恢复，不算遗留
+                E(1, T0 - 5 * M, simulated: true));
+            await db.SaveChangesAsync();
+        }
+
+        // 下推路径：权限/测点条件在数据库执行，计数不受读取上限截断。
+        var pushed = await analytics.CountCarriedAsync(T0, _ => true, default, new AlarmSampleFilter([1], [], false), maxRows: 1);
+        Assert.Equal(2, pushed.Count);
+        Assert.False(pushed.Truncated);
+        Assert.Null(pushed.RangeFromTs);
+        Assert.Null(pushed.RangeToTs);
+
+        // 旧调用只有内存谓词：按 (StartTs, Id) 稳定顺序分批，截断时给出实际覆盖的时间范围。
+        var legacy = await analytics.CountCarriedAsync(T0, s => s.TagId == 1, default, null, maxRows: 3);
+        Assert.True(legacy.Truncated);
+        Assert.Equal(3, legacy.Scanned);
+        Assert.Equal(2, legacy.Count);
+        Assert.Equal(T0 - 4 * M, legacy.RangeFromTs);
+        Assert.Equal(T0 - 2 * M, legacy.RangeToTs);
+
+        // AnalyzeAsync 把口径写进 kpi.carriedOverInfo，便于界面在截断时显示计数范围。
+        var report = await analytics.AnalyzeAsync(T0, T0 + H, _ => true, T0 + H, filter: new AlarmSampleFilter([1], [], false));
+        Assert.Equal(2, report.Kpi.CarriedOver);
+        Assert.NotNull(report.Kpi.CarriedOverInfo);
+        Assert.False(report.Kpi.CarriedOverInfo!.Truncated);
+    }
+
+    [Fact]
+    public async Task ReviewKeepsRawTimelineAndExplainsClustersWithFirstOutAndDeviceTrend()
+    {
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        var (connection, factory, analytics, _) = await Setup(runtime);
+        await using var __ = connection;
+        int e1, e2, e3, e4, e5;
+        await using (var db = runtime.CreateDbContext())
+        {
+            var rows = new[]
+            {
+                new AlarmEvent { RuleId = 1, TagId = 1, DeviceId = 1, Level = AlarmLevel.Warning, Message = "A低", StartTs = T0 - 2 * M },
+                new AlarmEvent { RuleId = 2, TagId = 2, DeviceId = 1, Level = AlarmLevel.Critical, Message = "A高", StartTs = T0 - M, FirstOut = true },
+                new AlarmEvent { RuleId = 3, TagId = 3, DeviceId = 1, Level = AlarmLevel.Warning, Message = "A抖动", StartTs = T0 - 30 * S, EndTs = T0 - 10 * S },
+                new AlarmEvent { RuleId = 4, TagId = 4, DeviceId = 2, Level = AlarmLevel.Warning, Message = "B高", StartTs = T0 - M },
+                new AlarmEvent { RuleId = 5, TagId = 5, DeviceId = 1, Level = AlarmLevel.Critical, Message = "A远", StartTs = T0 + 2 * H }
+            };
+            db.AlarmEvents.AddRange(rows);
+            await db.SaveChangesAsync();
+            (e1, e2, e3, e4, e5) = (rows[0].Id, rows[1].Id, rows[2].Id, rows[3].Id, rows[4].Id);
+            db.AlarmActivities.Add(new AlarmActivity { AlarmEventId = e2, Ts = T0 - 50 * S, User = "op", Action = "ack", Note = "已确认" });
+            await db.SaveChangesAsync();
+        }
+
+        var result = await analytics.ReviewAsync(T0 - 3 * M, T0 + 3 * H, _ => true, T0 + 3 * H, default, null, false, gapMinutes: 5, bucketMinutes: 1);
+        // 原始时间线按 (StartTs, Id) 稳定排序（e4 与 e2 同为 T0-M，按 Id 排在 e2 之后、e3 之前），字段保持原始记录。
+        Assert.Equal([e1, e2, e4, e3, e5], result.Timeline.Select(x => x.Id));
+        Assert.Equal("A高", result.Timeline.Single(x => x.Id == e2).Message);
+        Assert.True(result.Timeline.Single(x => x.Id == e2).FirstOut);
+        Assert.False(result.Truncated);
+        Assert.Equal(5, result.Total);
+        var activity = Assert.Single(result.Activities);
+        Assert.Equal((e2, "op", "ack", "已确认"), (activity.AlarmEventId, activity.User, activity.Action, activity.Note));
+
+        // 同设备（设备 1）按 5 分钟间隔切成两群：前三条例外聚集 + 两小时后的单条。
+        Assert.Equal(3, result.Clusters.Count);
+        var first = result.Clusters.Single(x => x.DeviceId == 1 && x.EventIds.Contains(e2));
+        Assert.Equal(3, first.Count);
+        Assert.Equal(new[] { e1, e2, e3 }, first.EventIds);
+        Assert.Equal(e2, first.FirstOut!.Id); // 群内 FirstOut 标记事件为“首发事件”
+        Assert.Equal(1, first.Critical);
+        Assert.Equal(2, first.Warning);
+        Assert.Equal(3, first.Annunciated);
+        // 同设备趋势覆盖整个复盘区间并按分钟分桶，包含设备 1 的全部 4 条事件（含 2 小时后的单条）。
+        Assert.Equal(4, first.DeviceTrend.Sum(b => b.Total));
+        Assert.Equal(2, first.DeviceTrend.Sum(b => b.Critical));
+        Assert.Equal(1, first.DeviceTrend.Single(b => b.StartTs == T0 - M).Critical);
+        var isolated = result.Clusters.Single(x => x.EventIds.SequenceEqual(new[] { e4 }));
+        Assert.Equal(2, isolated.DeviceId);
+        Assert.Equal(e4, isolated.FirstOut!.Id);
+        var later = result.Clusters.Single(x => x.EventIds.SequenceEqual(new[] { e5 }));
+        Assert.Equal(e5, later.FirstOut!.Id);
+    }
+
+    [Fact]
     public async Task VerifyRuleComparesEqualLengthWindows()
     {
         await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);

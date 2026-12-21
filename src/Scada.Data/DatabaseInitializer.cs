@@ -82,8 +82,21 @@ public static partial class DatabaseInitializer
     private static async Task MigrateRuntimeAsync(InitContext ctx)
     {
         await using var runtime = await ctx.RuntimeFactory.CreateDbContextAsync(ctx.Ct);
+        var pending = (await runtime.Database.GetPendingMigrationsAsync(ctx.Ct)).ToList();
+        if (pending.Count > 0)
+        {
+            // 运行库与配置库一样先留回滚点：升级中途失败时可以直接还原，不必靠整包备份反推。
+            var runtimePath = runtime.Database.GetDbConnection().DataSource;
+            if (!string.IsNullOrWhiteSpace(runtimePath) && IsFilePath(runtimePath))
+                BackupRuntimeBeforeMigration(ctx.Settings, runtimePath, pending, ctx.Logger);
+        }
         await runtime.Database.MigrateAsync(ctx.Ct);
     }
+
+    private static bool IsFilePath(string dataSource) =>
+        !string.Equals(dataSource, ":memory:", StringComparison.OrdinalIgnoreCase)
+        && !dataSource.Contains("mode=memory", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(dataSource);
 
     private static async Task MigrateConfigAsync(InitContext ctx, ConfigDbContext db)
     {

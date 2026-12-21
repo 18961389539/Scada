@@ -2,18 +2,28 @@ import { defineStore } from 'pinia'
 import { resetProtocolCatalog } from '../protocols'
 import { computed, ref } from 'vue'
 import { authApi } from '../api'
-import { bindSessionListener, EXPIRES_KEY, TOKEN_KEY, USER_KEY } from '../api/http'
+import {
+  bindSessionListener,
+  clearStoredSession,
+  readStoredToken,
+  readStoredUser,
+  setSharedWorkstation,
+  storeExpires,
+  storeToken,
+  storeUser
+} from '../api/http'
 import { invalidateCatalogs } from '../api/catalogCache'
+import { resetHub } from '../realtime/hub'
 import type { AuthUser } from '../types'
 import { currentLocale, LOCALE_KEY, normalizeLocale, tr } from '../i18n'
 
 export const useAuthStore = defineStore('auth', () => {
-  const token = ref<string>(localStorage.getItem(TOKEN_KEY) ?? '')
-  const user = ref<AuthUser | null>(JSON.parse(localStorage.getItem(USER_KEY) ?? 'null') as AuthUser | null)
+  const token = ref<string>(readStoredToken())
+  const user = ref<AuthUser | null>(JSON.parse(readStoredUser() ?? 'null') as AuthUser | null)
 
   bindSessionListener((update) => {
     token.value = update.token
-    if (update.expiresAt) localStorage.setItem(EXPIRES_KEY, update.expiresAt)
+    if (update.expiresAt) storeExpires(update.expiresAt)
     if (update.user && typeof update.user === 'object') user.value = update.user as AuthUser
   })
 
@@ -21,20 +31,28 @@ export const useAuthStore = defineStore('auth', () => {
   const mustChangePassword = computed(() => user.value?.mustChangePassword === true)
 
   function persist(): void {
-    if (token.value) localStorage.setItem(TOKEN_KEY, token.value)
-    else localStorage.removeItem(TOKEN_KEY)
-    if (user.value) localStorage.setItem(USER_KEY, JSON.stringify(user.value))
-    else localStorage.removeItem(USER_KEY)
+    if (token.value) storeToken(token.value)
+    else clearStoredSession()
+    if (user.value) storeUser(user.value)
+  }
+
+  // 切换账号/登出统一清理：断开旧实时连接与订阅、清空目录缓存与上一账号的存储会话。
+  function resetSessionCaches(): void {
+    resetHub()
+    resetProtocolCatalog()
+    invalidateCatalogs()
   }
 
   // 返回 true 表示服务端保存的语言偏好与当前界面不同，调用方应整页跳转以加载该语言。
-  async function login(userName: string, password: string): Promise<boolean> {
+  async function login(userName: string, password: string, sharedWorkstation = false): Promise<boolean> {
+    // 公共工位模式决定令牌存储位置（sessionStorage）与请求头，必须在登录请求前设置。
+    setSharedWorkstation(sharedWorkstation)
     const result = await authApi.login(userName, password)
-    resetProtocolCatalog()
-    invalidateCatalogs()
+    resetSessionCaches()
+    clearStoredSession()
     token.value = result.token
     user.value = result.user
-    localStorage.setItem(EXPIRES_KEY, result.expiresAt)
+    storeExpires(result.expiresAt)
     persist()
     return syncLocale(result.user.locale)
   }
@@ -72,22 +90,25 @@ export const useAuthStore = defineStore('auth', () => {
   // 改密成功即换令牌：服务端按新口令派生了 CredentialsVersion，旧令牌已经不可用。
   async function changePassword(currentPassword: string, newPassword: string): Promise<boolean> {
     const result = await authApi.changePassword(currentPassword, newPassword)
-    resetProtocolCatalog()
-    invalidateCatalogs()
+    resetSessionCaches()
+    clearStoredSession()
     token.value = result.token
     user.value = result.user
-    localStorage.setItem(EXPIRES_KEY, result.expiresAt)
+    storeExpires(result.expiresAt)
     persist()
     return syncLocale(result.user.locale)
   }
 
   function logout(): void {
-    resetProtocolCatalog()
-    invalidateCatalogs()
+    const current = token.value
+    if (current) {
+      // 通知服务端作废当前令牌并断开旧实时连接；网络不可达也不阻塞本地清理。
+      void authApi.logout(current).catch(() => {})
+    }
+    resetSessionCaches()
     token.value = ''
     user.value = null
-    localStorage.removeItem(EXPIRES_KEY)
-    persist()
+    clearStoredSession()
   }
 
   let demoSessionInFlight: Promise<{ entered: boolean; localeChanged: boolean }> | undefined
@@ -101,11 +122,11 @@ export const useAuthStore = defineStore('auth', () => {
         const info = await authApi.siteInfo()
         if (!info.demoMode) return { entered: false, localeChanged: false }
         const result = await authApi.demoSession()
-        resetProtocolCatalog()
-        invalidateCatalogs()
+        resetSessionCaches()
+        clearStoredSession()
         token.value = result.token
         user.value = result.user
-        localStorage.setItem(EXPIRES_KEY, result.expiresAt)
+        storeExpires(result.expiresAt)
         persist()
         return { entered: true, localeChanged: syncLocale(result.user.locale) }
       } catch {

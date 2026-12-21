@@ -62,6 +62,6 @@ public sealed class GatewayCollectorCoordinator(ILocalCollector local, GatewayCe
             return gateways.ExecuteTextCommandAsync(deviceId, tag.Id, text, context, ct);
         if (device is not null && !settings.Value.LocalCollectionEnabled)
             return Task.FromResult(new CommandExecutionResult(false, LocalCollection.DisabledMessage, Outcome: GatewayCommandOutcome.NotSent));
-        return local.WriteTextIdentifiedAsync(deviceId, tag, text, context, ct);
+        return commands.ExecuteTextAsync(local, deviceId, tag, text, context, ct);
     }
 }

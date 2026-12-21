@@ -413,6 +413,219 @@ public sealed class TraceabilityTests
     }
 
     [Fact]
+    public void TextSnKeepsRawAndNormalizedAndPrefersTextPathForLeadingZerosOrLongValues()
+    {
+        var registers = new[]
+        {
+            new TagValue(2, 0x3030, TagQuality.Good, ScadaTime.NowMs()),
+            new TagValue(5, 0x3130, TagQuality.Good, ScadaTime.NowMs()),
+            new TagValue(6, 0x3332, TagQuality.Good, ScadaTime.NowMs())
+        };
+        var ascii = TraceabilityCapture.ReadSnResult(registers, TraceabilitySnFormat.AsciiLowByteFirst);
+        Assert.Equal("000123", ascii.Raw);
+        Assert.Equal("000123", ascii.Normalized);
+        Assert.Equal("Text", ascii.Path);
+        Assert.Equal("000123", TraceabilityCapture.ReadSn(registers, TraceabilitySnFormat.AsciiLowByteFirst));
+
+        var spaced = TraceabilityCapture.NormalizeTextSn("  000123  ");
+        Assert.Equal("  000123  ", spaced.Raw);
+        Assert.Equal("000123", spaced.Normalized);
+        Assert.Equal("Text", spaced.Path);
+        var longSn = new string('9', 24);
+        var longResult = TraceabilityCapture.NormalizeTextSn(longSn);
+        Assert.Equal(longSn, longResult.Raw);
+        Assert.Equal(longSn, longResult.Normalized);
+        Assert.True(TraceabilityCapture.PreferTextPath("000123"));
+        Assert.True(TraceabilityCapture.PreferTextPath(longSn));
+        Assert.False(TraceabilityCapture.PreferTextPath("123"));
+        Assert.Equal("123", TraceabilityCapture.FormatCycleNo(123));
+    }
+
+    [Fact]
+    public async Task SameCycleRetryAfterReplyTimeoutReusesRecordAndReworkNewCycleAppends()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.WebScan);
+        fixture.Collector.Trigger(1);
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        fixture.Collector.FailReply = true;
+        var scan = await fixture.Service.ScanAsync(fixture.Job.Id, "000123", TraceabilityRunKind.Normal, null, "CYC-100", default);
+        Assert.Equal("CYC-100", scan.CycleNo);
+        Assert.Equal("000123", scan.RawSn);
+        await fixture.Service.ProcessOnceAsync(default);
+        Assert.Equal(1, fixture.Collector.Captures);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var record = await verify.TraceabilityRecords.SingleAsync();
+            Assert.Equal("000123", record.Sn);
+            Assert.Equal("000123", record.RawSn);
+            Assert.Equal("000123", record.NormalizedSn);
+            Assert.Equal("Text", record.SnPath);
+            Assert.Equal("CYC-100", record.CycleNo);
+            Assert.False(record.Acknowledged);
+            var attempt = await verify.TraceabilityAttempts.SingleAsync();
+            Assert.Equal("CYC-100", attempt.CycleNo);
+            Assert.Equal("000123", attempt.RawSn);
+            Assert.Equal("000123", attempt.NormalizedSn);
+            Assert.False(attempt.Acknowledged);
+            Assert.Contains("回写应答超时", attempt.Error);
+            Assert.Contains("首次入库后回写应答超时", attempt.Reason);
+        }
+
+        // 首次入库后回写超时：同循环重试不再采集/入库，找回原记录并留下第二次尝试。
+        fixture.Collector.FailReply = false;
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var record = await verify.TraceabilityRecords.SingleAsync();
+            Assert.True(record.Acknowledged);
+            Assert.Equal("CYC-100", record.CycleNo);
+            var attempts = await verify.TraceabilityAttempts.ToListAsync();
+            Assert.Equal(2, attempts.Count);
+            var first = attempts.Single(row => row.Kind == TraceabilityAttemptKind.Capture);
+            var retry = attempts.Single(row => row.Kind == TraceabilityAttemptKind.ReplyRetry);
+            Assert.Contains("回写应答超时", first.Error);
+            Assert.Equal(record.Id, retry.RetryOfRecordId);
+            Assert.Equal(first.Id, retry.RetryOfAttemptId);
+            Assert.Equal(record.Id, retry.RecordId);
+            Assert.Equal("CYC-100", retry.CycleNo);
+            Assert.Contains("同循环重试", retry.Reason);
+            Assert.True(retry.Acknowledged);
+        }
+        Assert.Equal(1, fixture.Collector.Captures);
+
+        // 原记录已关闭后再次收到相同循环号：仍找回原记录，作为 Retry 尝试留痕，不追加记录。
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ScanAsync(fixture.Job.Id, "000123", TraceabilityRunKind.Normal, null, "CYC-100", default);
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            Assert.Single(await verify.TraceabilityRecords.ToListAsync());
+            var retry = await verify.TraceabilityAttempts.SingleAsync(row => row.Kind == TraceabilityAttemptKind.Retry);
+            Assert.Contains("相同循环", retry.Reason);
+            Assert.Equal(2, retry.Reply);
+            Assert.True(retry.Acknowledged);
+        }
+        Assert.Equal(1, fixture.Collector.Captures);
+
+        // 返工新循环：追加新记录，并保留原始记录关联。
+        long originalId;
+        await using (var verify = fixture.Runtime.CreateDbContext())
+            originalId = (await verify.TraceabilityRecords.SingleAsync()).Id;
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ScanAsync(fixture.Job.Id, "000123", TraceabilityRunKind.Rework, originalId, "CYC-101", default);
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var records = await verify.TraceabilityRecords.OrderBy(row => row.Id).ToListAsync();
+            Assert.Equal(2, records.Count);
+            var rework = records[1];
+            Assert.Equal("000123", rework.Sn);
+            Assert.Equal("000123", rework.RawSn);
+            Assert.Equal("000123", rework.NormalizedSn);
+            Assert.Equal("Text", rework.SnPath);
+            Assert.Equal("CYC-101", rework.CycleNo);
+            Assert.Equal(TraceabilityRunKind.Rework, rework.RunKind);
+            Assert.Equal(originalId, rework.OriginalRecordId);
+            var reworkAttempt = await verify.TraceabilityAttempts.SingleAsync(row => row.CycleNo == "CYC-101");
+            Assert.Equal(TraceabilityAttemptKind.Rework, reworkAttempt.Kind);
+            Assert.Contains("返工新循环", reworkAttempt.Reason);
+            Assert.True(reworkAttempt.Acknowledged);
+        }
+        Assert.Equal(2, fixture.Collector.Captures);
+    }
+
+    [Fact]
+    public async Task RepeatedReplyRetryRecordsAttemptAndRetryReasons()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.WebScan);
+        fixture.Collector.Trigger(1);
+        fixture.Collector.FailReply = true;
+        await fixture.Service.ScanAsync(fixture.Job.Id, "000123", TraceabilityRunKind.Normal, null, "CYC-200", default);
+        await fixture.Service.ProcessOnceAsync(default);
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var attempts = await verify.TraceabilityAttempts.ToListAsync();
+            Assert.Equal(2, attempts.Count);
+            var retry = attempts.Single(row => row.Kind == TraceabilityAttemptKind.ReplyRetry);
+            Assert.Equal(1, retry.RetryCount);
+            Assert.Contains("第 1 次重试失败", retry.Reason);
+            Assert.False(retry.Acknowledged);
+            Assert.NotNull(retry.Error);
+        }
+
+        fixture.Collector.FailReply = false;
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var record = await verify.TraceabilityRecords.SingleAsync();
+            Assert.True(record.Acknowledged);
+            var attempts = await verify.TraceabilityAttempts.ToListAsync();
+            Assert.Equal(2, attempts.Count);
+            var retry = attempts.Single(row => row.Kind == TraceabilityAttemptKind.ReplyRetry);
+            Assert.True(retry.Acknowledged);
+            Assert.Equal(2, retry.RetryCount);
+            Assert.Contains("第 2 次重试", retry.Reason);
+            Assert.Null(retry.Error);
+        }
+        Assert.Equal(1, fixture.Collector.Captures);
+    }
+
+    [Fact]
+    public async Task PlcCycleTagAssociatesWholeCycleAndDistinguishesRetryFromNewCycle()
+    {
+        await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.Plc);
+        await using (var db = fixture.Factory.CreateDbContext())
+        {
+            var job = await db.TraceabilityJobs.SingleAsync();
+            job.CycleTagId = 5;
+            await db.SaveChangesAsync();
+        }
+        await fixture.ReloadAsync();
+        await using var runtime = fixture.Runtime.CreateDbContext();
+        fixture.Collector.CycleNo = 77;
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var record = await verify.TraceabilityRecords.SingleAsync();
+            Assert.Equal("12345", record.Sn);
+            Assert.Equal("12345", record.RawSn);
+            Assert.Equal("Numeric", record.SnPath);
+            Assert.Equal("77", record.CycleNo);
+            var attempt = await verify.TraceabilityAttempts.SingleAsync();
+            Assert.Equal("77", attempt.CycleNo);
+            Assert.Equal(record.Id, attempt.RecordId);
+        }
+
+        // 同一循环号再次触发：找回原记录，不重复入库。
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            Assert.Single(await verify.TraceabilityRecords.ToListAsync());
+            var attempts = await verify.TraceabilityAttempts.OrderBy(row => row.StartedTs).ThenBy(row => row.Kind).ToListAsync();
+            Assert.Equal(2, attempts.Count);
+            var retry = attempts.Single(row => row.Kind == TraceabilityAttemptKind.Retry);
+            Assert.Equal("77", retry.CycleNo);
+            Assert.Equal(2, retry.Reply);
+            Assert.Contains("相同循环", retry.Reason);
+        }
+        Assert.Equal(1, fixture.Collector.Captures);
+
+        // 新循环号：追加新记录。
+        fixture.Collector.CycleNo = 78;
+        fixture.Collector.Trigger(1);
+        await fixture.Service.ProcessOnceAsync(default);
+        await using (var verify = fixture.Runtime.CreateDbContext())
+        {
+            var records = await verify.TraceabilityRecords.OrderBy(row => row.Id).ToListAsync();
+            Assert.Equal(2, records.Count);
+            Assert.Equal("78", records[1].CycleNo);
+        }
+        Assert.Equal(2, fixture.Collector.Captures);
+    }
+
+    [Fact]
     public async Task DatabaseCommitFailureRepliesThreeAndStoresNoProductionRecord()
     {
         await using var fixture = await Fixture.CreateAsync(TraceabilitySnSource.Plc);
@@ -686,6 +899,7 @@ public sealed class TraceabilityTests
         public bool FailReply { get; set; }
         public bool BadData { get; set; }
         public bool Simulated { get; set; }
+        public double CycleNo { get; set; } = 1001;
         public int Captures { get; private set; }
         public List<int> Replies { get; } = [];
         public List<CollectorCommandContext> WriteContexts { get; } = [];
@@ -696,7 +910,8 @@ public sealed class TraceabilityTests
         public Task<IReadOnlyList<TagValue>> ReadAsync(int deviceId, IReadOnlyList<int> tagIds, CancellationToken cancellationToken = default)
         {
             if (tagIds.Count > 1) Captures++;
-            return Task.FromResult<IReadOnlyList<TagValue>>(tagIds.Select(id => new TagValue(id, id == 1 ? _trigger : id == 2 ? 12345 : id == 3 ? 12.3 : 220,
+            return Task.FromResult<IReadOnlyList<TagValue>>(tagIds.Select(id => new TagValue(id,
+                id == 1 ? _trigger : id == 2 ? 12345 : id == 3 ? 12.3 : id == 4 ? 220 : CycleNo,
                 BadData && id == 3 ? TagQuality.Bad : TagQuality.Good, ScadaTime.NowMs(), Simulated: Simulated)).ToArray());
         }
         public Task<CommandExecutionResult> WriteAsync(int deviceId, Tag tag, double value, CancellationToken cancellationToken = default)
@@ -740,7 +955,7 @@ public sealed class TraceabilityTests
             await db.Database.MigrateAsync();
             var device = new Device { Name = "PLC", Enabled = true, AreaId = Area.DefaultId };
             db.Devices.Add(device); await db.SaveChangesAsync();
-            var tags = Enumerable.Range(1, 4).Select(id => new Tag { Id = id, Name = $"point-{id}", DeviceId = device.Id, DataType = TagDataType.UInt16, Writable = id == 1 }).ToArray();
+            var tags = Enumerable.Range(1, 5).Select(id => new Tag { Id = id, Name = $"point-{id}", DeviceId = device.Id, DataType = TagDataType.UInt16, Writable = id == 1 }).ToArray();
             db.Tags.AddRange(tags); await db.SaveChangesAsync();
             var job = new TraceabilityJob { Name = "station", Enabled = true, TriggerTagId = 1, SnSource = source,
                 SnTagIdsJson = source == TraceabilitySnSource.Plc ? "[2]" : "[]",

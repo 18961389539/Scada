@@ -55,6 +55,7 @@ internal static class ScadaSecurityServices
 
         builder.Services.AddSingleton<JwtTokenService>();
         builder.Services.AddSingleton<TokenUserCache>();
+        builder.Services.AddSingleton<RevokedSessionStore>(_ => new RevokedSessionStore());
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
             {
@@ -75,6 +76,9 @@ internal static class ScadaSecurityServices
                     {
                         var id = context.Principal?.GetUserId();
                         if (id is not int userId) { context.Fail("登录状态已变更，请重新登录"); return; }
+                        // 已登出或被续期轮换掉的令牌立即失效，不等自然过期。
+                        var revoked = context.HttpContext.RequestServices.GetRequiredService<RevokedSessionStore>();
+                        if (revoked.IsRevoked(context.Principal?.GetSessionId())) { context.Fail("登录状态已变更，请重新登录"); return; }
                         // 账号状态走 5 秒缓存，避免每个请求都查一次 Users 表（见 TokenUserCache）。
                         var cache = context.HttpContext.RequestServices.GetRequiredService<TokenUserCache>();
                         var valid = await cache.IsValidAsync(

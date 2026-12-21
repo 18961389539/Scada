@@ -20,9 +20,16 @@ public sealed class ProductionBatchConfiguration : IEntityTypeConfiguration<Prod
             .HasFilter("Status IN (0, 1)");
         entity.Property(x => x.BatchNumber).HasMaxLength(100);
         entity.Property(x => x.UnitName).HasMaxLength(100);
+        entity.Property(x => x.ProductName).HasMaxLength(100);
         entity.Property(x => x.RecipeName).HasMaxLength(100);
         entity.Property(x => x.SequenceName).HasMaxLength(100);
+        entity.Property(x => x.KeyPointMappingVersion).HasMaxLength(64);
         entity.Property(x => x.StartedBy).HasMaxLength(100);
         entity.Property(x => x.Message).HasMaxLength(1000);
+        entity.Property(x => x.QuantityReconciledBy).HasMaxLength(100);
+        entity.Property(x => x.QuantityNote).HasMaxLength(500);
+        entity.Property(x => x.ReviewResult).HasMaxLength(32);
+        entity.Property(x => x.ReviewNote).HasMaxLength(500);
+        entity.Property(x => x.ReviewedBy).HasMaxLength(100);
     }
 }

@@ -24,16 +24,47 @@ public sealed class CSharpScriptOptions
     public string CacheDirectory { get; set; } = "";
     // 串口配置档由 Worker 宿主持有，脚本只按名称引用，见 context.Serial。
     public Dictionary<string, SerialProfile> SerialProfiles { get; set; } = new();
+    // 部署期执行策略：基础策略表之上叠加的额外禁用 API、授权串口/写点、显式工作目录根与受限运行身份。
+    public string PolicyVersion { get; set; } = "1";
+    public string[]? DeniedTypes { get; set; }
+    public string[]? DeniedNamespaces { get; set; }
+    // null = 沿用既有行为（允许全部已配置串口/请求声明的写点）；非 null 时只允许列出的项。
+    public string[]? AuthorizedSerialProfiles { get; set; }
+    public int[]? AuthorizedWriteTags { get; set; }
+    // Worker 工作目录根；空值沿用系统临时目录。每个 Worker 在其下创建独立子目录并在回收时删除。
+    public string WorkingDirectoryRoot { get; set; } = "";
+    // 受限运行身份（Windows 下以该账户启动 Worker）。RequireRestrictedIdentity 开启时缺配置会在启动期失败。
+    public string RunAsUser { get; set; } = "";
+    public string RunAsPassword { get; set; } = "";
+    public string RunAsDomain { get; set; } = "";
+    public bool RequireRestrictedIdentity { get; set; }
 }
 
-public sealed class CSharpScriptException(string code, string message) : Exception(message)
+public sealed class CSharpScriptException(string code, string message, string? terminationReason = null) : Exception(message)
 {
     public string Code { get; } = code;
+    public string TerminationReason { get; } = terminationReason ?? DefaultReason(code);
+
+    private static string DefaultReason(string code) => code switch
+    {
+        "timeout" => ScriptTerminationReasons.Timeout,
+        "disabled" => ScriptTerminationReasons.Disabled,
+        "limits" => ScriptTerminationReasons.Limits,
+        "busy" => ScriptTerminationReasons.Busy,
+        "protocol" => ScriptTerminationReasons.ProtocolError,
+        "worker_exited" => ScriptTerminationReasons.WorkerExited,
+        "policy" => ScriptTerminationReasons.PolicyRejected,
+        "canceled" => ScriptTerminationReasons.Canceled,
+        "unavailable" => ScriptTerminationReasons.WorkerExited,
+        _ => ScriptTerminationReasons.ScriptError
+    };
 }
 
 public interface ICSharpScriptRunner
 {
     bool Enabled { get; }
+    string PolicyVersion => "";
+    string? ExecutorVersion => null;
     Task<CSharpScriptReply> CompileAsync(string source, string? librarySource = null, CancellationToken ct = default);
     Task<CSharpScriptReply> RunAsync(CSharpScriptRequest request, CancellationToken ct = default);
 }
@@ -47,6 +78,8 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         public string? Directory;
         public string? Source;
         public string[] OutputNames = [];
+        public string? PolicyVersion;
+        public string? ExecutorVersion;
         public int Executions;
         // 协议通道：宿主写请求、读回复，各占一条匿名管道；stdout 只用来排掉脚本杂散输出。
         public AnonymousPipeServerStream? ToWorker;
@@ -65,9 +98,18 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
     private readonly ConcurrentQueue<Slot> _available = new();
     private readonly Slot[] _slots;
     private readonly CancellationTokenSource _shutdown = new();
+    private readonly string _policyVersion;
+    private readonly string _workRoot;
+    private string? _lastExecutorVersion;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private bool _disposed;
     public bool Enabled => _options.Enabled;
+    public string PolicyVersion => _policyVersion;
+    public string? ExecutorVersion => _slots.Select(slot => slot.ExecutorVersion).FirstOrDefault(value => !string.IsNullOrEmpty(value)) ?? _lastExecutorVersion;
+    public string IdentityDescription => string.IsNullOrWhiteSpace(_options.RunAsUser)
+        ? "当前服务账户（未配置独立受限身份）"
+        : string.IsNullOrWhiteSpace(_options.RunAsDomain) ? _options.RunAsUser : $"{_options.RunAsDomain}\\{_options.RunAsUser}";
+    public string WorkRoot => _workRoot;
 
     public CSharpScriptHost(IOptions<CSharpScriptOptions> options, ILogger<CSharpScriptHost>? logger = null,
         ISerialProfileCatalog? catalog = null, SerialProfileTelemetry? telemetry = null)
@@ -78,6 +120,11 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         _telemetry = telemetry;
         _serialProfiles = new(_options.SerialProfiles ?? new(), StringComparer.OrdinalIgnoreCase);
         ValidateSerialProfiles();
+        _policyVersion = ScriptPolicyIdentity.Compose(_options.PolicyVersion, _options.DeniedTypes, _options.DeniedNamespaces,
+            _options.AuthorizedSerialProfiles, _options.AuthorizedWriteTags);
+        _workRoot = string.IsNullOrWhiteSpace(_options.WorkingDirectoryRoot)
+            ? Path.GetTempPath()
+            : Path.GetFullPath(_options.WorkingDirectoryRoot);
         // 串口由单个 Worker 进程独占，多个 Worker 会抢同一个 COM 口。
         var requested = Math.Clamp(_options.WorkerCount, 1, 4);
         var count = _serialProfiles.Count > 0 ? 1 : requested;
@@ -86,17 +133,18 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         _slots = Enumerable.Range(0, count).Select(_ => new Slot()).ToArray();
         foreach (var slot in _slots) _available.Enqueue(slot);
         SweepWorkerLogs();
-        SweepWorkerDirectories();
+        SweepWorkerDirectories(_workRoot);
     }
 
     // 进程被强杀时 Stop 来不及删工作目录，临时目录会慢慢堆积；启动时清理一天前的孤儿。
     // 只认 scada-script-<32 hex>，别把日志目录和编译缓存目录一起删了。
-    private static void SweepWorkerDirectories()
+    private static void SweepWorkerDirectories(string root)
     {
         try
         {
+            if (!System.IO.Directory.Exists(root)) return;
             var now = DateTime.UtcNow;
-            foreach (var directory in System.IO.Directory.EnumerateDirectories(Path.GetTempPath(), "scada-script-*"))
+            foreach (var directory in System.IO.Directory.EnumerateDirectories(root, "scada-script-*"))
             {
                 var name = Path.GetFileName(directory);
                 if (!name.StartsWith("scada-script-", StringComparison.Ordinal)) continue;
@@ -170,14 +218,25 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             || request.LibrarySource?.Length > CSharpScriptLimits.MaxLibraryChars
             || request.Inputs?.Count > CSharpScriptLimits.MaxInputs || request.WritableTags?.Length > CSharpScriptLimits.MaxWritableTags)
             throw new CSharpScriptException("limits", "脚本或输入超出限制。");
+        if (_options.AuthorizedWriteTags is { } allowedWrites)
+        {
+            var unauthorized = (request.WritableTags ?? []).Where(id => !allowedWrites.Contains(id)).ToArray();
+            if (unauthorized.Length > 0)
+                throw new CSharpScriptException("policy", $"可写测点 #{unauthorized[0]} 未在部署策略中授权。");
+        }
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         if (!await _capacity.WaitAsync(TimeSpan.FromSeconds(5), lifetime.Token))
             throw new CSharpScriptException("busy", "全部 C# 脚本工作进程正忙。");
         if (!_available.TryDequeue(out var slot)) { _capacity.Release(); throw new CSharpScriptException("busy", "没有可用的脚本工作进程。"); }
         try
         {
-            if (slot.Process is null || slot.Process.HasExited || slot.Executions >= 200) { Stop(slot); await StartAsync(slot, lifetime.Token); }
-            var cacheKey = string.IsNullOrEmpty(request.LibrarySource) ? request.Source : request.LibrarySource + "\0" + request.Source;
+            if (slot.Process is null || slot.Process.HasExited || slot.Executions >= 200
+                || !string.Equals(slot.PolicyVersion, _policyVersion, StringComparison.Ordinal))
+            {
+                Stop(slot); await StartAsync(slot, lifetime.Token);
+            }
+            var cacheKey = _policyVersion + "\0" + (slot.ExecutorVersion ?? "") + "\0"
+                + (string.IsNullOrEmpty(request.LibrarySource) ? request.Source : request.LibrarySource + "\0" + request.Source);
             if (request.Operation == "run" && slot.Source != cacheKey)
             {
                 var compiled = await ExchangeAsync(slot, new("", "compile", request.Source, LibrarySource: request.LibrarySource), _options.CompileTimeoutMs, lifetime.Token);
@@ -203,7 +262,8 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         var path = string.IsNullOrWhiteSpace(_options.WorkerPath)
             ? Path.Combine(AppContext.BaseDirectory, "ScriptWorker", "Scada.ScriptWorker.dll") : Path.GetFullPath(_options.WorkerPath);
         if (!File.Exists(path)) throw new CSharpScriptException("unavailable", "找不到 C# 脚本工作进程。请使用完整的服务器发布包构建或安装。");
-        var directory = Path.Combine(Path.GetTempPath(), "scada-script-" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(_workRoot);
+        var directory = Path.Combine(_workRoot, "scada-script-" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(directory);
         slot.Directory = directory;
         // 协议走专用管道，stdout 不参与：脚本里任何写标准输出的行为都污染不了通道。
@@ -214,6 +274,16 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
             RedirectStandardError = true, WorkingDirectory = directory, StandardOutputEncoding = Encoding.UTF8
         };
+        if (!string.IsNullOrWhiteSpace(_options.RunAsUser))
+        {
+            if (!OperatingSystem.IsWindows())
+                throw new CSharpScriptException("policy", "受限运行身份配置仅支持 Windows；Linux 请以专用的低权限服务账户运行整个服务。");
+            // 受限运行身份：由部署方预先创建低权限账户并授予工作目录/授权串口访问权限。
+            start.UserName = _options.RunAsUser;
+            start.PasswordInClearText = _options.RunAsPassword;
+            if (!string.IsNullOrWhiteSpace(_options.RunAsDomain)) start.Domain = _options.RunAsDomain;
+            start.LoadUserProfile = true;
+        }
         start.ArgumentList.Add(path);
         start.ArgumentList.Add("--parent=" + Environment.ProcessId);
         start.ArgumentList.Add("--in=" + toWorker.GetClientHandleAsString());
@@ -226,6 +296,8 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         start.Environment["DOTNET_GCHeapHardLimit"] = ((long)Math.Clamp(_options.MemoryLimitMb, 128, 2048) * 1024 * 1024).ToString("x");
         start.Environment["SCADA_SCRIPT_LOG_DIR"] = WorkerLogDirectory;
         start.Environment["SCADA_SCRIPT_CACHE_DIR"] = CacheDirectory;
+        start.Environment["SCADA_SCRIPT_WORK_DIR"] = directory;
+        start.Environment["SCADA_SCRIPT_POLICY_VERSION"] = _policyVersion;
         try
         {
             slot.Process = Process.Start(start) ?? throw new CSharpScriptException("unavailable", "无法启动脚本工作进程。");
@@ -247,7 +319,10 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         _ = ObserveAsync(CaptureStderrAsync(slot, slot.Process), "stderr");
         // Worker 在发握手前已经做完 Roslyn 预热，这里读到 hello 就说明它真的可用，
         // 首个业务请求不必再承担冷启动（以前预热在请求路径里，最坏会多等十几秒）。
-        await ReadHelloAsync(slot, ct);
+        var hello = await ReadHelloAsync(slot, ct);
+        slot.ExecutorVersion = hello.ExecutorVersion;
+        _lastExecutorVersion = hello.ExecutorVersion;
+        slot.PolicyVersion = _policyVersion;
     }
 
     // 后台泵抛出的非预期异常必须落日志：否则只会看到 Worker 莫名退出/卡住，没有可排查的线索。
@@ -267,7 +342,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
 
     // Worker 启动即发握手帧。先确认版本再发第一个业务请求：升级只替换一半文件时，
     // 这里会给出"协议不匹配"，而不是等到超时后报 "invalid response"。
-    private static async Task ReadHelloAsync(Slot slot, CancellationToken ct)
+    private static async Task<CSharpScriptHello> ReadHelloAsync(Slot slot, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Worker 在发握手前要做完 Roslyn 预热：并行启动多个 Worker 时冷启动会到 2-3 秒，
@@ -293,6 +368,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         catch (JsonException) { }
         if (ScriptHandshake.Validate(hello, ScriptProtocol.Version) is { } handshake)
             throw new CSharpScriptException("protocol", WithWorkerDetail(handshake, slot));
+        return hello!;
     }
 
     private static async Task CaptureStderrAsync(Slot slot, Process process)
@@ -348,12 +424,26 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
         }
         if (profiles is { Count: > 0 } && _slots.Length > 1)
             throw new CSharpScriptException("config", "串口配置要求 Scada:CSharpScripts:WorkerCount=1，请修改设置并重启。");
+        if (_options.AuthorizedSerialProfiles is { } allowedSerials && profiles is { Count: > 0 })
+        {
+            profiles = profiles.Where(pair => allowedSerials.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+            if (versions is not null)
+                versions = versions.Where(pair => allowedSerials.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+        }
         request = request with
         {
             Id = id,
             ProtocolVersion = ScriptProtocol.Version,
             TimeoutMs = Math.Clamp(timeoutMs, 50, 60_000),
-            SerialProfiles = profiles is { Count: > 0 } ? new Dictionary<string, SerialProfile>(profiles, StringComparer.OrdinalIgnoreCase) : null
+            SerialProfiles = profiles is { Count: > 0 } ? new Dictionary<string, SerialProfile>(profiles, StringComparer.OrdinalIgnoreCase) : null,
+            PolicyVersion = _policyVersion,
+            ExecutorVersion = slot.ExecutorVersion ?? "",
+            DeniedTypes = _options.DeniedTypes,
+            DeniedNamespaces = _options.DeniedNamespaces,
+            AuthorizedSerialProfiles = _options.AuthorizedSerialProfiles,
+            AuthorizedWriteTags = _options.AuthorizedWriteTags
         };
         try
         {
@@ -363,7 +453,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             if (payload.Length > CSharpScriptLimits.MaxFrameBytes) throw new CSharpScriptException("limits", "脚本请求过大。");
             await ScriptFrames.WriteAsync(slot.ToWorker, payload, deadline.Token);
             var replyBytes = await ScriptFrames.ReadAsync(slot.FromWorker, deadline.Token);
-            if (replyBytes is null) throw new IOException("脚本工作进程关闭了应答通道。");
+            if (replyBytes is null) throw new WorkerExitedException("脚本工作进程关闭了应答通道。");
             var reply = JsonSerializer.Deserialize<CSharpScriptReply>(replyBytes, Json);
             if (reply is null || reply.Id != id || reply.OutputNames is null || reply.OutputNames.Length > CSharpScriptLimits.MaxOutputs
                 || !ValidOutputNames(reply.OutputNames)
@@ -384,10 +474,16 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             return reply;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { throw new CSharpScriptException("timeout", WithWorkerDetail("C# 脚本超过执行时限，工作进程已被终止。", slot)); }
-        catch (Exception exception) when (exception is JsonException or IOException or InvalidOperationException or InvalidDataException or ObjectDisposedException)
-        { throw new CSharpScriptException("worker_failed", WithWorkerDetail("C# 脚本工作进程已退出或返回了无效响应。", slot)); }
+        { throw new CSharpScriptException("timeout", WithWorkerDetail("C# 脚本超过执行时限，工作进程已被终止。", slot), ScriptTerminationReasons.Timeout); }
+        catch (WorkerExitedException exception)
+        { throw new CSharpScriptException("worker_exited", WithWorkerDetail(exception.Message, slot), ScriptTerminationReasons.WorkerExited); }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
+        { throw new CSharpScriptException("worker_exited", WithWorkerDetail("C# 脚本工作进程已退出或返回了无效响应。", slot), ScriptTerminationReasons.WorkerExited); }
+        catch (Exception exception) when (exception is JsonException or InvalidDataException)
+        { throw new CSharpScriptException("worker_failed", WithWorkerDetail("C# 脚本工作进程返回了无效响应。", slot), ScriptTerminationReasons.ProtocolError); }
     }
+
+    private sealed class WorkerExitedException(string message) : Exception(message);
 
     // 输出名同时约束长度、首字符与字符集：这些名字会直接进前端展示与响应 JSON，
     // 不能只信 Worker 侧编译期的校验（磁盘缓存文件被改动时那条路径可绕过）。
@@ -420,6 +516,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             process.Dispose(); slot.Process = null;
         }
         slot.Limits?.Dispose(); slot.Limits = null; slot.Source = null; slot.OutputNames = []; slot.Executions = 0;
+        slot.PolicyVersion = null; slot.ExecutorVersion = null;
         lock (slot.StderrSync) slot.Stderr.Clear();
         if (slot.Directory is { } directory)
         { try { System.IO.Directory.Delete(directory, recursive: true); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { } slot.Directory = null; }

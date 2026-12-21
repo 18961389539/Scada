@@ -13,7 +13,8 @@ internal sealed class MqttSession : IAsyncDisposable
 {
     private readonly IMqttClient _client = new MqttClientFactory().CreateMqttClient();
     private readonly HashSet<string> _subscribed = [];
-    public event Action<string, byte[]>? Message;
+    /// <summary>收到消息：主题、载荷、是否为订阅时下发的保留消息（retain）。</summary>
+    public event Action<string, byte[], bool>? Message;
     public event Action<string>? Disconnected;
     public bool IsConnected => _client.IsConnected;
 
@@ -21,7 +22,7 @@ internal sealed class MqttSession : IAsyncDisposable
     {
         _client.ApplicationMessageReceivedAsync += e =>
         {
-            Message?.Invoke(e.ApplicationMessage.Topic, e.ApplicationMessage.Payload.ToArray());
+            Message?.Invoke(e.ApplicationMessage.Topic, e.ApplicationMessage.Payload.ToArray(), e.ApplicationMessage.Retain);
             return Task.CompletedTask;
         };
         _client.DisconnectedAsync += e => { Disconnected?.Invoke(e.Reason.ToString()); return Task.CompletedTask; };

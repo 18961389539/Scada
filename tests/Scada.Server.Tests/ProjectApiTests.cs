@@ -651,14 +651,313 @@ public sealed class ProjectApiTests : IClassFixture<AuthorizationTests.Site>
             Assert.True(versionId > 0);
             Assert.Equal("runtime", applied.GetProperty("publish").GetProperty("stage").GetString());
             Assert.Contains("模拟运行时重载失败", applied.GetProperty("publish").GetProperty("error").GetString());
+            var failedStatus = applied.GetProperty("publish").GetProperty("status");
+            Assert.True(failedStatus.GetProperty("saved").GetBoolean());
+            Assert.False(failedStatus.GetProperty("runtimeLoaded").GetBoolean());
+            Assert.Contains("模拟运行时重载失败", failedStatus.GetProperty("runtimeError").GetString());
+            Assert.True(failedStatus.GetProperty("gatewaysApplied").GetBoolean());
             await using (var db = await Factory(site).CreateDbContextAsync())
                 Assert.False(await db.Devices.AnyAsync(x => x.Name == "重载失败设备" + u));
 
             failing.FailReload = false;
             var retried = await Ok(await admin.PostAsync($"/api/project/versions/{versionId}/publish", null));
             Assert.Equal("done", retried.GetProperty("stage").GetString());
+            var retriedStatus = retried.GetProperty("status");
+            Assert.True(retriedStatus.GetProperty("saved").GetBoolean());
+            Assert.True(retriedStatus.GetProperty("runtimeLoaded").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, retriedStatus.GetProperty("runtimeError").ValueKind);
         }
         finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task PublishStatusSeparatesSavedRuntimeAndGatewayStages()
+    {
+        var site = new AuthorizationTests.Site(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var u = U();
+            var gatewayName = "待应用网关" + u;
+            await using (var db = await Factory(site).CreateDbContextAsync())
+            {
+                db.Gateways.Add(new AcquisitionGateway { Name = gatewayName, Enabled = true, TokenHash = "hash-" + u });
+                await db.SaveChangesAsync();
+            }
+            var tag = await Ok(await admin.PostAsJsonAsync("/api/tags", site.TagBody(site.DeviceA, "三阶段点" + u)));
+            var tagId = tag.GetProperty("id").GetInt32();
+            var package = await ExportAsync(admin);
+            var key = $"A区设备/三阶段点{u}";
+            Item(package, "tags", key)["data"]!["scale"] = 2.0;
+            var preview = await PreviewAsync(admin, package, "Overwrite");
+            Assert.Empty(preview.GetProperty("errors").EnumerateArray());
+            Assert.Equal(JsonValueKind.Null, preview.GetProperty("status").ValueKind);
+            var applied = await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package, resolution = "Overwrite", baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
+            Assert.Equal("done", applied.GetProperty("publish").GetProperty("stage").GetString());
+            var status = applied.GetProperty("status");
+            Assert.True(status.GetProperty("saved").GetBoolean());
+            Assert.Equal(applied.GetProperty("versionId").GetInt32(), status.GetProperty("versionId").GetInt32());
+            Assert.True(status.GetProperty("runtimeLoaded").GetBoolean());
+            Assert.False(status.GetProperty("gatewaysApplied").GetBoolean());
+            var gateway = Assert.Single(status.GetProperty("gateways").EnumerateArray());
+            Assert.Equal(gatewayName, gateway.GetProperty("name").GetString());
+            Assert.True(gateway.GetProperty("enabled").GetBoolean());
+            Assert.False(gateway.GetProperty("applied").GetBoolean());
+
+            // 网关停用后不再要求它应用配置：三阶段状态中仅网关阶段通过。
+            await using (var db = await Factory(site).CreateDbContextAsync())
+            {
+                var row = await db.Gateways.SingleAsync(x => x.Name == gatewayName);
+                row.Enabled = false; await db.SaveChangesAsync();
+            }
+            var second = await ExportAsync(admin);
+            Item(second, "tags", key)["data"]!["scale"] = 3.0;
+            var preview2 = await PreviewAsync(admin, second, "Overwrite");
+            var applied2 = await Ok(await admin.PostAsJsonAsync("/api/project/import", new { package = second, resolution = "Overwrite", baseSha = preview2.GetProperty("baseSha").GetString(), previewToken = preview2.GetProperty("previewToken").GetString() }));
+            var status2 = applied2.GetProperty("status");
+            Assert.True(status2.GetProperty("saved").GetBoolean());
+            Assert.True(status2.GetProperty("runtimeLoaded").GetBoolean());
+            Assert.True(status2.GetProperty("gatewaysApplied").GetBoolean());
+            Assert.True(Assert.Single(status2.GetProperty("gateways").EnumerateArray()).GetProperty("applied").GetBoolean());
+            await using (var db = await Factory(site).CreateDbContextAsync())
+                Assert.Equal(3.0, (await db.Tags.SingleAsync(x => x.Id == tagId)).Scale);
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task StalePreviewIsRejectedWhenAnotherEngineerChangesSameTag()
+    {
+        var site = new AuthorizationTests.Site(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var package = await ExportAsync(admin);
+            const string key = "A区设备/A温度";
+            Item(package, "tags", key)["data"]!["scale"] = 5.0;
+            var preview = await PreviewAsync(admin, package, "Overwrite");
+            Assert.Empty(preview.GetProperty("errors").EnumerateArray());
+            var oldBase = preview.GetProperty("baseSha").GetString();
+            var oldToken = preview.GetProperty("previewToken").GetString();
+            Assert.Contains(preview.GetProperty("impact").GetProperty("writableTags").EnumerateArray(),
+                x => x.GetProperty("name").GetString() == key && x.GetProperty("action").GetString() == "update");
+
+            // 工程师乙在甲预览之后把同一测点量程改为 9：甲手里的旧基准与凭据必须失效。
+            await Ok(await admin.PutAsJsonAsync($"/api/tags/{site.TagA}", new
+            {
+                deviceId = site.DeviceA, name = "A温度", description = "乙修改", area = "HoldingRegister", address = 0,
+                dataType = "Float", scale = 9.0, offset = 0.0, writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
+            }));
+            await using (var db = await Factory(site).CreateDbContextAsync())
+                Assert.Equal(9.0, (await db.Tags.SingleAsync(x => x.Id == site.TagA)).Scale);
+            var stale = await admin.PostAsJsonAsync("/api/project/import",
+                new { package, resolution = "Overwrite", baseSha = oldBase, previewToken = oldToken });
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Contains("预览之后工程配置已被修改", await stale.Content.ReadAsStringAsync());
+            await using (var db = await Factory(site).CreateDbContextAsync())
+                Assert.Equal(9.0, (await db.Tags.SingleAsync(x => x.Id == site.TagA)).Scale);
+
+            // 重新预览会基于乙的新值计算差异；确认后才允许发布。
+            var fresh = await PreviewAsync(admin, package, "Overwrite");
+            Assert.NotEqual(oldBase, fresh.GetProperty("baseSha").GetString());
+            Assert.NotEqual(oldToken, fresh.GetProperty("previewToken").GetString());
+            Assert.Contains(fresh.GetProperty("entries").EnumerateArray(),
+                x => x.GetProperty("section").GetString() == "tags" && x.GetProperty("key").GetString() == key);
+            await Ok(await admin.PostAsJsonAsync("/api/project/import",
+                new { package, resolution = "Overwrite", baseSha = fresh.GetProperty("baseSha").GetString(), previewToken = fresh.GetProperty("previewToken").GetString() }));
+            await using (var db = await Factory(site).CreateDbContextAsync())
+                Assert.Equal(5.0, (await db.Tags.SingleAsync(x => x.Id == site.TagA)).Scale);
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task PreviewReportsImpactedRuntimeObjectsForImportAndRollback()
+    {
+        var site = new AuthorizationTests.Site(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var u = U();
+            var tagName = "影响点" + u;
+            var tagId = (await Ok(await admin.PostAsJsonAsync("/api/tags", site.TagBody(site.DeviceA, tagName)))).GetProperty("id").GetInt32();
+            var tagKey = $"A区设备/{tagName}";
+            await Ok(await admin.PostAsJsonAsync("/api/alarm-rules", new
+            {
+                tagId, type = "High", threshold = 50, level = "Warning", delaySec = 0, recoverDeadband = 0, enabled = true, message = "影响告警" + u
+            }));
+
+            var screenName = "影响画面" + u;
+            var screenId = (await Ok(await admin.PostAsJsonAsync("/api/screens", new { name = screenName }))).GetProperty("id").GetInt32();
+            var document = new
+            {
+                schemaVersion = 1, width = 800, height = 600, background = "#101b2d",
+                nodes = new object[] { new { id = "n1", type = "value", x = 10, y = 10, width = 100, height = 40, tagId } }
+            };
+            await Ok(await admin.PutAsJsonAsync($"/api/screens/{screenId}", new { name = screenName, document, revision = 1 }));
+            await Ok(await admin.PostAsJsonAsync($"/api/screens/{screenId}/publish", new { revision = 2 }));
+
+            var layoutName = "影响布局" + u;
+            var layout = await Ok(await admin.PostAsJsonAsync("/api/hmi/layouts", new
+            {
+                name = layoutName,
+                document = new
+                {
+                    monitors = new object[]
+                    {
+                        new
+                        {
+                            name = "左屏", columns = 12, rows = 12,
+                            regions = new object[] { new { id = "main", kind = "screen", screenId, row = 1, col = 1, rowSpan = 12, colSpan = 12 } }
+                        }
+                    }
+                }
+            }));
+            await Ok(await admin.PostAsJsonAsync($"/api/hmi/layouts/{layout.GetProperty("id").GetInt32()}/publish",
+                new { revision = layout.GetProperty("revision").GetInt32(), note = "运行" }));
+
+            var templateName = "影响模板" + u;
+            var recipeName = "影响配方" + u;
+            var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+            {
+                name = templateName, areaId = site.AreaA, dualApproval = false,
+                parameters = new object[] { new { key = "temp", name = "温度", tagId, unit = "C", min = 0, max = 200 } }
+            }));
+            var templateId = template.GetProperty("id").GetInt32();
+            var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+            {
+                templateId, name = recipeName, values = new[] { new { key = "temp", value = 50 } }, note = "初版"
+            }));
+            var recipeId = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+            await Ok(await admin.PostAsJsonAsync($"/api/recipes/{recipeId}/versions/1/publish", new { }));
+            var batchNumber = "BN-" + u;
+            var runtimeFactory = site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>();
+            await using (var runtime = await runtimeFactory.CreateDbContextAsync())
+            {
+                runtime.ProductionBatches.Add(new ProductionBatch
+                {
+                    BatchNumber = batchNumber, AreaId = site.AreaA, UnitId = 0, UnitName = "",
+                    RecipeId = recipeId, RecipeName = recipeName, RecipeVersion = 1,
+                    Status = ProductionBatchStatus.Running, StartedTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), StartedBy = "admin"
+                });
+                await runtime.SaveChangesAsync();
+            }
+
+            var package = await ExportAsync(admin);
+            var ruleItem = package["sections"]!["alarmRules"]!.AsArray().OfType<JsonObject>()
+                .Single(x => x["data"]!["tagRef"]?.GetValue<string>() == tagKey);
+            var ruleKey = ruleItem["key"]!.GetValue<string>();
+            Item(package, "tags", tagKey)["data"]!["scale"] = 7.0;
+            var preview = await PreviewAsync(admin, package, "Overwrite");
+            Assert.Empty(preview.GetProperty("errors").EnumerateArray());
+            var impact = preview.GetProperty("impact");
+            Assert.Contains(impact.GetProperty("writableTags").EnumerateArray(), x => x.GetProperty("name").GetString() == tagKey && x.GetProperty("action").GetString() == "update");
+            Assert.Contains(impact.GetProperty("alarmRules").EnumerateArray(), x => x.GetProperty("name").GetString() == ruleKey && x.GetProperty("action").GetString() == "affected");
+            Assert.Contains(impact.GetProperty("runningScreens").EnumerateArray(), x => x.GetProperty("name").GetString() == screenName && x.GetProperty("action").GetString() == "affected"
+                && x.GetProperty("refs").EnumerateArray().Any(r => r.GetString() == layoutName));
+            Assert.Contains(impact.GetProperty("runningScreens").EnumerateArray(), x => x.GetProperty("name").GetString() == layoutName
+                && x.GetProperty("refs").EnumerateArray().Any(r => r.GetString() == screenName));
+            var recipeImpact = Assert.Single(impact.GetProperty("inUseRecipes").EnumerateArray(), x => x.GetProperty("name").GetString() == $"{templateName}/{recipeName}");
+            Assert.Equal("affected", recipeImpact.GetProperty("action").GetString());
+            Assert.Contains(recipeImpact.GetProperty("refs").EnumerateArray(), r => r.GetString() == batchNumber);
+            Assert.Contains(impact.GetProperty("activeBatches").EnumerateArray(), x => x.GetProperty("name").GetString() == batchNumber
+                && x.GetProperty("refs").EnumerateArray().Any(r => r.GetString() == recipeName));
+
+            // 回滚预览：先留快照，再把测点量程改回当前环境，预览回滚到快照同样给出五类影响。
+            var baseline = (await Ok(await admin.PostAsJsonAsync("/api/project/versions", new { note = "影响基线" + u }))).GetProperty("id").GetInt32();
+            await Ok(await admin.PutAsJsonAsync($"/api/tags/{tagId}", new
+            {
+                deviceId = site.DeviceA, name = tagName, description = "", area = "HoldingRegister", address = site.NextTagAddress(),
+                dataType = "Float", scale = 8.0, offset = 0.0, writable = true, archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
+            }));
+            var rollbackPreview = await Ok(await admin.PostAsync($"/api/project/versions/{baseline}/rollback/preview", null));
+            var rollbackImpact = rollbackPreview.GetProperty("impact");
+            Assert.Contains(rollbackImpact.GetProperty("writableTags").EnumerateArray(), x => x.GetProperty("name").GetString() == tagKey);
+            Assert.Contains(rollbackImpact.GetProperty("alarmRules").EnumerateArray(), x => x.GetProperty("name").GetString() == ruleKey);
+            Assert.Contains(rollbackImpact.GetProperty("runningScreens").EnumerateArray(), x => x.GetProperty("name").GetString() == screenName);
+            Assert.Contains(rollbackImpact.GetProperty("inUseRecipes").EnumerateArray(), x => x.GetProperty("name").GetString() == $"{templateName}/{recipeName}");
+            Assert.Contains(rollbackImpact.GetProperty("activeBatches").EnumerateArray(), x => x.GetProperty("name").GetString() == batchNumber);
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task RollbackVerifiesRuntimeDevicesGatewaysAndPreservesSiteAndCredentials()
+    {
+        var site = new RollbackVerifySite(); await site.InitializeAsync();
+        try
+        {
+            var admin = await site.ClientAsync("admin");
+            var u = U();
+            var opcName = "凭据设备" + u;
+            var created = await admin.PostAsJsonAsync("/api/devices", new
+            {
+                name = opcName, protocol = "OpcUa", host = "127.0.0.1", port = 4840, stationNumber = 1, byteOrder = "ABCD",
+                pollIntervalMs = 1000, timeoutMs = 500, enabled = false, areaId = site.AreaA,
+                opcEndpointUrl = "opc.tcp://127.0.0.1:4840", opcPassword = "Secret123!"
+            });
+            Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+            var opcDeviceId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+            string? protectedBefore;
+            await using (var db = await Factory(site).CreateDbContextAsync())
+            {
+                var device = await db.Devices.SingleAsync(x => x.Id == opcDeviceId);
+                protectedBefore = device.OpcPasswordProtected;
+                Assert.False(string.IsNullOrEmpty(protectedBefore));
+            }
+            var siteBefore = await Ok(await admin.GetAsync("/api/external/status"));
+            Assert.Equal("127.0.0.1", siteBefore.GetProperty("modbusSlave").GetProperty("listenAddress").GetString());
+            Assert.Equal(15511, siteBefore.GetProperty("modbusSlave").GetProperty("port").GetInt32());
+
+            var baseline = (await Ok(await admin.PostAsJsonAsync("/api/project/versions", new { note = "回滚核对基线" + u }))).GetProperty("id").GetInt32();
+            var extraName = "回滚前新增设备" + u;
+            await Ok(await admin.PostAsJsonAsync("/api/devices", AuthorizationTests.Site.DeviceRequest(extraName, site.AreaA)));
+            var preview = await Ok(await admin.PostAsync($"/api/project/versions/{baseline}/rollback/preview", null));
+            Assert.Contains(preview.GetProperty("entries").EnumerateArray(),
+                x => x.GetProperty("section").GetString() == "devices" && x.GetProperty("key").GetString() == extraName && x.GetProperty("action").GetString() == "delete");
+            var applied = await Ok(await admin.PostAsJsonAsync($"/api/project/versions/{baseline}/rollback",
+                new { baseSha = preview.GetProperty("baseSha").GetString(), previewToken = preview.GetProperty("previewToken").GetString() }));
+            Assert.Equal("done", applied.GetProperty("publish").GetProperty("stage").GetString());
+            var status = applied.GetProperty("status");
+            Assert.True(status.GetProperty("saved").GetBoolean());
+            Assert.True(status.GetProperty("runtimeLoaded").GetBoolean());
+            Assert.True(status.GetProperty("gatewaysApplied").GetBoolean());
+
+            var verification = applied.GetProperty("verification");
+            Assert.Equal(applied.GetProperty("versionId").GetInt32(), verification.GetProperty("versionId").GetInt32());
+            Assert.True(verification.GetProperty("runtime").GetProperty("version").GetInt32() > 0);
+            Assert.True(verification.GetProperty("runtime").GetProperty("deviceCount").GetInt32() >= 3);
+            Assert.Contains(verification.GetProperty("devices").EnumerateArray(), x => x.GetProperty("id").GetInt32() == opcDeviceId && x.GetProperty("name").GetString() == opcName);
+            Assert.DoesNotContain(verification.GetProperty("devices").EnumerateArray(), x => x.GetProperty("name").GetString() == extraName);
+            Assert.True(verification.GetProperty("gatewaysApplied").GetBoolean());
+            Assert.True(verification.GetProperty("siteSettingsPreserved").GetBoolean());
+            Assert.True(verification.GetProperty("localCredentialsPreserved").GetBoolean());
+            Assert.Contains(verification.GetProperty("listenAddresses").EnumerateArray(), x => x.GetString() == "modbusSlave 127.0.0.1:15511");
+
+            var siteAfter = await Ok(await admin.GetAsync("/api/external/status"));
+            Assert.Equal(siteBefore.GetProperty("modbusSlave").GetProperty("listenAddress").GetString(), siteAfter.GetProperty("modbusSlave").GetProperty("listenAddress").GetString());
+            Assert.Equal(siteBefore.GetProperty("modbusSlave").GetProperty("port").GetInt32(), siteAfter.GetProperty("modbusSlave").GetProperty("port").GetInt32());
+            await using (var db = await Factory(site).CreateDbContextAsync())
+            {
+                Assert.False(await db.Devices.AnyAsync(x => x.Name == extraName));
+                var device = await db.Devices.SingleAsync(x => x.Id == opcDeviceId);
+                Assert.Equal(protectedBefore, device.OpcPasswordProtected);
+                Assert.NotEmpty(await db.Users.ToListAsync());
+            }
+            // 本机账号凭据未被回滚覆盖：仍能用原密码重新登录。
+            var login = await admin.PostAsJsonAsync("/api/auth/login", new { userName = "admin", password = "admin123" });
+            Assert.True(login.IsSuccessStatusCode, await login.Content.ReadAsStringAsync());
+        }
+        finally { await site.DisposeAsync(); }
+    }
+
+    private sealed class RollbackVerifySite : AuthorizationTests.Site
+    {
+        protected override void ConfigureSettings(Microsoft.AspNetCore.Hosting.IWebHostBuilder b)
+        {
+            b.UseSetting("External:ModbusSlave:ListenAddress", "127.0.0.1");
+            b.UseSetting("External:ModbusSlave:Port", "15511");
+        }
     }
 
     [Fact]

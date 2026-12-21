@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Engine.Health;
 
@@ -24,6 +25,11 @@ public sealed class ClockSkewMonitor(
 {
     private readonly ScadaSettings _settings = options.Value;
     private volatile SystemWarning? _warning;
+
+    // 最近一次成功对时的结果，供诊断包展示时间偏差；未成功对时为 null。
+    public long? LastSkewMs { get; private set; }
+    public long? LastCheckedTs { get; private set; }
+    public string? LastServer { get; private set; }
 
     public IEnumerable<SystemWarning> HealthWarnings() => _warning is { } warning ? [warning] : [];
 
@@ -58,6 +64,9 @@ public sealed class ClockSkewMonitor(
             }
 
             var ms = (long)skew.Value.TotalMilliseconds;
+            LastSkewMs = ms;
+            LastCheckedTs = ScadaTime.NowMs();
+            LastServer = _settings.ClockCheckServer;
             var threshold = Math.Max(1000, _settings.ClockSkewWarnMs);
             if (Math.Abs(ms) < threshold)
             {

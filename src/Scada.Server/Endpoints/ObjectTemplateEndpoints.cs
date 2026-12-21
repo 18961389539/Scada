@@ -18,6 +18,7 @@ public static class ObjectTemplateEndpoints
     {
         var templates = app.MapGroup("/api/object-templates").RequireAuthorization(AccessPolicies.GlobalConfigure);
         templates.MapGet("/examples/pump", () => Results.Ok(ObjectTemplateExamples.Pump()));
+        templates.MapGet("/examples/test-bench", () => Results.Ok(ObjectTemplateExamples.TestBench()));
         templates.MapGet("", async (IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);

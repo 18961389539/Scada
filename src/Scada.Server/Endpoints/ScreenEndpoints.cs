@@ -382,10 +382,10 @@ public static class ScreenEndpoints
             return MapWrite(await screens.SaveDraftAsync(db, runtime, id, request.Name, request.Revision, request.Document, request.AreaId, request.UpdateArea, http.User.GetUserName(), http.User.GetUserId(), ct, request.FolderId, request.UpdateFolder));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
-        group.MapPost("/validate", async (ScreenDocument document, int? screenId, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapPost("/validate", async (ScreenDocument document, int? screenId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            var (issues, warnings) = await ValidateReferencesAsync(db, document, screenId, ct);
+            var (issues, warnings) = await ValidateReferencesAsync(db, document, screenId, ct, await http.GetAccessAsync());
             return Results.Ok(new { issues, warnings });
         }).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery();
 
@@ -528,7 +528,7 @@ public static class ScreenEndpoints
         var current = await db.ProcessScreens.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (current is null) return Results.NotFound();
         if (!Screens.ScreenAreaRules.CanEdit(await http.GetAccessAsync(), current.AreaId)) return Denied();
-        var result = await screens.PublishAsync(db, runtime, id, revision, targetRevision, note, http.User.GetUserName(), http.User.GetUserId(), ct);
+        var result = await screens.PublishAsync(db, runtime, id, revision, targetRevision, note, http.User.GetUserName(), http.User.GetUserId(), ct, await http.GetAccessAsync());
         if (result.Success)
         {
             var warning = result.SnapshotFailed
@@ -653,9 +653,9 @@ public static class ScreenEndpoints
             .Where(r => r.Kind == "screen" && r.ScreenId is > 0).Select(r => r.ScreenId!.Value).ToArray() ?? [];
     }
     private static IResult Conflict() => ApiProblem.Conflict("画面已被其他窗口修改，请重新打开并合并修改");
-    internal static async Task<(IReadOnlyList<ScreenIssue> Issues, IReadOnlyList<ScreenIssue> Warnings)> ValidateReferencesAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct)
+    internal static async Task<(IReadOnlyList<ScreenIssue> Issues, IReadOnlyList<ScreenIssue> Warnings)> ValidateReferencesAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct, Scada.Core.Security.AccessContext? access = null)
     {
-        var publication = await Screens.ScreenPublication.PrepareAsync(db, document, selfId, ct);
+        var publication = await Screens.ScreenPublication.PrepareAsync(db, document, selfId, ct, access: access);
         return (publication.Issues, publication.Warnings);
     }
     private static void AuditAction(RuntimeDbContext runtime, HttpContext http, string action) => runtime.OperationLogs.Add(new OperationLog

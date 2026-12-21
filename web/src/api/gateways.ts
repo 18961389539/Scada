@@ -1,11 +1,41 @@
 import { http, readPage, type ItemPage } from './http'
 
+export interface GatewayPauseInterval {
+  id: number; startTs: number; resumedFirstSampleTs: number | null; reason: string
+  pendingBytesAtStart: number; pendingBatchesAtStart: number
+}
+export interface GatewayCommandJournalStatus { total: number; unreported: number; limit: number }
+export interface GatewayStorageReport {
+  level: 'Normal' | 'Warning' | 'Full'
+  pendingBatches: number; pendingBytes: number; maxPendingBytes: number; queueUsageRatio: number
+  oldestPendingTs: number | null; oldestPendingAgeMs: number | null
+  diskFreeBytes: number; diskTotalBytes: number; diskReserveBytes: number
+  netBytesPerSecond: number; estimatedOfflineSeconds: number | null; limitSource: 'queue' | 'disk' | null
+  windowSeconds: number; windowAddedBytes: number; windowAcknowledgedBytes: number
+  reasons: string[]; activePause: GatewayPauseInterval | null; recentPauses: GatewayPauseInterval[]
+  pauseCount: number; pausedTotalMs: number
+  commandJournal: GatewayCommandJournalStatus; updatedTs: number
+}
+export interface GatewayBatchTrace {
+  gatewayId: number; streamId: string; sequence: number; deviceId: number; payloadBytes: number
+  submittedTs: number; receivedTs: number; historyCompletedTs: number | null; deadLetteredTs: number | null; failure: string | null
+}
+export interface GatewayFacet { ok: boolean; detail: string | null }
+export interface GatewayHostHealth {
+  processAlive: GatewayFacet; configurationUsable: GatewayFacet; acquisitionValid: GatewayFacet
+  uploadSmooth: GatewayFacet; commandDispatchAllowed: GatewayFacet; observedTs: number
+}
+export interface GatewayKeyRotationInfo {
+  phase: 'none' | 'pending' | 'expired' | 'completed'
+  requestedTs: number; expiresTs: number; requestedBy: string | null; completedTs: number | null; completedBy: string | null
+}
 export interface GatewayInfo {
   id: number; name: string; enabled: boolean; connected: boolean; lastSeenTs: number; leaseUntilTs: number
   agentVersion: string | null; appliedRevision: string | null; currentRevision: string; configurationConfirmed: boolean
   deviceCount: number; enabledDeviceCount: number; pendingBatches: number; pendingBytes: number; oldestPendingTs: number | null
   inboxBatches: number; inboxBytes: number; error: string | null; reportedError: string | null; inboxError: string | null
-  deadLetterBatches: number; deadLetterBytes: number
+  deadLetterBatches: number; deadLetterBytes: number; storage?: GatewayStorageReport | null
+  health?: GatewayHostHealth | null; keyRotation?: GatewayKeyRotationInfo | null
   capabilities: string[]; adminRevision: string; serverTs: number
 }
 export interface GatewayDevice {
@@ -39,6 +69,7 @@ const match = (revision: string) => ({ headers: { 'If-Match': `"${revision}"` } 
 export const gatewayApi = {
   list: async (signal?: AbortSignal) => (await http.get<GatewayInfo[]>('/gateways', { signal })).data,
   devices: async (id: number, signal?: AbortSignal) => (await http.get<GatewayDevice[]>(`/gateways/${id}/devices`, { signal })).data,
+  batches: async (id: number, take = 50, signal?: AbortSignal) => (await http.get<GatewayBatchTrace[]>(`/gateways/${id}/batches`, { params: { take }, signal })).data,
   impact: async (id: number, signal?: AbortSignal) => (await http.get<GatewayImpactInfo>(`/gateways/${id}/impact`, { signal })).data,
   deadLetters: async (id: number, before?: { failedTs: number; sequence: number; streamId: string }): Promise<ItemPage<GatewayDeadLetter>> =>
     readPage(await http.get<GatewayDeadLetter[]>(`/gateways/${id}/dead-letters`, { params: before ? { beforeTs: before.failedTs, beforeSequence: before.sequence, beforeStream: before.streamId } : {} })),
@@ -48,7 +79,9 @@ export const gatewayApi = {
   replayDeadLetter: async (letter: GatewayDeadLetter) => (await http.post<GatewayDeadLetterPreview>(`${letterPath(letter)}/replay`)).data,
   create: async (name: string) => (await http.post<{ id: number; token: string }>('/gateways', { name })).data,
   update: async (gateway: GatewayInfo, name: string, enabled: boolean) => http.put(`/gateways/${gateway.id}`, { name, enabled }, match(gateway.adminRevision)),
-  rotate: async (gateway: GatewayInfo) => (await http.post<{ token: string }>(`/gateways/${gateway.id}/rotate-key`, undefined, match(gateway.adminRevision))).data,
+  // 轮换是双阶段的：这里只发起第一阶段，新密钥在宽限期内首次认证后才会转正并作废旧密钥。
+  rotate: async (gateway: GatewayInfo) => (await http.post<{ token: string; expiresTs: number; phase: string }>(`/gateways/${gateway.id}/rotate-key`, undefined, match(gateway.adminRevision))).data,
+  cancelRotate: async (gateway: GatewayInfo) => http.post(`/gateways/${gateway.id}/rotate-key/cancel`, undefined, match(gateway.adminRevision)),
   release: async (gateway: GatewayInfo) => http.post(`/gateways/${gateway.id}/release-session`, undefined, match(gateway.adminRevision)),
   assignment: async (deviceId: number, signal?: AbortSignal) => (await http.get<GatewayAssignment>(`/gateways/assignments/${deviceId}`, { signal })).data,
   assign: async (source: GatewayAssignment, gatewayId: number | null) => http.post(`/gateways/assignments/${source.deviceId}`, {

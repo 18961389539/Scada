@@ -1,16 +1,22 @@
+using Scada.Collector.Observability;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
 
 namespace Scada.Collector;
 
+// 采集/控制链路的四个可观测阶段：排队等待 → 传输往返 → 解码换算 → 写后回读。
+internal enum CollectorStage { Queue, Transport, Decode, ReadBack }
+
 // One tracker belongs to one worker generation. Snapshots never expose device credentials.
 internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, ReadPlan plan, int configVersion)
 {
+    private const int StageWindow = 200;
     private readonly object _gate = new();
     private readonly long _startedTs = device.Enabled && tags.Count > 0 ? ScadaTime.NowMs() : 0;
     private readonly Queue<CollectorDiagnosticEvent> _events = new();
     private readonly Queue<CollectorPollSample> _samples = new();
+    private readonly Queue<double>[] _stageSamples = [new(), new(), new(), new()];
     private readonly Dictionary<int, (TagValue Value, double? Raw, long? LastGood)> _points = new();
     private long _eventId, _connectAttempts, _connectFailures, _pollAttempts, _pollSuccesses, _pollFailures, _degradedPolls;
     private long _commandsSucceeded, _commandsFailed, _commandsExpired, _commandsRejected;
@@ -53,7 +59,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
                 Event("Info", "QualityRecovered", "测点质量已恢复", value.TagId);
         }
     }
-    public void Polled(double durationMs, string? error)
+    public void Polled(double durationMs, string? error, int intervalMs = 0)
     {
         lock (_gate)
         {
@@ -63,12 +69,38 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
             if (_state != nextState) Event(bad == 0 ? "Info" : "Warning", "StateChanged", bad == 0 ? "采集已恢复正常" : $"连接正常，{bad} 个测点质量异常");
             _state = nextState; _operation = "Idle"; _error = Trim(error); _consecutiveFailures = 0; _nextRetryTs = null; _lastSuccessTs = ts;
             if (bad > 0) _degradedPolls++;
-            Sample(new(ts, durationMs, true, good, bad, Trim(error)));
+            Sample(new(ts, durationMs, true, good, bad, Trim(error), IntervalMs: intervalMs));
         }
     }
-    public void PollFailed(double durationMs, string error, CollectorErrorKind kind, int retryMs)
+    public void PollFailed(double durationMs, string error, CollectorErrorKind kind, int retryMs, int intervalMs = 0)
     {
-        lock (_gate) { _pollFailures++; Failure(error, kind, retryMs); Sample(new(ScadaTime.NowMs(), durationMs, false, 0, tags.Count, Trim(error), kind)); Event("Error", "ReadFailed", error); }
+        lock (_gate) { _pollFailures++; Failure(error, kind, retryMs); Sample(new(ScadaTime.NowMs(), durationMs, false, 0, tags.Count, Trim(error), kind, intervalMs)); Event("Error", "ReadFailed", error); }
+    }
+
+    /// <summary>记录一次阶段耗时样本（毫秒），供快照计算各阶段 P95。</summary>
+    public void Stage(CollectorStage stage, double durationMs)
+    {
+        if (!double.IsFinite(durationMs) || durationMs < 0) durationMs = 0;
+        lock (_gate)
+        {
+            var samples = _stageSamples[(int)stage];
+            samples.Enqueue(durationMs);
+            while (samples.Count > StageWindow) samples.Dequeue();
+        }
+        CollectorMetrics.Staged(device.Protocol, stage.ToString(), durationMs);
+    }
+
+    /// <summary>按扫描周期档位汇总最近窗口的读取耗时，供通道诊断做“按扫描周期分组的实际延迟”。</summary>
+    public IReadOnlyList<(int IntervalMs, double[] Durations, long Failures)> LatencyByInterval()
+    {
+        lock (_gate)
+        {
+            return _samples.Where(x => x.IntervalMs > 0)
+                .GroupBy(x => x.IntervalMs)
+                .OrderBy(group => group.Key)
+                .Select(group => (group.Key, group.Select(x => x.DurationMs).ToArray(), (long)group.Count(x => !x.Success)))
+                .ToList();
+        }
     }
     public void ReconnectRequested()
     {
@@ -82,18 +114,27 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     {
         lock (_gate) { _operation = "Writing"; _operationTagId = tagId; _lastCommandTs = ScadaTime.NowMs(); }
     }
-    public void CommandCompleted(int tagId, bool success, string message)
+    public void CommandCompleted(int tagId, bool success, string message, Guid? commandId = null)
     {
         lock (_gate)
         {
             if (success) _commandsSucceeded++; else _commandsFailed++;
             _operation = "Idle"; _operationTagId = null;
-            Event(success ? "Info" : "Warning", "CommandResult", message, tagId);
+            Event(success ? "Info" : "Warning", "CommandResult", message, tagId, commandId);
         }
     }
-    public void CommandNotSent(int tagId, string message, bool expired = false)
+    public void CommandNotSent(int tagId, string message, bool expired = false, Guid? commandId = null)
     {
-        lock (_gate) { if (expired) _commandsExpired++; else _commandsRejected++; Event("Warning", expired ? "CommandExpired" : "CommandRejected", message, tagId); }
+        lock (_gate) { if (expired) _commandsExpired++; else _commandsRejected++; Event("Warning", expired ? "CommandExpired" : "CommandRejected", message, tagId, commandId); }
+    }
+    /// <summary>
+    /// 写入后的回读尚未到位：只记录只读复核事件，不改变命令编号，也不会再次下发写操作。
+    /// </summary>
+    public void CommandReadbackRecheck(Guid? commandId, int tagId, int attempt, double elapsedMs, int windowMs)
+    {
+        lock (_gate)
+            Event("Info", "CommandReadbackRecheck",
+                $"回读尚未到位（已等待 {elapsedMs:0}ms / 窗口 {windowMs}ms），第 {attempt} 次只读复核；命令号保持不变", tagId, commandId);
     }
     public void Stopped(string? error = null)
     {
@@ -137,19 +178,25 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
                 _errorCounts[(int)CollectorErrorKind.Protocol], _errorCounts[(int)CollectorErrorKind.Authorization],
                 _errorCounts[(int)CollectorErrorKind.Configuration], _errorCounts[(int)CollectorErrorKind.Io],
                 _errorCounts[(int)CollectorErrorKind.Unknown]);
+            var stages = new CollectorStageMetrics(
+                P95(_stageSamples[(int)CollectorStage.Queue]), P95(_stageSamples[(int)CollectorStage.Transport]),
+                P95(_stageSamples[(int)CollectorStage.Decode]), P95(_stageSamples[(int)CollectorStage.ReadBack]),
+                _stageSamples[(int)CollectorStage.Queue].Count, _stageSamples[(int)CollectorStage.Transport].Count,
+                _stageSamples[(int)CollectorStage.Decode].Count, _stageSamples[(int)CollectorStage.ReadBack].Count);
             var metrics = new CollectorDiagnosticMetrics(_connectAttempts, _connectFailures, _pollAttempts, _pollSuccesses, _pollFailures, _degradedPolls,
                 _consecutiveFailures, _lastAttemptTs, _lastSuccessTs, _lastFailureTs, _nextRetryTs, _lastFailure,
                 _commandsSucceeded, _commandsFailed, _commandsExpired, _commandsRejected, _lastCommandTs,
                 _samples.LastOrDefault()?.DurationMs ?? 0, durations.Length == 0 ? 0 : durations.Average(), durations.LastOrDefault(),
                 durations.Length == 0 ? 0 : durations[(int)Math.Ceiling(durations.Length * .95) - 1], durations.Length,
-                errors, _lastErrorKind);
+                errors, _lastErrorKind, stages);
             IReadOnlyList<CollectorReadGroup> groups = device.Protocol == ProtocolType.OpcUa || Scada.Core.Protocols.ProtocolCatalog.IsTextAddress(device.Protocol)
                 ? plan.Tags.Chunk(100).Select((batch, i) => new CollectorReadGroup(i + 1, device.Protocol == ProtocolType.OpcUa ? "OpcNode" : "Address", null, null, batch.Length, "节点", batch.Select(x => x.Id).ToArray())).ToArray()
                 : plan.Blocks.Select((block, i) => new CollectorReadGroup(i + 1, block.Area.ToString(), device.Protocol == ProtocolType.SiemensS7 && block.Area == TagArea.DataBlock ? block.DbNumber : null,
                     block.StartAddress, block.Length, device.Protocol == ProtocolType.SiemensS7 ? "字节" : block.Area is TagArea.Coil or TagArea.DiscreteInput ? "位" : "寄存器", block.Tags.Select(x => x.TagId).ToArray())).ToArray();
             return new(device.Id, device.Name, device.Protocol.ToString(), Connection(device), _state, _operation, _operationTagId, _error,
                 device.Enabled, configurationPending, configVersion, now, _startedTs, device.PollIntervalMs, device.TimeoutMs, staleAfter, pendingCommands,
-                tags.Count, quality, metrics, groups, points, _events.Reverse().ToArray(), _samples.Reverse().ToArray());
+                tags.Count, quality, metrics, groups, points, _events.Reverse().ToArray(), _samples.Reverse().ToArray(),
+                CurrentErrorCause: _error is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_error));
         }
     }
     private void Failure(string error, CollectorErrorKind kind, int retryMs)
@@ -158,9 +205,15 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
         _state = "Offline"; _operation = "Idle"; _consecutiveFailures++; _error = _lastFailure = Trim(error);
         _lastFailureTs = ScadaTime.NowMs(); _nextRetryTs = _lastFailureTs + retryMs;
     }
-    private void Event(string level, string kind, string message, int? tagId = null)
+    private static double P95(Queue<double> samples)
     {
-        _events.Enqueue(new(++_eventId, ScadaTime.NowMs(), level, kind, Trim(message)!, tagId));
+        if (samples.Count == 0) return 0;
+        var sorted = samples.Order().ToArray();
+        return sorted[(int)Math.Ceiling(sorted.Length * .95) - 1];
+    }
+    private void Event(string level, string kind, string message, int? tagId = null, Guid? commandId = null)
+    {
+        _events.Enqueue(new(++_eventId, ScadaTime.NowMs(), level, kind, Trim(message)!, tagId, commandId));
         while (_events.Count > 200) _events.Dequeue();
     }
     private void Sample(CollectorPollSample sample) { _samples.Enqueue(sample); while (_samples.Count > 120) _samples.Dequeue(); }

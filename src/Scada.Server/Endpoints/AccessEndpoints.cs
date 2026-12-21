@@ -16,15 +16,23 @@ public sealed record AssignmentsRequest(AssignmentItem[] Assignments);
 public static class AccessEndpoints
 {
     public sealed record AccessAreaView(int AreaId, IReadOnlyList<string> Permissions);
-    public sealed record AccessView(IReadOnlyList<string> Global, IReadOnlyList<AccessAreaView> Areas);
+    public sealed record AccessMatrixCellView(string Resource, string Action, string Permission, string Scope);
+    public sealed record AccessView(IReadOnlyList<string> Global, IReadOnlyList<AccessAreaView> Areas, IReadOnlyList<AccessMatrixCellView> Matrix);
 
+    // 权限矩阵随会话下发给前端：界面据此判断按钮/入口，服务端仍以同一张表做最终判定。
     public static AccessView Describe(AccessContext access) => new(
         Permissions.Names(access.GlobalPermissions),
-        access.AreaPermissions.OrderBy(x => x.Key).Select(x => new AccessAreaView(x.Key, Permissions.Names(x.Value))).ToArray());
+        access.AreaPermissions.OrderBy(x => x.Key).Select(x => new AccessAreaView(x.Key, Permissions.Names(x.Value))).ToArray(),
+        PermissionMatrix.Cells.Select(x => new AccessMatrixCellView(x.Resource.ToString(), x.Action.ToString(), x.Permission.ToString(), x.Scope.ToString())).ToArray());
 
     public static void MapAccessEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/auth/access", async (HttpContext http) => Results.Ok(Describe(await http.GetAccessAsync())));
+        app.MapGet("/api/auth/access", async (HttpContext http) =>
+        {
+            // 用块体返回 IResult：表达式体 async lambda 会被重载解析成 RequestDelegate，结果对象被丢弃导致 200 空响应。
+            var access = await http.GetAccessAsync();
+            return Results.Ok(Describe(access));
+        });
 
         var areas = app.MapGroup("/api/areas").AddEndpointFilter<AuditFailuresFilter>();
         areas.MapGet("", async (HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
@@ -83,7 +91,7 @@ public static class AccessEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/roles/{role.Id}", RoleSnapshot(role));
         }).MarkConfigurationWrite();
-        roles.MapPut("/{id:int}", async (int id, AccessRoleRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, CancellationToken ct) =>
+        roles.MapPut("/{id:int}", async (int id, AccessRoleRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, SessionRegistry sessions, CancellationToken ct) =>
         {
             var error = ValidateRole(request, out var name, out var permissions);
             if (error is not null) return EndpointHelpers.BadRequest(error);
@@ -94,9 +102,12 @@ public static class AccessEndpoints
                 && !UserAdministration.IsBuiltInAdmin(http.User))
                 return EndpointHelpers.BadRequest(UserAdministration.DenyGrantPrivileged);
             if (await db.AccessRoles.AnyAsync(x => x.Id != id && x.Name == name, ct)) return EndpointHelpers.BadRequest("角色名称已存在");
+            var affectedUsers = await db.UserRoleAssignments.AsNoTracking().Where(x => x.RoleId == id).Select(x => x.UserId).Distinct().ToListAsync(ct);
             role.Name = name; role.Description = Clean(request.Description); role.Permissions = permissions;
             await db.SaveChangesAsync(ct);
             provider.Invalidate();
+            // 撤权/降权立即生效：断开受影响用户的旧实时连接，客户端重连时按新权限重新订阅。
+            foreach (var userId in affectedUsers) sessions.RevokeUser(userId);
             return Results.Ok(RoleSnapshot(role));
         }).MarkConfigurationWrite();
         roles.MapDelete("/{id:int}", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
@@ -117,7 +128,7 @@ public static class AccessEndpoints
             if (!await db.Users.AnyAsync(x => x.Id == id, ct)) return Results.NotFound();
             return Results.Ok(await LoadAssignmentsAsync(db, id, ct));
         });
-        assignments.MapPut("", async (int id, AssignmentsRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, CancellationToken ct) =>
+        assignments.MapPut("", async (int id, AssignmentsRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, AccessModelProvider provider, SessionRegistry sessions, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var user = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -149,6 +160,9 @@ public static class AccessEndpoints
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             provider.Invalidate();
+            // 授权变更立即生效：断开该用户的旧实时连接，旧页面/旧订阅不会继续收到数据；
+            // 页面收到断线回调后重新拉取 /api/auth/me，刷新菜单与按钮权限。
+            sessions.RevokeUser(id);
             return Results.Ok(after);
         }).MarkConfigurationWrite();
     }

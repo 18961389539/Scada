@@ -58,7 +58,7 @@ public sealed class SparkplugDriver(IDeviceCredentials credentials) : IDeviceDri
         lock (_gate) { _metrics.Clear(); _byAlias.Clear(); _born = false; _offlineReason = "尚未收到出生证书"; _lastSeq = null; _bdSeq = null; _uncertain = false; _everBorn = false; }
         var session = new MqttSession();
         Volatile.Write(ref _connecting, session);
-        session.Message += (topic, data) => { if (ReferenceEquals(Volatile.Read(ref _connecting), session)) OnMessage(topic, data); };
+        session.Message += (topic, data, _) => { if (ReferenceEquals(Volatile.Read(ref _connecting), session)) OnMessage(topic, data); };
         session.Disconnected += reason => LastError = $"MQTT 连接断开：{reason}";
         var stateTopic = $"{Ns}/STATE/{_o.PrimaryHostId}";
         try
@@ -150,8 +150,13 @@ public sealed class SparkplugDriver(IDeviceCredentials credentials) : IDeviceDri
             if (m.Alias is ulong alias) _byAlias.TryGetValue(alias, out state);
             if (state is null && m.Name is not null) _metrics.TryGetValue(m.Name, out state);
             if (state is null) continue; // 出生证书中未声明的度量不接受
-            state.Value = m.ValueAs(state.DataType); state.IsNull = m.IsNull; state.ReceivedTs = now;
-            state.Ts = (long)(m.Timestamp ?? payload.Timestamp ?? (ulong)now);
+            var metricTs = (long)(m.Timestamp ?? payload.Timestamp ?? (ulong)now);
+            var value = m.ValueAs(state.DataType);
+            // 迟到/重放的旧消息不得覆盖当前值，也不刷新新鲜度；时间戳与值都相同的重复消息同样忽略。
+            if (metricTs < state.Ts) continue;
+            if (metricTs == state.Ts && state.IsNull == m.IsNull && Equals(state.Value, value)) continue;
+            state.Value = value; state.IsNull = m.IsNull; state.ReceivedTs = now;
+            state.Ts = metricTs;
         }
     }
 

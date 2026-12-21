@@ -17,6 +17,7 @@ internal static class CollectorMetrics
     private static readonly Histogram<double> PollDuration = Meter.CreateHistogram<double>("scada.collector.poll.duration", "ms", "单档采集耗时（含驱动往返）");
     private static readonly Counter<long> PollFailures = Meter.CreateCounter<long>("scada.collector.poll.failures", "{poll}", "采集失败轮次（按错误类别）");
     private static readonly Histogram<double> BusWait = Meter.CreateHistogram<double>("scada.collector.bus.wait", "ms", "共享总线排队等待");
+    private static readonly Histogram<double> StageDuration = Meter.CreateHistogram<double>("scada.collector.stage.duration", "ms", "采集各阶段耗时（排队/传输/解码/回读）");
     private static readonly Counter<long> Commands = Meter.CreateCounter<long>("scada.collector.commands", "{command}", "写命令结果");
 
     public static void Polled(ProtocolType protocol, double durationMs, int badPoints)
@@ -36,6 +37,11 @@ internal static class CollectorMetrics
 
     public static void BusQueued(ProtocolType protocol, double waitMs) =>
         BusWait.Record(waitMs, new KeyValuePair<string, object?>("protocol", protocol.ToString()));
+
+    public static void Staged(ProtocolType protocol, string stage, double durationMs) =>
+        StageDuration.Record(durationMs,
+            new KeyValuePair<string, object?>("protocol", protocol.ToString()),
+            new KeyValuePair<string, object?>("stage", stage));
 
     public static void Commanded(ProtocolType protocol, string outcome) =>
         Commands.Add(1,

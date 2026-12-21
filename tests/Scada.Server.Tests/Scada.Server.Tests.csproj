@@ -15,6 +15,10 @@
   </ItemGroup>
   <ItemGroup><ProjectReference Include="..\..\src\Scada.Server\Scada.Server.csproj" /></ItemGroup>
   <ItemGroup>
+    <!-- 网关离线缓存验收测试直接驱动真实的本地 Outbox 与上传器，对端走本测试内的最小网关协议宿主。 -->
+    <ProjectReference Include="..\..\src\Scada.Gateway\Scada.Gateway.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- 每个测试站点有独立的 config.db + runtime.db，并行度按逻辑核数跑会同时初始化上百个 SQLite 文件。
          2026-11-17 实测（627 条、Release、12 核、同一构建）：4/6/8 并发墙钟 16m01s / 15m29s / 15m27s，
          峰值 RSS 4079 / 3407 / 3332 MB。降并发既不省内存也不更快，因此保持 8。

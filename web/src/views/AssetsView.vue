@@ -134,6 +134,7 @@
             <el-table-column :label="$t('assets.actions')" width="300" fixed="right">
               <template #default="{ row }">
                 <el-button link data-test="wo-parts" @click="openOrderParts(row)">{{ $t('assets.workOrder.parts') }}</el-button>
+                <el-button v-if="row.status === 'Completed'" link type="primary" data-test="wo-review" @click="openReview(row)">{{ $t('assets.workOrder.review') }}</el-button>
                 <template v-if="canControlArea(row.areaId)">
                   <el-button v-if="row.status === 'Open'" link type="primary" data-test="wo-start" @click="setOrderStatus(row, 'InProgress')">{{ $t('assets.workOrder.start') }}</el-button>
                   <el-button v-if="row.status === 'InProgress'" link type="warning" data-test="wo-hold" @click="holdOrder(row)">{{ $t('assets.workOrder.hold') }}</el-button>
@@ -309,6 +310,11 @@
               <el-date-picker v-model="orderForm.plannedEnd" type="datetime" style="width: 100%" />
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item :label="$t('assets.workOrder.reviewFaultCode')">
+              <el-input v-model="orderForm.faultCode" maxlength="64" data-test="wo-fault-code" />
+            </el-form-item>
+          </el-col>
           <el-col :span="24">
             <el-form-item :label="$t('assets.workOrder.description')"><el-input v-model="orderForm.description" type="textarea" :rows="3" /></el-form-item>
           </el-col>
@@ -324,6 +330,8 @@
 
     <WorkOrderPartsDialog ref="orderPartsDialog" :enabled-parts="enabledParts" :can-control-area="canControlArea"
       :is-closed="isClosed" :part-name="partName" :format-qty="formatQty" @changed="loadParts" />
+
+    <WorkOrderReviewDialog ref="reviewDialog" :format-qty="formatQty" />
 
     <SparePartDialog ref="partDialog" @changed="loadParts" />
 
@@ -350,6 +358,7 @@ import { formatTime } from '../utils'
 import AssetDetailDialog from '../components/assets/AssetDetailDialog.vue'
 import WorkOrderCompleteDialog from '../components/assets/WorkOrderCompleteDialog.vue'
 import WorkOrderPartsDialog from '../components/assets/WorkOrderPartsDialog.vue'
+import WorkOrderReviewDialog from '../components/assets/WorkOrderReviewDialog.vue'
 import SparePartDialog from '../components/assets/SparePartDialog.vue'
 import StockMovementDialog from '../components/assets/StockMovementDialog.vue'
 import PartMovementsDialog from '../components/assets/PartMovementsDialog.vue'
@@ -451,6 +460,7 @@ const orderDialog = ref(false)
 const detailDialog = ref<InstanceType<typeof AssetDetailDialog>>()
 const completeDialog = ref<InstanceType<typeof WorkOrderCompleteDialog>>()
 const orderPartsDialog = ref<InstanceType<typeof WorkOrderPartsDialog>>()
+const reviewDialog = ref<InstanceType<typeof WorkOrderReviewDialog>>()
 const partDialog = ref<InstanceType<typeof SparePartDialog>>()
 const movementDialog = ref<InstanceType<typeof StockMovementDialog>>()
 const movementsDialog = ref<InstanceType<typeof PartMovementsDialog>>()
@@ -476,6 +486,7 @@ const orderForm = reactive({
   type: 'Corrective' as WorkOrderType,
   priority: 'Normal' as WorkOrderPriority,
   description: '',
+  faultCode: '',
   assignee: '',
   reporter: '',
   plannedStart: null as Date | null,
@@ -696,6 +707,7 @@ function openOrder(row?: MaintenanceWorkOrder) {
   orderForm.type = row?.type ?? 'Corrective'
   orderForm.priority = row?.priority ?? 'Normal'
   orderForm.description = row?.description ?? ''
+  orderForm.faultCode = row?.faultCode ?? ''
   orderForm.assignee = row?.assignee ?? ''
   orderForm.reporter = row?.reporter ?? ''
   orderForm.plannedStart = row?.plannedStartTs ? new Date(row.plannedStartTs) : null
@@ -734,6 +746,7 @@ async function saveOrder() {
     const input: WorkOrderInput = {
       title: orderForm.title.trim(), assetId: orderForm.assetId, deviceId: orderForm.deviceId, areaId,
       type: orderForm.type, priority: orderForm.priority, description: orderForm.description.trim(),
+      faultCode: orderForm.faultCode.trim(),
       assignee: orderForm.assignee.trim(), reporter: orderForm.reporter.trim(),
       plannedStartTs: orderForm.plannedStart?.getTime() ?? null, plannedEndTs: orderForm.plannedEnd?.getTime() ?? null,
       planId: orderForm.planId
@@ -822,6 +835,9 @@ async function removeOrder(row: MaintenanceWorkOrder) {
 }
 function openOrderParts(row: MaintenanceWorkOrder): void {
   void orderPartsDialog.value?.open(row)
+}
+function openReview(row: MaintenanceWorkOrder): void {
+  void reviewDialog.value?.open(row)
 }
 
 function openPart(row?: SparePart): void {

@@ -12,6 +12,16 @@ public interface IRealtimeCache
     IReadOnlyDictionary<int, TagValue> Snapshot();
 }
 
+/// <summary>订阅租约的自身指标：Dropped 只统计这个订阅队列被拒收的样本，不混入其他消费者。</summary>
+public interface IRealtimeSubscription : IDisposable
+{
+    string Name { get; }
+    string Lane { get; }
+    int Capacity { get; }
+    int Backlog { get; }
+    long Dropped { get; }
+}
+
 public interface IRealtimeBus
 {
     int Backlog { get; }
@@ -22,6 +32,44 @@ public interface IRealtimeBus
     long HistoryGapRejected => 0;
     void Publish(TagValue value);
     ChannelReader<TagValue> Subscribe();
+
+    // 每个订阅各自的积压与拒收量：先识别"报警订阅自己"被拒收了多少，不用全局计数猜。
+    IReadOnlyList<RealtimeSubscriptionInfo> Subscriptions => [];
+
+    // 关键边沿日志：只记录状态变化（值/质量/文本/仿真标记/修订），带连续序号，可回放。
+    // 不支持回放的替身返回 false，报警引擎退回普通通道限量消费路径。
+    bool SupportsEdgeReplay => false;
+    long EdgeCount => 0;
+    long EdgeEvictedThrough => 0;
+    RealtimeEdgeReplay ReadEdgesSince(long afterIndex, int maxCount = int.MaxValue) => new(afterIndex + 1, 0, afterIndex, []);
+    long LatestEdgeIndexForTag(int tagId) => 0;
+
+    // 三条通道分开记账：队列深度、最老待处理时间/年龄与累计拒收数（历史通道包含缺口标记队列）。
+    RealtimeLaneMetrics LaneMetrics(RealtimeLane lane) => new(
+        lane, 0, 0, 0,
+        lane switch
+        {
+            RealtimeLane.Ui => DroppedTotal,
+            RealtimeLane.History => HistoryRejected + HistoryGapRejected,
+            _ => 0
+        });
+
+    // 报警队列溢出时按测点合并记录被丢弃的样本区间，供报警引擎定位可能漏掉的边沿；读取后清空。
+    IReadOnlyList<RealtimeMissedEdge> DrainMissedEdges() => [];
+
+    // 报警通道：严格 FIFO，不合并、不挤掉已排队样本；满了记入报警通道拒收并留下漏边沿区间。
+    IDisposable SubscribeAlarm(out ChannelReader<TagValue> reader)
+    {
+        reader = Subscribe();
+        return EmptySubscription.Instance;
+    }
+
+    // 界面通道：允许合并中间值（最新值优先），丢弃量单独计入界面通道拒收数。
+    IDisposable SubscribeUi(out ChannelReader<TagValue> reader)
+    {
+        reader = Subscribe();
+        return EmptySubscription.Instance;
+    }
     // 历史写入使用更大的队列，不和界面订阅互相挤掉。满了由历史侧短暂等待后再拒收，发布方不等待。
     ChannelReader<TagValue> SubscribeHistory() => Subscribe();
     // 历史队列满时产生的缺口标记走独立小队列，避免采集线程被落盘阻塞。

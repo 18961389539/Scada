@@ -1,12 +1,15 @@
+using System.Text.Json;
+using System.Text.Encodings.Web;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Core.Options;
 using Scada.Engine.Maintenance;
 
-// 离线备份工具：在停机窗口内校验与还原完整备份，不依赖正在运行的服务。
+// 离线备份工具：在停机窗口内校验、演练与还原完整备份，不依赖正在运行的服务。
 // 用法：
 //   Scada.BackupTool verify  --backup <full_*.zip | full_*.zip.enc> [--password <口令>]
-//   Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <空目录> [--password <口令>]
+//   Scada.BackupTool drill   --backup <full_*.zip | full_*.zip.enc> [--password <口令>] [--report <结果.json>]
+//   Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <空目录> [--password <口令>] [--report <结果.json>]
 //   Scada.BackupTool reencrypt --backup <full_*.zip.enc> [--target <新包路径>] [--password <旧口令>] --new-password <新口令>
 
 // Windows 控制台默认不是 UTF-8，不显式设置会把中文输出成乱码。
@@ -21,7 +24,7 @@ if (args.Length == 0 || args[0] is "-h" or "--help")
 var command = args[0];
 var promptPassword = false;
 var promptNewPassword = false;
-string? backupPath = null, targetPath = null, password = Environment.GetEnvironmentVariable("SCADA_BACKUP_PASSWORD"), newPassword = null;
+string? backupPath = null, targetPath = null, reportPath = null, password = Environment.GetEnvironmentVariable("SCADA_BACKUP_PASSWORD"), newPassword = null;
 for (var i = 1; i < args.Length; i++)
 {
     switch (args[i])
@@ -31,6 +34,7 @@ for (var i = 1; i < args.Length; i++)
         case "--new-password" when i + 1 < args.Length: newPassword = args[++i]; break;
         case "--backup" when i + 1 < args.Length: backupPath = args[++i]; break;
         case "--target" when i + 1 < args.Length: targetPath = args[++i]; break;
+        case "--report" when i + 1 < args.Length: reportPath = args[++i]; break;
         // 口令也可以从 SCADA_BACKUP_PASSWORD 读：命令行参数会进进程列表与运维记录。
         case "--password" when i + 1 < args.Length: password = args[++i]; break;
         default:
@@ -110,6 +114,36 @@ try
             foreach (var problem in verification.Problems) Console.Error.WriteLine($"  - {problem}");
             return 1;
         }
+        case "drill":
+        {
+            var drill = await service.DrillAsync(Path.GetFileName(full), default);
+            Console.WriteLine($"恢复演练{(drill.Ok ? "通过" : "失败")}：{drill.FileName}（耗时 {drill.DurationMs} ms）");
+            Console.WriteLine($"设备 {drill.Devices} 台，测点 {drill.Tags} 个，历史库 {drill.HistoryFiles} 个；恢复到的数据时间点：{FormatDataThrough(drill.DataThroughTs)}");
+            if (drill.SpotChecks is { } spot)
+            {
+                Console.WriteLine("备份后抽查：");
+                Console.WriteLine(spot.History is null
+                    ? "  - 历史趋势：无样本（跳过）"
+                    : $"  - 历史趋势：测点 #{spot.History.TagId}，窗口内 {spot.History.Points} 点，{(spot.History.Ok ? "通过" : "失败：" + spot.History.Detail)}");
+                Console.WriteLine(spot.Report is null
+                    ? "  - 签批报告：无样本（跳过）"
+                    : $"  - 签批报告：报表 #{spot.Report.RunId}（{spot.Report.Status}，审批 {spot.Report.Approvals} 条），归档哈希/签名/审批 {(spot.Report.Ok ? "全部通过" : "失败：" + spot.Report.Detail)}");
+                Console.WriteLine(spot.Traceability is null
+                    ? "  - SN 链路：无样本（跳过）"
+                    : $"  - SN 链路：{spot.Traceability.Sn}（任务 #{spot.Traceability.JobId}，扫码流水 {spot.Traceability.ScanEvents} 条），{(spot.Traceability.Ok ? "完整" : "不完整：" + spot.Traceability.Detail)}");
+                if (spot.Recovery is { } recovery)
+                    Console.WriteLine($"  - 画面/权限：画面 {recovery.PublishedScreens}/{recovery.Screens} 已发布，布局 {recovery.PublishedLayouts}/{recovery.Layouts} 已发布，用户 {recovery.Users}，角色 {recovery.Roles}，角色分配 {recovery.RoleAssignments}，{(recovery.Ok ? "通过" : "失败：" + recovery.Detail)}");
+            }
+            PrintRemaining(drill.DeploymentRemaining);
+            if (reportPath is not null) WriteReport(reportPath, drill);
+            if (!drill.Ok)
+            {
+                Console.Error.WriteLine("演练失败：");
+                foreach (var problem in drill.Problems) Console.Error.WriteLine($"  - {problem}");
+                return 1;
+            }
+            return 0;
+        }
         case "restore":
         {
             if (string.IsNullOrWhiteSpace(targetPath))
@@ -121,6 +155,9 @@ try
             var report = await service.RestoreAsync(Path.GetFileName(full), targetPath, default);
             Console.WriteLine($"还原完成：{report.TargetRoot}");
             Console.WriteLine($"文件 {report.Files} 个，设备 {report.Devices} 台，测点 {report.Tags} 个，报警规则 {report.AlarmRules} 条");
+            Console.WriteLine($"耗时 {report.DurationMs} ms；恢复到的数据时间点：{FormatDataThrough(report.DataThroughTs)}");
+            PrintRemaining(report.DeploymentRemaining);
+            if (reportPath is not null) WriteReport(reportPath, report);
             return 0;
         }
         case "reencrypt":
@@ -161,17 +198,42 @@ catch (Exception ex)
 static void PrintUsage()
 {
     Console.WriteLine("""
-        Scada.BackupTool —— 离线校验、还原与轮换完整备份
+        Scada.BackupTool —— 离线校验、演练、还原与轮换完整备份
 
           Scada.BackupTool verify  --backup <full_*.zip | full_*.zip.enc> [--password <口令>]
-          Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <空目录> [--password <口令>]
+          Scada.BackupTool drill   --backup <full_*.zip | full_*.zip.enc> [--password <口令>] [--report <结果.json>]
+          Scada.BackupTool restore --backup <full_*.zip | full_*.zip.enc> --target <空目录> [--password <口令>] [--report <结果.json>]
           Scada.BackupTool reencrypt --backup <full_*.zip.enc> [--target <新包路径>] [--password <旧口令>] --new-password <新口令>
 
         加密包（.zip.enc）必须提供口令；也可用环境变量 SCADA_BACKUP_PASSWORD，避免口令进命令历史。使用 --prompt-password 可在交互控制台隐藏输入口令。
         还原只写入空目录，不会覆盖现场数据；执行前请先停止服务。
+        drill 在离线环境完整走一遍校验→还原到临时目录→完整性/数量/结构检查→抽查历史趋势、签批报告、SN 链路与画面/权限，并列出空白机仍需补齐的部署配置。
+        restore/drill 的 --report 把耗时、恢复到的数据时间点与仍需补齐的部署配置写成 JSON，作为空白机恢复验收记录；站点恢复清单默认读取备份包旁的 recovery-checklist.json（见 docs/recovery-checklist.md）。
         reencrypt 用新口令重写一份同目录新包，旧包保持不变；新包必须通过回读比对才会留下，确认无误后再手动删除旧包。
         reencrypt 的新口令用 --prompt-new-password 隐藏输入并要求二次确认，避免打错后新包永久不可解。
         """);
+}
+
+static string FormatDataThrough(long? ts) =>
+    ts is null ? "无数据" : $"{DateTimeOffset.FromUnixTimeMilliseconds(ts.Value):yyyy-MM-dd HH:mm:ss}Z";
+
+static void PrintRemaining(IReadOnlyList<string>? remaining)
+{
+    Console.WriteLine("仍需补齐的部署配置：");
+    if (remaining is null || remaining.Count == 0) Console.WriteLine("  - 无");
+    else foreach (var item in remaining) Console.WriteLine($"  - {item}");
+}
+
+static void WriteReport(string path, object value)
+{
+    var full = Path.GetFullPath(path);
+    var json = JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
+    File.WriteAllText(full, json);
+    Console.WriteLine($"验收记录已写入：{full}");
 }
 
 // 交互式隐藏输入；Esc 取消返回 null，由调用方决定退出码。

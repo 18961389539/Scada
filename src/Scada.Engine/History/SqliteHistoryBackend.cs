@@ -86,7 +86,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             await using var db = _factory.CreateAggregate(year);
             if (resolution == HistoryResolution.FiveMinute)
             {
-                var rows = await db.Agg5Min.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                var rows = await db.Agg5Min.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new { x.TagId, x.Ts, x.Avg, x.Count, x.BadCount, x.SimulatedCount })
                     .ToListAsync(cancellationToken);
@@ -96,7 +96,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             }
             else
             {
-                var rows = await db.AggHour.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                var rows = await db.AggHour.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new { x.TagId, x.Ts, x.Avg, x.Count, x.BadCount, x.SimulatedCount })
                     .ToListAsync(cancellationToken);
@@ -121,12 +121,12 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             await using var db = _factory.CreateAggregate(year);
             var rows = resolution == HistoryResolution.FiveMinute
                 ? db.Agg5Min.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .AsAsyncEnumerable()
                 : db.AggHour.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .AsAsyncEnumerable();
@@ -377,7 +377,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
 
             await using var db = _factory.CreateAggregate(year);
             var rows = await db.Agg5Min.AsNoTracking()
-                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                 .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                 .ToListAsync(cancellationToken);
 
@@ -401,7 +401,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
 
             await using var db = _factory.CreateAggregate(year);
             var rows = await db.AggHour.AsNoTracking()
-                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                 .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                 .ToListAsync(cancellationToken);
 
@@ -491,14 +491,14 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             await using var db = _factory.CreateAggregate(year);
             var rows = resolution == HistoryResolution.FiveMinute
                 ? await db.Agg5Min.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount))
+                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .ToListAsync(cancellationToken)
                 : await db.AggHour.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
-                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount))
+                    .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .ToListAsync(cancellationToken);
             points.AddRange(rows);
         }
@@ -543,8 +543,59 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
                 }
                 await command.ExecuteNonQueryAsync(cancellationToken);
             }
+            await RecordAggregateStateAsync(connection, transaction, aggregate5Min ? (int)HistoryResolution.FiveMinute : (int)HistoryResolution.Hour, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }
+    }
+
+    // 聚合更新时间：随聚合行同一事务写入，读取端据此显示“聚合更新时间”，旧分片没有该表时返回 null。
+    private static async Task RecordAggregateStateAsync(System.Data.Common.DbConnection connection,
+        System.Data.Common.DbTransaction transaction, int resolution, CancellationToken cancellationToken)
+    {
+        await using (var create = connection.CreateCommand())
+        {
+            create.Transaction = transaction;
+            create.CommandText = "CREATE TABLE IF NOT EXISTS AggregateState (Resolution INTEGER PRIMARY KEY, UpdatedTs INTEGER NOT NULL)";
+            await create.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "INSERT INTO AggregateState (Resolution, UpdatedTs) VALUES ($resolution, $ts) ON CONFLICT(Resolution) DO UPDATE SET UpdatedTs = $ts";
+        command.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter("$resolution", resolution));
+        command.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter("$ts", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task<long?> GetAggregateUpdatedTsAsync(
+        IReadOnlyCollection<int> tagIds, long from, long to, HistoryResolution resolution, CancellationToken cancellationToken)
+    {
+        if (resolution is not (HistoryResolution.FiveMinute or HistoryResolution.Hour) || to < from) return null;
+        long? latest = null;
+        foreach (var year in YearsBetween(from, to))
+        {
+            if (!File.Exists(_factory.GetAggregatePath(year))) continue;
+            try
+            {
+                await using var db = _factory.CreateAggregate(year);
+                var connection = db.Database.GetDbConnection();
+                var openedHere = connection.State != System.Data.ConnectionState.Open;
+                if (openedHere) await connection.OpenAsync(cancellationToken);
+                try
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = "SELECT UpdatedTs FROM AggregateState WHERE Resolution = $resolution";
+                    command.Parameters.Add(new Microsoft.Data.Sqlite.SqliteParameter("$resolution", (int)resolution));
+                    var value = await command.ExecuteScalarAsync(cancellationToken);
+                    if (value is long ts) latest = latest is null ? ts : Math.Max(latest.Value, ts);
+                }
+                finally { if (openedHere) await connection.CloseAsync(); }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // 旧分片没有 AggregateState 表或处于只读挂载：返回 null，不影响报表生成。
+            }
+        }
+        return latest;
     }
 
     private static string BuildAggregateInsert(string table, int rows)

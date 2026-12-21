@@ -31,22 +31,28 @@ public sealed class RecipeTests : IClassFixture<ControlTests.ControlSite>
     }
     private async Task<int> TagAsync(HttpClient admin, string name)
     {
-        // 站点夹具里已有 address=0 的可写测点，这里避开地址重叠。
-        var payload = new
+        // 站点夹具里已有 address=0 的可写测点，这里避开地址重叠；并发/多测试共享夹具时遇到随机地址冲突则重试。
+        for (var attempt = 0; attempt < 50; attempt++)
         {
-            deviceId = _site.DeviceA,
-            name = name + U(),
-            area = "HoldingRegister",
-            address = Random.Shared.Next(2000, 30000) * 2,
-            dataType = "Float",
-            scale = 1.0,
-            offset = 0.0,
-            writable = true,
-            archiveMode = "None",
-            deadband = 0.0,
-            archivePeriodSec = 600
-        };
-        return (await Ok(await admin.PostAsJsonAsync("/api/tags", payload))).GetProperty("id").GetInt32();
+            var payload = new
+            {
+                deviceId = _site.DeviceA,
+                name = name + U(),
+                area = "HoldingRegister",
+                address = Random.Shared.Next(2000, 30000) * 2,
+                dataType = "Float",
+                scale = 1.0,
+                offset = 0.0,
+                writable = true,
+                archiveMode = "None",
+                deadband = 0.0,
+                archivePeriodSec = 600
+            };
+            var response = await admin.PostAsJsonAsync("/api/tags", payload);
+            if (response.IsSuccessStatusCode)
+                return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        }
+        throw new InvalidOperationException("无法为测试测点分配不冲突的地址");
     }
 
     private async Task<(int Template, int Recipe, int[] Tags, string Name)> SetupAsync(HttpClient admin, bool dual = false, double[]? values = null)
@@ -602,5 +608,207 @@ public sealed class RecipeTests : IClassFixture<ControlTests.ControlSite>
         Assert.Equal("Completed", (await WaitDownloadAsync(admin, started.GetProperty("id").GetInt32())).GetProperty("status").GetString());
         Assert.Equal(1, Collector.Count(tags[0]));
         Assert.Equal(0, Collector.Count(newTag));
+    }
+
+    [Fact]
+    public async Task PartialDownloadCheckPageShowsGroupsRechecksReadOnlyAndStaysIneffectiveUntilVerified()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var tags = new int[10];
+        for (var i = 0; i < tags.Length; i++) { tags[i] = await TagAsync(admin, $"参数{i + 1}"); Set(tags[i], 1); }
+        var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "十参数模板" + U(), areaId = _site.AreaA, dualApproval = false,
+            parameters = Enumerable.Range(0, tags.Length).Select(i => (object)new { key = $"p{i + 1}", name = $"参数{i + 1}", tagId = tags[i], unit = "u", min = 0, max = 500 }).ToArray()
+        }));
+        var tid = template.GetProperty("id").GetInt32();
+        var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+        {
+            templateId = tid, name = "十参数产品" + U(),
+            values = Enumerable.Range(0, tags.Length).Select(i => new { key = $"p{i + 1}", value = (i + 1) * 10.0 }).ToArray(), note = "十参数"
+        }));
+        var rid = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/publish", new { }));
+
+        lock (Collector.Writes) Collector.ReadBackOverride[tags[5]] = 999;
+        try
+        {
+            var started = await Ok(await op.DownloadRecipeAsync(rid, 0));
+            var id = started.GetProperty("id").GetInt32();
+            var d = await WaitDownloadAsync(op, id);
+            Assert.Equal("PartiallyApplied", d.GetProperty("status").GetString());
+            Assert.False(d.GetProperty("effective").GetBoolean());
+            Assert.True(d.GetProperty("needsVerification").GetBoolean());
+            Assert.Equal(5, d.GetProperty("doneCount").GetInt32());
+            Assert.Equal(1, d.GetProperty("unknownCount").GetInt32());
+            Assert.Equal(4, d.GetProperty("skippedCount").GetInt32());
+            var results = d.GetProperty("results");
+            for (var i = 0; i < 10; i++)
+            {
+                var r = results[i];
+                Assert.Equal(i < 5 ? "done" : i == 5 ? "unknown" : "skipped", r.GetProperty("status").GetString());
+                Assert.Equal(1, r.GetProperty("before").GetDouble());
+                Assert.Equal((i + 1) * 10.0, r.GetProperty("target").GetDouble());
+                Assert.True(r.GetProperty("tolerance").GetDouble() > 0);
+                if (i <= 5) Assert.False(string.IsNullOrWhiteSpace(r.GetProperty("commandId").GetString()));
+                else Assert.Equal(JsonValueKind.Null, r.GetProperty("commandId").ValueKind);
+                Assert.Equal("opA", r.GetProperty("confirmedBy").GetString());
+            }
+            var groups = d.GetProperty("groups");
+            Assert.Equal(5, groups.GetProperty("succeeded").GetArrayLength());
+            Assert.Equal(1, groups.GetProperty("unknown").GetArrayLength());
+            Assert.Equal(4, groups.GetProperty("notExecuted").GetArrayLength());
+            Assert.Equal(0, groups.GetProperty("staged").GetArrayLength());
+
+            // 已成功的 5 项各写 1 次，第 6 项写 1 次（回读异常），未执行 4 项未写。
+            for (var i = 0; i < 5; i++) Assert.Equal(1, Collector.Count(tags[i]));
+            Assert.Equal(1, Collector.Count(tags[5]));
+            for (var i = 6; i < 10; i++) Assert.Equal(0, Collector.Count(tags[i]));
+
+            var rechecked = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/recheck", new { }));
+            Assert.Equal("PartiallyApplied", rechecked.GetProperty("status").GetString());
+            Assert.False(rechecked.GetProperty("effective").GetBoolean());
+            var rr = rechecked.GetProperty("results");
+            for (var i = 0; i < 5; i++)
+            {
+                Assert.Equal(1, Collector.Count(tags[i])); // 重新核对不重发前五项
+                Assert.True(rr[i].GetProperty("latestMatches").GetBoolean());
+                Assert.Equal("opA", rr[i].GetProperty("latestCheckedBy").GetString());
+                Assert.NotEqual(JsonValueKind.Null, rr[i].GetProperty("latestCheckedTs").ValueKind);
+            }
+            Assert.Equal(1, Collector.Count(tags[5]));
+            Assert.False(rr[5].GetProperty("latestMatches").GetBoolean());
+            Assert.Equal(999, rr[5].GetProperty("latestReadBack").GetDouble());
+            for (var i = 6; i < 10; i++)
+            {
+                Assert.Equal(0, Collector.Count(tags[i]));
+                Assert.False(rr[i].GetProperty("latestMatches").GetBoolean());
+            }
+
+            var verified = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/verify", new { result = 1, note = "现场确认第 6 项已按目标处理" }));
+            Assert.True(verified.GetProperty("effective").GetBoolean());
+            Assert.False(verified.GetProperty("needsVerification").GetBoolean());
+        }
+        finally { lock (Collector.Writes) Collector.ReadBackOverride.Remove(tags[5]); }
+    }
+
+    [Fact]
+    public async Task StagingAreaWritesAndVerifiesThenGroupApplySignalActivatesRecipe()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var main = new int[4]; var staging = new int[4];
+        for (var i = 0; i < 4; i++)
+        {
+            main[i] = await TagAsync(admin, $"主参数{i}"); staging[i] = await TagAsync(admin, $"暂存参数{i}");
+            Set(main[i], 1); Set(staging[i], 0);
+        }
+        var apply = await TagAsync(admin, "整组生效"); Set(apply, 0);
+        var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "暂存区模板" + U(), areaId = _site.AreaA, dualApproval = false, stagingApplyTagId = apply,
+            parameters = Enumerable.Range(0, 4).Select(i => (object)new { key = $"p{i + 1}", name = $"参数{i + 1}", tagId = main[i], stagingTagId = staging[i], unit = "u", min = 0, max = 500 }).ToArray()
+        }));
+        Assert.True(template.GetProperty("staging").GetBoolean());
+        var tid = template.GetProperty("id").GetInt32();
+        var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+        {
+            templateId = tid, name = "暂存产品" + U(),
+            values = Enumerable.Range(0, 4).Select(i => new { key = $"p{i + 1}", value = (i + 1) * 10.0 }).ToArray(), note = "暂存"
+        }));
+        var rid = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/publish", new { }));
+
+        var started = await Ok(await op.DownloadRecipeAsync(rid, 0));
+        var d = await WaitDownloadAsync(op, started.GetProperty("id").GetInt32());
+        Assert.Equal("Completed", d.GetProperty("status").GetString());
+        Assert.True(d.GetProperty("effective").GetBoolean());
+        Assert.Equal("done", d.GetProperty("staging").GetProperty("status").GetString());
+        Assert.Equal(apply, d.GetProperty("staging").GetProperty("applyTagId").GetInt32());
+        Assert.False(string.IsNullOrWhiteSpace(d.GetProperty("staging").GetProperty("commandId").GetString()));
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(0, Collector.Count(main[i])); // 不直接写主参数
+            Assert.Equal(1, Collector.Count(staging[i]));
+            var stagedValue = _site.Services.GetRequiredService<IRealtimeCache>().Get(staging[i]);
+            Assert.True(stagedValue is not null);
+            Assert.Equal((i + 1) * 10.0, stagedValue!.Value);
+            Assert.Equal("done", d.GetProperty("results")[i].GetProperty("status").GetString());
+            Assert.Equal(1, d.GetProperty("results")[i].GetProperty("before").GetDouble());
+        }
+        Assert.Equal(1, Collector.Count(apply));
+        var applyValue = _site.Services.GetRequiredService<IRealtimeCache>().Get(apply);
+        Assert.True(applyValue is not null);
+        Assert.Equal(1, applyValue!.Value);
+    }
+
+    [Fact]
+    public async Task StagingPartialFailureDoesNotSendApplySignalAndRequiresVerification()
+    {
+        var admin = await _site.ClientAsync("admin"); var op = await _site.ClientAsync("opA");
+        var main = new int[4]; var staging = new int[4];
+        for (var i = 0; i < 4; i++)
+        {
+            main[i] = await TagAsync(admin, $"主参数{i}"); staging[i] = await TagAsync(admin, $"暂存参数{i}");
+            Set(main[i], 1); Set(staging[i], 0);
+        }
+        var apply = await TagAsync(admin, "整组生效"); Set(apply, 0);
+        var template = await Ok(await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "暂存区模板" + U(), areaId = _site.AreaA, dualApproval = false, stagingApplyTagId = apply,
+            parameters = Enumerable.Range(0, 4).Select(i => (object)new { key = $"p{i + 1}", name = $"参数{i + 1}", tagId = main[i], stagingTagId = staging[i], unit = "u", min = 0, max = 500 }).ToArray()
+        }));
+        var tid = template.GetProperty("id").GetInt32();
+        var recipe = await Ok(await admin.PostAsJsonAsync("/api/recipes", new
+        {
+            templateId = tid, name = "暂存产品" + U(),
+            values = Enumerable.Range(0, 4).Select(i => new { key = $"p{i + 1}", value = (i + 1) * 10.0 }).ToArray(), note = "暂存"
+        }));
+        var rid = recipe.GetProperty("recipe").GetProperty("id").GetInt32();
+        await Ok(await admin.PostAsJsonAsync($"/api/recipes/{rid}/versions/1/publish", new { }));
+
+        Collector.Script(staging[2], GatewayCommandOutcome.Unknown);
+        var started = await Ok(await op.DownloadRecipeAsync(rid, 0));
+        var id = started.GetProperty("id").GetInt32();
+        var d = await WaitDownloadAsync(op, id);
+        Assert.Equal("PartiallyApplied", d.GetProperty("status").GetString());
+        Assert.False(d.GetProperty("effective").GetBoolean());
+        Assert.Equal(2, d.GetProperty("stagedCount").GetInt32());
+        Assert.Equal(1, d.GetProperty("unknownCount").GetInt32());
+        Assert.Equal(1, d.GetProperty("skippedCount").GetInt32());
+        Assert.Equal(0, Collector.Count(apply)); // 未确认生效，不写整组生效信号
+        Assert.Equal("staged", d.GetProperty("results")[0].GetProperty("status").GetString());
+        Assert.Equal("unknown", d.GetProperty("results")[2].GetProperty("status").GetString());
+        Assert.Equal("skipped", d.GetProperty("results")[3].GetProperty("status").GetString());
+        Assert.Equal(2, d.GetProperty("groups").GetProperty("staged").GetArrayLength());
+        Assert.Equal(1, d.GetProperty("groups").GetProperty("unknown").GetArrayLength());
+        Assert.Equal(1, d.GetProperty("groups").GetProperty("notExecuted").GetArrayLength());
+        Assert.Contains("暂存区", d.GetProperty("message").GetString());
+        Assert.False(d.GetProperty("effective").GetBoolean());
+
+        var before = Enumerable.Range(0, 4).Select(i => Collector.Count(staging[i])).ToArray();
+        var rechecked = await Ok(await op.PostAsJsonAsync($"/api/recipes/downloads/{id}/recheck", new { }));
+        Assert.Equal(0, Collector.Count(apply));
+        for (var i = 0; i < 4; i++) Assert.Equal(before[i], Collector.Count(staging[i]));
+        Assert.False(rechecked.GetProperty("effective").GetBoolean());
+        Assert.True(rechecked.GetProperty("results")[0].GetProperty("latestMatches").GetBoolean());
+        Assert.False(rechecked.GetProperty("results")[2].GetProperty("latestMatches").GetBoolean());
+    }
+
+    [Fact]
+    public async Task StagingConfigurationRequiresAllStagingTagsAndApplySignal()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var tag = await TagAsync(admin, "暂存校验");
+        var apply = await TagAsync(admin, "生效校验");
+        var missingApply = await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "缺生效" + U(), areaId = _site.AreaA, parameters = new[] { new { key = "a", name = "参数", tagId = tag, stagingTagId = apply } }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, missingApply.StatusCode);
+        var missingStaging = await admin.PostAsJsonAsync("/api/recipes/templates", new
+        {
+            name = "缺暂存" + U(), areaId = _site.AreaA, stagingApplyTagId = apply, parameters = new[] { new { key = "a", name = "参数", tagId = tag } }
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, missingStaging.StatusCode);
     }
 }

@@ -1,0 +1,48 @@
+{
+  "family": "dnp3",
+  "note": "脱敏样本：DNP3 链路帧（含每 16 字节数据块的 CRC）与应用层响应，主站地址 3、子站地址 1、索引 3/10/7 均为合成数据。",
+  "samples": [
+    {
+      "id": "integrity-poll-class0",
+      "protocol": "Dnp3",
+      "description": "完整性轮询请求应用层：appSeq=3，读 Class 0（g60v1，限定词 0x06）。",
+      "application": "C3 01 3C 01 06",
+      "expect": { "appSeq": 3 }
+    },
+    {
+      "id": "link-response-mixed-points",
+      "protocol": "Dnp3",
+      "description": "子站响应链路帧：传输头+C5 响应；g1v2 索引 3=1(0x81)、g30v1 索引 10=42(0x01)、g2v2 索引 7=1 带 2026-12-20T10:30:15.250Z 时标。",
+      "frame": "05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+      "expect": {
+        "control": 68,
+        "destination": 1,
+        "source": 3,
+        "appSeq": 5,
+        "iin": 0,
+        "unsolicited": false,
+        "points": [
+          { "kind": "BinaryInput", "index": 3, "value": 1, "flags": 129, "quality": "Good" },
+          { "kind": "AnalogInput", "index": 10, "value": 42, "flags": 1, "quality": "Good" },
+          { "kind": "BinaryInput", "index": 7, "value": 1, "flags": 129, "quality": "Good", "sourceTimeMs": 1797762615250 }
+        ]
+      }
+    },
+    {
+      "id": "quality-flags-comm-lost",
+      "protocol": "Dnp3",
+      "description": "品质标志 0x05（ONLINE|COMM_LOST）→ CommFailure。",
+      "flags": 5,
+      "analog": true,
+      "expect": { "quality": "CommFailure", "detail": "通信中断" }
+    },
+    {
+      "id": "quality-flags-restart",
+      "protocol": "Dnp3",
+      "description": "品质标志 0x03（ONLINE|RESTART）→ Uncertain 装置重启。",
+      "flags": 3,
+      "analog": false,
+      "expect": { "quality": "Uncertain", "detail": "装置重启" }
+    }
+  ]
+}

@@ -35,6 +35,8 @@ public sealed class QualityInspection
     public QualityResult Result { get; set; }
     public int? DefectCodeId { get; set; }
     public string Inspector { get; set; } = "";
+    // 检验仪器与原始读数快照：后续标准变更或量具更换不影响历史记录的展示与追溯。
+    public string Instrument { get; set; } = "";
     public long Ts { get; set; }
     public string Note { get; set; } = "";
     public int? RecheckOfId { get; set; }

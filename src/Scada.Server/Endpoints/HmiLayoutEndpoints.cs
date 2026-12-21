@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -57,21 +58,52 @@ public static class HmiLayoutEndpoints
         });
         layouts.MapPost("", (HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => SaveAsync(null, r, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
         layouts.MapPut("/{id:int}", (int id, HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => SaveAsync(id, r, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
-        layouts.MapPost("/{id:int}/publish", (int id, HmiLayoutPublishRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, null, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
-        layouts.MapPost("/{id:int}/rollback", (int id, HmiLayoutRollbackRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, r.TargetRevision, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        layouts.MapPost("/{id:int}/publish", (int id, HmiLayoutPublishRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, null, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).Produces<object>(200).MarkConfigurationWrite();
+        layouts.MapPost("/{id:int}/rollback", (int id, HmiLayoutRollbackRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct) => PublishAsync(id, r.Revision, r.Note, r.TargetRevision, http, f, runtimeFactory, commands, ct)).RequireAuthorization(AccessPolicies.GlobalConfigure).Produces<object>(200).MarkConfigurationWrite();
         layouts.MapGet("/{id:int}/versions", async (int id, int? limit, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             if (!await db.HmiLayouts.AnyAsync(x => x.Id == id, ct)) return Results.NotFound();
             return Results.Ok(await db.HmiLayoutVersions.AsNoTracking().Where(x => x.LayoutId == id).OrderByDescending(x => x.Revision)
-                .Take(Math.Clamp(limit ?? 100, 1, 200)).Select(x => new { x.Revision, x.Name, x.PublishedTs, x.PublishedBy, x.Note, x.RestoredFromRevision, x.Kind }).ToListAsync(ct));
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+                .Take(Math.Clamp(limit ?? 100, 1, 200)).Select(x => new { x.Revision, x.Name, x.PublishedTs, x.PublishedBy, x.Note, x.RestoredFromRevision, x.Kind, x.ManifestFingerprint }).ToListAsync(ct));
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).Produces<object>(200);
         layouts.MapGet("/{id:int}/versions/{revision:int}", async (int id, int revision, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var version = await db.HmiLayoutVersions.AsNoTracking().SingleOrDefaultAsync(x => x.LayoutId == id && x.Revision == revision, ct);
-            return version is null ? Results.NotFound() : Results.Ok(new { version.Revision, version.Name, version.PublishedTs, version.PublishedBy, version.Note, version.RestoredFromRevision, version.Kind, ScreenRevisions = LayoutScreenRevisionCapture.Parse(version.ScreenRevisionsJson), Document = JsonSerializer.Deserialize<HmiLayoutDocument>(version.DocumentJson, Json) });
-        }).RequireAuthorization(AccessPolicies.GlobalConfigure);
+            if (version is null) return Results.NotFound();
+            HmiLayoutManifest? manifest = null;
+            if (!string.IsNullOrWhiteSpace(version.ManifestJson))
+            {
+                try { manifest = JsonSerializer.Deserialize<HmiLayoutManifest>(version.ManifestJson, HmiLayoutManifestBuilder.Json); }
+                catch (JsonException) { manifest = null; }
+            }
+            bool? manifestMatchesCurrent = null;
+            if (version.ManifestFingerprint is not null && manifest is not null)
+            {
+                var current = await HmiLayoutManifestBuilder.BuildAsync(db, id, version.Name, version.Revision, version.DocumentJson, ct);
+                manifestMatchesCurrent = current.Fingerprint == version.ManifestFingerprint;
+            }
+            return Results.Ok(new { version.Revision, version.Name, version.PublishedTs, version.PublishedBy, version.Note, version.RestoredFromRevision, version.Kind, ScreenRevisions = LayoutScreenRevisionCapture.Parse(version.ScreenRevisionsJson), Document = JsonSerializer.Deserialize<HmiLayoutDocument>(version.DocumentJson, Json), ManifestFingerprint = version.ManifestFingerprint, Manifest = manifest, ManifestMatchesCurrent = manifestMatchesCurrent });
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).Produces<object>(200);
+        // 发布/回退前的依赖版本清单：不写库，fingerprint 与真正发布后的版本清单一致，供发布前核对。
+        layouts.MapGet("/{id:int}/manifest", async (int id, int? targetRevision, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiLayouts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound();
+            var name = row.Name;
+            var documentJson = row.DocumentJson;
+            if (targetRevision is int target)
+            {
+                var version = await db.HmiLayoutVersions.AsNoTracking().SingleOrDefaultAsync(x => x.LayoutId == id && x.Revision == target, ct);
+                if (version is null) return ApiProblem.NotFound("指定的布局发布版本不存在");
+                name = version.Name;
+                documentJson = version.DocumentJson;
+            }
+            var manifest = await HmiLayoutManifestBuilder.BuildAsync(db, row.Id, name, row.Revision + 1, documentJson, ct);
+            return Results.Ok(manifest);
+        }).RequireAuthorization(AccessPolicies.GlobalConfigure).Produces<HmiLayoutManifest>(200);
         layouts.MapGet("/{id:int}/delete-impact", async (int id, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
@@ -159,15 +191,21 @@ public static class HmiLayoutEndpoints
             await presence.StampAsync(db, [row], ct);
             return Results.Ok(row);
         }).MarkConfigurationWrite();
-        ws.MapPost("/{id:int}/heartbeat", async (int id, IDbContextFactory<ConfigDbContext> factory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
+        ws.MapPost("/{id:int}/heartbeat", async (int id, HttpRequest request, IDbContextFactory<ConfigDbContext> factory, HmiWorkstationPresenceService presence, CancellationToken ct) =>
         {
+            HmiWorkstationHeartbeatRequest? heartbeat = null;
+            if (request.ContentLength is > 0 || request.HasJsonContentType())
+            {
+                try { heartbeat = await request.ReadFromJsonAsync<HmiWorkstationHeartbeatRequest>(Json, ct); }
+                catch (JsonException) { return EndpointHelpers.BadRequest("心跳请求内容无法解析"); }
+            }
             await using var db = await factory.CreateDbContextAsync(ct);
             var row = await db.HmiWorkstations.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
             if (row is null) return ApiProblem.NotFound("工作站未登记");
-            await presence.TouchAsync(id, ct);
+            await presence.TouchAsync(id, ct, heartbeat?.Displays, heartbeat);
             await presence.StampAsync(db, [row], ct);
             return Results.Ok(row);
-        }).MarkConfigurationWrite();
+        }).Produces<object>(200).MarkConfigurationWrite();
     }
 
     private static async Task<IResult> SaveAsync(int? id, HmiLayoutRequest r, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HmiLayoutCommandService commands, CancellationToken ct)
@@ -186,7 +224,7 @@ public static class HmiLayoutEndpoints
 
     private static IResult Map(HmiLayoutCommandResult result)
     {
-        if (result.Success) return Results.Ok(View(result.Layout!));
+        if (result.Success) return Results.Ok(View(result.Layout!, manifestFingerprint: result.ManifestFingerprint));
         return result.Error switch
         {
             HmiLayoutCommandError.NotFound => Results.NotFound(),
@@ -241,12 +279,13 @@ public static class HmiLayoutEndpoints
         return true;
     }
 
-    public static object View(HmiLayout x, bool draft = true) => new
+    public static object View(HmiLayout x, bool draft = true, string? manifestFingerprint = null) => new
     {
         x.Id, Name = draft ? x.Name : x.PublishedName, Revision = draft ? (int?)x.Revision : x.PublishedRevision,
         UpdatedTs = draft ? x.UpdatedTs : x.PublishedTs, UpdatedBy = draft ? x.UpdatedBy : x.PublishedBy,
         Document = JsonSerializer.Deserialize<HmiLayoutDocument>(draft ? x.DocumentJson : x.PublishedJson!, Json),
         x.PublishedRevision, x.PublishedName, x.PublishedTs, x.PublishedBy,
-        HasDraftChanges = x.PublishedJson is null || x.Name != x.PublishedName || !JsonNode.DeepEquals(JsonNode.Parse(x.DocumentJson), JsonNode.Parse(x.PublishedJson))
+        HasDraftChanges = x.PublishedJson is null || x.Name != x.PublishedName || !JsonNode.DeepEquals(JsonNode.Parse(x.DocumentJson), JsonNode.Parse(x.PublishedJson)),
+        ManifestFingerprint = manifestFingerprint
     };
 }

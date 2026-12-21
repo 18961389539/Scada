@@ -20,9 +20,11 @@ public sealed class HistoryLossLog
     };
 
     private readonly object _gate = new();
-    private readonly List<HistoryGap> _windows = new();
+    private readonly List<HistoryLossWindow> _windows = new();
     private readonly string? _path;
     private readonly Func<long>? _cutoffMs;
+    private long _persistFailures;
+    private bool _persistDirty;
 
     public HistoryLossLog() : this(null, null) { }
 
@@ -40,17 +42,21 @@ public sealed class HistoryLossLog
     {
         get { lock (_gate) return _windows.Count == 0 ? null : _windows.Min(x => x.From); }
     }
+    // 历史目录不可写时缺口窗口仍保留在内存，持久化失败次数用于诊断；恢复后 RetryPersist 会把积压写回。
+    public long PersistFailures => Interlocked.Read(ref _persistFailures);
+    public bool PersistPending { get { lock (_gate) return _persistDirty; } }
 
-    public void Record(HistoryGapKind kind, long from, long to, int? tagId = null, string? detail = null)
+    public void Record(HistoryGapKind kind, long from, long to, int? tagId = null, string? detail = null, long? count = null)
     {
+        var range = Normalize(from, to);
+        var window = new HistoryLossWindow(kind, tagId, range.From, range.To, detail, count);
         if (kind is not HistoryGapKind.Rejected and not HistoryGapKind.SpoolDropped)
         {
             // 其他类型由查询结果直接计算，不进入持久化日志。
-            AddMemory(new HistoryGap(tagId, Normalize(from, to).From, Normalize(from, to).To, kind, detail), persist: false);
+            AddMemory(window, persist: false);
             return;
         }
-        var range = Normalize(from, to);
-        AddMemory(new HistoryGap(tagId, range.From, range.To, kind, detail), persist: true);
+        AddMemory(window, persist: true);
     }
 
     public IReadOnlyList<HistoryGap> Overlapping(long from, long to, int? tagId = null)
@@ -60,6 +66,7 @@ public sealed class HistoryLossLog
             PruneUnlocked();
             return _windows.Where(x => x.To >= from && x.From <= to
                                        && (tagId is null || x.TagId is null || x.TagId == tagId))
+                           .Select(ToGap)
                            .ToArray();
         }
     }
@@ -69,7 +76,27 @@ public sealed class HistoryLossLog
         lock (_gate)
         {
             PruneUnlocked();
+            return _windows.Select(ToGap).ToArray();
+        }
+    }
+
+    // 保留点数与原因的结构化视图（不改变查询响应的 HistoryGap 契约）。
+    public IReadOnlyList<HistoryLossWindow> DetailedSnapshot()
+    {
+        lock (_gate)
+        {
+            PruneUnlocked();
             return _windows.ToArray();
+        }
+    }
+
+    // 历史目录恢复可写后把内存中的窗口重新持久化；失败继续留在内存等待下一次。
+    public void RetryPersist()
+    {
+        if (_path is null) return;
+        lock (_gate)
+        {
+            if (_persistDirty) PersistUnlocked();
         }
     }
 
@@ -99,7 +126,6 @@ public sealed class HistoryLossLog
         var added = 0;
         lock (_gate)
         {
-            var before = _windows.Count;
             try
             {
                 foreach (var line in File.ReadLines(path))
@@ -109,7 +135,7 @@ public sealed class HistoryLossLog
                     if (row is null) continue;
                     if (row.Kind is not HistoryGapKind.Rejected and not HistoryGapKind.SpoolDropped) continue;
                     var range = Normalize(row.From, row.To);
-                    MergeUnlocked(new HistoryGap(row.TagId, range.From, range.To, row.Kind, row.Detail));
+                    MergeUnlocked(new HistoryLossWindow(row.Kind, row.TagId, range.From, range.To, row.Detail, row.Count));
                     added++;
                 }
             }
@@ -119,7 +145,6 @@ public sealed class HistoryLossLog
             }
             PruneUnlocked();
             PersistUnlocked();
-            _ = before;
         }
         return added;
     }
@@ -130,7 +155,9 @@ public sealed class HistoryLossLog
         return (from, to);
     }
 
-    private void AddMemory(HistoryGap gap, bool persist)
+    private static HistoryGap ToGap(HistoryLossWindow x) => new(x.TagId, x.From, x.To, x.Kind, x.Detail);
+
+    private void AddMemory(HistoryLossWindow gap, bool persist)
     {
         lock (_gate)
         {
@@ -140,7 +167,19 @@ public sealed class HistoryLossLog
         }
     }
 
-    private void MergeUnlocked(HistoryGap gap)
+    private static long? SumCounts(long? left, long? right) =>
+        left is null && right is null ? null : (left ?? 0) + (right ?? 0);
+
+    // 合并窗口时保留两边的丢失原因，避免后写的原因覆盖先写的。
+    private static string? MergeDetail(string? left, string? right)
+    {
+        if (string.IsNullOrEmpty(left)) return right;
+        if (string.IsNullOrEmpty(right) || string.Equals(left, right, StringComparison.Ordinal)) return left;
+        var merged = left.Contains(right, StringComparison.Ordinal) ? left : $"{left}；{right}";
+        return merged.Length > 480 ? merged[..480] : merged;
+    }
+
+    private void MergeUnlocked(HistoryLossWindow gap)
     {
         for (var i = 0; i < _windows.Count; i++)
         {
@@ -152,7 +191,8 @@ public sealed class HistoryLossLog
             {
                 From = Math.Min(existing.From, gap.From),
                 To = Math.Max(existing.To, gap.To),
-                Detail = gap.Detail ?? existing.Detail
+                Detail = MergeDetail(existing.Detail, gap.Detail),
+                Count = SumCounts(existing.Count, gap.Count)
             };
             return;
         }
@@ -189,7 +229,7 @@ public sealed class HistoryLossLog
                 if (row is null) continue;
                 if (row.Kind is not HistoryGapKind.Rejected and not HistoryGapKind.SpoolDropped) continue;
                 var range = Normalize(row.From, row.To);
-                MergeUnlocked(new HistoryGap(row.TagId, range.From, range.To, row.Kind, row.Detail));
+                MergeUnlocked(new HistoryLossWindow(row.Kind, row.TagId, range.From, range.To, row.Detail, row.Count));
             }
         }
         catch (Exception)
@@ -202,20 +242,32 @@ public sealed class HistoryLossLog
     private void PersistUnlocked()
     {
         if (_path is null) return;
-        var directory = System.IO.Path.GetDirectoryName(_path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        var temp = _path + ".tmp";
-        using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.Read))
-        using (var writer = new StreamWriter(stream))
+        try
         {
-            foreach (var gap in _windows.Where(x => x.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped))
-                writer.WriteLine(JsonSerializer.Serialize(new LossRow(gap.Kind, gap.TagId, gap.From, gap.To, gap.Detail), Json));
+            var directory = System.IO.Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            var temp = _path + ".tmp";
+            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.Read))
+            using (var writer = new StreamWriter(stream))
+            {
+                foreach (var gap in _windows.Where(x => x.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped))
+                    writer.WriteLine(JsonSerializer.Serialize(new LossRow(gap.Kind, gap.TagId, gap.From, gap.To, gap.Detail, gap.Count), Json));
+            }
+            File.Move(temp, _path, true);
+            _persistDirty = false;
         }
-        File.Move(temp, _path, true);
+        catch (Exception)
+        {
+            // 历史目录不可写时不能因为记缺口失败而打断写入恢复流程：窗口留在内存，恢复后补写。
+            Interlocked.Increment(ref _persistFailures);
+            _persistDirty = true;
+        }
     }
 
-    private sealed record LossRow(HistoryGapKind Kind, int? TagId, long From, long To, string? Detail);
+    private sealed record LossRow(HistoryGapKind Kind, int? TagId, long From, long To, string? Detail, long? Count = null);
 }
+
+public sealed record HistoryLossWindow(HistoryGapKind Kind, int? TagId, long From, long To, string? Detail, long? Count);
 
 public sealed record HistoryLossStatus(
     bool Persistent,

@@ -6,13 +6,14 @@
     <el-alert v-if="metaError" :title="metaError" type="error" :closable="false" show-icon />
     <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
     <el-tabs v-model="tab">
-      <el-tab-pane :label="$t('traceability.records')" name="records">
+      <el-tab-pane :label="$t('traceability.deviceRecords')" name="records">
         <p class="tiny muted trace-page-hint" data-test="trace-records-hint">{{ $t('traceability.recordsHint') }}</p>
         <div v-if="canControl" class="trace-actions">
           <el-button :icon="Plus" plain type="primary" data-test="trace-add-manual" @click="openManual">{{ $t('traceability.addManual') }}</el-button>
         </div>
         <form class="toolbar trace-filters" @submit.prevent="query(1)">
           <el-input v-model="snQuery" clearable maxlength="200" :prefix-icon="Search" :placeholder="$t('traceability.snQuery')" :aria-label="$t('traceability.snQuery')" data-test="trace-sn-query" />
+          <el-input v-model="cycleNoQuery" clearable maxlength="100" :placeholder="$t('traceability.cycleNo')" :aria-label="$t('traceability.cycleNo')" data-test="trace-cycle-query" />
           <el-select v-model="queryJobId" clearable filterable :placeholder="$t('traceability.allJobs')" :aria-label="$t('traceability.allJobs')" data-test="trace-job-filter">
             <el-option v-for="job in jobs" :key="job.id" :value="job.id" :label="job.name" />
           </el-select>
@@ -62,6 +63,13 @@
               <el-tag v-if="(row.occurrenceCount ?? 1) > 1" size="small" type="warning" class="trace-occurrence">{{ $t('traceability.occurrence', [row.occurrenceCount]) }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column :label="$t('traceability.cycleNo')" width="140" show-overflow-tooltip><template #default="{ row }">{{ row.cycleNo || '-' }}</template></el-table-column>
+          <el-table-column :label="$t('traceability.rawSn')" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span>{{ row.rawSn || row.sn }}</span>
+              <span v-if="row.snPath" class="tiny muted"> · {{ row.snPath }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="jobName" :label="$t('traceability.job')" min-width="160" show-overflow-tooltip />
           <el-table-column :label="$t('traceability.runKind')" width="110" show-overflow-tooltip>
             <template #default="{ row }"><el-tag v-if="row.runKind && row.runKind !== 'Normal'" size="small" type="warning">{{ runKindLabel(row.runKind) }}</el-tag><span v-else>-</span></template>
@@ -82,6 +90,42 @@
         <p class="tiny muted" data-test="trace-outcome-hint">{{ $t('ux.trace.historyHint') }}</p>
         <el-pagination :current-page="page" :page-size="50" :total="total" :disabled="queryLoading || pendingConditions || !displayedQuery" layout="prev, pager, next, total" data-test="trace-pagination" @current-change="changePage" />
       </el-tab-pane>
+      <el-tab-pane :label="$t('traceability.manualRecords')" name="manualRecords">
+        <p class="tiny muted trace-page-hint" data-test="trace-manual-records-hint">{{ $t('traceability.manualRecordsHint') }}</p>
+        <form class="toolbar trace-filters" @submit.prevent="loadManualRecords(1)">
+          <el-input v-model="manualQuerySn" clearable maxlength="200" :prefix-icon="Search" :placeholder="$t('traceability.snQuery')" data-test="trace-manual-query-sn" />
+          <el-input v-model="manualQueryCycleNo" clearable maxlength="100" :placeholder="$t('traceability.cycleNo')" data-test="trace-manual-query-cycle" />
+          <el-select v-model="manualQueryJobId" clearable filterable :placeholder="$t('traceability.allJobs')" data-test="trace-manual-query-job">
+            <el-option v-for="job in jobs" :key="job.id" :value="job.id" :label="job.name" />
+          </el-select>
+          <el-date-picker v-model="manualQueryRange" type="datetimerange" :start-placeholder="$t('traceability.from')" :end-placeholder="$t('traceability.to')" :aria-label="$t('common.timeRange')" />
+          <el-button native-type="submit" type="primary" :icon="Search" :loading="manualLoading" data-test="trace-manual-query">{{ $t('traceability.query') }}</el-button>
+        </form>
+        <el-alert v-if="manualError" :title="manualError" type="error" :closable="false" show-icon />
+        <el-table :data="manualRecords" v-loading="manualLoading" row-key="id" data-test="trace-manual-records" :empty-text="$t('traceability.empty')">
+          <el-table-column type="expand"><template #default="{ row }">
+            <el-table :data="row.values" class="trace-values" size="small">
+              <el-table-column prop="name" :label="$t('traceability.fieldName')" min-width="140" show-overflow-tooltip />
+              <el-table-column prop="value" :label="$t('traceability.value')" min-width="120" show-overflow-tooltip />
+              <el-table-column prop="unit" :label="$t('traceability.unit')" min-width="80" show-overflow-tooltip />
+            </el-table>
+          </template></el-table-column>
+          <el-table-column label="SN" min-width="190" show-overflow-tooltip>
+            <template #default="{ row }">
+              <div>{{ row.normalizedSn || row.sn }}</div>
+              <div v-if="row.rawSn && row.rawSn !== (row.normalizedSn || row.sn)" class="tiny muted">{{ $t('traceability.rawSn') }}: {{ row.rawSn }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="jobName" :label="$t('traceability.job')" min-width="150" show-overflow-tooltip />
+          <el-table-column :label="$t('traceability.cycleNo')" width="130" show-overflow-tooltip><template #default="{ row }">{{ row.cycleNo || '-' }}</template></el-table-column>
+          <el-table-column :label="$t('traceability.time')" min-width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(Date.parse(row.capturedAt)) }}</template></el-table-column>
+          <el-table-column :label="$t('traceability.manualSource')" width="120" show-overflow-tooltip><template #default="{ row }">{{ manualSourceLabel(row.source) }}</template></el-table-column>
+          <el-table-column prop="reason" :label="$t('traceability.reason')" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="operator" :label="$t('traceability.operator')" width="120" show-overflow-tooltip />
+          <el-table-column :label="$t('ux.trace.result')" width="100" show-overflow-tooltip><template #default="{ row }"><el-tag :type="outcomeType(row.outcome)">{{ outcomeLabel(row.outcome) }}</el-tag></template></el-table-column>
+        </el-table>
+        <el-pagination :current-page="manualPage" :page-size="50" :total="manualTotal" :disabled="manualLoading" layout="prev, pager, next, total" data-test="trace-manual-pagination" @current-change="loadManualRecords" />
+      </el-tab-pane>
       <el-tab-pane :label="$t('traceability.attempts')" name="attempts">
         <p class="tiny muted trace-page-hint" data-test="trace-attempts-hint">{{ $t('traceability.attemptsHint') }}</p>
         <el-alert v-if="attemptId" :title="$t('traceability.attemptFocus', [shortId(attemptId)])" type="info" :closable="false" show-icon data-test="trace-attempt-focus">
@@ -90,6 +134,7 @@
         </el-alert>
         <form class="toolbar trace-filters" @submit.prevent="loadAttempts(1)">
           <el-input v-model="attemptSn" clearable maxlength="200" :prefix-icon="Search" :placeholder="$t('traceability.snQuery')" data-test="trace-attempt-sn" />
+          <el-input v-model="attemptCycleNo" clearable maxlength="100" :placeholder="$t('traceability.cycleNo')" data-test="trace-attempt-cycle" />
           <el-select v-model="attemptJobId" clearable filterable :placeholder="$t('traceability.allJobs')" data-test="trace-attempt-job">
             <el-option v-for="job in jobs" :key="job.id" :value="job.id" :label="job.name" />
           </el-select>
@@ -103,11 +148,28 @@
         <el-table :data="attempts" v-loading="attemptLoading" row-key="id" data-test="trace-attempts" :empty-text="$t('traceability.empty')">
           <el-table-column :label="$t('traceability.attemptId')" width="120"><template #default="{ row }"><span class="mono">{{ shortId(row.id) }}</span></template></el-table-column>
           <el-table-column :label="$t('traceability.time')" min-width="170"><template #default="{ row }">{{ formatTime(Date.parse(row.startedAt)) }}</template></el-table-column>
-          <el-table-column prop="jobName" :label="$t('traceability.station')" min-width="160" show-overflow-tooltip />
-          <el-table-column label="SN" min-width="170" show-overflow-tooltip><template #default="{ row }"><span v-if="row.sn">{{ row.sn }}</span><span v-else class="muted">{{ $t('traceability.unlinkedSn') }}</span></template></el-table-column>
-          <el-table-column :label="$t('traceability.failureKind')" width="130"><template #default="{ row }"><el-tag :type="failureTagType(row)">{{ failureKindLabel(row.awaitingPlc ? 'AwaitingPlc' : row.failureKind) }}</el-tag></template></el-table-column>
+          <el-table-column prop="jobName" :label="$t('traceability.station')" min-width="150" show-overflow-tooltip />
+          <el-table-column :label="$t('traceability.cycleNo')" width="130" show-overflow-tooltip><template #default="{ row }">{{ row.cycleNo || '-' }}</template></el-table-column>
+          <el-table-column :label="$t('traceability.attemptKind')" width="125" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.kind && row.kind !== 'Capture' ? 'warning' : 'info'">{{ attemptKindLabel(row.kind) }}</el-tag>
+              <span v-if="row.retryCount" class="tiny muted"> ×{{ row.retryCount }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="SN" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.sn">{{ row.sn }}</span><span v-else class="muted">{{ $t('traceability.unlinkedSn') }}</span>
+              <div v-if="row.rawSn && row.rawSn !== row.sn" class="tiny muted">{{ $t('traceability.rawSn') }}: {{ row.rawSn }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('traceability.failureKind')" width="130"><template #default="{ row }"><el-tag v-if="row.awaitingPlc || row.failureKind !== 'None'" :type="failureTagType(row)">{{ failureKindLabel(row.awaitingPlc ? 'AwaitingPlc' : row.failureKind) }}</el-tag><span v-else>-</span></template></el-table-column>
           <el-table-column :label="$t('traceability.plcReply')" width="130"><template #default="{ row }"><span>{{ row.awaitingPlc ? $t('traceability.awaitingPlc') : $t('traceability.replyValue', [row.reply]) }}</span></template></el-table-column>
-          <el-table-column :label="$t('traceability.detail')" min-width="240" show-overflow-tooltip><template #default="{ row }"><span>{{ row.error || '-' }}</span></template></el-table-column>
+          <el-table-column :label="$t('traceability.detail')" min-width="240" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span>{{ row.error || row.reason || '-' }}</span>
+              <span v-if="row.retryOfRecordId" class="tiny muted"> · {{ $t('traceability.retryOfRecord') }} #{{ row.retryOfRecordId }}</span>
+            </template>
+          </el-table-column>
         </el-table>
         <el-pagination :current-page="attemptPage" :page-size="50" :total="attemptTotal" :disabled="attemptLoading" layout="prev, pager, next, total" @current-change="loadAttempts" />
       </el-tab-pane>
@@ -128,6 +190,7 @@
           <el-select v-if="selectedScanJob && scanRunKind !== 'Normal'" v-model="scanOriginalRecordId" filterable clearable data-test="trace-scan-original-record" :placeholder="$t('traceability.originalRecord')">
             <el-option v-for="record in originalChoices" :key="record.id" :value="record.id" :label="`#${record.id} ${formatTime(Date.parse(record.capturedAt))}`" />
           </el-select>
+          <el-input v-if="selectedScanJob?.snSource === 'WebScan'" v-model="scanCycleNo" clearable maxlength="100" :placeholder="$t('traceability.cycleNoOptional')" data-test="trace-scan-cycle" />
           <div v-if="selectedScanJob" class="trace-status-card" :class="'is-' + scanState.tone">
             <div class="trace-status-head">
               <div><div class="trace-status-title">{{ scanState.title }}</div><div class="tiny muted">{{ scanState.hint }}</div></div>
@@ -135,6 +198,7 @@
             </div>
             <div class="trace-status-grid">
               <div><span class="tiny muted">{{ $t('traceability.pendingSn') }}</span><strong data-test="trace-pending-sn">{{ pendingSn || '-' }}</strong></div>
+              <div v-if="selectedScanJob.status.cycleNo"><span class="tiny muted">{{ $t('traceability.cycleNo') }}</span><strong data-test="trace-pending-cycle">{{ selectedScanJob.status.cycleNo }}</strong></div>
               <div><span class="tiny muted">{{ $t('traceability.remaining') }}</span><strong data-test="trace-remaining">{{ remainingText }}</strong></div>
               <div><span class="tiny muted">{{ $t('traceability.snSource') }}</span><strong>{{ sourceLabel(selectedScanJob.snSource) }}</strong></div>
               <div><span class="tiny muted">{{ $t('traceability.state') }}</span><strong>{{ stateLabel(selectedScanJob.status.state) }}</strong></div>
@@ -148,6 +212,7 @@
             <el-table :data="pendingScans" size="small">
               <el-table-column prop="jobName" :label="$t('traceability.job')" min-width="140" show-overflow-tooltip />
               <el-table-column prop="sn" label="SN" min-width="150" show-overflow-tooltip />
+              <el-table-column :label="$t('traceability.cycleNo')" width="120" show-overflow-tooltip><template #default="{ row }">{{ row.cycleNo || '-' }}</template></el-table-column>
               <el-table-column prop="triggerTagName" :label="$t('traceability.trigger')" min-width="140" show-overflow-tooltip />
               <el-table-column :label="$t('traceability.expiresAt')" min-width="150"><template #default="{ row }">{{ formatTime(Date.parse(row.expiresAt)) }}</template></el-table-column>
             </el-table>
@@ -192,6 +257,7 @@
             <el-select v-model="manualForm.jobId" filterable data-test="trace-manual-job"><el-option v-for="job in jobs" :key="job.id" :value="job.id" :label="job.name" /></el-select>
           </el-form-item>
           <el-form-item :label="$t('traceability.time')" required><el-date-picker v-model="manualForm.capturedAt" type="datetime" data-test="trace-manual-time" /></el-form-item>
+          <el-form-item :label="$t('traceability.cycleNo')"><el-input v-model="manualForm.cycleNo" maxlength="100" data-test="trace-manual-cycle" /></el-form-item>
           <el-form-item :label="$t('traceability.originalRecord')"><el-input-number v-model="manualForm.originalRecordId" :min="1" :controls="false" data-test="trace-manual-original" /></el-form-item>
         </div>
         <el-form-item :label="$t('traceability.manualReason')" required><el-input v-model="manualForm.reason" type="textarea" :rows="2" maxlength="500" data-test="trace-manual-reason" /></el-form-item>
@@ -267,6 +333,11 @@
             </el-select>
           </el-form-item>
           <el-form-item :label="$t('traceability.trigger')" required><el-select v-model="form.triggerTagId" filterable data-test="trace-trigger"><el-option v-for="tag in triggerTags" :key="tag.id" :label="tag.name" :value="tag.id" /></el-select></el-form-item>
+          <el-form-item :label="$t('traceability.cycleTag')">
+            <el-select v-model="form.cycleTagId" clearable filterable data-test="trace-cycle-tag">
+              <el-option v-for="tag in cycleTags" :key="tag.id" :label="tag.name" :value="tag.id" />
+            </el-select>
+          </el-form-item>
           <el-form-item :label="$t('traceability.duplicateCheck')"><el-switch v-model="form.duplicateCheckEnabled" data-test="trace-duplicate-check" /></el-form-item>
         </div>
         <template v-if="form.duplicateCheckEnabled">
@@ -360,7 +431,7 @@ import {
   traceabilityApi, type SnSource, type TraceabilityAttempt, type TraceabilityDiagnosis,
   type TraceabilityDiagnosisFact, type TraceabilityFailureKind, type TraceabilityHistoryResponse, type TraceabilityJob, type TraceabilityJobInput,
   type TraceabilityPendingScan, type TraceabilityRecord, type TraceabilityRunKind, type TraceabilityScannerOptions,
-  type TraceabilityOutcome, type TraceabilityQuery
+  type TraceabilityOutcome, type TraceabilityQuery, type TraceabilityManualRecord
 } from '../api/traceability'
 import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -370,12 +441,12 @@ import { can } from '../access/policies'
 
 const auth = useAuthStore()
 const route = useRoute(), router = useRouter()
-const querySync = createQuerySync(() => route.query, ['sn', 'jobId', 'outcome', 'from', 'to', 'page'])
+const querySync = createQuerySync(() => route.query, ['sn', 'cycleNo', 'jobId', 'outcome', 'from', 'to', 'page'])
 const tab = ref('records')
 const jobs = ref<TraceabilityJob[]>([]), devices = ref<Device[]>([]), tags = ref<Tag[]>([])
 const metaError = ref(''), actionError = ref(''), queryError = ref(''), formError = ref('')
 const metaLoading = ref(false), queryLoading = ref(false), saving = ref(false), scanning = ref(false)
-const snQuery = ref(''), queryJobId = ref<number>(), range = ref<[Date, Date] | null>(null)
+const snQuery = ref(''), cycleNoQuery = ref(''), queryJobId = ref<number>(), range = ref<[Date, Date] | null>(null)
 const queryOutcome = ref<TraceabilityOutcome | ''>('')
 const repeatedOnly = ref(false)
 const outcomes: TraceabilityOutcome[] = ['Passed', 'Failed', 'Unknown', 'NotEvaluated']
@@ -386,6 +457,8 @@ const outcomeLabel = (outcome: TraceabilityOutcome) => tr(`ux.trace.outcomes.${o
 const outcomeType = (outcome?: TraceabilityOutcome | null) => outcome === 'Passed' ? 'success' : outcome === 'Failed' ? 'danger' : outcome === 'Unknown' ? 'warning' : 'info'
 const historyOutcomeLabel = (outcome: TraceabilityOutcome) => tr(`traceability.historyOutcomes.${outcome}`)
 const runKindLabel = (kind: string) => tr(`traceability.runKinds.${kind}`)
+const attemptKindLabel = (kind?: string) => tr(`traceability.attemptKinds.${kind || 'Capture'}`)
+const manualSourceLabel = (source: string) => tr(`traceability.manualSources.${source}`)
 const shortId = (id: string) => id.replace(/-/g, '').slice(0, 8)
 const failureKindLabel = (kind: TraceabilityFailureKind) => tr(`traceability.failureKinds.${kind}`)
 const failureTagType = (row: TraceabilityAttempt) => row.awaitingPlc ? 'warning' : row.failureKind === 'Duplicate' ? 'danger' : row.failureKind === 'MissingSn' ? 'warning' : 'info'
@@ -458,6 +531,27 @@ async function openVersion(jobId: number, revision: number): Promise<void> {
   finally { versionLoading.value = false }
 }
 const records = ref<TraceabilityRecord[]>([]), total = ref(0), page = ref(1)
+const manualRecords = ref<TraceabilityManualRecord[]>([]), manualTotal = ref(0), manualPage = ref(1)
+const manualQuerySn = ref(''), manualQueryCycleNo = ref(''), manualQueryJobId = ref<number>()
+const manualQueryRange = ref<[Date, Date] | null>(null)
+const manualLoading = ref(false), manualError = ref('')
+async function loadManualRecords(nextPage = 1): Promise<void> {
+  if (disposed || manualLoading.value) return
+  manualLoading.value = true; manualError.value = ''
+  try {
+    const result = await traceabilityApi.manualRecords({
+      sn: manualQuerySn.value.trim() || undefined, cycleNo: manualQueryCycleNo.value.trim() || undefined,
+      jobId: manualQueryJobId.value, from: manualQueryRange.value?.[0]?.getTime(),
+      to: manualQueryRange.value?.[1]?.getTime(), page: nextPage, pageSize: 50
+    })
+    if (disposed) return
+    manualRecords.value = result.items; manualTotal.value = result.total; manualPage.value = nextPage
+  } catch (error) {
+    if (!disposed) manualError.value = errorMessage(error, tr('traceability.loadFailed'))
+  } finally {
+    if (!disposed) manualLoading.value = false
+  }
+}
 const diagnosis = ref<TraceabilityDiagnosis | null>(null)
 const diagnosisTone = computed<'success' | 'warning' | 'danger' | 'info'>(() => {
   switch (diagnosis.value?.state) {
@@ -487,7 +581,7 @@ async function loadPendingScans(): Promise<void> {
   try { pendingScans.value = await traceabilityApi.pendingScans() } catch { pendingScans.value = [] }
 }
 const attempts = ref<TraceabilityAttempt[]>([]), attemptTotal = ref(0), attemptPage = ref(1)
-const attemptSn = ref(''), attemptJobId = ref<number>(), attemptKind = ref<TraceabilityFailureKind | ''>('')
+const attemptSn = ref(''), attemptCycleNo = ref(''), attemptJobId = ref<number>(), attemptKind = ref<TraceabilityFailureKind | ''>('')
 const attemptId = ref<string>()
 const focusedAttempt = computed(() => attemptId.value ? attempts.value.find(row => row.id === attemptId.value) : undefined)
 const attemptRange = ref<[Date, Date] | null>(null), attemptLoading = ref(false), attemptError = ref('')
@@ -495,7 +589,7 @@ let attemptVersion = 0
 type RecordConditions = Omit<TraceabilityQuery, 'page' | 'pageSize'>
 interface DisplayedQuery { conditions: RecordConditions; key: string; jobName: string; generatedAt: number }
 const currentConditions = computed<RecordConditions>(() => ({
-  sn: snQuery.value.trim() || undefined, jobId: queryJobId.value,
+  sn: snQuery.value.trim() || undefined, cycleNo: cycleNoQuery.value.trim() || undefined, jobId: queryJobId.value,
   from: range.value?.[0]?.getTime(), to: range.value?.[1]?.getTime(), outcome: queryOutcome.value || undefined,
   repeatedOnly: repeatedOnly.value || undefined
 }))
@@ -505,12 +599,13 @@ const pendingConditions = computed(() => !!displayedQuery.value && displayedQuer
 const resultContext = computed(() => {
   const result = displayedQuery.value
   if (!result) return ''
-  const { sn, from, to, outcome } = result.conditions
+  const { sn, cycleNo, from, to, outcome } = result.conditions
   const time = from == null || to == null ? tr('traceQueryReview.allTime') : `${formatTime(from)} ~ ${formatTime(to)}`
-  return tr('traceQueryReview.resultContext', [sn ?? tr('traceQueryReview.allSn'), result.jobName,
+  const snLabel = sn ?? tr('traceQueryReview.allSn')
+  return tr('traceQueryReview.resultContext', [cycleNo ? `${snLabel} · ${cycleNo}` : snLabel, result.jobName,
     outcome ? outcomeLabel(outcome) : tr('ux.trace.allOutcomes'), time, page.value, total.value, formatTime(result.generatedAt)])
 })
-const scanJobId = ref<number>(), scanSn = ref(''), scanInput = ref<InputInstance>()
+const scanJobId = ref<number>(), scanSn = ref(''), scanCycleNo = ref(''), scanInput = ref<InputInstance>()
 const scanRunKind = ref<TraceabilityRunKind>('Normal'), scanOriginalRecordId = ref<number>()
 const originalChoices = ref<TraceabilityRecord[]>([])
 const historyOpen = ref(false), historyLoading = ref(false), history = ref<TraceabilityHistoryResponse>()
@@ -573,13 +668,13 @@ function traceLabel(device: { id: number; name: string; protocol: string; gatewa
 const dialog = ref(false), editId = ref<number>(), formDeviceId = ref<number>()
 const snSources: SnSource[] = ['Plc', 'WebScan', 'Tcp', 'Serial']
 const scannerDefaults = (): TraceabilityScannerOptions => ({ tcpMode: 'Client', host: '127.0.0.1', port: 9004, serialPort: 'COM1', baudRate: 9600, dataBits: 8, parity: 'None', stopBits: 'One', terminator: 'CrLf', encoding: 'Utf8', allowedSources: [] })
-const blank = (): TraceabilityJobInput => ({ name: '', enabled: false, triggerTagId: 0, snSource: 'Plc', snFormat: 'Numeric', snTagIds: [], fields: [{ name: '', tagId: 0 }], scanExpirySeconds: 300, revision: 0, scanner: scannerDefaults(), duplicateCheckEnabled: false, duplicateCheckWindowDays: 10 })
+const blank = (): TraceabilityJobInput => ({ name: '', enabled: false, triggerTagId: 0, cycleTagId: null, snSource: 'Plc', snFormat: 'Numeric', snTagIds: [], fields: [{ name: '', tagId: 0 }], scanExpirySeconds: 300, revision: 0, scanner: scannerDefaults(), duplicateCheckEnabled: false, duplicateCheckWindowDays: 10 })
 const form = reactive<TraceabilityJobInput>(blank())
 const manualOpen = ref(false), manualSaving = ref(false)
 const manualForm = reactive<{
-  sn: string; jobId?: number; capturedAt: Date; reason: string; source: string; originalRecordId?: number
+  sn: string; jobId?: number; capturedAt: Date; cycleNo: string; reason: string; source: string; originalRecordId?: number
   values: { name: string; tagId: number; value: number; unit: string }[]
-}>({ sn: '', capturedAt: new Date(), reason: '', source: 'Manual', values: [{ name: '', tagId: 0, value: 0, unit: '' }] })
+}>({ sn: '', capturedAt: new Date(), cycleNo: '', reason: '', source: 'Manual', values: [{ name: '', tagId: 0, value: 0, unit: '' }] })
 const manualTags = computed(() => {
   const job = jobs.value.find(item => item.id === manualForm.jobId)
   const deviceId = tags.value.find(tag => tag.id === job?.triggerTagId)?.deviceId
@@ -587,7 +682,7 @@ const manualTags = computed(() => {
 })
 function openManual(): void {
   manualForm.sn = snQuery.value.trim(); manualForm.jobId = queryJobId.value ?? jobs.value[0]?.id
-  manualForm.capturedAt = new Date(); manualForm.reason = ''; manualForm.source = 'Manual'; manualForm.originalRecordId = undefined
+  manualForm.capturedAt = new Date(); manualForm.cycleNo = ''; manualForm.reason = ''; manualForm.source = 'Manual'; manualForm.originalRecordId = undefined
   manualForm.values = [{ name: '', tagId: 0, value: 0, unit: '' }]
   manualOpen.value = true
 }
@@ -603,10 +698,11 @@ async function saveManual(): Promise<void> {
       sn: manualForm.sn.trim(), jobId: manualForm.jobId, ts: manualForm.capturedAt.getTime(),
       values: manualForm.values.map(value => ({ name: value.name.trim(), tagId: value.tagId, value: value.value, unit: value.unit.trim() || null })),
       outcome: 'NotEvaluated', source: manualForm.source, reason: manualForm.reason.trim(),
-      originalRecordId: manualForm.originalRecordId ?? null
+      originalRecordId: manualForm.originalRecordId ?? null, cycleNo: manualForm.cycleNo.trim() || null
     })
     manualOpen.value = false
     ElMessage.success(tr('traceability.manualSaved'))
+    if (tab.value === 'manualRecords') void loadManualRecords(1)
     await openHistory(manualForm.sn.trim())
   } catch (error) { actionError.value = errorMessage(error, tr('traceability.manualFailed')) }
   finally { manualSaving.value = false }
@@ -621,6 +717,7 @@ const listenOpenWarning = computed(() => form.snSource === 'Tcp' && form.scanner
 
 const physicalTags = computed(() => tags.value.filter(tag => tag.deviceId === formDeviceId.value && (!tag.kind || tag.kind === 'Physical')))
 const triggerTags = computed(() => physicalTags.value.filter(tag => tag.writable && tag.dataType !== 'Bool' && tag.scale === 1 && tag.offset === 0))
+const cycleTags = computed(() => physicalTags.value.filter(tag => tag.id !== form.triggerTagId && tag.dataType !== 'Bool' && tag.dataType !== 'String'))
 const dataTags = computed(() => physicalTags.value.filter(tag => tag.id !== form.triggerTagId))
 const asciiTags = computed(() => dataTags.value.filter(tag => tag.dataType === 'UInt16' && tag.scale === 1 && tag.offset === 0))
 const tagName = (id: number) => tags.value.find(tag => tag.id === id)?.name ?? `#${id}`
@@ -688,7 +785,7 @@ async function bindScan() {
   if (!job || job.snSource !== 'WebScan' || pendingSn.value || !scanSn.value.trim() || scanning.value) return
   scanning.value = true; actionError.value = ''
   try {
-    job.status = await traceabilityApi.scan(job.id, scanSn.value.trim(), scanRunKind.value, scanOriginalRecordId.value ?? null)
+    job.status = await traceabilityApi.scan(job.id, scanSn.value.trim(), scanRunKind.value, scanOriginalRecordId.value ?? null, scanCycleNo.value.trim() || null)
     scanSn.value = ''; clock.value = Date.now(); void loadPendingScans()
   }
   catch (error) { actionError.value = errorMessage(error, tr('traceability.scanFailed')) }
@@ -700,7 +797,8 @@ async function loadAttempts(nextPage = 1): Promise<void> {
   attemptLoading.value = true; attemptError.value = ''
   try {
     const result = await traceabilityApi.attempts({
-      sn: attemptSn.value.trim() || undefined, jobId: attemptJobId.value, kind: attemptKind.value || undefined,
+      sn: attemptSn.value.trim() || undefined, cycleNo: attemptCycleNo.value.trim() || undefined,
+      jobId: attemptJobId.value, kind: attemptKind.value || undefined,
       attemptId: attemptId.value,
       from: attemptRange.value?.[0]?.getTime(), to: attemptRange.value?.[1]?.getTime(), page: nextPage, pageSize: 50
     })
@@ -734,7 +832,7 @@ async function clearScan() {
 }
 function edit(job?: TraceabilityJob) {
   formError.value = ''; editId.value = job?.id
-  Object.assign(form, job ? { name: job.name, enabled: job.enabled, triggerTagId: job.triggerTagId, snSource: job.snSource, snFormat: job.snFormat, snTagIds: [...job.snTagIds], fields: job.fields.map(field => ({ ...field })), scanExpirySeconds: job.scanExpirySeconds, revision: job.revision, scanner: { ...scannerDefaults(), ...job.scanner, allowedSources: [...(job.scanner?.allowedSources ?? [])] }, duplicateCheckEnabled: job.duplicateCheckEnabled, duplicateCheckWindowDays: job.duplicateCheckWindowDays || 10 } : blank())
+  Object.assign(form, job ? { name: job.name, enabled: job.enabled, triggerTagId: job.triggerTagId, cycleTagId: job.cycleTagId ?? null, snSource: job.snSource, snFormat: job.snFormat, snTagIds: [...job.snTagIds], fields: job.fields.map(field => ({ ...field })), scanExpirySeconds: job.scanExpirySeconds, revision: job.revision, scanner: { ...scannerDefaults(), ...job.scanner, allowedSources: [...(job.scanner?.allowedSources ?? [])] }, duplicateCheckEnabled: job.duplicateCheckEnabled, duplicateCheckWindowDays: job.duplicateCheckWindowDays || 10 } : blank())
   const mappedIndex = form.fields.findIndex(field => field.outcomeMapping)
   outcomeFieldIndex.value = mappedIndex < 0 ? undefined : mappedIndex
   outcomePassValue.value = form.fields[mappedIndex]?.outcomeMapping?.passValue ?? 1
@@ -742,7 +840,7 @@ function edit(job?: TraceabilityJob) {
   formDeviceId.value = job ? tags.value.find(tag => tag.id === job.triggerTagId)?.deviceId ?? undefined : undefined
   dialog.value = true
 }
-function deviceChanged() { form.triggerTagId = 0; form.snTagIds = []; form.fields = [{ name: '', tagId: 0 }]; outcomeFieldIndex.value = undefined }
+function deviceChanged() { form.triggerTagId = 0; form.cycleTagId = null; form.snTagIds = []; form.fields = [{ name: '', tagId: 0 }]; outcomeFieldIndex.value = undefined }
 function removeField(index: number) {
   form.fields.splice(index, 1)
   if (outcomeFieldIndex.value === index) outcomeFieldIndex.value = undefined
@@ -775,23 +873,25 @@ async function save() {
 }
 watch(scanRunKind, (kind) => { if (kind === 'Normal') scanOriginalRecordId.value = undefined; else void loadOriginalChoices() })
 watch([tab, scanJobId], async () => {
-  scanSn.value = ''; actionError.value = ''; attemptError.value = ''
+  scanSn.value = ''; scanCycleNo.value = ''; actionError.value = ''; attemptError.value = ''
   await nextTick()
   if (tab.value === 'scan') { scanInput.value?.focus(); void loadPendingScans() }
   if (tab.value === 'attempts') void loadAttempts(1)
+  if (tab.value === 'manualRecords') void loadManualRecords(1)
 })
 watch(scanJobs, available => { if (!available.some(job => job.id === scanJobId.value)) scanJobId.value = available[0]?.id })
 watch(pendingSn, async (value, previous) => { if (!value && previous) { await nextTick(); scanInput.value?.focus() } })
 function applyRouteQuery(): number {
   const q = route.query
   if (typeof q.sn === 'string') snQuery.value = q.sn
+  cycleNoQuery.value = typeof q.cycleNo === 'string' ? q.cycleNo : ''
   queryJobId.value = queryNumber(q.jobId)
   queryOutcome.value = outcomes.includes(q.outcome as TraceabilityOutcome) ? q.outcome as TraceabilityOutcome : ''
   range.value = queryRange(q)
   return Math.max(1, Math.trunc(queryNumber(q.page) ?? 1))
 }
 function syncRouteQuery(conditions: RecordConditions, nextPage: number): void {
-  const patch = { sn: conditions.sn, jobId: conditions.jobId, outcome: conditions.outcome,
+  const patch = { sn: conditions.sn, cycleNo: conditions.cycleNo, jobId: conditions.jobId, outcome: conditions.outcome,
     from: conditions.from, to: conditions.to, page: nextPage > 1 ? nextPage : undefined }
   querySync.note(route.query, patch)
   replaceQuery(router, route.query, patch)

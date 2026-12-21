@@ -33,3 +33,17 @@
 ## 备份清单（完整备份包含什么）
 
 完整备份打包：配置库、运行库、历史库、历史暂存、历史缺口日志、报表归档、Data Protection 密钥、OPC PKI 与清单。不包含站点配置文件、JWT 或仅属于本机的部署项。不提供在线一键恢复接口，也不在网页里录入备份口令。
+
+## 恢复清单与部署缺口
+
+每个站点在数据目录维护 `recovery-checklist.json`（部署平面，不随备份打包；见 [`recovery-checklist.md`](recovery-checklist.md)），列出：
+
+- 站点配置位置（站点文件、监听地址、反向代理、DataRoot、Jwt:Key、Ha 字段与 HTTPS 证书）；
+- 凭据保管责任人（JWT 密钥、`Scada:BackupPassword`、报表签名证书口令、Data Protection 密钥）；
+- 驱动包（驱动插件目录与 `DriverPluginAllowSha256` 允许列表）；
+- 网关身份（`GatewayAgent` 本地配置与中心登记方式）；
+- 数据库、归档目录（报表归档、备份目录、OPC PKI）与许可处理方式（`license.json` 不在备份中，激活码绑定机器码）。
+
+`RecoveryChecklistBuilder.Build` 把清单与当前部署设置合并成上述 7 项，并将完整备份不包含、空白目标机必须补齐的部署项列为 `RemainingDeployment`。
+该列表随恢复演练 `BackupDrill.DeploymentRemaining`、空白机还原 `RestoreReport.DeploymentRemaining` 返回；`Scada.BackupTool drill/restore --report` 可写成验收记录。
+恢复演练同时抽查一张历史趋势、一份签批报告、一条完整 SN 链路与画面/权限计数（`BackupDrill.SpotChecks`），任一有样本但核验失败即 `Ok=false`。

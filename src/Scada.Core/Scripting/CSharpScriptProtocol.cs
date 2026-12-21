@@ -11,9 +11,10 @@ public sealed record ScriptSerialUse(string Profile, bool Ok, double ElapsedMs, 
 // 行协议版本。请求、握手帧都带版本号：升级时若只替换了 Server 或 ScriptWorker 其中一侧，
 // 必须得到"版本不匹配"的明确错误，而不是一句 "Invalid script worker response"。
 // v3：通道从 stdout 文本行改为独立匿名管道 + 长度前缀帧。
+// v4：加入执行器版本、策略版本与部署授权信息，用于策略变更后的强校验与缓存隔离。
 public static class ScriptProtocol
 {
-    public const int Version = 3;
+    public const int Version = 4;
 
     // 错误分类，供界面区分"脚本自己抛的异常"与"宿主/协议层问题"。
     public const string ErrorScriptThrew = "script_threw";
@@ -21,10 +22,28 @@ public static class ScriptProtocol
     public const string ErrorCompile = "compile";
     public const string ErrorLimits = "limits";
     public const string ErrorProtocol = "protocol";
+    public const string ErrorPolicy = "policy";
+}
+
+// 单次脚本执行的终止原因：发布/执行记录与状态接口用同一组稳定标识。
+public static class ScriptTerminationReasons
+{
+    public const string Completed = "Completed";
+    public const string ScriptError = "ScriptError";
+    public const string CompileError = "CompileError";
+    public const string Timeout = "Timeout";
+    public const string WorkerExited = "WorkerExited";
+    public const string PolicyRejected = "PolicyRejected";
+    public const string Canceled = "Canceled";
+    public const string Disabled = "Disabled";
+    public const string Busy = "Busy";
+    public const string Limits = "Limits";
+    public const string ProtocolError = "ProtocolError";
 }
 
 // Worker 启动后主动发出的第一帧。Host 在 Start 阶段必须读到它才认为通道可用。
-public sealed record CSharpScriptHello(int ProtocolVersion, string RuntimeVersion, string RoslynVersion);
+public sealed record CSharpScriptHello(int ProtocolVersion, string RuntimeVersion, string RoslynVersion,
+    string ExecutorVersion = "", string PolicyVersion = "");
 
 // 出错位置：脚本自身异常时 File/Line/Column 指向 #line 映射回的用户源码。
 public sealed record ScriptError(string Code, string Message, string? File = null, int? Line = null, int? Column = null);
@@ -49,12 +68,15 @@ public sealed record SerialProfile
 public sealed record CSharpScriptRequest(string Id, string Operation, string Source,
     Dictionary<int, ScriptInput>? Inputs = null, int[]? WritableTags = null, long Now = 0, double DeltaSeconds = 0,
     Dictionary<string, int>? Names = null, Dictionary<int, ScriptSample[]>? History = null, ScriptAlarm[]? Alarms = null, double? Argument = null, string? LibrarySource = null, int TimeoutMs = 0,
-    Dictionary<string, SerialProfile>? SerialProfiles = null, int ProtocolVersion = 0);
+    Dictionary<string, SerialProfile>? SerialProfiles = null, int ProtocolVersion = 0,
+    string PolicyVersion = "", string ExecutorVersion = "", string[]? DeniedTypes = null, string[]? DeniedNamespaces = null,
+    string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null);
 public sealed record ScriptDiagnostic(string Message, string File, int StartLine, int StartColumn, int EndLine, int EndColumn);
 public sealed record CSharpScriptReply(string Id, bool Success, string[] OutputNames,
     Dictionary<string, double> Outputs, Dictionary<int, double> Writes, string[] Diagnostics,
     string? Error = null, double ElapsedMs = 0, string[]? Logs = null, string[]? Trace = null, ScriptDiagnostic[]? Spans = null,
-    ScriptSerialUse[]? SerialUses = null, ScriptError? ErrorDetail = null);
+    ScriptSerialUse[]? SerialUses = null, ScriptError? ErrorDetail = null,
+    string TerminationReason = "", string PolicyVersion = "", string ExecutorVersion = "");
 
 public interface IScadaScript
 {

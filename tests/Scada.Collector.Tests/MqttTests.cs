@@ -190,4 +190,78 @@ public class MqttTests
         await Task.Delay(350);
         Assert.Equal(TagQuality.Uncertain, (await driver.ReadAsync(device, plan))[0].Quality);
     }
+
+    [Fact]
+    public async Task RetainedReplayAfterReconnectKeepsOldSourceTimeAndDoesNotLookFresh()
+    {
+        await using var broker = await BrokerFixture.StartAsync();
+        var oldTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 60_000;
+        await broker.PublishAsync("plant/replay", $"{{\"temp\":20,\"ts\":{oldTs}}}", retain: true);
+        var device = new Device { Id = 1, Name = "m", Protocol = ProtocolType.Mqtt, Host = "127.0.0.1", Port = broker.Port, TimeoutMs = 1500, ProtocolOptions = "{\"staleAfterMs\":500}" };
+        await using var driver = new MqttDriver(new PlainCredentials());
+        await driver.ConnectAsync(device);
+        var plan = new ReadPlan { Tags = [T(1, "plant/replay|$.temp;ts=$.ts")] };
+
+        // 首次订阅收到的保留消息带旧源时间：按源时间判新鲜度，不因刚收到就当作新数据。
+        var values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Value == 20 && x[0].Quality != TagQuality.Bad);
+        Assert.Equal(TagQuality.Uncertain, values[0].Quality);
+        Assert.Equal(oldTs, values[0].SourceTs);
+        Assert.Contains("未收到新消息", values[0].Error);
+
+        // 实时新消息到达后恢复 Good。
+        var freshTs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await broker.PublishAsync("plant/replay", $"{{\"temp\":21,\"ts\":{freshTs}}}");
+        values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Value == 21 && x[0].Quality == TagQuality.Good);
+        Assert.Equal(TagQuality.Good, values[0].Quality);
+        Assert.Equal(freshTs, values[0].SourceTs);
+
+        // 断线重连：broker 重新下发保留消息（旧源时间），不得被当作新鲜数据，源时间保持旧值。
+        await driver.ConnectAsync(device);
+        values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Value == 20 && x[0].Quality != TagQuality.Bad);
+        Assert.Equal(oldTs, values[0].SourceTs);
+        Assert.Equal(TagQuality.Uncertain, values[0].Quality);
+    }
+
+    [Fact]
+    public async Task DuplicateAndOutOfOrderMessagesDoNotRefreshFreshness()
+    {
+        await using var broker = await BrokerFixture.StartAsync();
+        var device = new Device { Id = 1, Name = "m", Protocol = ProtocolType.Mqtt, Host = "127.0.0.1", Port = broker.Port, TimeoutMs = 800, ProtocolOptions = "{\"staleAfterMs\":250}" };
+        await using var driver = new MqttDriver(new PlainCredentials());
+        await driver.ConnectAsync(device);
+        var plan = new ReadPlan { Tags = [T(1, "plant/dup|$.temp;ts=$.ts")] };
+        Assert.Equal(TagQuality.Bad, (await driver.ReadAsync(device, plan))[0].Quality); // 首轮只完成订阅
+
+        var t1 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var livePayload = $"{{\"temp\":30,\"ts\":{t1}}}";
+        await broker.PublishAsync("plant/dup", livePayload);
+        var values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Value == 30 && x[0].Quality == TagQuality.Good);
+        Assert.Equal(t1, values[0].SourceTs);
+
+        await Task.Delay(400);
+        Assert.Equal(TagQuality.Uncertain, (await driver.ReadAsync(device, plan))[0].Quality);
+
+        // 重复消息（同载荷、同源时间）只更新收达时间用于写入确认，不刷新新鲜度。
+        await broker.PublishAsync("plant/dup", livePayload);
+        await Task.Delay(100);
+        values = await driver.ReadAsync(device, plan);
+        Assert.Equal(30, values[0].Value);
+        Assert.Equal(t1, values[0].SourceTs);
+        Assert.Equal(TagQuality.Uncertain, values[0].Quality);
+
+        // 乱序旧消息（源时间更早）直接忽略，不覆盖当前值，也不刷新新鲜度。
+        await broker.PublishAsync("plant/dup", $"{{\"temp\":99,\"ts\":{t1 - 5000}}}");
+        await Task.Delay(100);
+        values = await driver.ReadAsync(device, plan);
+        Assert.Equal(30, values[0].Value);
+        Assert.Equal(t1, values[0].SourceTs);
+        Assert.Equal(TagQuality.Uncertain, values[0].Quality);
+
+        // 新的实时源时间才刷新值并恢复 Good。
+        var t2 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await broker.PublishAsync("plant/dup", $"{{\"temp\":31,\"ts\":{t2}}}");
+        values = await Eventually(() => driver.ReadAsync(device, plan), x => x[0].Value == 31 && x[0].Quality == TagQuality.Good);
+        Assert.Equal(TagQuality.Good, values[0].Quality);
+        Assert.Equal(t2, values[0].SourceTs);
+    }
 }

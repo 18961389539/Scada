@@ -8,10 +8,15 @@ using Scada.Core.Models;
 
 namespace Scada.Engine.Calculations;
 
-public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtimeCache cache, IRealtimeBus bus, ILogger<CalculatedTagEngine> logger) : BackgroundService
+public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtimeCache cache, IRealtimeBus bus, ILogger<CalculatedTagEngine> logger, CalculationExplanationStore? explanations = null) : BackgroundService
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<int, long> _due = new();
+    // 本引擎实例的来源代次：重启/重建后换新代次，旧实例的迟到值不会覆盖当前值。
+    private readonly long _generation = SourceGeneration.Next();
+    // 每测点单调递增的样本序号：配置重载只清空到期表，不清空这里，避免序号回退被去重规则拒绝。
+    private readonly Dictionary<int, long> _sequences = new();
+    private long NextSequence(int tagId) => _sequences[tagId] = _sequences.GetValueOrDefault(tagId) + 1;
     private IReadOnlyList<CalculationNode> _plan = [];
     private IReadOnlyList<Tag> _tags = [];
     private int _version = -1;
@@ -44,7 +49,12 @@ public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtime
                 {
                     if (version != configuration.Version) return;
                     _due[tag.Id] = now + Math.Clamp(tag.CalculationIntervalMs, 100, 600000);
-                    Publish(tag, new(tag.Id, cache.Get(tag.Id)?.Value ?? 0, TagQuality.Bad, now, Error: _planError, DefinitionRevision: tag.CalculationRevision));
+                    var failed = TagValueFactory.CalculatedPoint(tag, _generation, NextSequence(tag.Id),
+                        cache.Get(tag.Id)?.Value ?? 0, TagQuality.Bad, now, error: _planError);
+                    if (Publish(tag, failed))
+                        explanations?.Record(new CalculationExplanation("calculated", tag.Id, tag.Name, tag.Name, tag.Unit,
+                            tag.CalculationRevision, tag.Expression, now, double.IsFinite(failed.Value) ? failed.Value : null,
+                            TagQuality.Bad, false, _planError, [], Source: failed.Source, SourceTs: failed.SourceTs));
                 }
                 return;
             }
@@ -55,16 +65,24 @@ public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtime
                 var tag = node.Tag;
                 if (_due.GetValueOrDefault(tag.Id) > now) continue;
                 _due[tag.Id] = now + tag.CalculationIntervalMs;
-                var result = CalculationEvaluator.Evaluate(tag, node.Expression, _tagMap, _devices, cache.Get, now, loadedAt, cache.Get(tag.Id));
-                if (version == configuration.Version) Publish(tag, result);
+                var evaluation = CalculationEvaluator.EvaluateWithTrace(tag, node.Expression, _tagMap, _devices, cache.Get, now, loadedAt,
+                    cache.Get(tag.Id), _generation, NextSequence(tag.Id), configVersion: version);
+                if (version == configuration.Version)
+                {
+                    if (Publish(tag, evaluation.Value))
+                        explanations?.Record(evaluation.Explanation with { ConfigVersion = version });
+                }
             }
         }
         finally { _gate.Release(); }
     }
-    private void Publish(Tag tag, TagValue current)
+    private bool Publish(Tag tag, TagValue current)
     {
-        var old = cache.Get(tag.Id); if (old is not null && old.Ts >= current.Ts) return;
+        var old = cache.Get(tag.Id);
+        if (old is not null && old.Ts >= current.Ts) return false;
+        if (!TagValueOrdering.ShouldAccept(old, current)) return false;
         cache.Set(current); bus.Publish(current);
+        return true;
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

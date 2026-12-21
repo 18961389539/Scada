@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -11,6 +12,7 @@ using Scada.Engine.Calculations;
 using Scada.Server.Auth;
 using Scada.Server.Localization;
 using Scada.Server.Reports;
+using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
@@ -18,7 +20,8 @@ public sealed record QualityDefectCodeRequest(string Code, string Name, string? 
 
 public sealed record QualityInspectionItemRequest(
     int? StandardItemId, string? Name, string? Unit, double? Nominal,
-    double? LowerTolerance, double? UpperTolerance, double? MeasuredValue, string? Note, int? Seq = null);
+    double? LowerTolerance, double? UpperTolerance, double? MeasuredValue, string? Note, int? Seq = null,
+    string? Instrument = null, double? RawReading = null);
 
 public sealed record QualityInspectionRequest(
     string? Sn, string? BatchNo, string? Product, int AreaId, int? DeviceId, int? TagId,
@@ -26,7 +29,8 @@ public sealed record QualityInspectionRequest(
     string? AmendmentReason = null, long? ExpectedVersion = null,
     int? ProductId = null, int? ProcessUnitId = null, int? StandardId = null, int? StandardVersion = null,
     string? MatchSource = null, int? SnBindingId = null, int? RecheckOfId = null,
-    IReadOnlyList<QualityInspectionItemRequest>? Items = null);
+    IReadOnlyList<QualityInspectionItemRequest>? Items = null,
+    string? Instrument = null, double? RawReading = null);
 
 public sealed record QualityDeleteRequest(string? Reason, long? ExpectedVersion = null);
 public sealed record QualityRevisionView(long Id, int InspectionId, long Ts, string User, string Reason, string Action,
@@ -37,7 +41,7 @@ public sealed record QualityDefectCodeView(int Id, string Code, string Name, str
 public sealed record QualityInspectionItemView(
     long Id, int? StandardItemId, int? TagId, int Seq, string Name, string Unit,
     double? Nominal, double? LowerTolerance, double? UpperTolerance, double? MeasuredValue, bool Passed, string Note,
-    bool Required, bool Measured);
+    bool Required, bool Measured, string Instrument = "", double? RawReading = null);
 
 public sealed record QualityInspectionView(
     int Id, string Sn, string BatchNo, string Product, int AreaId, int? DeviceId, int? TagId,
@@ -47,11 +51,14 @@ public sealed record QualityInspectionView(
     string? DeleteReason, long Version, int? RecheckOfId, int? ProductId, string? ProductName,
     int? ProcessUnitId, string? ProcessUnitName, int? StandardId, int? StandardVersion, string MatchSource,
     int? SnBindingId, QualityDispositionStatus? DispositionStatus, int? DispositionId,
-    IReadOnlyList<QualityInspectionItemView> Items);
+    IReadOnlyList<QualityInspectionItemView> Items, string Instrument = "", string? StandardName = null);
+
+public sealed record QualityInspectionPageResponse(int Total, int Page, int PageSize, IReadOnlyList<QualityInspectionView> Items,
+    string? NextCursor = null, bool HasMore = false);
 
 public sealed record QualityDayPoint(string Date, int Total, int Passed, int Failed, int Rework, int Scrap,
     double? Yield, long StartTs, long EndTs);
-public sealed record QualityDefectPoint(int? DefectCodeId, string Code, string Name, string Category, int Count);
+public sealed record QualityDefectPoint(int? DefectCodeId, string Code, string Name, string Category, int Count, int UniqueUnits = 0);
 public sealed record QualityAreaPoint(int AreaId, string AreaName, int Total, int Passed, int Failed, double? Yield);
 public sealed record QualityDevicePoint(int DeviceId, string DeviceName, int Total, int Passed, int Failed, double? Yield);
 public sealed record QualityProcessUnitPoint(int ProcessUnitId, string ProcessUnitName, int Total, int Passed, int Failed, double? Yield);
@@ -66,7 +73,20 @@ public sealed record QualitySummaryView(
     long FromTs, long ToTs,
     IReadOnlyList<QualityDayPoint> ByDay, IReadOnlyList<QualityDefectPoint> ByDefect,
     IReadOnlyList<QualityAreaPoint> ByArea, IReadOnlyList<QualityDevicePoint> ByDevice,
-    IReadOnlyList<QualityProcessUnitPoint> ByProcessUnit);
+    IReadOnlyList<QualityProcessUnitPoint> ByProcessUnit,
+    int ProductionUnits = 0, int FirstPassFailed = 0, int FinalProductFailed = 0);
+
+public sealed record QualityTraceEventView(
+    string Kind, long Ts, string Title, int? InspectionId, int? DispositionId,
+    string? Result, string? Note, string? Actor, int? StandardId, int? StandardVersion, string? StandardName,
+    IReadOnlyList<QualityInspectionItemView>? Items);
+
+public sealed record QualitySnTraceView(
+    string Sn, string? Product, string? BatchNo, string FinalStatus,
+    bool FirstPassed, int FirstPassCount, int RecheckCount, int DispositionCount,
+    IReadOnlyList<QualityTraceEventView> Timeline,
+    IReadOnlyList<QualityInspectionView> Inspections,
+    IReadOnlyList<QualityDispositionView> Dispositions);
 
 public sealed record QualityRecipeContextView(string BatchNo, string RecipeName, int RecipeVersion, string Status, long? StartedTs, long? EndedTs);
 public sealed record QualityAlarmContextView(long Id, string Message, AlarmLevel Level, string Category, long StartTs, long? EndTs, string State);
@@ -160,11 +180,17 @@ public static class QualityEndpoints
         group.MapGet("", async (
             string? search, string? sn, string? batchNo, string? product, QualityResult? result, int? defectCodeId,
             int? areaId, int? deviceId, int? productId, int? processUnitId, QualityDispositionStatus? dispositionStatus,
-            long? from, long? to, int? page, int? pageSize, bool? includeDeleted,
+            long? from, long? to, int? page, int? pageSize, int? limit, string? cursor, bool? includeDeleted,
             bool? dispositionOpen, bool? dispositionOverdue, bool? allTime,
             HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
             CancellationToken ct) =>
         {
+            long? cursorTs = null; long? cursorId = null;
+            if (!string.IsNullOrEmpty(cursor))
+            {
+                if (!EndpointHelpers.TryDecodeLongCursor(cursor, out var decodedTs, out var decodedId)) return EndpointHelpers.InvalidCursor();
+                cursorTs = decodedTs; cursorId = decodedId;
+            }
             var access = await http.GetAccessAsync();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
@@ -198,13 +224,29 @@ public static class QualityEndpoints
                 query = query.Where(x => openIds.Any(d => d.InspectionId == x.Id));
             }
             var currentPage = Math.Clamp(page ?? 1, 1, 100000);
-            var size = Math.Clamp(pageSize ?? 50, 1, 200);
+            var size = EndpointHelpers.ResolvePageSize(pageSize, limit, 50, 200);
             var total = await query.CountAsync(ct);
-            var rows = await query.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id)
-                .Skip((currentPage - 1) * size).Take(size).ToListAsync(ct);
-            var views = await ViewManyAsync(db, runtime, rows, ct);
-            return Results.Ok(new { total, page = currentPage, pageSize = size, items = views });
-        });
+            var pageQuery = query;
+            if (cursorId is long afterId && cursorTs is long afterTs)
+                pageQuery = pageQuery.Where(x => x.Ts < afterTs || (x.Ts == afterTs && x.Id < afterId));
+            var rows = cursorId.HasValue
+                ? await pageQuery.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id).Take(size + 1).ToListAsync(ct)
+                : await pageQuery.OrderByDescending(x => x.Ts).ThenByDescending(x => x.Id)
+                    .Skip((currentPage - 1) * size).Take(size + 1).ToListAsync(ct);
+            var hasMore = rows.Count > size;
+            var pageRows = rows.Take(size).ToList();
+            var nextCursor = hasMore && pageRows.Count > 0
+                ? EndpointHelpers.EncodeCursor(pageRows[^1].Ts, pageRows[^1].Id.ToString(CultureInfo.InvariantCulture))
+                : null;
+            EndpointHelpers.MarkCursorPage(http, hasMore, nextCursor);
+            var views = await ViewManyAsync(db, runtime, pageRows, ct);
+            return Results.Ok(new QualityInspectionPageResponse(total, currentPage, size, views, nextCursor, hasMore));
+        }).WithQueryBudget(QueryBudgetLane.Mes)
+            .Produces<QualityInspectionPageResponse>();
+
+        group.MapGet("/trace", TraceSnAsync).Produces<QualitySnTraceView>();
+        // 兼容 /api/quality/sn-trace?sn=... 查询入口。
+        app.MapGet("/sn-trace", TraceSnAsync).Produces<QualitySnTraceView>();
 
         group.MapGet("/{id:int}/context", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory,
             IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -275,7 +317,7 @@ public static class QualityEndpoints
             var summary = await QualitySummaryBuilder.BuildAsync(db, runtime, query, allScopeQuery,
                 filter.From, filter.To, zone, ct);
             return Results.Ok(summary);
-        }).Produces<QualitySummaryView>();
+        }).WithQueryBudget(QueryBudgetLane.Mes).Produces<QualitySummaryView>();
 
         app.MapGet("/export", async (
             string? format, string? search, string? sn, string? batchNo, string? product, QualityResult? result, int? defectCodeId,
@@ -335,7 +377,11 @@ public static class QualityEndpoints
             await runtime.SaveChangesAsync(ct);
             var fileName = $"quality-{DateTime.UtcNow:yyyyMMddHHmmss}.{(pdf ? "pdf" : "xlsx")}";
             return Results.File(bytes, pdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
-        });
+        }).WithQueryBudget(QueryBudgetLane.Export)
+            .Produces(StatusCodes.Status200OK, contentType: "application/pdf")
+            .Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
 
         group.MapPost("", async (QualityInspectionRequest request, HttpContext http,
             IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
@@ -345,24 +391,27 @@ public static class QualityEndpoints
                 return denied;
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-            if (await ValidateReferencesAsync(db, runtime, http, request, ct) is { } error) return error;
+            var activeStandard = await ResolveActiveStandardAsync(db, request.ProductId, request.ProcessUnitId, request.StandardId, ct);
+            var effectiveRequest = activeStandard is null ? request
+                : request with { StandardId = activeStandard.Id, StandardVersion = activeStandard.Version };
+            if (await ValidateReferencesAsync(db, runtime, http, effectiveRequest, ct) is { } error) return error;
             var now = ScadaTime.NowMs();
             var inspection = new QualityInspection
             {
-                AreaId = request.AreaId, DeviceId = request.DeviceId, TagId = request.TagId,
-                Result = request.Result.Value, DefectCodeId = request.DefectCodeId, Ts = request.Ts ?? now,
+                AreaId = effectiveRequest.AreaId, DeviceId = effectiveRequest.DeviceId, TagId = effectiveRequest.TagId,
+                Result = effectiveRequest.Result!.Value, DefectCodeId = effectiveRequest.DefectCodeId, Ts = effectiveRequest.Ts ?? now,
                 CreatedTs = now, UpdatedTs = now, CreatedBy = http.User.GetUserName(),
-                Version = 1, RecheckOfId = request.RecheckOfId,
-                ProductId = request.ProductId, ProcessUnitId = request.ProcessUnitId,
-                StandardId = request.StandardId, StandardVersion = request.StandardVersion,
-                MatchSource = ParseMatchSource(request.MatchSource), SnBindingId = request.SnBindingId
+                Version = 1, RecheckOfId = effectiveRequest.RecheckOfId,
+                ProductId = effectiveRequest.ProductId, ProcessUnitId = effectiveRequest.ProcessUnitId,
+                StandardId = effectiveRequest.StandardId, StandardVersion = effectiveRequest.StandardVersion,
+                MatchSource = ParseMatchSource(effectiveRequest.MatchSource), SnBindingId = effectiveRequest.SnBindingId
             };
-            Apply(inspection, request);
+            Apply(inspection, effectiveRequest);
             var validation = QualityValidation.Inspection(inspection);
             if (validation is not null) return EndpointHelpers.BadRequest(validation);
-            var items = await BuildItemsAsync(db, request, ct);
+            var items = await BuildItemsAsync(db, effectiveRequest, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
-            if (await ValidateStandardItemsAsync(db, request.StandardId, request.ProductId, request.ProcessUnitId,
+            if (await ValidateStandardItemsAsync(db, effectiveRequest.StandardId, effectiveRequest.ProductId, effectiveRequest.ProcessUnitId,
                     inspection.Result, items.Rows, ct) is { } standardError)
                 return EndpointHelpers.BadRequest(standardError);
             if (items.Rows.Any(x => !x.Passed) && inspection.Result == QualityResult.Passed)
@@ -406,36 +455,39 @@ public static class QualityEndpoints
             if (inspection.Version != request.ExpectedVersion.Value)
                 return Conflict(inspection.Version);
             if (RequireReason(request.AmendmentReason) is { } reasonError) return EndpointHelpers.BadRequest(reasonError);
-            if (await ValidateReferencesAsync(db, runtime, http, request, ct) is { } error) return error;
+            var activeStandard = await ResolveActiveStandardAsync(db, request.ProductId, request.ProcessUnitId, request.StandardId, ct);
+            var effectiveRequest = activeStandard is null ? request
+                : request with { StandardId = activeStandard.Id, StandardVersion = activeStandard.Version };
+            if (await ValidateReferencesAsync(db, runtime, http, effectiveRequest, ct) is { } error) return error;
             var existingItems = await runtime.QualityInspectionItems.AsNoTracking()
                 .Where(x => x.InspectionId == id).OrderBy(x => x.Seq).ToListAsync(ct);
             (List<QualityInspectionItem> Rows, string? Error) items;
-            if (request.Items is null) items = (existingItems, null);
-            else items = await BuildItemsAsync(db, request, ct);
+            if (effectiveRequest.Items is null) items = (existingItems, null);
+            else items = await BuildItemsAsync(db, effectiveRequest, ct);
             if (items.Error is not null) return EndpointHelpers.BadRequest(items.Error);
-            if (await ValidateStandardItemsAsync(db, request.StandardId, request.ProductId, request.ProcessUnitId,
-                    request.Result.Value, items.Rows, ct) is { } standardError)
+            if (await ValidateStandardItemsAsync(db, effectiveRequest.StandardId, effectiveRequest.ProductId, effectiveRequest.ProcessUnitId,
+                    effectiveRequest.Result!.Value, items.Rows, ct) is { } standardError)
                 return EndpointHelpers.BadRequest(standardError);
-            if (items.Rows.Any(x => !x.Passed) && request.Result.Value == QualityResult.Passed)
+            if (items.Rows.Any(x => !x.Passed) && effectiveRequest.Result!.Value == QualityResult.Passed)
                 return EndpointHelpers.BadRequest("存在超差检验项，不能判为合格");
             var before = EndpointHelpers.JsonCopy(inspection);
-            Apply(inspection, request);
-            inspection.AreaId = request.AreaId; inspection.DeviceId = request.DeviceId; inspection.TagId = request.TagId;
-            inspection.Result = request.Result.Value; inspection.DefectCodeId = request.DefectCodeId;
-            inspection.Ts = request.Ts ?? inspection.Ts; inspection.UpdatedTs = ScadaTime.NowMs();
+            Apply(inspection, effectiveRequest);
+            inspection.AreaId = effectiveRequest.AreaId; inspection.DeviceId = effectiveRequest.DeviceId; inspection.TagId = effectiveRequest.TagId;
+            inspection.Result = effectiveRequest.Result!.Value; inspection.DefectCodeId = effectiveRequest.DefectCodeId;
+            inspection.Ts = effectiveRequest.Ts ?? inspection.Ts; inspection.UpdatedTs = ScadaTime.NowMs();
             inspection.UpdatedBy = http.User.GetUserName();
-            inspection.AmendmentReason = request.AmendmentReason!.Trim();
-            inspection.ProductId = request.ProductId; inspection.ProcessUnitId = request.ProcessUnitId;
-            inspection.StandardId = request.StandardId; inspection.StandardVersion = request.StandardVersion;
-            inspection.MatchSource = ParseMatchSource(request.MatchSource);
-            inspection.SnBindingId = request.SnBindingId;
+            inspection.AmendmentReason = effectiveRequest.AmendmentReason!.Trim();
+            inspection.ProductId = effectiveRequest.ProductId; inspection.ProcessUnitId = effectiveRequest.ProcessUnitId;
+            inspection.StandardId = effectiveRequest.StandardId; inspection.StandardVersion = effectiveRequest.StandardVersion;
+            inspection.MatchSource = ParseMatchSource(effectiveRequest.MatchSource);
+            inspection.SnBindingId = effectiveRequest.SnBindingId;
             inspection.Version++;
             var validation = QualityValidation.Inspection(inspection);
             if (validation is not null) return EndpointHelpers.BadRequest(validation);
             await using var transaction = await runtime.Database.BeginTransactionAsync(ct);
             try
             {
-                if (request.Items is not null)
+                if (effectiveRequest.Items is not null)
                 {
                     var existing = await runtime.QualityInspectionItems.Where(x => x.InspectionId == id).ToListAsync(ct);
                     runtime.QualityInspectionItems.RemoveRange(existing);
@@ -705,6 +757,14 @@ public static class QualityEndpoints
             if (item.StandardItemId is not null && source is null) return ([], "检验项目不存在");
             if (source is not null && request.StandardId is int standardId && source.StandardId != standardId)
                 return ([], "检验项目不属于所选标准");
+            var instrument = item.Instrument?.Trim() ?? request.Instrument?.Trim() ?? "";
+            if (instrument.Length > 100) return ([], "检验仪器过长（最多 100 个字符）");
+            var rawReading = item.RawReading ?? request.RawReading;
+            if (rawReading is double rawValue && (double.IsNaN(rawValue) || double.IsInfinity(rawValue)))
+                return ([], "原始读数无效");
+            var measuredValue = item.MeasuredValue ?? rawReading;
+            if (measuredValue is double measured && (double.IsNaN(measured) || double.IsInfinity(measured)))
+                return ([], "实测值无效");
             var row = new QualityInspectionItem
             {
                 StandardItemId = item.StandardItemId,
@@ -714,7 +774,9 @@ public static class QualityEndpoints
                 Nominal = source?.Nominal ?? item.Nominal,
                 LowerTolerance = source?.LowerTolerance ?? item.LowerTolerance,
                 UpperTolerance = source?.UpperTolerance ?? item.UpperTolerance,
-                MeasuredValue = item.MeasuredValue,
+                MeasuredValue = measuredValue,
+                RawReading = rawReading,
+                Instrument = instrument,
                 Note = item.Note?.Trim() ?? ""
             };
             if (row.Name.Length == 0) return ([], "检验项目名称不能为空");
@@ -728,6 +790,7 @@ public static class QualityEndpoints
             // 可选项目没测也要留下“未测”记录，避免报告里看起来像“通过”。
             var used = rows.Where(x => x.StandardItemId != null)
                 .Select(x => x.StandardItemId!.Value).ToHashSet();
+            var defaultInstrument = request.Instrument?.Trim() ?? "";
             foreach (var source in standardItems.Values
                          .Where(x => x.StandardId == appendStandardId && !used.Contains(x.Id))
                          .OrderBy(x => x.Seq))
@@ -736,12 +799,23 @@ public static class QualityEndpoints
                 {
                     StandardItemId = source.Id, Seq = source.Seq, Name = source.Name, Unit = source.Unit,
                     Nominal = source.Nominal, LowerTolerance = source.LowerTolerance,
-                    UpperTolerance = source.UpperTolerance, MeasuredValue = null, Note = "",
+                    UpperTolerance = source.UpperTolerance, MeasuredValue = null, RawReading = null,
+                    Instrument = defaultInstrument, Note = "",
                     Passed = !source.Required
                 });
             }
         }
         return (rows, null);
+    }
+
+    internal static async Task<QualityStandard?> ResolveActiveStandardAsync(
+        ConfigDbContext db, int? productId, int? processUnitId, int? requestedStandardId, CancellationToken ct)
+    {
+        if (requestedStandardId is not null || productId is not int product || processUnitId is not int unit) return null;
+        return await db.QualityStandards.AsNoTracking()
+            .Where(x => x.ProductId == product && x.ProcessUnitId == unit &&
+                x.Status == QualityStandardStatus.Active)
+            .OrderByDescending(x => x.Version).FirstOrDefaultAsync(ct);
     }
 
     private static bool InTolerance(double measured, double? nominal, double? lower, double? upper)
@@ -758,6 +832,7 @@ public static class QualityEndpoints
         inspection.BatchNo = request.BatchNo?.Trim() ?? "";
         inspection.Product = request.Product?.Trim() ?? "";
         inspection.Inspector = request.Inspector?.Trim() ?? "";
+        inspection.Instrument = request.Instrument is null ? inspection.Instrument : request.Instrument.Trim();
         inspection.Note = request.Note?.Trim() ?? "";
     }
 
@@ -770,12 +845,14 @@ public static class QualityEndpoints
         var tagIds = rows.Where(x => x.TagId != null).Select(x => x.TagId!.Value).Distinct().ToArray();
         var productIds = rows.Where(x => x.ProductId != null).Select(x => x.ProductId!.Value).Distinct().ToArray();
         var unitIds = rows.Where(x => x.ProcessUnitId != null).Select(x => x.ProcessUnitId!.Value).Distinct().ToArray();
+        var standardIds = rows.Where(x => x.StandardId != null).Select(x => x.StandardId!.Value).Distinct().ToArray();
         var inspectionIds = rows.Select(x => x.Id).ToArray();
         var codes = await db.QualityDefectCodes.AsNoTracking().Where(x => codeIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
         var devices = await db.Devices.AsNoTracking().Where(x => deviceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var tags = await db.Tags.AsNoTracking().Where(x => tagIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var products = await db.ProductionProducts.AsNoTracking().Where(x => productIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var units = await db.ProcessUnits.AsNoTracking().Where(x => unitIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        var standards = await db.QualityStandards.AsNoTracking().Where(x => standardIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
         var dispositions = await runtime.QualityDispositions.AsNoTracking()
             .Where(x => inspectionIds.Contains(x.InspectionId)).ToListAsync(ct);
         var dispositionByInspection = dispositions
@@ -810,11 +887,99 @@ public static class QualityEndpoints
                     return new QualityInspectionItemView(item.Id, item.StandardItemId, standardItem?.TagId,
                         item.Seq, item.Name, item.Unit, item.Nominal, item.LowerTolerance, item.UpperTolerance,
                         item.MeasuredValue, item.Passed, item.Note, standardItem?.Required ?? false,
-                        item.MeasuredValue != null);
-                }).ToList());
+                        item.MeasuredValue != null, item.Instrument, item.RawReading);
+                }).ToList(), x.Instrument, x.StandardId is int standardId ? standards.GetValueOrDefault(standardId) : null);
         }).ToList();
     }
 
     internal static QualityDefectCodeView View(QualityDefectCode code) =>
         new(code.Id, code.Code, code.Name, code.Category, code.Enabled, code.Description);
+
+    private static async Task<IResult> TraceSnAsync(
+        string? sn, HttpContext http, IDbContextFactory<ConfigDbContext> factory,
+        IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
+    {
+        var targetSn = sn?.Trim() ?? "";
+        if (targetSn.Length == 0) return EndpointHelpers.BadRequest("请提供 SN");
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        var access = await http.GetAccessAsync();
+        var inspections = (await runtime.QualityInspections.AsNoTracking()
+                .Where(x => x.Sn == targetSn).OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(ct))
+            .Where(x => access.Has(Permission.View, x.AreaId)).ToList();
+        if (inspections.Count == 0) return Results.NotFound();
+        var views = await ViewManyAsync(db, runtime, inspections, ct);
+        var inspectionIds = inspections.Select(x => x.Id).ToArray();
+        var dispositions = await runtime.QualityDispositions.AsNoTracking()
+            .Where(x => inspectionIds.Contains(x.InspectionId))
+            .OrderBy(x => x.OpenedTs).ThenBy(x => x.Id).ToListAsync(ct);
+        var dispositionIds = dispositions.Select(x => x.Id).ToArray();
+        var dispositionEvents = dispositionIds.Length == 0
+            ? []
+            : await runtime.QualityDispositionEvents.AsNoTracking()
+                .Where(x => dispositionIds.Contains(x.DispositionId))
+                .OrderBy(x => x.Ts).ThenBy(x => x.Id).ToListAsync(ct);
+        var eventsByDisposition = dispositionEvents.GroupBy(x => x.DispositionId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var dispositionViews = dispositions
+            .Select(d => QualityDispositionEndpoints.View(d, eventsByDisposition.GetValueOrDefault(d.Id) ?? []))
+            .ToList();
+
+        var timeline = new List<(long Ts, int Order, QualityTraceEventView Event)>();
+        foreach (var view in views)
+        {
+            var first = view.RecheckOfId is null;
+            var resultText = view.Result switch
+            {
+                QualityResult.Passed => "合格",
+                QualityResult.Failed => "不合格",
+                QualityResult.Rework => "返工",
+                QualityResult.Scrap => "报废",
+                _ => view.Result.ToString()
+            };
+            timeline.Add((view.Ts, 0, new QualityTraceEventView(
+                first ? "first" : "recheck", view.Ts,
+                first ? $"首检{resultText}" : $"复检{resultText}",
+                view.Id, null, view.Result.ToString(), view.Note, view.Inspector,
+                view.StandardId, view.StandardVersion, view.StandardName, view.Items)));
+        }
+        foreach (var disposition in dispositions)
+        {
+            foreach (var ev in eventsByDisposition.GetValueOrDefault(disposition.Id) ?? [])
+            {
+                var (kind, title, result) = ev.Action switch
+                {
+                    "open" => ("disposition_open", "创建不合格处置", (string?)null),
+                    "rework" => ("rework", "返工", nameof(QualityResult.Rework)),
+                    "recheck-pass" => ("recheck_pass", "复检合格待结案", nameof(QualityResult.Passed)),
+                    "recheck-fail" => ("recheck_fail", "复检不合格", nameof(QualityResult.Failed)),
+                    "close" => ("final_release", "最终放行", nameof(QualityResult.Passed)),
+                    "scrap-close" => ("scrap", "报废结案", nameof(QualityResult.Scrap)),
+                    _ => (ev.Action, ev.Action, (string?)null)
+                };
+                var note = !string.IsNullOrWhiteSpace(ev.Note) ? ev.Note : ev.Basis;
+                timeline.Add((ev.Ts, 1, new QualityTraceEventView(
+                    kind, ev.Ts, title, disposition.InspectionId, disposition.Id, result,
+                    note, ev.User, null, null, null, null)));
+            }
+        }
+        var orderedTimeline = timeline.OrderBy(x => x.Ts).ThenBy(x => x.Order).Select(x => x.Event).ToList();
+
+        var latest = inspections.OrderBy(x => x.Ts).ThenBy(x => x.Id).Last();
+        var firstPassCount = inspections.Count(x => x.RecheckOfId is null);
+        var firstInspection = inspections.FirstOrDefault(x => x.RecheckOfId is null) ?? inspections[0];
+        var hasOpenDisposition = dispositions.Any(x => x.Status != QualityDispositionStatus.Closed);
+        var hasScrapClosed = dispositions.Any(x => x.Status == QualityDispositionStatus.Closed &&
+            x.Method == QualityDispositionMethod.Scrap);
+        var finalStatus = hasOpenDisposition
+            ? "Pending"
+            : hasScrapClosed
+                ? "Rejected"
+                : latest.Result == QualityResult.Passed ? "Released" : "Pending";
+        return Results.Ok(new QualitySnTraceView(
+            targetSn, latest.Product, latest.BatchNo, finalStatus,
+            firstInspection.Result == QualityResult.Passed, firstPassCount,
+            inspections.Count - firstPassCount, dispositions.Count,
+            orderedTimeline, views, dispositionViews));
+    }
 }

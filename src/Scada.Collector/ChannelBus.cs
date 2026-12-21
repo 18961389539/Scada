@@ -35,7 +35,7 @@ public sealed class ChannelBus : IAsyncDisposable
     private IDeviceDriver? _driver;
     private int _leases;
     // 内部按微秒累加：Modbus over TCP 的单次事务常在亚毫秒级，按毫秒取整会让占用统计恒为 0。
-    private long _transactions, _waitUs, _waitMaxUs, _busyUs, _slowQueues;
+    private long _transactions, _waitUs, _waitMaxUs, _busyUs, _slowQueues, _timeouts, _timeoutBusyUs;
     private string? _lastError;
 
     public ChannelBus(Device endpoint, Func<Device, IDeviceDriver> factory, ILogger? log = null, int disposeGraceMs = 5000)
@@ -173,10 +173,15 @@ public sealed class ChannelBus : IAsyncDisposable
         var uptimeUs = Math.Max(1_000, (now - _startedMs) * 1_000);
 
         var members = new List<ChannelMemberStatistics>(_members.Count);
+        // 超时贡献按“超时事务占用了多少总线时间”排序：一次 3 秒的超时比三十次 10 毫秒的快速失败更拖垮同总线设备。
+        (int DeviceId, string Name, int Station, long Timeouts, long TimeoutBusyUs, long BusyUs) topTimeout = (0, "", 0, 0, 0, 0);
+        var hasTimeout = false;
         foreach (var (deviceId, counters) in _members)
         {
             var memberTransactions = Interlocked.Read(ref counters.Transactions);
             var memberBusyUs = Interlocked.Read(ref counters.BusyUs);
+            var memberTimeouts = Interlocked.Read(ref counters.Timeouts);
+            var memberTimeoutBusyUs = Interlocked.Read(ref counters.TimeoutBusyUs);
             var (name, station) = describe?.Invoke(deviceId) ?? ($"#{deviceId}", 0);
             members.Add(new(
                 deviceId, name, station,
@@ -187,10 +192,33 @@ public sealed class ChannelBus : IAsyncDisposable
                 Math.Round(Interlocked.Read(ref counters.WaitMaxUs) / 1_000d, 1),
                 Math.Round(memberBusyUs / 1_000d, 1),
                 totalBusyUs == 0 ? 0 : Math.Round(memberBusyUs * 100d / totalBusyUs, 1),
-                Interlocked.Read(ref counters.LastTs)));
+                Interlocked.Read(ref counters.LastTs),
+                memberTimeouts,
+                Math.Round(memberTimeoutBusyUs / 1_000d, 1),
+                memberTransactions == 0 ? 0 : Math.Round(memberBusyUs / 1_000d / memberTransactions, 1),
+                Math.Round(Interlocked.Read(ref counters.BusyMaxUs) / 1_000d, 1)));
+            if (memberTimeoutBusyUs > 0 || memberTimeouts > 0)
+            {
+                // 并列时取超时次数更多者，再并列取占用总线更多者，保证结果稳定。
+                if (!hasTimeout
+                    || memberTimeoutBusyUs > topTimeout.TimeoutBusyUs
+                    || memberTimeoutBusyUs == topTimeout.TimeoutBusyUs && memberTimeouts > topTimeout.Timeouts
+                    || memberTimeoutBusyUs == topTimeout.TimeoutBusyUs && memberTimeouts == topTimeout.Timeouts && memberBusyUs > topTimeout.BusyUs)
+                {
+                    hasTimeout = true;
+                    topTimeout = (deviceId, name, station, memberTimeouts, memberTimeoutBusyUs, memberBusyUs);
+                }
+            }
         }
         // 按占用时间倒序：第一个就是"谁把总线吃满了"。
         members.Sort(static (a, b) => b.BusyMs.CompareTo(a.BusyMs));
+        var totalTimeoutBusyUs = Interlocked.Read(ref _timeoutBusyUs);
+        var contributor = hasTimeout
+            ? new ChannelTimeoutContributor(topTimeout.DeviceId, topTimeout.Name, topTimeout.Station, topTimeout.Timeouts,
+                Math.Round(topTimeout.TimeoutBusyUs / 1_000d, 1),
+                totalTimeoutBusyUs == 0 ? 0 : Math.Round(topTimeout.TimeoutBusyUs * 100d / totalTimeoutBusyUs, 1),
+                totalBusyUs == 0 ? 0 : Math.Round(topTimeout.BusyUs * 100d / totalBusyUs, 1))
+            : null;
 
         return new ChannelStatistics(
             ChannelId, "", "", Endpoint,
@@ -203,10 +231,11 @@ public sealed class ChannelBus : IAsyncDisposable
             Interlocked.Read(ref _slowQueues),
             _lastError ?? _driver?.LastError,
             now,
-            members);
+            members,
+            contributor);
     }
 
-    private void RecordTransaction(int ownerId, double waitMs, double busyMs, bool success)
+    private void RecordTransaction(int ownerId, double waitMs, double busyMs, bool success, bool timedOut)
     {
         var waitUs = (long)Math.Round(waitMs * 1_000);
         var busyUs = (long)Math.Round(busyMs * 1_000);
@@ -215,6 +244,11 @@ public sealed class ChannelBus : IAsyncDisposable
         Interlocked.Add(ref _busyUs, busyUs);
         if (waitUs >= BusPolicies.SlowQueueMs * 1_000L) Interlocked.Increment(ref _slowQueues);
         InterlockedMax(ref _waitMaxUs, waitUs);
+        if (timedOut)
+        {
+            Interlocked.Increment(ref _timeouts);
+            Interlocked.Add(ref _timeoutBusyUs, busyUs);
+        }
         CollectorMetrics.BusQueued(_endpoint.Protocol, waitMs);
 
         // 成员在租约释放时注销，迟到的回调不再把已离开的设备重新插回统计。
@@ -224,7 +258,13 @@ public sealed class ChannelBus : IAsyncDisposable
         Interlocked.Add(ref member.BusyUs, busyUs);
         if (waitUs >= BusPolicies.SlowQueueMs * 1_000L) Interlocked.Increment(ref member.SlowQueues);
         if (!success) Interlocked.Increment(ref member.Failures);
+        if (timedOut)
+        {
+            Interlocked.Increment(ref member.Timeouts);
+            Interlocked.Add(ref member.TimeoutBusyUs, busyUs);
+        }
         InterlockedMax(ref member.WaitMaxUs, waitUs);
+        InterlockedMax(ref member.BusyMaxUs, busyUs);
         Interlocked.Exchange(ref member.LastTs, ScadaTime.NowMs());
     }
 
@@ -284,7 +324,7 @@ public sealed class ChannelBus : IAsyncDisposable
 
     private sealed class MemberCounters
     {
-        public long Transactions, WaitUs, WaitMaxUs, BusyUs, SlowQueues, Failures, LastTs;
+        public long Transactions, WaitUs, WaitMaxUs, BusyUs, BusyMaxUs, SlowQueues, Failures, Timeouts, TimeoutBusyUs, LastTs;
     }
 
     /// <summary>把总线互斥暴露成驱动侧的"单次事务"钩子，同时采集排队与占用。</summary>
@@ -297,15 +337,22 @@ public sealed class ChannelBus : IAsyncDisposable
             var waitedMs = Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds;
             var startedAt = Stopwatch.GetTimestamp();
             var ok = false;
+            var timedOut = false;
             try
             {
                 var result = operation();
                 ok = true;
                 return result;
             }
+            catch (Exception ex)
+            {
+                // 超时与其它失败分开计：超时贡献回答的是“谁的超时把总线拖住了多久”。
+                timedOut = CollectorErrorClassifier.Classify(ex) == CollectorErrorKind.Timeout;
+                throw;
+            }
             finally
             {
-                bus.RecordTransaction(ownerId, waitedMs, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, ok);
+                bus.RecordTransaction(ownerId, waitedMs, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds, ok, timedOut);
                 bus._wire.Release();
             }
         }

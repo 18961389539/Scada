@@ -144,6 +144,25 @@ public sealed class ExternalApiKeyService(
         return key.Enabled && key.RevokedTs is null ? key : null;
     }
 
+    // MCP 的写授权直接以 API 密钥为准：每次请求绕过 30 秒缓存读库，
+    // 这样撤销密钥、停用密钥或缩减授权范围后，下一次调用（包括旧预览的确认）立即失效。
+    // 停用/吊销的密钥原样返回，由调用方识别并作废它名下的旧预览；区域配置损坏仍按认证失败处理。
+    public async Task<ExternalApiKey?> FindFreshBySecretAsync(string secret, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(secret) || !secret.StartsWith("scada_", StringComparison.Ordinal)) return null;
+        var hash = Hash(secret.Trim());
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var key = await db.ExternalApiKeys.AsNoTracking().SingleOrDefaultAsync(x => x.KeyHash == hash, ct);
+        if (key is null) return null;
+        if (!IsAreaRestrictionValid(key.AreaIdsJson))
+        {
+            Accept(key);
+            return null;
+        }
+        if (key.Enabled && key.RevokedTs is null) _byHash[hash] = (Clone(key), ScadaTime.NowMs());
+        return key;
+    }
+
     public async Task TouchAsync(int id, CancellationToken ct)
     {
         try

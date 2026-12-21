@@ -7,6 +7,7 @@ import App from './App.vue'
 import router from './router'
 import { i18n } from './i18n'
 import { initAppearance } from './theme'
+import { hubDiagnostics } from './realtime/hub'
 
 initAppearance()
 
@@ -36,3 +37,6 @@ app.use(router)
 app.use(i18n)
 app.use(ElLoading)
 app.mount('#app')
+
+// 只读诊断入口：验收脚本用它测量页面切换/重连后的订阅数是否归零，不改变任何连接行为。
+;(window as unknown as { __scadaHubDiagnostics?: typeof hubDiagnostics }).__scadaHubDiagnostics = hubDiagnostics

@@ -12,6 +12,9 @@ public sealed class TraceabilityManualRecordConfiguration : IEntityTypeConfigura
         entity.HasKey(x => x.Id);
         entity.Property(x => x.JobName).IsRequired().HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.Sn).IsRequired().HasMaxLength(200);
+        entity.Property(x => x.RawSn).IsRequired().HasMaxLength(200).HasDefaultValue("");
+        entity.Property(x => x.NormalizedSn).IsRequired().HasMaxLength(200).HasDefaultValue("");
+        entity.Property(x => x.CycleNo).HasMaxLength(100);
         entity.Property(x => x.Source).IsRequired().HasMaxLength(20).HasDefaultValue("Manual");
         entity.Property(x => x.Reason).IsRequired().HasMaxLength(500);
         entity.Property(x => x.OperatorUserId).IsRequired().HasMaxLength(100).HasDefaultValue("");

@@ -51,7 +51,9 @@
 
 ## 5. 后续规则
 
-- 每个库单独统计迁移条数；`python tools/migration-baseline/analyze.py --warn 80` 超过 80 时 CI 失败。
+- 每个库单独统计迁移条数；`python tools/migration-baseline/analyze.py --warn 80` 超过 80 时 CI 失败（“迁移数量体检”）。
+- 实体模型与 ModelSnapshot 的差异由 CI 的 `dotnet ef migrations has-pending-model-changes` 对 `ConfigDbContext`、`RuntimeDbContext`、`HistoryDbContext` 三个上下文分别检查（“模型差异检测”）；它与迁移数量体检是两个不同检查，不能互相替代。
+- 三库迁移前回滚点（`pre-migrate-config-*`、`pre-migrate-runtime-*`、`pre-migrate-history-*`）、旧版本脱敏库升级/恢复演练与跨库读写约定见 `docs/quality/data-upgrade-drill.md`。
 - 新增迁移统一使用：
   `dotnet ef migrations add <Name> --project src/Scada.Data --startup-project src/Scada.Data --context <Context> --configuration Release -o Migrations/<Area>`
 - 禁止直接删除迁移或手工修改 `__EFMigrationsHistory`；如再次 squash，必须重跑本文件的等价性检查（默认值、触发器、空库新装与旧库副本验证）。

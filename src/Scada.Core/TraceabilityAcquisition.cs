@@ -1,4 +1,5 @@
 using Scada.Core.Enums;
+using Scada.Core.Protocols;
 
 namespace Scada.Core;
 
@@ -12,9 +13,7 @@ public static class TraceabilityAcquisition
         "Device #{0} ({1}{2}) can be collected, but it has no immediate read and cannot be used for traceability. Traceability requires Modbus TCP/RTU/ASCII/RTU-over-TCP, S7, Mitsubishi MC, Omron FINS, EtherNet/IP, Inovance, Xinje or Delta.";
 
     public static bool SupportsImmediateRead(ProtocolType protocol) =>
-        protocol is ProtocolType.ModbusTcp or ProtocolType.ModbusRtu or ProtocolType.ModbusAscii or ProtocolType.ModbusRtuOverTcp
-            or ProtocolType.SiemensS7 or ProtocolType.MitsubishiMc or ProtocolType.OmronFins or ProtocolType.EtherNetIp
-            or ProtocolType.Inovance or ProtocolType.Xinje or ProtocolType.Delta;
+        DriverCapabilityCatalog.For(protocol).SupportsImmediateRead;
 
     public static string UnsupportedMessage(int deviceId, ProtocolType protocol, int? gatewayId) =>
         $"设备 #{deviceId}（{protocol}{(gatewayId is int id ? $"，经网关 #{id}" : "")}）{UnsupportedBody}";

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Scada.Core.Calculations;
 using Scada.Core.Entities;
 using Scada.Core.Licensing;
+using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Core.Scripting;
 using Scada.Data;
@@ -12,8 +13,10 @@ using Scada.Server.Services;
 
 namespace Scada.Server.Endpoints;
 
-/// <summary>Reports the explicitly configured C# Worker limits.</summary>
-public sealed record CSharpScriptCapabilitiesResponse(bool Enabled, int TimeoutMs, int CompileTimeoutMs, int WorkerCount, bool Licensed = true, int MaxSourceLength = 16384, int MaxInputs = 64, int MaxWrites = 16);
+/// <summary>Reports the explicitly configured C# Worker limits, execution policy and deployment authorization.</summary>
+public sealed record CSharpScriptCapabilitiesResponse(bool Enabled, int TimeoutMs, int CompileTimeoutMs, int WorkerCount, bool Licensed = true, int MaxSourceLength = 16384, int MaxInputs = 64, int MaxWrites = 16,
+    string PolicyVersion = "", string ExecutorVersion = "", string IdentityKind = "service-account", bool RequireRestrictedIdentity = false,
+    string WorkingDirectoryRoot = "", string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null, string[]? DeniedTypes = null);
 
 /// <summary>Contains compilation diagnostics or a snapshot-only preview with deferred write intentions.</summary>
 public sealed record CSharpScriptCheckResponse(bool Success, string[] OutputNames, Dictionary<string, double> Outputs, Dictionary<int, double> Writes, string[] Diagnostics, string? Error, double ElapsedMs, string[] Logs, string[] Trace, ScriptDiagnostic[] Spans, ScriptPreviewSample[] Inputs, ScriptError? ErrorDetail = null);
@@ -30,10 +33,21 @@ public static class CalcJobEndpoints
     {
         var group = app.MapGroup("/api/calc-jobs").RequireAuthorization();
         group.MapGet("/csharp/capabilities", (ICSharpScriptRunner runner, Microsoft.Extensions.Options.IOptions<CSharpScriptOptions> options, LicenseService license) =>
-            TypedResults.Ok(new CSharpScriptCapabilitiesResponse(runner.Enabled, Math.Clamp(options.Value.TimeoutMs, 100, 10000),
-                Math.Clamp(options.Value.CompileTimeoutMs, 1000, 60000), Math.Clamp(options.Value.WorkerCount, 1, 4),
-                license.Current.Features.Contains(LicenseFeatures.CSharpScripts))))
-            .WithName("GetCSharpScriptCapabilities").WithSummary("Get C# script availability and execution limits");
+        {
+            var value = options.Value;
+            var policyVersion = ScriptPolicyIdentity.Compose(value.PolicyVersion, value.DeniedTypes, value.DeniedNamespaces,
+                value.AuthorizedSerialProfiles, value.AuthorizedWriteTags);
+            return TypedResults.Ok(new CSharpScriptCapabilitiesResponse(runner.Enabled, Math.Clamp(value.TimeoutMs, 100, 10000),
+                Math.Clamp(value.CompileTimeoutMs, 1000, 60000), Math.Clamp(value.WorkerCount, 1, 4),
+                license.Current.Features.Contains(LicenseFeatures.CSharpScripts),
+                PolicyVersion: policyVersion, ExecutorVersion: runner.ExecutorVersion ?? "",
+                IdentityKind: string.IsNullOrWhiteSpace(value.RunAsUser) ? "service-account" : "restricted",
+                RequireRestrictedIdentity: value.RequireRestrictedIdentity,
+                WorkingDirectoryRoot: string.IsNullOrWhiteSpace(value.WorkingDirectoryRoot) ? "" : Path.GetFullPath(value.WorkingDirectoryRoot),
+                AuthorizedSerialProfiles: value.AuthorizedSerialProfiles, AuthorizedWriteTags: value.AuthorizedWriteTags,
+                DeniedTypes: value.DeniedTypes));
+        })
+            .WithName("GetCSharpScriptCapabilities").WithSummary("Get C# script availability, execution limits, policy version and deployment authorization");
         foreach (var preview in new[] { false, true })
         {
             var isPreview = preview;
@@ -145,7 +159,14 @@ public static class CalcJobEndpoints
             if (!(await http.GetAccessAsync()).Has(Permission.View, job.AreaId)) return Results.Forbid();
             return Results.Ok(await service.PublicationsAsync(id, ct));
         }));
-        group.MapPost("/{id:int}/publish", (int id, long revision, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
+        group.MapGet("/{id:int}/executions", (int id, int? take, CalcJobConfiguration service, HttpContext http, CancellationToken ct) => Run(http, async () =>
+        {
+            var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();
+            if (!(await http.GetAccessAsync()).Has(Permission.View, job.AreaId)) return Results.Forbid();
+            return Results.Ok(await service.ExecutionsAsync(id, take ?? 20, ct));
+        })).WithName("ListCalcJobExecutions").WithSummary("List recent script executions with script version, termination reason, elapsed time and error")
+            .Produces<IReadOnlyList<CalcJobExecution>>().Produces(403).Produces(404);
+        group.MapPost("/{id:int}/publish", (int id, long revision, string? approver, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();
             if (job.Kind == CalcJobKind.CSharp && CSharpLicense(license) is { } unlicensed) return unlicensed;
@@ -153,7 +174,7 @@ public static class CalcJobEndpoints
                 return await Audit.ForbidAsync(http, $"发布计算任务 #{id}", "完整 C# 脚本需要全部区域的配置权限", "CalcJob", id);
             if (!(await http.GetAccessAsync()).Has(Permission.Configure, job.AreaId))
                 return await Audit.ForbidAsync(http, $"发布计算任务 #{id}", "无权配置该区域的计算任务", "CalcJob", id);
-            return Results.Ok(await service.PublishAsync(id, revision, http.User.GetUserId()!.Value, http.User.GetUserName(), ct));
+            return Results.Ok(await service.PublishAsync(id, revision, http.User.GetUserId()!.Value, http.User.GetUserName(), ct, approver));
         })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
         group.MapPost("/{id:int}/rollback", (int id, long publicationId, long revision, CalcJobConfiguration service, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
@@ -165,6 +186,21 @@ public static class CalcJobEndpoints
                 return await Audit.ForbidAsync(http, $"回退计算任务 #{id}", "无权配置该区域的计算任务", "CalcJob", id);
             return Results.Ok(await service.RollbackAsync(id, publicationId, revision, http.User.GetUserId()!.Value, http.User.GetUserName(), ct));
         })).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        group.MapPost("/compare", (int? id, long? from, long? to, CalcJobRequest request, CalcJobConfiguration service, CalculationReplayService replay, IDbContextFactory<ConfigDbContext> factory, HttpContext http, CancellationToken ct) => Run(http, async () =>
+        {
+            if (request.Kind == CalcJobKind.CSharp) return EndpointHelpers.BadRequest("C# 脚本不支持历史样本离线对比");
+            if (await CheckAsync(http, service, id, request, "历史样本对比计算任务", ct) is { } denied) return denied;
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var candidate = CalcJobConfiguration.Map(request, id ?? 0);
+            await service.ValidateAsync(db, candidate, ct);
+            var existing = id is int existingId ? await service.GetAsync(existingId, ct) : null;
+            var now = ScadaTime.NowMs();
+            var fromTs = from is > 0 ? from.Value : now - 3_600_000L;
+            var toTs = to is > 0 ? to.Value : now;
+            return Results.Ok(await replay.CompareJobAsync(existing, candidate, fromTs, toTs, ct));
+        })).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery()
+            .WithName("CompareCalcJobHistory").WithSummary("Compare old vs candidate calculation job outputs over historical samples and separately report abnormal input downstream impact")
+            .Produces<CalculationCompareResult>().Produces(400).Produces(403).Produces(404);
         group.MapPost("/{id:int}/invoke", (int id, double? argument, CalcJobConfiguration service, CalcJobEngine engine, LicenseService license, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             var job = await service.GetAsync(id, ct); if (job is null) return Results.NotFound();

@@ -71,6 +71,27 @@
             <el-button data-test="layout-version-runtime-preview" :disabled="!!issues.length" @click="runtimePreviewVisible = true">{{ $t('layoutPreview.runtimePreview') }}</el-button>
           </WorkbenchTooltip>
           </details>
+          <section v-loading="manifestLoading" class="manifest-review" data-test="layout-manifest">
+            <h4>{{ $t('hmiVersioning.manifestTitle') }}</h4>
+            <el-alert v-if="manifestError" :title="manifestError" type="error" :closable="false" show-icon data-test="layout-manifest-error" />
+            <template v-else-if="manifest">
+              <p class="help" data-test="layout-manifest-summary">{{ $t('hmiVersioning.manifestSummary', [manifest.layout.revision, manifest.counts.screens, manifest.counts.symbols, manifest.counts.templates, manifest.counts.tags, manifest.counts.devices]) }}</p>
+              <p class="help">{{ $t('hmiVersioning.manifestFingerprint') }} <code data-test="layout-manifest-fingerprint">{{ manifest.fingerprint.slice(0, 16) }}</code></p>
+              <ul v-if="manifest.issues.length" class="manifest-issues" data-test="layout-manifest-issues">
+                <li v-for="(issue, index) in manifest.issues" :key="index">{{ issue }}</li>
+              </ul>
+              <div v-if="manifest.screens.length" class="manifest-screens" data-test="layout-manifest-screens">
+                <div v-for="screen in manifest.screens" :key="screen.id" class="manifest-screen">
+                  <strong>{{ screen.name }} · {{ screen.publishedRevision != null ? `V${screen.publishedRevision}` : $t('hmiVersioning.unpublished') }}</strong>
+                  <span v-if="screen.symbols.length" class="tiny">{{ $t('hmiVersioning.symbols') }}: {{ screen.symbols.map(item => `${item.name || item.key}@${item.version != null ? `V${item.version}` : '?'}${item.upToDate ? '' : ' !'}`).join(', ') }}</span>
+                  <span v-if="screen.templates.length" class="tiny">{{ $t('hmiVersioning.templates') }}: {{ screen.templates.map(item => `${item.name || item.key}@V${item.version}`).join(', ') }}</span>
+                  <span class="tiny">{{ $t('hmiVersioning.boundTagCount', [screen.tagIds.length]) }}</span>
+                </div>
+              </div>
+              <p v-if="manifest.boundObjects.tags.length" class="help" data-test="layout-manifest-tags">{{ $t('hmiVersioning.boundTagList', [manifest.boundObjects.tags.map(tag => tag.name || `#${tag.id}`).join(', ')]) }}</p>
+              <p v-if="manifest.boundObjects.devices.length" class="help" data-test="layout-manifest-devices">{{ $t('hmiVersioning.boundDeviceList', [manifest.boundObjects.devices.map(device => device.name || `#${device.id}`).join(', ')]) }}</p>
+            </template>
+          </section>
           <h4>{{ $t('layoutLifecycle.references') }}</h4>
           <el-alert v-if="screenError" :title="screenError" type="warning" :closable="false" show-icon />
           <p v-if="!references.length" class="help">{{ $t('layoutLifecycle.noReferences') }}</p>
@@ -154,7 +175,7 @@
 import WorkbenchTooltip from './WorkbenchTooltip.vue'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { hmiLayoutApi, isLocalWorkstation, type HmiLayout, type HmiLayoutVersion, type HmiLayoutVersionSummary, type HmiMonitor, type HmiRegion, type HmiWorkstation } from '../../api/hmiLayouts'
+import { hmiLayoutApi, isLocalWorkstation, type HmiLayout, type HmiLayoutManifest, type HmiLayoutVersion, type HmiLayoutVersionSummary, type HmiMonitor, type HmiRegion, type HmiWorkstation } from '../../api/hmiLayouts'
 import { screenApi } from '../../api/screens'
 import { errorMessage } from '../../api/http'
 import { tr } from '../../i18n'
@@ -171,6 +192,23 @@ const draft = ref<HmiLayout | null>(null), published = ref<HmiLayoutVersion | nu
 const selectedRevision = ref<number | null>(null), selectedVersion = ref<HmiLayoutVersion | null>(null), compareTarget = ref('published')
 const note = ref(''), rollbackConfirm = ref(false), rollbackAcknowledged = ref(false), screens = ref(new Map<number, string>())
 const workstations = ref<HmiWorkstation[]>([]), impactError = ref(''), impactLoading = ref(false), impactChanged = ref(false), impactReadTs = ref(0)
+const manifest = ref<HmiLayoutManifest | null>(null), manifestError = ref(''), manifestLoading = ref(false)
+let manifestGeneration = 0
+function resetManifest(): void { manifestGeneration++; manifestLoading.value = false; manifest.value = null; manifestError.value = '' }
+async function refreshManifest(): Promise<void> {
+  const current = ++manifestGeneration
+  manifest.value = null; manifestError.value = ''
+  if (!draft.value || submitting.value || !visible.value) { manifestLoading.value = false; return }
+  manifestLoading.value = true
+  try {
+    const result = mode.value === 'publish'
+      ? await hmiLayoutApi.manifest(layoutId.value)
+      : selectedRevision.value != null ? await hmiLayoutApi.manifest(layoutId.value, selectedRevision.value) : null
+    if (current === manifestGeneration && visible.value) manifest.value = result
+  } catch (reason) {
+    if (current === manifestGeneration) manifestError.value = errorMessage(reason, tr('hmiVersioning.manifestFailed'))
+  } finally { if (current === manifestGeneration) manifestLoading.value = false }
+}
 const impactStations = computed(() => workstations.value.filter(station => station.layoutId === layoutId.value))
 function impactSignature(stations: HmiWorkstation[]): string { return JSON.stringify(stations.filter(station => station.layoutId === layoutId.value).sort((a, b) => a.id - b.id).map(station => [station.id, station.name, station.description, station.allowControl, station.updatedTs])) }
 async function refreshImpact(): Promise<void> {
@@ -199,19 +237,20 @@ function close(done?: () => void): void {
   if (submitting.value) return
   generation++; versionGeneration++
   impactLoading.value = false
+  resetManifest()
   runtimePreviewVisible.value = false
   if (done) done(); else visible.value = false
 }
 async function open(id: number, nextMode: 'publish' | 'history'): Promise<void> {
   if (submitting.value) return
-  layoutId.value = id; mode.value = nextMode; note.value = ''; draft.value = null; published.value = null; versions.value = []; selectedVersion.value = null; selectedRevision.value = null; compareTarget.value = 'published'; rollbackConfirm.value = false; rollbackAcknowledged.value = false; versionLoading.value = false; visible.value = true
+  layoutId.value = id; mode.value = nextMode; note.value = ''; draft.value = null; published.value = null; versions.value = []; selectedVersion.value = null; selectedRevision.value = null; compareTarget.value = 'published'; rollbackConfirm.value = false; rollbackAcknowledged.value = false; versionLoading.value = false; resetManifest(); visible.value = true
   await reload()
 }
 async function reload(): Promise<void> {
   if (submitting.value) return
   const currentGeneration = ++generation
   versionGeneration++
-  loading.value = true; error.value = ''; conflict.value = false; screenError.value = ''; impactError.value = ''; impactChanged.value = false; impactLoading.value = false; rollbackConfirm.value = false; rollbackAcknowledged.value = false
+  loading.value = true; error.value = ''; conflict.value = false; screenError.value = ''; impactError.value = ''; impactChanged.value = false; impactLoading.value = false; rollbackConfirm.value = false; rollbackAcknowledged.value = false; resetManifest()
   try {
     const [saved, history, screenResult, stationResult] = await Promise.all([hmiLayoutApi.get(layoutId.value, true), hmiLayoutApi.versions(layoutId.value), screenApi.list().then(result => ({ ok: true as const, result })).catch(reason => ({ ok: false as const, reason })), hmiLayoutApi.workstations().then(result => ({ ok: true as const, result })).catch(reason => ({ ok: false as const, reason }))])
     const current = saved.publishedRevision != null ? await hmiLayoutApi.version(saved.id, saved.publishedRevision) : null
@@ -225,7 +264,7 @@ async function reload(): Promise<void> {
       const target = history.find(version => version.revision === selectedRevision.value) ?? history[0]
       selectedVersion.value = null
       if (target) await viewVersion(target.revision)
-    }
+    } else void refreshManifest()
   } catch (reason) { if (currentGeneration === generation) { error.value = errorMessage(reason, tr('layoutLifecycle.loadFailed')); draft.value = null } }
   finally { if (currentGeneration === generation) loading.value = false }
 }
@@ -236,7 +275,7 @@ async function viewVersion(revision: number): Promise<void> {
   if (!conflict.value) error.value = ''
   try {
     const version = await hmiLayoutApi.version(layoutId.value, revision)
-    if (currentGeneration === versionGeneration && visible.value) selectedVersion.value = version
+    if (currentGeneration === versionGeneration && visible.value) { selectedVersion.value = version; void refreshManifest() }
   } catch (reason) { if (currentGeneration === versionGeneration) error.value = errorMessage(reason, tr('layoutLifecycle.loadFailed')) }
   finally { if (currentGeneration === versionGeneration) versionLoading.value = false }
 }
@@ -304,6 +343,7 @@ h4 { margin: 18px 0 10px; }
 .diff-scroll { overflow-x: auto; max-height: 320px; margin: 8px 0 18px; }
 .diff-summary { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 12px 12px 12px 28px; font-size: 12px; border: 1px solid var(--scada-border); border-radius: 6px; }
 .impact-review { padding: 12px; margin-top: 12px; border: 1px solid var(--scada-border); border-radius: 6px; }.impact-review h4 { margin: 0; }.impact-stations { list-style: none; padding: 0; max-height: 200px; overflow: auto; }.impact-stations li { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 6px 0; overflow-wrap: anywhere; }
+.manifest-review { padding: 12px; margin-top: 12px; border: 1px solid var(--scada-border); border-radius: 6px; }.manifest-review h4 { margin: 0 0 8px; }.manifest-issues { margin: 6px 0; padding-left: 20px; color: var(--scada-warning); font-size: 12px; }.manifest-screens { display: grid; gap: 6px; max-height: 200px; overflow: auto; margin: 8px 0; }.manifest-screen { display: grid; gap: 2px; padding: 6px 8px; border: 1px solid var(--scada-border); border-radius: 4px; font-size: 12px; overflow-wrap: anywhere; }
 .diff-table { border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 12px; }
 .diff-table th, .diff-table td { text-align: left; padding: 8px; border: 1px solid var(--scada-border); overflow-wrap: anywhere; vertical-align: top; }.diff-table th:first-child { width: 45%; }
 .publish-form { margin-top: 14px; }.publish-form .el-form { margin-top: 12px; }.publish-form .el-checkbox { height: auto; white-space: normal; }.publish-form :deep(.el-checkbox__label) { white-space: normal; line-height: 1.6; }

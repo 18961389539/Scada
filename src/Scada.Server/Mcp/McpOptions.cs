@@ -12,9 +12,9 @@ public sealed class McpOptions
     public string[] AllowedCidrs { get; set; } = [];
 
     /// <summary>
-    /// 允许注册会改变现场状态的工具（写测点、顺控、配方下发、挂牌、设备重连）。
-    /// 默认关闭：匿名端点叠加写能力，是交付现场最容易出事的一种组合。
-    /// 打开时必须同时指定 <see cref="ControlUser"/>，写操作按该用户的区域权限执行。
+    /// 允许现场控制（写测点、顺控、配方下发、挂牌、设备重连、报警确认/标注/暂挂、控制模式）。
+    /// 默认关闭；打开时必须同时指定 <see cref="ControlUser"/>，写操作按该用户的区域权限执行。
+    /// 持有外部 API 密钥的调用方还需该密钥带有 <c>McpFieldControl</c> 授权项。
     /// </summary>
     public bool AllowControlWrites { get; set; }
 
@@ -25,10 +25,31 @@ public sealed class McpOptions
     public string? ControlUser { get; set; }
 
     /// <summary>
-    /// 允许注册改动配置的工具（画面、布局、对象模板、主数据、报表模板）。
-    /// 默认关闭，与 <see cref="AllowControlWrites"/> 分开，便于只开放其中一类。
+    /// 允许无名调用方（未携带 API 密钥）修改生产记录：停机确认、报表模板、报表生成。
+    /// 与主数据、工程发布、现场控制分开授权；API 密钥调用方按密钥的授权项单独判定。
+    /// </summary>
+    public bool AllowProductionRecordWrites { get; set; }
+
+    /// <summary>允许无名调用方修改主数据：区域、设备、测点、报警规则。</summary>
+    public bool AllowMasterDataWrites { get; set; }
+
+    /// <summary>允许无名调用方修改/发布工程组态：画面、HMI 布局、对象模板。</summary>
+    public bool AllowEngineeringPublishes { get; set; }
+
+    /// <summary>
+    /// 旧版合并开关：等价于同时打开 <see cref="AllowProductionRecordWrites"/>、
+    /// <see cref="AllowMasterDataWrites"/> 与 <see cref="AllowEngineeringPublishes"/>。
+    /// 仅为兼容既有部署保留，新部署应使用三个独立开关或按调用方发放带授权项的 API 密钥。
     /// </summary>
     public bool AllowConfigurationWrites { get; set; }
+
+    public const int DefaultPreviewTtlSeconds = 300;
+
+    /// <summary>
+    /// 预览确认令牌的有效期（秒）。变更工具第一次调用返回影响与差异预览，
+    /// 第二次携带 confirmToken 的调用必须在有效期内、由同一调用方、针对同一对象版本确认。
+    /// </summary>
+    public int PreviewTtlSeconds { get; set; } = DefaultPreviewTtlSeconds;
 
     /// <summary>
     /// 审计落库的最长等待（毫秒）。0 表示只入队不等待：数据库抖动时不会拖慢工具响应，

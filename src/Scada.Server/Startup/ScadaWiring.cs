@@ -63,6 +63,7 @@ internal static class ScadaWiring
     /// <summary>健康告警贡献者：聚合方只认接口，不再按具体类型反查。</summary>
     public static void AddScadaHealthContributors(this IServiceCollection services)
     {
+        services.AddSingleton<Scada.Server.Ha.HaPreflightService>();
         services.AddSingleton<Scada.Server.Ha.HaKeyRingHealth>();
         services.AddHostedService<Scada.Server.Ha.HaKeyRingHealthHost>();
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.HaKeyRingHealth>());
@@ -70,6 +71,7 @@ internal static class ScadaWiring
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.TakeoverReviewService>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.HaCoordinator>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<AlarmNotificationDispatcher>());
+        services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Alarms.AlarmEngine>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Calculations.CalcJobEngine>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Maintenance.BackupScheduler>());
         services.AddSingleton<Scada.Engine.Maintenance.BackupSecurityHealth>();

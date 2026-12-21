@@ -11,6 +11,8 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Options" />
     <PackageReference Include="System.IO.Ports" />
+    <!-- 报表归档签名的 CMS 分离签名验证：恢复演练/离线抽查与在线验证共用，避免两处实现漂移。 -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" />
   </ItemGroup>
 
   <PropertyGroup>

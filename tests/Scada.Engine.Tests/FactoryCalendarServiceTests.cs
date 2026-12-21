@@ -81,6 +81,26 @@ public sealed class FactoryCalendarServiceTests
             Assert.Empty(db.SiteOperationsSettings);
     }
 
+
+    [Fact]
+    public void CalendarVersionIsPersistedAndAdvancesWithCalendarWrites()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        var factory = new Factory(connection);
+        using (var db = factory.CreateDbContext()) db.Database.Migrate();
+        var settings = new ScadaSettings { ShiftTimeZone = "UTC" };
+        var calendar = new FactoryCalendarService(factory, Options.Create(settings));
+        calendar.Set("Asia/Shanghai", "engineer");
+        var first = calendar.CalendarVersion;
+        Assert.True(first >= 1);
+        calendar.Set("UTC", "engineer");
+        Assert.True(calendar.CalendarVersion > first);
+        var reopened = new FactoryCalendarService(factory, Options.Create(settings));
+        Assert.Equal(calendar.CalendarVersion, reopened.CalendarVersion);
+        Assert.Equal("UTC", reopened.Zone.Id);
+    }
+
     private sealed class Factory(SqliteConnection connection) : IDbContextFactory<ConfigDbContext>
     {
         public ConfigDbContext CreateDbContext() => new(new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite(connection).Options);

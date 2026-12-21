@@ -128,6 +128,38 @@ public sealed class OeeApiTests : IClassFixture<AuthorizationTests.Site>
     }
 
     [Fact]
+    public async Task StrictLinePolicyAndCounterResetDeclarationEndpointsWork()
+    {
+        var (_, _, _, t0) = await SeedAsync(2095);
+        var admin = await _site.ClientAsync("admin");
+        var line = await Json(await admin.PostAsJsonAsync("/api/oee/lines", new
+        {
+            name = "Strict" + Guid.NewGuid().ToString("N")[..6], areaId = _site.AreaA, idealCycleSec = 60.0, enabled = true,
+            stateMapJson = "{\"1\":\"Running\"}", stateMapStrict = true, stateFreshnessSec = 45, countFreshnessSec = 90, counterModulus = 65536
+        }));
+        Assert.True(line.GetProperty("stateMapStrict").GetBoolean());
+        Assert.Equal(45, line.GetProperty("stateFreshnessSec").GetInt32());
+        Assert.Equal(90, line.GetProperty("countFreshnessSec").GetInt32());
+        Assert.Equal(65536, line.GetProperty("counterModulus").GetInt64());
+        var lineId = line.GetProperty("id").GetInt32();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/oee/lines", new
+        {
+            name = "BadFresh" + Guid.NewGuid().ToString("N")[..6], areaId = _site.AreaA, idealCycleSec = 60.0, enabled = true, stateFreshnessSec = 999999
+        })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync("/api/oee/lines", new
+        {
+            name = "BadMod" + Guid.NewGuid().ToString("N")[..6], areaId = _site.AreaA, idealCycleSec = 60.0, enabled = true, counterModulus = 1
+        })).StatusCode);
+
+        var reset = await Json(await admin.PostAsJsonAsync("/api/oee/counters/reset", new { lineId, note = "manual reset" }));
+        Assert.Equal("manual reset", reset.GetProperty("note").GetString());
+        Assert.Equal("admin", reset.GetProperty("declaredBy").GetString());
+        var events = await admin.GetFromJsonAsync<JsonElement[]>($"/api/oee/counters/events?from={t0}&to={t0 + H}&lineId={lineId}");
+        Assert.NotNull(events);
+    }
+
+    [Fact]
     public async Task ExportAndOeeKpiReportColumn()
     {
         var (_, _, _, t0) = await SeedAsync(2032);

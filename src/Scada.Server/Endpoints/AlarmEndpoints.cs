@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
+using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
@@ -91,7 +92,9 @@ public static class AlarmEndpoints
             var take = Math.Clamp(limit ?? 500, 1, 5000);
             var alarms = await alarmService.QueryAsync(fromMs, toMs, activeOnly ?? false, take, cancellationToken, unackedOnly == true, includeShelved ?? true, live == true, priorityFirst == true, filter: filter);
             return Results.Ok(alarms.Select(x => View(x, access)).ToList());
-        });
+        }).Produces<IReadOnlyList<object>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests)
+            .WithSummary("Query visible live or historical alarms");
 
         group.MapGet("/page", async (
             string? from,
@@ -163,7 +166,8 @@ public static class AlarmEndpoints
         })
             .WithSummary("Query a filtered live or historical alarm page")
             .WithDescription("Applies state, level, category, keyword, tag and area visibility before counting and paging. Live queries include active and recently returned unacknowledged alarms, ordered by severity then newest first unless priorityFirst=false. Historical queries use newest first.")
-            .Produces<AlarmPageResponse>();
+            .Produces<AlarmPageResponse>()
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status429TooManyRequests);
 
         group.MapGet("/{id:int}/timeline", async (int id, HttpContext http, AlarmService alarmService, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
         {
@@ -245,6 +249,35 @@ public static class AlarmEndpoints
                 .ToList();
             var areaNames = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
             var policy = options.Value;
+            // 报警引擎诊断：订阅拒收量、边沿回放进度、监控缺口、状态转换表与最近一次主备切换。
+            var alarmEngine = http.RequestServices.GetService<AlarmEngine>();
+            var engineDiagnostics = alarmEngine?.Diagnostics();
+            object? monitoringGaps = null;
+            var runtimeFactory = http.RequestServices.GetService<IDbContextFactory<RuntimeDbContext>>();
+            if (runtimeFactory is not null)
+            {
+                try
+                {
+                    await using var rdb = await runtimeFactory.CreateDbContextAsync(ct);
+                    var rows = await rdb.AlarmMonitoringGaps.AsNoTracking()
+                        .OrderByDescending(x => x.Id).Take(20)
+                        .Select(x => new { x.Id, x.StartTs, x.EndTs, x.FromEdge, x.ToEdge, x.LostEdges, x.SubscriptionDropped, x.Reason, x.AreaIds, x.Detail, x.EndNote })
+                        .ToListAsync(ct);
+                    monitoringGaps = new
+                    {
+                        open = engineDiagnostics?.OpenGap ?? rows.Any(x => x.EndTs == null),
+                        recent = rows.Select(x => new
+                        {
+                            x.Id, x.StartTs, x.EndTs, x.FromEdge, x.ToEdge, x.LostEdges, x.SubscriptionDropped,
+                            x.Reason, x.AreaIds, x.Detail, x.EndNote, open = x.EndTs == null
+                        }).ToList()
+                    };
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    monitoringGaps = new { open = engineDiagnostics?.OpenGap ?? false, recent = Array.Empty<object>() };
+                }
+            }
             return Results.Ok(new
             {
                 unack = counts.Unack,
@@ -274,6 +307,14 @@ public static class AlarmEndpoints
                         x.Count, x.Threshold, x.ExitThreshold, x.InFlood, x.WindowStartTs, x.WindowEndTs,
                         x.FloodStartTs, x.Peak, x.FirstOutEventId, x.SuppressedCount
                     })
+                },
+                engine = engineDiagnostics,
+                monitoringGaps,
+                stateMachine = new
+                {
+                    table = AlarmStateMachine.Table,
+                    lastRoleTransition = engineDiagnostics?.LastRoleTransition,
+                    lastRoleTransitionTs = engineDiagnostics?.LastRoleTransitionTs
                 }
             });
         }).RequireAuthorization(AccessPolicies.View);

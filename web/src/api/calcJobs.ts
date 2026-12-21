@@ -21,16 +21,17 @@ export interface CalcJob {
   runAsUserId: number | null; runAsUserName: string; updatedTs: number
 }
 export interface CalcJobInput extends Omit<CalcJob, 'id' | 'runAsUserId' | 'runAsUserName' | 'updatedTs'> { unit: string }
-export interface CalcJobStatus { jobId: number; values: Record<string, number>; periodKey: string; periodStartTs: number; lastRunTs: number | null; lastError: string | null; lastEvent: string | null; lastScriptSteps: number | null; lastScriptMs: number | null; isRunning?: boolean; pendingWrites?: Record<number, { commandId: string; value: number }>; lastGoodInputTs?: number | null; holdSec?: number; zeroSec?: number; skipSec?: number; containsEstimate?: boolean }
+export interface CalcJobStatus { jobId: number; values: Record<string, number>; periodKey: string; periodStartTs: number; lastRunTs: number | null; lastError: string | null; lastEvent: string | null; lastScriptSteps: number | null; lastScriptMs: number | null; isRunning?: boolean; pendingWrites?: Record<number, { commandId: string; value: number }>; lastGoodInputTs?: number | null; holdSec?: number; zeroSec?: number; skipSec?: number; containsEstimate?: boolean; scriptRevision?: number; publicationId?: number | null; lastTerminationReason?: string | null; policyVersion?: string | null; executorVersion?: string | null; libraryVersions?: string | null }
 export interface CalcJobInfo { job: CalcJob; outputs: { name: string; tagId: number }[]; status: CalcJobStatus | null }
 export interface CalcJobSnapshot { id: number; jobId: number; reason: string; periodKey: string; periodStartTs: number; ts: number; valuesJson: string }
-export interface CalcJobPublication { id: number; jobId: number; revision: number; script: string; readTags: string; writeTags: string; historyWindowSec: number; alarmSnapshot: boolean; trigger: CalcTrigger; intervalMs: number; ts: number; userName: string }
+export interface CalcJobPublication { id: number; jobId: number; revision: number; script: string; readTags: string; writeTags: string; historyWindowSec: number; alarmSnapshot: boolean; trigger: CalcTrigger; intervalMs: number; ts: number; userName: string; approver?: string; approvedTs?: number | null; libraryVersions?: string; compileMs?: number; previousPublicationId?: number | null; previousGoodPublicationId?: number | null }
+export interface CalcJobExecution { id: number; jobId: number; publicationId: number | null; scriptRevision: number; libraryVersions: string; policyVersion: string; executorVersion: string; terminationReason: string; elapsedMs: number; success: boolean; error: string | null; ts: number }
 export interface ScriptLibrary { id: number; name: string; source: string; publishedSource: string; publishedRevision: number; revision: number; updatedTs: number; userName: string }
 export interface ScriptScreenReference { id: number; name: string; published: boolean }
 export interface ScriptTagReference { token: string; tagId: number | null; currentName: string | null; resolved: boolean }
 export interface ScriptJobReference { id: number; name: string }
 export interface ScriptReferenceList { screens: ScriptScreenReference[]; tags: ScriptTagReference[] }
-export interface CSharpScriptCapabilities { enabled: boolean; licensed: boolean; timeoutMs: number; compileTimeoutMs: number; workerCount: number; maxSourceLength: number; maxInputs: number; maxWrites: number }
+export interface CSharpScriptCapabilities { enabled: boolean; licensed: boolean; timeoutMs: number; compileTimeoutMs: number; workerCount: number; maxSourceLength: number; maxInputs: number; maxWrites: number; policyVersion?: string; executorVersion?: string; identityKind?: string; requireRestrictedIdentity?: boolean; workingDirectoryRoot?: string; authorizedSerialProfiles?: string[] | null; authorizedWriteTags?: number[] | null; deniedTypes?: string[] | null }
 export interface ScriptDiagnosticSpan { message: string; file: string; startLine: number; startColumn: number; endLine: number; endColumn: number }
 export interface ScriptPreviewSample { tagId: number; name: string; value: number; quality: string; timestamp: number; good: boolean }
 export interface ScriptErrorDetail { code: 'script_threw' | 'canceled' | 'compile' | 'limits' | 'protocol'; message: string; file: string | null; line: number | null; column: number | null }
@@ -43,8 +44,9 @@ export const calcJobApi = {
   acknowledgeWrites: async (id: number) => http.post(`/calc-jobs/${id}/acknowledge-writes`),
   list: async (signal?: AbortSignal) => (await http.get<CalcJobInfo[]>('/calc-jobs', { signal })).data,
   save: async (id: number | null, input: CalcJobInput) => (await (id === null ? http.post<CalcJob>('/calc-jobs', input) : http.put<CalcJob>(`/calc-jobs/${id}`, input))).data,
-  publish: async (id: number, revision: number) => (await http.post<CalcJob>(`/calc-jobs/${id}/publish`, null, { params: { revision } })).data,
+  publish: async (id: number, revision: number, approver?: string) => (await http.post<CalcJob>(`/calc-jobs/${id}/publish`, null, { params: approver ? { revision, approver } : { revision } })).data,
   publications: async (id: number) => (await http.get<CalcJobPublication[]>(`/calc-jobs/${id}/publications`)).data,
+  executions: async (id: number, take = 20) => (await http.get<CalcJobExecution[]>(`/calc-jobs/${id}/executions`, { params: { take } })).data,
   rollback: async (id: number, publicationId: number, revision: number) => (await http.post<CalcJob>(`/calc-jobs/${id}/rollback`, null, { params: { publicationId, revision } })).data,
   invoke: async (id: number, argument?: number) => http.post(`/calc-jobs/${id}/invoke`, null, { params: argument === undefined ? {} : { argument } }),
   references: async (id: number) => (await http.get<ScriptReferenceList>(`/calc-jobs/${id}/references`)).data,

@@ -1,10 +1,12 @@
 // 按当前登录用户记住最近一次选择，仅保存在本机浏览器，不进入服务端配置。
+import { readStoredUser } from '../api/http'
+
 const PREFIX = 'scada_last_'
 
 function storageKey(name: string): string {
   let user = ''
   try {
-    user = (JSON.parse(localStorage.getItem('scada_user') ?? '{}') as { userName?: string }).userName?.toLocaleLowerCase() ?? ''
+    user = (JSON.parse(readStoredUser() ?? '{}') as { userName?: string }).userName?.toLocaleLowerCase() ?? ''
   } catch {
     user = ''
   }

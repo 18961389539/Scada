@@ -1,4 +1,4 @@
-import type { CommandSubmissionResult, GatewayCommandStatus } from '../api/commandTypes'
+import type { CommandSubmissionResult, CommandTrackingStatus, GatewayCommandStatus } from '../api/commandTypes'
 
 export type CommandFeedbackState = 'rejected' | 'not-sent' | 'accepted' | 'confirmed' | 'unknown'
 export type WriteFeedbackState = 'not-sent' | 'pending-review' | 'readback-confirmed' | 'unknown'
@@ -33,14 +33,14 @@ export function feedbackForCommandError(error: unknown, mode: 'write' | 'momenta
   return mode === 'momentary' ? 'rejected' : classifyCommandError(error)
 }
 
-export function classifyCommandStatus(status: GatewayCommandStatus | null): CommandFeedbackState | null {
+export function classifyCommandStatus(status: CommandTrackingStatus | GatewayCommandStatus | null): CommandFeedbackState | null {
   if (!status) return null
   const raw = status.result?.outcome ?? status.state
-  if (raw === 'Confirmed') return 'confirmed'
+  if (raw === 'Confirmed' || raw === 'Executed') return 'confirmed'
   if (raw === 'Unknown') return 'unknown'
-  if (raw === 'NotSent') return 'not-sent'
-  if (raw === 'Failed') return 'rejected'
-  if (raw === 'Queued' || raw === 'Reserved' || raw === 'Authorized') return 'accepted'
+  if (raw === 'NotSent' || raw === 'Expired' || raw === 'Cancelled') return 'not-sent'
+  if (raw === 'Failed' || raw === 'Rejected') return 'rejected'
+  if (raw === 'Queued' || raw === 'Reserved' || raw === 'Authorized' || raw === 'Running' || raw === 'Pending' || raw === 'Executing') return 'accepted'
   return 'unknown'
 }
 

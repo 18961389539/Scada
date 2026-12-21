@@ -17,6 +17,7 @@ public sealed class GatewaySpoolFullException(string message) : IOException(mess
 public sealed class GatewayAgentStore
 {
     private const int ApplicationId = 0x53434757;
+    private const int SchemaVersion = 2;
     private const int WriteAttempts = 8;
     private const int WriteRetryDelayMs = 20;
     private static readonly TimeSpan WriteLockTimeout = TimeSpan.FromSeconds(30);
@@ -26,6 +27,8 @@ public sealed class GatewayAgentStore
     private readonly long _maxPendingBytes;
     private readonly int _maxCommands;
     private readonly SemaphoreSlim _writeGate;
+    private readonly object _diskLock = new();
+    private long _lastFlowBucket, _diskCheckedTick = long.MinValue, _diskFree, _diskTotal;
     public Guid StreamId { get; }
 
     public GatewayAgentStore(string path, long maxPendingBytes = 256L * 1024 * 1024, int maxCommands = 100_000)
@@ -47,27 +50,42 @@ public sealed class GatewayAgentStore
         {
             using var db = Open();
             var existingApp = AsInt(Scalar(db, null, "PRAGMA application_id")); var existingVersion = AsInt(Scalar(db, null, "PRAGMA user_version"));
-            if (existingApp != 0 && existingApp != ApplicationId || existingVersion is < 0 or > 1 || existingVersion != 0 && existingApp != ApplicationId
+            if (existingApp != 0 && existingApp != ApplicationId || existingVersion is < 0 or > SchemaVersion || existingVersion != 0 && existingApp != ApplicationId
                 || existingVersion == 0 && AsLong(Scalar(db, null, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) != 0)
                 throw new InvalidDataException("此文件不是受支持的网关存储，未进行修改");
             Execute(db, null, "PRAGMA journal_mode=WAL");
             using var tx = BeginWrite(db);
             var app = AsInt(Scalar(db, tx, "PRAGMA application_id")); var version = AsInt(Scalar(db, tx, "PRAGMA user_version"));
-            if (app != 0 && app != ApplicationId || version is < 0 or > 1 || version != 0 && app != ApplicationId) throw new InvalidDataException("此文件不是受支持的网关存储，未进行修改");
+            if (app != 0 && app != ApplicationId || version is < 0 or > SchemaVersion || version != 0 && app != ApplicationId) throw new InvalidDataException("此文件不是受支持的网关存储，未进行修改");
             if (version == 0)
             {
                 if (AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) != 0)
                     throw new InvalidDataException("网关存储路径指向已有数据库，未进行修改");
-                Execute(db, tx, """
+                Execute(db, tx, $"""
                     CREATE TABLE Meta (Key TEXT PRIMARY KEY, Value TEXT NOT NULL);
                     CREATE TABLE Outbox (Sequence INTEGER PRIMARY KEY, DeviceId INTEGER NOT NULL, Revision TEXT NOT NULL,
                         CreatedTs INTEGER NOT NULL, Payload TEXT NOT NULL, Bytes INTEGER NOT NULL, Sha256 TEXT NOT NULL);
                     CREATE TABLE CommandJournal (Id TEXT PRIMARY KEY, Body TEXT NOT NULL, BodyHash TEXT NOT NULL, State TEXT NOT NULL,
                         ExpiresTs INTEGER NOT NULL, ProtectedToken TEXT NULL, Result TEXT NULL, Reported INTEGER NOT NULL DEFAULT 0);
+                    CREATE TABLE SpoolFlow (BucketTs INTEGER PRIMARY KEY, AddedBytes INTEGER NOT NULL, AckedBytes INTEGER NOT NULL,
+                        AddedBatches INTEGER NOT NULL, AckedBatches INTEGER NOT NULL);
+                    CREATE TABLE PauseIntervals (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartTs INTEGER NOT NULL, ResumedFirstSampleTs INTEGER NULL,
+                        Reason TEXT NOT NULL, PendingBytesAtStart INTEGER NOT NULL, PendingBatchesAtStart INTEGER NOT NULL);
                     """);
-                Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version=1");
+                Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion}");
                 SetMeta(db, tx, "StreamId", Guid.NewGuid().ToString("D")); SetMeta(db, tx, "NextSequence", "1");
                 SetMeta(db, tx, "PendingBytes", "0"); SetMeta(db, tx, "LastAcknowledged", "0");
+            }
+            else if (version == 1)
+            {
+                // v1 → v2：只增流量桶与暂停区间表，既有 Outbox 与命令日志原样保留。
+                Execute(db, tx, """
+                    CREATE TABLE IF NOT EXISTS SpoolFlow (BucketTs INTEGER PRIMARY KEY, AddedBytes INTEGER NOT NULL, AckedBytes INTEGER NOT NULL,
+                        AddedBatches INTEGER NOT NULL, AckedBatches INTEGER NOT NULL);
+                    CREATE TABLE IF NOT EXISTS PauseIntervals (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartTs INTEGER NOT NULL, ResumedFirstSampleTs INTEGER NULL,
+                        Reason TEXT NOT NULL, PendingBytesAtStart INTEGER NOT NULL, PendingBatchesAtStart INTEGER NOT NULL);
+                    """);
+                Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
             }
             var streamId = Guid.Parse(Meta(db, tx, "StreamId")); tx.Commit(); return streamId;
         }
@@ -79,19 +97,29 @@ public sealed class GatewayAgentStore
     public Task<long> AppendAsync(int deviceId, string revision, IReadOnlyList<TagValue> values, CancellationToken ct = default)
     {
         ValidateBatch(deviceId, revision, values); ct.ThrowIfCancellationRequested();
-        return Task.FromResult(InWriteTransaction((db, tx) =>
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var sequence = Number(db, tx, "NextSequence");
-            var json = JsonSerializer.Serialize(new GatewayTelemetry(GatewayProtocol.Version, StreamId, sequence, deviceId, revision, ScadaTime.NowMs(), values), GatewayProtocol.Json);
-            var bytes = Encoding.UTF8.GetByteCount(json); var pending = Number(db, tx, "PendingBytes");
-            if (bytes > _maxPendingBytes - pending) throw new GatewaySpoolFullException("网关持久队列已满，采集暂停；已保存数据不会被自动丢弃");
-            Execute(db, tx, "INSERT INTO Outbox VALUES ($seq,$device,$revision,$ts,$payload,$bytes,$hash)",
-                ("$seq", sequence), ("$device", deviceId), ("$revision", revision), ("$ts", ScadaTime.NowMs()), ("$payload", json), ("$bytes", bytes), ("$hash", Hash(json)));
-            SetMeta(db, tx, "NextSequence", checked(sequence + 1).ToString(CultureInfo.InvariantCulture));
-            SetMeta(db, tx, "PendingBytes", checked(pending + bytes).ToString(CultureInfo.InvariantCulture));
-            ct.ThrowIfCancellationRequested(); return sequence;
-        }));
+            return Task.FromResult(InWriteTransaction((db, tx) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var sequence = Number(db, tx, "NextSequence");
+                var now = ScadaTime.NowMs();
+                var json = JsonSerializer.Serialize(new GatewayTelemetry(GatewayProtocol.Version, StreamId, sequence, deviceId, revision, now, values), GatewayProtocol.Json);
+                var bytes = Encoding.UTF8.GetByteCount(json); var pending = Number(db, tx, "PendingBytes");
+                if (bytes > _maxPendingBytes - pending) throw new GatewaySpoolFullException("网关持久队列已满，采集暂停；已保存数据不会被自动丢弃");
+                Execute(db, tx, "INSERT INTO Outbox VALUES ($seq,$device,$revision,$ts,$payload,$bytes,$hash)",
+                    ("$seq", sequence), ("$device", deviceId), ("$revision", revision), ("$ts", now), ("$payload", json), ("$bytes", bytes), ("$hash", Hash(json)));
+                SetMeta(db, tx, "NextSequence", checked(sequence + 1).ToString(CultureInfo.InvariantCulture));
+                SetMeta(db, tx, "PendingBytes", checked(pending + bytes).ToString(CultureInfo.InvariantCulture));
+                AddFlow(db, tx, now, bytes, 0);
+                // 恢复后首条成功落盘样本关闭存储暂停区间：区间终点明确取该样本的采样/提交时间。
+                Execute(db, tx, "UPDATE PauseIntervals SET ResumedFirstSampleTs=MAX(StartTs,$ts) WHERE ResumedFirstSampleTs IS NULL", ("$ts", now));
+                PruneFlow(db, tx, now);
+                ct.ThrowIfCancellationRequested(); return sequence;
+            }));
+        }
+        catch (GatewaySpoolFullException) { TryRecordPause("queue_full"); throw; }
+        catch (Exception ex) when (ex is SqliteException or IOException) { TryRecordPause("storage_error"); throw; }
     }
 
     public Task<GatewayPendingTelemetry?> PeekAsync(CancellationToken ct = default)
@@ -122,6 +150,7 @@ public sealed class GatewayAgentStore
             Execute(db, tx, "DELETE FROM Outbox WHERE Sequence=$seq", ("$seq", sequence));
             SetMeta(db, tx, "PendingBytes", checked(Number(db, tx, "PendingBytes") - bytes).ToString(CultureInfo.InvariantCulture));
             SetMeta(db, tx, "LastAcknowledged", sequence.ToString(CultureInfo.InvariantCulture));
+            var now = ScadaTime.NowMs(); AddFlow(db, tx, now, 0, bytes); PruneFlow(db, tx, now);
             ct.ThrowIfCancellationRequested(); return null;
         });
         return Task.CompletedTask;
@@ -132,6 +161,80 @@ public sealed class GatewayAgentStore
         ct.ThrowIfCancellationRequested(); using var db = Open(); using var tx = db.BeginTransaction(deferred: true);
         var count = AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox")); var oldest = Scalar(db, tx, "SELECT MIN(CreatedTs) FROM Outbox");
         return Task.FromResult(new GatewaySpoolStatus(StreamId, count, Number(db, tx, "PendingBytes"), oldest is DBNull ? null : AsLong(oldest), Number(db, tx, "LastAcknowledged"), Number(db, tx, "NextSequence")));
+    }
+
+    public Task<GatewayFlowSummary> GetFlowSummaryAsync(int windowMinutes = GatewaySpoolHealthEvaluator.RateWindowMinutes, long? nowMs = null, CancellationToken ct = default)
+    {
+        if (windowMinutes is < 1 or > 240) throw new ArgumentOutOfRangeException(nameof(windowMinutes));
+        ct.ThrowIfCancellationRequested();
+        var now = nowMs ?? ScadaTime.NowMs(); var window = windowMinutes * 60L; var windowStart = now - window * 1000L;
+        using var db = Open();
+        using var command = Command(db, null, "SELECT BucketTs,AddedBytes,AckedBytes,AddedBatches,AckedBatches FROM SpoolFlow WHERE BucketTs > $cutoff ORDER BY BucketTs", ("$cutoff", windowStart - 60_000));
+        using var reader = command.ExecuteReader();
+        long added = 0, acked = 0; int addedBatches = 0, ackedBatches = 0; long? first = null;
+        while (reader.Read())
+        {
+            var bucket = reader.GetInt64(0); if (bucket + 60_000 <= windowStart) continue;
+            first ??= bucket; added += reader.GetInt64(1); acked += reader.GetInt64(2);
+            addedBatches += reader.GetInt32(3); ackedBatches += reader.GetInt32(4);
+        }
+        if (first is null) return Task.FromResult(new GatewayFlowSummary(window, 0, 0, 0, 0, null));
+        // 分钟桶至少有 60 秒粒度；最早桶较新时按实际跨度计，避免把一分钟内的一次写入摊成 15 分钟。
+        var span = Math.Clamp((now - Math.Max(windowStart, first.Value)) / 1000L, 60L, window);
+        return Task.FromResult(new GatewayFlowSummary(span, added, acked, addedBatches, ackedBatches, first));
+    }
+
+    public Task<IReadOnlyList<GatewayPauseInterval>> ListPauseIntervalsAsync(int limit = 100, CancellationToken ct = default)
+    {
+        if (limit is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(limit));
+        ct.ThrowIfCancellationRequested(); using var db = Open();
+        using var command = Command(db, null, "SELECT Id,StartTs,ResumedFirstSampleTs,Reason,PendingBytesAtStart,PendingBatchesAtStart FROM PauseIntervals ORDER BY Id DESC LIMIT $limit", ("$limit", limit));
+        using var reader = command.ExecuteReader(); var list = new List<GatewayPauseInterval>();
+        while (reader.Read())
+            list.Add(new GatewayPauseInterval(reader.GetInt64(0), reader.GetInt64(1), reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                reader.GetString(3), reader.GetInt64(4), reader.GetInt64(5)));
+        return Task.FromResult<IReadOnlyList<GatewayPauseInterval>>(list);
+    }
+
+    public Task<GatewayCommandJournalStatus> GetCommandJournalStatusAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested(); using var db = Open();
+        using var command = Command(db, null, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN Result IS NOT NULL AND Reported=0 THEN 1 ELSE 0 END),0) FROM CommandJournal");
+        using var reader = command.ExecuteReader(); reader.Read();
+        return Task.FromResult(new GatewayCommandJournalStatus(AsInt(reader.GetInt64(0)), AsInt(reader.GetInt64(1)), _maxCommands));
+    }
+
+    public GatewayDiskSpace GetDiskSpace()
+    {
+        lock (_diskLock)
+        {
+            var tick = Environment.TickCount64;
+            if (_diskCheckedTick != long.MinValue && tick >= _diskCheckedTick && tick - _diskCheckedTick < 5000)
+                return new GatewayDiskSpace(_diskFree, _diskTotal);
+            _diskCheckedTick = tick;
+            try
+            {
+                var root = Path.GetPathRoot(_path);
+                if (string.IsNullOrEmpty(root)) { _diskFree = _diskTotal = 0; return GatewayDiskSpace.Unknown; }
+                var info = new DriveInfo(root);
+                if (!info.IsReady) { _diskFree = _diskTotal = 0; return GatewayDiskSpace.Unknown; }
+                _diskFree = Math.Max(0, info.AvailableFreeSpace); _diskTotal = Math.Max(0, info.TotalSize);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            { _diskFree = 0; _diskTotal = 0; }
+            return new GatewayDiskSpace(_diskFree, _diskTotal);
+        }
+    }
+
+    public async Task<GatewayStorageReport> GetStorageReportAsync(GatewayCapacityThresholds? limits = null, long? nowMs = null, CancellationToken ct = default)
+    {
+        limits ??= new GatewayCapacityThresholds();
+        var now = nowMs ?? ScadaTime.NowMs();
+        var status = await StatusAsync(ct).ConfigureAwait(false);
+        var flow = await GetFlowSummaryAsync(GatewaySpoolHealthEvaluator.RateWindowMinutes, now, ct).ConfigureAwait(false);
+        var pauses = await ListPauseIntervalsAsync(100, ct).ConfigureAwait(false);
+        var commands = await GetCommandJournalStatusAsync(ct).ConfigureAwait(false);
+        return GatewaySpoolHealthEvaluator.Evaluate(status, _maxPendingBytes, flow, commands, pauses, GetDiskSpace(), limits, now);
     }
 
     public Task SaveProtectedConfigurationAsync(string protectedConfiguration, CancellationToken ct = default)
@@ -260,6 +363,42 @@ public sealed class GatewayAgentStore
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(InWriteTransaction((db, tx) => Execute(db, tx, "DELETE FROM CommandJournal WHERE Reported=1 AND Result IS NOT NULL AND ExpiresTs<$cutoff",
             ("$cutoff", serverNowTs - retentionDays * 86_400_000L))));
+    }
+
+    private void TryRecordPause(string reason)
+    {
+        try
+        {
+            InWriteTransaction<object?>((db, tx) =>
+            {
+                if (AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM PauseIntervals WHERE ResumedFirstSampleTs IS NULL")) > 0) return null;
+                Execute(db, tx, "INSERT INTO PauseIntervals (StartTs,Reason,PendingBytesAtStart,PendingBatchesAtStart) VALUES ($ts,$reason,$bytes,$batches)",
+                    ("$ts", ScadaTime.NowMs()), ("$reason", reason), ("$bytes", Number(db, tx, "PendingBytes")),
+                    ("$batches", AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox"))));
+                return null;
+            });
+        }
+        // 存储本身不可写（磁盘满/锁死）时无法再落暂停区间，采集故障态仍由调用方保持并重试。
+        catch (Exception ex) when (ex is SqliteException or IOException) { }
+    }
+
+    private static void AddFlow(SqliteConnection db, SqliteTransaction tx, long ts, long addedBytes, long ackedBytes)
+    {
+        var bucket = ts - ts % 60_000;
+        Execute(db, tx, """
+            INSERT INTO SpoolFlow (BucketTs,AddedBytes,AckedBytes,AddedBatches,AckedBatches) VALUES ($bucket,$added,$acked,$addedBatch,$ackedBatch)
+            ON CONFLICT(BucketTs) DO UPDATE SET AddedBytes=AddedBytes+excluded.AddedBytes, AckedBytes=AckedBytes+excluded.AckedBytes,
+                AddedBatches=AddedBatches+excluded.AddedBatches, AckedBatches=AckedBatches+excluded.AckedBatches
+            """, ("$bucket", bucket), ("$added", addedBytes), ("$acked", ackedBytes),
+            ("$addedBatch", addedBytes > 0 ? 1 : 0), ("$ackedBatch", ackedBytes > 0 ? 1 : 0));
+    }
+
+    private void PruneFlow(SqliteConnection db, SqliteTransaction tx, long now)
+    {
+        var bucket = now - now % 60_000;
+        if (bucket == Interlocked.Exchange(ref _lastFlowBucket, bucket)) return;
+        Execute(db, tx, "DELETE FROM SpoolFlow WHERE BucketTs < $cutoff", ("$cutoff", now - 2 * 3_600_000L));
+        Execute(db, tx, "DELETE FROM PauseIntervals WHERE ResumedFirstSampleTs IS NOT NULL AND Id NOT IN (SELECT Id FROM PauseIntervals ORDER BY Id DESC LIMIT 100)");
     }
 
     // Writes are serialized per database file inside this process and retried across processes:

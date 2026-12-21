@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,6 +67,38 @@ public sealed class ExternalModbusSlaveTests : IClassFixture<ExternalModbusSlave
         var pdu = await SendAsync(client, 5, [0x06, 0x00, 0x00, 0x00, 0x01], unit: 1);
         Assert.Equal(0x86, pdu[0]);
         Assert.True(pdu[1] is 0x03 or 0x04, $"意外异常码 0x{pdu[1]:X2}");
+    }
+
+    [Fact]
+    public async Task Writing_to_read_only_point_is_rejected_and_cache_is_unchanged()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var address = _site.NextTagAddress();
+        var created = await admin.PostAsJsonAsync("/api/tags", new
+        {
+            deviceId = _site.DeviceA, name = "只读" + Guid.NewGuid().ToString("N")[..6], area = "HoldingRegister",
+            address, dataType = "Float", scale = 1.0, offset = 0.0, writable = false,
+            archiveMode = "None", deadband = 0.0, archivePeriodSec = 600
+        });
+        created.EnsureSuccessStatusCode();
+        var tagId = (await created.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("id").GetInt32();
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        cache.Set(new TagValue(tagId, 7.5, TagQuality.Good, ScadaTime.NowMs()));
+
+        using var client = await ConnectAsync();
+        byte[]? pdu = null;
+        // 配置快照刷新是异步的：点表加载前地址未映射（0x02），加载后应按只读槽位返回 0x03。
+        for (var i = 0; i < 60; i++)
+        {
+            pdu = await SendAsync(client, (ushort)(100 + i),
+                [0x10, (byte)(address >> 8), (byte)address, 0x00, 0x02, 0x04, 0x00, 0x00, 0x00, 0x01]);
+            if (pdu.Length >= 2 && pdu[0] == 0x90 && pdu[1] == 0x03) break;
+            await Task.Delay(50);
+        }
+        Assert.NotNull(pdu);
+        Assert.Equal(0x90, pdu![0]);
+        Assert.Equal(0x03, pdu[1]);
+        Assert.Equal(7.5, cache.Get(tagId)!.Value);
     }
 
     [Fact]

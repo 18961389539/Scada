@@ -15,6 +15,11 @@ public sealed class TraceabilityAttemptConfiguration : IEntityTypeConfiguration<
         entity.ToTable("TraceabilityAttempt"); entity.HasKey(x => x.Id);
         entity.Property(x => x.JobName).IsRequired().HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.Sn).HasMaxLength(200);
+        entity.Property(x => x.RawSn).IsRequired().HasMaxLength(200).HasDefaultValue("");
+        entity.Property(x => x.NormalizedSn).IsRequired().HasMaxLength(200).HasDefaultValue("");
+        entity.Property(x => x.SnPath).IsRequired().HasMaxLength(20).HasDefaultValue("");
+        entity.Property(x => x.CycleNo).IsRequired().HasMaxLength(100).HasDefaultValue("");
+        entity.Property(x => x.Reason).IsRequired().HasMaxLength(500).HasDefaultValue("");
         entity.Property(x => x.Error).HasMaxLength(1000);
         entity.HasIndex(x => x.JobId).IsUnique().HasFilter("\"ClosedTs\" IS NULL");
         entity.HasIndex(x => new { x.JobId, x.StartedTs });
@@ -23,6 +28,9 @@ public sealed class TraceabilityAttemptConfiguration : IEntityTypeConfiguration<
         entity.HasIndex(x => new { x.AreaId, x.StartedTs });
         entity.HasIndex(x => x.DeviceId);
         entity.HasIndex(x => x.DuplicateOfRecordId);
+        entity.HasIndex(x => new { x.JobId, x.CycleNo, x.StartedTs });
+        entity.HasIndex(x => x.RetryOfRecordId);
+        entity.HasIndex(x => x.RecordId);
     }
 
     public void Configure(EntityTypeBuilder<TraceabilityScanEvent> entity)
@@ -30,6 +38,7 @@ public sealed class TraceabilityAttemptConfiguration : IEntityTypeConfiguration<
         entity.ToTable("TraceabilityScanEvent"); entity.HasKey(x => x.Id);
         entity.Property(x => x.JobName).IsRequired().HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.Sn).IsRequired().HasMaxLength(200);
+        entity.Property(x => x.CycleNo).HasMaxLength(100);
         entity.Property(x => x.Detail).HasMaxLength(500);
         entity.HasIndex(x => new { x.Sn, x.Ts });
         entity.HasIndex(x => new { x.JobId, x.Ts });

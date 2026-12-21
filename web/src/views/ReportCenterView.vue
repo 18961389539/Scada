@@ -90,6 +90,10 @@
   <el-dialog v-model="viewer" :title="table?.title ?? $t('reportCenterView.historyReports')" width="960px">
     <div v-if="previewLoading" v-loading="true" style="min-height: 100px" data-test="report-preview-loading" />
     <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" show-icon data-test="report-preview-error" />
+    <div v-if="table" class="tiny muted" data-test="report-preview-coverage" style="margin-bottom: 8px">
+      <span>{{ effectiveCoverageCaption(table) }}</span>
+      <span style="margin-left: 12px" data-test="report-preview-aggregate-updated">{{ aggregateUpdatedCaption(table) }}</span>
+    </div>
     <el-alert v-if="table?.coverage?.incomplete" :title="coverageCaption(table)" type="warning" :closable="false" show-icon data-test="report-preview-incomplete" style="margin-bottom: 8px">
       <ul v-if="incompleteColumns(table).length" class="coverage-list" data-test="report-preview-incomplete-columns">
         <li v-for="item in incompleteColumns(table)" :key="item.key">
@@ -330,7 +334,7 @@ const router = useRouter()
 const canConfigure = computed(() => can(auth.user, 'Configure'))
 const canEditArea = (areaId: number) => can(auth.user, 'Configure', areaId)
 const configurableAreas = computed(() => areas.value.filter((a) => canEditArea(a.id)))
-const triggerLabels: Record<string, string> = { schedule: tr('reportCenterView.scheduled'), backfill: tr('reportCenterView.backfillAfterOutage'), manual: tr('reportCenterView.manual') }
+const triggerLabels: Record<string, string> = { schedule: tr('reportCenterView.scheduled'), backfill: tr('reportCenterView.backfillAfterOutage'), manual: tr('reportCenterView.manual'), revision: tr('reportCenterView.revision') }
 const periodLabels: Record<ReportPeriod, string> = { Shift: tr('reportCenterView.shiftReport'), Day: tr('reportCenterView.dailyReport'), Month: tr('reportCenterView.monthlyReport') }
 const kindLabels: Record<ReportColumnKind, string> = { TagAvg: tr('reportCenterView.average'), TagMax: tr('reportCenterView.maximum'), TagMin: tr('reportCenterView.minimum'), TagDiff: tr('reportCenterView.difference'), TagSum: tr('reportCenterView.accumulate'), CalcSnapshot: tr('reportCenterView.calculationSnapshot'), AlarmCount: tr('reportCenterView.alarmCount'), Formula: tr('reportCenterView.formula'), AlarmKpi: tr('alarmAnalytics.kpiColumn'), OeeKpi: tr('oee.kpiColumn') }
 const alarmKpiMetrics = ['total', 'annunciated', 'perOperator10Min', 'perOperatorHour', 'peak10Min', 'floodPercent', 'floods', 'avgAckSec', 'medianAckSec', 'avgClearSec', 'medianClearSec', 'chatterEpisodes', 'fleeting', 'standing', 'stale', 'shelvedHours', 'suppressedHours', 'highPercent']
@@ -395,8 +399,18 @@ const emailChannels = computed(() => channels.value.filter(c => c.type === 'Emai
 const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? tr('reportCenterView.area2', [id])
 const summaryRowClass = ({ row }: { row: { summary?: boolean } }) => row.summary ? 'report-summary-row' : ''
 function gapKindLabel(kind: string): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated' } as Record<string, string>)[kind]
+  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as Record<string, string>)[kind]
   return key ? tr(key) : kind
+}
+function effectiveCoverageCaption(current: ReportTableData | ReportCoverageData): string {
+  const coverage: ReportCoverageData | null = 'ratio' in current ? current : current.coverage ?? null
+  const effective = coverage?.effectiveRatio ?? coverage?.ratio ?? 0
+  return tr('reportCenterView.effectiveCoverage', [`${(effective * 100).toFixed(1)}%`])
+}
+function aggregateUpdatedCaption(current: ReportTableData): string {
+  return current.aggregateUpdatedTs
+    ? tr('reportCenterView.aggregateUpdated', [formatTime(current.aggregateUpdatedTs)])
+    : tr('reportCenterView.aggregateUpdatedUnknown')
 }
 function coverageCaption(current: ReportTableData | ReportCoverageData): string {
   const coverage: ReportCoverageData | null = 'ratio' in current ? current : current.coverage ?? null

@@ -85,6 +85,10 @@ public sealed record AlarmActiveItem(int Id, string Source, int? RuleId, int? Ta
 public sealed record AlarmShelveStat(int RuleId, int Count, double Hours);
 public sealed record AlarmRateBucket(long StartTs, int Count);
 
+// 上班遗留统计的口径说明：Truncated=true 时 Count 只覆盖 Scanned 条（StartTs 在 [RangeFromTs, RangeToTs] 内，
+// 边界按 (StartTs, Id) 稳定排序截断），其余更早/更晚的遗留报警未计入；未截断时 Range 为空表示全量口径。
+public sealed record AlarmCarriedOverInfo(int Count, bool Truncated, int Scanned, long? RangeFromTs, long? RangeToTs);
+
 public sealed record AlarmAnalyticsResult(
     long From, long To, long AsOf, double Hours,
     int Total, int Annunciated, int Shelved, int Suppressed, int Chattering,
@@ -101,7 +105,8 @@ public sealed record AlarmAnalyticsResult(
     IReadOnlyList<AlarmBadActor> Top,
     IReadOnlyList<AlarmChatterItem> ChatteringSources,
     IReadOnlyList<AlarmFleetingItem> Fleeting, int FleetingTotal,
-    IReadOnlyList<AlarmConsequentialPair> Consequential);
+    IReadOnlyList<AlarmConsequentialPair> Consequential,
+    AlarmCarriedOverInfo? CarriedOverInfo = null);
 
 public sealed record AlarmRuleConfig(int RuleId, string Name, AlarmLevel Level, int DelaySec, int OffDelaySec, double RecoverDeadband);
 public sealed record AlarmSuggestion(string Kind, string Source, int? RuleId, string Message, string Level, int Severity,
@@ -290,7 +295,8 @@ public static class AlarmAnalytics
             standing, stale, standingDuring, carriedOver,
             shelveCount, R(clipped.Sum(x => x.Ms) / (double)HourMs), shelvedByRule, R(suppressedMs / (double)HourMs),
             priority, top, chatter, fleeting, inWindow.Count(s => IsFleeting(s, th)),
-            Consequential(inWindow, th));
+            Consequential(inWindow, th),
+            new AlarmCarriedOverInfo(carriedOver, false, carriedOver, null, null));
     }
 
     public static AlarmRef Ref(AlarmSample s) => new(s.Id, s.Source, s.RuleId, s.TagId, s.DeviceId, s.Message, s.Level.ToString(), s.StartTs);

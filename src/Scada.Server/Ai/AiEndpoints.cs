@@ -474,6 +474,9 @@ public static class AiEndpoints
             .WithSummary("检索测点目录")
             .WithDescription("Lists tags visible to the caller with name, device, unit and writability. Use this to resolve tag IDs before calling realtime, trends or reports.")
             .Produces<AiTagsResponse>();
+
+        // 现场诊断：本班最久停机 / 报警发生前后 N 分钟 / 这个 SN 为什么判 NG（同样只注册 GET）。
+        AiFieldDiagnosisEndpoints.Map(group);
     }
 
     // 按 ID / 名称 / 设备解析测点。名称匹配大小写不敏感，取精确匹配优先，再退回包含匹配。

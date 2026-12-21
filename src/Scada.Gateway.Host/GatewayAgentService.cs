@@ -11,10 +11,13 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     IGatewayAcquisitionRuntime runtime, GatewayAgentClient client, GatewayCommandRunner commands, GatewayEngineeringRunner engineering, IHostApplicationLifetime lifetime, ILogger<GatewayAgentService> logger) : BackgroundService
 {
     private readonly Guid _instance = Guid.NewGuid();
+    private readonly long _startedTs = ScadaTime.NowMs();
     private GatewaySavedState _saved = null!;
     private GatewaySession? _session;
     private GatewayTelemetryUploader? _uploader;
     private Task<GatewaySavedState>? _applying;
+    private string? _applyingRevision;
+    private bool _applyPreservesConfirmation;
     private CancellationTokenSource? _applyCancellation;
     private Task? _commandTask;
     private CancellationTokenSource? _commandCancellation;
@@ -27,6 +30,9 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private long _leaseDeadline, _heartbeatDue, _configurationDue, _retryDue, _statusDue, _workerRetryDue;
     private bool _checkedConfiguration, _online;
     private string? _error, _lastState;
+    // 最近一次配置应用/启动失败原因、失败候选版本与拒绝重试窗口；以及"保留确认配置启动失败"后的重试时间。
+    private string? _applyFailure, _failedRevision;
+    private long _runtimeRetryDue, _rejectUntil;
     private static long Tick => Environment.TickCount64;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -37,6 +43,9 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
             lease = store.AcquireProcessLease();
             await store.RecoverInterruptedCommandsAsync(lease, stoppingToken);
             _saved = await cache.LoadAsync(stoppingToken);
+            // 已有确认配置时补写一份非敏感快照，升级前预检的目标机兼容性校验依赖它。
+            if (_saved.Confirmed && !_saved.Blocked && _saved.KeyStamp == cache.KeyStamp && _saved.Configuration is not null)
+                await TryWriteConfirmedSnapshotAsync(_saved.Configuration, ScadaTime.NowMs());
             while (!stoppingToken.IsCancellationRequested)
             {
                 await CompleteApplyAsync();
@@ -69,10 +78,10 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
                 }
                 // Offline restart is allowed only after a previously acknowledged installation, with the same key.
                 if (_session is null && _applying is null && runtime.Configuration is null && _saved.Confirmed && !_saved.Blocked
-                    && _saved.KeyStamp == cache.KeyStamp && _saved.Configuration is not null)
+                    && _saved.KeyStamp == cache.KeyStamp && _saved.Configuration is not null && Tick >= _runtimeRetryDue)
                     BeginApply(_saved.Configuration, preserveConfirmation: true, stoppingToken);
                 var spool = await store.StatusAsync(stoppingToken);
-                if (_applying is null && runtime.HasFaultedWorker && spool.PendingBytes < options.MaxPendingBytes * .8 && Tick >= _workerRetryDue)
+                if (_applying is null && runtime.HasFaultedWorker && spool.PendingBytes < options.MaxPendingBytes * options.CapacityWarnRatio && Tick >= _workerRetryDue)
                 { runtime.RetryFaultedWorkers(); _workerRetryDue = Tick + 5000; }
                 await WriteStatusAsync(spool, stoppingToken);
                 await Task.Delay(_online && spool.PendingBatches > 0 ? 1 : 100, stoppingToken);
@@ -125,13 +134,19 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         {
             var spool = await store.StatusAsync(ct);
             var revision = _applying is null && _checkedConfiguration ? runtime.Configuration?.Revision : null;
+            var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: ct);
+            var health = BuildHealth(spool, storage);
+            var reportError = runtime.HasFaultedWorker ? "采集任务异常暂停，待传数据保留" : (_applyFailure is null ? null : Redact(_applyFailure));
             var reply = await client.HeartbeatAsync(_session.SessionId, new(revision, spool.PendingBatches, spool.PendingBytes, spool.OldestTs,
-                runtime.HasFaultedWorker ? "采集任务异常暂停，待传数据保留" : null, revision is null ? [] : SafeStatuses(), GatewayProtocol.AgentCapabilities), ct);
+                reportError, revision is null ? [] : SafeStatuses(), GatewayProtocol.AgentCapabilities, storage, health), ct);
             AcceptSession(reply); _heartbeatDue = Tick + options.HeartbeatIntervalMs;
-            if (revision is not null && (!_saved.Confirmed || _saved.Blocked || _saved.KeyStamp != cache.KeyStamp))
+            if (revision is not null && (!_saved.Confirmed || _saved.Blocked || _saved.KeyStamp != cache.KeyStamp || _saved.Configuration?.Revision != revision))
             {
-                _saved = _saved with { Confirmed = true, Blocked = false, KeyStamp = cache.KeyStamp };
+                // 只有心跳回执（中心核对通过）之后，当前运行的配置才成为"最后一次确认的配置"并覆盖缓存里的旧确认版本。
+                _saved = _saved with { Configuration = runtime.Configuration, Confirmed = true, Blocked = false, KeyStamp = cache.KeyStamp };
                 await cache.SaveAsync(_saved, ct);
+                if (_applyFailure is not null || _failedRevision is not null || _rejectUntil != 0) { _applyFailure = null; _failedRevision = null; _rejectUntil = 0; _runtimeRetryDue = 0; }
+                await TryWriteConfirmedSnapshotAsync(runtime.Configuration!, ScadaTime.NowMs());
             }
         }
         if (_applying is null && Tick >= _configurationDue)
@@ -144,8 +159,18 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
             _checkedConfiguration = true; _configurationDue = Tick + options.ConfigurationPollMs;
             if (configuration is not null)
             {
-                // Stop old acquisition before validating or persisting a newly issued configuration.
-                BeginApply(configuration, preserveConfirmation: false, ct);
+                if (_saved.Configuration?.Revision == configuration.Revision)
+                {
+                    // 中心下发的仍是本地保留的最后一次确认配置：不覆盖确认版本，不当作新配置反复停启。
+                    // 若当前程序暂时启动不了它（典型：升级后驱动加载失败），按重试间隔保留确认状态再试。
+                    if (runtime.Configuration is null && _applying is null && Tick >= _runtimeRetryDue)
+                        BeginApply(configuration, preserveConfirmation: true, ct);
+                }
+                else if (_failedRevision != configuration.Revision || Tick >= _rejectUntil)
+                {
+                    // Stop old acquisition before validating or persisting a newly issued configuration.
+                    BeginApply(configuration, preserveConfirmation: false, ct);
+                }
             }
             else _heartbeatDue = 0;
         }
@@ -212,27 +237,51 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private void BeginApply(GatewayConfiguration configuration, bool preserveConfirmation, CancellationToken ct)
     {
         _applyCancellation?.Dispose(); _applyCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _applyingRevision = configuration.Revision; _applyPreservesConfirmation = preserveConfirmation;
         _applying = ApplyAsync(configuration, preserveConfirmation, _applyCancellation.Token);
     }
     private async Task<GatewaySavedState> ApplyAsync(GatewayConfiguration configuration, bool preserveConfirmation, CancellationToken ct)
     {
         // Revoke offline restart permission before waiting for potentially slow old driver I/O.
-        if (!preserveConfirmation) await cache.SaveAsync(_saved with { Confirmed = false }, ct);
+        // 注意 Configuration（最后一次确认的配置）保持不变：只有新配置启动成功且被中心心跳确认后才覆盖它。
+        if (!preserveConfirmation && _saved.Confirmed) { _saved = _saved with { Confirmed = false }; await cache.SaveAsync(_saved, ct); }
         await StopCommandAsync();
         await StopEngineeringAsync();
         await runtime.StopAsync();
         runtime.Validate(configuration);
-        var saved = _saved with { Configuration = configuration, Confirmed = preserveConfirmation && _saved.Confirmed, KeyStamp = cache.KeyStamp };
-        await cache.SaveAsync(saved, ct);
+        var saved = _saved with { KeyStamp = cache.KeyStamp };
+        if (saved != _saved) await cache.SaveAsync(saved, ct);
         await runtime.StartAsync(configuration, ct);
         return saved;
     }
     private async Task CompleteApplyAsync()
     {
         if (_applying?.IsCompleted != true) return;
-        try { _saved = await _applying; _heartbeatDue = 0; }
-        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or CryptographicException)
-        { await runtime.StopAsync(); _saved = _saved with { Confirmed = false, Blocked = true }; await cache.SaveAsync(_saved, CancellationToken.None); _error = "中心配置无效或无法解密，采集已停止"; }
+        var preserve = _applyPreservesConfirmation;
+        try
+        {
+            _saved = await _applying;
+            _heartbeatDue = 0; _error = null;
+            _applyFailure = null; _failedRevision = null; _rejectUntil = 0; _runtimeRetryDue = 0;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or CryptographicException or InvalidOperationException or NotSupportedException)
+        {
+            await runtime.StopAsync();
+            _applyFailure = Redact(ex.Message); _heartbeatDue = 0;
+            if (preserve)
+            {
+                // 上次确认的配置被当前程序拒绝启动（典型：升级后驱动加载失败）：保留确认状态、未上传队列与命令记录并稍后重试；
+                // 不能记成 Blocked，否则回退旧程序后无法离线冷启动，队列与命令记录也无法继续上传。
+                _runtimeRetryDue = Tick + Math.Max(options.RetryDelayMs * 5, 1000);
+            }
+            else
+            {
+                // 中心新下发的配置无法应用：它已取代旧配置（可能停用了设备），不能继续沿用旧配置采集。
+                _failedRevision = _applyingRevision; _rejectUntil = Tick + Math.Max(options.ConfigurationPollMs * 4, 2000);
+                _saved = _saved with { Confirmed = false, Blocked = true }; await cache.SaveAsync(_saved, CancellationToken.None);
+                _error = "中心配置无效或无法启动，采集已停止";
+            }
+        }
         finally { _applying = null; }
     }
     private async Task BlockAsync(string error)
@@ -241,6 +290,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         // Persist denial before waiting for a driver that may be slow to cancel.
         _saved = _saved with { Confirmed = false, Blocked = true };
         await cache.SaveAsync(_saved, CancellationToken.None); _error = error;
+        _applyFailure = null; _failedRevision = null; _rejectUntil = 0; _runtimeRetryDue = 0;
         await StopCommandAsync();
         await StopEngineeringAsync();
         if (_applying is not null)
@@ -262,19 +312,70 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private string Redact(string? value)
     {
         var result = (value ?? "").Replace(options.Token, "[redacted]", StringComparison.Ordinal);
-        foreach (var item in _saved.Configuration?.Devices ?? [])
+        foreach (var item in (_saved.Configuration?.Devices ?? []).Concat(runtime.Configuration?.Devices ?? []))
             if (!string.IsNullOrEmpty(item.OpcPassword)) result = result.Replace(item.OpcPassword, "[redacted]", StringComparison.Ordinal);
         return result.Length > 1000 ? result[..1000] : result;
     }
     private IReadOnlyList<CollectorDeviceStatus> SafeStatuses() => runtime.Statuses.Select(x => x with { Error = x.Error is null ? null : Redact(x.Error) }).ToArray();
+
+    // 五态各自独立判定：进程活着（能写出状态即持有租约的当前进程）、配置可用、采集有效、上传畅通、允许下发。
+    private GatewayHostHealth BuildHealth(GatewaySpoolStatus spool, GatewayStorageReport? storage)
+    {
+        var configOk = _applying is null && !_saved.Blocked && _saved.Confirmed && _saved.KeyStamp == cache.KeyStamp
+            && _saved.Configuration is not null && (runtime.Configuration is null || runtime.Configuration.Revision == _saved.Configuration.Revision);
+        var running = _applying is null && runtime.Configuration is not null;
+        var faulted = runtime.HasFaultedWorker;
+        var storagePaused = storage?.ActivePause is not null;
+        var acquisitionOk = running && !faulted && !storagePaused;
+        var uploadOk = _online && _session is not null && _uploader is not null && spool.PendingBytes < options.MaxPendingBytes;
+        var commandOk = configOk && acquisitionOk && _online && _session is not null && _checkedConfiguration;
+        var configDetail = configOk ? null
+            : _applying is not null ? "正在应用配置"
+            : _saved.Blocked ? "配置已被阻止，等待中心重新确认"
+            : _saved.Configuration is null ? "尚无经中心确认的配置"
+            : _saved.KeyStamp != cache.KeyStamp ? "网关密钥已变化，等待重新确认配置"
+            : !_saved.Confirmed ? "配置尚未被中心确认"
+            : "当前运行配置与最后一次确认的配置不一致";
+        var acquisitionDetail = acquisitionOk ? null
+            : !running ? (_applyFailure ?? (_applying is not null ? "正在应用配置" : "采集尚未启动"))
+            : faulted ? "设备采集任务启动失败，待传数据保留"
+            : "存储空间不足，采集已暂停";
+        var uploadDetail = uploadOk ? null : !_online || _session is null ? "中心连接暂时不可用，待传数据保留" : "待传队列已满，上传受阻";
+        var commandDetail = commandOk ? null
+            : !configOk ? configDetail
+            : !acquisitionOk ? acquisitionDetail
+            : "中心尚未连接或会话未建立";
+        return new GatewayHostHealth(
+            new(true, $"进程运行中，实例 {_instance:N}"),
+            new(configOk, configDetail),
+            new(acquisitionOk, acquisitionDetail),
+            new(uploadOk, uploadDetail),
+            new(commandOk, commandDetail),
+            ScadaTime.NowMs());
+    }
+
+    private async Task TryWriteConfirmedSnapshotAsync(GatewayConfiguration configuration, long confirmedTs)
+    {
+        try { await GatewayConfirmedSnapshotStore.WriteAsync(options, configuration, confirmedTs, CancellationToken.None); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { logger.LogWarning("写入最后一次确认配置快照失败：{FailureType}", ex.GetType().FullName); }
+    }
+
     private async Task WriteStatusAsync(GatewaySpoolStatus spool, CancellationToken ct)
     {
         if (Tick < _statusDue) return; _statusDue = Tick + 1000;
+        var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: ct);
+        var storagePaused = storage.ActivePause is not null;
         var paused = _applying is null && runtime.HasFaultedWorker;
-        var state = _applying is not null ? "ApplyingConfiguration" : _saved.Blocked ? "Blocked" : paused ? "AcquisitionPaused" : _online ? "Running" : runtime.Configuration is not null ? "OfflineCollecting" : "Connecting";
+        var state = _applying is not null ? "ApplyingConfiguration" : _saved.Blocked ? "Blocked" : storagePaused ? "StoragePaused"
+            : paused ? "AcquisitionPaused" : _applyFailure is not null && runtime.Configuration is null ? "AcquisitionStartFailed"
+            : _online ? "Running" : runtime.Configuration is not null ? "OfflineCollecting" : "Connecting";
         if (state != _lastState) { logger.LogInformation("网关状态：{State}", state); _lastState = state; }
-        var status = new { gatewayId = options.GatewayId, state, revision = runtime.Configuration?.Revision, streamId = spool.StreamId,
+        var health = BuildHealth(spool, storage);
+        var status = new { gatewayId = options.GatewayId, instanceId = _instance, processId = Environment.ProcessId, startedTs = _startedTs,
+            state, revision = runtime.Configuration?.Revision, lastConfirmedRevision = _saved.Configuration?.Revision, streamId = spool.StreamId,
             confirmed = _applying is null && _saved.Confirmed, blocked = _saved.Blocked, centerReachable = _online, acquisitionPaused = paused,
+            storagePaused, capacityLevel = storage.Level, storage, health,
             spool.PendingBatches, spool.PendingBytes, spool.LastAcknowledged, spool.NextSequence,
             devices = _applying is null ? SafeStatuses() : [], engineeringRequestId = _engineeringRequest?.Id, engineeringOperation = _engineeringRequest?.Operation,
             error = _error, updatedTs = ScadaTime.NowMs() };

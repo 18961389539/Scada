@@ -33,12 +33,13 @@ public sealed class HmiLayoutCommandResult
     public string? Message { get; init; }
     public HmiLayout? Layout { get; init; }
     public string Kind { get; init; } = "publish";
+    public string? ManifestFingerprint { get; init; }
 
     public static HmiLayoutCommandResult Failed(HmiLayoutCommandError error, string? message = null, HmiLayout? layout = null) =>
         new() { Error = error, Message = message, Layout = layout };
 
-    public static HmiLayoutCommandResult Ok(HmiLayout layout, bool created = false, string kind = "publish") =>
-        new() { Success = true, Created = created, Layout = layout, Kind = kind };
+    public static HmiLayoutCommandResult Ok(HmiLayout layout, bool created = false, string kind = "publish", string? manifestFingerprint = null) =>
+        new() { Success = true, Created = created, Layout = layout, Kind = kind, ManifestFingerprint = manifestFingerprint };
 }
 
 public sealed class HmiLayoutCommandService
@@ -141,11 +142,14 @@ public sealed class HmiLayoutCommandService
         row.PublishedTs = now;
         row.PublishedBy = actorName;
         var screenRevisions = await LayoutScreenRevisionCapture.CaptureAsync(db, documentJson, cancellationToken);
+        var manifest = await HmiLayoutManifestBuilder.BuildAsync(db, row.Id, name, row.Revision, documentJson, cancellationToken);
         db.HmiLayoutVersions.Add(new HmiLayoutVersion
         {
             LayoutId = row.Id, Revision = row.Revision, Name = name, DocumentJson = documentJson,
             PublishedTs = now, PublishedBy = actorName, Note = note,
-            RestoredFromRevision = targetRevision, Kind = kind, ScreenRevisionsJson = screenRevisions
+            RestoredFromRevision = targetRevision, Kind = kind, ScreenRevisionsJson = screenRevisions,
+            ManifestJson = JsonSerializer.Serialize(manifest, HmiLayoutManifestBuilder.Json),
+            ManifestFingerprint = manifest.Fingerprint
         });
         var action = targetRevision is int from
             ? $"回退运行布局 {name} r{from} → r{row.Revision}：{note}"
@@ -160,7 +164,7 @@ public sealed class HmiLayoutCommandService
         {
             return HmiLayoutCommandResult.Failed(HmiLayoutCommandError.Conflict, ConflictMessage, row);
         }
-        return HmiLayoutCommandResult.Ok(row, kind: kind);
+        return HmiLayoutCommandResult.Ok(row, kind: kind, manifestFingerprint: manifest.Fingerprint);
     }
 
     private static object Snapshot(HmiLayout x) => new

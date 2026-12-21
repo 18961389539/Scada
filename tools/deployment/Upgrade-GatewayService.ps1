@@ -35,16 +35,21 @@ foreach ($name in @('gateway-installation.json', 'gateway-service.json')) {
 $versionRoot = Get-GatewayDirectory $VersionRoot
 Assert-GatewaySeparateDirectories $versionRoot $newProgram
 Assert-GatewaySeparateDirectories $versionRoot $dataPath
+# 升级前目标机兼容性预检：新版本程序在目标机器上校验"最后一次确认的配置"与驱动是否兼容。
+# 不通过时直接拒绝：不停旧服务、不改 SCM、不留快照（旧程序与上次确认的配置、队列原样保留）。
+$precheck = Invoke-GatewayUpgradePrecheck $newProgram $oldManifest.configPath
 
 $snapshot = Join-Path (Join-Path $versionRoot $ServiceName) (Get-Date -Format 'yyyyMMdd-HHmmss')
 $plan = [pscustomobject]@{
     ServiceName = $ServiceName; From = $oldProgram; To = $newProgram; Snapshot = $snapshot
     DataPath = $dataPath; GatewayId = $gatewayId; Start = -not $NoStart; Rehearse = [bool]$Rehearse
+    Precheck = $precheck
     BinaryPath = (Get-GatewayBinaryPath $newProgram (Join-Path $newProgram 'gateway-service.json'))
 }
 if (-not $PSCmdlet.ShouldProcess("$ServiceName : $oldProgram -> $newProgram", '备份当前版本、切换服务启动路径并验证')) { return $plan }
 
 if (-not $Rehearse) { Assert-GatewayAdministrator }
+$serviceStopped = $false
 try {
     # 先留快照再动机器：升级失败时能原路退回，而不是靠现场重新出包。
     Copy-GatewayDirectory $oldProgram $snapshot
@@ -66,7 +71,9 @@ try {
         return $plan
     }
 
-    Stop-GatewayServiceIfRunning $ServiceName | Out-Null
+    $serviceStopped = Stop-GatewayServiceIfRunning $ServiceName
+    # 旧服务尚未真正退出（仍持有进程租约）时不切换，避免新旧两个实例并存；等不到就失败并自动回退。
+    Wait-GatewayLeaseReleased $dataPath 60
 
     $sid = Get-GatewayServiceSid $ServiceName
     foreach ($item in @(Get-ChildItem -LiteralPath $newProgram -Force -Recurse)) { Set-GatewayAcl $item.FullName $sid $false -AdministratorsOwn }
@@ -74,8 +81,10 @@ try {
 
     Set-GatewayServiceBinary $ServiceName $newProgram $newConfig
     if (-not $NoStart) {
+        $switchedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Start-GatewayServiceAndWait $ServiceName
-        Wait-GatewayStatus $dataPath $gatewayId | Out-Null
+        # 只认切换之后新进程写出的状态（updatedTs/startedTs 不早于切换时间且进程活着），旧 status.json 不算数。
+        Wait-GatewayStatus $dataPath $gatewayId 45 $switchedAt | Out-Null
     }
     $plan
 } catch {
@@ -83,8 +92,13 @@ try {
     $rollbackError = $null
     $recovered = $false
     try {
+        if ($serviceStopped) { Wait-GatewayLeaseReleased $dataPath 30 }
         Set-GatewayServiceBinary $ServiceName $oldProgram $oldManifest.configPath
-        if (-not $NoStart) { Start-GatewayServiceAndWait $ServiceName }
+        if (-not $NoStart) {
+            $restoredAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Start-GatewayServiceAndWait $ServiceName
+            Wait-GatewayStatus $dataPath $gatewayId 45 $restoredAt | Out-Null
+        }
         $recovered = $true
     } catch { $rollbackError = $_.Exception.Message }
 

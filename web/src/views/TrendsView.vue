@@ -52,6 +52,7 @@
       <p v-if="resolution || totalPoints" class="trend-meta tiny muted" role="status">
         <span v-if="resolution" data-test="trend-source">{{ $t('trendsView.source', [resolutionLabel]) }}</span>
         <span v-if="totalPoints" data-test="point-count">{{ $t('trendsView.pointCount', [totalPoints, series.length]) }}</span>
+        <span v-if="chartModel.pixelSampled" data-test="trend-pixel-sampled">{{ $t('trendsView.pixelSampled', [chartModel.pixelOriginal, chartModel.pixelKept]) }}</span>
         <span v-if="isAggregated && hasData" data-test="trend-granularity">{{ granularityNote }}</span>
       </p>
       <p v-if="displayedQuery" id="trend-result-context" class="trend-result-context muted tiny" role="status" data-test="trend-result-context">{{ $t('trendsView.resultContext', [formatTime(displayedQuery.from), formatTime(displayedQuery.to), displayedQuery.tagIds.length]) }}</p>
@@ -59,7 +60,7 @@
       <p v-if="hasData" class="tiny muted" data-test="trend-line-style-note">{{ $t('trendsView.lineStyleNote') }}</p>
       <p v-if="alarmMarks.length" class="tiny muted" data-test="trend-alarm-marks">{{ $t('trendsUx.alarmMarks') }}</p>
 
-      <div class="chart-wrap">
+      <div class="chart-wrap" :data-presence="pagePresence">
         <div ref="chartRef" class="chart-box" :style="{ height: `${chartModel.height}px` }" role="img" :aria-describedby="displayedQuery ? 'trend-result-context' : undefined" :aria-label="chartDescription" data-test="trend-chart" />
         <div v-if="emptyHint" class="chart-empty" data-test="chart-empty">
           <el-empty :description="emptyHint" :image-size="80">
@@ -170,6 +171,7 @@
         :display-from="displayFrom"
         :display-to="displayTo"
         :gaps="analysisGaps"
+        :holds="analysisHolds"
       />
       <TrendDriftPanel
         v-model="driftOpen"
@@ -192,6 +194,7 @@ import type { AlarmEvent, Device, HistoryAnalysisResult, HistoryGap, HistoryPoin
 import { exportCsv, formatTime, levelLabel, levelType, qualityLabels } from '../utils'
 import { formatValue } from '../utils'
 import { usePolling } from '../composables/usePolling'
+import { derivePagePresence, isForbiddenError, useBrowserOnline } from '../composables/pagePresence'
 import { tr } from '../i18n'
 import { chartPalette, onThemeChanged } from '../theme'
 import { positiveQueryId } from '../nav/query'
@@ -225,6 +228,8 @@ const downsampled = ref(false)
 const series = ref<HistorySeries[]>([])
 const historyGaps = ref<HistoryGap[]>([])
 const chartRef = ref<HTMLDivElement>()
+// 图表容器实际像素宽度：按像素保峰降采样依赖它，窗口缩放/侧栏收起时由 ResizeObserver 更新。
+const chartWidth = ref(0)
 let chart: echarts.ECharts | null = null
 // 预置范围高亮：点了哪个按钮一眼可见；手动改日期后取消高亮
 const activePreset = ref<number | null>(initialPreset)
@@ -232,6 +237,13 @@ const autoRefresh = ref(false)
 // 是否已执行过查询：区分「还没查」和「查了但没数据」，空状态文案不同
 const queried = ref(false)
 const queryError = ref('')
+const queryErrorForbidden = ref(false)
+const backgroundRefreshing = ref(false)
+const backgroundError = ref('')
+// 浏览器恢复联网后自动补拉（失败过或条件已变时才需要），筛选条件和时间范围始终保留在 URL/控件里。
+const online = useBrowserOnline(() => {
+  if (!disposed && selectedTags.value.length && (queryError.value || backgroundError.value || pendingConditions.value)) void query(false, hasData.value)
+})
 const catalogError = ref('')
 const catalogLoading = ref(false)
 const contextError = ref('')
@@ -248,6 +260,7 @@ const displayTo = computed(() => displayedQuery.value?.to ?? to.value)
 
 const analysis = ref<HistoryAnalysisResult | null>(null)
 const analysisGaps = computed(() => analysis.value?.gaps ?? historyGaps.value)
+const analysisHolds = computed(() => analysis.value?.holds ?? [])
 const analysisLoading = ref(false)
 const analysisError = ref('')
 const cursorTs = ref(from.value)
@@ -297,9 +310,9 @@ const canViewAlarms = computed(() => visibleNavItems(auth.user).some(item => ite
 const themeVersion = ref(0)
 const chartModel = computed(() => {
   void themeVersion.value
-  return buildTrendChart(chartTraces.value, { gaps: historyGaps.value, 
+  return buildTrendChart(chartTraces.value, { gaps: historyGaps.value,
     from: displayFrom.value, to: displayTo.value, resolution: resolution.value, palette: chartPalette(), labels: valueLabels,
-    marks: alarmMarks.value
+    marks: alarmMarks.value, pixelWidth: chartWidth.value || undefined
   })
 })
 const hasBooleanTraces = computed(() => chartTraces.value.some(trace => trace.isBoolean && trace.points.length))
@@ -312,7 +325,10 @@ const unarchivedSelected = computed(() => selectedTagRows.value.filter(tag => ta
 const pageIssues = computed<PageIssue[]>(() => {
   const issues: PageIssue[] = []
   if (catalogError.value) issues.push({ id: 'catalog', test: 'trend-catalog-error', level: 'error', message: catalogError.value, action: tr('common.retry'), actionTest: 'trend-catalog-retry' })
-  if (queryError.value) issues.push({ id: 'query', test: 'trend-query-error', level: 'error', message: queryError.value, action: tr('common.retry'), actionTest: 'trend-query-retry' })
+  if (!online.value && hasData.value) issues.push({ id: 'offline', test: 'trend-offline', level: 'warning', message: tr('pageState.offline') })
+  if (backgroundRefreshing.value && hasData.value) issues.push({ id: 'refreshing', test: 'trend-refreshing', level: 'info', message: tr('pageState.refreshing') })
+  if (backgroundError.value && hasData.value) issues.push({ id: 'background', test: 'trend-stale', level: 'warning', message: tr('pageState.stale'), detail: backgroundError.value, action: tr('common.retry'), actionTest: 'trend-stale-retry' })
+  if (queryError.value) issues.push({ id: 'query', test: 'trend-query-error', level: 'error', message: queryError.value, detail: hasData.value ? tr('pageState.staleRefresh') : undefined, action: tr('common.retry'), actionTest: 'trend-query-retry' })
   if (contextError.value) issues.push({ id: 'context', test: 'trend-context-error', level: 'warning', message: contextError.value })
   if (pendingConditions.value) issues.push({ id: 'pending', test: 'trend-pending-conditions', level: 'warning', message: tr('trendsView.conditionsChanged') })
   if (hasAggregatedBooleans.value) issues.push({ id: 'boolean', test: 'trend-boolean-aggregate', level: 'warning', message: tr('trendsView.aggregateBooleanHint') })
@@ -324,9 +340,19 @@ const pageIssues = computed<PageIssue[]>(() => {
 })
 function onStatusAction(id: string): void {
   if (id === 'catalog') void loadCatalog()
-  if (id === 'query') void query()
+  if (id === 'query' || id === 'background' || id === 'offline') void query()
   if (id === 'unarchived') void router.push('/config/tags')
 }
+// 统一存在态：未授权 / 首次加载 / 无数据失败 / 失联 / 过期 / 后台刷新 / 空 / 正常。
+const pagePresence = computed(() => derivePagePresence({
+  loading: loading.value,
+  refreshing: backgroundRefreshing.value,
+  hasData: hasData.value,
+  error: queryError.value || undefined,
+  forbidden: queryErrorForbidden.value,
+  stale: (!!backgroundError.value || !!queryError.value) && hasData.value,
+  disconnected: !online.value
+}))
 const chartDescription = computed(() => [tr('model.lineChart'), ...chartModel.value.tracks.map(track => track.label)].join(' · '))
 
 // 最近使用测点：上千点位的站点里，靠全量下拉翻找太慢；按用户记在本机，不进服务端配置
@@ -395,6 +421,7 @@ const playStep = computed(() => Math.max(1, Math.round((displayTo.value - displa
 const emptyHint = computed(() => {
   if (loading.value) return ''
   if (catalogError.value && !catalogLoaded) return catalogError.value
+  if (queryErrorForbidden.value && totalPoints.value === 0) return tr('pageState.forbidden')
   if (queryError.value && totalPoints.value === 0) return queryError.value
   if (contextError.value && selectedTags.value.length === 0) return contextError.value
   if (selectedTags.value.length === 0) return tr('trendsView.selectTagFirst')
@@ -524,7 +551,7 @@ function compactTime(ts: number, base: number): string {
 }
 
 function gapKindLabel(kind: HistoryGap['kind']): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated' } as const)[kind]
+  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as const)[kind]
   return key ? tr(key) : kind
 }
 
@@ -744,6 +771,7 @@ function onRangeChange(): void {
 function invalidateQuery(): void {
   querySeq++
   loading.value = false
+  backgroundRefreshing.value = false
   analysisLoading.value = false
   playing.value = false
 }
@@ -762,6 +790,8 @@ function clearResults(): void {
   displayedQuery.value = null
   queried.value = false
   queryError.value = ''
+  queryErrorForbidden.value = false
+  backgroundError.value = ''
   compareEnabled.value = false
   compareA.value = null
   clearRawSelection()
@@ -804,7 +834,14 @@ async function query(resetPlayback = true, background = false): Promise<void> {
   }
   const requestKey = conditionKey.value
   const seq = ++querySeq
-  loading.value = true
+  // 后台自动刷新不点亮全页 loading、不清空已有曲线；失败进入「过期」提示而不是把图变成错误页。
+  if (background) {
+    backgroundRefreshing.value = true
+  } else {
+    loading.value = true
+    backgroundRefreshing.value = false
+    backgroundError.value = ''
+  }
   analysisLoading.value = false
   if (resetPlayback) playing.value = false
   if (!background) queryError.value = ''
@@ -812,6 +849,8 @@ async function query(resetPlayback = true, background = false): Promise<void> {
     const result = await historyApi.query(requestTags, requestFrom, requestTo)
     if (seq !== querySeq) return
     queryError.value = ''
+    queryErrorForbidden.value = false
+    backgroundError.value = ''
     analysis.value = null
     analysisError.value = ''
     queried.value = true
@@ -837,10 +876,19 @@ async function query(resetPlayback = true, background = false): Promise<void> {
     if (requestTags.length <= 20 && requestTo - requestFrom <= 24 * 3600_000) void loadAnalysis(seq, requestTags, requestFrom, requestTo)
   } catch (error) {
     if (seq === querySeq) {
-      queryError.value = errorMessage(error, tr('trendsView.queryFailed'))
+      const message = errorMessage(error, tr('trendsView.queryFailed'))
+      if (background && hasData.value) {
+        backgroundError.value = message
+      } else {
+        queryError.value = message
+        queryErrorForbidden.value = isForbiddenError(error)
+      }
     }
   } finally {
-    if (seq === querySeq) loading.value = false
+    if (seq === querySeq) {
+      loading.value = false
+      backgroundRefreshing.value = false
+    }
   }
 }
 
@@ -940,7 +988,7 @@ async function loadAnalysis(seq: number, tagIds: number[], requestFrom: number, 
 
 // 自动刷新：默认关闭，避免后台页面持续查询；间隔 30s（实时页为 10s，两者不同）
 const autoPolling = usePolling(() => query(false, true), 30000, {
-  enabled: () => autoRefresh.value && !loading.value && !pendingConditions.value && selectedTags.value.length > 0
+  enabled: () => autoRefresh.value && !loading.value && !backgroundRefreshing.value && !pendingConditions.value && selectedTags.value.length > 0
 })
 // 刚打开开关时立刻补一次，不必等满 30s
 watch(autoRefresh, (on) => { if (on) void autoPolling.run() })
@@ -1089,8 +1137,15 @@ function exportData(): void {
   )
 }
 
+let chartWidthObserver: ResizeObserver | undefined
 function resize(): void {
-  chart?.resize()
+  if (!chart) return
+  const width = chartRef.value?.clientWidth ?? 0
+  const changed = width > 0 && Math.abs(width - chartWidth.value) >= 8
+  if (changed) chartWidth.value = width
+  chart.resize()
+  // 宽度变化会改变按像素降采样的分桶，需要按新配置重绘一次。
+  if (changed && hasData.value) render()
 }
 
 function parseTagIds(value: unknown): number[] {
@@ -1200,6 +1255,11 @@ onMounted(async () => {
     chart.on('brushEnd', onBrushEnd)
     chart.getZr().on('click', onChartClick)
     window.addEventListener('resize', resize)
+    chartWidth.value = chartRef.value.clientWidth
+    if (typeof ResizeObserver !== 'undefined') {
+      chartWidthObserver = new ResizeObserver(() => resize())
+      chartWidthObserver.observe(chartRef.value)
+    }
   }
   disposeTheme = onThemeChanged(() => {
     themeVersion.value++
@@ -1215,6 +1275,7 @@ onBeforeUnmount(() => {
   disposeTheme?.()
   invalidateQuery()
   window.removeEventListener('resize', resize)
+  chartWidthObserver?.disconnect()
   if (playTimer !== undefined) window.clearInterval(playTimer)
   chart?.off('click', onMarkClick)
   chart?.off('brushEnd', onBrushEnd)

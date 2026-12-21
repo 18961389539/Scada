@@ -39,6 +39,7 @@ public static class RuntimeCleanupHooks
         {
             await db.CalcJobStates.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
             await db.CalcJobSnapshots.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
+            await db.CalcJobExecutions.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
         });
 
         RuntimeCleanupCatalog.Register("ControlLockoutOnDelete:Tag", (db, ids, ct) =>
@@ -62,6 +63,8 @@ public static class RuntimeCleanupHooks
         {
             await db.GatewayStreams.Where(x => ids.Contains(x.GatewayId)).ExecuteDeleteAsync(ct);
             await db.GatewayArchiveCursors.Where(x => ids.Contains(x.GatewayId)).ExecuteDeleteAsync(ct);
+            await db.GatewayBatchTraces.Where(x => ids.Contains(x.GatewayId)).ExecuteDeleteAsync(ct);
+            await db.GatewayStorageReports.Where(x => ids.Contains(x.GatewayId)).ExecuteDeleteAsync(ct);
         });
 
         RuntimeCleanupCatalog.Register("GatewayDeviceAlarms:Device", (db, ids, ct) =>

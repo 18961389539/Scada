@@ -10,6 +10,7 @@ using Scada.Engine.Oee;
 using Scada.Engine.Reports;
 using Scada.Engine.Traceability;
 using Scada.Server.Endpoints;
+using Scada.Server.Services;
 using static Scada.Server.Mcp.McpArgs;
 
 namespace Scada.Server.Mcp;
@@ -22,7 +23,8 @@ public sealed class McpProductionQueryTools(
     IDbContextFactory<RuntimeDbContext> runtimeFactory,
     OeeService oee,
     ReportService reports,
-    McpQueryBudget queryBudget)
+    McpQueryBudget queryBudget,
+    QueryConcurrencyBudget mesBudget)
 {
     [McpServerTool(Name = "list_production_catalog", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
     [Description("Discover production line, product or shift IDs/names across all areas. kind is lines, products or shifts. Pages contain at most 100 records.")]
@@ -50,7 +52,7 @@ public sealed class McpProductionQueryTools(
     {
         var ids = ValidateLineIds(lineIds);
         ValidateWindow(from, to);
-        return await queryBudget.RunAsync(async ct =>
+        return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             await RequireLinesAsync(db, ids, ct);
@@ -73,7 +75,7 @@ public sealed class McpProductionQueryTools(
                 },
                 Trend = result.Trend.Take(100).ToArray()
             }, truncated);
-        }, cancellationToken);
+        }, budgetCt), cancellationToken);
     }
 
     [McpServerTool(Name = "query_downtimes", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
@@ -84,16 +86,19 @@ public sealed class McpProductionQueryTools(
         var ids = ValidateLineIds(lineIds);
         ValidateWindow(from, to);
         ValidateCursor(beforeId, limit);
-        await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-        await RequireLinesAsync(db, ids, cancellationToken);
-        var query = runtime.DowntimeEvents.AsNoTracking().Where(x => ids.Contains(x.LineId) && x.StartTs < to && (x.EndTs == null || x.EndTs > from));
-        if (confirmed is not null) query = query.Where(x => x.Confirmed == confirmed);
-        if (beforeId is not null) query = query.Where(x => x.Id < beforeId);
-        var rows = await query.OrderByDescending(x => x.Id).Take(limit + 1)
-            .Select(x => new McpDowntime(x.Id, x.LineId, x.StartTs, x.EndTs, x.ReasonId, x.State, x.Source, x.Note, x.Confirmed))
-            .ToListAsync(cancellationToken);
-        return new(rows.Take(limit).ToArray(), rows.Count > limit ? rows[limit - 1].Id : null);
+        return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            await RequireLinesAsync(db, ids, ct);
+            var query = runtime.DowntimeEvents.AsNoTracking().Where(x => ids.Contains(x.LineId) && x.StartTs < to && (x.EndTs == null || x.EndTs > from));
+            if (confirmed is not null) query = query.Where(x => x.Confirmed == confirmed);
+            if (beforeId is not null) query = query.Where(x => x.Id < beforeId);
+            var rows = await query.OrderByDescending(x => x.Id).Take(limit + 1)
+                .Select(x => new McpDowntime(x.Id, x.LineId, x.StartTs, x.EndTs, x.ReasonId, x.State, x.Source, x.Note, x.Confirmed))
+                .ToListAsync(ct);
+            return new McpRecordPage<McpDowntime>(rows.Take(limit).ToArray(), rows.Count > limit ? rows[limit - 1].Id : null);
+        }, budgetCt), cancellationToken);
     }
 
     [McpServerTool(Name = "query_traceability", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
@@ -106,26 +111,29 @@ public sealed class McpProductionQueryTools(
         ValidateCursor(beforeId, limit);
         if (limit > 50 || sn?.Length > 200 || jobId is <= 0 || outcome is not null && !Enum.IsDefined(outcome.Value))
             throw new McpException("Traceability requires limit 1-50, SN up to 200 characters, positive job ID and a valid outcome.");
-        await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
-        var query = runtime.TraceabilityRecords.AsNoTracking().Where(x => x.Ts >= from && x.Ts <= to);
-        if (!string.IsNullOrWhiteSpace(sn)) query = query.Where(x => x.Sn == sn.Trim());
-        if (jobId is not null) query = query.Where(x => x.JobId == jobId);
-        if (outcome is not null) query = query.Where(x => x.Outcome == outcome);
-        if (!includeSimulated) query = query.Where(x => !x.Simulated);
-        if (beforeId is not null) query = query.Where(x => x.Id < beforeId);
-        var rows = await query.OrderByDescending(x => x.Id).Take(limit + 1)
-            .Select(x => new { x.Id, x.JobId, x.JobName, x.Sn, x.Ts, x.Acknowledged, x.Outcome, x.Simulated,
-                Values = x.ValuesJson.Length <= 65536 ? x.ValuesJson : null }).ToListAsync(cancellationToken);
-        var items = rows.Take(limit).Select(x =>
+        return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
-            var values = ReadStoredJson<List<TraceabilityValue>>(x.Values, "Traceability values");
-            if (values.Count > 100 || values.Any(value => value is null || !double.IsFinite(value.Value)))
-                throw new McpException("Traceability values exceed 100 fields or contain invalid data.");
-            return new TraceabilityRecordResponse(x.Id, x.JobId, x.JobName, x.Sn,
-                DateTimeOffset.FromUnixTimeMilliseconds(x.Ts), null, x.Acknowledged, x.Outcome, values, x.Simulated);
-        }).ToArray();
-        return new(items, rows.Count > limit ? rows[limit - 1].Id : null);
+            await using var db = await factory.CreateDbContextAsync(ct);
+            await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var query = runtime.TraceabilityRecords.AsNoTracking().Where(x => x.Ts >= from && x.Ts <= to);
+            if (!string.IsNullOrWhiteSpace(sn)) query = query.Where(x => x.Sn == sn.Trim());
+            if (jobId is not null) query = query.Where(x => x.JobId == jobId);
+            if (outcome is not null) query = query.Where(x => x.Outcome == outcome);
+            if (!includeSimulated) query = query.Where(x => !x.Simulated);
+            if (beforeId is not null) query = query.Where(x => x.Id < beforeId);
+            var rows = await query.OrderByDescending(x => x.Id).Take(limit + 1)
+                .Select(x => new { x.Id, x.JobId, x.JobName, x.Sn, x.Ts, x.Acknowledged, x.Outcome, x.Simulated,
+                    Values = x.ValuesJson.Length <= 65536 ? x.ValuesJson : null }).ToListAsync(ct);
+            var items = rows.Take(limit).Select(x =>
+            {
+                var values = ReadStoredJson<List<TraceabilityValue>>(x.Values, "Traceability values");
+                if (values.Count > 100 || values.Any(value => value is null || !double.IsFinite(value.Value)))
+                    throw new McpException("Traceability values exceed 100 fields or contain invalid data.");
+                return new TraceabilityRecordResponse(x.Id, x.JobId, x.JobName, x.Sn,
+                    DateTimeOffset.FromUnixTimeMilliseconds(x.Ts), null, x.Acknowledged, x.Outcome, values, x.Simulated);
+            }).ToArray();
+            return new McpRecordPage<TraceabilityRecordResponse>(items, rows.Count > limit ? rows[limit - 1].Id : null);
+        }, budgetCt), cancellationToken);
     }
 
     [McpServerTool(Name = "query_report", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]
@@ -136,12 +144,12 @@ public sealed class McpProductionQueryTools(
         if (type is not ("daily" or "monthly")) throw new McpException("type must be daily or monthly.");
         ValidateWindow(from, to, type == "daily" ? 1 : 31);
         var ids = ValidateIds(tagIds, 10);
-        return await queryBudget.RunAsync(async ct =>
+        return await queryBudget.RunAsync(budgetCt => mesBudget.RunAsync(QueryBudgetLane.Mes, async ct =>
         {
             await factory.RequireTagsAsync(ids, ct);
             var result = await reports.BuildStoredAsync(type, ids, from, to, ct);
             return new McpStoredReport(result, "stored_hourly_aggregates", false, ids.Except(result.Series.Select(x => x.TagId)).ToArray());
-        }, cancellationToken);
+        }, budgetCt), cancellationToken);
     }
 
     [McpServerTool(Name = "list_report_runs", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true)]

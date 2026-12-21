@@ -45,6 +45,7 @@ internal sealed class SupervisorContext : ApplicationContext
         _menu.Items.Add("设置…", null, (_, _) => OpenSettingsFromTray());
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("打开日志目录", null, (_, _) => OpenLogsDirectory());
+        _menu.Items.Add("导出诊断清单…", null, (_, _) => ExportDiagnostics());
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("退出", null, (_, _) => ConfirmExit());
 
@@ -176,6 +177,14 @@ internal sealed class SupervisorContext : ApplicationContext
         }
 
         var delay = _restartPolicy.RecordCrash(DateTime.UtcNow, runDuration);
+        DesktopRuntimeStatusStore.Update(_paths.RuntimeStatusFile, status =>
+        {
+            if (string.IsNullOrWhiteSpace(status.FailureCode))
+            {
+                status.FailureCode = FailureCodes.StartupFailed;
+                status.FailureReason = $"画面进程异常退出（退出码 {code}）";
+            }
+        });
         StopClient(restartAfter: false, settingsAfter: false);
         if (delay is null)
         {
@@ -336,13 +345,58 @@ internal sealed class SupervisorContext : ApplicationContext
     {
         if (_webViewWarningShown) return;
         _webViewWarningShown = true;
+        var info = WebViewRuntimeCheck.Probe();
+        DesktopRuntimeStatusStore.Update(_paths.RuntimeStatusFile, status =>
+        {
+            status.FailureCode = FailureCodes.WebViewMissing;
+            status.FailureReason = string.IsNullOrWhiteSpace(info.Error) ? "未检测到 WebView2 Runtime" : info.Error;
+            if (string.IsNullOrWhiteSpace(info.Version)) status.WebView2Version = null;
+        });
         var result = MessageBox.Show(
-            "本机未安装 Microsoft Edge WebView2 Runtime，无法显示组态画面。\n\n是否打开官方下载页面？",
+            WebViewRuntimeCheck.MissingMessage(info) + "\n\n是否打开官方下载页面？",
             "SCADA 桌面客户端",
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning);
         if (result == DialogResult.Yes) OpenUrl(WebViewRuntimeCheck.DownloadUrl);
         Balloon("缺少 WebView2 Runtime，安装后可在托盘中重新启动画面。", ToolTipIcon.Error);
+    }
+
+    private void ExportDiagnostics()
+    {
+        try
+        {
+            var loaded = _store.Load(out var userError);
+            var machine = new MachineSettingsStore(_paths.MachineSettingsFile).Load(out var machineError);
+            var managedAutostart = InstallManifestStore.IsManagedAutostart(_paths);
+            var resolved = DesktopConfigResolver.Resolve(loaded, machine, managedAutostart);
+            var manifest = DesktopDiagnostics.Capture(_paths, resolved?.Settings ?? _settings, resolved?.Error ?? userError ?? machineError);
+            var path = DesktopDiagnostics.Export(manifest, _paths.DiagnosticsDirectory);
+            DesktopLogger.Info("诊断清单已导出：" + path);
+            var result = MessageBox.Show(
+                "诊断清单已导出：\n" + path + "\n\n" + DesktopDiagnostics.FormatSummary(manifest) + "\n\n是否打开所在文件夹？",
+                "SCADA 桌面客户端",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (result == DialogResult.Yes) OpenDirectory(_paths.DiagnosticsDirectory);
+        }
+        catch (Exception exception)
+        {
+            DesktopLogger.Error("导出诊断清单失败", exception);
+            MessageBox.Show("导出诊断清单失败：" + exception.Message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private static void OpenDirectory(string directory)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            Process.Start(new ProcessStartInfo { FileName = directory, UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            DesktopLogger.Warn("打开目录失败：" + exception.Message);
+        }
     }
 
     private void OpenLogsDirectory()

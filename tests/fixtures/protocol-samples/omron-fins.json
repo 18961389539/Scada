@@ -1,0 +1,55 @@
+{
+  "family": "omron-fins",
+  "note": "脱敏样本：欧姆龙 FINS 帧（UDP/TCP 共用的 FINS 负载）与 FINS/TCP 握手/封装，节点号与值为合成数据。",
+  "samples": [
+    {
+      "id": "read-dm100-2words",
+      "protocol": "OmronFins",
+      "description": "Memory Area Read 读 DM100 起 2 个字（0x1234、0xABCD），路由 0/1/0 ↔ 0/10/0，SID=1。",
+      "route": { "destNetwork": 0, "destNode": 1, "destUnit": 0, "sourceNetwork": 0, "sourceNode": 10, "sourceUnit": 0 },
+      "sid": 1,
+      "operation": "read",
+      "address": "DM100",
+      "count": 2,
+      "request": "80 00 02 00 01 00 00 0A 00 01 01 01 82 00 64 00 00 02",
+      "response": "C0 00 02 00 0A 00 00 01 00 01 01 01 00 00 12 34 AB CD",
+      "expect": {
+        "words": [4660, 43981],
+        "values": [
+          { "wordIndex": 0, "raw": 4660, "scale": 0.1, "engineering": 466.0 },
+          { "wordIndex": 1, "raw": 43981, "scale": 0.1, "engineering": 4398.1 }
+        ]
+      }
+    },
+    {
+      "id": "read-end-code-1103",
+      "protocol": "OmronFins",
+      "description": "PLC 返回结束代码 0x1103（地址超出范围），应抛 FinsEndCodeException。",
+      "route": { "destNetwork": 0, "destNode": 1, "destUnit": 0, "sourceNetwork": 0, "sourceNode": 10, "sourceUnit": 0 },
+      "sid": 1,
+      "operation": "read",
+      "address": "DM100",
+      "count": 1,
+      "response": "C0 00 02 00 0A 00 00 01 00 01 01 01 11 03",
+      "expect": { "endCode": 4355, "errorContains": "地址超出范围" }
+    },
+    {
+      "id": "tcp-handshake-client-node-1",
+      "protocol": "OmronFins",
+      "description": "FINS/TCP 握手请求：客户端节点号 1。",
+      "operation": "handshake",
+      "clientNode": 1,
+      "request": "46 49 4E 53 00 00 00 0C 00 00 00 00 00 00 00 00 00 00 00 01",
+      "expect": { "tcpCommand": 0, "tcpError": 0 }
+    },
+    {
+      "id": "tcp-wrap-read-request",
+      "protocol": "OmronFins",
+      "description": "把 read-dm100-2words 的 FINS 请求包进 FINS/TCP 帧：命令 2，长度 8 + 18 = 26。",
+      "operation": "wrap",
+      "finsRequest": "80 00 02 00 01 00 00 0A 00 01 01 01 82 00 64 00 00 02",
+      "request": "46 49 4E 53 00 00 00 1A 00 00 00 02 00 00 00 00 80 00 02 00 01 00 00 0A 00 01 01 01 82 00 64 00 00 02",
+      "expect": { "tcpCommand": 2, "tcpError": 0 }
+    }
+  ]
+}

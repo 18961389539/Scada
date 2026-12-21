@@ -9,6 +9,8 @@ public interface IFactoryCalendar
     string? ConfiguredId { get; }
     TimeZoneInfo Zone { get; }
     int Version { get; }
+    /// <summary>持久化的日历版本（随工厂日历写入递增），跨午夜班次结算固定该版本以便重算一致。</summary>
+    long CalendarVersion { get; }
     event Action? Changed;
     void Refresh();
 }

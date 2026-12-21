@@ -133,11 +133,12 @@
 
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
 
-      <div v-if="tab === 'shelved'" class="alarm-table-wrap" role="region" :aria-label="$t('alarmWorkbench.table')" :aria-busy="loading" data-test="alarm-table-region">
+      <div v-if="tab === 'shelved'" class="alarm-table-wrap" role="region" :aria-label="$t('alarmWorkbench.table')" :aria-busy="loading" :data-presence="pagePresence" data-test="alarm-table-region">
       <el-table v-loading="loading" :data="shelves" size="small" height="100%" scrollbar-always-on :scrollbar-tabindex="0">
         <template #empty>
-          <PageState v-if="loading" state="loading" compact />
-          <PageState v-else-if="loadError && !shelves.length" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="reload()" />
+          <PageState v-if="pagePresence === 'loading'" state="loading" compact />
+          <PageState v-else-if="pagePresence === 'forbidden'" state="forbidden" compact />
+          <PageState v-else-if="pagePresence === 'error'" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="reload()" />
           <PageState v-else state="empty" :description="$t('alarmsView.noShelvedAlarms')" compact />
         </template>
         <el-table-column :label="$t('alarmListReview.source')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ shelfSource(row) }}</template></el-table-column>
@@ -158,7 +159,7 @@
       </el-table>
       </div>
 
-      <div v-else class="alarm-table-wrap alarm-desktop-table" role="region" :aria-label="$t('alarmWorkbench.table')" :aria-busy="loading" data-test="alarm-table-region">
+      <div v-else class="alarm-table-wrap alarm-desktop-table" role="region" :aria-label="$t('alarmWorkbench.table')" :aria-busy="loading" :data-presence="pagePresence" data-test="alarm-table-region">
       <el-table
         ref="tableRef"
         v-loading="loading"
@@ -172,7 +173,11 @@
         @selection-change="onSelectionChange"
       >
         <template #empty>
-          <PageState v-if="loadError" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="reload()" />
+          <PageState v-if="pagePresence === 'loading'" state="loading" compact />
+          <PageState v-else-if="pagePresence === 'forbidden'" state="forbidden" compact />
+          <PageState v-else-if="pagePresence === 'error'" state="error" :description="loadError" :retry-text="$t('common.retry')" compact @retry="reload()" />
+          <PageState v-else-if="pagePresence === 'disconnected'" state="disconnected" :retry-text="$t('common.retry')" compact @retry="reload()" />
+          <PageState v-else-if="pagePresence === 'stale'" state="stale" compact />
           <PageState v-else state="empty" :description="emptyText" compact>
             <el-button v-if="hasFilters" link type="primary" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>
           </PageState>
@@ -416,7 +421,7 @@ import AlarmAckDialog from '../components/AlarmAckDialog.vue'
 import AlarmBatchResult from '../components/AlarmBatchResult.vue'
 import AlarmIncidentDrawer from '../components/AlarmIncidentDrawer.vue'
 import { useAlarmsView } from '../composables/useAlarmsView'
-const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, simulatedFilter, liveSort, route, clearTagFilter, pageIssues, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, ackPaused, ackResuming, resumePausedAck, dismissAckPaused, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
+const { auth, canAck, alarmSource, trendQuery, alarmValueText, canAckAlarm, tab, alarms, livePageSize, livePage, liveTotal, historyPage, historyPageSize, historyTotal, shelves, summary, loading, loadError, ackError, keyword, stateFilter, simulatedFilter, liveSort, route, clearTagFilter, pageIssues, pagePresence, onStatusAction, historyRange, ackDialog, shelveDialog, timeline, timelineAlarm, timelineVisible, timelineLoading, timelineError, shelveError, batchRunning, batchProgress, tableRef, keywordInputRef, levelOptions, levelFilter, categoryFilter, rangePreset, loadedHistoryRange, historyRangeDirty, batchOutcome, batchCancel, stateLabel, hasFilters, emptyText, canSelectAlarm, selectableAlarms, visibleAckable, filtersOpen, rowMenuId, pendingNotice, silenceUntil, screenPicker, screenMatches, pickedScreenId, selectedAckable, retryRows, clearSelection, resetFilters, onSelectionChange, batchAck, confirmAndAck, applyRangePreset, rowClass, chooseRowAction, shelfSource, shelfRemaining, openAlarmScreen, goScreen, locateFirstOut, duration, applyPendingPush, searchHistory, onLivePageChange, onLiveSizeChange, onHistoryPageChange, onHistorySizeChange, onTabChange, ackVisible, silenceAnnunciators, reload, ackPaused, ackResuming, resumePausedAck, dismissAckPaused, openAck, openNote, submitAck, openShelve, submitShelve, unshelve, openTimeline, retryTimeline, ref, alarmActionLabels, alarmCategoryLabels, alarmMessage, alarmStateLabels, alarmStateType, formatTime, levelLabel, levelType, localizedText, can, openShortcutHelp } = useAlarmsView()
 // 窄屏筛选展开状态只影响显示，不进入地址栏；选完状态后自动收起
 const statesExpanded = ref(false)
 const incidentOpen = ref(false)

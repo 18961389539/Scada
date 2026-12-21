@@ -487,7 +487,7 @@
               <template #label><FieldLabel :label="$t('screenDesignerView.decimals')" :help="$t('screenDesignerView.helpDecimals')" /></template>
               <el-input-number v-model="selected.decimals" :min="0" :max="6" :step="1" @change="commitField('decimals')" />
             </el-form-item>
-            <el-form-item>
+            <el-form-item data-field="unit">
               <template #label><FieldLabel :label="$t('screenDesignerView.unit')" :help="$t('screenDesignerView.helpUnit')" /></template>
               <el-input v-model="selected.unit" maxlength="32" />
             </el-form-item>

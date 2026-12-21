@@ -4,6 +4,8 @@ public sealed class GatewaySettings
 {
     public bool AllowLoopbackHttp { get; set; }
     public int LeaseSeconds { get; set; } = 30;
+    // 令牌轮换第一阶段的宽限期：新密钥签发后旧密钥在此期间继续有效，直到目标机首次用新密钥认证。
+    public int KeyRotationGraceSeconds { get; set; } = 86400;
     public int CommandTimeoutMs { get; set; } = 10000;
     public int DeviceOfflineDelayMs { get; set; } = 3000;
     public int DeviceStateGraceMs { get; set; } = 15000;

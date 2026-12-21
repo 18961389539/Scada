@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 
@@ -150,6 +153,31 @@ public sealed class AccessContext(int? userId, IReadOnlyList<AccessGrant> grants
     public bool CanDevice(Permission permission, int deviceId) =>
         Model.DeviceAreas.TryGetValue(deviceId, out var area) ? Has(permission, area) : HasGlobal(permission);
 
+    // 统一权限矩阵入口：区域、资源、动作三元组 → 是否允许。
+    // areaId 为 null 时只判断“在某个/全部区域是否具备该动作权限”，用于列表/导出等可再按对象过滤的场景。
+    public bool Allows(AccessResource resource, AccessAction action, int? areaId = null)
+    {
+        var cell = PermissionMatrix.Require(resource, action);
+        return areaId is int area ? Has(cell.Permission, area)
+            : cell.Scope == AccessScope.Global ? HasGlobal(cell.Permission) : HasAny(cell.Permission);
+    }
+
+    // 按测点依赖链所在区域细判（计算测点需要覆盖全部输入区域）。
+    public bool AllowsTag(AccessResource resource, AccessAction action, int tagId)
+    {
+        var cell = PermissionMatrix.Require(resource, action);
+        return cell.Scope == AccessScope.Global ? HasGlobal(cell.Permission) : CanTag(cell.Permission, tagId);
+    }
+
+    public bool AllowsDevice(AccessResource resource, AccessAction action, int deviceId)
+    {
+        var cell = PermissionMatrix.Require(resource, action);
+        return cell.Scope == AccessScope.Global ? HasGlobal(cell.Permission) : CanDevice(cell.Permission, deviceId);
+    }
+
+    // 授权指纹：角色/区域授权变化后指纹随之变化，供实时连接回收器识别“权限被改但角色没变”的连接。
+    public string Signature => AccessSignature.Of(Grants);
+
     // 返回具有该权限的区域；null 表示全部区域。
     public IReadOnlySet<int>? AreasWith(Permission permission)
     {
@@ -161,4 +189,17 @@ public sealed class AccessContext(int? userId, IReadOnlyList<AccessGrant> grants
 
     public IReadOnlyDictionary<int, Permission> AreaPermissions => Grants.Where(g => g.AreaId is int)
         .GroupBy(g => g.AreaId!.Value).ToDictionary(g => g.Key, g => g.Aggregate(Permission.None, (acc, x) => acc | x.Permissions));
+}
+
+/// <summary>授权集合的稳定指纹（排序后哈希），用于判断权限是否发生变化。</summary>
+public static class AccessSignature
+{
+    public static string Of(IEnumerable<AccessGrant> grants)
+    {
+        var text = string.Join("|", grants
+            .Select(g => $"{(int)g.Permissions}:{g.AreaId?.ToString(CultureInfo.InvariantCulture) ?? "*"}")
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
+    }
 }

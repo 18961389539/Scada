@@ -16,8 +16,10 @@ public sealed class SparePartMovementConfiguration : IEntityTypeConfiguration<Sp
         entity.HasKey(x => x.Id);
         entity.Property(x => x.Operator).HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.Note).HasMaxLength(500).HasDefaultValue("");
+        entity.Property(x => x.RequestNo).HasMaxLength(100);
         entity.HasIndex(x => new { x.PartId, x.Ts });
         entity.HasIndex(x => x.WorkOrderId);
+        entity.HasIndex(x => x.RequestNo).IsUnique().HasFilter("\"RequestNo\" IS NOT NULL");
         entity.HasOne<SparePart>().WithMany().HasForeignKey(x => x.PartId).OnDelete(DeleteBehavior.Restrict);
     }
 }

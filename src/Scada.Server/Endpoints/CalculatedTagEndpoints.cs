@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Calculations;
 using Scada.Core.Entities;
+using Scada.Core.Models;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Calculations;
@@ -25,6 +26,17 @@ public static class CalculatedTagEndpoints
                 if (await CheckAsync(http, factory, id, request, "预览计算测点", ct) is { } denied) return denied;
                 return Results.Ok(await service.PreviewAsync(id, request, ct));
             })).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery();
+        group.MapPost("/compare", (int? id, long? from, long? to, CalculatedTagRequest request, CalculationReplayService replay, IDbContextFactory<ConfigDbContext> factory, HttpContext http, CancellationToken ct) =>
+            Run(http, async () =>
+            {
+                if (await CheckAsync(http, factory, id, request, "历史样本对比计算测点", ct) is { } denied) return denied;
+                var now = ScadaTime.NowMs();
+                var fromTs = from is > 0 ? from.Value : now - 3_600_000L;
+                var toTs = to is > 0 ? to.Value : now;
+                return Results.Ok(await replay.CompareCalculatedAsync(id, request, fromTs, toTs, ct));
+            })).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery()
+            .WithName("CompareCalculatedTagHistory").WithSummary("Compare old vs candidate expression outputs over historical samples and separately report abnormal input downstream impact")
+            .Produces<CalculationCompareResult>().Produces(400).Produces(403).Produces(404);
         group.MapPost("", (CalculatedTagRequest request, CalculatedTagConfiguration service, ConfigReloader reloader, IDbContextFactory<ConfigDbContext> factory, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
             if (await CheckAsync(http, factory, null, request, $"创建计算测点：{request.Name}", ct) is { } denied) return denied;

@@ -101,11 +101,44 @@ public class CollectorResilienceTests
         Assert.Equal(TagDataType.UInt16, first.DataType);
         Assert.Equal("kPa", first.Unit);
         Assert.Equal("device:1", first.Source);
+        Assert.NotNull(first.SourceGeneration);
         Assert.True(first.Sequence >= 1);
 
         await UntilAsync(() => (rig.Cache.Get(1)?.Sequence ?? 0) > first.Sequence, seconds: 8);
-        Assert.True(rig.Cache.Get(1)!.Sequence > first.Sequence);
+        var next = rig.Cache.Get(1)!;
+        Assert.True(next.Sequence > first.Sequence);
+        Assert.Equal(first.SourceGeneration, next.SourceGeneration);
+        Assert.Equal(first.Source, next.Source);
         await rig.Engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task RestartedWorkerGetsNewGenerationAndLateOldGenerationValueIsRejected()
+    {
+        using var rig = new Rig(devices: [1]);
+        await rig.Engine.StartAsync(CancellationToken.None);
+        await UntilAsync(() => rig.Cache.Get(1)?.SourceGeneration is not null, seconds: 8);
+        var first = rig.Cache.Get(1)!;
+        var firstGeneration = first.SourceGeneration!.Value;
+        await rig.Engine.StopAsync(CancellationToken.None);
+
+        // 重启：新的采集工作实例在同一份缓存上从低序号重新上报。
+        using var restarted = new Rig(devices: [1], cache: rig.Cache);
+        await restarted.Engine.StartAsync(CancellationToken.None);
+        await UntilAsync(() => restarted.Cache.Get(1)?.SourceGeneration is long generation && generation > firstGeneration, seconds: 8);
+        var rebuilt = restarted.Cache.Get(1)!;
+        Assert.Equal("device:1", rebuilt.Source);
+        Assert.Equal(TagQuality.Good, rebuilt.Quality);
+
+        // 上一代迟到值：采样时间与序号都更大，也不能覆盖新代次的当前值。
+        var late = TagValueFactory.DevicePoint(restarted.Config.Tags[0], 1, firstGeneration,
+            rebuilt.Sequence!.Value + 100, 777, TagQuality.Good, rebuilt.Ts + 10_000);
+        restarted.Cache.Set(late);
+        var current = restarted.Cache.Get(1)!;
+        Assert.Equal(rebuilt.Value, current.Value);
+        Assert.Equal(rebuilt.SourceGeneration, current.SourceGeneration);
+        Assert.Equal(rebuilt.Sequence, current.Sequence);
+        await restarted.Engine.StopAsync(CancellationToken.None);
     }
 
     private static async Task UntilAsync(Func<bool> condition, int seconds = 5)
@@ -122,14 +155,15 @@ public class CollectorResilienceTests
         public FakeDriver Driver { get; }
         public FakeJournal Journal { get; } = new();
         public CountingAlarmSink Alarm { get; } = new();
-        public RealtimeCache Cache { get; } = new();
+        public RealtimeCache Cache { get; }
         public CollectorEngine Engine { get; }
 
-        public Rig(int[] devices, ScadaSettings? settings = null)
+        public Rig(int[] devices, ScadaSettings? settings = null, RealtimeCache? cache = null)
         {
             Driver = new FakeDriver();
             Factory = new FakeFactory(Driver);
             Config = new Config(devices);
+            Cache = cache ?? new RealtimeCache();
             Engine = new CollectorEngine(Config, Factory, new ReadPlanBuilder(), Cache, _bus, Alarm,
                 Options.Create(settings ?? new ScadaSettings { CommandTimeoutMs = 500 }), NullLogger<CollectorEngine>.Instance, Journal);
         }

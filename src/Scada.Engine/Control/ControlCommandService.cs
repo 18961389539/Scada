@@ -660,14 +660,23 @@ public sealed class ControlCommandService
 
     private static string Clip(string? text) => text is null ? "" : text.Length > 200 ? text[..200] + "…" : text;
 
-    private OperationLog Log(Tag tag, ControlSubmission s, string action, string result, double? oldValue, string? oldText = null, string? newText = null) => new()
+    private OperationLog Log(Tag tag, ControlSubmission s, string action, string result, double? oldValue, string? oldText = null, string? newText = null)
     {
-        UserId = s.Actor.UserId, UserName = s.Actor.UserName, Ts = ScadaTime.NowMs(), Action = $"{action} {tag.Name}", TagId = tag.Id,
-        OldValue = oldText is null ? oldValue?.ToString("0.###", CultureInfo.InvariantCulture) : Clip(oldText),
-        NewValue = newText is null ? s.Value.ToString("0.###", CultureInfo.InvariantCulture) : Clip(newText),
-        Result = result.Length > 1000 ? result[..1000] : result, TargetType = "Control", TargetId = tag.Id.ToString(CultureInfo.InvariantCulture),
-        Details = JsonSerializer.Serialize(new { origin = s.Origin.ToString(), source = s.Source, confirmed = s.Confirmed, confirmGrantTs = s.ConfirmationGrantTs, approvedBy = s.ApprovedBy, commandId = s.RequestId }, AuditJson)
-    };
+        // 请求内（HTTP/界面/网关）沿用身份中间件给出的来源并附上界面入口；后台任务（脚本/配方/顺控）用业务来源。
+        var contextSource = Scada.Core.Security.AuditContext.Current.Source;
+        var source = contextSource == "system" ? s.Source : $"{contextSource} / {s.Source}";
+        return new OperationLog
+        {
+            UserId = s.Actor.UserId, UserName = s.Actor.UserName, Ts = ScadaTime.NowMs(), Action = $"{action} {tag.Name}", TagId = tag.Id,
+            OldValue = oldText is null ? oldValue?.ToString("0.###", CultureInfo.InvariantCulture) : Clip(oldText),
+            NewValue = newText is null ? s.Value.ToString("0.###", CultureInfo.InvariantCulture) : Clip(newText),
+            Result = result.Length > 1000 ? result[..1000] : result, TargetType = "Control", TargetId = tag.Id.ToString(CultureInfo.InvariantCulture),
+            Source = source.Length > 100 ? source[..100] : source,
+            Reason = Scada.Core.Security.AuditContext.CurrentReason,
+            CommandId = s.RequestId?.ToString(),
+            Details = JsonSerializer.Serialize(new { origin = s.Origin.ToString(), source = s.Source, confirmed = s.Confirmed, confirmGrantTs = s.ConfirmationGrantTs, approvedBy = s.ApprovedBy, commandId = s.RequestId }, AuditJson)
+        };
+    }
 
     private async Task AuditAsync(Tag tag, ControlSubmission s, string action, string result, double? oldValue, CancellationToken ct)
         => await AuditAsync(tag, s, action, result, oldValue, null, null, ct);

@@ -36,7 +36,57 @@
         <el-descriptions-item v-if="snapshot.status === 'Trial'" :label="$t('license.trialEndsAt')" :span="2">
           {{ formatTime(Date.parse(snapshot.trialEndsAt!)) }}
         </el-descriptions-item>
+        <el-descriptions-item :label="$t('license.nextReminderAt')">
+          {{ snapshot.nextReminderAt ? formatTime(Date.parse(snapshot.nextReminderAt)) : '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item :label="$t('license.renewalContact')">
+          {{ snapshot.renewalContact || $t('license.renewalContactEmpty') }}
+        </el-descriptions-item>
       </el-descriptions>
+
+      <div v-if="snapshot?.reminders?.length" class="section" data-test="license-reminders">
+        <h3>{{ $t('license.reminderSchedule') }}</h3>
+        <div class="reminder-stages">
+          <el-tag
+            v-for="stage in snapshot.reminders"
+            :key="stage.daysBefore"
+            :type="stage.reached ? 'warning' : 'info'"
+            :effect="stage.reached ? 'light' : 'plain'"
+            size="small"
+          >
+            {{ $t('license.reminderStage', [stage.daysBefore, formatTime(Date.parse(stage.dueAt))]) }} · {{ stage.reached ? $t('license.reminderStageReached') : $t('license.reminderStagePending') }}
+          </el-tag>
+        </div>
+        <p class="section-hint">{{ $t('license.reminderScheduleHint') }}</p>
+      </div>
+
+      <div v-if="snapshot?.impact?.length" class="section" data-test="license-impact">
+        <h3>{{ $t('license.impactTitle') }}</h3>
+        <el-table :data="snapshot.impact" size="small" border>
+          <el-table-column :label="$t('license.impactColumnCapability')" min-width="190">
+            <template #default="{ row }">
+              <strong>{{ $t(`license.capability.${row.capability}`) }}</strong>
+              <span class="cap-desc">{{ $t(`license.capabilityDesc.${row.capability}`) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('license.impactColumnCurrent')" width="130">
+            <template #default="{ row }">
+              <el-tag :type="dispositionType(row.current)" size="small">{{ dispositionLabel(row.current) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('license.impactColumnAfterExpiry')" width="130">
+            <template #default="{ row }">
+              <el-tag :type="dispositionType(row.afterExpiry)" size="small">{{ dispositionLabel(row.afterExpiry) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('license.impactColumnBackground')" min-width="190">
+            <template #default="{ row }">
+              {{ row.backgroundContinues ? $t(`license.background.${row.capability}`) : $t('license.backgroundStopped') }}
+            </template>
+          </el-table-column>
+        </el-table>
+        <p class="section-hint">{{ $t('license.impactHint') }}</p>
+      </div>
 
       <div v-if="canActivate" class="activate">
         <h3>{{ $t('license.activateTitle') }}</h3>
@@ -54,9 +104,89 @@
         </div>
       </div>
       <el-alert v-else type="info" :closable="false" :title="$t('license.needAdmin')" />
+
+      <div v-if="canActivate" class="section" data-test="license-renewal-request">
+        <h3>{{ $t('license.offlineRenewalTitle') }}</h3>
+        <p class="section-hint">{{ $t('license.offlineRenewalHint') }}</p>
+        <div class="renewal-form">
+          <el-select v-model="renewalPurpose" data-test="license-renewal-purpose" class="purpose">
+            <el-option value="Renewal" :label="$t('license.purpose.Renewal')" />
+            <el-option value="MachineReplacement" :label="$t('license.purpose.MachineReplacement')" />
+            <el-option value="RecoveryDrill" :label="$t('license.purpose.RecoveryDrill')" />
+          </el-select>
+          <el-input
+            v-if="renewalPurpose === 'MachineReplacement'"
+            v-model="previousMachineId"
+            class="previous-machine"
+            :placeholder="$t('license.previousMachineIdPlaceholder')"
+            data-test="license-previous-machine"
+          />
+          <el-input
+            v-model="renewalNote"
+            class="renewal-note"
+            :placeholder="$t('license.renewalNotePlaceholder')"
+            maxlength="300"
+            data-test="license-renewal-note"
+          />
+          <el-button type="primary" :loading="generatingRequest" data-test="license-renewal-generate" @click="generateRenewalRequest">
+            {{ $t('license.generateRenewalRequest') }}
+          </el-button>
+        </div>
+        <template v-if="renewalRequest">
+          <el-input
+            :model-value="renewalRequest.text"
+            type="textarea"
+            :rows="10"
+            readonly
+            class="renewal-text"
+            data-test="license-renewal-text"
+          />
+          <div class="actions">
+            <el-button data-test="license-renewal-copy" @click="copyRenewalText">{{ $t('license.copyRequest') }}</el-button>
+            <el-button data-test="license-renewal-download" @click="downloadRenewalJson">{{ $t('license.downloadJson') }}</el-button>
+            <span class="request-meta">{{ renewalRequest.requestId }} · {{ $t('license.checksum') }} {{ renewalRequest.checksum }}</span>
+          </div>
+        </template>
+      </div>
+
+      <div v-if="canActivate" class="section" data-test="license-recovery">
+        <h3>{{ $t('license.recoveryTitle') }}</h3>
+        <p class="section-hint">{{ $t('license.recoveryHint') }}</p>
+        <div class="actions">
+          <el-button :loading="verifying" data-test="license-recovery-verify" @click="verifyRecovery">{{ $t('license.verifyRecovery') }}</el-button>
+          <span v-if="recovery" class="request-meta">
+            {{ $t('license.recoveryVerifiedAt') }} {{ formatTime(Date.parse(recovery.verifiedAt)) }} · {{ triggerLabel(recovery.trigger) }}
+          </span>
+        </div>
+        <el-descriptions v-if="recovery" :column="3" border size="small" class="recovery-grid">
+          <el-descriptions-item :label="$t('license.recoverySessions')">{{ recovery.realtimeSessionsActive }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('license.recoverySessionsAborted')">{{ recovery.realtimeSessionsAborted }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('license.recoveryPendingControl')">{{ recovery.pendingControlRequests }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('license.recoveryExpiredControl')">{{ recovery.expiredControlRequests }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('license.recoveryPendingRecipes')">{{ recovery.pendingRecipeDownloads }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('license.recoveryActiveLeases')">{{ recovery.activeMomentaryLeases }}</el-descriptions-item>
+        </el-descriptions>
+        <p v-if="recovery" class="recovery-summary" data-test="license-recovery-summary">{{ recovery.summary }}</p>
+        <p v-else class="section-hint">{{ $t('license.recoveryNever') }}</p>
+      </div>
+
+      <div v-if="canActivate" class="section" data-test="license-history">
+        <h3>{{ $t('license.historyTitle') }}</h3>
+        <el-table v-if="history.length" :data="historyRows" size="small" border>
+          <el-table-column :label="$t('license.historyTime')" width="180">
+            <template #default="{ row }">{{ formatTime(row.ts) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('license.historyEvent')" width="140">
+            <template #default="{ row }">{{ eventLabel(row.event) }}</template>
+          </el-table-column>
+          <el-table-column :label="$t('license.historyDetail')" prop="detail" />
+        </el-table>
+        <p v-else class="section-hint">{{ $t('license.historyEmpty') }}</p>
+      </div>
     </el-card>
 
     <el-dialog v-model="previewVisible" :title="$t('designReview2.licensePreviewTitle')" width="640px" :close-on-click-modal="false" data-test="license-preview">
+      <el-alert v-if="previewChangeNotice" :title="previewChangeNotice" type="info" :closable="false" show-icon class="preview-warning" data-test="license-change-kind" />
       <el-alert v-for="warning in previewWarnings" :key="warning" :title="warning" type="warning" :closable="false" show-icon class="preview-warning" data-test="license-preview-warning" />
       <el-table v-if="preview" :data="previewRows" size="small" border>
         <el-table-column prop="label" :label="$t('designReview2.licenseItem')" width="140" />
@@ -74,7 +204,16 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { licenseApi, type LicensePreview, type LicenseSnapshot } from '../api/license'
+import {
+  licenseApi,
+  type LicenseDisposition,
+  type LicenseHistoryEntry,
+  type LicensePreview,
+  type LicenseRecoveryReport,
+  type LicenseRenewalPurpose,
+  type LicenseRenewalRequest,
+  type LicenseSnapshot
+} from '../api/license'
 import { errorMessage } from '../api/http'
 import { useAuthStore } from '../stores/auth'
 import { canGlobal } from '../access/policies'
@@ -110,14 +249,104 @@ function limitText(value?: number): string {
   return !value ? tr('license.unlimited') : String(value)
 }
 
+function dispositionLabel(value: LicenseDisposition): string {
+  return tr(`license.disposition.${value}`)
+}
+
+function dispositionType(value: LicenseDisposition): 'success' | 'warning' | 'danger' {
+  if (value === 'Denied') return 'danger'
+  if (value === 'Warned') return 'warning'
+  return 'success'
+}
+
+function eventLabel(event: string): string {
+  return tr(`license.historyEventName.${event}`)
+}
+
+function triggerLabel(trigger: string): string {
+  return tr(`license.trigger.${trigger}`)
+}
+
+const recovery = ref<LicenseRecoveryReport | null>(null)
+const history = ref<LicenseHistoryEntry[]>([])
+const historyRows = computed(() => [...history.value].reverse().slice(0, 12))
+const verifying = ref(false)
+
+async function loadExtras(): Promise<void> {
+  if (!canActivate.value) return
+  const [recoveryResult, historyResult] = await Promise.allSettled([licenseApi.recovery(), licenseApi.history()])
+  if (recoveryResult.status === 'fulfilled') recovery.value = recoveryResult.value
+  if (historyResult.status === 'fulfilled') history.value = historyResult.value
+}
+
 async function load(): Promise<void> {
   loading.value = true
   try {
     snapshot.value = await licenseApi.get()
+    await loadExtras()
   } catch (error) {
     ElMessage.error(errorMessage(error, tr('license.loadFailed')))
   } finally {
     loading.value = false
+  }
+}
+
+// 离线续期/换机/恢复演练申请：断网站点生成后交给厂商离线签发。
+const renewalPurpose = ref<LicenseRenewalPurpose>('Renewal')
+const previousMachineId = ref('')
+const renewalNote = ref('')
+const renewalRequest = ref<LicenseRenewalRequest | null>(null)
+const generatingRequest = ref(false)
+
+async function generateRenewalRequest(): Promise<void> {
+  if (generatingRequest.value) return
+  generatingRequest.value = true
+  try {
+    renewalRequest.value = await licenseApi.renewalRequest({
+      purpose: renewalPurpose.value,
+      previousMachineId: renewalPurpose.value === 'MachineReplacement' ? previousMachineId.value.trim() : '',
+      note: renewalNote.value.trim()
+    })
+    ElMessage.success(tr('license.renewalRequestGenerated'))
+  } catch (error) {
+    ElMessage.error(errorMessage(error, tr('license.renewalRequestFailed')))
+  } finally {
+    generatingRequest.value = false
+  }
+}
+
+async function copyRenewalText(): Promise<void> {
+  if (!renewalRequest.value) return
+  try {
+    await navigator.clipboard.writeText(renewalRequest.value.text)
+    ElMessage.success(tr('license.requestCopied'))
+  } catch {
+    ElMessage.error(tr('license.copyFailed'))
+  }
+}
+
+function downloadRenewalJson(): void {
+  const request = renewalRequest.value
+  if (!request) return
+  const blob = new Blob([JSON.stringify(request, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `scada-license-renewal-${request.requestId}.json`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+async function verifyRecovery(): Promise<void> {
+  if (verifying.value) return
+  verifying.value = true
+  try {
+    recovery.value = await licenseApi.verifyRecovery()
+    ElMessage.success(tr('license.recoveryVerified'))
+  } catch (error) {
+    ElMessage.error(errorMessage(error, tr('license.recoveryFailed')))
+  } finally {
+    verifying.value = false
   }
 }
 
@@ -126,6 +355,11 @@ const preview = ref<LicensePreview | null>(null), previewVisible = ref(false)
 let previewedCode = ''
 const features = (list: string[]) => list.length ? list.join(' / ') : tr('license.baseFeatures')
 const expiryText = (iso: string | null | undefined) => iso ? formatTime(Date.parse(iso)) : '-'
+const previewChangeNotice = computed(() => {
+  const kind = preview.value?.changeKind
+  if (!kind) return ''
+  return tr('license.changeKindNotice', [tr(`license.changeKind.${kind}`)])
+})
 const previewRows = computed(() => {
   const now = snapshot.value, next = preview.value
   if (!next) return []
@@ -174,6 +408,8 @@ async function confirmActivate(): Promise<void> {
     previewVisible.value = false; previewedCode = ''
     localStorage.removeItem('scada_license_warned_on')
     ElMessage.success(tr('license.activateSuccess'))
+    // 恢复/续期后重新拉取恢复校验报告与事件历史。
+    await loadExtras()
   } catch (error) {
     // 超时/断网时服务端可能已经激活：作废预览，避免用户拿同一个码再点一次「确认激活」。
     previewVisible.value = false; previewedCode = ''
@@ -222,12 +458,68 @@ onMounted(load)
 .activate {
   margin-top: 24px;
 }
-.activate h3 {
+.activate h3,
+.section h3 {
   margin: 0 0 12px;
   font-size: 15px;
 }
+.section {
+  margin-top: 24px;
+}
+.section-hint {
+  margin: 8px 0 0;
+  color: var(--scada-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.reminder-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cap-desc {
+  display: block;
+  color: var(--scada-text-secondary);
+  font-size: 12px;
+}
 .actions {
   margin-top: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.renewal-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.purpose {
+  width: 210px;
+}
+.previous-machine {
+  width: 240px;
+}
+.renewal-note {
+  flex: 1;
+  min-width: 220px;
+}
+.renewal-text :deep(textarea) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.request-meta {
+  color: var(--scada-text-secondary);
+  font-size: 12px;
+}
+.recovery-grid {
+  margin-top: 12px;
+}
+.recovery-summary {
+  margin: 8px 0 0;
+  color: var(--scada-text-secondary);
+  font-size: 13px;
 }
 .preview-warning {
   margin-bottom: 8px;

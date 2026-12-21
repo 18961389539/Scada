@@ -30,7 +30,7 @@
           <template #default="{ row }">
             <template v-if="statusOf(row.id)">
               <el-tag v-if="statusOf(row.id)!.lastError" type="danger" size="small" :title="statusOf(row.id)!.lastError!" data-test="ann-last-error">{{ $t('designReview.annOutputError') }}</el-tag>
-              <el-tag v-if="statusOf(row.id)!.silenced" type="info" size="small" data-test="ann-silenced">{{ statusOf(row.id)!.silenceUntilTs ? $t('designReview.silencedUntil', [formatClock(statusOf(row.id)!.silenceUntilTs!)]) : $t('annunciatorView.silenced') }}</el-tag>
+              <el-tag v-if="statusOf(row.id)!.silenced" type="info" size="small" data-test="ann-silenced">{{ silenceText(statusOf(row.id)!) }}</el-tag>
               <el-tag v-else-if="statusOf(row.id)!.drivingLevel" :type="levelType(statusOf(row.id)!.drivingLevel!)" size="small">{{ levelLabel(statusOf(row.id)!.drivingLevel) }}</el-tag>
               <span v-else class="muted tiny">{{ $t('annunciatorView.idle') }}</span>
               <span v-if="statusOf(row.id)!.horn" class="tiny"> · {{ $t('annunciatorView.hornOn') }}</span>
@@ -93,7 +93,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { errorMessage } from '../api/http'
 import { annunciatorApi, type AnnunciatorPanel, type AnnunciatorStatus, type AnnunciatorChannelKind, type AnnunciatorLevelMap } from '../api/annunciators'
@@ -251,8 +251,22 @@ async function test(row: AnnunciatorPanel) {
 function formatClock(ts: number): string {
   return new Date(ts).toLocaleTimeString(currentLocale(), { hour: '2-digit', minute: '2-digit' })
 }
+// 消音剩余时间按秒走动：范围与截止时间来自服务端状态（消音独立于报警确认）。
+const nowMs = ref(Date.now())
+let clockTimer: ReturnType<typeof setInterval> | undefined
+function formatRemaining(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+function silenceText(s: AnnunciatorStatus): string {
+  if (!s.silenceScope) return s.silenceUntilTs ? tr('designReview.silencedUntil', [formatClock(s.silenceUntilTs)]) : tr('annunciatorView.silenced')
+  const until = s.silenceUntilTs ? formatClock(s.silenceUntilTs) : '--'
+  const remaining = formatRemaining((s.silenceUntilTs ?? nowMs.value) - nowMs.value)
+  return tr('annunciatorView.silenceStatus', [until, s.silenceScope, remaining])
+}
 
 onMounted(async () => {
+  clockTimer = setInterval(() => { nowMs.value = Date.now() }, 1000)
   void loadClientPolicy()
   try {
     const [areaList, tags, deviceList] = await Promise.all([areaApi.list(), tagApi.list(), deviceApi.list()])
@@ -263,6 +277,7 @@ onMounted(async () => {
   } catch (e) { catalogError.value = errorMessage(e, tr('annunciatorView.catalogFailed')) }
   await load()
 })
+onBeforeUnmount(() => { if (clockTimer) clearInterval(clockTimer) })
 </script>
 
 <style scoped>

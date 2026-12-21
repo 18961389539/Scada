@@ -55,7 +55,7 @@ public static class AlarmNotificationComposer
 
     public static NotificationMessage Compose(
         AlarmEvent alarm, string action, string routeName, IReadOnlyList<string> areaNames,
-        AlarmContext context, string? shiftTimeZone, DateTimeOffset? now = null)
+        AlarmContext context, string? shiftTimeZone, DateTimeOffset? now = null, string? deliveryKey = null)
     {
         var level = alarm.Level switch { AlarmLevel.Critical => "严重", AlarmLevel.Warning => "警告", _ => "提示" };
         var verb = action switch
@@ -87,8 +87,8 @@ public static class AlarmNotificationComposer
             ? $"[SCADA][{level}][{verb}] {alarm.Message}"
             : $"[SCADA][{drill}][{level}][{verb}] {alarm.Message}";
         var body = string.Join("\n", lines);
-        var payload = new { type = "alarm", action, route = routeName, areas = areaNames, sentAt = now ?? DateTimeOffset.UtcNow, device = context.Device, tag = context.Tag, cause = context.Cause, advice = context.Action, simulated = alarm.Simulated, alarm };
-        return new(subject, body, payload);
+        var payload = new { type = "alarm", action, route = routeName, deliveryId = deliveryKey, areas = areaNames, sentAt = now ?? DateTimeOffset.UtcNow, device = context.Device, tag = context.Tag, cause = context.Cause, advice = context.Action, simulated = alarm.Simulated, alarm };
+        return new(subject, body, payload) { DeliveryKey = deliveryKey };
     }
 
     private static string Format(double value, string? unit) =>

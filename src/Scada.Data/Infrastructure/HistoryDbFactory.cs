@@ -79,6 +79,7 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
             if (_initialized.ContainsKey(path)) return;
             if (NeedsMigration(context))
             {
+                BackupBeforeMigration(context, path);
                 context.Database.Migrate();
                 AlignHourWindows(context, path);
             }
@@ -110,6 +111,8 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
             if (NeedsMigration(context))
             {
                 // 只有文件不存在或迁移链落后时才跑 DDL；异步执行避免查询线程被文件级 DDL 卡住。
+                // 已有文件先留一份迁移前备份，升级失败时可以直接还原该月文件。
+                BackupBeforeMigration(context, path);
                 await context.Database.MigrateAsync(cancellationToken);
             }
             AlignHourWindows(context, path);
@@ -122,6 +125,23 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
     }
 
     private SemaphoreSlim Gate(string path) => _gates.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
+
+    private void BackupBeforeMigration(HistoryDbContext context, string path)
+    {
+        if (!File.Exists(path) || new FileInfo(path).Length == 0) return;
+        IReadOnlyList<string> pending;
+        try
+        {
+            pending = context.Database.GetPendingMigrations().ToList();
+        }
+        catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
+        {
+            // 迁移历史都读不出来（损坏/半截文件）：保持原先交给 Migrate 修复的路径，不在这里拦。
+            return;
+        }
+        if (pending.Count > 0)
+            DatabaseInitializer.BackupHistoryBeforeMigration(_settings, path, pending, null);
+    }
 
     /// <summary>
     /// 是否需要执行 DDL。对已存在且迁移链最新的文件返回 false，查询路径因此可以纯读打开。

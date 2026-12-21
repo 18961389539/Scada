@@ -18,7 +18,10 @@ public sealed record HistoryCapacity(
     DateTimeOffset CheckedAt, long TotalBytes, long RawBytes, long AggregateBytes, long JournalBytes,
     long SpoolBytes, long OtherBytes, int RawFiles, int AggregateFiles, bool ScanComplete, DiskCapacity Disk,
     double? GrowthBytesPerDay, double? DaysUntilDiskWarn,
-    int RawRetentionMonths, int FiveMinuteRetentionDays, int HourRetentionDays);
+    int RawRetentionMonths, int FiveMinuteRetentionDays, int HourRetentionDays,
+    // 追加在末尾并带默认值：备份暂存与恢复/演练的临时空间预留（按数据体积估算），以及其中落在历史盘上的部分。
+    long DataFootprintBytes = 0, long BackupStagingBytes = 0, long RestoreTempBytes = 0,
+    long TempSpaceBytes = 0, long TempSpaceOnHistoryDiskBytes = 0);
 public sealed record SystemSnapshot(
     IReadOnlyList<SystemWarning> Warnings, double FreeGb, long HistorySpoolBytes, int BusBacklog, long BusDropped,
     HistoryCapacity? History = null);
@@ -35,7 +38,8 @@ public sealed class SystemWatch(
     IHistoryBackend? history = null,
     IDbContextFactory<RuntimeDbContext>? runtime = null,
     IConfigSnapshot? config = null,
-    IDeviceAcquisitionPaths? paths = null) : BackgroundService
+    IDeviceAcquisitionPaths? paths = null,
+    HistoryWriterService? historyWriter = null) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     private const double BytesPerGb = 1024d * 1024 * 1024;
@@ -50,7 +54,7 @@ public sealed class SystemWatch(
 
     private volatile SystemSnapshot _current = new([], 0, 0, 0, 0);
     private readonly object _sync = new();
-    private long _lastDropped, _lastHistoryRejected, _lastSpoolRejected;
+    private long _lastDropped, _lastHistoryRejected, _lastAlarmRejected, _lastSpoolRejected;
     private string _lastSignature = string.Empty;
     private bool _evaluated;
 
@@ -99,6 +103,8 @@ public sealed class SystemWatch(
         var droppedDelta = dropped - _lastDropped;
         var historyRejected = bus.HistoryRejected;
         var historyDelta = historyRejected - _lastHistoryRejected;
+        var alarmRejected = bus.LaneMetrics(RealtimeLane.Alarm).Rejected;
+        var alarmDelta = alarmRejected - _lastAlarmRejected;
         var spoolRejected = spool.DroppedBatches;
         var spoolRejectedDelta = spoolRejected - _lastSpoolRejected;
 
@@ -114,11 +120,24 @@ public sealed class SystemWatch(
         if (options.HistorySizeWarnGb > 0 && history.TotalBytes / BytesPerGb >= options.HistorySizeWarnGb)
             warnings.Add(new("history_size_high", $"历史目录占用 {history.TotalBytes / BytesPerGb:F2} GB，达到阈值 {options.HistorySizeWarnGb} GB"));
         if (options.HistoryCapacityWarnDays > 0 && history.DaysUntilDiskWarn is { } days && days <= options.HistoryCapacityWarnDays)
-            warnings.Add(new("history_capacity_forecast", $"按近期历史净增长估算，约 {days:F1} 天后达到磁盘告警阈值"));
+        {
+            var reserve = history.TempSpaceOnHistoryDiskBytes / BytesPerGb;
+            warnings.Add(new("history_capacity_forecast", reserve > 0
+                ? $"按近期历史净增长估算，约 {days:F1} 天后达到磁盘告警阈值（已为同盘备份暂存/恢复临时空间预留 {reserve:F1} GB）"
+                : $"按近期历史净增长估算，约 {days:F1} 天后达到磁盘告警阈值"));
+        }
+        if (history.TempSpaceOnHistoryDiskBytes > 0 && history.Disk.FreeBytes is { } historyFree && historyFree < history.TempSpaceOnHistoryDiskBytes)
+            warnings.Add(new("history_temp_space_low", $"历史磁盘可用 {historyFree / BytesPerGb:F1} GB，不足同盘备份暂存/恢复临时空间预留 {history.TempSpaceOnHistoryDiskBytes / BytesPerGb:F1} GB"));
 
         if (spoolBytes > options.HistorySpoolWarnBytes)
         {
             warnings.Add(new("history_spool_backlog", $"历史暂存积压 {spoolBytes / 1024} KB，超过阈值 {options.HistorySpoolWarnBytes / 1024} KB，说明写库持续失败"));
+        }
+        var writer = historyWriter?.Diagnostics();
+        if (writer is { Degraded: true })
+        {
+            warnings.Add(new("history_writer_degraded",
+                $"历史写入降级：内存缓冲 {writer.PendingMemoryRecords}/{writer.MemoryMaxRecords} 条（{writer.PendingMemoryBytes} 字节，峰值 {writer.PeakMemoryRecords} 条），暂存待补 {writer.PendingSpoolRecords} 条，明确损失 {writer.Lost} 条，失败重试 {writer.RetryAttempts} 次（单分钟峰值 {writer.MaxRetryAttemptsPerMinute} 次）"));
         }
 
         if (backlog > options.BusBacklogWarn)
@@ -129,6 +148,11 @@ public sealed class SystemWatch(
         if (droppedDelta > 0)
         {
             warnings.Add(new("bus_dropped", $"本次检查新增丢弃 {droppedDelta} 条采集值（累计 {dropped}），历史与报警可能缺数据"));
+        }
+
+        if (alarmDelta > 0)
+        {
+            warnings.Add(new("alarm_bus_rejected", $"报警订阅队列溢出，本次检查新增拒收 {alarmDelta} 条采样（累计 {alarmRejected}），可能漏掉报警边沿，请检查报警引擎积压"));
         }
 
         if (historyDelta > 0)
@@ -161,6 +185,7 @@ public sealed class SystemWatch(
 
         _lastDropped = dropped;
         _lastHistoryRejected = historyRejected;
+        _lastAlarmRejected = alarmRejected;
         _lastSpoolRejected = spoolRejected;
         var snapshot = new SystemSnapshot(warnings, freeGb, spoolBytes, backlog, dropped, history);
         _current = snapshot;
@@ -229,10 +254,42 @@ public sealed class SystemWatch(
             if (elapsed >= TimeSpan.FromMinutes(5)) growth = Math.Max(0, (total - first.Bytes) / elapsed.TotalDays);
         }
         var disk = ProbeDisk(options.HistoryRoot);
+        // 暂存与恢复各约需一份数据体积的临时副本：备份暂存目录（整份副本）和恢复/演练解压目录（加密包另需解密后的临时 ZIP）。
+        // 报表归档与密钥目录通常远小于历史，未计入；以 historyCapacity 字段给出明细。
+        var dbBytes = FileBytes(options.ConfigDbPath) + FileBytes(DataServiceCollectionExtensions.ResolveRuntimePath(options));
+        var footprint = total + dbBytes;
+        var staging = footprint;
+        var restore = footprint;
+        var onHistoryDisk = (SameVolume(disk, ProbeDisk(options.BackupRoot)) ? staging : 0)
+            + (SameVolume(disk, ProbeDisk(Path.GetTempPath())) ? restore : 0);
         double? days = complete && disk.FreeBytes is { } free && growth is > 0
-            ? Math.Max(0, free - Math.Max(0, options.DiskFreeWarnGb) * BytesPerGb) / growth.Value : null;
+            ? Math.Max(0, free - Math.Max(0, options.DiskFreeWarnGb) * BytesPerGb - onHistoryDisk) / growth.Value : null;
         return new HistoryCapacity(now, total, raw, aggregate, journal, spoolSize, other, rawFiles, aggregateFiles, complete,
-            disk, growth, days, Math.Max(1, options.HistoryRetentionMonths), Math.Max(1, options.Agg5MinRetentionDays), Math.Max(0, options.AggHourRetentionDays));
+            disk, growth, days, Math.Max(1, options.HistoryRetentionMonths), Math.Max(1, options.Agg5MinRetentionDays), Math.Max(0, options.AggHourRetentionDays),
+            footprint, staging, restore, staging + restore, onHistoryDisk);
+    }
+
+    // 只把与历史盘同卷（或卷信息未知）的临时空间计入历史盘余量；分盘部署时备份/临时盘各自核算。
+    private static bool SameVolume(DiskCapacity history, DiskCapacity other)
+    {
+        if (string.IsNullOrEmpty(history.Root) || string.IsNullOrEmpty(other.Root)) return true;
+        return string.Equals(history.Root, other.Root, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static long FileBytes(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return 0;
+        long total = 0;
+        foreach (var candidate in new[] { path, path + "-wal", path + "-shm" })
+        {
+            try
+            {
+                var info = new FileInfo(candidate);
+                if (info.Exists) total += info.Length;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return total;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

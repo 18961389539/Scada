@@ -15,6 +15,14 @@
       <span v-if="publishIssue.error" class="tiny muted">{{ publishIssue.error }}</span>
       <el-button size="small" :loading="busy" data-test="project-publish-retry" @click="retryPublish()">{{ $t('projectView.retryPublish') }}</el-button>
     </div>
+    <div v-if="publishStatus" class="publish-issue" data-test="project-publish-status">
+      <el-tag :type="publishStatus.saved ? 'success' : 'info'" size="small">{{ $t('projectView.publishSaved') }}</el-tag>
+      <el-tag :type="publishStatus.runtimeLoaded ? 'success' : 'danger'" size="small">{{ publishStatus.runtimeLoaded ? $t('projectView.publishRuntimeLoaded') : $t('projectView.publishRuntimePending') }}</el-tag>
+      <el-tag :type="publishStatus.gatewaysApplied ? 'success' : 'warning'" size="small">{{ publishStatus.gatewaysApplied ? $t('projectView.publishGatewayApplied') : $t('projectView.publishGatewayPending') }}</el-tag>
+      <span v-if="!publishStatus.gatewaysApplied && publishStatus.gateways.length" class="tiny muted">{{ gatewayPendingText }}</span>
+      <span v-if="verificationText" class="tiny muted" data-test="project-rollback-verification">{{ verificationText }}</span>
+      <el-button size="small" @click="publishStatus = null; rollbackVerification = null">{{ $t('projectView.dismiss') }}</el-button>
+    </div>
     <el-tabs v-model="tab">
       <el-tab-pane :label="$t('projectView.versionSnapshots')" name="versions">
         <div class="toolbar">
@@ -89,7 +97,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onMounted, ref, type PropType } from 'vue'
 import { ElAlert, ElCheckbox, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
-import { projectApi, type ConfigVersion, type ConflictResolution, type PlanEntry, type PlanView, type ProjectPackage, type VersionQuery } from '../api/project'
+import { projectApi, type ConfigVersion, type ConflictResolution, type ImpactItem, type PlanEntry, type PlanView, type ProjectPackage, type PublishStatus, type RollbackVerification, type VersionQuery } from '../api/project'
 import { errorMessage, errorText } from '../api/http'
 import { formatTime } from '../utils'
 import { canGlobal } from '../access/policies'
@@ -125,6 +133,19 @@ const PlanTable = defineComponent({
       (!onlyHighImpact.value || highImpactSections.has(row.section)) &&
       (!areaFilter.value || (areaFilter.value === '__global__' ? row.areas.length === 0 : row.areas.includes(areaFilter.value)))
     ))
+    const impactLines = computed(() => {
+      const impact = props.plan.impact
+      if (!impact) return []
+      const groups: [string, ImpactItem[]][] = [
+        [tr('projectView.impactWritableTags'), impact.writableTags],
+        [tr('projectView.impactInUseRecipes'), impact.inUseRecipes],
+        [tr('projectView.impactRunningScreens'), impact.runningScreens],
+        [tr('projectView.impactAlarmRules'), impact.alarmRules],
+        [tr('projectView.impactActiveBatches'), impact.activeBatches]
+      ]
+      return groups.filter(([, items]) => items.length > 0).map(([label, items]) =>
+        `${label}: ${items.map(x => x.refs.length ? `${x.name} (${x.refs.join(', ')})` : x.name).join(', ')}`)
+    })
     return () => {
       const p = props.plan
       const counts = Object.entries(p.counts).map(([k, v]) => tr('projectView.text3', [actionLabels[k] ?? tr('projectView.unchanged'), v])).join(' · ')
@@ -137,6 +158,8 @@ const PlanTable = defineComponent({
       return h('div', { class: 'plan', 'data-test': 'plan-table' }, [
         h('p', { class: 'tiny' }, tr('projectView.text2', [counts || tr('projectView.noDifferences'), p.hidden ? tr('projectView.moreOutsideYourPermissions', [p.hidden]) : ''])),
         ...alerts,
+        impactLines.value.length ? h('div', { class: 'impact-preview', 'data-test': 'plan-impact' },
+          impactLines.value.map(line => h('p', { class: 'tiny' }, line))) : null,
         h('div', { class: 'plan-filters' }, [
           h(ElCheckbox, { modelValue: onlyDelete.value, 'onUpdate:modelValue': (v: boolean | string | number) => { onlyDelete.value = v === true }, 'data-test': 'plan-only-delete' }, () => tr('projectView.onlyDeletes')),
           h(ElCheckbox, { modelValue: onlyHighImpact.value, 'onUpdate:modelValue': (v: boolean | string | number) => { onlyHighImpact.value = v === true }, 'data-test': 'plan-only-high-impact' }, () => tr('projectView.onlyHighImpact')),
@@ -176,6 +199,20 @@ const fileInput = ref<HTMLInputElement | null>(null), fileName = ref(''), pkg = 
 const resolution = ref<ConflictResolution>('Skip'), resolutions = ref<Record<string, ConflictResolution>>({}), importPlan = ref<PlanView | null>(null), importError = ref(''), actionError = ref('')
 const planStale = ref(false)
 const publishIssue = ref<{ versionId: number; stage: string; error: string } | null>(null)
+const publishStatus = ref<PublishStatus | null>(null)
+const rollbackVerification = ref<RollbackVerification | null>(null)
+const gatewayPendingText = computed(() => {
+  const pending = publishStatus.value?.gateways.filter(x => !x.applied) ?? []
+  return pending.length ? tr('projectView.publishGatewayPendingList', [pending.map(x => x.name).join('、')]) : ''
+})
+const verificationText = computed(() => {
+  const v = rollbackVerification.value
+  if (!v) return ''
+  const applied = v.gateways.filter(x => x.applied).length
+  return tr('projectView.rollbackVerificationText', [v.runtime.version, v.devices.length, applied, v.gateways.length])
+    + (v.siteSettingsPreserved ? ' · ' + tr('projectView.siteSettingsPreserved') : '')
+    + (v.localCredentialsPreserved ? ' · ' + tr('projectView.localCredentialsPreserved') : '')
+})
 const canApply = computed(() => !!importPlan.value?.baseSha && !!importPlan.value.previewToken && !planStale.value && importPlan.value.errors.length === 0 && importPlan.value.forbidden.length === 0 && importPlan.value.entries.some(x => x.action !== 'skip'))
 const summaryText = (s: Record<string, number>) => Object.entries(s).filter(([, v]) => v > 0).map(([k, v]) => `${sectionLabels[k] ?? k} ${v}`).join(' · ')
 const rollbackDeleteSummary = computed(() => {
@@ -256,7 +293,7 @@ async function compare(): Promise<void> {
 let rollbackSeq = 0
 async function previewRollback(v: ConfigVersion): Promise<void> {
   const seq = ++rollbackSeq
-  rollbackTarget.value = v; rollbackPlan.value = null; rollbackError.value = ''; rollbackDialog.value = true
+  rollbackTarget.value = v; rollbackPlan.value = null; rollbackError.value = ''; rollbackDialog.value = true; rollbackVerification.value = null; publishStatus.value = null
   try {
     const plan = await projectApi.rollbackPreview(v.id)
     if (seq !== rollbackSeq) return
@@ -271,8 +308,12 @@ async function rollback(): Promise<void> {
   busy.value = true; rollbackError.value = ''
   try {
     const result = await projectApi.rollback(rollbackTarget.value.id, rollbackPlan.value.baseSha, rollbackPlan.value.previewToken)
+    publishStatus.value = result.status ?? result.publish?.status ?? null
+    if (result.verification) rollbackVerification.value = result.verification
     if (result.versionId && result.publish && result.publish.stage !== 'done') {
       publishIssue.value = { versionId: result.versionId, stage: result.publish.stage, error: result.publish.error ?? '' }
+      ElMessage.warning(tr('projectView.savedNotAppliedShort', [result.versionId]))
+    } else if (result.status && !result.status.gatewaysApplied) {
       ElMessage.warning(tr('projectView.savedNotAppliedShort', [result.versionId]))
     } else {
       ElMessage.success(tr('projectView.rolledBackVersionCreated', [result.versionId]))
@@ -303,7 +344,7 @@ async function previewImport(): Promise<void> {
   if (!pkg.value) return
   const seq = ++previewSeq
   const request = { resolution: resolution.value, resolutions: { ...resolutions.value } }
-  busy.value = true; importError.value = ''
+  busy.value = true; importError.value = ''; publishStatus.value = null; rollbackVerification.value = null
   try {
     const plan = await projectApi.importPreview(pkg.value, request.resolution, request.resolutions)
     if (seq !== previewSeq) return
@@ -324,8 +365,11 @@ async function applyImport(): Promise<void> {
   busy.value = true; importError.value = ''
   try {
     const result = await projectApi.importApply(pkg.value, planned.resolution, planned.resolutions, importPlan.value.baseSha, importPlan.value.previewToken)
+    publishStatus.value = result.status ?? result.publish?.status ?? null
     if (result.versionId && result.publish && result.publish.stage !== 'done') {
       publishIssue.value = { versionId: result.versionId, stage: result.publish.stage, error: result.publish.error ?? '' }
+      ElMessage.warning(tr('projectView.savedNotAppliedShort', [result.versionId]))
+    } else if (result.status && !result.status.gatewaysApplied) {
       ElMessage.warning(tr('projectView.savedNotAppliedShort', [result.versionId]))
     } else {
       ElMessage.success(tr('projectView.publishedVersionCreated', [result.versionId]))
@@ -343,6 +387,7 @@ async function retryPublish(): Promise<void> {
   busy.value = true
   try {
     const result = await projectApi.retryPublish(issue.versionId)
+    publishStatus.value = result.status ?? null
     if (result.stage === 'done') {
       publishIssue.value = null
       ElMessage.success(tr('projectView.publishRetried', [issue.versionId]))

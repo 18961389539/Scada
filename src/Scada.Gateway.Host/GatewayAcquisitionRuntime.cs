@@ -67,27 +67,17 @@ public sealed class GatewayAcquisitionRuntime(GatewayAgentOptions options, Gatew
             if (tag.DataType != Scada.Core.Enums.TagDataType.String || tag.TextLength <= 0
                 || System.Text.Encoding.UTF8.GetByteCount(command.Text) > tag.TextLength)
                 return new(false, "命令与当前可写配置不一致，未下发", Outcome: GatewayCommandOutcome.NotSent);
-            return await engine.WriteTextAsync(command.DeviceId, tag, command.Text, ct);
+            return await engine.WriteTextIdentifiedAsync(command.DeviceId, tag, command.Text,
+                new Scada.Core.Models.CollectorCommandContext(command.Id, null, "gateway", Service: true), ct);
         }
         if (!CommandValuePolicy.TryGetRawValue(tag, command.Value, out _, out _))
             return new(false, "命令与当前可写配置不一致，未下发", Outcome: GatewayCommandOutcome.NotSent);
-        return await engine.WriteAsync(command.DeviceId, tag, command.Value, ct);
+        return await engine.WriteIdentifiedAsync(command.DeviceId, tag, command.Value,
+            new Scada.Core.Models.CollectorCommandContext(command.Id, null, "gateway", Service: true), ct);
     }
 
-    public void Validate(GatewayConfiguration configuration)
-    {
-        if (!GatewayProtocol.IsRevision(configuration.Revision) || configuration.Devices is null || configuration.Tags is null || configuration.Devices.Count > 5000
-            || configuration.Devices.Any(x => x is null || x.Device is null || x.Device.Id < 1 || x.Device.GatewayId != options.GatewayId || x.OpcPassword?.Length > 4096)
-            || configuration.Devices.Select(x => x.Device.Id).Distinct().Count() != configuration.Devices.Count
-            || configuration.Tags.Any(x => x is null || x.Id < 1) || configuration.Tags.Select(x => x.Id).Distinct().Count() != configuration.Tags.Count)
-            throw new InvalidDataException("中心配置的标识、设备或测点无效");
-        var devices = configuration.Devices.ToDictionary(x => x.Device.Id, x => x.Device);
-        var drivers = ResolveDrivers(devices.Values);
-        foreach (var device in devices.Values) if (ConfigurationValidator.Device(device, drivers: drivers) is string deviceError) throw new InvalidDataException(deviceError);
-        foreach (var tag in configuration.Tags)
-            if (tag.Kind != Scada.Core.Enums.TagKind.Physical || tag.DeviceId is not int deviceId || !devices.TryGetValue(deviceId, out var device) || ConfigurationValidator.Tag(tag, device) is not null) throw new InvalidDataException("中心测点地址或设备归属无效");
-        if (configuration.Tags.GroupBy(x => x.DeviceId).Any(x => x.Count() > GatewayProtocol.MaxValuesPerBatch)) throw new InvalidDataException("单设备测点数超过协议批次限制");
-    }
+    public void Validate(GatewayConfiguration configuration) =>
+        GatewayConfigurationValidation.Validate(options, configuration, ResolveDrivers(configuration.Devices.Select(x => x.Device)));
 
     public async Task StartAsync(GatewayConfiguration configuration, CancellationToken ct)
     {
@@ -209,17 +199,9 @@ public sealed class GatewayAcquisitionRuntime(GatewayAgentOptions options, Gatew
         return JsonSerializer.SerializeToElement(result, GatewayProtocol.Json);
     }
 
-    private Scada.Core.Interfaces.IProtocolDriverAvailability? ResolveDrivers(IEnumerable<Device> devices)
-    {
-        if (!devices.Any(x => x.Enabled && x.Protocol == Scada.Core.Enums.ProtocolType.Iec61850)) return null;
-        if (_host is not null) return _host.Services.GetService<Scada.Core.Interfaces.IProtocolDriverAvailability>();
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [], ContentRootPath = options.DataRoot });
-        var settings = builder.Configuration.GetSection("Scada").Get<ScadaSettings>() ?? new ScadaSettings();
-        return new Scada.Collector.Drivers.DriverPluginCatalog(
-            Microsoft.Extensions.Options.Options.Create(settings),
-            new AgentCredentials(protection.CreateProtector("Scada.Gateway.DevicePassword.v1")),
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<Scada.Collector.Drivers.DriverPluginCatalog>.Instance);
-    }
+    private Scada.Core.Interfaces.IProtocolDriverAvailability? ResolveDrivers(IEnumerable<Device> devices) =>
+        GatewayConfigurationValidation.ResolveDrivers(options, devices, _host?.Services,
+            new AgentCredentials(protection.CreateProtector("Scada.Gateway.DevicePassword.v1")));
 
     private sealed class AgentCredentials(IDataProtector protector) : IDeviceCredentials
     { public string Protect(string password) => protector.Protect(password); public string Unprotect(string password) => protector.Unprotect(password); }

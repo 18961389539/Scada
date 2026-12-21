@@ -459,6 +459,66 @@ public sealed class TraceabilityApiTests(ControlTests.ControlSite site) : IClass
         Assert.Equal(5, keys.Distinct().Count());
     }
 
+    [Fact]
+    public async Task RecordsExposeCycleAndRawSnWhileManualEntriesStayInSeparateEndpoint()
+    {
+        await using var runtime = await Runtime().CreateDbContextAsync();
+        using var admin = await site.ClientAsync("admin");
+        var triggerResponse = await admin.PostAsJsonAsync("/api/tags", new
+        {
+            deviceId = site.DeviceA, name = "cycle-" + Guid.NewGuid().ToString("N"), area = "HoldingRegister",
+            address = site.NextTagAddress(), dataType = "UInt16", scale = 1, offset = 0, writable = true,
+            archiveMode = "None", deadband = 0, archivePeriodSec = 600
+        });
+        Assert.Equal(HttpStatusCode.Created, triggerResponse.StatusCode);
+        var triggerId = (await triggerResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var jobResponse = await admin.PostAsJsonAsync("/api/traceability/jobs", new
+        {
+            name = "cycle-job-" + triggerId, enabled = false, triggerTagId = triggerId, snSource = "WebScan",
+            snTagIds = Array.Empty<int>(), fields = new[] { new { name = "Current", tagId = site.TagA } }, revision = 0
+        });
+        Assert.Equal(HttpStatusCode.Created, jobResponse.StatusCode);
+        var jobId = (await jobResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var sn = "000123";
+        var now = ScadaTime.NowMs();
+        runtime.TraceabilityRecords.Add(new TraceabilityRecord
+        {
+            JobId = jobId, JobName = "cycle-job-" + triggerId, AreaId = site.AreaA, CycleId = Guid.NewGuid(),
+            Sn = sn, RawSn = " 000123 ", NormalizedSn = sn, SnPath = "Text", CycleNo = "CYC-API-1",
+            Ts = now, Outcome = TraceabilityOutcome.Passed, Acknowledged = true
+        });
+        await runtime.SaveChangesAsync();
+        var records = await admin.GetFromJsonAsync<JsonElement>(
+            $"/api/traceability/records?cycleNo=CYC-API-1&jobId={jobId}");
+        var record = Assert.Single(records.GetProperty("items").EnumerateArray());
+        Assert.Equal("CYC-API-1", record.GetProperty("cycleNo").GetString());
+        Assert.Equal(" 000123 ", record.GetProperty("rawSn").GetString());
+        Assert.Equal("000123", record.GetProperty("normalizedSn").GetString());
+        Assert.Equal("Text", record.GetProperty("snPath").GetString());
+
+        var manualResponse = await admin.PostAsJsonAsync("/api/traceability/manual-records", new
+        {
+            sn = " 000123 ", jobId, ts = now + 1000,
+            values = new[] { new { name = "Current", tagId = site.TagA, value = 12.5, unit = "A" } },
+            outcome = "NotEvaluated", source = "Manual", reason = "设备回写超时后人工补录", cycleNo = "CYC-API-2"
+        });
+        Assert.True(manualResponse.IsSuccessStatusCode, await manualResponse.Content.ReadAsStringAsync());
+        var manual = await manualResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(" 000123 ", manual.GetProperty("rawSn").GetString());
+        Assert.Equal("000123", manual.GetProperty("normalizedSn").GetString());
+        Assert.Equal("CYC-API-2", manual.GetProperty("cycleNo").GetString());
+
+        // 人工补录不混入设备实采记录；两者分别按各自接口分栏查询。
+        var deviceOnly = await admin.GetFromJsonAsync<JsonElement>(
+            $"/api/traceability/records?sn={Uri.EscapeDataString(sn)}&cycleNo=CYC-API-2&jobId={jobId}");
+        Assert.Equal(0, deviceOnly.GetProperty("total").GetInt32());
+        var manualOnly = await admin.GetFromJsonAsync<JsonElement>(
+            $"/api/traceability/manual-records?sn={Uri.EscapeDataString(sn)}&cycleNo=CYC-API-2&jobId={jobId}");
+        var manualRow = Assert.Single(manualOnly.GetProperty("items").EnumerateArray());
+        Assert.Equal("CYC-API-2", manualRow.GetProperty("cycleNo").GetString());
+        Assert.Equal("000123", manualRow.GetProperty("normalizedSn").GetString());
+    }
+
     private static async Task<JsonElement> FetchOlder(HttpClient client, string sn, JsonElement page)
     {
         var cursor = page.GetProperty("page");

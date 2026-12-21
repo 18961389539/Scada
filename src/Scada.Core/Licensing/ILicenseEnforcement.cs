@@ -5,6 +5,8 @@ namespace Scada.Core.Licensing;
 /// </summary>
 public interface ILicenseEnforcement
 {
+    /// <summary>按产品能力面查询当前许可状态是否放行（处置规则见 <see cref="LicensePolicy"/>）。</summary>
+    bool Allows(LicenseCapability capability);
     bool OutputsAllowed { get; }
     string BlockMessage { get; }
     int MaxDevices { get; }
@@ -14,6 +16,7 @@ public interface ILicenseEnforcement
 public sealed class AllowAllLicense : ILicenseEnforcement
 {
     public static readonly AllowAllLicense Instance = new();
+    public bool Allows(LicenseCapability capability) => true;
     public bool OutputsAllowed => true;
     public string BlockMessage => "";
     public int MaxDevices => 0;

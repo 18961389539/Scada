@@ -219,6 +219,67 @@ public sealed class AuditOutboxTests
         Assert.False(string.IsNullOrWhiteSpace(failed.LastError));
     }
 
+    [Fact]
+    public async Task BusinessCommitSurvivesUnwritableAuditThenRecoveryWritesExactlyOneAudit()
+    {
+        using var root = new TempRoot();
+        File.WriteAllText(root.Path("blocked"), "not a directory");
+        var blocked = System.IO.Path.Combine(root.Root, "blocked", "runtime.db");
+        await using var provider = Build(root.Path("scada.db"), blocked, migrateRuntime: false);
+
+        // 1. 模拟业务提交时运行库（审计投递目标）暂不可写：配置保存成功、审计留在发件箱。
+        var deviceId = await CreateDeviceAsync(provider, "审计恢复设备");
+        Assert.True(deviceId > 0);
+        await using (var config = await ConfigAsync(provider))
+        {
+            var pending = await config.AuditOutbox.AsNoTracking().SingleAsync();
+            Assert.True(pending.CreatedTs > 0);
+            Assert.Contains("审计恢复设备", pending.Payload);
+        }
+
+        // 2. 后台投递也失败：最老积压时间与条数要在健康快照里可见（即使行已被退避推到未来）。
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        var state = provider.GetRequiredService<AuditOutboxHealthState>();
+        Assert.False(await drainer.DrainAsync(10, 2, CancellationToken.None));
+        await using (var config = await ConfigAsync(provider))
+        {
+            var createdTs = await config.AuditOutbox.AsNoTracking().Select(x => x.CreatedTs).SingleAsync();
+            var snapshot = state.Snapshot();
+            Assert.Equal(1, snapshot.PendingCount);
+            Assert.Equal(createdTs, snapshot.OldestPendingTs);
+        }
+
+        // 3. 运行库恢复可用（迁移到最新），清掉上一轮失败留下的退避时间。
+        File.Delete(root.Path("blocked"));
+        Directory.CreateDirectory(root.Path("blocked"));
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            await runtime.Database.MigrateAsync();
+        }
+        await using (var config = await ConfigAsync(provider))
+        {
+            await config.Database.ExecuteSqlAsync($"UPDATE AuditOutbox SET NextAttemptTs = 0");
+        }
+
+        // 4. 恢复后的第一条路径（内联式只投递不删行）与后台补投各跑一次：
+        //    同一事件只能落一份审计，且发件箱清空后积压水位归零。
+        Assert.True(await drainer.TryDrainAsync(10, 2, CancellationToken.None));
+        Assert.True(await drainer.DrainAsync(10, 2, CancellationToken.None));
+        Assert.True(await drainer.DrainAsync(10, 2, CancellationToken.None));
+
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(1, await runtime.OperationLogs.CountAsync(x => x.Action == "创建设备：审计恢复设备"));
+        }
+        await using (var config = await ConfigAsync(provider))
+        {
+            Assert.Equal(0, await config.AuditOutbox.CountAsync());
+        }
+        var cleared = state.Snapshot();
+        Assert.Equal(0, cleared.PendingCount);
+        Assert.Equal(0, cleared.OldestPendingTs);
+    }
+
     private static async Task InsertOutboxAsync(IServiceProvider provider, long id, string payload)
     {
         await using var config = await ConfigAsync(provider);

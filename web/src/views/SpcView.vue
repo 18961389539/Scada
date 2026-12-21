@@ -27,6 +27,8 @@
         <div class="spc-summary">
           <span>{{ selectedChart.tagName }}<span v-if="selectedChart.unit" class="muted"> · {{ selectedChart.unit }}</span></span>
           <span class="muted">{{ selectedChart.chartType === 'Individuals' ? $t('spc.typeIndividuals') : $t('spc.typeXbarR') }}</span>
+          <span class="muted">{{ $t('spc.samplingMode') }}: {{ samplingModeLabel(selectedChart.samplingMode) }}</span>
+          <span v-if="selectedChart.processVersion" class="muted">{{ $t('spc.processVersion') }}: {{ selectedChart.processVersion }}</span>
           <span class="muted">{{ $t('spc.samplesCount', [samples.length]) }}</span>
           <span class="muted">{{ $t('spc.validSubgroups', [selectedChart.validSubgroups]) }}</span>
           <el-tag v-for="rule in selectedChart.activeRules" :key="rule" :type="warningRules.includes(rule) ? 'warning' : 'danger'" size="small">{{ ruleLabel(rule) }}</el-tag>
@@ -118,8 +120,32 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
+            <el-form-item :label="$t('spc.samplingMode')">
+              <el-select v-model="chartForm.samplingMode" style="width: 100%" data-test="spc-sampling-mode">
+                <el-option :label="$t('spc.samplingTimer')" value="Timer" />
+                <el-option :label="$t('spc.samplingPerPiece')" value="PerPiece" />
+                <el-option :label="$t('spc.samplingPerNewSample')" value="PerNewSample" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item :label="$t('spc.samplingInterval')">
-              <el-input-number v-model="chartForm.samplingIntervalSec" :min="5" :max="86400" style="width: 100%" />
+              <el-input-number v-model="chartForm.samplingIntervalSec" :min="5" :max="86400" :disabled="chartForm.samplingMode !== 'Timer'" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item :label="$t('spc.productId')">
+              <el-input-number v-model="chartForm.productId" :min="1" :controls="false" style="width: 100%" data-test="spc-product-id" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item :label="$t('spc.deviceId')">
+              <el-input-number v-model="chartForm.deviceId" :min="1" :controls="false" style="width: 100%" data-test="spc-device-id" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item :label="$t('spc.processVersion')">
+              <el-input v-model="chartForm.processVersion" maxlength="100" data-test="spc-process-version" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -218,7 +244,7 @@ import { useAuthStore } from '../stores/auth'
 import { formatTime } from '../utils'
 import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
 import { chartPalette, onThemeChanged } from '../theme'
-import type { Area, Device, SpcChart, SpcChartInput, SpcChartType, SpcSample, SpcViolation, SpcViolationRule, Tag } from '../types'
+import type { Area, Device, SpcChart, SpcChartInput, SpcChartType, SpcSample, SpcSamplingMode, SpcViolation, SpcViolationRule, Tag } from '../types'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -325,6 +351,12 @@ const ruleLabels: Record<SpcViolationRule, string> = {
   RangeBeyondLimit: tr('spc.rule.RangeBeyondLimit')
 }
 function ruleLabel(rule: SpcViolationRule): string { return ruleLabels[rule] }
+const samplingModeLabels: Record<SpcSamplingMode, string> = {
+  Timer: tr('spc.samplingTimer'),
+  PerPiece: tr('spc.samplingPerPiece'),
+  PerNewSample: tr('spc.samplingPerNewSample')
+}
+function samplingModeLabel(mode: SpcSamplingMode): string { return samplingModeLabels[mode] ?? mode }
 
 const chartForm = reactive({
   id: 0,
@@ -335,7 +367,11 @@ const chartForm = reactive({
   tagId: null as number | null,
   chartType: 'Individuals' as SpcChartType,
   subgroupSize: 1,
+  samplingMode: 'Timer' as SpcSamplingMode,
   samplingIntervalSec: 60,
+  productId: null as number | null,
+  deviceId: null as number | null,
+  processVersion: '',
   baselineSubgroups: 25,
   autoLimits: true,
   centerLine: null as number | null,
@@ -566,7 +602,11 @@ function openChart(chart?: SpcChart) {
   chartForm.tagId = chart?.tagId ?? null
   chartForm.chartType = chart?.chartType ?? 'Individuals'
   chartForm.subgroupSize = chart?.subgroupSize ?? 1
+  chartForm.samplingMode = chart?.samplingMode ?? 'Timer'
   chartForm.samplingIntervalSec = chart?.samplingIntervalSec ?? 60
+  chartForm.productId = chart?.productId ?? null
+  chartForm.deviceId = chart?.deviceId ?? null
+  chartForm.processVersion = chart?.processVersion ?? ''
   chartForm.baselineSubgroups = chart?.baselineSubgroups ?? 25
   chartForm.autoLimits = chart?.autoLimits ?? true
   chartForm.centerLine = chart?.centerLine ?? null
@@ -596,6 +636,8 @@ async function saveChart() {
     const input: SpcChartInput = {
       name: chartForm.name.trim(), enabled: chartForm.enabled, areaId: chartForm.areaId, tagId: chartForm.tagId,
       chartType: chartForm.chartType, subgroupSize: chartForm.subgroupSize,
+      samplingMode: chartForm.samplingMode, productId: chartForm.productId ?? null,
+      deviceId: chartForm.deviceId ?? null, processVersion: chartForm.processVersion.trim(),
       samplingIntervalSec: chartForm.samplingIntervalSec, baselineSubgroups: chartForm.baselineSubgroups,
       autoLimits: chartForm.autoLimits, centerLine: chartForm.autoLimits ? null : chartForm.centerLine,
       upperControlLimit: chartForm.autoLimits ? null : chartForm.upperControlLimit,

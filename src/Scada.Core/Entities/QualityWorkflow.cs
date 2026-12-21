@@ -111,6 +111,9 @@ public sealed class QualityInspectionItem
     public double? LowerTolerance { get; set; }
     public double? UpperTolerance { get; set; }
     public double? MeasuredValue { get; set; }
+    // 原始读数（未换算/未修约）与测量仪器，随标准上下限、单位一并固化。
+    public double? RawReading { get; set; }
+    public string Instrument { get; set; } = "";
     public bool Passed { get; set; }
     public string Note { get; set; } = "";
 }

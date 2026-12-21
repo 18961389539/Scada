@@ -89,6 +89,20 @@ export function localizeProtocol(item: ProtocolCatalogItem): ProtocolDef {
   }
 }
 
+/** 协议能力三级状态：支持组态 / 已装驱动 / 已联机验证（GET /api/protocols/capabilities）。 */
+export interface ProtocolCapability {
+  protocol: string
+  configurable: boolean
+  driverInstalled: boolean
+  driverName?: string | null
+  driverSource?: string | null
+  driverVersion?: string | null
+  onlineVerified: boolean
+  deviceCount: number
+  verifiedDeviceCount: number
+  lastVerifiedTs?: number | null
+}
+
 /** 响应式目录：登录后由 ensureProtocolCatalog 填充。模板中自动解包。 */
 export const textProtocols = shallowRef<ProtocolDef[]>([])
 
@@ -98,6 +112,36 @@ let loaded = false
 export const protocolCatalogError = shallowRef(false)
 export const protocolCatalogLoading = shallowRef(false)
 let generation = 0
+
+/** 协议能力快照（含在线验证，随设备轮询变化，刷新设备页时重新拉取）。 */
+export const protocolCapabilities = shallowRef<ProtocolCapability[]>([])
+export const protocolCapabilityLoading = shallowRef(false)
+export const protocolCapabilityError = shallowRef(false)
+export function resetProtocolCapabilities(): void {
+  protocolCapabilities.value = []
+  protocolCapabilityLoading.value = false
+  protocolCapabilityError.value = false
+}
+
+export async function refreshProtocolCapabilities(): Promise<void> {
+  protocolCapabilityLoading.value = true
+  try {
+    const { data } = await http.get<ProtocolCapability[]>('/protocols/capabilities')
+    if (!Array.isArray(data)) throw new Error('Invalid protocol capabilities')
+    protocolCapabilities.value = data
+    protocolCapabilityError.value = false
+  } catch (error) {
+    protocolCapabilityError.value = true
+    throw error
+  } finally {
+    protocolCapabilityLoading.value = false
+  }
+}
+
+export function protocolCapability(protocol?: string): ProtocolCapability | undefined {
+  return protocolCapabilities.value.find(x => x.protocol === protocol)
+}
+
 export function resetProtocolCatalog(): void {
   generation++
   loaded = false
@@ -105,6 +149,7 @@ export function resetProtocolCatalog(): void {
   textProtocols.value = []
   protocolCatalogError.value = false
   protocolCatalogLoading.value = false
+  resetProtocolCapabilities()
 }
 
 export async function ensureProtocolCatalog(): Promise<void> {

@@ -5,10 +5,29 @@
 // 拿同名实体去比只会误报。
 import type { components } from './contract'
 import type { AnnunciatorPanelInput } from './annunciators'
-import type { ScriptPreviewSample } from './calcJobs'
-import type { AlarmIncidentEvent, AlarmIncidentGroup, AlarmIncidentReport, AlarmRootCauseHint } from './alarmAnalytics'
-import type { GatewayImpactDevice, GatewayImpactInfo } from './gateways'
-import type { HmiLayoutDeleteImpactStation, HmiLayoutDocument, HmiMonitor, HmiMonitorMapping, HmiRegion, HmiReportedDisplay } from './hmiLayouts'
+import type { CalcJobExecution, ScriptPreviewSample } from './calcJobs'
+import type { SpcSamplingMode } from '../types'
+import type {
+  CalculationAbnormalImpact, CalculationAbnormalWindow, CalculationCompareResult, CalculationDownstreamEffect,
+  CalculationExplanation, CalculationExplanationDetail, CalculationInputTrace, CalculationNodeTrace,
+  CalculationOutputDiff, ShiftOutputDifference, ShiftSettlement, ShiftSettlementCompareResult,
+  ShiftSettlementRecomputeResult
+} from './calculationInsight'
+import type {
+  AlarmDeviceTrendBucket, AlarmIncidentEvent, AlarmIncidentGroup, AlarmIncidentReport, AlarmReviewCluster, AlarmReviewResult,
+  AlarmRootCauseHint, AlarmTimelineActivity, AlarmTimelineEvent
+} from './alarmAnalytics'
+import type {
+  GatewayCommandJournalStatus, GatewayFacet, GatewayHostHealth, GatewayImpactDevice, GatewayImpactInfo, GatewayPauseInterval,
+  GatewayStorageReport
+} from './gateways'
+import type { HandoverChecklist, HandoverChecklistItem, HandoverChecklistSource } from './handover'
+import type {
+  HmiLayoutDeleteImpactStation, HmiLayoutDocument, HmiLayoutManifest, HmiManifestArea, HmiManifestBoundObjects,
+  HmiManifestCounts, HmiManifestDevice, HmiManifestLayout, HmiManifestLibraryItem, HmiManifestScreen,
+  HmiManifestScreenSymbol, HmiManifestScreenTemplate, HmiManifestTag, HmiMonitor, HmiMonitorMapping, HmiRegion,
+  HmiReportedDisplay
+} from './hmiLayouts'
 import type {
   RealtimeFreshness, SiteInfo, TagDeleteCheck, TagDeleteCheckItem, TagDeleteCheckReference,
   TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef
@@ -17,19 +36,29 @@ import type { KioskPlaylistRequest } from './kioskPlaylists'
 import type { ScreenSearchTermRow, ScreenTagIndexRow } from './screens'
 import type {
   ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
-  ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenStyleClass, ScreenTargetLine
+  ScreenIssue, ScreenNode, ScreenPanelCommand, ScreenPoint, ScreenPort, ScreenState, ScreenStyleClass, ScreenTargetLine
 } from '../screens/model'
 import type {
   SerialPortOwner, SerialPortScan, SerialProfileInfo, SerialProfileInput, SerialProfileList,
   SerialProfileReferences, SerialProfileReferenceTask
 } from './serialProfiles'
 import type { ObjectTemplateDocument } from './objectTemplates'
+import type { CommandApprovalInfo, CommandFeedbackEntry, CommandTrackingStatus } from './commandTypes'
+import type { ControlCheck } from './control'
+import type {
+  HaControlPermissionFacet, HaEvent, HaHostQualification, HaLease, HaPendingFacet, HaPreflightCheck,
+  HaPreflightReport, HaReplicationLagFacet, HaStatus, HaTakeoverRecord, HaUnreplayedHistoryFacet, HaVerifyCommandResponse
+} from './ops'
 import type { OeeThresholds } from './oee'
+import type {
+  DeviceErrorCause, HistoryAnalysisResult, HistoryGap, HistoryGapKind, HistoryHoldEvidence, HistoryQualityInterval, HistorySnapshotItem,
+  HistoryTagAnalysis, NotificationShiftSwitch, ReportPoint, ReportResult, ReportSeries, TagValue
+} from '../types'
 import type { ProjectPackage } from './project'
 import type { RecipeParameter, RecipeValue } from './recipes'
-import type { ReportColumn, ReportGeneratePreview } from './reports'
+import type { ReportColumn, ReportDiff, ReportDiffCell, ReportDiffRow, ReportGeneratePreview, ReportRevisionResult } from './reports'
 import type {
-  TraceabilityDiagnosis, TraceabilityDiagnosisFact, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch,
+  TraceabilityAttemptKind, TraceabilityDiagnosis, TraceabilityDiagnosisFact, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch,
   TraceabilityHistoryBinding, TraceabilityHistoryEvent, TraceabilityHistoryPage, TraceabilityHistoryResponse,
   TraceabilityPendingScan, TraceabilityRunKind, TraceabilityScannerOptions, TraceabilityStatus
 } from './traceability'
@@ -77,7 +106,10 @@ import type {
   TrendDriftTag,
   TrendDriftValidationReport,
   TrendDriftValidationWindow,
-  WorkOrderInput
+  WorkOrderCompletionReviewView,
+  WorkOrderConsumableView,
+  WorkOrderInput,
+  WorkOrderRecurrenceView
 } from '../types'
 
 type Schema = components['schemas']
@@ -133,6 +165,17 @@ export type ContractDrift = [
   NoDrift<Drift<HmiMonitorMapping, Schema['HmiMonitorMapping']>>,
   NoDrift<Drift<HmiRegion, Schema['HmiRegion']>>,
   NoDrift<Drift<HmiReportedDisplay, Schema['HmiReportedDisplay']>>,
+  NoDrift<Drift<HmiLayoutManifest, Schema['HmiLayoutManifest']>>,
+  NoDrift<Drift<HmiManifestLayout, Schema['HmiManifestLayout']>>,
+  NoDrift<Drift<HmiManifestScreen, Schema['HmiManifestScreen']>>,
+  NoDrift<Drift<HmiManifestScreenSymbol, Schema['HmiManifestScreenSymbol']>>,
+  NoDrift<Drift<HmiManifestScreenTemplate, Schema['HmiManifestScreenTemplate']>>,
+  NoDrift<Drift<HmiManifestLibraryItem, Schema['HmiManifestLibraryItem']>>,
+  NoDrift<Drift<HmiManifestBoundObjects, Schema['HmiManifestBoundObjects']>>,
+  NoDrift<Drift<HmiManifestTag, Schema['HmiManifestTag']>>,
+  NoDrift<Drift<HmiManifestDevice, Schema['HmiManifestDevice']>>,
+  NoDrift<Drift<HmiManifestArea, Schema['HmiManifestArea']>>,
+  NoDrift<Drift<HmiManifestCounts, Schema['HmiManifestCounts']>>,
   NoDrift<Drift<KioskPlaylistRequest, Schema['KioskPlaylistRequest']>>,
   NoDrift<Drift<ObjectTemplateDocument, Schema['ObjectTemplateDocument']>>,
   NoDrift<Drift<OeeThresholds, Schema['OeeThresholds']>>,
@@ -147,6 +190,7 @@ export type ContractDrift = [
   NoDrift<Drift<TraceabilityScannerOptions, Schema['TraceabilityScannerOptions']>>,
   NoDrift<Drift<TraceabilityStatus, Schema['TraceabilityStatus']>>,
   NoDrift<Drift<TraceabilityRunKind, Schema['TraceabilityRunKind']>>,
+  NoDrift<Drift<TraceabilityAttemptKind, Schema['TraceabilityAttemptKind']>>,
   NoDrift<Drift<TraceabilityFailureKind, Schema['TraceabilityFailureKind']>>,
   NoDrift<Drift<TraceabilityHistoryBinding, Schema['TraceabilityHistoryBinding']>>,
   NoDrift<Drift<TraceabilityHistoryBatch, Schema['TraceabilityHistoryBatch']>>,
@@ -174,6 +218,9 @@ export type ContractDrift = [
   NoDrift<Drift<SerialProfileReferenceTask, Schema['SerialProfileReferenceTask']>>,
   NoDrift<Drift<GatewayImpactDevice, Schema['GatewayImpactDevice']>>,
   NoDrift<Drift<GatewayImpactInfo, Schema['GatewayImpactInfo']>>,
+  NoDrift<Drift<GatewayPauseInterval, Schema['GatewayPauseInterval']>>,
+  NoDrift<Drift<GatewayCommandJournalStatus, Schema['GatewayCommandJournalStatus']>>,
+  NoDrift<Drift<GatewayStorageReport, Schema['GatewayStorageReport']>>,
   NoDrift<Drift<DeviceAcquisitionPathDraft, Schema['DevicePathDraft']>>,
   NoDrift<Drift<DeviceBusPeer, Schema['DeviceBusPeerInfo']>>,
   NoDrift<Drift<DeviceDeleteBlocker, Schema['DeviceDeleteBlocker']>>,
@@ -201,6 +248,13 @@ export type ContractDrift = [
   NoDrift<Drift<NotificationChannelInput, Schema['NotificationChannelRequest']>>,
   NoDrift<Drift<AssetInput, Schema['AssetRequest']>>,
   NoDrift<Drift<WorkOrderInput, Schema['WorkOrderRequest']>>,
+  NoDrift<Drift<WorkOrderConsumableView, Schema['WorkOrderConsumableView']>>,
+  NoDrift<Drift<WorkOrderRecurrenceView, Schema['WorkOrderRecurrenceView']>>,
+  NoDrift<Drift<WorkOrderCompletionReviewView, Schema['WorkOrderCompletionReviewView']>>,
+  NoDrift<Drift<ReportDiffCell, Schema['ReportDiffCell']>>,
+  NoDrift<Drift<ReportDiffRow, Schema['ReportDiffRow']>>,
+  NoDrift<Drift<ReportDiff, Schema['ReportDiff']>>,
+  NoDrift<Drift<ReportRevisionResult, Schema['ReportRevisionResult']>>,
   NoDrift<Drift<SparePartInput, Schema['SparePartRequest']>>,
   NoDrift<Drift<SpcChartInput, Schema['SpcChartRequest']>>,
   NoDrift<Drift<QualityDefectCodeInput, Schema['QualityDefectCodeRequest']>>,
@@ -213,5 +267,62 @@ export type ContractDrift = [
 
   NoDrift<Drift<Omit<DutyShift, 'id'>, Schema['DutyShiftRequest']>>,
   NoDrift<Drift<AnnunciatorPanelInput, Schema['AnnunciatorPanelInput']>>,
-  NoDrift<Drift<SerialProfileInput, Schema['SerialProfileRequest']>>
+  NoDrift<Drift<SerialProfileInput, Schema['SerialProfileRequest']>>,
+
+  // 评审项 33 补齐常用端点显式响应类型后进入 OpenAPI 的既有手写 DTO；新增分页/历史响应包装仍由 contract.ts 生成别名使用。
+  NoDrift<Drift<NotificationShiftSwitch, Schema['NotificationShiftSwitch']>>,
+  NoDrift<Drift<TagValue, Schema['TagValue']>>,
+  NoDrift<Drift<HistorySnapshotItem, Schema['HistorySnapshotItem']>>,
+  NoDrift<Drift<HistoryGapKind, Schema['HistoryGapKind']>>,
+  NoDrift<Drift<HistoryGap, Schema['HistoryGap']>>,
+  NoDrift<Drift<HistoryQualityInterval, Schema['HistoryQualityInterval']>>,
+  NoDrift<Drift<HistoryTagAnalysis, Schema['HistoryTagAnalysis']>>,
+  NoDrift<Drift<HistoryAnalysisResult, Schema['HistoryAnalysisResult']>>,
+  NoDrift<Drift<ReportPoint, Schema['ReportPoint']>>,
+  NoDrift<Drift<ReportSeries, Schema['ReportSeries']>>,
+  NoDrift<Drift<ReportResult, Schema['ReportResult']>>,
+  NoDrift<Drift<DeviceErrorCause, Schema['DeviceErrorCause']>>,
+  NoDrift<Drift<ScreenIssue, Schema['ScreenIssue']>>,
+  NoDrift<Drift<CommandApprovalInfo, Schema['CommandApprovalInfo']>>,
+  NoDrift<Drift<CommandFeedbackEntry, Schema['CommandFeedbackEntry']>>,
+  NoDrift<Drift<CommandTrackingStatus, Schema['CommandTrackingStatus']>>,
+  NoDrift<Drift<ControlCheck, Schema['ControlCheck']>>,
+  NoDrift<Drift<HaLease, Schema['HaLease']>>,
+  NoDrift<Drift<HaEvent, Schema['HaEvent']>>,
+  NoDrift<Drift<HaHostQualification, Schema['HaHostQualification']>>,
+  NoDrift<Drift<HaControlPermissionFacet, Schema['HaControlPermissionFacet']>>,
+  NoDrift<Drift<HaReplicationLagFacet, Schema['HaReplicationLagFacet']>>,
+  NoDrift<Drift<HaPendingFacet, Schema['HaPendingFacet']>>,
+  NoDrift<Drift<HaUnreplayedHistoryFacet, Schema['HaUnreplayedHistoryFacet']>>,
+  NoDrift<Drift<HaTakeoverRecord, Schema['HaTakeoverRecord']>>,
+  NoDrift<Drift<HaPreflightCheck, Schema['HaPreflightCheck']>>,
+  NoDrift<Drift<HaPreflightReport, Schema['HaPreflightReport']>>,
+  NoDrift<Drift<HaVerifyCommandResponse, Schema['HaVerifyCommandResponse']>>,
+  NoDrift<Drift<HaStatus, Schema['HaStatus']>>,
+  NoDrift<Drift<AlarmTimelineEvent, Schema['AlarmTimelineEvent']>>,
+  NoDrift<Drift<AlarmTimelineActivity, Schema['AlarmTimelineActivity']>>,
+  NoDrift<Drift<AlarmDeviceTrendBucket, Schema['AlarmDeviceTrendBucket']>>,
+  NoDrift<Drift<AlarmReviewCluster, Schema['AlarmReviewCluster']>>,
+  NoDrift<Drift<AlarmReviewResult, Schema['AlarmReviewResult']>>,
+  NoDrift<Drift<GatewayFacet, Schema['GatewayFacet']>>,
+  NoDrift<Drift<GatewayHostHealth, Schema['GatewayHostHealth']>>,
+  NoDrift<Drift<HandoverChecklistItem, Schema['HandoverChecklistItem']>>,
+  NoDrift<Drift<HandoverChecklistSource, Schema['HandoverChecklistSource']>>,
+  NoDrift<Drift<HandoverChecklist, Schema['HandoverChecklist']>>,
+  NoDrift<Drift<HistoryHoldEvidence, Schema['HistoryHoldEvidence']>>,
+  NoDrift<Drift<CalculationInputTrace, Schema['CalculationInputTrace']>>,
+  NoDrift<Drift<CalculationNodeTrace, Schema['CalculationNodeTrace']>>,
+  NoDrift<Drift<CalculationExplanation, Schema['CalculationExplanation']>>,
+  NoDrift<Drift<CalculationExplanationDetail, Schema['CalculationExplanationDetail']>>,
+  NoDrift<Drift<CalculationAbnormalWindow, Schema['CalculationAbnormalWindow']>>,
+  NoDrift<Drift<CalculationDownstreamEffect, Schema['CalculationDownstreamEffect']>>,
+  NoDrift<Drift<CalculationAbnormalImpact, Schema['CalculationAbnormalImpact']>>,
+  NoDrift<Drift<CalculationOutputDiff, Schema['CalculationOutputDiff']>>,
+  NoDrift<Drift<CalculationCompareResult, Schema['CalculationCompareResult']>>,
+  NoDrift<Drift<ShiftSettlement, Schema['ShiftSettlement']>>,
+  NoDrift<Drift<ShiftOutputDifference, Schema['ShiftOutputDifference']>>,
+  NoDrift<Drift<ShiftSettlementRecomputeResult, Schema['ShiftSettlementRecomputeResult']>>,
+  NoDrift<Drift<ShiftSettlementCompareResult, Schema['ShiftSettlementCompareResult']>>,
+  NoDrift<Drift<CalcJobExecution, Schema['CalcJobExecution']>>,
+  NoDrift<Drift<SpcSamplingMode, Schema['SpcSamplingMode']>>,
 ]

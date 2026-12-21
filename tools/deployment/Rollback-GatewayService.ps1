@@ -53,6 +53,7 @@ $plan = [pscustomobject]@{
 if (-not $PSCmdlet.ShouldProcess("$ServiceName : $currentProgram -> $target", '切换到快照版本并验证')) { return $plan }
 
 if (-not $Rehearse) { Assert-GatewayAdministrator }
+$serviceStopped = $false
 try {
     # 快照里的清单仍指向旧路径，回滚时要改写成快照自身路径，否则下次升级会读到错误的归属信息。
     $targetConfig = Join-Path $target 'gateway-service.json'
@@ -68,15 +69,18 @@ try {
         return $plan
     }
 
-    Stop-GatewayServiceIfRunning $ServiceName | Out-Null
+    $serviceStopped = Stop-GatewayServiceIfRunning $ServiceName
+    # 回退只换程序目录，数据目录（未上传队列、命令记录、最后一次确认的配置）原样保留；但必须等旧进程真正退出再切换。
+    Wait-GatewayLeaseReleased $dataPath 60
     $sid = Get-GatewayServiceSid $ServiceName
     foreach ($item in @(Get-ChildItem -LiteralPath $target -Force -Recurse)) { Set-GatewayAcl $item.FullName $sid $false -AdministratorsOwn }
     Set-GatewayAcl $target $sid $false -AdministratorsOwn
 
     Set-GatewayServiceBinary $ServiceName $target $targetConfig
     if (-not $NoStart) {
+        $switchedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         Start-GatewayServiceAndWait $ServiceName
-        Wait-GatewayStatus $dataPath $gatewayId | Out-Null
+        Wait-GatewayStatus $dataPath $gatewayId 45 $switchedAt | Out-Null
     }
     $plan
 } catch {
@@ -84,8 +88,13 @@ try {
     $restoreError = $null
     $restored = $false
     try {
+        if ($serviceStopped) { Wait-GatewayLeaseReleased $dataPath 30 }
         Set-GatewayServiceBinary $ServiceName $currentProgram $currentManifest.configPath
-        if (-not $NoStart) { Start-GatewayServiceAndWait $ServiceName }
+        if (-not $NoStart) {
+            $restoredAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            Start-GatewayServiceAndWait $ServiceName
+            Wait-GatewayStatus $dataPath $gatewayId 45 $restoredAt | Out-Null
+        }
         $restored = $true
     } catch { $restoreError = $_.Exception.Message }
 

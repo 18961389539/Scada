@@ -260,6 +260,21 @@
         <p class="run-failure-reason" data-test="run-failure-reason">{{ runFlowFailure.reason ? $t('controlUx.runReason', [runFlowFailure.reason]) : $t('controlUx.runReasonUnknown') }}</p>
         <p class="run-failure-advice" data-test="run-failure-advice">{{ $t(runFlow.status === 'Aborted' ? 'controlUx.runAdviceAborted' : 'controlUx.runAdviceFailed') }}</p>
       </div>
+      <!-- 现场核对：停在哪一步 / 哪些动作已确认 / 谁有权继续 -->
+      <div v-if="runHandoff?.needsFieldCheck" class="run-handoff" data-test="run-handoff">
+        <strong data-test="run-handoff-title">{{ $t('controlUx.fieldCheckRequired') }}</strong>
+        <p class="tiny" data-test="run-handoff-steps">
+          {{ $t('controlUx.fieldCheckStoppedAt', [runHandoff.stoppedAt.map(s => `${s.stepId ?? '#' + s.index} ${s.name}`).join('、')]) }}
+        </p>
+        <p class="tiny" data-test="run-handoff-confirmed">
+          {{ $t('controlUx.fieldCheckConfirmed', [runHandoff.confirmedActions.map(a => a.stepId ?? '#' + a.index).join('、') || $t('controlUx.fieldCheckNone')]) }}
+        </p>
+        <p class="tiny" data-test="run-handoff-authority">{{ $t('controlUx.fieldCheckAuthority', [runHandoff.stoppedAt[0]?.continueAuthority ?? '-']) }}</p>
+        <p class="tiny muted" data-test="run-handoff-boundary">{{ runHandoff.responsibilityBoundary }}</p>
+      </div>
+      <div v-else-if="runHandoff?.confirmedActions.length" class="run-handoff is-quiet" data-test="run-handoff-boundary">
+        <p class="tiny muted">{{ runHandoff.responsibilityBoundary }}</p>
+      </div>
       <!-- 有摘要块时把画布收窄，总高度与原来持平，避免流程图被挤出可视区 -->
       <div class="run-flow-body">
         <div class="run-flow-chart">
@@ -278,7 +293,23 @@
               <div v-if="runFlowStep.duration"><dt>{{ $t('controlUx.stepDuration') }}</dt><dd data-test="run-step-duration">{{ runFlowStep.duration }}</dd></div>
               <div v-if="runFlowStep.tagId != null"><dt>{{ $t('controlUx.stepValue') }}</dt><dd data-test="run-step-value">{{ tagName(runFlowStep.tagId) }} ← {{ runFlowStep.value }}</dd></div>
               <div><dt>{{ $t('controlUx.stepExecutions') }}</dt><dd data-test="run-step-executions">{{ runFlowStep.executions }}</dd></div>
+              <div v-if="runFlowStep.needsFieldCheck"><dt>{{ $t('controlUx.fieldCheckRequired') }}</dt><dd data-test="run-step-needs-check">{{ runFlowStep.continueAuthority }}</dd></div>
+              <div v-if="runFlowStep.fieldCheckBy"><dt>{{ $t('controlUx.fieldCheckBy') }}</dt><dd data-test="run-step-field-check">{{ runFlowStep.fieldCheckBy }} · {{ fieldCheckLabels[runFlowStep.fieldCheckResolution ?? ''] ?? runFlowStep.fieldCheckResolution }} · {{ runFlowStep.fieldCheckNote }}</dd></div>
             </dl>
+            <div v-if="runFlowStep.events.length" class="run-step-timeline" data-test="run-step-timeline">
+              <p class="tiny muted" data-test="run-step-timeline-title">{{ $t('controlUx.stepTimeline') }}</p>
+              <ol>
+                <li v-for="(event, index) in runFlowStep.events" :key="index" :class="{ 'is-review': event.needsReview }" :data-test="`run-step-event-${index}`">
+                  <span class="tiny">{{ formatTime(event.ts) }}</span>
+                  <strong class="tiny">{{ eventLabels[event.kind] ?? event.kind }}</strong>
+                  <span class="tiny">{{ event.message }}</span>
+                  <span v-if="event.readBack != null" class="tiny muted">{{ $t('controlUx.stepReadBack') }} {{ event.readBack }}</span>
+                  <span v-if="event.commandId" class="tiny muted">#{{ event.commandId.slice(0, 8) }}</span>
+                </li>
+              </ol>
+            </div>
+            <el-button v-if="runFlowStep.needsFieldCheck && canControlArea(runFlow!.areaId)" size="small" type="warning" :disabled="mobileBlocked"
+              data-test="run-step-field-check" @click="openFieldCheck(runFlowStep as unknown as ControlStepResult)">{{ $t('controlUx.fieldCheckAction') }}</el-button>
             <div v-if="runFlowStep.executions > 1 && !runFlowStep.recentPending" data-test="run-step-history">
               <p class="tiny muted">{{ runFlowStep.recent.length === 0 ? $t('controlUx.stepRecentMissing') : (runFlowStep.recent.length < runFlowStep.executions ? $t('controlUx.stepRecentOf', [runFlowStep.recent.length, runFlowStep.executions]) : $t('controlUx.stepRecent')) }}</p>
               <ol v-if="runFlowStep.recent.length" class="run-step-history">
@@ -299,6 +330,25 @@
     <template #footer>
       <el-button @click="runFlowVisible = false">{{ $t('controlUx.close') }}</el-button>
       <el-button v-if="runFlowFailure && runFlowSequence && canControlArea(runFlow!.areaId)" type="primary" :disabled="mobileBlocked" data-test="run-rerun" @click="rerunRun(runFlow!)">{{ $t('controlUx.rerun') }}</el-button>
+    </template>
+  </el-dialog>
+  <el-dialog v-model="fieldCheckVisible" :title="$t('controlUx.fieldCheckAction')" width="460px" data-test="field-check-dialog">
+    <p class="tiny muted">{{ $t('controlUx.fieldCheckHint') }}</p>
+    <el-form label-width="92px">
+      <el-form-item :label="$t('controlUx.fieldCheckResult')">
+        <el-radio-group v-model="fieldCheckResolution" data-test="field-check-resolution">
+          <el-radio value="confirmed">{{ $t('controlUx.fieldCheckConfirmedResult') }}</el-radio>
+          <el-radio value="not_performed">{{ $t('controlUx.fieldCheckNotPerformed') }}</el-radio>
+          <el-radio value="unresolved">{{ $t('controlUx.fieldCheckUnresolved') }}</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item :label="$t('controlUx.fieldCheckNote')">
+        <el-input v-model="fieldCheckNote" type="textarea" :rows="3" maxlength="500" data-test="field-check-note" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="fieldCheckVisible = false">{{ $t('controlUx.close') }}</el-button>
+      <el-button type="primary" :loading="fieldCheckBusy" :disabled="!fieldCheckNote.trim()" data-test="field-check-submit" @click="submitFieldCheck">{{ $t('controlUx.fieldCheckAction') }}</el-button>
     </template>
   </el-dialog>
   </div>
@@ -507,6 +557,15 @@ const controllableDevices = computed(() => devices.value.filter(d => canControlD
 const statusLabels: Record<string, string> = { Pending: tr('controlView.pendingApproval'), Executing: tr('controlView.running'), Executed: tr('controlView.executed'), Failed: tr('controlView.failed'), Rejected: tr('controlView.rejected'), Expired: tr('controlView.timedOut'), Cancelled: tr('controlView.withdrawn') }
 const statusType: Record<string, 'warning' | 'danger' | 'info' | undefined> = { Pending: 'warning', Executing: 'warning', Executed: undefined, Failed: 'danger', Rejected: 'info', Expired: 'info', Cancelled: 'info' }
 const runLabels: Record<string, string> = { Running: tr('controlView.running2'), Completed: tr('controlView.done'), Failed: tr('controlView.failed'), Aborted: tr('controlView.aborted') }
+const eventLabels: Record<string, string> = {
+  precondition: tr('controlUx.eventPrecondition'), command: tr('controlUx.eventCommand'), readback: tr('controlUx.eventReadback'),
+  feedback: tr('controlUx.eventFeedback'), timeout: tr('controlUx.eventTimeout'), exit: tr('controlUx.eventExit'),
+  interruption: tr('controlUx.eventInterruption'), takeover: tr('controlUx.eventTakeover'), restart: tr('controlUx.eventRestart'),
+  'feedback-late': tr('controlUx.eventFeedbackLate'), lockout: tr('controlUx.eventLockout'), 'field-check': tr('controlUx.fieldCheckAction')
+}
+const fieldCheckLabels: Record<string, string> = {
+  confirmed: tr('controlUx.fieldCheckConfirmedResult'), not_performed: tr('controlUx.fieldCheckNotPerformed'), unresolved: tr('controlUx.fieldCheckUnresolved')
+}
 const runType: Record<string, 'warning' | 'danger' | 'info' | undefined> = { Running: 'warning', Completed: undefined, Failed: 'danger', Aborted: 'info' }
 const stepLabels: Record<string, string> = { pending: tr('controlView.wait2'), running: tr('controlView.running'), done: tr('controlView.done'), failed: tr('controlView.failed'), skipped: tr('controlView.skip') }
 const stepType: Record<string, 'warning' | 'danger' | 'info' | undefined> = { running: 'warning', done: undefined, failed: 'danger' }
@@ -761,9 +820,35 @@ const runFlowStep = computed(() => {
       ...pass,
       duration: pass.startedTs != null && pass.endedTs != null ? formatStepDuration(Math.max(0, pass.endedTs - pass.startedTs)) : null,
       exit: pass.exitKind && pass.exitTo ? tr('controlUx.stepPassExit', [tr(`flow.port.${pass.exitKind}`), pass.exitTo]) : tr('controlUx.stepNoExit')
-    })).sort((a, b) => a.execution - b.execution)
+    })).sort((a, b) => a.execution - b.execution),
+    events: result?.events ?? [],
+    needsFieldCheck: result?.needsFieldCheck ?? false,
+    continueAuthority: result?.continueAuthority ?? null,
+    fieldCheckBy: result?.fieldCheckBy ?? null,
+    fieldCheckResolution: result?.fieldCheckResolution ?? null,
+    fieldCheckNote: result?.fieldCheckNote ?? null
   }
 })
+// 待现场核对的步骤：页面必须指出停在哪一步、哪些动作已确认、谁有权继续。
+const runHandoff = computed(() => runFlow.value?.handoff ?? null)
+const fieldCheckVisible = ref(false), fieldCheckStep = ref<ControlStepResult | null>(null)
+const fieldCheckResolution = ref('confirmed'), fieldCheckNote = ref(''), fieldCheckBusy = ref(false)
+function openFieldCheck(step: ControlStepResult): void {
+  fieldCheckStep.value = step; fieldCheckResolution.value = 'confirmed'; fieldCheckNote.value = ''
+  fieldCheckVisible.value = true
+}
+async function submitFieldCheck(): Promise<void> {
+  const run = runFlow.value, step = fieldCheckStep.value
+  if (!run || !step || fieldCheckBusy.value) return
+  fieldCheckBusy.value = true
+  try {
+    const result = await controlApi.fieldCheck(run.id, step.index, fieldCheckResolution.value, fieldCheckNote.value)
+    ElMessage.success(result.recorded ? tr('controlUx.fieldCheckSaved') : (result.message ?? tr('controlUx.fieldCheckSaved')))
+    fieldCheckVisible.value = false
+    await loadRunDetail(run.id)
+  } catch (error) { actionError.value = commandErrorMessage(error, tr('controlUx.fieldCheckFailed')) }
+  finally { fieldCheckBusy.value = false }
+}
 function formatStepDuration(ms: number): string {
   if (ms < 1000) return tr('controlUx.stepDurationMs', [ms])
   if (ms < 60_000) return tr('controlUx.stepDurationSec', [ms < 10_000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)])

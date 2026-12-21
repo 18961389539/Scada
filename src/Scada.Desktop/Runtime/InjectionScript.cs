@@ -12,7 +12,7 @@ namespace Scada.Desktop.Runtime;
 /// </summary>
 internal static class InjectionScript
 {
-    public static string Build(DesktopSettings settings, SessionData? session, string bootId, bool force = false, string? serverUrl = null)
+    public static string Build(DesktopSettings settings, SessionData? session, string bootId, bool force = false, string? serverUrl = null, string? failoverFrom = null)
     {
         var origin = new Uri(serverUrl ?? settings.ServerUrl).GetLeftPart(UriPartial.Authority);
         var builder = new StringBuilder("(function(){try{if(window.top!==window.self)return;");
@@ -21,6 +21,13 @@ internal static class InjectionScript
         {
             builder.Append("if(sessionStorage.getItem(").Append(Js(FrontendContract.DesktopBootKey)).Append(")===")
                 .Append(Js(bootId)).Append(")return;");
+        }
+
+        if (!string.IsNullOrWhiteSpace(failoverFrom))
+        {
+            // 主备切换后前端只从服务器重新查询待处理控制（只读），不重放任何控制提交。
+            builder.Append("sessionStorage.setItem(").Append(Js(FrontendContract.FailoverKey))
+                .Append(",JSON.stringify({from:").Append(Js(failoverFrom!)).Append(",at:Date.now()}));");
         }
 
         if (session is not null)

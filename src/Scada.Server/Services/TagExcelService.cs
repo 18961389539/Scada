@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using ClosedXML.Excel;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
@@ -26,7 +27,12 @@ public sealed record ExcelImportPreview(
     IReadOnlyList<string> Errors,
     IReadOnlyList<string> Warnings,
     bool CanApply,
-    DateTime ExpiresAt);
+    DateTime ExpiresAt,
+    IReadOnlyList<ImportIssue>? Issues = null,
+    IReadOnlyList<TagImportChange>? Changes = null,
+    IReadOnlyList<TagImportDeviceChange>? DeviceChanges = null,
+    IReadOnlyList<TagImportRangeImpact>? Impacts = null,
+    IReadOnlyList<TagImportSample>? Samples = null);
 
 public static class ExcelImportImpact
 {
@@ -58,7 +64,7 @@ public sealed class TagExcelService
     [
         "设备名称", "测点名称", "描述", "区域", "地址", "数据类型", "系数", "偏移",
         "单位", "可写", "存储方式", "死区", "存储周期(秒)", "最小值", "最大值", "DB编号", "位偏移", "NodeId/地址", "测点ID",
-        "采集周期(ms)", "文本长度(字节)"
+        "采集周期(ms)", "文本长度(字节)", "字节序"
     ];
 
     public byte[] Export(IReadOnlyList<Device> devices, IReadOnlyList<Tag> tags)
@@ -72,12 +78,13 @@ public sealed class TagExcelService
 
         sheet.Row(1).Style.Font.Bold = true;
         sheet.SheetView.FreezeRows(1);
-        var deviceNames = devices.ToDictionary(x => x.Id, x => x.Name);
+        var deviceById = devices.ToDictionary(x => x.Id);
 
         var row = 2;
         foreach (var tag in tags.Where(x => x.Kind == TagKind.Physical).OrderBy(x => x.DeviceId).ThenBy(x => x.Address))
         {
-            sheet.Cell(row, 1).Value = tag.DeviceId is int id ? deviceNames.GetValueOrDefault(id, string.Empty) : "计算测点";
+            var device = tag.DeviceId is int deviceId && deviceById.TryGetValue(deviceId, out var found) ? found : null;
+            sheet.Cell(row, 1).Value = device?.Name ?? (tag.DeviceId is null ? "计算测点" : string.Empty);
             sheet.Cell(row, 2).Value = tag.Name;
             sheet.Cell(row, 3).Value = tag.Description ?? string.Empty;
             sheet.Cell(row, 4).Value = tag.Area.ToString();
@@ -97,6 +104,8 @@ public sealed class TagExcelService
             // 第 20 列：留空表示跟随设备轮询周期，旧模板没有该列时解析为 null。
             if (tag.ScanRateMs is int scanRate) sheet.Cell(row, 20).Value = scanRate;
             if (tag.TextLength > 0) sheet.Cell(row, 21).Value = tag.TextLength;
+            // 第 22 列：设备级字节序，导入时据此识别字节序变更；旧模板没有该列时保持设备现值。
+            if (device is not null) sheet.Cell(row, 22).Value = device.ByteOrder.ToString();
             if (tag.MinValue is double min)
             {
                 sheet.Cell(row, 14).Value = min;
@@ -132,7 +141,28 @@ public sealed class TagExcelService
         return stream.ToArray();
     }
 
+private sealed record ImportPlan(
+        int Created,
+        int Updated,
+        int Skipped,
+        int Conflicts,
+        List<string> Errors,
+        List<ImportIssue> Issues,
+        List<TagImportChange> Changes,
+        List<TagImportDeviceChange> DeviceChanges,
+        List<TagImportRangeImpact> Impacts,
+        List<TagImportSample> Samples);
+
     public async Task<ImportResult> ImportAsync(
+        Stream stream,
+        IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+        CancellationToken cancellationToken, int? userId = null, string userName = "system", string? fileName = null, bool dryRun = false)
+    {
+        var plan = await ImportCoreAsync(stream, contextFactory, runtimeFactory, cancellationToken, userId, userName, fileName, dryRun);
+        return new ImportResult(plan.Created, plan.Updated, plan.Skipped, plan.Errors, plan.Conflicts);
+    }
+
+    private async Task<ImportPlan> ImportCoreAsync(
         Stream stream,
         IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
         CancellationToken cancellationToken, int? userId = null, string userName = "system", string? fileName = null, bool dryRun = false)
@@ -144,26 +174,154 @@ public sealed class TagExcelService
         var sheet = workbook.Worksheet(1);
         var lastRow = sheet.LastRowUsed()?.RowNumber() ?? 1;
         var errors = new List<string>();
+        var issues = new List<ImportIssue>();
+        var changes = new List<TagImportChange>();
+        var deviceChanges = new List<TagImportDeviceChange>();
+        var samples = new List<TagImportSample>();
+        var rangeChanges = new List<(Tag Before, Tag After)>();
         var created = 0;
         var updated = 0;
         var skipped = 0;
         var conflicts = 0;
         var seenKeys = new HashSet<(int DeviceId, string Name)>();
 
+        void Invalid(int row, string field, string message, string? code = null)
+        {
+            errors.Add($"第 {row} 行「{field}」：{message}");
+            issues.Add(new ImportIssue(row, field, message, code));
+        }
+
+        ImportPlan Finish(int createdRows, int updatedRows, int skippedRows, int conflictCount, IReadOnlyList<TagImportRangeImpact>? rangeImpacts = null) =>
+            new(createdRows, updatedRows, skippedRows, conflictCount,
+                errors.Take(50).ToList(), issues.Take(50).ToList(), changes, deviceChanges,
+                (rangeImpacts ?? []).ToList(), samples);
+
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var hasCalculations = workbook.Worksheets.TryGetWorksheet("计算测点", out var calculationSheet);
         var maxRows = Math.Clamp(_settings.TagImportMaxRows, 1, 1_000_000);
-        if (lastRow - 1 > maxRows) return new ImportResult(0, 0, 0, [$"测点导入超过每表 {maxRows} 行上限"]);
+        if (lastRow - 1 > maxRows)
+        {
+            Invalid(0, "整表", $"测点导入超过每表 {maxRows} 行上限", "tag.import.rowLimit");
+            return Finish(0, 0, 0, 0);
+        }
         if (hasCalculations && (calculationSheet!.LastRowUsed()?.RowNumber() ?? 1) - 1 > maxRows)
-            return new ImportResult(0, 0, 0, [$"计算测点导入超过每表 {maxRows} 行上限"]);
+        {
+            Invalid(0, "计算测点", $"计算测点导入超过每表 {maxRows} 行上限", "tag.import.rowLimit");
+            return Finish(0, 0, 0, 0);
+        }
         var idMap = new Dictionary<int, Tag>();
         var physicalNames = new HashSet<(int DeviceId, string Name)>();
         var devices = await db.Devices.ToDictionaryAsync(x => x.Name, cancellationToken);
+        var originalByteOrders = devices.Values.ToDictionary(x => x.Id, x => x.ByteOrder);
+        var requestedByteOrders = new Dictionary<int, (int Row, ByteOrder Value)>();
+        var hasByteOrderColumn = sheet.Cell(1, 22).GetString().Trim() == TagImportDiff.FieldByteOrder;
         var tags = await db.Tags.Where(x => x.Kind == TagKind.Physical).ToDictionaryAsync(x => (x.DeviceId!.Value, x.Name), cancellationToken);
         var baseline = tags.Values.Where(x => x.Id != 0).ToDictionary(x => x.Id, x => x.Clone());
         var touchedDevices = new HashSet<int>();
+        var rowByTag = new Dictionary<Tag, int>(ReferenceEqualityComparer.Instance);
+
+        bool ReadInt(int rowNo, int column, string field, int fallback, out int value)
+        {
+            value = fallback;
+            var cell = sheet.Cell(rowNo, column);
+            if (cell.IsEmpty()) return true;
+            if (cell.TryGetValue<int>(out var intValue)) { value = intValue; return true; }
+            if (cell.TryGetValue<double>(out var doubleValue) && double.IsFinite(doubleValue) && doubleValue == Math.Truncate(doubleValue)
+                && doubleValue >= int.MinValue && doubleValue <= int.MaxValue)
+            {
+                value = (int)doubleValue;
+                return true;
+            }
+            var text = cell.GetString().Trim();
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out doubleValue) && double.IsFinite(doubleValue)
+                && doubleValue == Math.Truncate(doubleValue) && doubleValue >= int.MinValue && doubleValue <= int.MaxValue)
+            {
+                value = (int)doubleValue;
+                return true;
+            }
+            Invalid(rowNo, field, $"须为整数，当前为“{text}”", "tag.import.int");
+            return false;
+        }
+
+        bool ReadDouble(int rowNo, int column, string field, double fallback, out double value)
+        {
+            value = fallback;
+            var cell = sheet.Cell(rowNo, column);
+            if (cell.IsEmpty()) return true;
+            if (cell.TryGetValue<double>(out var doubleValue) && double.IsFinite(doubleValue)) { value = doubleValue; return true; }
+            var text = cell.GetString().Trim();
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out doubleValue) && double.IsFinite(doubleValue))
+            {
+                value = doubleValue;
+                return true;
+            }
+            Invalid(rowNo, field, $"须为数值，当前为“{text}”", "tag.import.number");
+            return false;
+        }
+
+        bool ReadNullableDouble(int rowNo, int column, string field, out double? value)
+        {
+            value = null;
+            var cell = sheet.Cell(rowNo, column);
+            if (cell.IsEmpty()) return true;
+            if (cell.TryGetValue<double>(out var doubleValue) && double.IsFinite(doubleValue)) { value = doubleValue; return true; }
+            var text = cell.GetString().Trim();
+            if (text.Length == 0) return true;
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out doubleValue) && double.IsFinite(doubleValue))
+            {
+                value = doubleValue;
+                return true;
+            }
+            Invalid(rowNo, field, $"须为数值或留空，当前为“{text}”", "tag.import.number");
+            return false;
+        }
+
+        bool ReadNullableInt(int rowNo, int column, string field, out int? value)
+        {
+            value = null;
+            var cell = sheet.Cell(rowNo, column);
+            if (cell.IsEmpty()) return true;
+            var text = cell.GetString().Trim();
+            double doubleValue;
+            if (cell.TryGetValue<double>(out doubleValue) || (text.Length > 0 && double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out doubleValue)))
+            {
+                if (double.IsFinite(doubleValue) && doubleValue == Math.Truncate(doubleValue) && doubleValue >= 0 && doubleValue <= int.MaxValue)
+                {
+                    value = doubleValue >= 1 ? (int)doubleValue : null;
+                    return true;
+                }
+            }
+            Invalid(rowNo, field, $"须为正整数或留空，当前为“{text}”", "tag.import.int");
+            return false;
+        }
+
+        bool ReadBool(int rowNo, int column, string field, out bool value)
+        {
+            value = false;
+            var raw = sheet.Cell(rowNo, column).GetString().Trim();
+            switch (raw.ToLowerInvariant())
+            {
+                case "": case "否": case "0": case "false": case "no": case "n": return true;
+                case "是": case "1": case "true": case "yes": case "y": value = true; return true;
+                default:
+                    Invalid(rowNo, field, $"须为是/否（或 true/false、1/0），当前为“{raw}”", "tag.import.bool");
+                    return false;
+            }
+        }
+
+        static bool TryParseByteOrder(string text, out ByteOrder order)
+        {
+            switch (text.Trim().ToUpperInvariant())
+            {
+                case "ABCD": order = ByteOrder.ABCD; return true;
+                case "BADC": order = ByteOrder.BADC; return true;
+                case "CDAB": order = ByteOrder.CDAB; return true;
+                case "DCBA": order = ByteOrder.DCBA; return true;
+                default: order = ByteOrder.ABCD; return false;
+            }
+        }
 
         for (var row = 2; row <= lastRow; row++)
         {
@@ -178,86 +336,224 @@ public sealed class TagExcelService
 
                 if (!devices.TryGetValue(deviceName, out var device))
                 {
-                    errors.Add($"第 {row} 行：设备“{deviceName}”不存在");
+                    Invalid(row, "设备名称", $"设备“{deviceName}”不存在", "tag.import.device");
                     skipped++;
                     continue;
                 }
 
                 if (string.IsNullOrWhiteSpace(tagName))
                 {
-                    errors.Add($"第 {row} 行：测点名称不能为空");
+                    Invalid(row, "测点名称", "测点名称不能为空", "tag.name.required");
                     skipped++;
                     continue;
                 }
 
-                if (!TryParseEnum(sheet.Cell(row, 4).GetString(), out TagArea area))
+                var areaText = sheet.Cell(row, 4).GetString().Trim();
+                if (!TryParseEnum(areaText, out TagArea area))
                 {
-                    errors.Add($"第 {row} 行：区域“{sheet.Cell(row, 4).GetString()}”无效");
+                    Invalid(row, "区域", $"区域“{areaText}”无效", "tag.area");
                     skipped++;
                     continue;
                 }
 
-                if (!TryParseEnum(sheet.Cell(row, 6).GetString(), out TagDataType dataType))
+                var dataTypeText = sheet.Cell(row, 6).GetString().Trim();
+                if (!TryParseEnum(dataTypeText, out TagDataType dataType))
                 {
-                    errors.Add($"第 {row} 行：数据类型“{sheet.Cell(row, 6).GetString()}”无效");
+                    Invalid(row, "数据类型", $"数据类型“{dataTypeText}”无效", "tag.dataType");
                     skipped++;
                     continue;
                 }
 
-                if (!TryParseEnum(sheet.Cell(row, 11).GetString(), out ArchiveMode archiveMode))
+                var archiveText = sheet.Cell(row, 11).GetString().Trim();
+                var archiveMode = ArchiveMode.OnChange;
+                if (archiveText.Length > 0 && !TryParseEnum(archiveText, out archiveMode))
                 {
-                    archiveMode = ArchiveMode.OnChange;
+                    Invalid(row, "存储方式", $"存储方式“{archiveText}”无效", "tag.archiveMode");
+                    skipped++;
+                    continue;
+                }
+
+                ByteOrder? requestedByteOrder = null;
+                if (hasByteOrderColumn)
+                {
+                    var byteOrderText = sheet.Cell(row, 22).GetString().Trim();
+                    if (byteOrderText.Length > 0)
+                    {
+                        if (!TryParseByteOrder(byteOrderText, out var parsedByteOrder))
+                        {
+                            Invalid(row, TagImportDiff.FieldByteOrder, $"字节序“{byteOrderText}”无效（支持 ABCD、BADC、CDAB、DCBA）", "tag.import.byteOrder");
+                            skipped++;
+                            continue;
+                        }
+                        requestedByteOrder = parsedByteOrder;
+                    }
                 }
 
                 var key = (device.Id, tagName);
-                if (hasCalculations && !physicalNames.Add(key)) throw new TagExpressionException("含计算定义的工作簿不能包含重复的物理测点名称");
-                if (!seenKeys.Add(key)) conflicts++;
-                var exists = tags.TryGetValue(key, out var tag);
-                // Validate a detached copy: a skipped invalid row must not change a tracked entity.
-                tag = tag?.Clone() ?? new Tag { DeviceId = device.Id, Name = tagName };
-
-                tag.Description = EmptyToNull(sheet.Cell(row, 3).GetString());
-                tag.Area = area;
-                tag.Address = GetInt(sheet.Cell(row, 5), 0);
-                tag.DbNumber = GetInt(sheet.Cell(row, 16), 1);
-                tag.BitOffset = GetInt(sheet.Cell(row, 17), 0);
-                tag.NodeId = sheet.Cell(row, 18).GetString().Trim();
-                tag.DataType = dataType;
-                tag.Scale = GetDouble(sheet.Cell(row, 7), 1);
-                tag.Offset = GetDouble(sheet.Cell(row, 8), 0);
-                tag.Unit = EmptyToNull(sheet.Cell(row, 9).GetString());
-                tag.Writable = ParseBool(sheet.Cell(row, 10).GetString());
-                tag.ArchiveMode = archiveMode;
-                tag.Deadband = GetDouble(sheet.Cell(row, 12), 0);
-                tag.ArchivePeriodSec = GetInt(sheet.Cell(row, 13), 600);
-                tag.MinValue = GetNullableDouble(sheet.Cell(row, 14));
-                tag.MaxValue = GetNullableDouble(sheet.Cell(row, 15));
-                tag.ScanRateMs = GetNullableInt(sheet.Cell(row, 20));
-                tag.TextLength = GetInt(sheet.Cell(row, 21), 0);
-
-                var error = Scada.Core.Models.ConfigurationValidator.Tag(tag, device);
-                if (error is not null)
+                if (hasCalculations && !physicalNames.Add(key))
                 {
-                    errors.Add($"第 {row} 行：{error}");
+                    Invalid(row, "测点名称", "含计算定义的工作簿不能包含重复的物理测点名称", "tag.import.duplicate");
+                    skipped++;
+                    continue;
+                }
+                if (!seenKeys.Add(key))
+                {
+                    conflicts++;
+                    Invalid(row, "测点名称", $"与前面行重复：设备“{deviceName}”下已出现测点“{tagName}”", "tag.import.duplicate");
                     skipped++;
                     continue;
                 }
 
-                var sourceId = hasCalculations ? GetSourceId(sheet.Cell(row, 19)) : GetInt(sheet.Cell(row, 19), 0);
-                if (hasCalculations && (sourceId < 1 || idMap.ContainsKey(sourceId))) throw new TagExpressionException("含计算定义的工作簿须为每个物理测点提供唯一的测点ID（第19列）");
+                var exists = tags.TryGetValue(key, out var existing);
+                var original = existing;
+                // Validate a detached copy: a skipped invalid row must not change a tracked entity.
+                var tag = existing?.Clone() ?? new Tag { DeviceId = device.Id, Name = tagName };
 
-                if (exists)
+                var rowValid = true;
+                tag.Description = EmptyToNull(sheet.Cell(row, 3).GetString());
+                tag.Area = area;
+                rowValid &= ReadInt(row, 5, TagImportDiff.FieldAddress, 0, out var address);
+                tag.Address = address;
+                rowValid &= ReadInt(row, 16, "DB编号", 1, out var dbNumber);
+                tag.DbNumber = dbNumber;
+                rowValid &= ReadInt(row, 17, TagImportDiff.FieldBitOffset, 0, out var bitOffset);
+                tag.BitOffset = bitOffset;
+                tag.NodeId = sheet.Cell(row, 18).GetString().Trim();
+                tag.DataType = dataType;
+                rowValid &= ReadDouble(row, 7, TagImportDiff.FieldScale, 1, out var scale);
+                tag.Scale = scale;
+                rowValid &= ReadDouble(row, 8, TagImportDiff.FieldOffset, 0, out var offset);
+                tag.Offset = offset;
+                tag.Unit = EmptyToNull(sheet.Cell(row, 9).GetString());
+                rowValid &= ReadBool(row, 10, TagImportDiff.FieldWritable, out var writable);
+                tag.Writable = writable;
+                tag.ArchiveMode = archiveMode;
+                rowValid &= ReadDouble(row, 12, "死区", 0, out var deadband);
+                tag.Deadband = deadband;
+                rowValid &= ReadInt(row, 13, "存储周期(秒)", 600, out var archivePeriod);
+                tag.ArchivePeriodSec = archivePeriod;
+                rowValid &= ReadNullableDouble(row, 14, "最小值", out var minValue);
+                tag.MinValue = minValue;
+                rowValid &= ReadNullableDouble(row, 15, "最大值", out var maxValue);
+                tag.MaxValue = maxValue;
+                rowValid &= ReadNullableInt(row, 20, "采集周期(ms)", out var scanRate);
+                tag.ScanRateMs = scanRate;
+                rowValid &= ReadInt(row, 21, TagImportDiff.FieldTextLength, 0, out var textLength);
+                tag.TextLength = textLength;
+                if (!rowValid)
                 {
-                    var original = tags[key];
+                    skipped++;
+                    continue;
+                }
+
+                var validated = true;
+                if ((tag.Description?.Length ?? 0) > 500)
+                {
+                    Invalid(row, "描述", "描述不能超过 500 个字符", "tag.description.tooLong");
+                    validated = false;
+                }
+                if ((tag.Unit?.Length ?? 0) > 32)
+                {
+                    Invalid(row, TagImportDiff.FieldUnit, "单位不能超过 32 个字符", "tag.unit.tooLong");
+                    validated = false;
+                }
+                foreach (var issue in ConfigurationValidator.TagIssues(tag, device))
+                {
+                    // 这两类由导入侧拆成更精确的字段，避免笼统地只报一个属性名。
+                    if (issue.Code == "tag.text.tooLong") continue;
+                    if (issue.Code == "tag.address.s7")
+                    {
+                        if (tag.DbNumber is < 1 or > 65535)
+                        {
+                            Invalid(row, "DB编号", "DB 编号须为 1～65535", issue.Code);
+                            validated = false;
+                        }
+                        if (tag.BitOffset is < 0 or > 7 || (tag.DataType != TagDataType.Bool && tag.BitOffset != 0))
+                        {
+                            Invalid(row, TagImportDiff.FieldBitOffset, "位偏移须为 0～7，且非 Bool 测点的位偏移须为 0", issue.Code);
+                            validated = false;
+                        }
+                        continue;
+                    }
+                    Invalid(row, TagImportDiff.FieldForProperty(issue.Field), issue.Message, issue.Code);
+                    validated = false;
+                }
+                if (!validated)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var sourceId = 0;
+                if (hasCalculations)
+                {
+                    try { sourceId = GetSourceId(sheet.Cell(row, 19)); }
+                    catch (TagExpressionException ex)
+                    {
+                        Invalid(row, "原测点ID", ex.Message, "tag.import.id");
+                        skipped++;
+                        continue;
+                    }
+                    if (sourceId < 1 || idMap.ContainsKey(sourceId))
+                    {
+                        Invalid(row, "原测点ID", "含计算定义的工作簿须为每个物理测点提供唯一的测点ID（第19列）", "tag.import.id");
+                        skipped++;
+                        continue;
+                    }
+                }
+                else
+                {
+                    sourceId = GetInt(sheet.Cell(row, 19), 0);
+                }
+
+                if (requestedByteOrder is ByteOrder requested)
+                {
+                    if (requestedByteOrders.TryGetValue(device.Id, out var priorRequest) && priorRequest.Value != requested)
+                    {
+                        Invalid(row, TagImportDiff.FieldByteOrder,
+                            $"同一设备「{device.Name}」的字节序与第 {priorRequest.Row} 行（{priorRequest.Value}）不一致", "tag.import.byteOrder");
+                        skipped++;
+                        continue;
+                    }
+                    if (!requestedByteOrders.ContainsKey(device.Id))
+                    {
+                        requestedByteOrders[device.Id] = (row, requested);
+                        if (requested != device.ByteOrder)
+                        {
+                            deviceChanges.Add(new(row, device.Name, TagImportDiff.FieldByteOrder, device.ByteOrder.ToString(), requested.ToString()));
+                            device.ByteOrder = requested;
+                        }
+                    }
+                }
+
+                var byteOrderBefore = originalByteOrders.TryGetValue(device.Id, out var storedByteOrder) ? storedByteOrder.ToString() : device.ByteOrder.ToString();
+                var byteOrderAfter = device.ByteOrder.ToString();
+                if (exists && original is not null)
+                {
+                    var fields = TagImportDiff.Build(original, tag, byteOrderBefore, byteOrderAfter);
+                    if (fields.Count > 0) changes.Add(new(row, device.Name, tag.Name, "updated", fields));
+                }
+                else
+                {
+                    changes.Add(new(row, device.Name, tag.Name, "created", TagImportDiff.Build(null, tag, null, byteOrderAfter)));
+                }
+                samples.Add(TagImportDiff.Sample(row, device, tag));
+
+                if (exists && original is not null)
+                {
                     tag.Id = original.Id;
                     tag.CalculationRevision = ConfigRevision.Next(original.CalculationRevision);
+                    if (original.MinValue != tag.MinValue || original.MaxValue != tag.MaxValue)
+                        rangeChanges.Add((original.Clone(), tag.Clone()));
                     db.Entry(original).CurrentValues.SetValues(tag);
+                    rowByTag[original] = row;
                     updated++;
                 }
                 else
                 {
                     db.Tags.Add(tag);
                     tags[key] = tag;
+                    rowByTag[tag] = row;
                     created++;
                 }
                 if (sourceId > 0) idMap[sourceId] = tags[key];
@@ -265,21 +561,24 @@ public sealed class TagExcelService
             }
             catch (Exception ex)
             {
-                errors.Add($"第 {row} 行：{ex.Message}");
+                Invalid(row, "整行", ex.Message, "tag.import.row");
                 skipped++;
             }
         }
 
-        var laneErrors = new List<string>();
+        var laneErrorCount = 0;
         foreach (var deviceId in touchedDevices)
         {
             var device = devices.Values.Single(x => x.Id == deviceId);
             if (ScanCadence.ValidateLaneBudget(device, tags.Values.Where(x => x.DeviceId == deviceId).Select(x => x.ScanRateMs)) is string laneError)
-                laneErrors.Add(laneError);
+            {
+                laneErrorCount++;
+                errors.Add(laneError);
+                issues.Add(new ImportIssue(0, "采集周期(ms)", laneError, "tag.scanRate.laneBudget"));
+            }
         }
-        errors.AddRange(laneErrors);
 
-        var overlapErrors = new List<string>();
+        var overlapRows = new List<(int Row, string Message)>();
         foreach (var deviceId in touchedDevices)
         {
             var device = devices.Values.Single(x => x.Id == deviceId);
@@ -297,16 +596,61 @@ public sealed class TagExcelService
                     grand.Add(a.Id < b.Id ? (a.Id, b.Id) : (b.Id, a.Id));
             }
             foreach (var o in AddressOverlap.ConflictsAmong(deviceTags, device, grand))
-                overlapErrors.Add($"设备「{device.Name}」地址重叠：与测点「{o.OtherTagName}」{(o.OtherTagId > 0 ? $"#{o.OtherTagId}" : "")}冲突：{o.Reason}");
+            {
+                var tagA = deviceTags.FirstOrDefault(t => t.Id == o.TagId && t.Name == o.TagName)
+                    ?? deviceTags.FirstOrDefault(t => t.Id == o.TagId && o.TagId != 0)
+                    ?? deviceTags.FirstOrDefault(t => t.Name == o.TagName);
+                var tagB = deviceTags.FirstOrDefault(t => t.Id == o.OtherTagId && t.Name == o.OtherTagName)
+                    ?? deviceTags.FirstOrDefault(t => t.Id == o.OtherTagId && o.OtherTagId != 0)
+                    ?? deviceTags.FirstOrDefault(t => t.Name == o.OtherTagName);
+                var rowA = tagA is not null ? rowByTag.GetValueOrDefault(tagA) : 0;
+                var rowB = tagB is not null ? rowByTag.GetValueOrDefault(tagB) : 0;
+                var primaryRow = Math.Max(rowA, rowB);
+                var otherRow = primaryRow == rowB ? rowA : rowB;
+                var primaryName = primaryRow == rowB ? o.OtherTagName : o.TagName;
+                var primaryId = primaryRow == rowB ? o.OtherTagId : o.TagId;
+                var otherName = primaryRow == rowB ? o.TagName : o.OtherTagName;
+                var otherId = primaryRow == rowB ? o.TagId : o.OtherTagId;
+                if (primaryRow > 0)
+                {
+                    var messageForPrimary = otherRow > 0
+                        ? $"与第 {otherRow} 行测点「{otherName}」冲突：{o.Reason}"
+                        : $"与已有测点「{otherName}」{(otherId > 0 ? $"#{otherId}" : "")}冲突：{o.Reason}";
+                    overlapRows.Add((primaryRow, messageForPrimary));
+                }
+                if (otherRow > 0)
+                {
+                    var messageForOther = $"与第 {primaryRow} 行测点「{primaryName}」冲突：{o.Reason}";
+                    overlapRows.Add((otherRow, messageForOther));
+                }
+                if (primaryRow == 0 && otherRow == 0)
+                {
+                    var deviceConflict = $"设备「{device.Name}」地址重叠：与测点「{o.OtherTagName}」{(o.OtherTagId > 0 ? $"#{o.OtherTagId}" : "")}冲突：{o.Reason}";
+                    overlapRows.Add((0, deviceConflict));
+                }
+            }
         }
-        errors.AddRange(overlapErrors);
+        foreach (var (overlapRow, overlapMessage) in overlapRows)
+        {
+            var overlapText = overlapRow > 0
+                ? $"第 {overlapRow} 行「{TagImportDiff.FieldAddress}」：{overlapMessage}"
+                : overlapMessage;
+            errors.Add(overlapText);
+            issues.Add(new ImportIssue(overlapRow, overlapRow > 0 ? TagImportDiff.FieldAddress : "地址", overlapMessage, AddressOverlap.IssueCode));
+        }
 
-        if (hasCalculations && errors.Count > 0) return new(0, 0, skipped, errors.Prepend("含计算定义的工作簿须整体有效，未导入任何行").Take(50).ToArray());
-        // 档位是设备级约束，超限时不能部分入库，否则现场会先采到不完整点表。
-        if (laneErrors.Count > 0)
-            return new(0, 0, skipped + created + updated, errors.Take(50).ToList());
-        if (overlapErrors.Count > 0)
-            return new(0, 0, skipped + created + updated, errors.Take(50).ToList());
+        var rangeImpacts = rangeChanges.Count == 0
+            ? []
+            : await TagRangeImpactAnalyzer.AnalyzeAsync(db, rangeChanges, cancellationToken);
+
+        if (hasCalculations && errors.Count > 0)
+        {
+            errors.Insert(0, "含计算定义的工作簿须整体有效，未导入任何行");
+            return Finish(0, 0, skipped, conflicts, rangeImpacts);
+        }
+        // 地址重叠与档位超限是整批约束，失败时整表回滚，不留下半批记录。
+        if (overlapRows.Count > 0 || laneErrorCount > 0)
+            return Finish(0, 0, skipped + created + updated, conflicts, rangeImpacts);
         if (!dryRun && _momentary is not null)
         {
             var impacted = tags.Values
@@ -319,9 +663,11 @@ public sealed class TagExcelService
                 var release = await _momentary.ReleaseBeforeChangeAsync(impacted, "修改", cancellationToken);
                 if (!release.Success)
                 {
+                    var releaseError = release.Error ?? "点动输出尚未释放，请核对现场后再导入";
+                    errors.Add(releaseError);
+                    issues.Add(new ImportIssue(0, "测点", releaseError, "tag.import.momentary"));
                     await transaction.RollbackAsync(cancellationToken);
-                    return new ImportResult(0, 0, skipped + created + updated,
-                        [release.Error ?? "点动输出尚未释放，请核对现场后再导入"], conflicts);
+                    return Finish(0, 0, skipped + created + updated, conflicts, rangeImpacts);
                 }
             }
         }
@@ -340,21 +686,26 @@ public sealed class TagExcelService
                 created += result.Created; updated += result.Updated;
             }
             catch (Exception ex) when (ex is TagExpressionException or ArgumentException or DbUpdateException)
-            { return new(0, 0, skipped, [$"计算工作簿校验失败，全部回滚：{(ex is DbUpdateException ? "名称或引用冲突" : ex.Message)}"], conflicts); }
+            {
+                var calcError = $"计算工作簿校验失败，全部回滚：{(ex is DbUpdateException ? "名称或引用冲突" : ex.Message)}";
+                errors.Add(calcError);
+                issues.Add(new ImportIssue(0, "计算测点", calcError, "tag.calc"));
+                return Finish(0, 0, skipped, conflicts, rangeImpacts);
+            }
         }
         if (dryRun)
         {
             await transaction.RollbackAsync(cancellationToken);
-            return new ImportResult(created, updated, skipped, errors.Take(50).ToList(), conflicts);
+            return Finish(created, updated, skipped, conflicts, rangeImpacts);
         }
         auditRows.Add(AddImportSummary(db, userId, userName, fileName, created, updated, skipped, errors, calculationCreated + calculationUpdated));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         await AuditOutbox.TryDeliverAsync(runtime, auditRows, cancellationToken);
-        return new ImportResult(created, updated, skipped, errors.Take(50).ToList(), conflicts);
+        return Finish(created, updated, skipped, conflicts, rangeImpacts);
     }
 
-    private static AuditOutboxEntry AddImportSummary(ConfigDbContext db, int? userId, string userName, string? fileName, int created, int updated, int skipped, IReadOnlyList<string> errors, int calculationRowLogs)
+        private static AuditOutboxEntry AddImportSummary(ConfigDbContext db, int? userId, string userName, string? fileName, int created, int updated, int skipped, IReadOnlyList<string> errors, int calculationRowLogs)
     {
         object details = calculationRowLogs > 0
             ? new
@@ -450,10 +801,12 @@ public sealed class TagExcelService
         buffer.Position = 0;
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         var tokens = await LoadTokensAsync(db, cancellationToken);
-        var plan = await ImportAsync(buffer, contextFactory, runtimeFactory, cancellationToken, fileName: fileName, dryRun: true);
+        var plan = await ImportCoreAsync(buffer, contextFactory, runtimeFactory, cancellationToken, fileName: fileName, dryRun: true);
         var canApply = plan.Created + plan.Updated > 0;
         var id = Guid.NewGuid().ToString("N");
-        var preview = new ExcelImportPreview(id, plan.Created, plan.Updated, plan.Skipped, plan.Conflicts, plan.Errors, [ExcelImportImpact.ReloadWarning], canApply, DateTime.UtcNow.AddMinutes(10));
+        var preview = new ExcelImportPreview(id, plan.Created, plan.Updated, plan.Skipped, plan.Conflicts, plan.Errors,
+            [ExcelImportImpact.ReloadWarning], canApply, DateTime.UtcNow.AddMinutes(10),
+            plan.Issues, plan.Changes, plan.DeviceChanges, plan.Impacts, plan.Samples);
         _previews[id] = new(owner, bytes, fileName, tokens, preview);
         return preview;
     }

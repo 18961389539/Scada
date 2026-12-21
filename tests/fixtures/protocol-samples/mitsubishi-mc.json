@@ -1,0 +1,78 @@
+{
+  "family": "mitsubishi-mc",
+  "note": "脱敏样本：三菱 MC 3E 帧（二进制 / ASCII），软元件地址与值为合成数据。请求由 McFrame.Request 生成后与 request 比对；应答用 McFrame.ResponseData/Words/Bits 解码。",
+  "samples": [
+    {
+      "id": "binary-read-d100-3words",
+      "protocol": "MitsubishiMc",
+      "description": "二进制 3E 帧批量读 D100 起 3 个字：100、200、300，系数 0.1。",
+      "options": { "format": "Binary", "networkNo": 0, "pcNo": 255, "moduleIo": 1023, "moduleStation": 0, "monitoringTimer": 8 },
+      "operation": "read",
+      "device": "D100",
+      "count": 3,
+      "request": "50 00 00 FF FF 03 00 0C 00 08 00 01 04 00 00 64 00 00 A8 03 00",
+      "response": "D0 00 00 FF FF 03 00 08 00 00 00 64 00 C8 00 2C 01",
+      "expect": {
+        "sub": "Word",
+        "words": [100, 200, 300],
+        "values": [
+          { "wordIndex": 0, "raw": 100, "scale": 0.1, "engineering": 10.0 },
+          { "wordIndex": 1, "raw": 200, "scale": 0.1, "engineering": 20.0 },
+          { "wordIndex": 2, "raw": 300, "scale": 0.1, "engineering": 30.0 }
+        ]
+      }
+    },
+    {
+      "id": "binary-read-m10-4bits",
+      "protocol": "MitsubishiMc",
+      "description": "二进制 3E 帧批量读 M10 起 4 个位：每点 4 位、高半字节在前，数据 0x10 0x11 → 1,0,1,1。",
+      "options": { "format": "Binary", "networkNo": 0, "pcNo": 255, "moduleIo": 1023, "moduleStation": 0, "monitoringTimer": 8 },
+      "operation": "read",
+      "device": "M10",
+      "count": 4,
+      "request": "50 00 00 FF FF 03 00 0C 00 08 00 01 04 01 00 0A 00 00 90 04 00",
+      "response": "D0 00 00 FF FF 03 00 04 00 00 00 10 11",
+      "expect": {
+        "sub": "Bit",
+        "bits": [true, false, true, true]
+      }
+    },
+    {
+      "id": "binary-end-code-c059",
+      "protocol": "MitsubishiMc",
+      "description": "PLC 返回结束代码 0xC059（命令/子命令不支持），应抛 McEndCodeException 且不丢连接。",
+      "options": { "format": "Binary", "networkNo": 0, "pcNo": 255, "moduleIo": 1023, "moduleStation": 0, "monitoringTimer": 8 },
+      "operation": "read",
+      "device": "D100",
+      "count": 1,
+      "response": "D0 00 00 FF FF 03 00 02 00 59 C0",
+      "expect": { "endCode": 49241, "errorContains": "不支持" }
+    },
+    {
+      "id": "ascii-read-d100-2words",
+      "protocol": "MitsubishiMc",
+      "description": "ASCII 3E 帧批量读 D100（000100）起 2 个字：0x1234、0xABCD。",
+      "options": { "format": "Ascii", "networkNo": 0, "pcNo": 255, "moduleIo": 1023, "moduleStation": 0, "monitoringTimer": 8 },
+      "operation": "read",
+      "device": "D100",
+      "count": 2,
+      "requestAscii": "500000FF03FF000018000804010000D*0001000002",
+      "responseAscii": "D00000FF03FF00000C00001234ABCD",
+      "expect": {
+        "sub": "Word",
+        "words": [4660, 43981]
+      }
+    },
+    {
+      "id": "ascii-end-code-c059",
+      "protocol": "MitsubishiMc",
+      "description": "ASCII 应答结束代码 C059（命令/子命令不支持）。",
+      "options": { "format": "Ascii", "networkNo": 0, "pcNo": 255, "moduleIo": 1023, "moduleStation": 0, "monitoringTimer": 8 },
+      "operation": "read",
+      "device": "D100",
+      "count": 1,
+      "responseAscii": "D00000FF03FF000004C059",
+      "expect": { "endCode": 49241, "errorContains": "不支持" }
+    }
+  ]
+}

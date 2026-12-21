@@ -143,6 +143,21 @@ public sealed class HaReplication(IOptions<ScadaSettings> settings, IDbContextFa
         return watermark;
     }
 
+    /// <summary>
+    /// 在指定水位之后查找第一条真正的业务数据变更（跳过审计日志 OperationLog）。
+    /// 接管记录用它给“新主机首次写入时间”定位，避免把升主时自动写入的审计行当成业务写入。
+    /// </summary>
+    public string? FirstDataWriteTableAfter(long afterWatermark)
+    {
+        if (!File.Exists(RuntimePath)) return null;
+        using var connection = OpenRuntime();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT T FROM \"{HaRuntimeSync.ChangeTable}\" WHERE Id > $after AND T <> 'OperationLog' ORDER BY Id LIMIT 1";
+        cmd.Parameters.AddWithValue("$after", afterWatermark);
+        var table = cmd.ExecuteScalar();
+        return table is string name ? name : null;
+    }
+
     public HaRuntimeChanges ReadRuntimeChanges(long after, int limit)
     {
         if (!File.Exists(RuntimePath)) return new HaRuntimeChanges(after, after, false, []);

@@ -16,7 +16,7 @@
       <CommissioningCheck :device="device" :snapshot="snapshot ?? null" :diagnostics-error="error" />
       <template v-if="snapshot">
         <el-alert v-if="snapshot.configurationPending" :title="$t('collectorDiagnosticsDialog.configChangedWaitingCollectionTask')" type="info" :closable="false" />
-        <el-alert v-if="snapshot.currentError" :title="snapshot.currentError" :type="snapshot.state === 'Offline' || snapshot.state === 'Faulted' ? 'error' : 'warning'" :closable="false" />
+        <el-alert v-if="snapshot.currentError" :title="errorCausePrefix + snapshot.currentError" :type="snapshot.state === 'Offline' || snapshot.state === 'Faulted' ? 'error' : 'warning'" :closable="false" data-test="collector-error-cause" />
         <ConnectionGuidance v-if="snapshot.currentError || snapshot.configurationPending || snapshot.quality.good === 0" :message="snapshot.currentError ?? undefined" :protocol="device.protocol" :connected="snapshot.state !== 'Offline' && snapshot.state !== 'Faulted'" :configuration-pending="snapshot.configurationPending" :stale="snapshot.quality.stale > 0" :sample-count="snapshot.quality.good" />
         <div class="metrics">
           <div><small>{{ $t('collectorDiagnosticsDialog.successfulReadsAttempts') }}</small><strong>{{ snapshot.metrics.pollSuccesses }} / {{ snapshot.metrics.pollAttempts }}</strong><small>{{ $t('collectorDiagnosticsDialog.badQualityBatches', [snapshot.metrics.degradedPolls]) }}</small></div>
@@ -100,7 +100,7 @@
               <el-table-column :label="$t('collectorDiagnosticsDialog.time')" width="180" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.readTime')" width="140" show-overflow-tooltip><template #default="{ row }">{{ ms(row.durationMs) }} ms</template></el-table-column>
               <el-table-column :label="$t('collectorDiagnosticsDialog.result')" width="130" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.success ? row.bad ? $t('collectorDiagnosticsDialog.badQuality') : $t('collectorDiagnosticsDialog.success') : $t('collectorDiagnosticsDialog.communicationFailed') }}</template>
+                <template #default="{ row }">{{ row.success ? row.bad ? $t('collectorDiagnosticsDialog.badQuality') : $t('collectorDiagnosticsDialog.success') : (errorKindLabels[row.errorKind] ?? $t('collectorDiagnosticsDialog.communicationFailed')) }}</template>
               </el-table-column>
               <el-table-column prop="good" :label="$t('collectorDiagnosticsDialog.normalPoints')" width="90" show-overflow-tooltip />
               <el-table-column prop="bad" :label="$t('collectorDiagnosticsDialog.abnormalPoints')" width="90" show-overflow-tooltip />
@@ -135,6 +135,7 @@ import { errorMessage } from '../api/http'
 import { areaLabels, formatTime, formatValue, qualityLabels, qualityType } from '../utils'
 import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
+import { errorCauseLabel } from '../errorCause'
 import ConnectionGuidance from './ConnectionGuidance.vue'
 import CommissioningCheck from './CommissioningCheck.vue'
 
@@ -151,6 +152,10 @@ const errorKindLabels: Record<string, string> = {
   Unknown: tr('collectorDiagnosticsDialog.unknown')
 }
 // 只列非零分类，避免六个 0 把真正的问题淹没。
+const errorCausePrefix = computed(() => {
+  const label = errorCauseLabel(snapshot.value?.currentErrorCause)
+  return label ? `${label} · ` : ''
+})
 const errorSummary = computed(() => {
   const e = snapshot.value?.metrics.errors
   if (!e) return ''

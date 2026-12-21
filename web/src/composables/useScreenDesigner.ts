@@ -392,6 +392,8 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     if (/窗口|window/i.test(message)) return 'window' // i18n-ignore: server issue vocabulary
     if (/产线|line/i.test(message)) return 'oee' // i18n-ignore: server issue vocabulary
     if (/图表|chart/i.test(message)) return 'charts' // i18n-ignore: server issue vocabulary
+    if (/单位|unit/i.test(message)) return 'unit' // i18n-ignore: server issue vocabulary
+    if (/跳转|导航|navigate|popup|目标画面/i.test(message)) return 'action' // i18n-ignore: server issue vocabulary
     if (/动作|action/i.test(message)) return 'action' // i18n-ignore: server issue vocabulary
     if (/测点|tag/i.test(message)) return 'tags' // i18n-ignore: server issue vocabulary
     return ''

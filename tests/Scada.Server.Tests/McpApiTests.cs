@@ -102,7 +102,26 @@ public sealed class McpApiTests : IClassFixture<McpApiTests.Site>
     }
 
     internal static Task<JsonElement> CallAsync(HttpClient client, string name, object? arguments = null) =>
-        RpcAsync(client, "tools/call", new { name, arguments = arguments ?? new { } });
+        CallAsync(client, name, arguments, confirm: true);
+
+    // 变更工具默认走完两步：第一次拿预览，第二次带 confirmToken 确认。需要只观察预览的测试用 confirm:false。
+    internal static async Task<JsonElement> CallAsync(HttpClient client, string name, object? arguments, bool confirm)
+    {
+        var result = await RpcAsync(client, "tools/call", new { name, arguments = arguments ?? new { } });
+        if (!confirm) return result;
+        if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("structuredContent", out var structured)
+            || structured.ValueKind != JsonValueKind.Object
+            || result.TryGetProperty("isError", out var isError) && isError.ValueKind == JsonValueKind.True
+            || !structured.TryGetProperty("requiresConfirmation", out var requires) || requires.ValueKind != JsonValueKind.True
+            || !structured.TryGetProperty("confirmToken", out var token) || token.ValueKind != JsonValueKind.String)
+            return result;
+        var args = arguments is null
+            ? new System.Text.Json.Nodes.JsonObject()
+            : System.Text.Json.JsonSerializer.SerializeToNode(arguments, McpEndpoints.Json) as System.Text.Json.Nodes.JsonObject
+              ?? new System.Text.Json.Nodes.JsonObject();
+        args["confirmToken"] = token.GetString();
+        return await RpcAsync(client, "tools/call", new { name, arguments = args });
+    }
 
     internal static JsonElement Data(JsonElement result)
     {
@@ -202,8 +221,14 @@ public sealed class McpApiTests : IClassFixture<McpApiTests.Site>
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await anonymous.PostAsJsonAsync("/api/commands", new { tagId = _site.TagA, value = 99 })).StatusCode);
 
-        anonymous.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "scada_invalid");
-        await RpcAsync(anonymous, "tools/list");
+        // 带 scada_ 前缀的 Bearer 会被识别为外部 API 密钥：未知/已撤销的密钥立即 403，不会退回匿名调用方。
+        using (var withInvalidKey = _site.Server.CreateClient())
+        {
+            withInvalidKey.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "scada_invalid");
+            using var denied = await SendAsync(withInvalidKey, "tools/list");
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+        // JWT 用户走匿名 MCP 通道（MCP 不使用站内登录态的区域限制），其他 API 的鉴权不受影响。
         using var jwt = await _site.ClientAsync("opA");
         var mcpTags = Data(await CallAsync(jwt, "search_tags")).GetProperty("items").EnumerateArray().ToArray();
         Assert.Contains(mcpTags, x => x.GetProperty("id").GetInt32() == _site.TagB);
@@ -262,7 +287,8 @@ public sealed class McpApiTests : IClassFixture<McpApiTests.Site>
             Assert.Equal("mcp:lan", success.UserName);
             Assert.Null(success.UserId);
             Assert.False(string.IsNullOrEmpty(success.TargetId));
-            Assert.Null(success.Details);
+            Assert.StartsWith("anonymous:", success.Source);
+            Assert.Contains("externalCaller", success.Details);
             Assert.NotNull(failed);
             Assert.StartsWith("失败", failed.Result);
         }

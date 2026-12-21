@@ -22,10 +22,13 @@ public sealed class KioskPlaylistTests(AuthorizationTests.Site site) : IClassFix
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
-    private async Task<int> SeedPublishedScreenAsync(string name)
+    private async Task<int> SeedPublishedScreenAsync(string name, int? tagId = null)
     {
         await using var db = await Factory().CreateDbContextAsync();
-        var document = JsonSerializer.Serialize(new ScreenDocument(), Json);
+        var documentModel = new ScreenDocument();
+        if (tagId is int boundTag)
+            documentModel.Nodes.Add(new ScreenNode { Id = "n1", Type = "value", TagId = boundTag });
+        var document = JsonSerializer.Serialize(documentModel, Json);
         var screen = new ProcessScreen
         {
             Name = name, PublishedName = name, DraftJson = document, PublishedJson = document,
@@ -56,11 +59,18 @@ public sealed class KioskPlaylistTests(AuthorizationTests.Site site) : IClassFix
         }));
         var id = created.GetProperty("id").GetInt32();
         var revision = created.GetProperty("revision").GetInt64();
+        // 人工确认必须持有当前账号在该终端上的有效值守资格。
+        using (var ineligible = await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision }))
+            Assert.Equal(HttpStatusCode.Conflict, ineligible.StatusCode);
+        var duty = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/duty", new { terminalId = "wall-ack-" + suffix, screenId = screen, screenRevision = 1 }));
+        var dutyId = duty.GetProperty("dutyId").GetString()!;
 
-        var ack = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision }));
+        var ack = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision, dutyId, requestId = "ack-1-" + suffix }));
         Assert.Equal(revision, ack.GetProperty("ackRevision").GetInt64());
         Assert.True(ack.GetProperty("ackTs").GetInt64() > 0);
         Assert.False(string.IsNullOrWhiteSpace(ack.GetProperty("ackBy").GetString()));
+        Assert.False(ack.GetProperty("alreadyConfirmed").GetBoolean());
+        Assert.True(ack.GetProperty("confirmationId").GetInt64() > 0);
 
         var loaded = await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}"));
         Assert.Equal(revision, loaded.GetProperty("revision").GetInt64());
@@ -79,11 +89,159 @@ public sealed class KioskPlaylistTests(AuthorizationTests.Site site) : IClassFix
         Assert.Equal(revision, afterSave.GetProperty("ackRevision").GetInt64());
         Assert.True(afterSave.GetProperty("revision").GetInt64() > afterSave.GetProperty("ackRevision").GetInt64());
 
-        var reached = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision = newer }));
+        var reached = await Ok(await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision = newer, dutyId, requestId = "ack-2-" + suffix }));
         Assert.Equal(newer, reached.GetProperty("ackRevision").GetInt64());
-        using var invalid = await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision = 0 });
+        using var invalid = await admin.PostAsJsonAsync($"/api/kiosk-playlists/{id}/ack", new { revision = 0, dutyId });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     }
+
+    [Fact]
+    public async Task CarouselDutyDwellAndConfirmAreSeparateAndSurviveReconnectAccountSwitchAndRestart()
+    {
+        var admin = await site.ClientAsync("admin");
+        var opA = await site.ClientAsync("opA");
+        var opB = await site.ClientAsync("watchA");
+        var suffix = U();
+        var tag = site.TagA;
+        var screen1 = await SeedPublishedScreenAsync("轮播画面A" + suffix, tag);
+        var screen2 = await SeedPublishedScreenAsync("轮播画面B" + suffix);
+        var terminal = "wall-1-" + suffix;
+
+        // 报警暂停按配置选择级别；非法级别被拒绝。
+        using (var badLevel = await admin.PostAsJsonAsync("/api/kiosk-playlists", new { name = "坏级别" + suffix, screenIds = new[] { screen1 }, pauseOnAlarm = true, pauseAlarmLevels = new[] { "Info" } }))
+            Assert.Equal(HttpStatusCode.BadRequest, badLevel.StatusCode);
+        var created = await Ok(await admin.PostAsJsonAsync("/api/kiosk-playlists", new
+        {
+            name = "值守轮播" + suffix,
+            screenIds = new[] { screen1, screen2 },
+            intervalSeconds = 15,
+            pauseOnAlarm = true,
+            pauseAlarmLevels = new[] { "Critical" }
+        }));
+        var id = created.GetProperty("id").GetInt32();
+        var revision1 = created.GetProperty("revision").GetInt64();
+        Assert.True(created.GetProperty("pauseOnAlarm").GetBoolean());
+        Assert.Equal(new[] { "Critical" }, created.GetProperty("pauseAlarmLevels").EnumerateArray().Select(x => x.GetString()).ToArray());
+        var createdScreens = created.GetProperty("screens").EnumerateArray().ToList();
+        Assert.Equal(2, createdScreens.Count);
+        Assert.Equal(1, createdScreens[0].GetProperty("publishedRevision").GetInt32());
+        Assert.Contains(tag, createdScreens[0].GetProperty("tagIds").EnumerateArray().Select(x => x.GetInt32()));
+
+        // A 登记值守并上报心跳：站点、画面版本、最后有效数据时间、在线状态可从服务端核对。
+        var dutyA = await DutyAsync(opA, id, terminal, screen1, 3, 1700000000000L);
+        var dutyAId = dutyA.GetProperty("dutyId").GetString()!;
+        Assert.Equal("opA", dutyA.GetProperty("userName").GetString());
+        var beat = await Ok(await opA.PutAsJsonAsync($"/api/kiosk-playlists/{id}/duty/{dutyAId}", new { screenId = screen1, screenRevision = 4, lastValidDataTs = 1700000005000L }));
+        Assert.Equal(4, beat.GetProperty("screenRevision").GetInt32());
+        var siteName = (await admin.GetFromJsonAsync<JsonElement>("/api/auth/site-info")).GetProperty("siteName").GetString();
+        var displays = (await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/displays"))).EnumerateArray().ToList();
+        var display = displays.Single(x => x.GetProperty("terminalId").GetString() == terminal);
+        Assert.Equal(siteName, display.GetProperty("siteName").GetString());
+        Assert.Equal(4, display.GetProperty("screenRevision").GetInt32());
+        Assert.Equal(1700000005000L, display.GetProperty("lastValidDataTs").GetInt64());
+        Assert.True(display.GetProperty("online").GetBoolean());
+        Assert.Equal("轮播画面A" + suffix, display.GetProperty("screenName").GetString());
+
+        // 轮播停留单独记录，按 entryId 幂等（断网恢复重传不重复记账）。
+        var dwellEntries = new[]
+        {
+            new { entryId = "d1-" + suffix, screenId = screen1, screenRevision = 4, playlistRevision = revision1, startedTs = 1000L, endedTs = 16000L, trigger = "carousel", endReason = "rotated" },
+            new { entryId = "d2-" + suffix, screenId = screen2, screenRevision = 1, playlistRevision = revision1, startedTs = 16000L, endedTs = 31000L, trigger = "carousel", endReason = "rotated" }
+        };
+        var dwell1 = await Ok(await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/dwells", new { dutyId = dutyAId, entries = dwellEntries }));
+        Assert.Equal(2, dwell1.GetProperty("recorded").GetInt32());
+        Assert.Equal(0, dwell1.GetProperty("duplicates").GetInt32());
+        var dwellReplay = await Ok(await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/dwells", new { dutyId = dutyAId, entries = dwellEntries }));
+        Assert.Equal(0, dwellReplay.GetProperty("recorded").GetInt32());
+        Assert.Equal(2, dwellReplay.GetProperty("duplicates").GetInt32());
+        var dwells = (await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/dwells"))).EnumerateArray().ToList();
+        Assert.Equal(2, dwells.Count);
+        Assert.Contains(dwells, x => x.GetProperty("entryId").GetString() == "d1-" + suffix
+            && x.GetProperty("durationMs").GetInt64() == 15000L && x.GetProperty("userName").GetString() == "opA");
+        Assert.Empty((await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/confirmations"))).EnumerateArray());
+
+        // A 人工确认：单独记一条；同 requestId 重传或同修订号再点都不重复签收。
+        var confirm1 = await Ok(await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision1, dutyId = dutyAId, requestId = "c1-" + suffix, screenId = screen1, screenRevision = 4 }));
+        Assert.False(confirm1.GetProperty("alreadyConfirmed").GetBoolean());
+        var confirmationId = confirm1.GetProperty("confirmationId").GetInt64();
+        Assert.Equal(revision1, confirm1.GetProperty("ackRevision").GetInt64());
+        Assert.Contains("opA", confirm1.GetProperty("ackBy").GetString());
+        var confirmReplay = await Ok(await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision1, dutyId = dutyAId, requestId = "c1-" + suffix }));
+        Assert.True(confirmReplay.GetProperty("alreadyConfirmed").GetBoolean());
+        Assert.Equal(confirmationId, confirmReplay.GetProperty("confirmationId").GetInt64());
+        var confirmAgain = await Ok(await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision1, dutyId = dutyAId, requestId = "c2-" + suffix }));
+        Assert.True(confirmAgain.GetProperty("alreadyConfirmed").GetBoolean());
+        var confirmations = (await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/confirmations"))).EnumerateArray().ToList();
+        Assert.Single(confirmations);
+        Assert.Equal("opA", confirmations[0].GetProperty("userName").GetString());
+        Assert.Equal(terminal, confirmations[0].GetProperty("terminalId").GetString());
+
+        // 切换账号并重启客户端：同一终端以 B 重新登记，A 的确认资格立即失效。
+        var saved = await Ok(await admin.PutAsJsonAsync($"/api/kiosk-playlists/{id}", new
+        {
+            name = "值守轮播" + suffix,
+            screenIds = new[] { screen1, screen2 },
+            intervalSeconds = 20,
+            pauseOnAlarm = true,
+            pauseAlarmLevels = new[] { "Critical" },
+            revision = revision1
+        }));
+        var revision2 = saved.GetProperty("revision").GetInt64();
+        var dutyB = await DutyAsync(opB, id, terminal, screen1, 1, null);
+        var dutyBId = dutyB.GetProperty("dutyId").GetString()!;
+        using (var stale = await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision2, dutyId = dutyAId, requestId = "stale-" + suffix }))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Contains("确认资格已失效", await stale.Content.ReadAsStringAsync());
+        }
+        using (var wrongUser = await opB.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision2, dutyId = dutyAId, requestId = "stale2-" + suffix }))
+            Assert.Equal(HttpStatusCode.Conflict, wrongUser.StatusCode);
+        using (var staleBeat = await opA.PutAsJsonAsync($"/api/kiosk-playlists/{id}/duty/{dutyAId}", new { screenId = screen1 }))
+            Assert.Equal(HttpStatusCode.Conflict, staleBeat.StatusCode);
+        using (var staleDwell = await opA.PostAsJsonAsync($"/api/kiosk-playlists/{id}/dwells", new { dutyId = dutyAId, entries = dwellEntries }))
+            Assert.Equal(HttpStatusCode.Conflict, staleDwell.StatusCode);
+        Assert.Single((await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/confirmations"))).EnumerateArray());
+
+        // B 确认新修订号。
+        var confirmB = await Ok(await opB.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision2, dutyId = dutyBId, requestId = "b1-" + suffix }));
+        Assert.False(confirmB.GetProperty("alreadyConfirmed").GetBoolean());
+        var confirmationB = confirmB.GetProperty("confirmationId").GetInt64();
+        Assert.NotEqual(confirmationId, confirmationB);
+
+        // 重启客户端（同账号 B 重新登记）：旧值守资格吊销；重新登记后同一修订号不重复签收，也不改写原签收人。
+        var dutyB2 = await DutyAsync(opB, id, terminal, screen2, 1, null);
+        var dutyB2Id = dutyB2.GetProperty("dutyId").GetString()!;
+        using (var staleB = await opB.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision2, dutyId = dutyBId, requestId = "b-retry-" + suffix }))
+            Assert.Equal(HttpStatusCode.Conflict, staleB.StatusCode);
+        var replayAfterRestart = await Ok(await opB.PostAsJsonAsync($"/api/kiosk-playlists/{id}/confirm", new { revision = revision2, dutyId = dutyB2Id, requestId = "b2-" + suffix }));
+        Assert.True(replayAfterRestart.GetProperty("alreadyConfirmed").GetBoolean());
+        Assert.Equal(confirmationB, replayAfterRestart.GetProperty("confirmationId").GetInt64());
+        var finalConfirmations = (await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/confirmations"))).EnumerateArray().ToList();
+        Assert.Equal(2, finalConfirmations.Count);
+        Assert.Equal(new[] { "watchA", "opA" }, finalConfirmations.Select(x => x.GetProperty("userName").GetString()).ToArray());
+        var finalDisplays = (await Ok(await admin.GetAsync($"/api/kiosk-playlists/{id}/displays"))).EnumerateArray().ToList();
+        var active = finalDisplays.Where(x => x.GetProperty("terminalId").GetString() == terminal).ToList();
+        Assert.Single(active);
+        Assert.Equal(dutyB2Id, active[0].GetProperty("dutyId").GetString());
+        Assert.True(active[0].GetProperty("online").GetBoolean());
+        Assert.Equal(screen2, active[0].GetProperty("screenId").GetInt32());
+
+        // 工程包导出包含报警暂停配置。
+        var package = JsonNode.Parse(await (await admin.GetAsync("/api/project/export")).Content.ReadAsStringAsync())!.AsObject();
+        var exported = package["sections"]!["kioskPlaylists"]!.AsArray().OfType<JsonObject>()
+            .Select(x => x["data"]!.AsObject()).Single(x => x["name"]!.GetValue<string>() == "值守轮播" + suffix);
+        Assert.True(exported["pauseOnAlarm"]!.GetValue<bool>());
+        Assert.Equal(new[] { "Critical" }, exported["pauseAlarmLevels"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray());
+    }
+
+    private static async Task<JsonElement> DutyAsync(HttpClient client, int playlistId, string terminalId, int? screenId = null, int? screenRevision = null, long? lastValidDataTs = null) =>
+        await Ok(await client.PostAsJsonAsync($"/api/kiosk-playlists/{playlistId}/duty", new
+        {
+            terminalId,
+            screenId,
+            screenRevision,
+            lastValidDataTs = lastValidDataTs
+        }));
 
     [Fact]
     public async Task CanSaveStartAndExportPlaylistWithTwoScreens()

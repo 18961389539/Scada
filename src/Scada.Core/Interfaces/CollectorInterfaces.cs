@@ -25,6 +25,9 @@ public interface IDeviceDriver : IAsyncDisposable
 public interface IDeviceDriverFactory
 {
     IDeviceDriver Create(Device device);
+
+    /// <summary>该设备对应驱动的能力声明；测试或自定义工厂不覆盖时按保守默认处理。</summary>
+    DriverCapabilities GetCapabilities(Device device) => DriverCapabilities.Default;
 }
 
 /// <summary>

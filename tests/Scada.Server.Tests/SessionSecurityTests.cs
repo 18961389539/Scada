@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Data;
+using Scada.Core.Security;
 using Scada.Server.Auth;
 using Scada.Server.Services;
 
@@ -132,6 +133,63 @@ public sealed class SessionSecurityTests
             Assert.Contains("c-demoted", aborted);
             Assert.Contains("c-deleted", aborted);
             Assert.DoesNotContain("c-valid", aborted);
+            Assert.Equal(1, registry.Count);
+        }
+        finally
+        {
+            TestSqlite.TryDeleteDirectory(Path.GetDirectoryName(path)!);
+        }
+    }
+
+    [Fact]
+    public void RevokeSessionOnlyAbortsConnectionsBoundToThatSessionAndRenameMovesThem()
+    {
+        var registry = new SessionRegistry();
+        var aborted = new List<string>();
+        registry.Register("c1", 7, "Operator", "v1", () => aborted.Add("c1"), "sig", "s1");
+        registry.Register("c2", 7, "Operator", "v1", () => aborted.Add("c2"), "sig", "s2");
+
+        // 续期换 jti 后：旧会话号不再命中，新会话号可以断开原连接；其他会话不受影响。
+        registry.RenameSession("s1", "s1-new");
+        Assert.Equal(0, registry.RevokeSession("s1"));
+        Assert.Equal(1, registry.RevokeSession("s1-new"));
+        Assert.Equal(new[] { "c1" }, aborted);
+        Assert.Equal(1, registry.RevokeSession("s2"));
+        Assert.Equal(0, registry.Count);
+    }
+
+    [Fact]
+    public async Task ReaperAbortsConnectionsWhoseAccessSignatureStoppedMatching()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "scada-session-" + Guid.NewGuid().ToString("N"), "config.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            var factory = new Factory(path);
+            int userId;
+            string validVersion;
+            await using (var db = factory.CreateDbContext())
+            {
+                await db.Database.MigrateAsync();
+                var user = new User { UserName = "scoped", Role = UserRole.Viewer, PasswordHash = "hash-s" };
+                db.Users.Add(user);
+                await db.SaveChangesAsync();
+                userId = user.Id;
+                validVersion = JwtTokenService.CredentialsVersion(user.PasswordHash);
+            }
+
+            var currentSignature = AccessSignature.Of([new AccessGrant(Permission.View, null)]);
+            var staleSignature = AccessSignature.Of([new AccessGrant(Permission.View, 42)]);
+            var aborted = new List<string>();
+            var registry = new SessionRegistry();
+            registry.Register("c-stale", userId, "Viewer", validVersion, () => aborted.Add("c-stale"), staleSignature, "s1");
+            registry.Register("c-current", userId, "Viewer", validVersion, () => aborted.Add("c-current"), currentSignature, "s2");
+
+            var reaper = new SessionReaper(registry, factory, NullLogger<SessionReaper>.Instance);
+            var revoked = await reaper.SweepAsync(default);
+
+            Assert.Equal(1, revoked);
+            Assert.Equal(new[] { "c-stale" }, aborted);
             Assert.Equal(1, registry.Count);
         }
         finally

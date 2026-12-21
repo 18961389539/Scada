@@ -151,6 +151,20 @@ namespace Scada.Data.Migrations.Config
                     b.Property<Guid?>("InstanceId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("KeyRotationCompletedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("KeyRotationCompletedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("KeyRotationStartedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("KeyRotationStartedTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(1000)
                         .HasColumnType("TEXT");
@@ -174,6 +188,13 @@ namespace Scada.Data.Migrations.Config
 
                     b.Property<long>("PendingBytes")
                         .HasColumnType("INTEGER");
+
+                    b.Property<long>("PendingTokenExpiresTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PendingTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
 
                     b.Property<Guid?>("SessionId")
                         .HasColumnType("TEXT");
@@ -370,6 +391,96 @@ namespace Scada.Data.Migrations.Config
                     b.HasIndex("RuleId", "ClearedTs");
 
                     b.ToTable("AlarmShelve", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.AlarmWorkOrderCandidate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AlarmCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AlarmEventIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("[]");
+
+                    b.Property<int>("AreaId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("AssetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int?>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FaultCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FirstAlarmTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastAlarmTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MaxAlarmLevel")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("WorkOrderId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("WorkOrderId");
+
+                    b.HasIndex("DeviceId", "FaultCode", "Status");
+
+                    b.ToTable("AlarmWorkOrderCandidate", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.AnnunciatorLevelMap", b =>
@@ -881,11 +992,22 @@ namespace Scada.Data.Migrations.Config
                     b.Property<bool>("AlarmSnapshot")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("ApprovedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Approver")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("ChangeCooldownMs")
                         .HasColumnType("INTEGER");
 
                     b.Property<double>("ChangeDeadband")
                         .HasColumnType("REAL");
+
+                    b.Property<long>("CompileMs")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("HistoryWindowSec")
                         .HasColumnType("INTEGER");
@@ -903,6 +1025,16 @@ namespace Scada.Data.Migrations.Config
                     b.Property<string>("LibrarySource")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("LibraryVersions")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PreviousGoodPublicationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PreviousPublicationId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("ReadTags")
                         .IsRequired()
@@ -1694,6 +1826,13 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int>("LayoutId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("ManifestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ManifestJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -1988,6 +2127,10 @@ namespace Scada.Data.Migrations.Config
                     b.Property<long?>("AckTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AlarmPauseLevelsJson")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("IntervalSeconds")
                         .HasColumnType("INTEGER");
 
@@ -1998,6 +2141,11 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("PauseOnAlarm")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
 
                     b.Property<string>("ScreenIdsJson")
                         .IsRequired()
@@ -2113,6 +2261,13 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int>("DowntimeMinutes")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("FaultCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
                     b.Property<string>("Number")
                         .IsRequired()
                         .HasMaxLength(40)
@@ -2183,6 +2338,8 @@ namespace Scada.Data.Migrations.Config
 
                     b.HasIndex("AreaId", "Status");
 
+                    b.HasIndex("AssetId", "FaultCode", "CompletedTs");
+
                     b.ToTable("MaintenanceWorkOrder", (string)null);
                 });
 
@@ -2242,6 +2399,9 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int?>("EscalateAfterMinutes")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("FallbackChannelId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("IncludeSimulated")
                         .HasColumnType("INTEGER");
 
@@ -2273,11 +2433,16 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int?>("ShiftId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("ShiftSwitch")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AreaId");
 
                     b.HasIndex("ChannelId");
+
+                    b.HasIndex("FallbackChannelId");
 
                     b.HasIndex("ShiftId");
 
@@ -2504,6 +2669,12 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("CountFreshnessSec")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CounterModulus")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Description")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
@@ -2535,9 +2706,15 @@ namespace Scada.Data.Migrations.Config
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("StateFreshnessSec")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("StateMapJson")
                         .IsRequired()
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("StateMapStrict")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("StateTagId")
                         .HasColumnType("INTEGER");
@@ -2920,6 +3097,9 @@ namespace Scada.Data.Migrations.Config
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("StagingApplyTagId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("UnitId")
                         .HasColumnType("INTEGER");
 
@@ -2983,6 +3163,9 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("StagingApplyTagId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int>("Status")
                         .HasColumnType("INTEGER");
@@ -3310,6 +3493,10 @@ namespace Scada.Data.Migrations.Config
                     b.Property<double>("Quantity")
                         .HasColumnType("REAL");
 
+                    b.Property<string>("RequestNo")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("Ts")
                         .HasColumnType("INTEGER");
 
@@ -3320,6 +3507,10 @@ namespace Scada.Data.Migrations.Config
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RequestNo")
+                        .IsUnique()
+                        .HasFilter("\"RequestNo\" IS NOT NULL");
 
                     b.HasIndex("WorkOrderId");
 
@@ -3366,6 +3557,9 @@ namespace Scada.Data.Migrations.Config
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
 
+                    b.Property<int?>("DeviceId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
 
@@ -3382,6 +3576,13 @@ namespace Scada.Data.Migrations.Config
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("ProcessVersion")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<double?>("RangeCenter")
                         .HasColumnType("REAL");
@@ -3411,6 +3612,9 @@ namespace Scada.Data.Migrations.Config
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("SamplingIntervalSec")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("SamplingMode")
                         .HasColumnType("INTEGER");
 
                     b.Property<double?>("SpecLowerLimit")
@@ -3610,6 +3814,9 @@ namespace Scada.Data.Migrations.Config
                     b.Property<bool>("AllowSimulated")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("CycleTagId")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("DuplicateCheckEnabled")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -3659,6 +3866,8 @@ namespace Scada.Data.Migrations.Config
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CycleTagId");
 
                     b.HasIndex("TriggerTagId")
                         .IsUnique();

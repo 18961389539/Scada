@@ -75,3 +75,92 @@ function Resolve-InstallRoot([string]$InstallRoot, [string]$Scope) {
   if ($Scope -eq 'AllUsers') { return (Join-Path $env:ProgramFiles 'Scada Desktop') }
   return (Join-Path $env:LOCALAPPDATA 'Programs\Scada Desktop')
 }
+
+# 更新包校验：先核对发布者（product）和版本，再按清单逐个核对 SHA-256 与文件集合。
+# 任何一项失败都抛错，由调用方保留 current 指向的可启动版本；解压/复制不完整与清单外文件同样拒绝。
+function Test-DesktopPackage {
+  param(
+    [Parameter(Mandatory)][string]$PackagePath,
+    [string]$ExpectedVersion = '',
+    [string]$ExpectedProduct = 'Scada.Desktop',
+    [string[]]$RequiredFiles = @('Scada.Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll')
+  )
+  if (-not (Test-Path -LiteralPath $PackagePath -PathType Container)) {
+    throw "更新包目录不存在：$PackagePath，已拒绝安装并保留当前可启动版本"
+  }
+  $root = (Resolve-Path -LiteralPath $PackagePath).Path.TrimEnd('\', '/')
+  $manifestPath = Join-Path $root 'release-manifest.json'
+  if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+    throw '更新包缺少 release-manifest.json，无法核对发布者和版本，已拒绝安装并保留当前可启动版本'
+  }
+  try {
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
+  } catch {
+    throw "更新包清单无法解析：$($_.Exception.Message)，已拒绝安装并保留当前可启动版本"
+  }
+  if ($manifest -isnot [System.Collections.IDictionary]) {
+    throw '更新包清单格式不正确，已拒绝安装并保留当前可启动版本'
+  }
+  if ($manifest['format'] -ne 1) {
+    throw "更新包清单格式不受支持（format=$($manifest['format'])），已拒绝安装并保留当前可启动版本"
+  }
+  $product = [string]$manifest['product']
+  if ($product -cne $ExpectedProduct) {
+    throw "更新包发布者不匹配：期望 $ExpectedProduct，实际 $product，已拒绝安装并保留当前可启动版本"
+  }
+  $version = [string]$manifest['version']
+  if ([string]::IsNullOrWhiteSpace($version)) {
+    throw '更新包清单缺少版本号，已拒绝安装并保留当前可启动版本'
+  }
+  if ($ExpectedVersion -and $version -ne $ExpectedVersion.Trim()) {
+    throw "更新包版本不匹配：清单版本 $version，指定安装版本 $ExpectedVersion，已拒绝安装并保留当前可启动版本"
+  }
+  if ([string]$manifest['algorithm'] -ne 'SHA256') {
+    throw "更新包清单算法不受支持（$($manifest['algorithm'])），已拒绝安装并保留当前可启动版本"
+  }
+  $files = $manifest['files']
+  if ($files -isnot [System.Collections.IDictionary] -or $files.Count -eq 0) {
+    throw '更新包清单缺少文件列表，已拒绝安装并保留当前可启动版本'
+  }
+  foreach ($required in $RequiredFiles) {
+    if (-not $files.Contains($required)) {
+      throw "更新包清单缺少必需文件 $required，已拒绝安装并保留当前可启动版本"
+    }
+  }
+  $listed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($rel in $files.Keys) {
+    $normalized = ([string]$rel).Replace('\', '/')
+    if ([string]::IsNullOrWhiteSpace($normalized) -or $normalized.StartsWith('/') -or $normalized -match '(^|/)\.\.(/|$)' -or $normalized -match '^[A-Za-z]:') {
+      throw "更新包清单包含非法路径 $rel，已拒绝安装并保留当前可启动版本"
+    }
+    if ($normalized -eq 'release-manifest.json') {
+      throw '更新包清单不应包含 release-manifest.json 自身，已拒绝安装并保留当前可启动版本'
+    }
+    $full = [System.IO.Path]::GetFullPath((Join-Path $root $normalized))
+    if (-not $full.StartsWith($root + [System.IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+      throw "更新包清单路径越界：$rel，已拒绝安装并保留当前可启动版本"
+    }
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+      throw "更新包缺少文件 $normalized，已拒绝安装并保留当前可启动版本"
+    }
+    $actual = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
+    $expected = ([string]$files[$rel]).Trim().ToLowerInvariant()
+    if ($actual -ne $expected) {
+      throw "更新包文件 $normalized 校验和不匹配（可能被篡改或复制不完整），已拒绝安装并保留当前可启动版本"
+    }
+    [void]$listed.Add($normalized)
+  }
+  $reparse = [System.IO.FileAttributes]::ReparsePoint
+  foreach ($item in Get-ChildItem -LiteralPath $root -Recurse -Force) {
+    if ($item.Attributes -band $reparse) {
+      throw "更新包不允许包含链接：$($item.FullName)，已拒绝安装并保留当前可启动版本"
+    }
+    if ($item.PSIsContainer) { continue }
+    $relative = [System.IO.Path]::GetRelativePath($root, $item.FullName).Replace('\', '/')
+    if ($relative -eq 'release-manifest.json') { continue }
+    if (-not $listed.Contains($relative)) {
+      throw "更新包包含清单外文件 $relative，已拒绝安装并保留当前可启动版本"
+    }
+  }
+  return $manifest
+}

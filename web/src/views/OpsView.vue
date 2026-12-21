@@ -36,6 +36,36 @@
           <el-descriptions-item :label="$t('haOps.sessionTrust')">{{ ha.runtimeSessionsTrusted === false ? $t('haOps.sessionPaused') : $t('haOps.sessionTrusted') }}</el-descriptions-item>
           <el-descriptions-item :label="$t('opsView.switchCount')">{{ ha.switchovers }}</el-descriptions-item>
         </el-descriptions>
+        <div v-if="ha.qualification || ha.control || ha.replication || ha.pending || ha.historyBacklog" class="ha-facets" data-test="ha-facets">
+          <div class="ha-facet" data-test="ha-facet-qualification">
+            <h4>{{ $t('haOps.facetQualification') }}</h4>
+            <el-tag size="small" :type="ha.qualification?.qualified ? 'success' : 'warning'" data-test="ha-qualification-state">{{ ha.qualification?.qualified ? $t('haOps.qualified') : $t('haOps.unqualified') }}</el-tag>
+            <p class="tiny muted">{{ ha.qualification?.reason }}</p>
+            <p v-if="ha.qualification?.leaseExpiresTs" class="tiny muted">{{ $t('haOps.leaseUntil', [formatTime(ha.qualification.leaseExpiresTs)]) }}</p>
+          </div>
+          <div class="ha-facet" data-test="ha-facet-control">
+            <h4>{{ $t('haOps.facetControl') }}</h4>
+            <el-tag size="small" :type="ha.control?.allowed ? 'success' : 'danger'" data-test="ha-control-state">{{ ha.control?.allowed ? $t('haOps.controlAllowed') : $t('haOps.controlBlocked') }}</el-tag>
+            <p class="tiny muted">{{ ha.control?.reason }}</p>
+          </div>
+          <div class="ha-facet" data-test="ha-facet-replication">
+            <h4>{{ $t('haOps.facetReplication') }}</h4>
+            <p class="tiny">{{ $t('haOps.replicationConfig', [ha.replication?.configSyncTs ? formatTime(ha.replication.configSyncTs) : '-']) }}</p>
+            <p class="tiny">{{ $t('haOps.replicationHistory', [ha.replication?.historyRowsBehind ?? 0, ha.replication?.historySyncTs ? formatTime(ha.replication.historySyncTs) : '-']) }}</p>
+            <p class="tiny">{{ $t('haOps.replicationRuntime', [ha.replication?.runtimeRowsBehind ?? 0, ha.replication?.runtimeSyncTs ? formatTime(ha.replication.runtimeSyncTs) : '-']) }}</p>
+            <p class="tiny muted">{{ $t('haOps.replicationSpool', [ha.replication?.peerSpoolApproxCount ?? 0, ha.replication?.peerSpoolBytes ?? 0]) }}</p>
+          </div>
+          <div class="ha-facet" data-test="ha-facet-pending">
+            <h4>{{ $t('haOps.facetPending') }}</h4>
+            <p class="tiny">{{ $t('haOps.pendingSummary', [ha.pending?.unknownCommands ?? 0, ha.pending?.verifiedCommands ?? 0]) }}</p>
+            <p class="tiny muted">{{ $t('haOps.pendingOther', [ha.pending?.interruptedSequences ?? 0, ha.pending?.interruptedRecipes ?? 0, ha.pending?.interruptedBatches ?? 0, ha.pending?.unreleasedMomentary ?? 0]) }}</p>
+          </div>
+          <div class="ha-facet" data-test="ha-facet-history">
+            <h4>{{ $t('haOps.facetHistory') }}</h4>
+            <p class="tiny">{{ $t('haOps.historySpoolSummary', [ha.historyBacklog?.spoolApproxCount ?? 0, ha.historyBacklog?.spoolBytes ?? 0, ha.historyBacklog?.spoolSegments ?? 0]) }}</p>
+            <p class="tiny muted">{{ $t('haOps.historyLossSummary', [ha.historyBacklog?.lossWindows ?? 0]) }}</p>
+          </div>
+        </div>
         <el-alert type="info" :closable="false" show-icon data-test="ha-peer-transport"
           :title="$t('opsView.peerTransportHint')" style="margin-top: 8px" />
         <el-alert v-if="ha.witnessError" type="error" :closable="false" :title="$t('opsView.arbitrationUnavailable', [ha.witnessError])" style="margin-top: 8px" />
@@ -43,6 +73,29 @@
         <el-alert v-if="ha.runtimeSessionsTrusted === false" type="error" :closable="false" show-icon data-test="ha-sessions-untrusted" :title="$t('haOps.sessionPausedHint')" style="margin-top: 8px">
           <el-button type="danger" size="small" :loading="haBusy" data-test="ha-trust-sessions" @click="trustSessions">{{ $t('haOps.sessionTrustAction') }}</el-button>
         </el-alert>
+        <div v-if="ha.takeovers?.length" style="margin-top: 8px" data-test="ha-takeovers">
+          <div class="toolbar"><strong class="tiny">{{ $t('haOps.takeoverRecords') }}</strong></div>
+          <el-table :data="ha.takeovers.slice().reverse()" size="small" max-height="200">
+            <el-table-column :label="$t('opsView.time')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+            <el-table-column :label="$t('haOps.takeoverReason')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ takeoverKindLabel(row.reasonKind) }} · {{ row.reason }}</template></el-table-column>
+            <el-table-column :label="$t('haOps.lastSyncPosition')" min-width="220" show-overflow-tooltip><template #default="{ row }">{{ lastSyncText(row) }}</template></el-table-column>
+            <el-table-column :label="$t('haOps.firstWrite')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.firstWriteTs ? formatTime(row.firstWriteTs) : $t('haOps.awaitingFirstWrite') }}</template></el-table-column>
+            <el-table-column :label="$t('haOps.missingWindow')" min-width="210" show-overflow-tooltip><template #default="{ row }">{{ gapWindowText(row) }}</template></el-table-column>
+            <el-table-column :label="$t('haOps.recoveryTime')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.recoveryMs != null ? $t('haOps.ms', [row.recoveryMs]) : '—' }}</template></el-table-column>
+          </el-table>
+        </div>
+        <el-alert v-if="preflightError" :title="preflightError" type="error" :closable="false" show-icon style="margin-top: 8px" data-test="ha-preflight-error" />
+        <div v-if="preflight && preflight.enabled" style="margin-top: 8px" data-test="ha-preflight">
+          <div class="toolbar">
+            <strong class="tiny">{{ $t('haOps.preflightTitle') }}</strong>
+            <el-tag size="small" :type="preflight.ready ? 'success' : 'danger'" data-test="ha-preflight-ready">{{ preflight.ready ? $t('haOps.preflightReady') : $t('haOps.preflightBlocked') }}</el-tag>
+            <span class="tiny muted">{{ $t('haOps.preflightChecked', [formatTime(preflight.checkedTs)]) }}</span>
+          </div>
+          <div v-for="check in preflight.checks" :key="check.code" class="tiny" style="margin-top: 4px" data-test="ha-preflight-check">
+            <el-tag size="small" :type="check.ok ? 'success' : check.blocking ? 'danger' : 'warning'">{{ check.ok ? $t('haOps.preflightPass') : check.blocking ? $t('haOps.preflightFail') : $t('haOps.preflightWarn') }}</el-tag>
+            <span style="margin-left: 6px">{{ check.message }}</span>
+          </div>
+        </div>
         <el-table :data="ha.events" size="small" style="margin-top: 8px" max-height="240" :empty-text="readError || $t('opsView.noEvents')" data-test="ha-events">
           <el-table-column :label="$t('opsView.time')" width="170" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
           <el-table-column :label="$t('opsView.type')" width="100" show-overflow-tooltip><template #default="{ row }">{{ eventKind(row.kind) }}</template></el-table-column>
@@ -169,7 +222,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { opsApi } from '../api/ops'
 import { healthApi } from '../api'
 import type { Health } from '../types'
-import type { BackupRun, BackupSecurity, BackupSummary, DesktopClient, DesktopClientList, HaStatus } from '../api/ops'
+import type { BackupRun, BackupSecurity, BackupSummary, DesktopClient, DesktopClientList, HaPreflightReport, HaStatus, HaTakeoverRecord } from '../api/ops'
 import { errorMessage } from '../api/http'
 import { downloadBlob, formatBytes, formatTime } from '../utils'
 import { usePolling } from '../composables/usePolling'
@@ -179,6 +232,8 @@ import { tr } from '../i18n'
 const auth = useAuthStore()
 
 const ha = ref<HaStatus | null>(null)
+const preflight = ref<HaPreflightReport | null>(null)
+const preflightError = ref('')
 const desktop = ref<DesktopClientList | null>(null)
 const desktopBusy = ref(false)
 const desktopError = ref('')
@@ -228,8 +283,33 @@ const impactItems = computed(() => {
 })
 
 const roleText = (role: string) => ({ Primary: tr('opsView.primary'), Standby: tr('opsView.standby'), Standalone: tr('opsView.standalone') } as Record<string, string>)[role] ?? role
-const eventKinds: Record<string, string> = { start: tr('opsView.eventStart'), stop: tr('opsView.eventStop'), promote: tr('opsView.eventPromote'), 'sessions-trusted': tr('haOps.eventSessionsTrusted'), 'sessions-untrusted': tr('haOps.eventSessionsUntrusted'), demote: tr('opsView.eventDemote'), handover: tr('opsView.eventHandover') }
+const eventKinds: Record<string, string> = { start: tr('opsView.eventStart'), stop: tr('opsView.eventStop'), promote: tr('opsView.eventPromote'), 'sessions-trusted': tr('haOps.eventSessionsTrusted'), 'sessions-untrusted': tr('haOps.eventSessionsUntrusted'), demote: tr('opsView.eventDemote'), handover: tr('opsView.eventHandover'), 'first-write': tr('haOps.eventFirstWrite') }
 function eventKind(kind: string): string { return eventKinds[kind] ?? kind }
+const takeoverKinds: Record<string, string> = {
+  initial_election: tr('haOps.takeoverKind_initialElection'),
+  restart_recovery: tr('haOps.takeoverKind_restartRecovery'),
+  handover_timeout: tr('haOps.takeoverKind_handoverTimeout'),
+  primary_shutdown: tr('haOps.takeoverKind_primaryShutdown'),
+  lease_expired: tr('haOps.takeoverKind_leaseExpired'),
+  manual_switchover: tr('haOps.takeoverKind_manualSwitchover'),
+  manual_promote: tr('haOps.takeoverKind_manualPromote'),
+  forced_promote: tr('haOps.takeoverKind_forcedPromote'),
+  switchover_recovered: tr('haOps.takeoverKind_switchoverRecovered')
+}
+function takeoverKindLabel(kind: string): string { return takeoverKinds[kind] ?? kind }
+function lastSyncText(row: HaTakeoverRecord): string {
+  const config = row.lastConfigSyncTs ? formatTime(row.lastConfigSyncTs) : '—'
+  const history = row.lastHistorySyncTs ? formatTime(row.lastHistorySyncTs) : '—'
+  const runtime = row.lastRuntimeSyncTs ? formatTime(row.lastRuntimeSyncTs) : '—'
+  const cursors = Object.keys(row.syncCursors ?? {}).length
+  return tr('haOps.lastSyncDetail', [config, history, row.historyRowsBehind, runtime, row.runtimeRowsBehind, cursors])
+}
+function gapWindowText(row: HaTakeoverRecord): string {
+  if (!row.gapFromTs) return '—'
+  return row.gapToTs
+    ? tr('haOps.gapWindowRange', [formatTime(row.gapFromTs), formatTime(row.gapToTs)])
+    : tr('haOps.gapWindowOpen', [formatTime(row.gapFromTs)])
+}
 function targetKind(kind: string): string {
   const key = kind.trim().toLowerCase()
   if (key === 'directory') return tr('opsView.targetDirectory')
@@ -285,12 +365,13 @@ async function authorizedDownload(url: string, method: 'GET' | 'POST', fallbackN
 
 async function refresh(): Promise<void> {
   try {
-    const [s, r, b, t, security, health] = await Promise.all([
+    const [s, r, b, t, security, health, pf] = await Promise.all([
       opsApi.status(), opsApi.runs(), opsApi.backups(), opsApi.targets(),
       opsApi.backupSecurity().then(value => { backupSecurityError.value = ''; return value }).catch((error) => { backupSecurityError.value = errorMessage(error, tr('opsView.backupSecurityFailed')); return null }),
-      healthApi.get().then(value => { healthError.value = ''; return value }).catch((error) => { healthError.value = errorMessage(error, tr('opsView.healthCertFailed')); return null })
+      healthApi.get().then(value => { healthError.value = ''; return value }).catch((error) => { healthError.value = errorMessage(error, tr('opsView.healthCertFailed')); return null }),
+      opsApi.preflight().then(value => { preflightError.value = ''; return value }).catch((error) => { preflightError.value = errorMessage(error, tr('haOps.preflightLoadFailed')); return null })
     ])
-    ha.value = s; runs.value = r; backups.value = b; targets.value = t
+    ha.value = s; runs.value = r; backups.value = b; targets.value = t; preflight.value = pf
     backupSecurity.value = security
     // 全部系统告警都展示：证书、审计投递积压、HA、配置快照失败等。原先只看证书，且只在主备面板里渲染，
     // 单机部署等于完全看不到 /health 的告警。
@@ -445,3 +526,10 @@ function scrollToBackup(): void {
 watch(() => route.hash, scrollToBackup)
 onMounted(() => { void refresh(); scrollToBackup() })
 </script>
+
+<style scoped>
+.ha-facets { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 8px; }
+.ha-facet { border: 1px solid var(--el-border-color-lighter); border-radius: 4px; padding: 8px; }
+.ha-facet h4 { margin: 0 0 6px; font-size: 13px; }
+.ha-facet p { margin: 4px 0 0; }
+</style>

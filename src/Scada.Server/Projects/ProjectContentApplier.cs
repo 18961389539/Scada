@@ -54,6 +54,21 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
             try { _ = JsonSerializer.Deserialize<ObjectTemplateDocument>(draft, ObjectTemplateJson.Options) ?? throw new JsonException("内容为空"); }
             catch (JsonException ex) { Error(entry, $"模板内容无效：{ex.Message}"); continue; }
             var template = entry.Action == "update" ? await Db.ObjectTemplates.SingleAsync(x => x.Name == entry.FinalKey, ct) : Db.ObjectTemplates.Add(new DeviceObjectTemplate()).Entity;
+            var incomingVersions = entry.Data!["versions"]?.AsArray().OfType<JsonObject>().ToList() ?? [];
+            if (entry.Action == "update" && incomingVersions.Count > 0)
+            {
+                // 再次安装旧版资源包：包内版本都已存在且内容一致，而现场已有更新版本时不把草稿降级回旧版。
+                var incomingMax = incomingVersions.Select(x => x["version"]!.GetValue<int>()).Max();
+                var existingVersions = await Db.ObjectTemplateVersions.Where(x => x.TemplateId == template.Id).ToDictionaryAsync(x => x.Version, ct);
+                if (template.LatestVersion > incomingMax && incomingVersions.All(v =>
+                    {
+                        var number = v["version"]!.GetValue<int>();
+                        var document = v["document"]?.ToJsonString() ?? "{}";
+                        return existingVersions.TryGetValue(number, out var stored)
+                            && JsonNode.DeepEquals(JsonNode.Parse(stored.DocumentJson), JsonNode.Parse(document));
+                    }))
+                    continue;
+            }
             template.Name = ProjectFormat.Name(entry.Data!); template.DraftJson = draft;
             template.Revision = entry.Action == "update" ? template.Revision + 1 : 1; template.UpdatedTs = Now; template.UpdatedBy = UserName;
             await SaveAsync(ct);
@@ -252,7 +267,14 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
             }
         }
         await SaveAsync(ct);
-        foreach (var (layout, version) in layoutVersions) { version.LayoutId = layout.Id; Db.HmiLayoutVersions.Add(version); }
+        foreach (var (layout, version) in layoutVersions)
+        {
+            version.LayoutId = layout.Id;
+            var manifest = await HmiLayoutManifestBuilder.BuildAsync(Db, layout.Id, version.Name, version.Revision, version.DocumentJson, ct);
+            version.ManifestJson = JsonSerializer.Serialize(manifest, HmiLayoutManifestBuilder.Json);
+            version.ManifestFingerprint = manifest.Fingerprint;
+            Db.HmiLayoutVersions.Add(version);
+        }
         await SaveAsync(ct);
     }
 
@@ -280,11 +302,17 @@ internal sealed class ProjectContentApplier(ProjectApplyContext context) : Proje
             if (ids.Any(item => !published.Contains(item))) { Error(entry, "播放列表只能包含已发布的画面"); continue; }
             var interval = Scada.Core.Kiosk.KioskPlaylistRules.ClampInterval(data["intervalSeconds"]?.GetValue<int>() ?? 20);
             var monitorOnly = data["monitorOnly"]?.GetValue<bool>() ?? false;
+            var pauseOnAlarm = data["pauseOnAlarm"]?.GetValue<bool>() ?? true;
+            var rawLevels = data["pauseAlarmLevels"]?.AsArray().Select(x => x?.GetValue<string>() ?? "").ToList();
+            if (!Scada.Core.Kiosk.KioskPlaylistRules.TryNormalizePauseLevels(rawLevels, pauseOnAlarm, out var pauseLevels, out var pauseError))
+            { Error(entry, pauseError!); continue; }
             var row = entry.Action == "update" ? await Db.KioskPlaylists.SingleAsync(x => x.Name == entry.FinalKey, ct) : Db.KioskPlaylists.Add(new KioskPlaylist()).Entity;
             row.Name = name;
             row.ScreenIdsJson = Scada.Core.Kiosk.KioskPlaylistRules.SerializeScreenIds(ids);
             row.IntervalSeconds = interval;
             row.MonitorOnly = monitorOnly;
+            row.PauseOnAlarm = pauseOnAlarm;
+            row.AlarmPauseLevelsJson = Scada.Core.Kiosk.KioskPlaylistRules.SerializePauseLevels(pauseLevels);
             row.UpdatedTs = Now;
             row.UpdatedBy = UserName;
         }

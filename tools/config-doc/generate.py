@@ -64,6 +64,7 @@ def load_source() -> list[dict]:
     lines = SOURCE.read_text(encoding="utf-8").splitlines()
     items: list[dict] = []
     comments: list[str] = []
+    pending_sensitive = False
     depth = 0
     inside = False
 
@@ -86,10 +87,13 @@ def load_source() -> list[dict]:
             comments.append(stripped[2:].strip())
             continue
         if stripped.startswith("["):
-            # 特性行夹在注释与属性之间，不打断注释块。
+            # 特性行夹在注释与属性之间，不打断注释块；只作用于紧随其后的属性。
+            if "[Sensitive]" in stripped:
+                pending_sensitive = True
             continue
         if stripped == "":
             comments = []
+            pending_sensitive = False
             continue
 
         match = PROPERTY.match(line)
@@ -105,17 +109,10 @@ def load_source() -> list[dict]:
             "default": default,
             "comment": " ".join(comments).strip(),
             "complex": any(token in type_name for token in COMPLEX_TYPES),
-            "sensitive": False,
+            "sensitive": pending_sensitive,
         })
         comments = []
-
-    # [Sensitive] 特性行在属性上方（可能隔着其它特性），统一按属性名回溯确认。
-    text = SOURCE.read_text(encoding="utf-8")
-    for item in items:
-        marker = f" {item['name']} {{"
-        index = text.find(marker)
-        window = text[max(0, index - 300):index] if index > 0 else ""
-        item["sensitive"] = "[Sensitive]" in window
+        pending_sensitive = False
 
     return items
 

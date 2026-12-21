@@ -30,6 +30,7 @@ export const trustStateKeys: Record<DataTrustState, string> = {
   partial: 'workspaceTrust.statePartial',
   stale: 'workspaceTrust.stateStale',
   'bad-quality': 'workspaceTrust.stateBadQuality',
+  simulated: 'workspaceTrust.stateSimulated',
   disconnected: 'workspaceTrust.stateDisconnected',
   unverified: 'workspaceTrust.stateUnverified'
 }

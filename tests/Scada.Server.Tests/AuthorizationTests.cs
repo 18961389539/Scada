@@ -212,6 +212,33 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
         lock (received) Assert.Empty(received);
     }
 
+    [Fact]
+    public async Task SignalRSnapshotReturnsAuthorizedLatestValuesWithTimestamps()
+    {
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var ts = ScadaTime.NowMs();
+        cache.Set(new TagValue(_site.TagA, 7.5, Scada.Core.Enums.TagQuality.Good, ts));
+        cache.Set(new TagValue(_site.TagB, 8.5, Scada.Core.Enums.TagQuality.Good, ts));
+        var token = await _site.TokenAsync("watchA");
+        await using var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_site.Server.BaseAddress, "/hubs/realtime"), o =>
+            {
+                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
+                o.HttpMessageHandlerFactory = _ => _site.Server.CreateHandler();
+                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+            }).Build();
+        await connection.StartAsync();
+        // 重连后重新订阅同一批测点：服务端订阅保持去重，ID 数回到原值。
+        Assert.Equal(new[] { _site.TagA }, await connection.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB }));
+        Assert.Equal(new[] { _site.TagA }, await connection.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB }));
+
+        var snapshot = await connection.InvokeAsync<JsonElement[]>("Snapshot", new[] { _site.TagA, _site.TagB });
+        var only = Assert.Single(snapshot);
+        Assert.Equal(_site.TagA, only.GetProperty("tagId").GetInt32());
+        Assert.Equal(7.5, only.GetProperty("value").GetDouble());
+        Assert.Equal(ts, only.GetProperty("ts").GetInt64());
+    }
+
     public class Site : IAsyncLifetime
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "scada-authz-" + Guid.NewGuid().ToString("N"));

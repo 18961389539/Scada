@@ -23,8 +23,10 @@ public static class RealtimeEndpoints
                 ? cache.Snapshot().Values.OrderBy(x => x.TagId).ToList()
                 : cache.GetMany(ids);
             // 无权区域的测点直接过滤，不返回也不报错，避免泄露存在性。
-            return Results.Ok(values.Where(x => access.CanTag(Permission.View, x.TagId)).ToList());
-        });
+            return Results.Ok(values.Where(x => access.AllowsTag(AccessResource.Realtime, AccessAction.Read, x.TagId)).ToList());
+        }).Produces<IReadOnlyList<TagValue>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .WithSummary("当前值快照（原始质量码与采样时间；界面按 freshness 阈值另行标记过期）");
 
         app.MapGet("/api/realtime/freshness", async (
             string? tagIds,
@@ -39,7 +41,7 @@ public static class RealtimeEndpoints
             var rows = new List<RealtimeFreshness>();
             foreach (var tag in tags)
             {
-                if (!access.CanTag(Permission.View, tag.Id)) continue;
+                if (!access.AllowsTag(AccessResource.Realtime, AccessAction.Read, tag.Id)) continue;
                 Device? device = null;
                 if (tag.DeviceId is int deviceId)
                 {
@@ -49,6 +51,7 @@ public static class RealtimeEndpoints
                 rows.Add(new(tag.Id, TagFreshness.StaleAfterMs(tag, device)));
             }
             return Results.Ok(rows);
-        }).Produces<List<RealtimeFreshness>>(StatusCodes.Status200OK);
+        }).Produces<List<RealtimeFreshness>>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden);
     }
 }

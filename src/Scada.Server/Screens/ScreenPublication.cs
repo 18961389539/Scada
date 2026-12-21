@@ -1,12 +1,18 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Endpoints;
 
 namespace Scada.Server.Screens;
 
 internal sealed record ScreenPublicationResult(ScreenDocument? Document, IReadOnlyList<ScreenIssue> Issues, IReadOnlyList<ScreenIssue> Warnings);
+
+// 图元升级预览：用指定版本（草稿或历史版本）的符号/模板替换当前图库内容，不写库。
+internal sealed record ScreenLibraryOverride(
+    string Kind, string Key, int? Version, string? Svg, string? DocumentJson, string? PlaceholdersJson, double Width, double Height);
 
 internal static class ScreenPublication
 {
@@ -16,16 +22,35 @@ internal static class ScreenPublication
         node?.Type == "template" || node?.Symbol is { } symbol && symbol.StartsWith("user:", StringComparison.Ordinal)
         && (document.SymbolAssets is null || !document.SymbolAssets.ContainsKey(symbol)));
 
-    internal static async Task<ScreenPublicationResult> PrepareAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct)
+    internal static async Task<ScreenPublicationResult> PrepareAsync(ConfigDbContext db, ScreenDocument document, int? selfId, CancellationToken ct, ScreenLibraryOverride? libraryOverride = null, AccessContext? access = null)
     {
         var tags = await db.Tags.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var ids = (await db.ProcessScreens.Where(x => x.PublishedJson != null).Select(x => x.Id).ToListAsync(ct)).ToHashSet();
         if (selfId is int id) ids.Add(id);
+        // 发布前集中检查：阻断项之外，单位不一致、隐藏控件动作与受权限限制的跳转一并列出；
+        // 即使存在阻断项也返回这些提示，避免用户逐项保存才看到全部问题。
+        var warnings = AdvisoryWarnings(document, tags).ToList();
+        if (access is not null) await AddRestrictedNavigationWarningsAsync(db, document, access.AreasWith(Permission.View), warnings, ct);
         var issues = ScreenValidator.Validate(document, tags, ids).ToList();
-        if (issues.Count > 0) return new(null, issues, []);
+        if (issues.Count > 0) return new(null, issues, warnings.Distinct().ToList());
         var lookup = await HmiLibraryEndpoints.LookupAsync(db, ct);
+        if (libraryOverride is { Kind: "template" })
+        {
+            var baseLookup = lookup;
+            var templateDoc = JsonSerializer.Deserialize<ScreenDocument>(libraryOverride.DocumentJson ?? "{}", HmiLibraryEndpoints.Json) ?? new ScreenDocument();
+            var definition = new HmiTemplateDefinition(
+                libraryOverride.Key,
+                libraryOverride.Version ?? 0,
+                libraryOverride.Width,
+                libraryOverride.Height,
+                templateDoc.Nodes ?? [],
+                JsonSerializer.Deserialize<List<string>>(libraryOverride.PlaceholdersJson ?? "[]", HmiLibraryEndpoints.Json) ?? []);
+            lookup = (key, version) => string.Equals(key, libraryOverride.Key, StringComparison.Ordinal)
+                ? definition
+                : baseLookup(key, version);
+        }
         issues.AddRange(ScreenExpander.InstanceIssues(document, lookup));
-        if (issues.Count > 0) return new(null, issues, []);
+        if (issues.Count > 0) return new(null, issues, warnings.Distinct().ToList());
         var expanded = ScreenExpander.Expand(document, lookup);
         expanded.SourceVersions = (document.Nodes ?? []).Where(node => node?.Type == "template" && node.TemplateKey is not null)
             .GroupBy(node => node.TemplateKey!)
@@ -34,15 +59,20 @@ internal static class ScreenPublication
         foreach (var issue in ScreenValidator.Validate(expanded, tags, ids, expandedDocument: true))
         {
             var separator = issue.NodeId.IndexOf(ScreenExpander.Separator, StringComparison.Ordinal);
-            issues.Add(separator < 0 ? issue : new ScreenIssue(issue.NodeId[..separator], $"模板内 {issue.NodeId[(separator + 2)..]}：{issue.Message}"));
+            issues.Add(separator < 0 ? issue : new ScreenIssue(issue.NodeId[..separator], $"模板内 {issue.NodeId[(separator + 2)..]}：{issue.Message}") { Category = issue.Category });
         }
         issues.AddRange(await ScriptJobIssuesAsync(db, expanded, ct));
         if (document.AllowExternalImages != true)
             foreach (var node in expanded.Nodes.Where(node => node.Type == "image" && IsExternalImage(node.Text)))
                 issues.Add(new(node.Id, "图片使用外部地址；请上传本地图片，或在画布设置中允许外部图片"));
+        foreach (var warning in AdvisoryWarnings(expanded, tags))
+        {
+            var separator = warning.NodeId.IndexOf(ScreenExpander.Separator, StringComparison.Ordinal);
+            warnings.Add(separator < 0 ? warning : warning with { NodeId = warning.NodeId[..separator], Message = $"模板内 {warning.NodeId[(separator + 2)..]}：{warning.Message}" });
+        }
         var references = await ReferenceIssuesAsync(db, expanded, ct);
         issues.AddRange(references.Issues);
-        var warnings = references.Warnings.ToList();
+        warnings.AddRange(references.Warnings);
         var symbolKeys = expanded.Nodes.Select(node => node.Symbol).OfType<string>()
             .Where(symbol => symbol.StartsWith("user:", StringComparison.Ordinal)).Distinct().ToList();
         if (symbolKeys.Count > 0)
@@ -52,7 +82,9 @@ internal static class ScreenPublication
             expanded.SymbolAssets = [];
             foreach (var key in symbolKeys)
             {
-                if (!symbols.TryGetValue(key, out var item) || item.Svg is null)
+                if (libraryOverride is { Kind: "symbol" } && key == $"user:{libraryOverride.Key}" && libraryOverride.Svg is not null)
+                    expanded.SymbolAssets.Add(key, libraryOverride.Svg);
+                else if (!symbols.TryGetValue(key, out var item) || item.Svg is null)
                     issues.Add(new("", $"图库符号 {key} 不存在"));
                 else expanded.SymbolAssets.Add(key, item.Svg);
             }
@@ -70,6 +102,51 @@ internal static class ScreenPublication
         var issues = ScreenValidator.Validate(document, tags, ids, publishedDocument: true, expandedDocument: true).Concat(ValidateAssets(document)).ToList();
         issues.AddRange((await ReferenceIssuesAsync(db, document, ct)).Issues);
         return issues;
+    }
+
+    // 发布前的集中检查提示（不阻断发布，但需要组态人员确认）：单位不一致与隐藏控件仍关联动作。
+    internal static IReadOnlyList<ScreenIssue> AdvisoryWarnings(ScreenDocument document, IReadOnlyDictionary<int, Tag> tags)
+    {
+        var warnings = new List<ScreenIssue>();
+        foreach (var node in document.Nodes ?? [])
+        {
+            if (node is null) continue;
+            if (node.TagId is int tagId && tags.TryGetValue(tagId, out var tag))
+            {
+                var nodeUnit = node.Unit?.Trim();
+                var tagUnit = tag.Unit?.Trim();
+                if (!string.IsNullOrEmpty(nodeUnit) && !string.IsNullOrEmpty(tagUnit)
+                    && !string.Equals(nodeUnit, tagUnit, StringComparison.OrdinalIgnoreCase))
+                    warnings.Add(new(node.Id, $"单位不一致：图元单位为“{nodeUnit}”，测点“{tag.Name}”单位为“{tagUnit}”") { Category = ScreenIssueCategories.UnitMismatch });
+            }
+            if (node.Hidden == true && HasControlAction(node))
+                warnings.Add(new(node.Id, "隐藏控件仍关联动作，运行端不会显示该图元，动作无法触达") { Category = ScreenIssueCategories.HiddenAction });
+        }
+        return warnings;
+    }
+
+    private static bool HasControlAction(ScreenNode node) => node.Action?.Type is not (null or "none") || node.Commands is { Count: > 0 };
+
+    // 跳转目标位于当前账号没有查看权限的区域时提示：动作本身可用，但部分运行账号会被区域权限挡住。
+    private static async Task AddRestrictedNavigationWarningsAsync(ConfigDbContext db, ScreenDocument document, IReadOnlySet<int>? viewAreas, List<ScreenIssue> warnings, CancellationToken ct)
+    {
+        if (viewAreas is null) return;
+        var jumps = (document.Nodes ?? []).Where(node => node is not null && node.Action?.Type is "navigate" or "popup" && node.Action.ScreenId is > 0).ToList();
+        if (jumps.Count == 0) return;
+        var ids = jumps.Select(node => node.Action!.ScreenId!.Value).Distinct().ToArray();
+        var targets = await db.ProcessScreens.AsNoTracking().Where(x => ids.Contains(x.Id))
+            .Select(x => new { x.Id, x.Name, x.PublishedName, x.AreaId, Published = x.PublishedJson != null }).ToListAsync(ct);
+        var areas = await db.Areas.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        foreach (var node in jumps)
+        {
+            var target = targets.FirstOrDefault(x => x.Id == node.Action!.ScreenId!.Value);
+            // 目标画面不存在或未发布属于阻断项，由 ScreenValidator 报告，避免重复。
+            if (target is null || !target.Published) continue;
+            if (target.AreaId is not int area || viewAreas.Contains(area)) continue;
+            var targetName = string.IsNullOrWhiteSpace(target.PublishedName) ? target.Name : target.PublishedName;
+            var areaName = areas.GetValueOrDefault(area, $"#{area}");
+            warnings.Add(new(node.Id, $"跳转目标“{targetName}”位于区域“{areaName}”，受区域权限限制，当前账号没有该区域的查看权限") { Category = ScreenIssueCategories.RestrictedNavigation });
+        }
     }
 
     // 发布时把“对象是否仍然存在”分成两级：控制类引用缺失会阻断发布，只读展示缺失只提示。

@@ -24,7 +24,8 @@ internal sealed record DeviceWorkerContext(
     ScadaSettings Settings,
     ILogger Logger,
     int ConfigVersion,
-    ICollectorJournal? Journal);
+    ICollectorJournal? Journal,
+    DriverCapabilities Capabilities);
 
 /// <summary>
 /// 单台设备的采集循环：连接、分档轮询、写命令、即时读取与诊断。
@@ -63,6 +64,7 @@ internal sealed class DeviceWorker
     private readonly DeviceDiagnostics _diagnostics;
     private readonly DeviceWriteVerifier _writeVerifier;
     private readonly ICollectorJournal? _journal;
+    private readonly DriverCapabilities _capabilities;
     // 探针限流按测点计：设备级限流会让相邻测点的第二次调试请求被拒。
     private readonly ConcurrentDictionary<int, long> _lastProbeMs = new();
     private volatile bool _online;
@@ -85,16 +87,26 @@ internal sealed class DeviceWorker
     private double _lastCycleMs;
     // 每测点单调递增的样本序号：缓存、历史与总线上的同一条值携带同一序号，供去重与排查使用。
     private readonly Dictionary<int, long> _sequences = new();
+    // 本工作实例的来源代次：worker 重建/重启后换新代次，上一代实例的迟到值不会覆盖当前值。
+    private readonly long _generation = SourceGeneration.Next();
 
     private long NextSequence(int tagId) => _sequences[tagId] = _sequences.GetValueOrDefault(tagId) + 1;
 
-    private string PointSource => $"device:{_device.Id}";
+    // 采集轮询与写命令回读共用同一快照构造：来源、代次、序号与仿真标记只在这里决定，
+    // 避免某条路径漏传 Simulated 把仿真样本当成正式样本。
+    private TagValue CreateDeviceValue(Tag tag, double value, TagQuality quality, long ts, long? sourceTs, string? error, string? text, long? sequence) =>
+        TagValueFactory.DevicePoint(tag, _device.Id, _generation, sequence,
+            value, quality, ts, sourceTs, error, text, _device.SimulationEnabled);
 
-    // 采集侧测点值统一从这里产出，保证 DataType/Unit/Source/Sequence 四个解释字段不遗漏。
+    // 采集侧测点值统一从这里产出，保证 DataType/Unit/Source/Sequence/SourceGeneration 等字段不遗漏。
     // advanceSequence=false 用于即时读取/探针：它们不进入缓存与历史，沿用缓存里的最后一个序号。
     private TagValue NewPoint(Tag tag, double value, TagQuality quality, long ts, long? sourceTs, string? error, string? text = null, bool advanceSequence = true) =>
-        new(tag.Id, value, quality, ts, sourceTs, error, tag.CalculationRevision, text, _device.SimulationEnabled,
-            tag.DataType, tag.Unit, PointSource, advanceSequence ? NextSequence(tag.Id) : _cache.Get(tag.Id)?.Sequence);
+        CreateDeviceValue(tag, value, quality, ts, sourceTs, error, text,
+            advanceSequence ? NextSequence(tag.Id) : _cache.Get(tag.Id)?.Sequence);
+
+    // 写命令回读与轮询同一构造，推进本测点序号。
+    private TagValue NewReadBackPoint(Tag tag, double value, TagQuality quality, long ts, long? sourceTs, string? error, string? text) =>
+        CreateDeviceValue(tag, value, quality, ts, sourceTs, error, text, NextSequence(tag.Id));
 
     public DeviceWorker(
         DeviceWorkerContext context,
@@ -113,14 +125,26 @@ internal sealed class DeviceWorker
         _logger = context.Logger;
         _reportStatus = reportStatus;
         _journal = context.Journal;
+        _capabilities = context.Capabilities ?? DriverCapabilities.Default;
         _tagMap = _tags.ToDictionary(x => x.Id);
         _plan = _planBuilder.Build(_device, _tags);
         _lanes = BuildLanes(_device, _tags, _planBuilder);
         _diagnostics = new DeviceDiagnostics(_device, _tags, _plan, context.ConfigVersion);
-        _writeVerifier = new DeviceWriteVerifier(_device, _driver, _planBuilder, _cache, _journal, _diagnostics, PublishIfChanged, NextSequence);
+        _writeVerifier = new DeviceWriteVerifier(_device, _driver, _planBuilder, _cache, _journal, _diagnostics, PublishIfChanged, NewReadBackPoint, _capabilities);
     }
 
     public CollectorDeviceDiagnostics Diagnostics(bool pending) => _diagnostics.Snapshot(_commands.Reader.Count, pending);
+
+    /// <summary>本设备各扫描周期档位最近窗口的实际读取延迟（供通道诊断按扫描周期分组）。</summary>
+    public IReadOnlyList<ChannelScanCycleLane> LaneLatencies()
+    {
+        var byInterval = _diagnostics.LatencyByInterval().ToDictionary(x => x.IntervalMs);
+        return _lanes.Select(lane =>
+        {
+            var found = byInterval.TryGetValue(lane.IntervalMs, out var stats);
+            return new ChannelScanCycleLane(_device.Id, _device.Name, lane.IntervalMs, found ? stats.Durations : [], found ? stats.Failures : 0);
+        }).ToList();
+    }
 
     public void RequestReconnect()
     {
@@ -361,11 +385,14 @@ internal sealed class DeviceWorker
             }
 
             var readStart = Stopwatch.GetTimestamp();
+            _diagnostics.Stage(CollectorStage.Queue, Math.Max(0, dueNowMs - lane.NextDueMs));
             _diagnostics.Polling();
             try
             {
                 var rawValues = await _driver.ReadAsync(_device, lane.Plan, cancellationToken);
                 var readDurationMs = Stopwatch.GetElapsedTime(readStart).TotalMilliseconds;
+                _diagnostics.Stage(CollectorStage.Transport, readDurationMs);
+                var decodeStart = Stopwatch.GetTimestamp();
                 var ts = ScadaTime.NowMs();
                 // 复用索引：驱动返回重复测点时用下标覆盖，不会像 ToDictionary 那样整轮抛异常。
                 _rawMap.Clear();
@@ -397,6 +424,7 @@ internal sealed class DeviceWorker
                     var tagValue = NewPoint(tag, value, quality, ts, raw.SourceTs, pointError);
                     updates.Add(tagValue);
                 }
+                _diagnostics.Stage(CollectorStage.Decode, Stopwatch.GetElapsedTime(decodeStart).TotalMilliseconds);
                 if (!await TryAppendJournalAsync(updates, cancellationToken))
                 {
                     // 未落盘的批次既不能发布也不能写缓存：网关断线重传依赖本地日志，一旦发布就补不回来。
@@ -417,6 +445,8 @@ internal sealed class DeviceWorker
                 foreach (var tagValue in updates)
                 {
                     var tag = _tagMap[tagValue.TagId]; var raw = _rawMap.GetValueOrDefault(tag.Id);
+                    // 防旧值覆盖：同来源旧代次或旧序号的迟到样本不写缓存也不上总线；序号跳号是合法的。
+                    if (!TagValueOrdering.ShouldAccept(_cache.Get(tagValue.TagId), tagValue)) continue;
                     _cache.Set(tagValue);
                     _diagnostics.Point(tagValue, raw?.Quality == TagQuality.Good ? raw.Value : null);
                     PublishIfChanged(tagValue);
@@ -433,7 +463,7 @@ internal sealed class DeviceWorker
                 _offlineAlarmId = null;
 
                 ReportStatus();
-                _diagnostics.Polled(readDurationMs, _lastError);
+                _diagnostics.Polled(readDurationMs, _lastError, lane.IntervalMs);
                 CollectorMetrics.Polled(_device.Protocol, readDurationMs, badPoints);
                 backoffMs = 0;
             }
@@ -444,7 +474,9 @@ internal sealed class DeviceWorker
                 backoffMs = Backoff.Next(backoffMs, 1000, 30000);
                 ResetLanes();
                 var kind = CollectorErrorClassifier.Classify(ex);
-                _diagnostics.PollFailed(Stopwatch.GetElapsedTime(readStart).TotalMilliseconds, ex.Message, kind, Math.Max(lane.IntervalMs, backoffMs));
+                var failedMs = Stopwatch.GetElapsedTime(readStart).TotalMilliseconds;
+                _diagnostics.Stage(CollectorStage.Transport, failedMs);
+                _diagnostics.PollFailed(failedMs, ex.Message, kind, Math.Max(lane.IntervalMs, backoffMs), lane.IntervalMs);
                 CollectorMetrics.PollFailed(_device.Protocol, kind);
                 await MarkOfflineAsync(ex.Message, cancellationToken);
                 _driver.Disconnect();
@@ -477,27 +509,27 @@ internal sealed class DeviceWorker
         return await completion.Task.WaitAsync(deadline.Token);
     }
 
-    public async Task<CommandExecutionResult> ExecuteWriteAsync(Tag tag, double value, CancellationToken cancellationToken)
+    public async Task<CommandExecutionResult> ExecuteWriteAsync(Tag tag, double value, CancellationToken cancellationToken, Guid? commandId = null)
     {
         if (!_tagMap.ContainsKey(tag.Id))
         {
-            _diagnostics.CommandNotSent(tag.Id, "测点不属于该设备");
+            _diagnostics.CommandNotSent(tag.Id, "测点不属于该设备", commandId: commandId);
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不属于该设备");
         }
 
         if (!_driver.IsConnected || !_online || Volatile.Read(ref _reconnectRequested) != 0)
         {
-            _diagnostics.CommandNotSent(tag.Id, "设备离线或等待重连，无法下发");
+            _diagnostics.CommandNotSent(tag.Id, "设备离线或等待重连，无法下发", commandId: commandId);
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线或等待重连，无法下发");
         }
 
         var tcs = new TaskCompletionSource<CommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
-        var command = new WriteCommand(tag, value, tcs, deadline.Token);
+        var command = new WriteCommand(tag, value, tcs, deadline.Token, CommandId: commandId, EnqueuedAt: Stopwatch.GetTimestamp());
         if (!_commands.Writer.TryWrite(command))
         {
-            _diagnostics.CommandNotSent(tag.Id, "命令队列已满或采集已停止");
+            _diagnostics.CommandNotSent(tag.Id, "命令队列已满或采集已停止", commandId: commandId);
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "命令队列已满或采集已停止");
         }
         _wake.Writer.TryWrite(true);
@@ -514,27 +546,27 @@ internal sealed class DeviceWorker
         }
     }
 
-    public async Task<CommandExecutionResult> ExecuteWriteTextAsync(Tag tag, string text, CancellationToken cancellationToken)
+    public async Task<CommandExecutionResult> ExecuteWriteTextAsync(Tag tag, string text, CancellationToken cancellationToken, Guid? commandId = null)
     {
         if (!_tagMap.ContainsKey(tag.Id))
         {
-            _diagnostics.CommandNotSent(tag.Id, "测点不属于该设备");
+            _diagnostics.CommandNotSent(tag.Id, "测点不属于该设备", commandId: commandId);
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不属于该设备");
         }
 
         if (!_driver.IsConnected || !_online || Volatile.Read(ref _reconnectRequested) != 0)
         {
-            _diagnostics.CommandNotSent(tag.Id, "设备离线或等待重连，无法下发");
+            _diagnostics.CommandNotSent(tag.Id, "设备离线或等待重连，无法下发", commandId: commandId);
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线或等待重连，无法下发");
         }
 
         var tcs = new TaskCompletionSource<CommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
-        var command = new WriteCommand(tag, 0, tcs, deadline.Token, text);
+        var command = new WriteCommand(tag, 0, tcs, deadline.Token, text, commandId, Stopwatch.GetTimestamp());
         if (!_commands.Writer.TryWrite(command))
         {
-            _diagnostics.CommandNotSent(tag.Id, "命令队列已满或采集已停止");
+            _diagnostics.CommandNotSent(tag.Id, "命令队列已满或采集已停止", commandId: commandId);
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "命令队列已满或采集已停止");
         }
         _wake.Writer.TryWrite(true);
@@ -562,28 +594,30 @@ internal sealed class DeviceWorker
         {
             if (command.Token.IsCancellationRequested)
             {
-                _diagnostics.CommandNotSent(command.Tag.Id, "命令已取消，未下发", expired: true);
+                _diagnostics.CommandNotSent(command.Tag.Id, "命令已取消，未下发", expired: true, commandId: command.CommandId);
                 command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已取消，未下发"));
                 continue;
             }
             if (!_driver.IsConnected || !_online)
             {
-                _diagnostics.CommandNotSent(command.Tag.Id, "设备离线，无法下发");
+                _diagnostics.CommandNotSent(command.Tag.Id, "设备离线，无法下发", commandId: command.CommandId);
                 command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线，无法下发"));
                 continue;
             }
 
             try
             {
+                if (command.EnqueuedAt > 0)
+                    _diagnostics.Stage(CollectorStage.Queue, Stopwatch.GetElapsedTime(command.EnqueuedAt).TotalMilliseconds);
                 command.Started = true;
                 _diagnostics.CommandStarted(command.Tag.Id);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(command.Token, cancellationToken);
                 linked.Token.ThrowIfCancellationRequested();
                 if (command.Tag.DataType == TagDataType.String)
                 {
-                    var readBackText = await WriteTextAndVerifyAsync(command.Tag, command.Text ?? "", linked.Token);
+                    var readBackText = await WriteTextAndVerifyAsync(command.Tag, command.Text ?? "", linked.Token, command.CommandId);
                     var display = readBackText.Length > 64 ? readBackText[..64] + "…" : readBackText;
-                    _diagnostics.CommandCompleted(command.Tag.Id, true, $"写入及回读成功：\"{display}\"");
+                    _diagnostics.CommandCompleted(command.Tag.Id, true, $"写入及回读成功：\"{display}\"", command.CommandId);
                     command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Confirmed, "写入成功", null, readBackText));
                     CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Confirmed));
                     _logger.LogInformation(
@@ -594,8 +628,8 @@ internal sealed class DeviceWorker
                 }
                 else
                 {
-                    var engineering = await WriteAndVerifyAsync(command.Tag, command.Value, linked.Token);
-                    _diagnostics.CommandCompleted(command.Tag.Id, true, $"写入及回读成功：{engineering:0.######}");
+                    var engineering = await WriteAndVerifyAsync(command.Tag, command.Value, linked.Token, command.CommandId);
+                    _diagnostics.CommandCompleted(command.Tag.Id, true, $"写入及回读成功：{engineering:0.######}", command.CommandId);
                     command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Confirmed, "写入成功", engineering));
                     CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Confirmed));
                     _logger.LogInformation(
@@ -608,13 +642,13 @@ internal sealed class DeviceWorker
             }
             catch (OperationCanceledException)
             {
-                _diagnostics.CommandCompleted(command.Tag.Id, false, "执行结果未知，请检查设备反馈；不会自动重发");
+                _diagnostics.CommandCompleted(command.Tag.Id, false, "执行结果未知，请检查设备反馈；不会自动重发", command.CommandId);
                 command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Unknown, "执行结果未知，请检查设备反馈；不会自动重发"));
                 CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Unknown));
             }
             catch (Exception ex)
             {
-                _diagnostics.CommandCompleted(command.Tag.Id, false, ex.Message);
+                _diagnostics.CommandCompleted(command.Tag.Id, false, ex.Message, command.CommandId);
                 _lastError = ex.Message;
                 if (!_driver.IsConnected) await MarkOfflineAsync(ex.Message, cancellationToken);
                 var outcome = CommandFailure.Read(ex);
@@ -675,18 +709,19 @@ internal sealed class DeviceWorker
         if (!_lastPublished.TryGetValue(tagValue.TagId, out var previous)
             || previous.Value != tagValue.Value
             || previous.Text != tagValue.Text
-            || previous.Quality != tagValue.Quality)
+            || previous.Quality != tagValue.Quality
+            || previous.Simulated != tagValue.Simulated)
         {
             _bus.Publish(tagValue);
             _lastPublished[tagValue.TagId] = tagValue;
         }
     }
 
-    private Task<double> WriteAndVerifyAsync(Tag tag, double value, CancellationToken cancellationToken) =>
-        _writeVerifier.WriteAndVerifyAsync(tag, value, cancellationToken);
+    private Task<double> WriteAndVerifyAsync(Tag tag, double value, CancellationToken cancellationToken, Guid? commandId) =>
+        _writeVerifier.WriteAndVerifyAsync(tag, value, cancellationToken, commandId);
 
-    private Task<string> WriteTextAndVerifyAsync(Tag tag, string text, CancellationToken cancellationToken) =>
-        _writeVerifier.WriteTextAndVerifyAsync(tag, text, cancellationToken);
+    private Task<string> WriteTextAndVerifyAsync(Tag tag, string text, CancellationToken cancellationToken, Guid? commandId) =>
+        _writeVerifier.WriteTextAndVerifyAsync(tag, text, cancellationToken, commandId);
 
     /// <summary>
     /// 只处理通信链路故障：把测点标成 CommFailure（历史里要留一条断点）并触发设备离线报警。
@@ -712,9 +747,12 @@ internal sealed class DeviceWorker
             var previous = _cache.Get(tag.Id);
             if (previous?.Quality == TagQuality.Uncertain && previous.Error == error) continue;
             var update = NewPoint(tag, previous?.Value ?? 0, TagQuality.Uncertain, ts, previous?.SourceTs, error, previous?.Text);
+            if (!TagValueOrdering.ShouldAccept(_cache.Get(tag.Id), update)) continue;
             _cache.Set(update);
             _diagnostics.Point(update, null);
-            if (!_lastPublished.TryGetValue(tag.Id, out var published) || published.Quality != TagQuality.Uncertain)
+            if (!_lastPublished.TryGetValue(tag.Id, out var published)
+                || published.Quality != TagQuality.Uncertain
+                || published.Simulated != update.Simulated)
             {
                 _bus.Publish(update);
                 _lastPublished[tag.Id] = update;
@@ -731,9 +769,12 @@ internal sealed class DeviceWorker
         {
             var previous = _cache.Get(tag.Id);
             var bad = NewPoint(tag, previous?.Value ?? 0, TagQuality.CommFailure, ts, previous?.SourceTs, error, previous?.Text);
+            if (!TagValueOrdering.ShouldAccept(_cache.Get(tag.Id), bad)) continue;
             _cache.Set(bad);
             _diagnostics.Point(bad, null);
-            if (!_lastPublished.TryGetValue(tag.Id, out var published) || published.Quality != TagQuality.CommFailure)
+            if (!_lastPublished.TryGetValue(tag.Id, out var published)
+                || published.Quality != TagQuality.CommFailure
+                || published.Simulated != bad.Simulated)
             {
                 _bus.Publish(bad);
                 _lastPublished[tag.Id] = bad;
@@ -844,7 +885,8 @@ internal sealed class DeviceWorker
             _tags.Count,
             _reconnectAttempts,
             _commFailures,
-            ScadaTime.NowMs()));
+            ScadaTime.NowMs(),
+            _lastError is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_lastError)));
     }
 
     public async ValueTask DisposeAsync()
@@ -856,13 +898,13 @@ internal sealed class DeviceWorker
         _commands.Writer.TryComplete();
         while (_commands.Reader.TryRead(out var command))
         {
-            _diagnostics.CommandNotSent(command.Tag.Id, "采集任务已停止，未下发", expired: true);
+            _diagnostics.CommandNotSent(command.Tag.Id, "采集任务已停止，未下发", expired: true, commandId: command.CommandId);
             command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "设备配置变更或服务停止，未执行的命令已取消"));
         }
         await _driver.DisposeAsync();
     }
 
-    private sealed record WriteCommand(Tag Tag, double Value, TaskCompletionSource<CommandExecutionResult> Completion, CancellationToken Token, string? Text = null)
+    private sealed record WriteCommand(Tag Tag, double Value, TaskCompletionSource<CommandExecutionResult> Completion, CancellationToken Token, string? Text = null, Guid? CommandId = null, long EnqueuedAt = 0)
     {
         public volatile bool Started;
     }

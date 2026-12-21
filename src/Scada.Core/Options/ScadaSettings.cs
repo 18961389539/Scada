@@ -60,6 +60,15 @@ public sealed class ScadaSettings
     public int BackupRetentionDays { get; set; } = 30;
     public int ArchiveFlushIntervalMs { get; set; } = 1000;
     public int ArchiveBatchSize { get; set; } = 2000;
+    // 历史写入内存缓冲上限：记录数与估算字节数同时生效。数据库与暂存同时不可写时，
+    // 缓冲达到上限会按点位重要性执行溢出策略（关键点优先保留）并记录明确丢失窗口。
+    public int HistoryMemoryMaxRecords { get; set; } = 100_000;
+    public long HistoryMemoryMaxBytes { get; set; } = 32L * 1024 * 1024;
+    // 写入失败后的重试退避：首次延迟 Base，按 2 的幂递增至 Max，成功后立即复位。
+    public int ArchiveRetryBaseMs { get; set; } = 1000;
+    public int ArchiveRetryMaxMs { get; set; } = 30_000;
+    // 单次暂存补传/排空的时间预算（毫秒）：到点后停在已完成的批次处，剩余留待下一周期，避免饿死采集与写入循环。
+    public int ArchiveDrainBudgetMs { get; set; } = 1000;
     public int HistoryQueryMaxConcurrent { get; set; } = 4;
     public int HistoryQueryTimeoutSeconds { get; set; } = 30;
     public int HistoryQueryMaxReadPoints { get; set; } = 2_000_000;
@@ -196,6 +205,9 @@ public sealed class ScadaSettings
     public int NotificationRetryBaseSec { get; set; } = 30;
     public int NotificationRetryMaxSec { get; set; } = 1800;
     public int PushIntervalMs { get; set; } = 500;
+    // 常值点周期校准（轻量心跳）间隔毫秒：采集在数值/质量不变时不推总线，缓存时间戳仍随采样推进；
+    // 推送侧按此周期把时间戳已推进的常值点补发给界面，刷新新鲜度。0 关闭。
+    public int RealtimeHeartbeatMs { get; set; } = 5000;
     public int CommandTimeoutMs { get; set; } = 5000;
     // 测点 Excel 导入的每张工作表最大数据行数，防止超大文件长时间占用内存与配置库写锁。
     public int TagImportMaxRows { get; set; } = 50000;

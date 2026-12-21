@@ -4,9 +4,28 @@ import { http } from './http'
 export type ConflictResolution = NonNullable<components['schemas']['ConflictResolution']>
 export interface FieldChange { field: string; old: string | null; new: string | null }
 export interface PlanEntry { section: string; sectionLabel: string; key: string; finalKey: string; action: 'add' | 'update' | 'rename' | 'skip' | 'delete'; areas: string[]; changes: FieldChange[] }
-export interface PublishInfo { stage: 'done' | 'alarms' | 'runtime'; error: string | null }
+export interface PublishInfo { stage: 'done' | 'alarms' | 'runtime'; error: string | null; status?: PublishStatus | null }
+export interface ImpactItem { id: number | null; name: string; action: string; refs: string[] }
+export interface PlanImpact {
+  writableTags: ImpactItem[]; inUseRecipes: ImpactItem[]; runningScreens: ImpactItem[]; alarmRules: ImpactItem[]; activeBatches: ImpactItem[]
+}
+export interface GatewayApplyStatus {
+  id: number; name: string; enabled: boolean; online: boolean; agentVersion: string | null
+  currentRevision: string | null; appliedRevision: string | null; applied: boolean; lastSeenTs: number; error: string | null
+}
+export interface PublishStatus {
+  saved: boolean; versionId: number | null; runtimeLoaded: boolean; runtimeError: string | null
+  gatewaysApplied: boolean; gateways: GatewayApplyStatus[]
+}
+export interface RuntimeSnapshotInfo { version: number; collectionVersion: number; loadedAt: number; deviceCount: number; tagCount: number; alarmRuleCount: number }
+export interface DeviceConnectionState { id: number; name: string; enabled: boolean; online: boolean; error: string | null; gatewayId: number | null }
+export interface RollbackVerification {
+  versionId: number; runtime: RuntimeSnapshotInfo; devices: DeviceConnectionState[]; gateways: GatewayApplyStatus[]
+  gatewaysApplied: boolean; siteSettingsPreserved: boolean; localCredentialsPreserved: boolean; listenAddresses: string[]
+}
 export interface PlanView {
   baseSha: string | null; versionId: number | null; saved?: boolean; previewToken?: string | null; publish?: PublishInfo | null
+  status?: PublishStatus | null; verification?: RollbackVerification | null; impact?: PlanImpact | null
   counts: Record<string, number>; entries: PlanEntry[]; hidden: number
   errors: string[]; forbidden: string[]; warnings: string[]
 }

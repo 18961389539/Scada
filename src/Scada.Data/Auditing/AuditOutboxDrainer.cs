@@ -61,6 +61,7 @@ public sealed class AuditOutboxDrainer(
                 .Where(x => x.NextAttemptTs <= ScadaTime.NowMs())
                 .OrderBy(x => x.Id).Take(maxRows)
                 .ToListAsync(cancellationToken);
+            await RefreshBacklogAsync(config, cancellationToken);
             if (rows.Count == 0) { health.RecordSuccess(ScadaTime.NowMs()); return true; }
             var logs = Read(rows);
             if (logs.Count > 0) await DeliverAsync(logs, commandTimeoutSeconds, cancellationToken);
@@ -73,6 +74,8 @@ public sealed class AuditOutboxDrainer(
             // 运行库被锁是常态（报警风暴），内联失败只影响时效；后台会带退避重试。
             // 这里连退避都不写：写退避同样要抢配置库写锁。
             health.RecordFailure(ScadaTime.NowMs(), ex.Message);
+            // 运行库写不进去时配置库通常还能读：把“最老积压了多久”刷新出来给健康告警和指标。
+            await TryRefreshBacklogAsync();
             logger.LogDebug(ex, "审计内联投递未完成，等待后台补投");
             return false;
         }
@@ -104,6 +107,7 @@ public sealed class AuditOutboxDrainer(
                 .OrderBy(x => x.Id)
                 .Take(maxRows)
                 .ToListAsync(cancellationToken);
+            await RefreshBacklogAsync(config, cancellationToken);
             if (rows.Count == 0) { health.RecordSuccess(ScadaTime.NowMs()); return true; }
 
             var logs = Read(rows);
@@ -111,15 +115,45 @@ public sealed class AuditOutboxDrainer(
 
             config.Set<AuditOutboxEntry>().RemoveRange(rows);
             await config.SaveChangesAsync(cancellationToken);
+            await RefreshBacklogAsync(config, cancellationToken);
             health.RecordSuccess(ScadaTime.NowMs());
             return true;
         }
         catch (Exception ex)
         {
             health.RecordFailure(ScadaTime.NowMs(), ex.Message);
+            await TryRefreshBacklogAsync();
             logger.LogWarning(ex, "审计发件箱投递失败，已留待重试");
             await BackoffAsync(maxRows, ex, cancellationToken);
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 统计发件箱里所有尚未投递的行（包括处于退避等待中的）：最老一条的写入时间与总条数。
+    /// 不做过滤是为了让“最老积压时间”反映真实等待时长，而不是本轮可投递批次的最小值。
+    /// </summary>
+    private async Task RefreshBacklogAsync(ConfigDbContext config, CancellationToken cancellationToken)
+    {
+        var backlog = await config.Set<AuditOutboxEntry>().AsNoTracking()
+            .GroupBy(_ => 1)
+            .Select(g => new { Count = g.Count(), Oldest = g.Min(x => x.CreatedTs) })
+            .FirstOrDefaultAsync(cancellationToken);
+        health.RecordBacklog(backlog?.Oldest ?? 0, backlog?.Count ?? 0);
+    }
+
+    /// <summary>失败路径的尽力刷新：配置库都读不到时保留上一次快照，不让统计反过来影响投递。</summary>
+    private async Task TryRefreshBacklogAsync()
+    {
+        try
+        {
+            await using var config = await configFactory.CreateDbContextAsync(CancellationToken.None);
+            config.Database.SetCommandTimeout(InlineTimeoutSeconds);
+            await RefreshBacklogAsync(config, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "刷新审计发件箱积压水位失败");
         }
     }
 

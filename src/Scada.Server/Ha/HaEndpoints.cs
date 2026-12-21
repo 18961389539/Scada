@@ -3,7 +3,9 @@ using Scada.Engine.History;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Options;
+using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 using Microsoft.EntityFrameworkCore;
 using Scada.Server.Auth;
@@ -12,6 +14,8 @@ using Scada.Server.Endpoints;
 namespace Scada.Server.Ha;
 
 public sealed record HaActionRequest(string? Reason, bool Force = false);
+public sealed record HaVerifyCommandRequest(string? Result, string? Note);
+public sealed record HaVerifyCommandResponse(Guid CommandId, string Result, string Note, long VerifiedTs, string VerifiedBy, int PendingUnknownCommands, int VerifiedCommands);
 
 public static class HaEndpoints
 {
@@ -21,7 +25,35 @@ public static class HaEndpoints
         app.MapGet("/api/ha/role", (HaCoordinator ha) => Results.Ok(new { enabled = ha.Enabled, node = ha.Enabled ? ha.NodeId : null, role = ha.Status().Role, primaryUrl = ha.PrimaryUrl })).AllowAnonymous();
 
         var group = app.MapGroup("/api/ha").RequireAuthorization(AccessPolicies.GlobalSystem);
-        group.MapGet("/status", (HaCoordinator ha) => Results.Ok(ha.Status()));
+        group.MapGet("/status", async (HaCoordinator ha, TakeoverReviewService review, CancellationToken ct) => Results.Ok(await ha.BuildStatusAsync(review, ct))).Produces<HaStatus>();
+        group.MapGet("/preflight", (HaPreflightService preflight) => Results.Ok(preflight.Evaluate())).Produces<HaPreflightReport>();
+        // 接管核对：授权人员逐条确认结果未知的本机控制命令（单条接口，不提供批量确认，不重发命令）。
+        group.MapPost("/takeover-review/commands/{id:guid}/verify", async (Guid id, HaVerifyCommandRequest request, HttpContext http, TakeoverReviewService review,
+            IDbContextFactory<RuntimeDbContext> runtimeFactory, IDbContextFactory<ConfigDbContext> configFactory, CancellationToken ct) =>
+        {
+            int? areaId;
+            await using (var runtime = await runtimeFactory.CreateDbContextAsync(ct))
+            {
+                var command = await runtime.LocalControlCommands.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
+                if (command is null) return Results.NotFound();
+                if (command.State != "Unknown") return ApiProblem.Conflict("仅结果未知的本机控制命令需要核对");
+                await using var config = await configFactory.CreateDbContextAsync(ct);
+                areaId = await config.Tags.AsNoTracking().Where(x => x.Id == command.TagId).Select(x => (int?)x.AreaId).FirstOrDefaultAsync(ct);
+            }
+            var access = await http.GetAccessAsync();
+            if (areaId is int area ? !access.Has(Permission.Control, area) : !access.HasGlobal(Permission.Control))
+                return await Audit.ForbidAsync(http, "核对接管未知命令", "无该命令所属区域的控制权限", "LocalControlCommand", id);
+            var userId = http.User.GetUserId(); var userName = http.User.GetUserName();
+            var result = await review.VerifyUnknownCommandAsync(id, request.Result, request.Note, userId, userName, ct);
+            return result.Outcome switch
+            {
+                CommandReviewOutcome.Recorded => Results.Ok(new HaVerifyCommandResponse(id, result.Result, result.Note, result.Ts, userName, result.PendingUnknownCommands, result.VerifiedCommands)),
+                CommandReviewOutcome.NotFound => Results.NotFound(),
+                CommandReviewOutcome.NotUnknown => ApiProblem.Conflict(result.Message),
+                CommandReviewOutcome.AlreadyConfirmed => ApiProblem.Conflict(result.Message),
+                _ => EndpointHelpers.BadRequest(result.Message)
+            };
+        }).Produces<HaVerifyCommandResponse>().MarkConfigurationWrite();
         group.MapPost("/switchover", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
             RunAsync(http, factory, runtimeFactory, "主备手动切换", request, ct, (user, name, reason) => ha.SwitchoverAsync(user, name, reason, ct))).MarkConfigurationWrite();
         group.MapPost("/promote", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>

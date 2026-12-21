@@ -1,4 +1,5 @@
 using Scada.Engine.History;
+using Scada.Server.Services;
 
 namespace Scada.Server.Mcp;
 
@@ -31,6 +32,14 @@ public sealed class McpQueryBudget : IDisposable
             throw new McpToolException(McpErrorCodes.QueryTimeout, "Reduce the time range or number of objects.", true);
         }
         catch (HistoryQueryException ex) { throw McpErrors.Map(ex); }
+        catch (QueryBudgetExceededException)
+        {
+            throw new McpToolException(McpErrorCodes.QueryBusy, "The production query budget is full. Retry later.", true);
+        }
+        catch (QueryBudgetTimeoutException ex)
+        {
+            throw new McpToolException(McpErrorCodes.QueryTimeout, ex.Message, true);
+        }
         finally { _slots.Release(); }
     }
 

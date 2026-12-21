@@ -110,7 +110,7 @@ public static class TagEndpoints
                 http.Response.Headers["X-Missing-Count"] = result.Missing.ToString();
             }
             return Results.Ok(result.Items);
-        }).Produces<List<Tag>>(StatusCodes.Status200OK);
+        }).Produces<List<Tag>>(StatusCodes.Status200OK).RequireAuthorization(AccessPolicies.For(AccessResource.Tag, AccessAction.List));
 
         group.MapGet("/anomaly-summary", async (
             string? groupBy,
@@ -502,7 +502,7 @@ public static class TagEndpoints
                 tagQuery = tagQuery.Where(x => x.Name.Contains(keyword) || (x.Description != null && x.Description.Contains(keyword))
                     || (x.DeviceId != null && namedDevices.Contains(x.DeviceId.Value)));
             }
-            var devices = (await db.Devices.AsNoTracking().ToListAsync(cancellationToken)).Where(x => access.Has(Permission.Configure, x.AreaId)).ToList();
+            var devices = (await db.Devices.AsNoTracking().ToListAsync(cancellationToken)).Where(x => access.Allows(AccessResource.Tag, AccessAction.Export, x.AreaId)).ToList();
             var visible = devices.Select(x => x.Id).ToHashSet();
             var tags = (await tagQuery.ToListAsync(cancellationToken)).Where(x => x.DeviceId is int d && visible.Contains(d)).ToList();
             tags = quality switch
@@ -517,7 +517,7 @@ public static class TagEndpoints
                 bytes,
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 $"tags_{DateTime.Now:yyyyMMddHHmmss}.xlsx");
-        }).RequireAuthorization(AccessPolicies.Configure);
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.Tag, AccessAction.Export));
 
         group.MapPost("/import/preview", async (
             IFormFile file,

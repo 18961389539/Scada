@@ -56,6 +56,14 @@ public class DutyShift
     public bool Enabled { get; set; } = true;
 }
 
+// 投递失败重试跨班时的去向：沿用原收件人 / 转交当班匹配路由 / 使用备用渠道。
+public enum NotificationShiftSwitch
+{
+    Keep = 0,
+    FollowOnDuty = 1,
+    FallbackChannel = 2
+}
+
 public class NotificationRoute
 {
     public int Id { get; set; }
@@ -75,6 +83,10 @@ public class NotificationRoute
     public int? EscalateAfterMinutes { get; set; }
     // 默认不外发演练报警；开启后主题、正文和载荷必须标明演练。
     public bool IncludeSimulated { get; set; }
+    // 失败重试跨班时的切换规则；默认 Keep 保持历史行为。
+    public NotificationShiftSwitch ShiftSwitch { get; set; } = NotificationShiftSwitch.Keep;
+    // 备用渠道：主渠道失败时改投；沿用本路由收件人。null 表示未配置。
+    public int? FallbackChannelId { get; set; }
     public long Revision { get; set; } = 1;
 }
 
@@ -90,11 +102,14 @@ public class AlarmNotificationLog
     public string? Error { get; set; }
 }
 
-// 通知发件箱：每条“报警×路由×动作”一行，DedupKey 唯一保证幂等；发送失败按退避重试，重启后继续。
+// 通知发件箱：每条“事件×动作×渠道×接收方”一行，DedupKey/DeliveryKey 唯一保证幂等；
+// 重试按退避推进，区分发送请求（CreatedTs）、服务商受理（AcceptedTs）与人员确认（ConfirmedTs）。
 public class NotificationOutbox
 {
     public long Id { get; set; }
     public string DedupKey { get; set; } = string.Empty;
+    // 稳定投递标识：事件+动作+渠道+接收方的规范化摘要，重试与跨班保持不变，并作为下游幂等键。
+    public string? DeliveryKey { get; set; }
     // 报警通知填 AlarmEventId；报表投递填 ReportRunId（此时 RouteId=0，收件人存于 Recipients）。
     public int? AlarmEventId { get; set; }
     public long? ReportRunId { get; set; }
@@ -109,8 +124,17 @@ public class NotificationOutbox
     public long? LeaseUntilTs { get; set; }
     public long CreatedTs { get; set; }
     public long? SentTs { get; set; }
+    // 服务商受理时间：发送调用返回成功（HTTP 2xx / SMTP 已接收）时写入。
+    public long? AcceptedTs { get; set; }
+    // 人员确认：值班人员确认收到该通知，独立于报警确认，也不代表服务商最终送达。
+    public long? ConfirmedTs { get; set; }
+    public string? ConfirmedBy { get; set; }
+    // 最近一次发送结果未知（例如请求已发出但应答超时），服务商可能已经接收。
+    public bool OutcomeUnknown { get; set; }
+    // 在结果未知后对非幂等渠道重试过：下游可能已产生重复通知，界面与审计必须明确提示。
+    public bool MayDuplicate { get; set; }
     public string? LastError { get; set; }
-    // 进入终态（Sent/Failed）的时间，用于 24 小时健康统计与保留期清理。
+    // 进入终态（Sent/Failed/Reassigned）的时间，用于 24 小时健康统计与保留期清理。
     public long? FinishedTs { get; set; }
     // 最终失败经人工“已知悉”后不再计入健康告警。
     public long? AcknowledgedTs { get; set; }
@@ -123,4 +147,23 @@ public static class NotificationOutboxStatus
     public const string Sending = "Sending";
     public const string Sent = "Sent";
     public const string Failed = "Failed";
+    // 已按值班切换规则转交当班路由或备用渠道，由新的投递行继续，本身不再发送。
+    public const string Reassigned = "Reassigned";
+}
+
+// 投递生命周期阶段：发送请求 → 服务商受理 → 人员确认；失败/转交单独标示。
+public static class NotificationDeliveryStage
+{
+    public const string Requested = "Requested";
+    public const string Accepted = "Accepted";
+    public const string Confirmed = "Confirmed";
+    public const string Failed = "Failed";
+    public const string Reassigned = "Reassigned";
+
+    public static string Of(NotificationOutbox item) =>
+        item.ConfirmedTs is not null ? Confirmed
+        : item.AcceptedTs is not null ? Accepted
+        : item.Status == NotificationOutboxStatus.Failed ? Failed
+        : item.Status == NotificationOutboxStatus.Reassigned ? Reassigned
+        : Requested;
 }

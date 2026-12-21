@@ -16,11 +16,14 @@ public sealed class ReadPlanBuilder : IReadPlanBuilder
     {
         if (device.Protocol == ProtocolType.OpcUa || Scada.Core.Protocols.ProtocolCatalog.IsTextAddress(device.Protocol)) return new ReadPlan { DeviceId = device.Id, Tags = tags };
         if (device.Protocol == ProtocolType.SiemensS7) return BuildS7(device, tags);
+        var capabilities = DriverCapabilityCatalog.For(device.Protocol);
+        var maxRegisters = capabilities.MaxReadRegisters > 0 ? capabilities.MaxReadRegisters : MaxRegisterLength;
+        var maxBits = capabilities.MaxReadBits > 0 ? capabilities.MaxReadBits : MaxBitLength;
         var blocks = new List<ReadBlock>();
 
         foreach (var areaGroup in tags.GroupBy(x => x.Area).OrderBy(x => x.Key))
         {
-            var maxLength = areaGroup.Key is TagArea.Coil or TagArea.DiscreteInput ? MaxBitLength : MaxRegisterLength;
+            var maxLength = areaGroup.Key is TagArea.Coil or TagArea.DiscreteInput ? maxBits : maxRegisters;
             var ordered = areaGroup.OrderBy(x => x.Address).ThenBy(x => x.Id).ToList();
 
             var pending = new List<Tag>();
@@ -90,6 +93,8 @@ public sealed class ReadPlanBuilder : IReadPlanBuilder
 
     private static ReadPlan BuildS7(Device device, IReadOnlyList<Tag> tags)
     {
+        var declaredBytes = DriverCapabilityCatalog.For(ProtocolType.SiemensS7).MaxReadBytes;
+        var maxBytes = declaredBytes > 0 ? declaredBytes : 200;
         var blocks = new List<ReadBlock>();
         foreach (var group in tags.GroupBy(x => (x.Area, Db: x.Area == TagArea.DataBlock ? x.DbNumber : 1)))
         {
@@ -104,7 +109,7 @@ public sealed class ReadPlanBuilder : IReadPlanBuilder
             }
             foreach (var tag in group.OrderBy(x => x.Address).ThenBy(x => x.Id))
             {
-                if (pending.Count > 0 && (tag.Address > end || tag.Address + PointAddress.ByteCount(tag) - start > 200)) Flush();
+                if (pending.Count > 0 && (tag.Address > end || tag.Address + PointAddress.ByteCount(tag) - start > maxBytes)) Flush();
                 if (pending.Count == 0) { start = tag.Address; end = tag.Address; }
                 pending.Add(tag); end = Math.Max(end, tag.Address + PointAddress.ByteCount(tag));
             }

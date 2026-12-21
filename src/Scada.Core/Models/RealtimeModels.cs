@@ -4,10 +4,16 @@ using Scada.Core.Enums;
 namespace Scada.Core.Models;
 
 /// <summary>
-/// 一个测点值的统一快照：值、数据类型、质量码、时间戳、来源、序号与单位。
-/// 质量码沿用 <see cref="TagQuality"/>；<see cref="Ts"/> 为 UTC Unix 毫秒（ScadaTime.NowMs）。
-/// 可选字段（DataType/Unit/Source/Sequence）使消费方不必回查测点表也能解释这个值；
-/// 旧调用方不传时保持 null，语义与扩展前一致。
+/// 一个测点值的统一快照：值、数据类型、质量码、时间戳、来源、序号与单位，由 <see cref="TagValueFactory"/> 统一产出。
+/// 质量码沿用 <see cref="TagQuality"/>。
+/// 时间用途约定：
+/// <see cref="Ts"/> 是采样时间（系统 UTC Unix 毫秒，ScadaTime.NowMs），用于新鲜度、历史、显示与新旧排序；
+/// <see cref="SourceTs"/> 是设备/协议时间戳，只用于溯源和计算源时间，不参与新旧判断；
+/// 到达时间由接收侧另行记录（如网关收件箱处理时刻），不写入值本身，避免同一份样本在不同节点身份变化。
+/// <see cref="Source"/>＋<see cref="SourceGeneration"/>＋<see cref="TagId"/>＋<see cref="Sequence"/>
+/// 共同辨识同一生产者代次内的一份样本；<see cref="SourceGeneration"/> 在采集工作实例/计算运行实例重建后递增，
+/// 旧代次的迟到值不会覆盖新值（见 <see cref="TagValueOrdering"/>）。
+/// 旧版报文不带可选字段时保持 null，语义与扩展前兼容。
 /// </summary>
 public sealed record TagValue(
     int TagId,
@@ -22,7 +28,8 @@ public sealed record TagValue(
     TagDataType? DataType = null,
     string? Unit = null,
     string? Source = null,
-    long? Sequence = null)
+    long? Sequence = null,
+    long? SourceGeneration = null)
 {
     public bool IsText => Text is not null;
 }
@@ -60,7 +67,8 @@ public sealed record CollectorDeviceStatus(
     int TagCount,
     int ReconnectAttempts,
     long CommFailures,
-    long? StatusTs = null);
+    long? StatusTs = null,
+    DeviceErrorCause ErrorCause = DeviceErrorCause.None);
 
 public static class ScadaTime
 {

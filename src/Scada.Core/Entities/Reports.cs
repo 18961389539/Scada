@@ -96,6 +96,46 @@ public class ReportRun
     public string? SignerSubject { get; set; }
     public long? SignedTs { get; set; }
     public string? SignatureError { get; set; }
+    // 归档时的工厂日历版本、数据截止时间、缺口时长（毫秒）与聚合进度（0~1）。
+    public long CalendarVersion { get; set; }
+    public long DataCutoffTs { get; set; }
+    public long GapDurationMs { get; set; }
+    public double AggregationProgress { get; set; } = 1;
+    public long? AggregationUpdatedTs { get; set; }
+    // 修订版：指向被修订的原归档；原文件、原版本与原签批保持不变，修订版拥有独立文件与签批流程。
+    public long? RevisionOfRunId { get; set; }
+    public string RevisionReason { get; set; } = string.Empty;
+    public string RevisionDiffJson { get; set; } = "{}";
+}
+
+public enum ReportJobStatus { Queued = 0, Running = 1, Succeeded = 2, Failed = 3, Cancelled = 4 }
+
+// 大报表生成作业：按队列串行执行，记录进度、阶段、尝试次数、取消与重试。
+public class ReportJob
+{
+    public long Id { get; set; }
+    public int TemplateId { get; set; }
+    public string TemplateName { get; set; } = string.Empty;
+    public int AreaId { get; set; }
+    public string PeriodKey { get; set; } = string.Empty;
+    public long FromTs { get; set; }
+    public long ToTs { get; set; }
+    public long? AtTs { get; set; }
+    public string Trigger { get; set; } = "manual";
+    public int? RequestedById { get; set; }
+    public string RequestedBy { get; set; } = string.Empty;
+    public long RequestedTs { get; set; }
+    public ReportJobStatus Status { get; set; }
+    public int Progress { get; set; }
+    public string Stage { get; set; } = "queued";
+    public int Attempts { get; set; }
+    public string Error { get; set; } = string.Empty;
+    public long? RunId { get; set; }
+    public long? StartedTs { get; set; }
+    public long? CompletedTs { get; set; }
+    public long? CancelledTs { get; set; }
+    public long? RevisionOfRunId { get; set; }
+    public string RevisionReason { get; set; } = string.Empty;
 }
 
 // 报表电子签名审批（审核/批准），只追加。每条记录对“报表文件哈希 + 步骤 + 结论 + 签名人 + 理由 + 时间”的清单做服务器证书签名，

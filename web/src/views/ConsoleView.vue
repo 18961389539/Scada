@@ -140,7 +140,7 @@
           v-if="r.kind === 'screen' && r.screenId" :ref="el => setRegionRef(r.id, el)" :region="r" :layout-id="layout?.id"
           :monitor-index="monitorIndex" :screen-name="screenName" :monitor-mode="monitorMode" :as-of-ts="previewAsOf"
           :screen-revisions="previewScreenRevisions" :use-shared-replay="!!previewLayout" :shared-replay-at="previewReplayAt"
-          :focused="focusedRegionId === r.id" @screen-change="setRegionScreen(r.id, $event)" @popup="openFaceplate"
+          :focused="focusedRegionId === r.id" @screen-change="setRegionScreen(r.id, $event)" @screen-loaded="recordScreenLoaded" @popup="openFaceplate"
           @detach="id => detach(id)" @focus="toggleRegionFocus(r.id)" />
         <ConsoleAlarmList
           v-else-if="r.kind === 'alarmList'" v-model:focused-alarm-id="focusedAlarmId" :region-id="r.id"
@@ -281,7 +281,6 @@ const layouts = ref<HmiLayout[]>([]), layout = ref<HmiLayout | null>(null), stat
 const screens = ref<ScreenSummary[]>([]), screensLoaded = ref(false)
 const folders = ref<ScreenFolder[]>([])
 const foldersError = ref('')
-useWorkstationHeartbeat()
 const areas = ref<Area[]>([]), devices = ref<Device[]>([])
 const screensError = ref(''), versionError = ref(''), pendingLayout = ref<HmiLayout | null>(null)
 const devicesError = ref(''), areasError = ref('')
@@ -439,6 +438,7 @@ async function load(): Promise<void> {
   loading.value = true
   faceplateWorkspace.value?.clear(false); monitorPick.value = false; windowError.value = ''; detachSequence++; pendingScreen.value = null; pendingFaceplate.value = null
   layout.value = null; station.value = null; pendingLayout.value = null; versionError.value = ''; clientError.value = ''
+  loadedScreenRevisions.value = {}
   try {
     if (props.previewLayout) {
       layout.value = props.previewLayout
@@ -607,6 +607,26 @@ const ackError = ref('')
 const silenceError = ref('')
 const silenceUntil = ref(0)
 const clientError = ref(''), screenOpenError = ref('')
+// 上报实际加载的布局/画面版本：与工作站绑定的已发布版本对照，区分下载失败、尚未重启与拓扑变化。
+const loadedScreenRevisions = ref<Record<number, number>>({})
+function recordScreenLoaded(screen: { id: number; name: string; publishedRevision: number | null } | null): void {
+  if (!screen || screen.publishedRevision == null) return
+  if (loadedScreenRevisions.value[screen.id] === screen.publishedRevision) return
+  loadedScreenRevisions.value = { ...loadedScreenRevisions.value, [screen.id]: screen.publishedRevision }
+}
+const { beatNow } = useWorkstationHeartbeat(() => {
+  if (props.previewLayout) return null
+  if (!layout.value && loading.value) return null
+  const loadError = versionError.value || (!layout.value ? layoutError.value : '')
+  return {
+    layoutId: layout.value?.id ?? null,
+    loadedLayoutRevision: layout.value?.revision ?? null,
+    loadedMonitorCount: layout.value?.document?.monitors?.length ?? null,
+    loadedScreenRevisions: { ...loadedScreenRevisions.value },
+    loadError: loadError || null
+  }
+})
+watch([loading, () => layout.value?.id, () => layout.value?.revision, layoutError, versionError, loadedScreenRevisions], () => beatNow(), { flush: 'post' })
 const windowError = ref('')
 const monitorNotice = ref<MonitorNotice>('')
 const statusItems = computed(() => {

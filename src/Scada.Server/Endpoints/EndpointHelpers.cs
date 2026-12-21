@@ -56,6 +56,64 @@ public static class EndpointHelpers
             http.Response.Headers["X-Scada-Next"] = cursor.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    // 稳定翻页游标：把排序键（时间戳 + 主键/编号）编码成不透明 Base64Url 字符串。
+    // 键集条件 (Ts, Id) < (cursorTs, cursorId) 不随新数据插入或旧数据删除而漂移，不能退回 offset。
+    public static string EncodeCursor(long ts, string id) =>
+        Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{ts}|{id}"))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public static bool TryDecodeCursor(string? cursor, out long ts, out string id)
+    {
+        ts = 0;
+        id = string.Empty;
+        if (string.IsNullOrWhiteSpace(cursor)) return false;
+        try
+        {
+            var padded = cursor.Replace('-', '+').Replace('_', '/');
+            padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
+            var text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+            var split = text.IndexOf('|');
+            if (split <= 0 || split == text.Length - 1) return false;
+            if (!long.TryParse(text.AsSpan(0, split), System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out ts) || ts < 0) return false;
+            id = text[(split + 1)..];
+            return id.Length > 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    public static bool TryDecodeLongCursor(string? cursor, out long ts, out long id)
+    {
+        id = 0;
+        return TryDecodeCursor(cursor, out ts, out var text)
+            && long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out id)
+            && id > 0;
+    }
+
+    public static bool TryDecodeGuidCursor(string? cursor, out long ts, out Guid id)
+    {
+        id = Guid.Empty;
+        return TryDecodeCursor(cursor, out ts, out var text) && Guid.TryParse(text, out id) && id != Guid.Empty;
+    }
+
+    public static void MarkCursorPage(HttpContext http, bool more, string? nextCursor)
+    {
+        http.Response.Headers["X-Scada-More"] = more ? "1" : "0";
+        if (more && !string.IsNullOrEmpty(nextCursor))
+            http.Response.Headers["X-Scada-Next"] = nextCursor;
+    }
+
+    public static int ResolvePageSize(int? pageSize, int? limit, int fallback = 50, int max = 200)
+    {
+        var requested = pageSize ?? limit ?? fallback;
+        return Math.Clamp(requested, 1, max);
+    }
+
+    public static IResult InvalidCursor() => ApiProblem.BadRequest("分页游标无效，请从第一页重新查询", code: "invalid_cursor");
+
     // 端点把底层异常转成“暂不可用”前先落日志，避免服务端无迹可查。
     internal static void LogFailure(HttpContext http, string category, Exception exception, LogLevel level = LogLevel.Error) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category)
@@ -119,6 +177,26 @@ public static class EndpointHelpers
     {
         var access = await http.GetAccessAsync();
         return access.Has(permission, areaId) ? null : await Audit.ForbidAsync(http, action, $"无权操作区域 #{areaId}", "Area", areaId);
+    }
+
+    // 统一权限矩阵入口：端点声明资源与动作，由矩阵决定权限位与作用域，避免各处散落硬编码的 Permission.X。
+    public static async Task<IResult?> RequireTagsAsync(HttpContext http, IEnumerable<int> tagIds, AccessResource resource, AccessAction action, string auditAction)
+    {
+        var access = await http.GetAccessAsync();
+        var denied = tagIds.Where(id => !access.AllowsTag(resource, action, id)).ToArray();
+        return denied.Length == 0 ? null : await Audit.ForbidAsync(http, auditAction, $"无权访问测点：{string.Join(",", denied.Take(20))}", "Tag", string.Join(",", denied.Take(20)));
+    }
+
+    public static async Task<IResult?> RequireDeviceAsync(HttpContext http, int deviceId, AccessResource resource, AccessAction action, string auditAction)
+    {
+        var access = await http.GetAccessAsync();
+        return access.AllowsDevice(resource, action, deviceId) ? null : await Audit.ForbidAsync(http, auditAction, "无权操作该设备所在区域", "Device", deviceId);
+    }
+
+    public static async Task<IResult?> RequireAreaAsync(HttpContext http, int areaId, AccessResource resource, AccessAction action, string auditAction)
+    {
+        var access = await http.GetAccessAsync();
+        return access.Allows(resource, action, areaId) ? null : await Audit.ForbidAsync(http, auditAction, $"无权操作区域 #{areaId}", "Area", areaId);
     }
 
     public static bool CanAlarm(AccessContext access, Permission permission, AlarmEvent alarm) =>

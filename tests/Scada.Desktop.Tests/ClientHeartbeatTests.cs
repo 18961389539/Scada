@@ -66,6 +66,29 @@ public sealed class ClientHeartbeatTests
         Assert.Null(await heartbeat.SendNowAsync());
     }
 
+    /// <summary>心跳成功/失败通知诊断状态，订阅方异常不能影响心跳本身。</summary>
+    [Fact]
+    public async Task ReportsSuccessAndFailureToObservers()
+    {
+        var okApi = new FakeApi { Result = new HeartbeatResult(true, 0, "node-a", "Primary", null, 45) };
+        using var ok = new ClientHeartbeat(() => okApi, () => Session, Payload);
+        HeartbeatResult? succeeded = null;
+        string? failed = null;
+        ok.Succeeded += result => succeeded = result;
+        ok.Failed += error => failed = error;
+        await ok.SendNowAsync();
+        Assert.NotNull(succeeded);
+        Assert.Equal("node-a", succeeded!.Node);
+        Assert.Equal("Primary", succeeded.HaRole);
+        Assert.Null(failed);
+
+        var failingApi = new FakeApi { Error = new ApiException("离线") };
+        using var failing = new ClientHeartbeat(() => failingApi, () => Session, Payload);
+        failing.Failed += error => failed = error;
+        Assert.Null(await failing.SendNowAsync());
+        Assert.Equal("离线", failed);
+    }
+
     private static HeartbeatPayload Payload() => new(
         Guid.NewGuid().ToString("D"), "PC", "operator", "1.0.0", "131.0", "boot", "screen", 1, "总览", "user", null);
 

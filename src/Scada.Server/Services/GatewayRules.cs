@@ -18,7 +18,23 @@ internal static class GatewayRules
 
     // 管理面版本只覆盖"管理员改得到"的字段：改名称、启停、换密钥都要让前端知道配置变了。
     public static string AdminRevision(AcquisitionGateway gateway) =>
-        TokenHash(JsonSerializer.Serialize(new { gateway.Id, gateway.Name, gateway.Enabled, gateway.SessionId, gateway.TokenHash }, GatewayProtocol.Json));
+        TokenHash(JsonSerializer.Serialize(new { gateway.Id, gateway.Name, gateway.Enabled, gateway.SessionId, gateway.TokenHash,
+            gateway.PendingTokenHash, gateway.PendingTokenExpiresTs, gateway.KeyRotationStartedTs, gateway.KeyRotationCompletedTs }, GatewayProtocol.Json));
+
+    // 令牌轮换第一阶段的新密钥只在宽限期内有效：过期后既不能认证，也不能再被转正。
+    public static bool KeyRotationPending(AcquisitionGateway gateway, long now) =>
+        gateway.PendingTokenHash is not null && gateway.PendingTokenExpiresTs > now;
+
+    // 双阶段切换记录：第一阶段（pending/expired）保留旧密钥继续服务；第二阶段（completed）新密钥首次认证后转正。
+    public static GatewayKeyRotationInfo KeyRotationInfo(AcquisitionGateway gateway, long now)
+    {
+        if (gateway.PendingTokenHash is not null)
+            return new(gateway.PendingTokenExpiresTs > now ? GatewayKeyRotationPhases.Pending : GatewayKeyRotationPhases.Expired,
+                gateway.KeyRotationStartedTs, gateway.PendingTokenExpiresTs, gateway.KeyRotationStartedBy, null, null);
+        if (gateway.KeyRotationCompletedTs is long completed)
+            return new(GatewayKeyRotationPhases.Completed, gateway.KeyRotationStartedTs, 0, gateway.KeyRotationStartedBy, completed, gateway.KeyRotationCompletedBy);
+        return new(GatewayKeyRotationPhases.None, 0, 0, null, null, null);
+    }
 
     // 下发给网关的配置指纹：包含协议密码的受保护值，密码轮换也必须换版本。
     public static GatewayConfiguration ConfigurationMetadata(IReadOnlyList<Device> devices, IReadOnlyList<Tag> tags)

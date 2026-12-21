@@ -139,7 +139,13 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         // 正常情况一条通道只有一条链路。改端点或改绑时会短暂出现新旧两条，
         // 取成员最多的一条来报——把两边加起来会得到"两倍总线"的假数字。
         var bus = buses.OrderByDescending(x => x.LeaseCount).ThenByDescending(x => x.Transactions).First();
-        return bus.Snapshot(DescribeDevice) with { Connections = buses.Count };
+        var statistics = bus.Snapshot(DescribeDevice);
+        // 按扫描周期分组的实际延迟来自各设备采集任务最近窗口的读取样本（多档位设备每个档位各一条）。
+        var lanes = new List<ChannelScanCycleLane>();
+        foreach (var member in statistics.Members)
+            if (_workers.TryGetValue(member.DeviceId, out var worker)) lanes.AddRange(worker.LaneLatencies());
+        var scanCycles = lanes.Count == 0 ? null : ChannelScanCycleLatencyBuilder.Build(lanes);
+        return statistics with { Connections = buses.Count, ScanCycles = scanCycles };
     }
 
     private (string Name, int Station) DescribeDevice(int deviceId) =>
@@ -164,11 +170,31 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         return _workers.TryGetValue(deviceId, out var worker) ? await worker.ProbeAsync(tag, cancellationToken) : null;
     }
 
-    public async Task<CommandExecutionResult> WriteAsync(
+    public Task<CommandExecutionResult> WriteAsync(
         int deviceId,
         Tag tag,
         double value,
+        CancellationToken cancellationToken = default) =>
+        WriteCoreAsync(deviceId, tag, value, null, cancellationToken);
+
+    public async Task<CommandExecutionResult> WriteIdentifiedAsync(
+        int deviceId,
+        Tag tag,
+        double value,
+        CollectorCommandContext context,
         CancellationToken cancellationToken = default)
+    {
+        var result = await WriteCoreAsync(deviceId, tag, value, context.RequestId, cancellationToken);
+        // 原命令编号一路带到采集任务与只读复核事件；调用方已给出的编号不再改写。
+        return context.RequestId is { } id && result.CommandId is null ? result with { CommandId = id } : result;
+    }
+
+    private async Task<CommandExecutionResult> WriteCoreAsync(
+        int deviceId,
+        Tag tag,
+        double value,
+        Guid? commandId,
+        CancellationToken cancellationToken)
     {
         if (tag.Kind != TagKind.Physical || tag.DeviceId != deviceId) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是该设备的物理测点");
         if (!_role.IsActive) return CommandResults.Of(GatewayCommandOutcome.NotSent, _role.StandbyMessage);
@@ -182,14 +208,33 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备不存在或未启用");
         }
 
-        return await worker.ExecuteWriteAsync(tag, value, cancellationToken);
+        return await worker.ExecuteWriteAsync(tag, value, cancellationToken, commandId);
     }
 
-    public async Task<CommandExecutionResult> WriteTextAsync(
+    public Task<CommandExecutionResult> WriteTextAsync(
         int deviceId,
         Tag tag,
         string text,
+        CancellationToken cancellationToken = default) =>
+        WriteTextCoreAsync(deviceId, tag, text, null, cancellationToken);
+
+    public async Task<CommandExecutionResult> WriteTextIdentifiedAsync(
+        int deviceId,
+        Tag tag,
+        string text,
+        CollectorCommandContext context,
         CancellationToken cancellationToken = default)
+    {
+        var result = await WriteTextCoreAsync(deviceId, tag, text, context.RequestId, cancellationToken);
+        return context.RequestId is { } id && result.CommandId is null ? result with { CommandId = id } : result;
+    }
+
+    private async Task<CommandExecutionResult> WriteTextCoreAsync(
+        int deviceId,
+        Tag tag,
+        string text,
+        Guid? commandId,
+        CancellationToken cancellationToken)
     {
         if (tag.Kind != TagKind.Physical || tag.DeviceId != deviceId) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是该设备的物理测点");
         if (tag.DataType != TagDataType.String) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是字符串类型");
@@ -204,11 +249,13 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备不存在或未启用");
         }
 
-        return await worker.ExecuteWriteTextAsync(tag, text, cancellationToken);
+        return await worker.ExecuteWriteTextAsync(tag, text, cancellationToken, commandId);
     }
 
+    // 旧工作实例退出前保持写入保护：停机宽限期内（_stopping）与宽限超时后被放弃但仍在运行的旧任务（_retiredTasks）都算。
     private bool HasStuckIo(int deviceId) =>
-        _retiredTasks.Values.Any(x => x.DeviceId == deviceId && !x.Task.IsCompleted);
+        _stopping.ContainsKey(deviceId)
+        || _retiredTasks.Values.Any(x => x.DeviceId == deviceId && !x.Task.IsCompleted);
 
     public override Task StartAsync(CancellationToken cancellationToken)
     {
@@ -370,6 +417,11 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             var running = _workerTasks.TryGetValue(deviceId, out var task) && !task.IsCompleted;
             if (sameConfig && running) continue;
 
+            // 先停旧任务：正常退出的直接释放；卡在 I/O 的进入放弃名单。
+            // 旧任务尚未退出时保持写入保护（HasStuckIo），也不得启动新任务，等 SweepRetiredWorkers 发现退出后重建。
+            PreparePathChangeStop(deviceId);
+            await StopWorkerAsync(deviceId);
+
             if (!IsDeviceQuiescent(deviceId))
             {
                 waitingIds.Add(deviceId);
@@ -377,8 +429,6 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
                 continue;
             }
 
-            PreparePathChangeStop(deviceId);
-            await StopWorkerAsync(deviceId);
             try
             {
                 await StartWorkerAsync(target.Device, target.Tags, target.Fingerprint, _workerCts.Token);
@@ -431,7 +481,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
                     _settings.Value,
                     _logger,
                     _config.CollectionVersion,
-                    _journal),
+                    _journal,
+                    _driverFactory.GetCapabilities(device)),
                 driver,
                 _planBuilder,
                 // 只接受当前代次的状态：旧 worker 在 5 秒放弃后仍可能回调，

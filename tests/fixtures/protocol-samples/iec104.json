@@ -1,0 +1,68 @@
+{
+  "family": "iec104",
+  "note": "脱敏样本：IEC 60870-5-104 APDU，公共地址 7、信息对象地址 1001、float 12.5 均为合成数据。",
+  "samples": [
+    {
+      "id": "u-startdt-act",
+      "protocol": "Iec104",
+      "description": "U 帧 STARTDT 激活（控制域 0x07）。",
+      "frame": "68 04 07 00 00 00",
+      "expect": { "kind": "U", "uFunction": 7 }
+    },
+    {
+      "id": "s-frame-ack-7",
+      "protocol": "Iec104",
+      "description": "S 帧确认接收序号 7（0x0E >> 1）。",
+      "frame": "68 04 01 00 0E 00",
+      "expect": { "kind": "S", "recvSeq": 7 }
+    },
+    {
+      "id": "i-spont-single-point",
+      "protocol": "Iec104",
+      "description": "I 帧 M_SP_NA 突发上送：IOA 1001，单点 1，品质 Good。",
+      "frame": "68 0E 00 00 00 00 01 01 03 00 07 00 E9 03 00 01",
+      "expect": {
+        "kind": "I", "sendSeq": 0, "recvSeq": 0,
+        "type": 1, "cause": 3, "commonAddress": 7,
+        "objects": [ { "ioa": 1001, "elementHex": "01", "quality": "Good" } ]
+      }
+    },
+    {
+      "id": "i-me-nc-float-invalid-quality",
+      "protocol": "Iec104",
+      "description": "I 帧 M_ME_NC 短浮点 12.5 + 品质 0x80（IV 无效）→ 值保留、品质 Bad 并带“无效（IV）”。",
+      "frame": "68 12 02 00 00 00 0D 01 03 00 07 00 E9 03 00 00 00 48 41 80",
+      "expect": {
+        "kind": "I", "sendSeq": 1, "recvSeq": 0,
+        "type": 13, "cause": 3, "commonAddress": 7,
+        "objects": [
+          { "ioa": 1001, "elementHex": "0000484180", "float": 12.5, "qualityByte": 128, "quality": "Bad", "qualityDetail": "无效（IV）" }
+        ]
+      }
+    },
+    {
+      "id": "i-me-tf-float-with-cp56-utc",
+      "protocol": "Iec104",
+      "description": "I 帧 M_ME_TF 带 CP56Time2a：2026-12-20T10:30:15.250Z（UTC）→ 1797762615250 ms。",
+      "frame": "68 19 04 00 00 00 24 01 03 00 07 00 E9 03 00 00 00 48 41 00 92 3B 1E 0A F4 0C 1A",
+      "expect": {
+        "kind": "I", "sendSeq": 2, "recvSeq": 0,
+        "type": 36, "cause": 3, "commonAddress": 7,
+        "objects": [
+          { "ioa": 1001, "elementHex": "0000484100923B1E0AF40C1A", "float": 12.5, "qualityByte": 0, "quality": "Good", "timeUtc": "2026-12-20T10:30:15.250Z", "timeMs": 1797762615250 }
+        ]
+      }
+    },
+    {
+      "id": "i-c-sc-na-select",
+      "protocol": "Iec104",
+      "description": "I 帧 C_SC_NA 选择命令（S/E=1，ON=1）：类型 45，信息元素 0x81。",
+      "frame": "68 0E 06 00 00 00 2D 01 06 00 07 00 E9 03 00 81",
+      "expect": {
+        "kind": "I", "sendSeq": 3, "recvSeq": 0,
+        "type": 45, "cause": 6, "commonAddress": 7,
+        "objects": [ { "ioa": 1001, "elementHex": "81" } ]
+      }
+    }
+  ]
+}

@@ -78,4 +78,25 @@ public sealed class DeviceDiagnosticsTests
         Assert.Equal(0, metrics.Errors!.Total);
         Assert.Equal(CollectorErrorKind.None, metrics.LastErrorKind);
     }
+
+    [Fact]
+    public void StageSamplesExposePerStageP95InSnapshot()
+    {
+        var diagnostics = NewDiagnostics();
+        for (var i = 1; i <= 100; i++) diagnostics.Stage(CollectorStage.Queue, i);
+        for (var i = 1; i <= 100; i++) diagnostics.Stage(CollectorStage.Transport, i * 2);
+        diagnostics.Stage(CollectorStage.Decode, 3);
+        diagnostics.Stage(CollectorStage.ReadBack, 5);
+        diagnostics.Stage(CollectorStage.ReadBack, 25);
+
+        var stages = Assert.IsType<CollectorStageMetrics>(diagnostics.Snapshot(0, false).Metrics.Stages);
+        Assert.Equal(95, stages.QueueP95Ms);
+        Assert.Equal(190, stages.TransportP95Ms);
+        Assert.Equal(3, stages.DecodeP95Ms);
+        Assert.Equal(25, stages.ReadbackP95Ms);
+        Assert.Equal(100, stages.QueueSamples);
+        Assert.Equal(100, stages.TransportSamples);
+        Assert.Equal(1, stages.DecodeSamples);
+        Assert.Equal(2, stages.ReadbackSamples);
+    }
 }

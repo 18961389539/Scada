@@ -10,9 +10,28 @@ using Scada.Engine.Calculations;
 
 namespace Scada.Engine.Oee;
 
+// 未映射状态码汇总：严格模式下计入排除时长，宽松模式下按旧口径 0=停止/非 0=运行。
+public sealed record OeeUnmappedCode(string RawCode, long Ms, int Count, bool StrictExcluded, int? LineId = null, string? LineName = null);
+
+// 报表口径摘要（严格/宽松并排比较）。
+public sealed record OeeCaliberSummary(
+    string Mode, double? Availability, double? Performance, double? Quality, double? Oee,
+    long PlannedMs, long RunMs, long DownMs, long ExcludedMs,
+    double Good, double Reject, double Scrap, double Total, double IdealSeconds, double? IdealCycleSec);
+
+public sealed record OeeStrictComparison(string CurrentMode, OeeCaliberSummary Strict, OeeCaliberSummary Loose);
+
+public sealed record OeeCounterEventRow(long Id, int LineId, string? LineName, long Ts, string Counter, string Kind, double PrevValue, double CurValue, double Delta, string? Note);
+
 public sealed record OeeReport(
     OeeKpiResult Kpi, long DetailFrom, bool UsedRollups,
-    IReadOnlyList<OeeBreakdownRow> Trend, OeeThresholds Thresholds, bool FaultCountsStored = false);
+    IReadOnlyList<OeeBreakdownRow> Trend, OeeThresholds Thresholds, bool FaultCountsStored = false,
+    IReadOnlyList<OeeUnmappedCode>? UnmappedCodes = null,
+    IReadOnlyList<OeeCounterEventRow>? CounterEvents = null,
+    OeeStrictComparison? StrictComparison = null);
+
+// 状态映射解析结果：是否配置了映射、是否命中、原始码与错误，供严格模式与原始码追溯使用。
+public sealed record OeeStateMapResult(LineState State, bool Configured, bool Matched, string? RawCode, string? Error);
 
 // OEE 查询与配置：班次展开、停机/产量装载、短区间现算、长区间走预聚合。
 public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IOptions<ScadaSettings> options)
@@ -75,23 +94,35 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
     /// </summary>
     public static LineState MapStateDetailed(string stateMapJson, double? value, out string? error)
     {
-        error = null;
-        if (value is null || !double.IsFinite(value.Value)) return LineState.Unknown;
+        var result = MapStateResult(stateMapJson, value);
+        error = result.Error;
+        return result.State;
+    }
+
+    // 区分「未配置映射」「配置了但原始码未命中」「命中」；严格模式只把配置了却未命中的码当作未知。
+    public static OeeStateMapResult MapStateResult(string stateMapJson, double? value)
+    {
+        if (value is null || !double.IsFinite(value.Value)) return new OeeStateMapResult(LineState.Unknown, false, true, null, null);
         var key = Math.Abs(value.Value - Math.Round(value.Value)) < 1e-9
             ? ((long)Math.Round(value.Value)).ToString(CultureInfo.InvariantCulture)
             : value.Value.ToString("G", CultureInfo.InvariantCulture);
+        var configured = !string.IsNullOrWhiteSpace(stateMapJson) && stateMapJson != "{}";
+        var fallback = Math.Abs(value.Value) < 1e-9 ? LineState.Stopped : LineState.Running;
+        if (!configured) return new OeeStateMapResult(fallback, false, true, key, null);
         try
         {
-            if (!string.IsNullOrWhiteSpace(stateMapJson) && stateMapJson != "{}")
-            {
-                using var doc = JsonDocument.Parse(stateMapJson);
-                if (doc.RootElement.TryGetProperty(key, out var mapped) && mapped.GetString() is string name
-                    && Enum.TryParse<LineState>(name, true, out var st)) return st;
-            }
+            using var doc = JsonDocument.Parse(stateMapJson);
+            if (doc.RootElement.TryGetProperty(key, out var mapped) && mapped.GetString() is string name
+                && Enum.TryParse<LineState>(name, true, out var st))
+                return new OeeStateMapResult(st, true, true, key, null);
+            // 映射表存在但该原始码未配置：交回调用方决定按旧口径猜测还是严格计入未知。
+            return new OeeStateMapResult(fallback, true, false, key, null);
         }
-        catch (JsonException ex) { error = ex.Message; }
-        // 缺省：非 0 → Running，0 → Stopped。
-        return Math.Abs(value.Value) < 1e-9 ? LineState.Stopped : LineState.Running;
+        catch (JsonException ex)
+        {
+            // 配置写坏按旧口径兜底并带回错误，不把配置错误误判为"新增故障码"。
+            return new OeeStateMapResult(fallback, true, true, key, ex.Message);
+        }
     }
 
     public static OeeStateKind ToKind(LineState state, bool planned) => state switch
@@ -101,13 +132,31 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         LineState.Setup => OeeStateKind.Setup,
         LineState.Stopped when planned => OeeStateKind.PlannedDown,
         LineState.Stopped => OeeStateKind.Stopped,
+        LineState.Unknown => OeeStateKind.Unknown,
         _ => OeeStateKind.Stopped
     };
 
-    // 停机事件 → 区间；无事件的空隙视为 Running（半开）。
-    public static List<OeeInterval> BuildIntervals(long from, long to, IReadOnlyList<DowntimeEvent> events, IReadOnlyDictionary<int, DowntimeReason> reasons)
+    private static bool IsZeroRaw(string? rawCode) =>
+        !string.IsNullOrWhiteSpace(rawCode) && double.TryParse(rawCode, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && Math.Abs(v) < 1e-9;
+
+    private static string ExcludedReasonName(string reason) => reason switch
     {
-        var clipped = events
+        "state_stale" => "状态测点断线超时",
+        "state_simulated" => "状态测点为仿真值",
+        "state_bad_quality" => "状态测点质量无效",
+        _ => reason
+    };
+
+    // 停机事件 → 区间；无事件的空隙视为 Running（半开）。
+    // anomalies 为采集器记录的未映射状态/断线冻结区间：严格模式把未映射码与状态断线计入排除时长；
+    // 宽松模式忽略未映射码（旧口径 0=停止/非 0=运行），但状态断线仍排除，避免空隙被误算成运行。
+    public static List<OeeInterval> BuildIntervals(long from, long to, IReadOnlyList<DowntimeEvent> events,
+        IReadOnlyDictionary<int, DowntimeReason> reasons, IReadOnlyList<OeeExcludedInterval>? anomalies = null, bool strict = false)
+    {
+        var usableEvents = strict
+            ? events.Where(e => !(e.Source == "tag" && !string.IsNullOrEmpty(e.RawCode)))
+            : events;
+        var clipped = usableEvents
             .Where(e => e.Confirmed && e.StartTs < to && (e.EndTs ?? long.MaxValue) > from)
             .OrderBy(e => e.StartTs).ThenBy(e => e.Id)
             .Select(e =>
@@ -116,10 +165,41 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
                 var planned = r?.IsPlanned == true || (r?.Category == OeeLossCategory.Availability && r.IsPlanned);
                 var kind = r?.IsPlanned == true ? OeeStateKind.PlannedDown : ToKind(e.State, false);
                 if (r?.Category == OeeLossCategory.Performance && e.State != LineState.Fault) kind = OeeStateKind.Setup;
-                return new OeeInterval(Math.Max(e.StartTs, from), Math.Min(e.EndTs ?? to, to), kind, e.ReasonId, r?.Code, r?.Name ?? e.State.ToString(), r?.IsPlanned == true);
+                return new OeeInterval(Math.Max(e.StartTs, from), Math.Min(e.EndTs ?? to, to), kind, e.ReasonId, r?.Code, r?.Name ?? e.State.ToString(), r?.IsPlanned == true, e.RawCode);
             })
             .Where(i => i.EndTs > i.StartTs)
             .ToList();
+
+        if (anomalies is { Count: > 0 })
+        {
+            var extra = new List<OeeInterval>();
+            foreach (var a in anomalies)
+            {
+                if (a.StartTs >= to || (a.EndTs ?? long.MaxValue) <= from) continue;
+                var aStart = Math.Max(a.StartTs, from);
+                var aEnd = Math.Min(a.EndTs ?? to, to);
+                if (aEnd <= aStart) continue;
+                if (a.Reason == "unmapped_state")
+                {
+                    if (strict)
+                        extra.Add(new OeeInterval(aStart, aEnd, OeeStateKind.Unknown, null, a.RawCode, $"未映射状态码 {a.RawCode}", false, a.RawCode));
+                    else if (IsZeroRaw(a.RawCode))
+                    {
+                        // 旧口径：0 视为停机。若采集器已按旧口径落了 tag 停机事件则不再重复叠加。
+                        var covered = clipped.Any(e => e.StartTs < aEnd && e.EndTs > aStart && e.RawCode == a.RawCode);
+                        if (!covered)
+                            extra.Add(new OeeInterval(aStart, aEnd, OeeStateKind.Stopped, null, a.RawCode, $"未映射状态码 {a.RawCode}", false, a.RawCode));
+                    }
+                    // 非 0 未映射码在旧口径下即 Running，空隙默认 Running，无需额外区间。
+                }
+                else if (a.Reason is "state_stale" or "state_simulated" or "state_bad_quality")
+                {
+                    extra.Add(new OeeInterval(aStart, aEnd, OeeStateKind.Unknown, null, a.Reason, ExcludedReasonName(a.Reason)));
+                }
+            }
+            if (extra.Count > 0)
+                clipped = clipped.Concat(extra).OrderBy(i => i.StartTs).ThenBy(i => i.Kind == OeeStateKind.Unknown ? 0 : 1).ToList();
+        }
 
         var result = new List<OeeInterval>();
         var cursor = from;
@@ -153,6 +233,27 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         var events = await runtime.DowntimeEvents.AsNoTracking()
             .Where(x => lineIds.Contains(x.LineId) && x.StartTs < to && (x.EndTs == null || x.EndTs > from))
             .ToListAsync(ct);
+        var anomalies = await runtime.OeeExcludedIntervals.AsNoTracking()
+            .Where(x => lineIds.Contains(x.LineId) && x.StartTs < to && (x.EndTs == null || x.EndTs > from))
+            .ToListAsync(ct);
+        var counterEvents = await runtime.OeeCounterEvents.AsNoTracking()
+            .Where(x => lineIds.Contains(x.LineId) && x.Ts >= from && x.Ts < to)
+            .OrderBy(x => x.Ts).ThenBy(x => x.Id)
+            .ToListAsync(ct);
+        var lineNames = lines.ToDictionary(x => x.Id, x => x.Name);
+        var lineStrict = lines.ToDictionary(x => x.Id, x => x.StateMapStrict);
+        var unmappedCodes = anomalies
+            .Where(a => a.Reason == "unmapped_state" && !string.IsNullOrEmpty(a.RawCode))
+            .Select(a =>
+            {
+                var s = Math.Max(a.StartTs, from); var e = Math.Min(a.EndTs ?? to, to);
+                return (a.LineId, RawCode: a.RawCode!, Ms: Math.Max(0, e - s), Valid: e > s);
+            })
+            .Where(x => x.Valid)
+            .GroupBy(x => new { x.LineId, x.RawCode })
+            .Select(g => new OeeUnmappedCode(g.Key.RawCode, g.Sum(x => x.Ms), g.Count(), lineStrict.GetValueOrDefault(g.Key.LineId), g.Key.LineId, lineNames.GetValueOrDefault(g.Key.LineId)))
+            .OrderByDescending(x => x.Ms)
+            .ToList();
 
         var products = await db.ProductionProducts.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
         var corrections = await runtime.ProductionCountCorrections.AsNoTracking()
@@ -172,6 +273,8 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         var labels = Scada.Engine.Reports.ReportCultures.Display(_settings.ReportLocale);
         string HourLabel(long ts) => TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ts), Zone).ToString("MM-dd HH:mm", labels);
         var parts = new List<OeeKpiResult>();
+        var strictParts = new List<OeeKpiResult>();
+        var looseParts = new List<OeeKpiResult>();
         // 预聚合只覆盖 detailFrom 之前的部分。一次查全部产线再分组：原来在 lines 循环里逐产线往返（N+1），
         // 多产线长区间报表会按产线数线性放大查询次数。
         var rollupsByLine = new Dictionary<int, List<OeeRollup>>();
@@ -187,7 +290,12 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         foreach (var line in lines)
         {
             var lineEvents = events.Where(e => e.LineId == line.Id).ToList();
-            var intervals = BuildIntervals(detailFrom, to, lineEvents, reasons);
+            var lineAnomalies = anomalies.Where(a => a.LineId == line.Id).ToList();
+            var detailStrict = BuildIntervals(detailFrom, to, lineEvents, reasons, lineAnomalies, true);
+            var detailLoose = BuildIntervals(detailFrom, to, lineEvents, reasons, lineAnomalies, false);
+            var detailIntervals = (line.StateMapStrict ? detailStrict : detailLoose).ToList();
+            var intervals = detailIntervals.ToList();
+            var rollupIntervals = new List<OeeInterval>();
             // 本产线所属区域的排班窗口，供该产线的计划时间/班次裁剪使用。
             var windows = ExpandShifts(shiftsByArea.GetValueOrDefault(line.AreaId) ?? [], from, to);
             var lineCorrections = corrections.Where(c => c.LineId == line.Id).ToList();
@@ -203,25 +311,26 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
                 counts.Add(new OeeCountSlice(c.PeriodFrom, c.PeriodTo, c.GoodDelta, c.RejectDelta, c.ScrapDelta, ideal, target, c.ProductId,
                     c.ProductId is int id && products.TryGetValue(id, out var pn) ? pn.Name : null));
             }
-            var detailIntervals = intervals.ToList();
             var lineRollups = rollupsByLine.GetValueOrDefault(line.Id) ?? [];
             if (usedRollups)
             {
                 if (lineRollups.Any(r => r.FaultCount is null)) storedKnown = false;
                 foreach (var r in lineRollups)
                     counts.Add(new OeeCountSlice(r.BucketTs, r.BucketTs + OeeMath.HourMs, r.GoodCount, r.RejectCount, r.ScrapCount, r.IdealCycleSec, r.TargetCount > 0 ? r.TargetCount : 0, r.ProductId));
-                // 把预聚合时间合成伪区间（按 Run/Down/Fault/Setup/PlannedDown）。
+                // 把预聚合时间合成伪区间（按 Run/Down/Fault/Setup/PlannedDown/Unknown）。
                 foreach (var r in lineRollups)
                 {
                     long t = r.BucketTs;
-                    void Add(long ms, OeeStateKind k) { if (ms > 0) { intervals.Add(new OeeInterval(t, t + ms, k)); t += ms; } }
-                    // 顺序近似：计划停机 → 故障 → 换型 → 停机 → 运行（足以汇总时长）。
+                    void Add(long ms, OeeStateKind k) { if (ms > 0) { rollupIntervals.Add(new OeeInterval(t, t + ms, k)); t += ms; } }
+                    // 顺序近似：计划停机 → 故障 → 换型 → 停机 → 排除 → 运行（足以汇总时长）。
                     Add(r.PlannedDownMs, OeeStateKind.PlannedDown);
                     Add(r.FaultMs, OeeStateKind.Fault);
                     Add(r.SetupMs, OeeStateKind.Setup);
                     Add(r.DownMs - r.FaultMs - r.SetupMs, OeeStateKind.Stopped);
+                    Add(r.UnknownMs, OeeStateKind.Unknown);
                     Add(r.RunMs, OeeStateKind.Running);
                 }
+                intervals.AddRange(rollupIntervals);
             }
 
             string DayLabel(long ts)
@@ -277,6 +386,9 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
             // 用时区日覆盖默认 UTC 日切
             kpi = kpi with { ByDay = dayRows };
             parts.Add(kpi);
+            // 口径对比：同一批采集数据分别按严格与宽松口径各算一次，供旧站点确认后再切换。
+            strictParts.Add(OeeMath.Analyze(from, to, now, detailStrict.Concat(rollupIntervals).ToList(), counts, windows, th, line.Id, line.Name));
+            looseParts.Add(OeeMath.Analyze(from, to, now, detailLoose.Concat(rollupIntervals).ToList(), counts, windows, th, line.Id, line.Name));
         }
 
         var merged = MergeParts(parts, from, to, now, th, storedKnown);
@@ -295,8 +407,27 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
             ? hourRows.GroupBy(r => r.From).OrderBy(g => g.Key).Select(g => SumDay(g.ToList(), th, storedKnown)).ToList()
             : merged.ByDay.ToList();
 
-        return new OeeReport(merged, detailFrom, usedRollups, trend, th, !usedRollups || storedKnown);
+        var counterRows = counterEvents
+            .Select(e => new OeeCounterEventRow(e.Id, e.LineId, lineNames.GetValueOrDefault(e.LineId), e.Ts, e.Counter, e.Kind, e.PrevValue, e.CurValue, e.Delta, e.Note))
+            .ToList();
+        var abnormalGaps = counterEvents
+            .Where(e => e.Kind == "abnormal_decrease")
+            .Select(e => new OeeDataGap(e.LineId, lineNames.GetValueOrDefault(e.LineId), e.Counter.ToLowerInvariant(), e.Ts, e.Ts, "counter_abnormal_decrease"))
+            .ToList();
+        if (abnormalGaps.Count > 0)
+            merged = merged with { DataGaps = (merged.DataGaps ?? []).Concat(abnormalGaps).ToList() };
+
+        var currentMode = lines.All(x => x.StateMapStrict) ? "strict" : lines.Any(x => x.StateMapStrict) ? "mixed" : "loose";
+        var comparison = new OeeStrictComparison(currentMode,
+            Summary("strict", MergeParts(strictParts, from, to, now, th, storedKnown)),
+            Summary("loose", MergeParts(looseParts, from, to, now, th, storedKnown)));
+        return new OeeReport(merged, detailFrom, usedRollups, trend, th, !usedRollups || storedKnown, unmappedCodes, counterRows, comparison);
     }
+
+    private static OeeCaliberSummary Summary(string mode, OeeKpiResult k) => new(mode,
+        k.Availability, k.Performance, k.Quality, k.Oee,
+        k.PlannedMs, k.RunMs, k.DownMs, k.ExcludedMs,
+        k.Good, k.Reject, k.Scrap, k.Total, k.IdealSeconds, k.IdealCycleSec);
 
     // 多产线合并：汇总时间与产量后重算 A/P/Q。抽成静态方法是为了让故障计数是否可信
     // （faultCountsKnown）成为显式入参，而不是捕获一个在循环里被改写的局部变量。
@@ -314,14 +445,14 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
                 DowntimeParetoAll = OeeMath.Pareto(all, th.TopN)
             };
         }
-        long planned = 0, run = 0, down = 0, pdown = 0, fault = 0, setup = 0, outside = 0;
+        long planned = 0, run = 0, down = 0, pdown = 0, fault = 0, setup = 0, outside = 0, excluded = 0;
         double good = 0, reject = 0, scrap = 0, target = 0, idealW = 0, idealT = 0, idealSeconds = 0;
         var pareto = new Dictionary<string, OeeDowntimeItem>();
         var faults = new List<OeeFaultItem>();
         var dataGaps = new List<OeeDataGap>();
         foreach (var p in list)
         {
-            planned += p.PlannedMs; run += p.RunMs; down += p.DownMs; pdown += p.PlannedDownMs; fault += p.FaultMs; setup += p.SetupMs; outside += p.OutsideMs;
+            planned += p.PlannedMs; run += p.RunMs; down += p.DownMs; pdown += p.PlannedDownMs; fault += p.FaultMs; setup += p.SetupMs; outside += p.OutsideMs; excluded += p.ExcludedMs;
             good += p.Good; reject += p.Reject; scrap += p.Scrap; target += p.Target;
             idealSeconds += p.IdealSeconds;
             if (p.IdealCycleSec is > 0 && p.RunMs > 0) { idealW += p.IdealCycleSec.Value * p.RunMs; idealT += p.RunMs; }
@@ -358,7 +489,7 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
             total > 0 ? (reject + scrap) / total : null, mtbf, mttr, faults.Count, over, clamped,
             paretoList, faults, list.SelectMany(x => x.ByShift).ToList(), list.SelectMany(x => x.ByProduct).ToList(),
             list.SelectMany(x => x.ByDay).GroupBy(d => d.From).Select(g => SumDay(g.ToList(), th, faultCountsKnown)).ToList(),
-            idealSeconds, perfRaw, allPareto, dataGaps);
+            idealSeconds, perfRaw, allPareto, dataGaps, excluded);
     }
 
     private static OeeBreakdownRow SumDay(List<OeeBreakdownRow> rows, OeeThresholds t, bool faultCountsKnown)
@@ -367,7 +498,7 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
         var counts = faultCountsKnown ? rows.Select(r => (int?)r.FaultCount).ToList() : null;
         return OeeMath.FromRollups(rows[0].From, rows[0].To, rows[0].Label,
             rows.Select(r => (r.PlannedMs, r.RunMs, r.DownMs, r.PlannedDownMs, r.FaultMs, r.SetupMs, r.Good, r.Reject, r.Scrap, r.IdealCycleSec ?? 0, r.Target)), t,
-            faultCounts: counts);
+            faultCounts: counts, excludedMs: rows.Sum(r => r.ExcludedMs));
     }
 
     private static OeeKpiResult Empty(long from, long to, long now) => new(

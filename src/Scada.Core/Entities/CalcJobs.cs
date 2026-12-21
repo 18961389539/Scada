@@ -133,6 +133,30 @@ public class CalcJobPublication
     public string LibrarySource { get; set; } = string.Empty;
     public long Ts { get; set; }
     public string UserName { get; set; } = string.Empty;
+    // 发布审计元数据：审批人、所用脚本库版本快照、编译耗时、上一个发布版本与上一个已知可用版本。
+    public string Approver { get; set; } = string.Empty;
+    public long? ApprovedTs { get; set; }
+    public string LibraryVersions { get; set; } = string.Empty;
+    public long CompileMs { get; set; }
+    public long? PreviousPublicationId { get; set; }
+    public long? PreviousGoodPublicationId { get; set; }
+}
+
+// 脚本执行记录：终止原因、耗时与脚本版本/发布版本关联，错误可定位到具体版本与库快照。
+public class CalcJobExecution
+{
+    public long Id { get; set; }
+    public int JobId { get; set; }
+    public long? PublicationId { get; set; }
+    public long ScriptRevision { get; set; }
+    public string LibraryVersions { get; set; } = string.Empty;
+    public string PolicyVersion { get; set; } = string.Empty;
+    public string ExecutorVersion { get; set; } = string.Empty;
+    public string TerminationReason { get; set; } = string.Empty;
+    public double ElapsedMs { get; set; }
+    public bool Success { get; set; }
+    public string? Error { get; set; }
+    public long Ts { get; set; }
 }
 
 // 可复用的 C# 局部函数。任务按名称引用，发布时把已发布源码并进任务副本。
