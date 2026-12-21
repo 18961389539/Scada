@@ -121,6 +121,7 @@
 | `HistorySpoolWarnBytes` | `64L * 1024 * 1024` | — | — |
 | `HistorySpoolMaxBytes` | `256L * 1024 * 1024` | — | 历史暂存总容量与单段大小；满盘默认拒收，DropOldestOnFull=true 时删最旧完整段再写。 |
 | `HistorySpoolSegmentBytes` | `16L * 1024 * 1024` | — | — |
+| `HistorySpoolMaxBatchBytes` | `8 * 1024 * 1024` | — | 流式补传单批（单行）上限；超长行不整行载入内存，转入隔离目录并保留有界预览。 |
 | `HistorySpoolDropOldestOnFull` | `（无）` | — | — |
 | `HistorySpoolMinFreeMb` | `512` | — | 暂存拒收门槛（MB）：可用空间低于此值才拒绝落盘；DiskFreeWarnGb 只负责告警。0 表示不检查。 |
 | `AggregationEnabled` | `true` | ✓ | — |
@@ -158,7 +159,7 @@
 | 配置键 | 默认值 | 配置文件 | 说明 |
 |---|---|---|---|
 | `NotificationOutboxRetentionDays` | `30` | — | 发件箱中已发送/最终失败记录的保留天数。 |
-| `NotificationMaxAttempts` | `5` | — | 通知发件箱：最多尝试次数、首次重试间隔（之后指数退避）与上限。 |
+| `NotificationMaxAttempts` | `20` | — | 通知发件箱：最多尝试次数（默认 20 次、退避封顶 1800 秒，可覆盖约 7 小时离线）、首次重试间隔（之后指数退避）与上限。 |
 | `NotificationRetryBaseSec` | `30` | — | — |
 | `NotificationRetryMaxSec` | `1800` | — | — |
 

@@ -53,6 +53,8 @@ public static class ScadaSettingsValidation
         Long(nameof(settings.HistoryQueryMaxReadPoints), settings.HistoryQueryMaxReadPoints, 1, long.MaxValue, "历史单次查询点数上限必须大于 0");
         Long(nameof(settings.HistoryAnalysisMaxPoints), settings.HistoryAnalysisMaxPoints, 1, settings.HistoryQueryMaxReadPoints, "分析点数上限须大于 0 且不超过单次查询上限");
         Int(nameof(settings.ArchiveFlushIntervalMs), settings.ArchiveFlushIntervalMs, 10, 600_000, "归档刷盘间隔须在 10～600000ms 之间");
+        Int(nameof(settings.SystemHealthRefreshSeconds), settings.SystemHealthRefreshSeconds, 1, 300, "运行健康中心刷新间隔须在 1～300 秒之间");
+        Int(nameof(settings.SystemHealthModuleTimeoutMs), settings.SystemHealthModuleTimeoutMs, 50, 30_000, "运行健康中心模块超时须在 50～30000ms 之间");
         Int(nameof(settings.ArchiveBatchSize), settings.ArchiveBatchSize, 1, 1_000_000, "归档批量须在 1～1000000 之间");
         Int(nameof(settings.HistoryMemoryMaxRecords), settings.HistoryMemoryMaxRecords, 1, 10_000_000, "历史内存缓冲记录上限须在 1～10000000 之间");
         Long(nameof(settings.HistoryMemoryMaxBytes), settings.HistoryMemoryMaxBytes, 1024, 1024L * 1024 * 1024, "历史内存缓冲字节上限须在 1KB～1GB 之间");
@@ -136,6 +138,8 @@ public static class ScadaSettingsValidation
         // 实时推送与配置刷新：0 间隔会打满 CPU；刷新为 0 则配置永远不生效。
         Int(nameof(settings.PushIntervalMs), settings.PushIntervalMs, 50, 60_000, "实时推送间隔须在 50～60000ms 之间");
         Int(nameof(settings.RealtimeHeartbeatMs), settings.RealtimeHeartbeatMs, 0, 60_000, "常值点校准心跳须在 0～60000ms 之间（0 关闭）");
+        Int(nameof(settings.RealtimeMaxSubscribeBatchSize), settings.RealtimeMaxSubscribeBatchSize, 1, 100_000, "实时单批订阅测点数须在 1～100000 之间");
+        Int(nameof(settings.RealtimeMaxSnapshotBatchSize), settings.RealtimeMaxSnapshotBatchSize, 1, 100_000, "实时单批快照测点数须在 1～100000 之间");
         Int(nameof(settings.CommandTimeoutMs), settings.CommandTimeoutMs, 1, 600_000, "命令超时须在 1～600000ms 之间");
         Int(nameof(settings.ConfigRefreshSeconds), settings.ConfigRefreshSeconds, 1, 3600, "配置刷新周期须在 1～3600 秒之间");
         Int(nameof(settings.LogRetainedFiles), settings.LogRetainedFiles, 1, 10_000, "日志保留文件数须在 1～10000 之间");

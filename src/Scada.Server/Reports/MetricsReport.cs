@@ -94,7 +94,10 @@ public sealed class MetricsReport(
         w.Gauge("scada_history_spool_segments", "历史暂存分段数", spool.SegmentCount);
         w.Counter("scada_history_spool_spilled_batches_total", "写入暂存的批次", spool.SpilledBatches);
         w.Counter("scada_history_spool_rejected_batches_total", "暂存拒收的批次（丢数）", spool.DroppedBatches);
-        w.Counter("scada_history_spool_corrupt_lines_total", "暂存损坏行", spool.CorruptLines);
+        w.Counter("scada_history_spool_corrupt_lines_total", "暂存损坏行（已隔离）", spool.CorruptLines);
+        w.Counter("scada_history_spool_isolate_failures_total", "暂存损坏隔离失败次数", spool.IsolateFailures);
+        w.Gauge("scada_history_quarantine_records", "历史损坏隔离记录总数", spool.QuarantineRecordCount);
+        w.Gauge("scada_history_quarantine_pending", "待修复的历史隔离记录数", spool.QuarantinePendingCount);
         if (historyWriter is not null)
         {
             var h = historyWriter.Diagnostics();

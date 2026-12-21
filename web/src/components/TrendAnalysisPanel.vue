@@ -145,7 +145,7 @@ const props = defineProps<{
 const gaps = computed(() => props.gaps ?? [])
 const holds = computed(() => props.holds ?? [])
 function gapKindLabel(kind: HistoryGap['kind']): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as const)[kind]
+  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Quarantined: 'trendsView.gapQuarantined', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as const)[kind]
   return key ? tr(key) : kind
 }
 function holdEvidenceLabel(hold: HistoryHoldEvidence): string {

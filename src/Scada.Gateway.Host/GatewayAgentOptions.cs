@@ -13,6 +13,8 @@ public sealed class GatewayAgentOptions
     public int HttpTimeoutMs { get; set; } = 5000;
     public int HeartbeatIntervalMs { get; set; } = 5000;
     public int ConfigurationPollMs { get; set; } = 5000;
+    // 遥测上传的最小发送间隔；上传任务独立限速，不占用心跳与配置同步周期。
+    public int TelemetryUploadIntervalMs { get; set; } = 100;
     public int RetryDelayMs { get; set; } = 1000;
     public long MaxPendingBytes { get; set; } = 256L * 1024 * 1024;
     // 容量预警：队列占用比例达到阈值、磁盘扣掉预留后不足或剩余可离线时长低于阈值时上报 Warning/Full。
@@ -44,7 +46,7 @@ public sealed class GatewayAgentOptions
         if (string.IsNullOrEmpty(ServiceName) || ServiceName.Length > 80 || !char.IsAsciiLetter(ServiceName[0]) || ServiceName.Any(x => !char.IsAsciiLetterOrDigit(x) && x is not ('-' or '_')))
             throw new ArgumentException("网关服务名称无效");
         if (string.IsNullOrWhiteSpace(DataRoot) || MaxPendingBytes < 1024 || HttpTimeoutMs is < 100 or > 60000 || HeartbeatIntervalMs is < 500 or > 10000
-            || ConfigurationPollMs is < 500 or > 60000 || RetryDelayMs is < 100 or > 30000 || CommandTimeoutMs is < 100 or > 120000
+            || ConfigurationPollMs is < 500 or > 60000 || TelemetryUploadIntervalMs is < 10 or > 60000 || RetryDelayMs is < 100 or > 30000 || CommandTimeoutMs is < 100 or > 120000
             || double.IsNaN(CapacityWarnRatio) || CapacityWarnRatio is <= 0 or > 1 || DiskReserveBytes < 0 || OfflineWarnSeconds is < 1 or > 86_400)
             throw new ArgumentException("网关目录、容量或时间参数无效");
         DataRoot = Path.GetFullPath(DataRoot, AppContext.BaseDirectory);

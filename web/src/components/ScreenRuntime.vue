@@ -47,6 +47,7 @@
       <p v-if="deviceError && needsDeviceCatalog" class="runtime-status-item danger" data-test="runtime-device-error">{{ deviceError }}</p>
       <p v-if="tagError" class="runtime-status-item danger" data-test="runtime-tag-error">{{ tagError }}</p>
       <p v-if="pathSwitching" class="runtime-status-item warn" data-test="runtime-path-switching">{{ $t('screenUx.pathSwitching') }}</p>
+      <p v-if="deniedCount" class="runtime-status-item danger" data-test="runtime-tag-denied">{{ $t('screenUx.tagsDenied', [deniedCount]) }}</p>
       <p v-if="acquisitionError" class="runtime-status-item warn" data-test="runtime-acquisition-error">
         <span>{{ acquisitionError }}</span>
         <el-button size="small" data-test="runtime-acquisition-retry" @click="loadAcquisition(true)">{{ $t('common.retry') }}</el-button>
@@ -140,7 +141,7 @@ import { useLibraryStore } from '../stores/library'
 import type { HistoryPoint, TagValue } from '../types'
 import { useAuthStore } from '../stores/auth'
 import { can, canGlobal } from '../access/policies'
-import { hubState as realtimeHubState, onHubEvent, onHubReconnected, subscribeTags, type TagSubscription } from '../realtime/hub'
+import { hubState as realtimeHubState, onHubEvent, onHubReconnected, onTagSubscriptionStateChange, retryDeniedSubscriptions, subscribeTags, tagSubscriptionState, type TagSubscription } from '../realtime/hub'
 import { createFrameBatcher } from '../realtime/frameBatcher'
 import { usePolling } from '../composables/usePolling'
 import { derivePagePresence, isForbiddenError, useBrowserOnline } from '../composables/pagePresence'
@@ -226,6 +227,15 @@ watch(stage, el => {
 })
 const values = reactive<Record<number, TagValue>>({}), popupId = ref<number>(), popupVisible = ref(false)
 const popupTitle = ref(''), popupPos = reactive({ x: 48, y: 64 }), samplesReady = ref(false), receivedSinceReconnect = ref(true)
+const deniedTagIds = ref<Set<number>>(new Set())
+let disposeSubscriptionState: (() => void) | undefined
+function setDeniedTag(tagId: number, denied: boolean): void {
+  if (deniedTagIds.value.has(tagId) === denied) return
+  const next = new Set(deniedTagIds.value)
+  if (denied) next.add(tagId)
+  else next.delete(tagId)
+  deniedTagIds.value = next
+}
 const { now } = useNowTicker()
 const popupLabelId = `runtime-popup-title-${props.depth}`
 const busyNodeIds = ref<string[]>([])
@@ -324,6 +334,7 @@ const unverifiedCount = computed(() => {
   return count
 })
 const missingCount = computed(() => boundIds.value.filter(id => values[id] == null).length)
+const deniedCount = computed(() => boundIds.value.filter(id => deniedTagIds.value.has(id)).length)
 const anyBadQuality = computed(() => boundIds.value.some(id => values[id] && values[id]!.quality !== 'Good'))
 const anySimulated = computed(() => boundIds.value.some(id => values[id]?.simulated === true))
 const anyStale = computed(() => boundIds.value.some(id => {
@@ -417,7 +428,7 @@ watch(connected, (value, previous) => {
   reportRuntime('connectionLost', tr('screenRuntime.reconnectingSnapshotRefresh'))
   if (!props.suspended && !replayMode.value) void poll()
 })
-const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value || versionDrift.value))
+const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || deniedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value || versionDrift.value))
 watch(boundIds, () => { if (props.suspended) return; void resubscribe(); void poll() })
 watch(lineTagIds, () => { void loadHistory() })
 let replayAuxAt = 0
@@ -447,6 +458,7 @@ const valueBatcher = createFrameBatcher<TagValue>((batch) => {
   if (disposed || !batch.length) return
   let applied = false
   for (const value of batch) {
+    if (tagSubscriptionState(value.tagId) === 'denied') continue
     if (!values[value.tagId] || value.ts >= values[value.tagId]!.ts) {
       values[value.tagId] = value
       applied = true
@@ -455,13 +467,13 @@ const valueBatcher = createFrameBatcher<TagValue>((batch) => {
   if (applied) receivedSinceReconnect.value = true
 })
 function applyValue(value: TagValue): void {
-  if (!disposed && (!values[value.tagId] || value.ts >= values[value.tagId]!.ts)) {
+  if (!disposed && tagSubscriptionState(value.tagId) !== 'denied' && (!values[value.tagId] || value.ts >= values[value.tagId]!.ts)) {
     values[value.tagId] = value
     receivedSinceReconnect.value = true
   }
 }
 function queueValue(value: TagValue): void {
-  if (!disposed) valueBatcher.push(value)
+  if (!disposed && tagSubscriptionState(value.tagId) !== 'denied') valueBatcher.push(value)
 }
 
 // 共享连接按 tagId 只回传本画面订阅的测点；订阅走引用计数，
@@ -480,6 +492,16 @@ async function resubscribe(): Promise<void> {
   // 先订阅新的再释放旧的：画面切换时重叠测点不会出现取消/重订抖动
   subscription?.dispose()
   subscription = next
+  refreshDeniedTags()
+}
+function refreshDeniedTags(): void {
+  const next = new Set<number>()
+  for (const id of boundIds.value) {
+    if (tagSubscriptionState(id) !== 'denied') continue
+    next.add(id)
+    delete values[id]
+  }
+  deniedTagIds.value = next
 }
 function canCommandTag(tagId: number | null): boolean { return !replayMode.value && canControlBoundTag(tagId) }
 // 配方控件按模板区域及全部参数测点的控制权限预判；服务端在预检查与下发时再次完整校验。
@@ -703,7 +725,7 @@ async function pollReplay(): Promise<void> {
     if (generation === currentGeneration && !disposed) valueError.value = errorMessage(e, tr('screenReplay.loadFailed'))
   }
 }
-function refresh(): void { void load(true) }
+function refresh(): void { void retryDeniedSubscriptions(); void load(true) }
 async function checkNewerRevision(): Promise<void> {
   if (replayMode.value) return
   const screenId = previewTargetId.value ?? props.screenId
@@ -840,8 +862,9 @@ async function silenceVisibleAnnunciators(node: ScreenNode): Promise<void> {
     ElMessage.success(tr('hmi.silenceDone', [result.silenced, result.total]))
   } catch (e) { commandError.value = errorMessage(e, tr('hmi.silenceFailed')); ElMessage.error({ message: commandError.value, duration: 5000, showClose: true }) }
 }
-// 点动：按下持有租约，松开立即释放；请求编号在按下前生成，释放复用同一编号定位租约。
-// 松开早于按下响应时先发一次释放并向服务端登记，按下完成后再补发，覆盖请求乱序。
+// 点动：按下持有租约，松开立即释放；请求编号在按下前生成并作为租约编号，释放严格复用同一编号。
+// 服务端只按租约编号匹配并校验测点，不回退按测点查找，过期释放不会误释放后续新点动。
+// 松开早于按下响应时先发一次释放并向服务端登记，按下完成后再补发一次，覆盖请求乱序。
 interface JogState { requestId: string; pressing: boolean; released: boolean }
 const jogStates = reactive<Record<string, JogState>>({})
 async function activateMomentary(node: ScreenNode, phase: 'press' | 'release'): Promise<void> {
@@ -857,10 +880,12 @@ async function pressJog(node: ScreenNode): Promise<void> {
   const requestId = createCommandId()
   const state: JogState = { requestId, pressing: true, released: false }
   jogStates[node.id] = state
-  const attempt = await activateCommand(node, node.action.value, undefined, 'press', requestId, 'momentary')
+  await activateCommand(node, node.action.value, undefined, 'press', requestId, 'momentary')
   state.pressing = false
-  if (!attempt.ok) { if (jogStates[node.id] === state) delete jogStates[node.id]; return }
-  if (state.released) { if (jogStates[node.id] === state) delete jogStates[node.id]; await releaseJog(node, state) }
+  if (jogStates[node.id] === state) delete jogStates[node.id]
+  // 松开早于按下响应（包括按下结果未确认）：按下流程结束后立即用同一租约编号补发释放；
+  // 若租约未建立，服务端返回幂等的 LeaseExpired，不会影响其他租约。
+  if (state.released) await releaseJog(node, state)
 }
 async function releaseJog(node: ScreenNode, state: JogState): Promise<void> {
   if (!detail.value) return
@@ -958,7 +983,13 @@ async function activateCommand(node: ScreenNode, value: number, operation?: stri
     } else if (result.success) {
       const state = feedbackForCommandResult(result, mode)
       setFeedback(node.id, state, feedbackText(state, mode, result.readBack))
-      ElMessage.success(tr('screenRuntime.executedReadBack', [result.readBack]))
+      if (result.persistenceOk === false) {
+        // 设备已动作但租约激活记录同步失败：不能按完全成功提示，明确展示服务端告警文案并保留后台对账。
+        commandError.value = result.message || tr('screenRuntime.controlFailed')
+        ElMessage.warning({ message: commandError.value, duration: 6000, showClose: true })
+      } else {
+        ElMessage.success(tr('screenRuntime.executedReadBack', [result.readBack]))
+      }
     } else {
       const state = feedbackForCommandResult(result, mode)
       commandError.value = result.message || tr('screenRuntime.controlFailed')
@@ -1039,6 +1070,15 @@ usePolling(() => { if (replayMode.value) return; if (shouldRefreshScreenSnapshot
 
 onMounted(async () => {
   if (isMobileClient.value) void loadClientPolicy()
+  disposeSubscriptionState = onTagSubscriptionStateChange(({ tagId, state }) => {
+    if (state === 'denied') {
+      // 无权限测点不保留旧值，避免画面继续展示已撤销权限的数据。
+      delete values[tagId]
+      setDeniedTag(tagId, true)
+    } else {
+      setDeniedTag(tagId, false)
+    }
+  })
   disposePublished = onHubEvent('screenPublished', onScreenPublished)
   await Promise.all([draftPreview.value ? library.ensure() : undefined, loadTags(), loadDevices()])
   if (disposed) return
@@ -1063,7 +1103,7 @@ onMounted(async () => {
   window.addEventListener('pagehide', releaseAllJogs)
   window.document.addEventListener('visibilitychange', onVisibilityChange)
 })
-onBeforeUnmount(() => { releaseAllJogs(); window.clearTimeout(recipePollTimer); window.removeEventListener('blur', releaseAllJogs); window.removeEventListener('pagehide', releaseAllJogs); window.document.removeEventListener('visibilitychange', onVisibilityChange); resizeObserver?.disconnect(); detachPinch?.(); detachScroll?.(); disposed = true; generation++; valueBatcher.dispose(); subscription?.dispose(); disposeReconnected?.(); disposePublished?.(); stopAuxTimers(); clearInterval(revisionTimer) })
+onBeforeUnmount(() => { releaseAllJogs(); window.clearTimeout(recipePollTimer); window.removeEventListener('blur', releaseAllJogs); window.removeEventListener('pagehide', releaseAllJogs); window.document.removeEventListener('visibilitychange', onVisibilityChange); resizeObserver?.disconnect(); detachPinch?.(); detachScroll?.(); disposed = true; generation++; valueBatcher.dispose(); subscription?.dispose(); disposeReconnected?.(); disposePublished?.(); disposeSubscriptionState?.(); stopAuxTimers(); clearInterval(revisionTimer) })
 </script>
 
 <style scoped>

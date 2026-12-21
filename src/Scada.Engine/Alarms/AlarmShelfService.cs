@@ -117,6 +117,7 @@ public sealed class AlarmShelfService
                 if (!decision.Allowed) continue;
                 alarm.Shelved = false;
                 runtime.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "unshelve", Note = note });
+                await AlarmEventOutboxWriter.AddAsync(runtime, alarm, "unshelve", now, ct);
                 notify.Add(alarm);
             }
             await db.SaveChangesAsync(ct);

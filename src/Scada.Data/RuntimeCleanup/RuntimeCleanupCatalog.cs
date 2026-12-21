@@ -34,6 +34,8 @@ public static class RuntimeCleanupCatalog
         Retain<AlarmRollupState>("预聚合游标随库保留。"),
         Retain<AlarmNotificationLog>("通知发送记录。"),
         Retain<NotificationOutbox>("发件箱与失败重试记录。"),
+        Retain<AlarmEventOutbox>("报警事件发件箱：逻辑事件与处理状态留痕，不随配置删除清理。"),
+        Retain<EscalationScanState>("报警升级扫描跨轮次游标，重启/接管后从游标继续扫描。"),
         Retain<GatewayInboxBatch>("网关收件批次。"),
         Retain<KioskMonitorSession>("看板监控会话按过期时间自行清理，不随配置删除。"),
         Retain<LocalControlCommand>("本机控制命令留痕，接管核对仍要读取。"),

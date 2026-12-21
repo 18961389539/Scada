@@ -45,7 +45,8 @@ async function prepare(page: Page, request: APIRequestContext) {
   })
   let socket: WebSocketRoute | undefined
   const subscriptionGate = { hold: false }
-  const pendingSubscriptions: string[] = []
+  const denyTags = new Set<number>()
+  const pendingSubscriptions: { invocationId: string; ids: number[] }[] = []
   const hubCalls: { target: string; arguments: number[][] }[] = []
   await page.routeWebSocket(/\/hubs\/realtime(?:\?|$)/, ws => {
     socket = ws
@@ -55,18 +56,22 @@ async function prepare(page: Page, request: APIRequestContext) {
         if (frame.protocol) ws.send('{}\x1e')
         else if (frame.type === 1 && frame.invocationId) {
           hubCalls.push(frame)
-          if (frame.target === 'Subscribe' && subscriptionGate.hold) pendingSubscriptions.push(frame.invocationId)
-          else ws.send(JSON.stringify({ type: 3, invocationId: frame.invocationId }) + '\x1e')
+          if (frame.target === 'Subscribe' && subscriptionGate.hold) pendingSubscriptions.push({ invocationId: frame.invocationId, ids: frame.arguments?.[0] ?? [] })
+          else ws.send(JSON.stringify({
+            type: 3, invocationId: frame.invocationId,
+            ...(frame.target === 'Subscribe' ? { result: (frame.arguments?.[0] ?? []).filter((id: number) => !denyTags.has(id)) } : {})
+          }) + '\x1e')
         }
       }
     })
   })
   return {
-    queries,
+    queries, denyTags,
     subscriptionGate, pendingSubscriptions, hubCalls,
     releaseSubscriptions() {
       subscriptionGate.hold = false
-      for (const invocationId of pendingSubscriptions.splice(0)) socket?.send(JSON.stringify({ type: 3, invocationId }) + '\x1e')
+      for (const pending of pendingSubscriptions.splice(0))
+        socket?.send(JSON.stringify({ type: 3, invocationId: pending.invocationId, result: pending.ids.filter(id => !denyTags.has(id)) }) + '\x1e')
     },
     push(value: number, ts: number) {
       if (!socket) throw new Error('Realtime socket is not connected')
@@ -80,6 +85,38 @@ async function realtimeReady(page: Page): Promise<void> {
   await expect(page.locator('[data-test="realtime-connection"]')).toHaveText('推送已连接')
   await expect(page.getByRole('row').filter({ hasText: 'Temp A' }).locator('.value-strong')).toContainText('10.00')
 }
+
+test('realtime page shows denied subscription state and recovers after permission refresh', async ({ page, request }) => {
+  const monitor = await prepare(page, request)
+  monitor.denyTags.add(912)
+  await page.goto('/realtime')
+  await expect(page.locator('[data-test="realtime-connection"]')).toHaveText('推送已连接')
+  const rowA = page.getByRole('row').filter({ hasText: 'Temp A' })
+  const rowB = page.getByRole('row').filter({ hasText: 'Temp B' })
+  await expect(rowA.locator('.value-strong')).toContainText('10.00')
+  await expect(rowB.locator('[data-test="realtime-quality-denied"]')).toHaveText('无权限')
+  await expect(rowB.locator('[data-test="realtime-subscription-denied"]')).toHaveText('无权限')
+  await expect(rowB.locator('.value-strong')).toContainText('--')
+
+  const diagnostics = () => page.evaluate(() => (window as unknown as {
+    __scadaHubDiagnostics?: () => Record<string, unknown>
+  }).__scadaHubDiagnostics?.())
+  await expect.poll(diagnostics).toMatchObject({
+    requestedSubscriptionCount: 2, pendingSubscriptionCount: 0,
+    serverSubscribedCount: 1, deniedSubscriptionCount: 1, deniedTagIds: [912]
+  })
+
+  // 权限恢复后，用户刷新触发重新申请，页面状态与实际订阅恢复一致。
+  monitor.denyTags.delete(912)
+  await page.locator('[data-test="snapshot-refresh"]').click()
+  await expect(rowB.locator('[data-test="realtime-quality-denied"]')).toHaveCount(0)
+  await expect(rowB.locator('[data-test="realtime-subscription-denied"]')).toHaveCount(0)
+  await expect(rowB.locator('.value-strong')).toContainText('10.00')
+  await expect.poll(diagnostics).toMatchObject({
+    requestedSubscriptionCount: 2, pendingSubscriptionCount: 0,
+    serverSubscribedCount: 2, deniedSubscriptionCount: 0, deniedTagIds: []
+  })
+})
 
 async function prepareRuntime(page: Page, request: APIRequestContext) {
   const monitor = await prepare(page, request)

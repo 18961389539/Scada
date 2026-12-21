@@ -63,6 +63,7 @@ const gapPriority: Record<HistoryGapKind, number> = {
   Rejected: 0,
   Disconnected: 0.5,
   SpoolDropped: 1,
+  Quarantined: 1.5,
   BadQuality: 2,
   Simulated: 3,
   Missing: 4

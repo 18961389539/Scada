@@ -30,15 +30,26 @@ public static partial class EngineServiceCollectionExtensions
             var path = Path.Combine(s.HistoryRoot, HistoryLossLog.FileName);
             return new HistoryLossLog(path, () => DateTimeOffset.UtcNow.AddMonths(-Math.Max(s.HistoryRetentionMonths, 1)).ToUnixTimeMilliseconds());
         });
+        services.AddSingleton(sp =>
+        {
+            var s = sp.GetRequiredService<IOptions<ScadaSettings>>().Value;
+            Directory.CreateDirectory(s.HistoryRoot);
+            return new HistoryQuarantineStore(s.HistoryRoot);
+        });
         services.AddSingleton<HistoryQueryService>();
         services.AddSingleton<TrendDriftService>();
         services.AddSingleton(sp =>
         {
             var s = sp.GetRequiredService<IOptions<ScadaSettings>>().Value;
             return new HistorySpool(s.HistoryRoot, s.HistorySpoolMaxBytes, s.HistorySpoolSegmentBytes,
-                s.HistorySpoolMinFreeMb, s.HistorySpoolDropOldestOnFull, lossLog: sp.GetRequiredService<HistoryLossLog>());
+                s.HistorySpoolMinFreeMb, s.HistorySpoolDropOldestOnFull,
+                lossLog: sp.GetRequiredService<HistoryLossLog>(),
+                quarantine: sp.GetRequiredService<HistoryQuarantineStore>(),
+                maxBatchBytes: Math.Max(256, s.HistorySpoolMaxBatchBytes),
+                logger: sp.GetService<ILogger<HistorySpool>>());
         });
         services.AddSingleton<HistoryWriterService>();
+        services.AddSingleton<HistoryQuarantineService>();
         return services;
     }
 }

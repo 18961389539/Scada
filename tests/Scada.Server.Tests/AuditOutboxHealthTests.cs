@@ -65,6 +65,47 @@ public sealed class AuditOutboxHealthTests
     }
 
     [Fact]
+    public void WarnsWhileUnresolvedCorruptRecordsRemainInQuarantine()
+    {
+        var now = Scada.Core.Models.ScadaTime.NowMs();
+        var state = new AuditOutboxHealthState();
+        var health = new AuditOutboxHealth(state);
+        state.RecordSuccess(now);
+        Assert.Empty(health.HealthWarnings());
+
+        state.RecordDeadLetters(3, now - 7 * 60_000);
+        var warning = Assert.Single(health.HealthWarnings());
+        Assert.Equal(AuditOutboxHealth.DeadLetterWarningCode, warning.Code);
+        Assert.Contains("3 条", warning.Message);
+        Assert.Contains("隔离区", warning.Message);
+        Assert.Contains("7 分钟前", warning.Message);
+
+        // 投递恢复正常、连续失败清零后，隔离区里的损坏记录仍未处理，告警不能随之消失。
+        state.RecordSuccess(now + 1_000);
+        Assert.Single(health.HealthWarnings());
+
+        state.RecordDeadLetters(0, 0);
+        Assert.Empty(health.HealthWarnings());
+        Assert.Equal(0, state.Snapshot().DeadLetterCount);
+        Assert.Equal(0, state.Snapshot().OldestDeadLetterTs);
+    }
+
+    [Fact]
+    public void DeliveryFailureAndUnresolvedDeadLettersAreReportedSeparately()
+    {
+        var now = Scada.Core.Models.ScadaTime.NowMs();
+        var state = new AuditOutboxHealthState();
+        state.RecordFailure(now, "database is locked");
+        state.RecordFailure(now, "database is locked");
+        state.RecordDeadLetters(1, now);
+
+        var warnings = new AuditOutboxHealth(state).HealthWarnings().ToArray();
+        Assert.Equal(2, warnings.Length);
+        Assert.Contains(warnings, x => x.Code == AuditOutboxHealth.FailedWarningCode);
+        Assert.Contains(warnings, x => x.Code == AuditOutboxHealth.DeadLetterWarningCode);
+    }
+
+    [Fact]
     public void TruncatesLongErrorsSoTheWarningStaysReadable()
     {
         var state = new AuditOutboxHealthState();

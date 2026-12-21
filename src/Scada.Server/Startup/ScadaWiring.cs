@@ -86,5 +86,7 @@ internal static class ScadaWiring
         // 审计发件箱投递健康：连续投不出去时在看板上告警，避免审计静默积压。
         services.AddSingleton<Scada.Server.Health.AuditOutboxHealth>();
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Health.AuditOutboxHealth>());
+        // 统一运行健康中心：十个模块探针 + 聚合服务。
+        services.AddScadaSystemHealthOverview();
     }
 }

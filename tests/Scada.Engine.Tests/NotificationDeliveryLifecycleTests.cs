@@ -13,6 +13,7 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
+using Scada.Engine.Alarms;
 using Scada.Engine.Notifications;
 
 namespace Scada.Engine.Tests;
@@ -231,7 +232,480 @@ public class NotificationDeliveryLifecycleTests
         }
     }
 
+    // ---- 报警事件持久化与故障注入验收 ----
+
+    [Fact]
+    public async Task ExitBeforeAlarmTransactionCommitProducesNoOrphanNotification()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var ts = clock.ToUnixTimeMilliseconds();
+
+        await using (var db = runtime.CreateDbContext())
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            var alarm = new AlarmEvent { TagId = 1, Level = AlarmLevel.Warning, StartTs = ts, Message = "尚未提交的报警" };
+            db.AlarmEvents.Add(alarm);
+            await AlarmEventOutboxWriter.AddAsync(db, alarm, "raise", ts);
+            await db.SaveChangesAsync();
+            await tx.RollbackAsync(); // 模拟事务提交前进程退出/回滚
+        }
+
+        var sender = new ToggleSender(NotificationChannelType.Email);
+        var dispatcher = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(0, await dispatcher.ProcessEventOutboxAsync());
+        await using (var db = runtime.CreateDbContext())
+        {
+            Assert.Equal(0, await db.AlarmEvents.CountAsync());
+            Assert.Equal(0, await db.AlarmEventOutbox.CountAsync());
+            Assert.Equal(0, await db.NotificationOutbox.CountAsync());
+        }
+        Assert.Equal(0, sender.SuccessCalls);
+    }
+
+    [Fact]
+    public async Task ExitRightAfterAlarmCommitRecoversNotificationAfterRestart()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = DateTimeOffset.UtcNow;
+        var ts = clock.ToUnixTimeMilliseconds();
+
+        // 通知调用模拟进程在报警事务提交后立即退出：抛异常也不能影响已提交的报警与事件行。
+        var sink = new AlarmSink(runtime, new ThrowingNotifier(), NullLogger<AlarmSink>.Instance);
+        var alarmId = await sink.RaiseDeviceOfflineAsync(new Device { Id = 1, Name = "泵A" }, "通信超时", ts);
+        clock = DateTimeOffset.FromUnixTimeMilliseconds(ScadaTime.NowMs() + 1000);
+
+        string eventId;
+        await using (var db = runtime.CreateDbContext())
+        {
+            var evt = await db.AlarmEventOutbox.SingleAsync();
+            eventId = evt.EventId;
+            Assert.Equal(alarmId, evt.AlarmEventId);
+            Assert.Equal("raise", evt.Action);
+            Assert.True(evt.CreatedTs > 0);
+            Assert.Equal(AlarmEventOutboxStatus.Pending, evt.Status);
+            Assert.Equal(1, evt.EventVersion);
+            Assert.Equal(0, evt.Attempts);
+            Assert.Null(evt.ProcessedTs);
+            Assert.Null(evt.LastError);
+            Assert.Equal(0, await db.NotificationOutbox.CountAsync());
+        }
+
+        var sender = new ToggleSender(NotificationChannelType.Email);
+        var restarted = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(1, await restarted.ProcessEventOutboxAsync());
+
+        Assert.Equal(1, sender.SuccessCalls);
+        await using (var db = runtime.CreateDbContext())
+        {
+            var evt = await db.AlarmEventOutbox.SingleAsync();
+            Assert.Equal(AlarmEventOutboxStatus.Processed, evt.Status);
+            Assert.Equal(1, evt.Attempts);
+            Assert.NotNull(evt.ProcessedTs);
+            Assert.Null(evt.LastError);
+            var row = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Sent, row.Status);
+            Assert.Equal(eventId, row.SourceEventId);
+        }
+    }
+
+    [Fact]
+    public async Task ExitAfterMemoryWakeStillRecoversFromPersistedEvent()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = DateTimeOffset.UtcNow;
+        var ts = clock.ToUnixTimeMilliseconds();
+
+        // 进程内分发器未启动后台循环：PublishAlarmAsync 只写入内存唤醒信号，信号丢失后事件仍在库中。
+        var sender = new ToggleSender(NotificationChannelType.Email);
+        var notRunning = Dispatcher(factory, runtime, [sender], () => clock);
+        var sink = new AlarmSink(runtime, notRunning, NullLogger<AlarmSink>.Instance);
+        var alarmId = await sink.RaiseDeviceOfflineAsync(new Device { Id = 1, Name = "泵A" }, "通信超时", ts);
+        clock = DateTimeOffset.FromUnixTimeMilliseconds(ScadaTime.NowMs() + 1000);
+
+        await using (var db = runtime.CreateDbContext())
+        {
+            Assert.Equal(AlarmEventOutboxStatus.Pending, (await db.AlarmEventOutbox.SingleAsync()).Status);
+            Assert.Equal(0, await db.NotificationOutbox.CountAsync());
+        }
+        Assert.Equal(0, sender.SuccessCalls);
+
+        // 重启后的新实例轮询即可恢复该事件，不依赖原内存信号。
+        var restarted = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(1, await restarted.ProcessEventOutboxAsync());
+        Assert.Equal(1, sender.SuccessCalls);
+        await using (var db = runtime.CreateDbContext())
+        {
+            Assert.Equal(alarmId, (await db.NotificationOutbox.SingleAsync()).AlarmEventId);
+        }
+    }
+
+    [Fact]
+    public async Task ExitAfterNotificationOutboxWriteDoesNotDuplicateLogicalTask()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var ts = clock.ToUnixTimeMilliseconds();
+        var (alarm, evt) = await AddAlarmWithEventAsync(runtime, 1, AlarmLevel.Warning, ts, "raise", ts);
+
+        // 注入场景：NotificationOutbox 已写入，但事件尚未标记 Processed 时进程退出。
+        var key = AlarmNotificationDispatcher.DeliveryKey(alarm.Id, "raise", 1, AlarmNotificationDispatcher.SplitRecipients("ops@plant.local"));
+        await using (var db = runtime.CreateDbContext())
+        {
+            db.NotificationOutbox.Add(new NotificationOutbox
+            {
+                DedupKey = key, DeliveryKey = key, AlarmEventId = alarm.Id, RouteId = 1, ChannelId = 1, Action = "raise",
+                MaxAttempts = 5, NextAttemptTs = ts, CreatedTs = ts
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var sender = new ToggleSender(NotificationChannelType.Email);
+        var dispatcher = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(1, await dispatcher.ProcessEventOutboxAsync());
+
+        await using (var db = runtime.CreateDbContext())
+        {
+            var outbox = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Sent, outbox.Status);
+            Assert.Equal(key, outbox.DeliveryKey);
+            var processed = await db.AlarmEventOutbox.SingleAsync();
+            Assert.Equal(evt.EventId, processed.EventId);
+            Assert.Equal(AlarmEventOutboxStatus.Processed, processed.Status);
+            Assert.Null(processed.LastError);
+        }
+        Assert.Equal(1, sender.SuccessCalls);
+
+        // 再补一条同报警同动作的后续逻辑事件：路由匹配命中幂等键，不重复创建投递任务。
+        await using (var db = runtime.CreateDbContext())
+        {
+            await AlarmEventOutboxWriter.AddAsync(db, await db.AlarmEvents.SingleAsync(x => x.Id == alarm.Id), "raise", ts);
+            await db.SaveChangesAsync();
+        }
+        await dispatcher.ProcessEventOutboxAsync();
+        await using (var db = runtime.CreateDbContext())
+        {
+            Assert.Equal(1, await db.NotificationOutbox.CountAsync());
+            Assert.Equal(2, await db.AlarmEventOutbox.CountAsync());
+            Assert.Equal(2, await db.AlarmEventOutbox.CountAsync(x => x.Status == AlarmEventOutboxStatus.Processed));
+            Assert.Equal(2, (await db.AlarmEventOutbox.Select(x => x.EventVersion).ToListAsync()).Distinct().Count());
+        }
+        Assert.Equal(1, sender.SuccessCalls);
+    }
+
+    [Fact]
+    public async Task MailServerOfflineTwoHoursResumesDeliveryByRetryPolicy()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var start = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var clock = start;
+        var settings = new ScadaSettings { ShiftTimeZone = "UTC" };
+        Assert.Equal(20, settings.NotificationMaxAttempts); // 默认策略须覆盖 2 小时离线
+        var sender = new ToggleSender(NotificationChannelType.Email) { Offline = true };
+        var dispatcher = Dispatcher(factory, runtime, [sender], () => clock, settings);
+        var (alarm, _) = await AddAlarmWithEventAsync(runtime, 1, AlarmLevel.Warning, start.ToUnixTimeMilliseconds(), "raise", start.ToUnixTimeMilliseconds());
+
+        Assert.Equal(1, await dispatcher.ProcessEventOutboxAsync()); // 事件已路由进发件箱，首次投递失败进入重试
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Pending, row.Status);
+            Assert.Equal(1, row.Attempts);
+            Assert.Equal(AlarmEventOutboxStatus.Processed, (await db.AlarmEventOutbox.SingleAsync()).Status);
+        }
+
+        var outageEnd = start.AddHours(2);
+        while (clock < outageEnd)
+        {
+            long nextDue;
+            await using (var db = runtime.CreateDbContext())
+                nextDue = (await db.NotificationOutbox.AsNoTracking().SingleAsync()).NextAttemptTs;
+            var dueAt = DateTimeOffset.FromUnixTimeMilliseconds(nextDue);
+            clock = dueAt < outageEnd ? dueAt : outageEnd;
+            await dispatcher.DrainAsync();
+        }
+        Assert.True(sender.FailCalls >= 5); // 2 小时内按退避策略持续重试
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Pending, row.Status);
+            Assert.True(row.Attempts < row.MaxAttempts);
+        }
+
+        sender.Offline = false;
+        long resumeDue;
+        await using (var db = runtime.CreateDbContext())
+            resumeDue = (await db.NotificationOutbox.AsNoTracking().SingleAsync()).NextAttemptTs;
+        clock = DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(resumeDue, clock.ToUnixTimeMilliseconds()));
+        var delivered = Assert.Single(await dispatcher.DrainAsync());
+        Assert.True(delivered.Success);
+        Assert.True(delivered.Final);
+        Assert.Equal(alarm.Id, delivered.AlarmEventId);
+        Assert.Equal(1, sender.SuccessCalls);
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Sent, row.Status);
+            Assert.NotNull(row.SentTs);
+            Assert.NotNull(row.AcceptedTs);
+            Assert.False(row.OutcomeUnknown);
+        }
+    }
+
+    [Fact]
+    public async Task TenThousandConsecutiveAlarmsAreAllTraceableFromEventToDelivery()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var start = clock.ToUnixTimeMilliseconds();
+        const int total = 10_000, batchSize = 500;
+
+        for (var offset = 0; offset < total; offset += batchSize)
+        {
+            await using var db = runtime.CreateDbContext();
+            var alarms = Enumerable.Range(offset, batchSize)
+                .Select(i => new AlarmEvent { TagId = 1, Level = AlarmLevel.Warning, StartTs = start + i, Message = $"连续报警 {i}" })
+                .ToList();
+            db.AlarmEvents.AddRange(alarms);
+            await AlarmEventOutboxWriter.AddRangeAsync(db, alarms.Select(a => (a, "raise")), start, CancellationToken.None);
+            await db.SaveChangesAsync();
+        }
+
+        var sender = new CountingSender(NotificationChannelType.Email);
+        var dispatcher = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(total, await dispatcher.ProcessEventOutboxAsync());
+        // 事件处理末尾会顺带投递首批到期通知，其余保持待投递由后台循环继续发送。
+        Assert.True(sender.SuccessCalls > 0);
+
+        await using (var db = runtime.CreateDbContext())
+        {
+            var events = await db.AlarmEventOutbox.AsNoTracking().ToListAsync();
+            Assert.Equal(total, events.Count);
+            Assert.All(events, e =>
+            {
+                Assert.False(string.IsNullOrEmpty(e.EventId));
+                Assert.Equal(AlarmEventOutboxStatus.Processed, e.Status);
+                Assert.NotNull(e.ProcessedTs);
+                Assert.Equal(1, e.EventVersion);
+                Assert.Equal(1, e.Attempts);
+                Assert.Null(e.LastError);
+            });
+            Assert.Equal(total, events.Select(e => e.EventId).Distinct().Count());
+
+            var outbox = await db.NotificationOutbox.AsNoTracking().ToListAsync();
+            Assert.Equal(total, outbox.Count);
+            Assert.All(outbox, row =>
+            {
+                Assert.True(row.Status is NotificationOutboxStatus.Sent or NotificationOutboxStatus.Pending);
+                Assert.False(string.IsNullOrEmpty(row.SourceEventId));
+            });
+            var eventIds = events.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
+            Assert.All(outbox, row => Assert.Contains(row.SourceEventId!, eventIds));
+            Assert.Equal(total, outbox.Select(row => row.SourceEventId).Distinct().Count());
+        }
+
+        // 重复扫描不产生新任务。
+        var deliveredBefore = sender.SuccessCalls;
+        Assert.Equal(0, await dispatcher.ProcessEventOutboxAsync());
+        await using (var db = runtime.CreateDbContext())
+            Assert.Equal(total, await db.NotificationOutbox.CountAsync());
+        Assert.True(sender.SuccessCalls >= deliveredBefore);
+    }
+
+    [Fact]
+    public async Task StandbyTakeoverProcessesExpiredEventLeaseOnceWithoutDuplicateLogicalTask()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var ts = clock.ToUnixTimeMilliseconds();
+        var (alarm, evt) = await AddAlarmWithEventAsync(runtime, 1, AlarmLevel.Warning, ts, "raise", ts);
+
+        // 模拟主机 A 已认领事件后在处理中崩溃：事件停在 Processing 且租约过期。
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.AlarmEventOutbox.SingleAsync();
+            row.Status = AlarmEventOutboxStatus.Processing;
+            row.Attempts = 1;
+            row.LeaseUntilTs = ts - 1;
+            await db.SaveChangesAsync();
+        }
+
+        var sender = new ToggleSender(NotificationChannelType.Email);
+        var standby = Dispatcher(factory, runtime, [sender], () => clock);
+        standby.IsActive = () => false;
+        Assert.Equal(0, await standby.ProcessEventOutboxAsync()); // 备机不处理
+        Assert.Equal(0, sender.SuccessCalls);
+
+        // 主备切换：主机 B 接管，过期租约事件被继续处理且只生成一条逻辑投递。
+        var takeover = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(1, await takeover.ProcessEventOutboxAsync());
+        Assert.Equal(1, sender.SuccessCalls);
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.AlarmEventOutbox.SingleAsync();
+            Assert.Equal(AlarmEventOutboxStatus.Processed, row.Status);
+            Assert.Equal(2, row.Attempts);
+            Assert.Null(row.LeaseUntilTs);
+            Assert.Equal(evt.EventId, row.EventId);
+            var outbox = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Sent, outbox.Status);
+            Assert.Equal(alarm.Id, outbox.AlarmEventId);
+            Assert.Equal(evt.EventId, outbox.SourceEventId);
+        }
+
+        // 原主机恢复后再次扫描：事件已完成，不重复入队也不重复发送。
+        Assert.Equal(0, await takeover.ProcessEventOutboxAsync());
+        Assert.Equal(0, await standby.ProcessEventOutboxAsync());
+        await using (var db = runtime.CreateDbContext())
+            Assert.Equal(1, await db.NotificationOutbox.CountAsync());
+        Assert.Equal(1, sender.SuccessCalls);
+    }
+
+    [Fact]
+    public async Task ExpiredSendingLeaseWithoutIdempotentConfirmationMarksUnknownOutcomeAndMayDuplicate()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var ts = clock.ToUnixTimeMilliseconds();
+        var alarm = await AddAlarmAsync(runtime, 1, AlarmLevel.Warning, ts);
+        var key = AlarmNotificationDispatcher.DeliveryKey(alarm.Id, "raise", 1, AlarmNotificationDispatcher.SplitRecipients("ops@plant.local"));
+        await using (var db = runtime.CreateDbContext())
+        {
+            db.NotificationOutbox.Add(new NotificationOutbox
+            {
+                DedupKey = key, DeliveryKey = key, AlarmEventId = alarm.Id, RouteId = 1, ChannelId = 1, Action = "raise",
+                Status = NotificationOutboxStatus.Sending, Attempts = 1, MaxAttempts = 3,
+                LeaseUntilTs = ts - 1, NextAttemptTs = ts, CreatedTs = ts
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // 发送中进程崩溃后接管重试：邮件不支持幂等确认，无法确认上次是否已经发出，重试失败必须明确标记结果未知/可能重复。
+        var sender = new ToggleSender(NotificationChannelType.Email) { Offline = true };
+        var dispatcher = Dispatcher(factory, runtime, [sender], () => clock);
+        var failed = Assert.Single(await dispatcher.DrainAsync());
+        Assert.False(failed.Success);
+        Assert.Equal(2, failed.Attempt);
+        Assert.True(failed.OutcomeUnknown);
+        Assert.True(failed.MayDuplicate);
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Pending, row.Status);
+            Assert.True(row.OutcomeUnknown);
+            Assert.True(row.MayDuplicate);
+        }
+
+        sender.Offline = false;
+        clock = DateTimeOffset.FromUnixTimeMilliseconds(ts + 60_000);
+        var delivered = Assert.Single(await dispatcher.DrainAsync());
+        Assert.True(delivered.Success);
+        Assert.Equal(3, delivered.Attempt);
+        Assert.False(delivered.OutcomeUnknown);
+        Assert.True(delivered.MayDuplicate);
+        await using (var db = runtime.CreateDbContext())
+        {
+            var row = await db.NotificationOutbox.SingleAsync();
+            Assert.Equal(NotificationOutboxStatus.Sent, row.Status);
+            Assert.False(row.OutcomeUnknown);
+            Assert.True(row.MayDuplicate);
+            Assert.Equal(NotificationDeliveryStage.Accepted, NotificationDeliveryStage.Of(row));
+            var notes = await db.AlarmActivities.Where(x => x.AlarmEventId == alarm.Id).Select(x => x.Note!).ToListAsync();
+            Assert.Contains(notes, n => n.Contains("上次结果未知") && n.Contains("可能重复"));
+        }
+    }
+
+    [Fact]
+    public async Task RaiseAndRecoverEventsPersistWithAlarmTransactionAndKeepIncreasingVersions()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync();
+        var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SetupEmailRouteAsync(factory);
+        var clock = DateTimeOffset.UtcNow;
+        var ts = clock.ToUnixTimeMilliseconds();
+        var sink = new AlarmSink(runtime, new NullAlarmNotifier(), NullLogger<AlarmSink>.Instance);
+
+        var alarmId = await sink.RaiseDeviceOfflineAsync(new Device { Id = 1, Name = "泵A" }, "通信超时", ts);
+        await sink.RecoverDeviceOfflineAsync(alarmId, ts + 1000);
+        clock = DateTimeOffset.FromUnixTimeMilliseconds(ScadaTime.NowMs() + 1000);
+
+        await using (var db = runtime.CreateDbContext())
+        {
+            var events = await db.AlarmEventOutbox.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
+            Assert.Equal(2, events.Count);
+            Assert.Equal(["raise", "recover"], events.Select(x => x.Action).ToArray());
+            Assert.Equal([1, 2], events.Select(x => x.EventVersion).ToArray());
+            Assert.Equal(2, events.Select(x => x.EventId).Distinct().Count());
+            Assert.All(events, e => Assert.Equal(alarmId, e.AlarmEventId));
+            Assert.NotNull((await db.AlarmEvents.SingleAsync(x => x.Id == alarmId)).EndTs);
+        }
+
+        var sender = new ToggleSender(NotificationChannelType.Email);
+        var dispatcher = Dispatcher(factory, runtime, [sender], () => clock);
+        Assert.Equal(2, await dispatcher.ProcessEventOutboxAsync());
+        await using (var db = runtime.CreateDbContext())
+        {
+            var events = await db.AlarmEventOutbox.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
+            var rows = await db.NotificationOutbox.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
+            Assert.Equal(["raise", "recover"], rows.Select(x => x.Action).ToArray());
+            Assert.Equal(events[0].EventId, rows[0].SourceEventId);
+            Assert.Equal(events[1].EventId, rows[1].SourceEventId);
+            Assert.All(rows, row => Assert.Equal(NotificationOutboxStatus.Sent, row.Status));
+        }
+        Assert.Equal(2, sender.SuccessCalls);
+    }
+
     // ---- helpers ----
+
+    private static async Task SetupEmailRouteAsync(Factory factory)
+    {
+        await using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        db.Areas.Add(new Area { Id = 2, Name = "A车间" });
+        db.NotificationChannels.Add(new NotificationChannel { Id = 1, Name = "邮件", Type = NotificationChannelType.Email, SettingsJson = "{}" });
+        db.NotificationRoutes.Add(new NotificationRoute
+        {
+            Id = 1, Name = "A区运维", ChannelId = 1, AreaId = 2, MinLevel = AlarmLevel.Info,
+            OnRaise = true, OnRecover = true, Recipients = "ops@plant.local"
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<(AlarmEvent Alarm, AlarmEventOutbox Event)> AddAlarmWithEventAsync(
+        IDbContextFactory<RuntimeDbContext> runtime, int tagId, AlarmLevel level, long start, string action, long createdTs)
+    {
+        await using var db = runtime.CreateDbContext();
+        var alarm = new AlarmEvent { TagId = tagId, Level = level, StartTs = start, Message = $"测点{tagId}报警" };
+        db.AlarmEvents.Add(alarm);
+        await AlarmEventOutboxWriter.AddAsync(db, alarm, action, createdTs);
+        await db.SaveChangesAsync();
+        return (alarm, await db.AlarmEventOutbox.SingleAsync());
+    }
 
     private static AlarmNotificationDispatcher Dispatcher(Factory factory, IDbContextFactory<RuntimeDbContext> runtime, IEnumerable<INotificationSender> senders, Func<DateTimeOffset> clock, ScadaSettings? settings = null) => new(
         factory, runtime,
@@ -267,6 +741,43 @@ public class NotificationDeliveryLifecycleTests
             if (FailFirst && Calls.Count == 1) throw new InvalidOperationException("模拟渠道故障");
             return Task.CompletedTask;
         }
+    }
+
+    // 可切换在线/离线状态的邮件发送器：离线时模拟 SMTP 明确拒绝（非结果未知），用于长时间故障与恢复测试。
+    private sealed class ToggleSender(NotificationChannelType type) : INotificationSender
+    {
+        public NotificationChannelType Type => type;
+        public bool Offline { get; set; }
+        public int SuccessCalls;
+        public int FailCalls;
+        public Task SendAsync(NotificationChannelSettings settings, string? secret, IReadOnlyList<string> recipients, NotificationMessage message, CancellationToken ct)
+        {
+            if (Offline)
+            {
+                Interlocked.Increment(ref FailCalls);
+                throw new InvalidOperationException("模拟邮件服务器离线");
+            }
+            Interlocked.Increment(ref SuccessCalls);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CountingSender(NotificationChannelType type) : INotificationSender
+    {
+        public NotificationChannelType Type => type;
+        public int SuccessCalls;
+        public Task SendAsync(NotificationChannelSettings settings, string? secret, IReadOnlyList<string> recipients, NotificationMessage message, CancellationToken ct)
+        {
+            Interlocked.Increment(ref SuccessCalls);
+            return Task.CompletedTask;
+        }
+    }
+
+    // 模拟通知阶段进程退出/通道整体不可用：报警已提交后调用通知直接抛异常。
+    private sealed class ThrowingNotifier : IAlarmNotifier
+    {
+        public Task PublishAlarmAsync(AlarmEvent alarm, string action, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("模拟通知前进程退出");
     }
 
     // 模拟“服务商已接收但应答超时”：第一次请求记录幂等键后挂起到取消；第二次按 Idempotency-Key 去重。

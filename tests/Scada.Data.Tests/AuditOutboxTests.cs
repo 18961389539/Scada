@@ -280,11 +280,348 @@ public sealed class AuditOutboxTests
         Assert.Equal(0, cleared.OldestPendingTs);
     }
 
+    [Fact]
+    public async Task DrainDeliversHundredNormalRecordsWithoutQuarantine()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        var rows = Enumerable.Range(0, 100)
+            .Select(i => (Id: (long)(1001 + i), Payload: Payload($"测试：正常记录 {i}")))
+            .ToArray();
+        await InsertOutboxBatchAsync(provider, rows);
+
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+
+        await using var runtime = await RuntimeAsync(provider);
+        Assert.Equal(100, await runtime.OperationLogs.CountAsync());
+        Assert.Equal(100, await runtime.OperationLogs.Select(x => x.SourceId).Distinct().CountAsync());
+        await using var config = await ConfigAsync(provider);
+        Assert.Equal(0, await config.AuditOutbox.CountAsync());
+        Assert.Equal(0, await config.AuditDeadLetters.CountAsync());
+        var snapshot = provider.GetRequiredService<AuditOutboxHealthState>().Snapshot();
+        Assert.Equal(0, snapshot.DeadLetterCount);
+        Assert.Equal(0, snapshot.PendingCount);
+    }
+
+    [Fact]
+    public async Task MixedBatchDeliversValidRecordsAndQuarantinesTheCorruptOne()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        var rows = Enumerable.Range(0, 99)
+            .Select(i => (Id: (long)(2001 + i), Payload: Payload($"测试：正常记录 {i}")))
+            .Append((Id: 2100L, Payload: "{ this is not valid json"))
+            .ToArray();
+        await InsertOutboxBatchAsync(provider, rows);
+
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+
+        await using var runtime = await RuntimeAsync(provider);
+        Assert.Equal(99, await runtime.OperationLogs.CountAsync());
+        Assert.DoesNotContain(await runtime.OperationLogs.Select(x => x.SourceId).ToListAsync(), id => id == 2100);
+
+        await using var config = await ConfigAsync(provider);
+        Assert.Equal(0, await config.AuditOutbox.CountAsync());
+        var letter = await config.AuditDeadLetters.AsNoTracking().SingleAsync();
+        Assert.Equal(2100, letter.SourceId);
+        // 原始损坏载荷必须原样保留，供管理员修复与追溯。
+        Assert.Equal("{ this is not valid json", letter.Payload);
+        Assert.False(string.IsNullOrWhiteSpace(letter.ErrorMessage));
+        Assert.True(letter.FailedTs > 0);
+        Assert.Equal(0, letter.RetryCount);
+        Assert.False(letter.Resolved);
+        Assert.Null(letter.ResolvedTs);
+
+        var snapshot = provider.GetRequiredService<AuditOutboxHealthState>().Snapshot();
+        Assert.Equal(1, snapshot.DeadLetterCount);
+        Assert.Equal(letter.FailedTs, snapshot.OldestDeadLetterTs);
+        Assert.Equal(0, snapshot.ConsecutiveFailures);
+    }
+
+    [Fact]
+    public async Task AllCorruptBatchQuarantinesEveryRecordAndBackgroundKeepsRunning()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        var corrupt = Enumerable.Range(0, 100)
+            .Select(i => (Id: (long)(3001 + i), Payload: i % 2 == 0 ? "{ broken" : "null"))
+            .ToArray();
+        await InsertOutboxBatchAsync(provider, corrupt);
+
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        var state = provider.GetRequiredService<AuditOutboxHealthState>();
+        // 全批损坏也必须成功收口为“已隔离”，不能抛异常或把后台任务卡死。
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+
+        await using (var config = await ConfigAsync(provider))
+        {
+            Assert.Equal(0, await config.AuditOutbox.CountAsync());
+            var letters = await config.AuditDeadLetters.AsNoTracking().OrderBy(x => x.SourceId).ToListAsync();
+            Assert.Equal(100, letters.Count);
+            Assert.Equal(corrupt.Select(x => x.Id), letters.Select(x => x.SourceId));
+            Assert.All(letters, x =>
+            {
+                Assert.False(x.Resolved);
+                Assert.True(x.FailedTs > 0);
+                Assert.False(string.IsNullOrWhiteSpace(x.ErrorMessage));
+            });
+        }
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(0, await runtime.OperationLogs.CountAsync());
+        }
+        Assert.Equal(100, state.Snapshot().DeadLetterCount);
+
+        // 后台下一轮仍能正常处理新来的有效记录。
+        await InsertOutboxAsync(provider, 3101, Payload("测试：隔离后继续投递"));
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(1, await runtime.OperationLogs.CountAsync(x => x.Action == "测试：隔离后继续投递"));
+        }
+        Assert.Equal(100, state.Snapshot().DeadLetterCount);
+        Assert.Equal(0, state.Snapshot().PendingCount);
+    }
+
+    [Fact]
+    public async Task QuarantineWriteFailureKeepsOriginalOutboxRowsForRetry()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        await InsertOutboxBatchAsync(provider,
+            (4001, Payload("测试：隔离失败保留-1")),
+            (4002, Payload("测试：隔离失败保留-2")),
+            (4003, "{ broken payload"));
+        await using (var config = await ConfigAsync(provider))
+        {
+            // 模拟隔离区写入失败（磁盘/约束/触发器）：隔离 INSERT 中止时，同一事务里的删行也必须回滚。
+            await config.Database.ExecuteSqlRawAsync(
+                "CREATE TRIGGER block_audit_dead_letter BEFORE INSERT ON AuditDeadLetter BEGIN SELECT RAISE(ABORT, 'quarantine blocked'); END;");
+        }
+
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        var state = provider.GetRequiredService<AuditOutboxHealthState>();
+        Assert.False(await drainer.DrainAsync(200, 5, CancellationToken.None));
+
+        await using (var config = await ConfigAsync(provider))
+        {
+            // 三条原始发件箱记录一条都不能少，包括已经投递成功的有效记录（靠 SourceId 查重，重复投递安全）。
+            Assert.Equal(3, await config.AuditOutbox.CountAsync());
+            Assert.Equal(0, await config.AuditDeadLetters.CountAsync());
+            await config.Database.ExecuteSqlRawAsync("DROP TRIGGER block_audit_dead_letter");
+            await config.Database.ExecuteSqlRawAsync("UPDATE AuditOutbox SET NextAttemptTs = 0, Attempts = 0, LastError = NULL");
+        }
+
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(2, await runtime.OperationLogs.CountAsync());
+            Assert.Equal(2, await runtime.OperationLogs.Select(x => x.Action).Distinct().CountAsync());
+        }
+        await using (var config = await ConfigAsync(provider))
+        {
+            Assert.Equal(0, await config.AuditOutbox.CountAsync());
+            var letter = await config.AuditDeadLetters.AsNoTracking().SingleAsync();
+            Assert.Equal(4003, letter.SourceId);
+        }
+        Assert.Equal(1, state.Snapshot().DeadLetterCount);
+        Assert.Equal(0, state.Snapshot().ConsecutiveFailures);
+    }
+
+    [Fact]
+    public async Task CrashAfterRuntimeWriteThenRestartDoesNotDuplicateOperationLogs()
+    {
+        using var root = new TempRoot();
+        var configPath = root.Path("scada.db");
+        var runtimePath = root.Path("runtime.db");
+        await using (var first = Build(configPath, runtimePath, migrateRuntime: true))
+        {
+            await InsertOutboxBatchAsync(first,
+                (5001, Payload("测试：重启补投-1")),
+                (5002, Payload("测试：重启补投-2")),
+                (5003, Payload("测试：重启补投-3")));
+            // 模拟“运行库已写入 5002，但删发件箱行前进程退出”。
+            await using var runtime = await RuntimeAsync(first);
+            runtime.OperationLogs.Add(new OperationLog
+            {
+                UserName = "system", Ts = 1, Action = "测试：重启前已写入", Result = "成功",
+                TargetType = "Device", TargetId = "9", SourceId = 5002
+            });
+            await runtime.SaveChangesAsync();
+        }
+
+        // 重启：新的进程/服务容器接管同一组数据库文件。
+        await using var second = Build(configPath, runtimePath, migrateRuntime: true);
+        var drainer = second.GetRequiredService<AuditOutboxDrainer>();
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+
+        await using var verifyRuntime = await RuntimeAsync(second);
+        Assert.Equal(3, await verifyRuntime.OperationLogs.CountAsync());
+        var sourceIds = await verifyRuntime.OperationLogs.Select(x => x.SourceId).OrderBy(x => x).ToListAsync();
+        Assert.Equal(new long?[] { 5001, 5002, 5003 }, sourceIds);
+        await using var verifyConfig = await ConfigAsync(second);
+        Assert.Equal(0, await verifyConfig.AuditOutbox.CountAsync());
+        Assert.Equal(0, await verifyConfig.AuditDeadLetters.CountAsync());
+    }
+
+    [Fact]
+    public async Task RepairedDeadLetterReplayWritesExactlyOneLogPerRecord()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        await InsertOutboxBatchAsync(provider,
+            (6001, "{ broken one"),
+            (6002, "{ broken two"));
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+
+        var service = provider.GetRequiredService<AuditDeadLetterService>();
+        List<AuditDeadLetter> letters;
+        await using (var config = await ConfigAsync(provider))
+        {
+            letters = await config.AuditDeadLetters.AsNoTracking().OrderBy(x => x.SourceId).ToListAsync();
+        }
+        Assert.Equal(2, letters.Count);
+
+        var firstPayload = Payload("测试：修复后重放-1");
+        Assert.Equal(AuditDeadLetterReplayOutcome.Replayed,
+            (await service.ReplayAsync(letters[0].Id, firstPayload, CancellationToken.None)).Outcome);
+        // 重复点击重放：已处理，不再生成第二条日志。
+        Assert.Equal(AuditDeadLetterReplayOutcome.AlreadyResolved,
+            (await service.ReplayAsync(letters[0].Id, firstPayload, CancellationToken.None)).Outcome);
+
+        var secondPayload = Payload("测试：修复后重放-2");
+        Assert.Equal(AuditDeadLetterReplayOutcome.Replayed,
+            (await service.ReplayAsync(letters[1].Id, secondPayload, CancellationToken.None)).Outcome);
+        // 模拟“日志已写入运行库，但标记隔离记录已处理前进程退出”：把处理标记改回未处理后再重放一次。
+        // 运行库已有同 SourceId 的日志，不得再写第二条，但要把隔离记录重新标记为已处理。
+        await using (var config = await ConfigAsync(provider))
+        {
+            await config.Database.ExecuteSqlRawAsync(
+                "UPDATE AuditDeadLetter SET Resolved = 0, ResolvedTs = NULL WHERE SourceId = 6002");
+        }
+        Assert.Equal(AuditDeadLetterReplayOutcome.Replayed,
+            (await service.ReplayAsync(letters[1].Id, secondPayload, CancellationToken.None)).Outcome);
+        Assert.Equal(AuditDeadLetterReplayOutcome.AlreadyResolved,
+            (await service.ReplayAsync(letters[1].Id, secondPayload, CancellationToken.None)).Outcome);
+
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(2, await runtime.OperationLogs.CountAsync());
+            var bySource = await runtime.OperationLogs.AsNoTracking().OrderBy(x => x.SourceId).ToListAsync();
+            Assert.Equal(new long?[] { 6001, 6002 }, bySource.Select(x => x.SourceId));
+            Assert.Equal("测试：修复后重放-1", bySource[0].Action);
+            Assert.Equal("测试：修复后重放-2", bySource[1].Action);
+        }
+        await using (var config = await ConfigAsync(provider))
+        {
+            var resolved = await config.AuditDeadLetters.AsNoTracking().OrderBy(x => x.SourceId).ToListAsync();
+            Assert.All(resolved, x =>
+            {
+                Assert.True(x.Resolved);
+                Assert.True(x.ResolvedTs > 0);
+                Assert.True(x.RetryCount >= 1);
+            });
+            // 原始损坏载荷保留原文，不被修复载荷覆盖。
+            Assert.Equal("{ broken one", resolved[0].Payload);
+            Assert.Equal("{ broken two", resolved[1].Payload);
+        }
+        Assert.Equal(0, provider.GetRequiredService<AuditOutboxHealthState>().Snapshot().DeadLetterCount);
+    }
+
+    [Fact]
+    public async Task ReplayRejectsUnparseablePayloadAndKeepsTheLetterUnresolved()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        await InsertOutboxAsync(provider, 6100, "{ broken");
+        Assert.True(await provider.GetRequiredService<AuditOutboxDrainer>().DrainAsync(50, 5, CancellationToken.None));
+
+        var service = provider.GetRequiredService<AuditDeadLetterService>();
+        AuditDeadLetter letter;
+        await using (var config = await ConfigAsync(provider))
+        {
+            letter = await config.AuditDeadLetters.AsNoTracking().SingleAsync();
+        }
+
+        var invalid = await service.ReplayAsync(letter.Id, "{ still broken", CancellationToken.None);
+        Assert.Equal(AuditDeadLetterReplayOutcome.InvalidPayload, invalid.Outcome);
+        Assert.False(string.IsNullOrWhiteSpace(invalid.Error));
+        Assert.Equal(AuditDeadLetterReplayOutcome.NotFound,
+            (await service.ReplayAsync(999_999, Payload("测试：不存在"), CancellationToken.None)).Outcome);
+
+        await using (var config = await ConfigAsync(provider))
+        {
+            var still = await config.AuditDeadLetters.AsNoTracking().SingleAsync();
+            Assert.False(still.Resolved);
+            Assert.Null(still.ResolvedTs);
+            Assert.Equal(1, still.RetryCount);
+            Assert.Equal("{ broken", still.Payload);
+        }
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(0, await runtime.OperationLogs.CountAsync());
+        }
+        Assert.Equal(1, provider.GetRequiredService<AuditOutboxHealthState>().Snapshot().DeadLetterCount);
+    }
+
+    [Fact]
+    public async Task InlineDeliverySkipsCorruptRowsAndLeavesQuarantineToBackground()
+    {
+        using var root = new TempRoot();
+        await using var provider = Build(root.Path("scada.db"), root.Path("runtime.db"), migrateRuntime: true);
+        await InsertOutboxBatchAsync(provider,
+            (7001, Payload("测试：内联正常记录")),
+            (7002, "{ broken inline"));
+
+        var drainer = provider.GetRequiredService<AuditOutboxDrainer>();
+        // 内联路径只投不删、不写配置库：不能因为一条坏载荷丢掉同批有效记录，也不能在此时删原行。
+        Assert.True(await drainer.TryDrainAsync(200, 5, CancellationToken.None));
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(1, await runtime.OperationLogs.CountAsync(x => x.Action == "测试：内联正常记录"));
+        }
+        await using (var config = await ConfigAsync(provider))
+        {
+            Assert.Equal(2, await config.AuditOutbox.CountAsync());
+            Assert.Equal(0, await config.AuditDeadLetters.CountAsync());
+        }
+
+        Assert.True(await drainer.DrainAsync(200, 5, CancellationToken.None));
+        await using (var runtime = await RuntimeAsync(provider))
+        {
+            Assert.Equal(1, await runtime.OperationLogs.CountAsync());
+        }
+        await using (var config = await ConfigAsync(provider))
+        {
+            Assert.Equal(0, await config.AuditOutbox.CountAsync());
+            var letter = await config.AuditDeadLetters.AsNoTracking().SingleAsync();
+            Assert.Equal(7002, letter.SourceId);
+        }
+    }
+
+    private static string Payload(string action) => System.Text.Json.JsonSerializer.Serialize(new OperationLog
+    {
+        UserName = "system", Ts = 1, Action = action, Result = "成功", TargetType = "Device", TargetId = "1"
+    });
+
     private static async Task InsertOutboxAsync(IServiceProvider provider, long id, string payload)
     {
         await using var config = await ConfigAsync(provider);
         await config.Database.ExecuteSqlAsync(
             $"INSERT INTO AuditOutbox (Id, CreatedTs, Payload, Attempts, NextAttemptTs) VALUES ({id}, 0, {payload}, 0, 0)");
+    }
+
+    private static async Task InsertOutboxBatchAsync(IServiceProvider provider, params (long Id, string Payload)[] rows)
+    {
+        await using var config = await ConfigAsync(provider);
+        foreach (var (id, payload) in rows)
+        {
+            await config.Database.ExecuteSqlAsync(
+                $"INSERT INTO AuditOutbox (Id, CreatedTs, Payload, Attempts, NextAttemptTs) VALUES ({id}, 0, {payload}, 0, 0)");
+        }
     }
 
     private static ServiceProvider Build(string configPath, string runtimePath, bool migrateRuntime)
@@ -299,6 +636,7 @@ public sealed class AuditOutboxTests
             .AddInterceptors(new SqlitePragmaInterceptor(fullDurability: true)));
         services.AddSingleton<AuditOutboxHealthState>();
         services.AddSingleton<AuditOutboxDrainer>();
+        services.AddSingleton<AuditDeadLetterService>();
         var provider = services.BuildServiceProvider();
 
         using (var config = provider.GetRequiredService<IDbContextFactory<ConfigDbContext>>().CreateDbContext())

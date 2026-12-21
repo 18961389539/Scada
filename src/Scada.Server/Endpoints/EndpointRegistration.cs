@@ -31,6 +31,7 @@ public static class EndpointRegistration
         root.MapCollectorDiagnosticEndpoints();
         root.MapOpcEndpoints();
         root.MapTagEndpoints();
+        root.MapTagDiagnosticsEndpoints();
         root.MapCalculatedTagEndpoints();
         root.MapCalcJobEndpoints();
         root.MapCalculationInsightEndpoints();
@@ -56,6 +57,7 @@ public static class EndpointRegistration
         root.MapTraceabilityEndpoints();
         root.MapReportEndpoints();
         root.MapLogEndpoints();
+        root.MapAuditDeadLetterEndpoints();
         root.MapUserEndpoints();
         root.MapAccessEndpoints();
         root.MapScreenEndpoints();
@@ -80,6 +82,7 @@ public static class EndpointRegistration
         }
 
         root.MapHealthEndpoints(settings);
+        root.MapSystemHealthOverviewEndpoints();
         root.MapMetricsEndpoints();
         root.MapMaintenanceEndpoints();
         Ha.HaEndpoints.MapHaEndpoints(root);

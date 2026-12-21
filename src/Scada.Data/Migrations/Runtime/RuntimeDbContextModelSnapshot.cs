@@ -153,6 +153,67 @@ namespace Scada.Data.Migrations.Runtime
                     b.ToTable("AlarmEvent", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.AlarmEventOutbox", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AlarmEventId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EventVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LeaseUntilTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("NextAttemptTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ProcessedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventId")
+                        .IsUnique();
+
+                    b.HasIndex("AlarmEventId", "EventVersion")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "LeaseUntilTs");
+
+                    b.HasIndex("Status", "NextAttemptTs");
+
+                    b.ToTable("AlarmEventOutbox", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.AlarmMonitoringGap", b =>
                 {
                     b.Property<long>("Id")
@@ -810,6 +871,49 @@ namespace Scada.Data.Migrations.Runtime
                     b.HasIndex("LineId", "StartTs");
 
                     b.ToTable("DowntimeEvent", (string)null);
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.EscalationScanState", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("LastAlarmId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastRoundCompletedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastRoundElapsedMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastRoundLongestUnscannedMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LastRoundPriorityScanned")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LastRoundScanned")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("LastStartTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("PriorityLastAlarmId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PriorityLastStartTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("PriorityUpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("UpdatedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("EscalationScanStates", (string)null);
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.GatewayArchiveCursor", b =>
@@ -1596,6 +1700,10 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<long?>("SentTs")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("SourceEventId")
+                        .HasMaxLength(80)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1603,13 +1711,15 @@ namespace Scada.Data.Migrations.Runtime
 
                     b.HasKey("Id");
 
-                    b.HasIndex("AlarmEventId");
-
                     b.HasIndex("DedupKey")
                         .IsUnique();
 
                     b.HasIndex("DeliveryKey")
                         .IsUnique();
+
+                    b.HasIndex("SourceEventId");
+
+                    b.HasIndex("AlarmEventId", "Action");
 
                     b.HasIndex("Status", "NextAttemptTs");
 
@@ -3987,6 +4097,17 @@ namespace Scada.Data.Migrations.Runtime
                 });
 
             modelBuilder.Entity("Scada.Core.Entities.AlarmActivity", b =>
+                {
+                    b.HasOne("Scada.Core.Entities.AlarmEvent", "Event")
+                        .WithMany()
+                        .HasForeignKey("AlarmEventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Event");
+                });
+
+            modelBuilder.Entity("Scada.Core.Entities.AlarmEventOutbox", b =>
                 {
                     b.HasOne("Scada.Core.Entities.AlarmEvent", "Event")
                         .WithMany()

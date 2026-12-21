@@ -50,7 +50,7 @@ type DataItem = [number, number | null]
 
 /** Only recorded acquisition/archive loss windows are confirmed gaps; heuristic Missing gaps must not break the line. */
 export function isConfirmedGap(gap: HistoryGap): boolean {
-  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected'
+  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected' || gap.kind === 'Quarantined'
 }
 
 function confirmedGapsFor(tagId: number, gaps: HistoryGap[]): HistoryGap[] {
@@ -315,6 +315,7 @@ function gapAreas(tagId: number, gaps: HistoryGap[]): LineSeriesOption['markArea
   const color = (kind: HistoryGap['kind']) => kind === 'BadQuality' ? 'rgba(200, 80, 80, 0.18)'
     : kind === 'Rejected' ? 'rgba(180, 120, 0, 0.22)'
     : kind === 'SpoolDropped' ? 'rgba(160, 60, 160, 0.18)'
+    : kind === 'Quarantined' ? 'rgba(200, 110, 30, 0.22)'
     : kind === 'Disconnected' ? 'rgba(170, 60, 30, 0.22)'
     : kind === 'Simulated' ? 'rgba(30, 120, 180, 0.18)'
     : 'rgba(120, 120, 120, 0.16)'

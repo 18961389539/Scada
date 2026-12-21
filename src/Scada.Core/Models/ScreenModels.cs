@@ -19,6 +19,9 @@ public sealed class ScreenDocument
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, ScreenStyleClass>? StyleClasses { get; set; }
     // 默认只允许站内图片或本地上传图片；启用后允许 http(s) 外链（离线大屏或不希望外发请求时保持关闭）。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? AllowExternalImages { get; set; }
+    // 画面变量：图元文本中的 ${变量名} 表达式在运行时替换为变量值（另有内置变量 date / time）。
+    // 发布前检查会校对表达式引用的变量是否已定义，旧画面不声明该字段不受影响。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? Variables { get; set; }
 }
 
 public sealed class ScreenStyleClass
@@ -172,7 +175,7 @@ public static class ScreenExpander
 
     public static ScreenDocument Expand(ScreenDocument document, Func<string, int?, HmiTemplateDefinition?> lookup)
     {
-        var result = new ScreenDocument { SchemaVersion = document.SchemaVersion, Width = document.Width, Height = document.Height, Background = document.Background, Nodes = [], AllowExternalImages = document.AllowExternalImages, SourceVersions = document.SourceVersions };
+        var result = new ScreenDocument { SchemaVersion = document.SchemaVersion, Width = document.Width, Height = document.Height, Background = document.Background, Nodes = [], AllowExternalImages = document.AllowExternalImages, StyleClasses = document.StyleClasses, Variables = document.Variables, SourceVersions = document.SourceVersions };
         foreach (var node in document.Nodes ?? [])
         {
             if (node?.Type != "template") { if (node is not null) result.Nodes.Add(node); continue; }

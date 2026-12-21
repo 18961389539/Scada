@@ -48,6 +48,8 @@ public static class DataServiceCollectionExtensions
         // 健康状态与投递器分开注册：/health 只读内存快照，不碰数据库。
         services.AddSingleton<AuditOutboxHealthState>();
         services.AddSingleton<AuditOutboxDrainer>();
+        // 隔离记录修复重放：只给系统管理/维护通道使用，隔离数据不进入普通审计查询。
+        services.AddSingleton<AuditDeadLetterService>();
         services.AddHostedService<AuditOutboxService>();
         // 跨进程配置刷新：别的宿主改了配置，本进程也能在 ConfigRefreshSeconds 内看到。
         services.AddHostedService<ConfigRefreshService>();

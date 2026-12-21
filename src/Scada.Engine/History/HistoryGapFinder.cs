@@ -74,7 +74,7 @@ public static class HistoryGapFinder
                     foreach (var window in lossList)
                     {
                         if (window.TagId is int id && id != item.TagId) continue;
-                        if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Disconnected)
+                        if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Disconnected or HistoryGapKind.Quarantined)
                             blockers.Add((Math.Max(window.From, from), Math.Min(window.To, to)));
                     }
                     var archiveLabelZero = semantics!.ArchiveMode.ToString();
@@ -144,7 +144,7 @@ public static class HistoryGapFinder
                 foreach (var window in lossList)
                 {
                     if (window.TagId is int id && id != item.TagId) continue;
-                    if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Disconnected)
+                    if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Disconnected or HistoryGapKind.Quarantined)
                         blockers.Add((Math.Max(window.From, from), Math.Min(window.To, to)));
                 }
                 if (semantics?.PriorSample is null && points[0].Ts > from)

@@ -13,6 +13,7 @@ namespace Scada.Server.Endpoints;
 public sealed record HistorySnapshotItem(int TagId, double? Value, TagQuality? Quality, long? SourceTs, string? Error, string? Text = null, bool Simulated = false);
 public sealed record HistoryRangeResponse(string Resolution, bool Downsampled, int PointLimit, IReadOnlyList<HistorySeries> Series, IReadOnlyList<HistoryGap> Gaps, IReadOnlyList<HistoryHoldEvidence>? Holds = null);
 public sealed record HistorySnapshotResponse(long Ts, int Found, IReadOnlyList<HistorySnapshotItem> Items);
+public sealed record HistoryQuarantineRepairRequest(string? Content, string? Note);
 
 public static class HistoryEndpoints
 {
@@ -222,5 +223,56 @@ public static class HistoryEndpoints
             if (toMs - fromMs > (long)TimeSpan.FromDays(31).TotalMilliseconds) return EndpointHelpers.BadRequest("趋势漂移校验区间不能超过 31 天");
             return Results.Ok(await drift.ValidateAsync(ids, fromMs, toMs, baselineHours ?? 72, recentHours ?? 24, minSamples ?? 20, cancellationToken));
         }).RequireAuthorization(AccessPolicies.View).Produces<TrendDriftValidationReport>();
+
+        // 历史暂存损坏隔离记录：查看哪一段、哪一行损坏、涉及哪些测点/时间、是否可修复及恢复状态。
+        app.MapGet("/api/history/quarantine", (string? status, HistoryQuarantineService quarantine) =>
+        {
+            try { return Results.Ok(quarantine.List(status)); }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces<HistoryQuarantineList>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .WithSummary("List quarantined history corruption records");
+
+        app.MapGet("/api/history/quarantine/{id}", (string id, HistoryQuarantineService quarantine) =>
+        {
+            try { return Results.Ok(quarantine.Get(id)); }
+            catch (KeyNotFoundException) { return ApiProblem.NotFound("未找到历史隔离记录"); }
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces<HistoryQuarantineDetail>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound)
+            .WithSummary("Get one quarantined history corruption record with raw content");
+
+        app.MapPost("/api/history/quarantine/{id}/validate", (string id, HistoryQuarantineRepairRequest? request, HistoryQuarantineService quarantine) =>
+        {
+            try { return Results.Ok(quarantine.Validate(id, request?.Content)); }
+            catch (KeyNotFoundException) { return ApiProblem.NotFound("未找到历史隔离记录"); }
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces<HistoryQuarantineValidationResult>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound)
+            .MarkReadOnlyQuery()
+            .WithSummary("Validate manually repaired content for a quarantined history record");
+
+        app.MapPost("/api/history/quarantine/{id}/reimport", async (
+            string id,
+            HistoryQuarantineRepairRequest? request,
+            HttpContext http,
+            HistoryQuarantineService quarantine,
+            CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                var result = await quarantine.ReimportAsync(id, request?.Content, http.User.GetUserName(), request?.Note, cancellationToken);
+                if (result.Ok) return Results.Ok(result);
+                if (result.Record is { RecoveryStatus: HistoryQuarantineStatus.Reimported })
+                    return ApiProblem.Conflict(result.Message, code: "already_reimported");
+                return Results.Ok(result);
+            }
+            catch (KeyNotFoundException) { return ApiProblem.NotFound("未找到历史隔离记录"); }
+        }).RequireAuthorization(AccessPolicies.GlobalSystem)
+            .Produces<HistoryQuarantineReimportResult>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+            .MarkConfigurationWrite()
+            .WithSummary("Validate and reimport manually repaired quarantined history data");
     }
 }

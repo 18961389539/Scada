@@ -27,7 +27,9 @@ public class RuntimeDbContext : DbContext
     public DbSet<AlarmRollup> AlarmRollups => Set<AlarmRollup>();
     public DbSet<AlarmRollupState> AlarmRollupStates => Set<AlarmRollupState>();
     public DbSet<AlarmNotificationLog> AlarmNotificationLogs => Set<AlarmNotificationLog>();
+    public DbSet<AlarmEventOutbox> AlarmEventOutbox => Set<AlarmEventOutbox>();
     public DbSet<NotificationOutbox> NotificationOutbox => Set<NotificationOutbox>();
+    public DbSet<EscalationScanState> EscalationScanStates => Set<EscalationScanState>();
     public DbSet<GatewayInboxBatch> GatewayInbox => Set<GatewayInboxBatch>();
     public DbSet<LocalControlCommand> LocalControlCommands => Set<LocalControlCommand>();
     public DbSet<GatewayControlCommand> GatewayCommands => Set<GatewayControlCommand>();
@@ -172,6 +174,28 @@ public class RuntimeDbContext : DbContext
             entity.HasIndex(x => new { x.RecipeDownloadId, x.Ts });
             entity.Property(x => x.UserName).HasMaxLength(100);
             entity.Property(x => x.Note).HasMaxLength(500);
+        });
+        // 报警事件发件箱内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<AlarmEventOutbox>(entity =>
+        {
+            entity.ToTable("AlarmEventOutbox");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.EventId).IsRequired().HasMaxLength(80);
+            entity.Property(x => x.Action).IsRequired().HasMaxLength(40);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(20);
+            entity.Property(x => x.LastError).HasMaxLength(500);
+            entity.HasIndex(x => x.EventId).IsUnique();
+            entity.HasIndex(x => new { x.AlarmEventId, x.EventVersion }).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.NextAttemptTs });
+            entity.HasIndex(x => new { x.Status, x.LeaseUntilTs });
+            entity.HasOne(x => x.Event).WithMany().HasForeignKey(x => x.AlarmEventId).OnDelete(DeleteBehavior.Cascade);
+        });
+        // 报警升级扫描游标内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<EscalationScanState>(entity =>
+        {
+            entity.ToTable("EscalationScanStates");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
         });
         // 报警监控缺口内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
         modelBuilder.Entity<AlarmMonitoringGap>(entity =>

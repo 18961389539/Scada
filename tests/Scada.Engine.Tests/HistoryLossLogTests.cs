@@ -52,6 +52,36 @@ public class HistoryLossLogTests
     }
 
     [Fact]
+    public void QuarantinedWindowsPersistDeduplicateAndResolveByRecordId()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "scada-loss-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, HistoryLossLog.FileName);
+        try
+        {
+            var log = new HistoryLossLog(path, () => 0);
+            log.Record(HistoryGapKind.Quarantined, 4_000, 4_000, 4, "[q:abc123] 第 2 行损坏，丢失样本数未知");
+            log.Record(HistoryGapKind.Quarantined, 4_000, 4_001, 4, "[q:abc123] 第 2 行损坏，丢失样本数未知");
+            log.Record(HistoryGapKind.Quarantined, 6_000, 6_000, 5, "[q:def456] 第 3 行损坏，丢失样本数未知");
+            Assert.Equal(2, log.Snapshot().Count(x => x.Kind == HistoryGapKind.Quarantined));
+            Assert.DoesNotContain(log.DetailedSnapshot(), x => x.Kind == HistoryGapKind.Quarantined && x.Count is not null);
+
+            var reloaded = new HistoryLossLog(path, () => 0);
+            Assert.Equal(2, reloaded.Snapshot().Count(x => x.Kind == HistoryGapKind.Quarantined));
+            Assert.True(reloaded.ResolveQuarantine("abc123"));
+            Assert.Single(reloaded.Snapshot(), x => x.Kind == HistoryGapKind.Quarantined);
+            Assert.Equal(5, reloaded.Snapshot().Single(x => x.Kind == HistoryGapKind.Quarantined).TagId);
+            Assert.False(reloaded.ResolveQuarantine("missing"));
+            var afterResolve = new HistoryLossLog(path, () => 0);
+            Assert.Single(afterResolve.Snapshot());
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
     public void MergeFromFileUnionsOverlappingWindows()
     {
         var dir = Path.Combine(Path.GetTempPath(), "scada-loss-" + Guid.NewGuid().ToString("N"));

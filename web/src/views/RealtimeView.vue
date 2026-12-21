@@ -31,7 +31,7 @@
         <el-button size="small" :icon="frozen ? VideoPlay : VideoPause" :type="frozen ? 'warning' : 'default'" data-test="freeze-toggle" @click="toggleFreeze">
           {{ frozen ? $t('realtimeView.resume') : $t('realtimeView.pause') }}
         </el-button>
-        <el-button size="small" :icon="Refresh" :loading="configLoading || snapshotLoading" :disabled="frozen" data-test="snapshot-refresh" @click="refresh">{{ $t(loadError || configError ? 'realtimeMonitor.retry' : 'realtimeView.refreshSnapshot') }}</el-button>
+        <el-button size="small" :icon="Refresh" :loading="configLoading || snapshotLoading" :disabled="frozen" data-test="snapshot-refresh" @click="manualRefresh">{{ $t(loadError || configError ? 'realtimeMonitor.retry' : 'realtimeView.refreshSnapshot') }}</el-button>
       </div>
       <el-alert v-if="frozen" type="warning" :closable="false" show-icon :title="$t('realtimeView.frozenHint', [formatTime(frozenAt)])" data-test="realtime-frozen">
         <el-button link type="primary" @click="toggleFreeze">{{ $t('realtimeView.resume') }}</el-button>
@@ -61,7 +61,7 @@
       </div>
       <el-table v-if="!narrowMonitor" class="monitor-table" :data="tags" row-key="id" size="small" height="100%" :row-class-name="rowClass" data-test="realtime-table">
         <template #empty>
-          <PageState :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="refresh()" />
+          <PageState :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="manualRefresh()" />
         </template>
         <el-table-column :label="$t('realtimeView.device')" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ deviceName(row.deviceId) }}</template>
@@ -81,14 +81,18 @@
             <span class="value-strong" :class="valueClass(row.id)">
               {{ displayTag(row) }} <span class="muted tiny">{{ row.unit }}</span>
             </span>
-            <el-tag v-if="valueStateOf(row) !== 'live'" class="value-state" :type="valueStateOf(row) === 'bad-quality' ? 'danger' : 'warning'" size="small" data-test="realtime-value-state">
+            <el-tag v-if="isDenied(row.id)" class="value-state" type="danger" size="small" data-test="realtime-subscription-denied">
+              {{ $t('realtimeView.subscriptionDenied') }}
+            </el-tag>
+            <el-tag v-else-if="valueStateOf(row) !== 'live'" class="value-state" :type="valueStateOf(row) === 'bad-quality' ? 'danger' : 'warning'" size="small" data-test="realtime-value-state">
               {{ valueStateLabel(row) }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column :label="$t('realtimeMonitor.quality')" width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag v-if="unread(row.id)" type="info" size="small" data-test="quality-unread">{{ $t('realtimeView.unread') }}</el-tag>
+            <el-tag v-if="isDenied(row.id)" type="danger" size="small" data-test="realtime-quality-denied">{{ $t('realtimeView.subscriptionDenied') }}</el-tag>
+            <el-tag v-else-if="unread(row.id)" type="info" size="small" data-test="quality-unread">{{ $t('realtimeView.unread') }}</el-tag>
             <el-tag v-else :class="{ 'tag-quiet': qualityOf(row.id) === 'Good' }" :type="qualityType(qualityOf(row.id))" size="small">
               {{ qualityText(row) }}
             </el-tag>
@@ -125,8 +129,9 @@
             >{{ lock.kind === 'NoOperate' ? $t('controlView.doNotOperate') : $t('controlView.underMaintenance') }}</el-tag>
             <span class="point-value" :class="valueClass(tag.id)">
               {{ displayTag(tag) }} <small>{{ tag.unit }}</small>
+              <el-tag v-if="isDenied(tag.id)" class="value-state" type="danger" size="small" data-test="realtime-subscription-denied">{{ $t('realtimeView.subscriptionDenied') }}</el-tag>
               <el-tag
-                v-if="valueStateOf(tag) !== 'live'" class="value-state"
+                v-else-if="valueStateOf(tag) !== 'live'" class="value-state"
                 :type="valueStateOf(tag) === 'bad-quality' ? 'danger' : 'warning'" size="small"
                 data-test="realtime-value-state"
               >{{ valueStateLabel(tag) }}</el-tag>
@@ -135,7 +140,8 @@
           <div class="point-status">
             <span>{{ deviceName(tag.deviceId) }}</span>
             <span>{{ $t('realtimeMonitor.quality') }}</span>
-            <el-tag :class="{ 'tag-quiet': !unread(tag.id) && qualityOf(tag.id) === 'Good' }" :type="unread(tag.id) ? 'info' : qualityType(qualityOf(tag.id))" size="small">{{ unread(tag.id) ? $t('realtimeView.unread') : qualityText(tag) }}</el-tag>
+            <el-tag v-if="isDenied(tag.id)" type="danger" size="small" data-test="realtime-quality-denied">{{ $t('realtimeView.subscriptionDenied') }}</el-tag>
+            <el-tag v-else :class="{ 'tag-quiet': !unread(tag.id) && qualityOf(tag.id) === 'Good' }" :type="unread(tag.id) ? 'info' : qualityType(qualityOf(tag.id))" size="small">{{ unread(tag.id) ? $t('realtimeView.unread') : qualityText(tag) }}</el-tag>
             <el-tag v-if="sampleStale(tag)" type="warning" size="small">{{ $t('realtimeMonitor.stale') }}</el-tag>
           </div>
           <div class="point-alarm">
@@ -152,7 +158,7 @@
             <el-button v-if="tag.writable && canControlTag(tag)" link type="primary" :disabled="frozen" @click="openWrite(tag)">{{ $t('realtimeView.writeValue') }}</el-button>
           </div>
         </article>
-        <PageState v-if="!tags.length" :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="refresh()" />
+        <PageState v-if="!tags.length" :state="tableState" :description="emptyText" :retry-text="$t('common.retry')" compact @retry="manualRefresh()" />
       </div>
       <el-pagination :current-page="page" :page-size="100" :total="totalCount" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="tag-pagination" @update:current-page="page = $event" />
     </section>
@@ -231,7 +237,7 @@ import { isSampleStale } from '../components/sampleFreshness'
 import PageState from '../components/PageState.vue'
 import { createCommandId } from '../api/commandTypes'
 import { Close, Refresh, VideoPause, VideoPlay } from '@element-plus/icons-vue'
-import { hubState as realtimeHubState, onHubReconnected, subscribeTags, type TagSubscription } from '../realtime/hub'
+import { hubState as realtimeHubState, onHubReconnected, onTagSubscriptionStateChange, retryDeniedSubscriptions, subscribeTags, tagSubscriptionState, type TagSubscription } from '../realtime/hub'
 import { alarmApi, commandApi, deviceApi, healthApi, realtimeApi, tagApi } from '../api'
 import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import ControlConfirmDialog from '../components/ControlConfirmDialog.vue'
@@ -449,6 +455,7 @@ const connectionLabel = computed(() => ({
 
 let subscription: TagSubscription | undefined
 let disposeReconnected: (() => void) | undefined
+let disposeSubscriptionState: (() => void) | undefined
 let subscriptionKey = ''
 
 const page = ref(positiveQueryId(initialQuery.page) ?? 1)
@@ -516,7 +523,7 @@ const pageIssues = computed<PageIssue[]>(() => {
 })
 function onStatusAction(id?: string): void {
   if (id === 'acquisition') { void loadAcquisition(); return }
-  void refresh()
+  void manualRefresh()
 }
 const scopedAlarmCount = computed(() => tags.value.reduce((total, tag) => total + alarmsFor(tag.id).length, 0))
 const emptyText = computed(() => loadError.value || configError.value || attentionError.value || (!configReady.value || deviceState.value === 'offline' && !attentionReady.value ? tr('realtimeMonitor.loading') : hasFilters.value ? tr('realtimeMonitor.noMatch') : tr('realtimeView.noTags')))
@@ -642,6 +649,7 @@ function valueClass(tagId: number): string {
 // 异常质量整行着色，避免只靠数值颜色在长表里漏看
 function rowClass({ row }: { row: Tag }): string {
   const classes: string[] = []
+  if (isDenied(row.id)) classes.push('row-denied')
   if (!unread(row.id)) {
     const quality = qualityOf(row.id)
     if (quality !== 'Good') classes.push(quality === 'Uncertain' ? 'row-quality-warn' : 'row-quality-bad')
@@ -677,6 +685,8 @@ async function loadSnapshotCore(): Promise<void> {
     const snapshot = ids.length ? await realtimeApi.get(ids) : []
     if (seq !== snapshotSeq || disposed || frozen.value) return
     for (const item of snapshot) {
+      // 订阅已被服务端拒绝的测点不接收任何来源的缓存回填。
+      if (isDenied(item.tagId)) continue
       if (!values[item.tagId] || item.ts >= values[item.tagId].ts) values[item.tagId] = item
     }
 
@@ -704,10 +714,35 @@ function toggleFreeze(): void {
 
 function applyValue(value: TagValue): void {
   // 暂停期间丢弃推送，恢复时统一拉快照，避免读数时表格跳动
-  if (frozen.value || disposed) return
+  if (frozen.value || disposed || isDenied(value.tagId)) return
   if (values[value.tagId] && value.ts < values[value.tagId].ts) return
   pendingValues.set(value.tagId, value)
   scheduleValueFlush()
+}
+
+const deniedTags = ref<Set<number>>(new Set())
+function isDenied(tagId: number): boolean {
+  return deniedTags.value.has(tagId)
+}
+function setDeniedTag(tagId: number, denied: boolean): void {
+  if (deniedTags.value.has(tagId) === denied) return
+  const next = new Set(deniedTags.value)
+  if (denied) next.add(tagId)
+  else next.delete(tagId)
+  deniedTags.value = next
+}
+function refreshDeniedTags(): void {
+  const next = new Set<number>()
+  for (const tag of tags.value) {
+    if (tagSubscriptionState(tag.id) !== 'denied') continue
+    next.add(tag.id)
+    purgeTagValue(tag.id)
+  }
+  deniedTags.value = next
+}
+function purgeTagValue(tagId: number): void {
+  pendingValues.delete(tagId)
+  delete values[tagId]
 }
 
 // 共享连接按 tagId 只回传本页订阅的测点，无需再自行过滤；
@@ -725,6 +760,7 @@ async function startSubscription(): Promise<void> {
   subscription?.dispose()
   subscription = next
   subscriptionKey = key
+  refreshDeniedTags()
 }
 
 const confirmDialog = ref<InstanceType<typeof ControlConfirmDialog> | null>(null)
@@ -1054,7 +1090,13 @@ async function refreshCatalog(): Promise<{ ok: boolean; changed: boolean }> {
 
 async function refreshCatalogCycle(): Promise<void> {
   const result = await refreshCatalog()
-  if (result.ok && result.changed) await loadSnapshot()
+  if (!result.ok) return
+  if (result.changed) {
+    // 目录/权限配置发生变化后，重新申请此前被拒绝的测点（不会在拒绝时自行循环重试）。
+    await retryDeniedSubscriptions()
+  }
+  refreshDeniedTags()
+  if (result.changed) await loadSnapshot()
 }
 
 async function refreshValues(): Promise<void> {
@@ -1073,7 +1115,14 @@ async function refresh(): Promise<void> {
   const result = await refreshCatalog()
   if (!result.ok) return
   if (disposed || frozen.value) return
+  refreshDeniedTags()
   await Promise.all([loadSnapshot(true), loadAlarms()])
+}
+
+// 用户显式刷新/重试：权限或配置可能已变化，重新申请此前被拒绝的测点后再补拉快照。
+async function manualRefresh(): Promise<void> {
+  await retryDeniedSubscriptions()
+  await refresh()
 }
 
 usePolling(refreshCatalogCycle, 30_000, { enabled: () => !frozen.value && !sensitiveCatalog.value })
@@ -1096,6 +1145,15 @@ watch(search, () => {
 onMounted(() => {
   narrowQuery.addEventListener('change', onNarrowChange)
   savedViews.value = loadTagViews(auth.user?.userName)
+  disposeSubscriptionState = onTagSubscriptionStateChange(({ tagId, state }) => {
+    if (state === 'denied') {
+      // 权限撤销/拒绝后清理页面缓存，避免继续显示旧数值。
+      purgeTagValue(tagId)
+      setDeniedTag(tagId, true)
+    } else {
+      setDeniedTag(tagId, false)
+    }
+  })
   // 首屏一次取目录、快照和报警；之后各周期分别按职责刷新
   void refresh()
   // 重连后补拉快照，补齐断线期间缺失的值（重新订阅由共享连接模块负责）
@@ -1114,6 +1172,7 @@ onBeforeUnmount(() => {
   if (searchTimer) window.clearTimeout(searchTimer)
   subscription?.dispose()
   disposeReconnected?.()
+  disposeSubscriptionState?.()
 })
 </script>
 
@@ -1157,6 +1216,9 @@ onBeforeUnmount(() => {
 }
 :deep(.row-lockout) {
   background: rgba(245, 108, 108, 0.14);
+}
+:deep(.row-denied) {
+  background: rgba(144, 147, 153, 0.10);
 }
 :deep(.row-lockout-maintenance) {
   background: rgba(230, 162, 60, 0.14);

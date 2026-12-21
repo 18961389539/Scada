@@ -9,7 +9,12 @@ public enum HistoryGapKind
     Rejected,
     SpoolDropped,
     Simulated,
-    Disconnected
+    Disconnected,
+    /// <summary>
+    /// 历史暂存中的损坏行/截断尾部已隔离保存。缺口范围取自损坏内容中可识别的时间戳与测点
+    /// （估算）；丢失样本数未知，不能把隔离记录里的损坏行数当成丢失样本数。
+    /// </summary>
+    Quarantined
 }
 
 /// <summary>

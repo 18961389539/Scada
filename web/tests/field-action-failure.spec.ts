@@ -137,9 +137,12 @@ test('点动松开超时：提示设备可能仍在动作，而不是「稍后�
   await page.routeWebSocket(/\/hubs\/realtime(?:\?|$)/, socket => {
     socket.onMessage(message => {
       for (const part of String(message).split('\x1e').filter(Boolean)) {
-        const frame = JSON.parse(part) as { protocol?: string; type?: number; invocationId?: string }
+        const frame = JSON.parse(part) as { protocol?: string; type?: number; invocationId?: string; target?: string; arguments?: unknown[] }
         if (frame.protocol) socket.send('{}\x1e')
-        else if (frame.type === 1 && frame.invocationId) socket.send(JSON.stringify({ type: 3, invocationId: frame.invocationId }) + '\x1e')
+        else if (frame.type === 1 && frame.invocationId) socket.send(JSON.stringify({
+          type: 3, invocationId: frame.invocationId,
+          ...(frame.target === 'Subscribe' ? { result: frame.arguments?.[0] ?? [] } : {})
+        }) + '\x1e')
       }
     })
   })

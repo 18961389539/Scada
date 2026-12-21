@@ -1,6 +1,6 @@
 import { http, readPage } from './http'
 import { tr } from '../i18n'
-import type { CommandSubmissionResult } from './commandTypes'
+import type { CommandSubmissionResult, MomentaryLeasePersistenceState } from './commandTypes'
 
 export interface ControlCheck {
   tagId: number; tagName: string; current: number | null; refusals: string[]; requireConfirm: boolean; dualApproval: boolean
@@ -63,6 +63,9 @@ export interface MomentaryLease {
   createdTs: number
   expiresTs: number
   releaseRetrying: boolean
+  persistenceOk?: boolean
+  persistenceState?: MomentaryLeasePersistenceState
+  persistenceError?: string | null
 }
 
 export const controlApi = {

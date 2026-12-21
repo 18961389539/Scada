@@ -1,11 +1,15 @@
 export type CommandOutcome = 'Confirmed' | 'Failed' | 'NotSent' | 'Unknown'
+// 点动释放的明确结果：过期/重复/错配的释放请求不会回退匹配同测点的新租约。
+export type ReleaseStatus = 'Released' | 'AlreadyReleased' | 'LeaseExpired' | 'LeaseMismatch' | 'ReleasePending' | 'ReleaseFailed'
+// 点动租约持久化状态：设备执行结果与运行库同步结果分开判断。
+export type MomentaryLeasePersistenceState = 'Persisted' | 'PendingSync' | 'SyncFailed' | 'ReleasePending' | 'ReleasedRowCleanupPending'
 export function createCommandId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   const bytes = crypto.getRandomValues(new Uint8Array(16)); bytes[6] = (bytes[6]! & 15) | 64; bytes[8] = (bytes[8]! & 63) | 128
   const hex = [...bytes].map(x => x.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
-export interface CommandSubmissionResult { success: boolean; message: string; readBack: number | null; commandId?: string | null; outcome?: CommandOutcome | null }
+export interface CommandSubmissionResult { success: boolean; message: string; readBack: number | null; commandId?: string | null; outcome?: CommandOutcome | null; status?: ReleaseStatus | null; leaseId?: string | null; leaseTagId?: number | null; persistenceOk?: boolean | null; persistenceState?: MomentaryLeasePersistenceState | null; persistenceError?: string | null }
 export interface CommandResultView {
   outcome: CommandOutcome
   message: string

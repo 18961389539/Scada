@@ -41,20 +41,23 @@ internal static class ScreenActions
         var actor = ControlEndpoints.Actor(http);
         var source = $"画面 {screen.Name} 图元 {nodeId}";
         // 点动/瞬时：按下走完整检查；释放跳过联锁（失电优先），看门狗在最长保持或脉冲结束后兜底释放。
+        // 点动释放严格按租约编号（=按下命令编号）匹配并校验所属测点，不回退按测点查找；无租约强制释放另走独立审计操作。
         if (type is "jog" or "pulse")
         {
+            if (request.RequestId is not Guid requestId || requestId == Guid.Empty)
+                return EndpointHelpers.BadRequest("命令标识无效");
             if (request.Phase is not (null or "press" or "release" or "pulse")) return EndpointHelpers.BadRequest("点动阶段无效");
             if (type == "jog" && request.Phase == "release")
-                return Results.Ok(await momentary.ReleaseAsync(request.RequestId, tagId, actor, ct));
+                return Results.Ok(await momentary.ReleaseAsync(requestId, tagId, actor, ct));
             if (type == "pulse" && request.Phase == "release") return EndpointHelpers.BadRequest("瞬时按钮不支持手动释放");
             if (type == "jog" && request.Phase != "press") return EndpointHelpers.BadRequest("点动必须指定按下或释放阶段");
             if (request.Value is double pressValue && pressValue != action.Value) return EndpointHelpers.BadRequest("命令值与发布配置不一致");
             if (!(await http.GetAccessAsync()).CanTag(Permission.Control, tagId))
                 return await Audit.ForbidAsync(http, $"画面控制：画面 #{id} 图元 {nodeId} → 测点 #{tagId}", "无权控制该区域的测点", "Tag", tagId);
             var momentaryResult = type == "jog"
-                ? await momentary.PressAsync(tagId, action.Value, node!.ReleaseValue ?? 0, node.MaxHoldMs ?? 5000, actor, source, request.RequestId, request.Confirmed, ct)
-                : await momentary.PulseAsync(tagId, action.Value, node!.ReleaseValue ?? 0, node.PulseMs ?? 500, actor, source, request.RequestId, request.Confirmed, ct);
-            return Results.Ok(momentaryResult.Result);
+                ? await momentary.PressAsync(tagId, action.Value, node!.ReleaseValue ?? 0, node.MaxHoldMs ?? 5000, actor, source, requestId, request.Confirmed, ct)
+                : await momentary.PulseAsync(tagId, action.Value, node!.ReleaseValue ?? 0, node.PulseMs ?? 500, actor, source, requestId, request.Confirmed, ct);
+            return Results.Ok(ToMomentaryResponse(momentaryResult));
         }
         if (type is "selector" or "knob")
         {
@@ -72,4 +75,23 @@ internal static class ScreenActions
             source, request.Confirmed, request.RequestId), ct);
         return Results.Ok(result);
     }
+
+    // 点动按下/瞬时按下的响应同时返回设备执行结果与租约持久化结果：
+    // 设备已动作但激活记录同步失败时 success=true、persistenceOk=false，界面与接口不能把它显示为完全正常。
+    private static object ToMomentaryResponse(MomentaryResult momentary) => new
+    {
+        success = momentary.Result.Success,
+        message = momentary.Result.Message,
+        readBack = momentary.Result.ReadBack,
+        outcome = momentary.Result.Outcome,
+        commandId = momentary.Result.CommandId,
+        pending = momentary.Result.Pending,
+        approvalId = momentary.Result.ApprovalId,
+        refusals = momentary.Result.Refusals,
+        readBackText = momentary.Result.ReadBackText,
+        leaseId = momentary.LeaseId,
+        persistenceOk = momentary.PersistenceOk,
+        persistenceState = momentary.PersistenceState?.ToString(),
+        persistenceError = momentary.PersistenceError
+    };
 }

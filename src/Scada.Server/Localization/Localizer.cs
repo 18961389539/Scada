@@ -73,7 +73,7 @@ public static class Localizer
 // 英文界面时把 /api JSON 响应中的 message/title/detail/error 字段译为英文（状态码与结构不变）。
 public sealed class ResponseLocalization(RequestDelegate next)
 {
-    private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase) { "message", "title", "detail", "error" };
+    private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase) { "message", "title", "detail", "error", "cause", "impact", "suggestion" };
     private const int MaxBytes = 512 * 1024;
 
     public async Task InvokeAsync(HttpContext http)

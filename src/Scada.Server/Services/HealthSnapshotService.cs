@@ -13,7 +13,8 @@ namespace Scada.Server.Services;
 public sealed record HealthHa(string Node, string Role, string? PrimaryUrl);
 public sealed record HealthHistoryQueries(int Active, int MaxConcurrent, int TimeoutSeconds, int MaxReadPoints,
     int AnalysisMaxPoints, long Rejected, long TimedOut, long ReadLimited);
-public sealed record HealthSpool(long PendingBytes, long SpilledBatches, long RejectedBatches, int SegmentCount, long CorruptLines);
+public sealed record HealthSpool(long PendingBytes, long SpilledBatches, long RejectedBatches, int SegmentCount, long CorruptLines,
+    long IsolateFailures = 0, int QuarantineRecords = 0, int QuarantinePending = 0);
 public sealed record HealthWebhook(bool Enabled, long Sent, long Suppressed, long Failed, long Dropped, string? LastError);
 public sealed record HealthNotifications(long Sent, long Failed, long Dropped, string? LastError, int Pending, int FinalFailed);
 public sealed record HealthDisk(string Root, double TotalGb, double FreeGb);
@@ -170,7 +171,8 @@ public sealed class HealthSnapshotService(
                 queries.RejectedQueries,
                 queries.TimedOutQueries,
                 queries.ReadLimitedQueries),
-            new HealthSpool(spool.PendingBytes, spool.SpilledBatches, spool.DroppedBatches, spool.SegmentCount, spool.CorruptLines),
+            new HealthSpool(spool.PendingBytes, spool.SpilledBatches, spool.DroppedBatches, spool.SegmentCount, spool.CorruptLines,
+                spool.IsolateFailures, spool.QuarantineRecordCount, spool.QuarantinePendingCount),
             new HealthWebhook(webhook.Enabled, webhook.Sent, webhook.Suppressed, webhook.Failed, webhook.Dropped, webhook.LastError),
             new HealthNotifications(dispatcher.Sent, dispatcher.Failed, dispatcher.Dropped, dispatcher.LastError, dispatcher.Pending, dispatcher.FinalFailed),
             new HealthDisk(dataRoot, totalGb, freeGb),

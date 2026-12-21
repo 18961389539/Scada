@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -38,7 +39,9 @@ public sealed record HistoryWriterDiagnostics(
     long MemoryMaxBytes,
     long SpoolSpilledBatches,
     long SpoolDroppedBatches,
-    long SpoolCorruptLines);
+    long SpoolCorruptLines,
+    long SpoolDeleteFailures,
+    long SpoolPendingCorrections);
 
 public sealed class HistoryWriterService : BackgroundService
 {
@@ -77,6 +80,8 @@ public sealed class HistoryWriterService : BackgroundService
     private int _configVersion = -1;
     private int _pathVersion = -1;
     private readonly IDeviceAcquisitionPaths _paths;
+    private readonly ITagDiagnosticsRecorder? _tagDiagnostics;
+    private readonly ConcurrentDictionary<int, long> _lastArchivedTs = new();
 
     // 以下计数允许从诊断线程无锁读取；队列本身只由写入循环线程访问。
     private long _sequence;
@@ -103,6 +108,7 @@ public sealed class HistoryWriterService : BackgroundService
     private long _dbRetryAtMs;
     private long _lastFailureLogTs;
     private long _lastOutageLogTs;
+    private long _lastSpoolReconcileAt;
     private bool _outageLogged;
 
     public HistoryWriterService(
@@ -117,8 +123,10 @@ public sealed class HistoryWriterService : BackgroundService
         HistoryLossLog? lossLog = null,
         INodeRole? role = null,
         IDeviceAcquisitionPaths? paths = null,
-        Func<long>? clock = null)
+        Func<long>? clock = null,
+        ITagDiagnosticsRecorder? tagDiagnostics = null)
     {
+        _tagDiagnostics = tagDiagnostics;
         _liveness = liveness;
         _role = role ?? new StandaloneNodeRole();
         _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance;
@@ -134,6 +142,10 @@ public sealed class HistoryWriterService : BackgroundService
         _clock = clock ?? ScadaTime.NowMs;
         _drainBudget = TimeSpan.FromMilliseconds(Math.Max(1, _settings.ArchiveDrainBudgetMs));
     }
+
+    /// <summary>测点最近一次成功进入数据库或磁盘暂存的历史时间戳（线程安全，供测点诊断读取）。</summary>
+    public long? LastArchivedTsFor(int tagId) =>
+        _lastArchivedTs.TryGetValue(tagId, out var ts) ? ts : null;
 
     public HistoryWriterDiagnostics Diagnostics()
     {
@@ -166,7 +178,8 @@ public sealed class HistoryWriterService : BackgroundService
             recovered > 0 ? Interlocked.Read(ref _lastRecoveryDurationMs) : (long?)null,
             unaccounted, unaccounted == 0,
             _settings.HistoryMemoryMaxRecords, _settings.HistoryMemoryMaxBytes,
-            _spool.SpilledBatches, _spool.DroppedBatches, _spool.CorruptLines);
+            _spool.SpilledBatches, _spool.DroppedBatches, _spool.CorruptLines,
+            _spool.DeleteFailures, _spool.PendingReconcileCorrections);
     }
 
     private void EnsureSpoolBaseline()
@@ -235,9 +248,16 @@ public sealed class HistoryWriterService : BackgroundService
                 if (completed == tickTask)
                 {
                     ReportBusDrops();
-                    EvaluatePeriodic(_clock());
+                    var tickNow = _clock();
+                    EvaluatePeriodic(tickNow);
                     await FlushAsync(stoppingToken);
                     FlushPendingLosses();
+                    // 定期对账：按磁盘实际积压校正内存待补传计数，捕获异常退出或外部改动导致的漂移。
+                    if (tickNow - _lastSpoolReconcileAt >= 60_000)
+                    {
+                        _lastSpoolReconcileAt = tickNow;
+                        _spool.ReconcilePendingCounts();
+                    }
                     tickTask = ticker.WaitForNextTickAsync(stoppingToken).AsTask();
                 }
             }
@@ -261,12 +281,22 @@ public sealed class HistoryWriterService : BackgroundService
         {
             return;
         }
-        if (tag.Kind == TagKind.Calculated && (value.DefinitionRevision != tag.CalculationRevision || value.Ts <= _config.LoadedAt)) return;
+        if (tag.Kind == TagKind.Calculated && (value.DefinitionRevision != tag.CalculationRevision || value.Ts <= _config.LoadedAt))
+        {
+            NotifyArchive(value.TagId, value.Ts, TagDiagnosticsArchiveStatus.Skipped, null, null, "计算定义已更新或样本早于配置加载，旧样本不归档");
+            return;
+        }
 
         var last = LastAccepted(value.TagId);
         if (ArchivePolicy.ShouldStore(tag, value, last, value.Ts))
         {
-            Buffer(new HistoryValue(value.TagId, value.Ts, value.Value, value.Quality, value.Text, value.Simulated));
+            if (Buffer(new HistoryValue(value.TagId, value.Ts, value.Value, value.Quality, value.Text, value.Simulated)))
+                NotifyArchive(value.TagId, value.Ts, TagDiagnosticsArchiveStatus.Buffered, null, null, null);
+        }
+        else
+        {
+            var detail = tag.ArchiveMode == ArchiveMode.None ? "未启用历史归档" : "未达到归档条件（死区/未变化/周期未到）";
+            NotifyArchive(value.TagId, value.Ts, TagDiagnosticsArchiveStatus.Skipped, null, null, detail);
         }
     }
 
@@ -292,7 +322,8 @@ public sealed class HistoryWriterService : BackgroundService
                 continue;
             }
 
-            Buffer(sample);
+            if (Buffer(sample))
+                NotifyArchive(tag.Id, sample.Ts, TagDiagnosticsArchiveStatus.Buffered, null, null, null);
         }
     }
 
@@ -302,7 +333,7 @@ public sealed class HistoryWriterService : BackgroundService
         return buffered is not null && (stored is null || buffered.Ts >= stored.Ts) ? buffered : stored;
     }
 
-    private void Buffer(HistoryValue value)
+    private bool Buffer(HistoryValue value)
     {
         Interlocked.Increment(ref _accepted);
         var size = EstimateSize(value);
@@ -311,8 +342,8 @@ public sealed class HistoryWriterService : BackgroundService
         var maxBytes = Math.Max(1, _settings.HistoryMemoryMaxBytes);
         if (size > maxBytes)
         {
-            RecordLost(value.Ts, "内存缓冲满：单条样本超过字节上限，丢弃");
-            return;
+            RecordLost(value.TagId, value.Ts, "内存缓冲满：单条样本超过字节上限，丢弃");
+            return false;
         }
         while (Interlocked.Read(ref _pendingRecords) + 1 > maxRecords || Interlocked.Read(ref _pendingBytes) + size > maxBytes)
         {
@@ -323,14 +354,14 @@ public sealed class HistoryWriterService : BackgroundService
                 {
                     var evicted = _normal.Dequeue();
                     RemoveBuffered(evicted);
-                    RecordLost(evicted.Value.Ts, "内存缓冲满：淘汰最旧普通点以保留关键点");
+                    RecordLost(evicted.Value.TagId, evicted.Value.Ts, "内存缓冲满：淘汰最旧普通点以保留关键点");
                     continue;
                 }
                 if (_critical.Count > 0)
                 {
                     var evicted = _critical.Dequeue();
                     RemoveBuffered(evicted);
-                    RecordLost(evicted.Value.Ts, "内存缓冲满：覆盖最旧关键点");
+                    RecordLost(evicted.Value.TagId, evicted.Value.Ts, "内存缓冲满：覆盖最旧关键点");
                     continue;
                 }
             }
@@ -338,12 +369,12 @@ public sealed class HistoryWriterService : BackgroundService
             {
                 var evicted = _normal.Dequeue();
                 RemoveBuffered(evicted);
-                RecordLost(evicted.Value.Ts, "内存缓冲满：淘汰最旧普通点");
+                RecordLost(evicted.Value.TagId, evicted.Value.Ts, "内存缓冲满：淘汰最旧普通点");
                 continue;
             }
 
-            RecordLost(value.Ts, critical ? "内存缓冲满：无法腾位，丢弃关键点" : "内存缓冲满：关键点占满缓冲，丢弃新普通点");
-            return;
+            RecordLost(value.TagId, value.Ts, critical ? "内存缓冲满：无法腾位，丢弃关键点" : "内存缓冲满：关键点占满缓冲，丢弃新普通点");
+            return false;
         }
 
         var sample = new BufferedSample(value, critical, Interlocked.Increment(ref _sequence), size);
@@ -353,6 +384,7 @@ public sealed class HistoryWriterService : BackgroundService
         _bufferedByTag[value.TagId] = _bufferedByTag.GetValueOrDefault(value.TagId) + 1;
         RememberBuffered(value);
         UpdatePeaks();
+        return true;
     }
 
     private static int EstimateSize(HistoryValue value) => SampleBaseBytes + (value.Text?.Length ?? 0) * 2;
@@ -432,7 +464,7 @@ public sealed class HistoryWriterService : BackgroundService
         UpdatePeaks();
     }
 
-    private void RecordLost(long ts, string reason)
+    private void RecordLost(int tagId, long ts, string reason)
     {
         Interlocked.Increment(ref _lost);
         var now = _clock();
@@ -442,6 +474,7 @@ public sealed class HistoryWriterService : BackgroundService
         if (ts < bucket.From) bucket.From = ts;
         if (ts > bucket.To) bucket.To = ts;
         bucket.Count++;
+        NotifyArchive(tagId, ts, TagDiagnosticsArchiveStatus.Failed, null, reason, null);
     }
 
     private void FlushPendingLosses()
@@ -497,7 +530,7 @@ public sealed class HistoryWriterService : BackgroundService
                     return;
                 }
                 await _store.WriteRawAsync(values, cancellationToken);
-                MarkStored(values);
+                MarkStored(values, TagDiagnosticsArchiveStatus.Stored);
                 Interlocked.Add(ref _storedToDb, values.Length);
                 OnDbWriteSucceeded(now);
                 return;
@@ -517,7 +550,7 @@ public sealed class HistoryWriterService : BackgroundService
         try
         {
             await _spool.AppendAsync(values, cancellationToken, recordDrop: false);
-            MarkStored(values);
+            MarkStored(values, TagDiagnosticsArchiveStatus.Spooled);
             _outageFailures = 0;
             _outageRetryAtMs = 0;
             if (_spoolFailed) { _logger.LogInformation("历史暂存写入已恢复"); _spoolFailed = false; }
@@ -530,6 +563,7 @@ public sealed class HistoryWriterService : BackgroundService
         catch (Exception spoolException)
         {
             Requeue(snapshot);
+            NotifyArchiveFailure(values, spoolException.Message);
             OnOutageFailure(now, spoolException, values.Length);
         }
     }
@@ -539,7 +573,7 @@ public sealed class HistoryWriterService : BackgroundService
         try
         {
             await _spool.AppendAsync(values, cancellationToken, recordDrop: false);
-            MarkStored(values);
+            MarkStored(values, TagDiagnosticsArchiveStatus.Spooled);
             _outageFailures = 0;
             _outageRetryAtMs = 0;
         }
@@ -551,6 +585,7 @@ public sealed class HistoryWriterService : BackgroundService
         catch (Exception spoolException)
         {
             Requeue(snapshot);
+            NotifyArchiveFailure(values, spoolException.Message);
             OnOutageFailure(_clock(), spoolException, values.Length);
         }
     }
@@ -631,11 +666,16 @@ public sealed class HistoryWriterService : BackgroundService
 
     private async Task<bool> DrainSpoolWithBudgetAsync(CancellationToken cancellationToken)
     {
-        await _spool.DrainAsync(async batch =>
+        await _spool.DrainBatchesAsync(async batch =>
         {
-            await _store.WriteRawAsync(batch, cancellationToken);
-            MarkStored(batch);
-            Interlocked.Add(ref _storedToDb, batch.Count);
+            _spool.PhaseHook?.Invoke(HistorySpool.PhaseBeforeDbWrite);
+            if (_store is IHistoryBatchWriter batchWriter)
+                await batchWriter.WriteRawBatchAsync(batch.BatchId, batch.Values, cancellationToken);
+            else
+                await _store.WriteRawAsync(batch.Values, cancellationToken);
+            _spool.PhaseHook?.Invoke(HistorySpool.PhaseAfterDbWrite);
+            MarkStored(batch.Values);
+            Interlocked.Add(ref _storedToDb, batch.Values.Length);
         }, cancellationToken, _drainBudget);
         var remaining = _spool.PendingBytes > 0;
         if (remaining) Interlocked.Increment(ref _drainBudgetStops);
@@ -713,16 +753,55 @@ public sealed class HistoryWriterService : BackgroundService
         _gapMarkCount = 0;
     }
 
-    private void MarkStored(IReadOnlyCollection<HistoryValue> values)
+    private void MarkStored(IReadOnlyCollection<HistoryValue> values, string status = TagDiagnosticsArchiveStatus.Stored)
     {
+        var now = _clock();
+        var spooled = status == TagDiagnosticsArchiveStatus.Spooled;
         foreach (var item in values)
         {
+            _lastArchivedTs.AddOrUpdate(item.TagId, item.Ts, (_, previous) => Math.Max(previous, item.Ts));
+            NotifyArchive(item.TagId, item.Ts, status, now, null, spooled ? "数据库暂不可用，已写入本地暂存待补传" : null);
             if (_lastStored.TryGetValue(item.TagId, out var existing) && existing.Ts > item.Ts)
             {
                 continue;
             }
 
             _lastStored[item.TagId] = new ArchiveState(item.Ts, item.Value, item.Quality, item.Text, item.Simulated);
+        }
+    }
+
+    // 诊断旁路：只在测点正在录制时回填归档结果；没有会话时只做布尔判断，不影响历史写入主流程。
+    private void NotifyArchive(int tagId, long ts, string status, long? archiveTs, string? error, string? detail)
+    {
+        var recorder = _tagDiagnostics;
+        if (recorder is null || !recorder.HasActiveSessions || !recorder.IsRecording(tagId)) return;
+        try
+        {
+            recorder.RecordArchive(tagId, ts, status, archiveTs, error, detail);
+        }
+        catch
+        {
+            // 旁路观测，不能影响历史写入。
+        }
+    }
+
+    private void NotifyArchiveFailure(IEnumerable<HistoryValue> values, string message)
+    {
+        var recorder = _tagDiagnostics;
+        if (recorder is null || !recorder.HasActiveSessions) return;
+        var seen = new HashSet<int>();
+        foreach (var item in values)
+        {
+            if (!seen.Add(item.TagId) || !recorder.IsRecording(item.TagId)) continue;
+            try
+            {
+                recorder.RecordArchive(item.TagId, item.Ts, TagDiagnosticsArchiveStatus.Failed, null,
+                    "数据库与本地暂存均写入失败：" + message, "样本留在内存等待重试");
+            }
+            catch
+            {
+                // 旁路观测，不能影响历史写入。
+            }
         }
     }
 

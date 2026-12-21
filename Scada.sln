@@ -51,6 +51,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scada.Desktop.Tests", "test
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scada.Protocols.Tests", "tests\Scada.Protocols.Tests\Scada.Protocols.Tests.csproj", "{474142F4-279F-4F04-9F0B-866FB1B64169}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scada.Endurance.Tests", "tests\Scada.Endurance.Tests\Scada.Endurance.Tests.csproj", "{7B5197AA-F839-47BF-9478-D70F5AAA257D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -313,6 +315,18 @@ Global
 		{474142F4-279F-4F04-9F0B-866FB1B64169}.Release|x64.Build.0 = Release|Any CPU
 		{474142F4-279F-4F04-9F0B-866FB1B64169}.Release|x86.ActiveCfg = Release|Any CPU
 		{474142F4-279F-4F04-9F0B-866FB1B64169}.Release|x86.Build.0 = Release|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Debug|x64.Build.0 = Debug|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Debug|x86.Build.0 = Debug|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x64.ActiveCfg = Release|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x64.Build.0 = Release|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x86.ActiveCfg = Release|Any CPU
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -339,5 +353,6 @@ Global
 		{9D1050AE-DBF7-49A1-AB6B-79E729E7B2C2} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{1B10CCC1-36C2-4936-B1D7-08355404EE51} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{474142F4-279F-4F04-9F0B-866FB1B64169} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{7B5197AA-F839-47BF-9478-D70F5AAA257D} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

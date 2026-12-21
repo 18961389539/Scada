@@ -49,6 +49,7 @@ public sealed class AlarmSink : IAlarmSink
                 || (!string.IsNullOrWhiteSpace(reason) && reason.Contains("仿真", StringComparison.Ordinal)),
         };
         db.AlarmEvents.Add(alarm);
+        await AlarmEventOutboxWriter.AddAsync(db, alarm, "raise", cancellationToken: cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         _occupancy?.Add(alarm.DeviceId, alarm.Simulated);
         await NotifySafeAsync(alarm, "raise", cancellationToken);
@@ -65,6 +66,7 @@ public sealed class AlarmSink : IAlarmSink
         }
 
         alarm.EndTs = ts;
+        await AlarmEventOutboxWriter.AddAsync(db, alarm, "recover", cancellationToken: cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         _occupancy?.Remove(alarm.DeviceId, alarm.Simulated);
         await NotifySafeAsync(alarm, "recover", cancellationToken);
@@ -78,6 +80,7 @@ public sealed class AlarmSink : IAlarmSink
             .ToListAsync(cancellationToken);
         if (alarms.Count == 0) return;
         foreach (var alarm in alarms) alarm.EndTs = ts;
+        await AlarmEventOutboxWriter.AddRangeAsync(db, alarms.Select(alarm => (alarm, "recover")), cancellationToken: cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         foreach (var alarm in alarms) _occupancy?.Remove(alarm.DeviceId, alarm.Simulated);
         foreach (var alarm in alarms) await NotifySafeAsync(alarm, "recover", cancellationToken);

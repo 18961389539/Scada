@@ -67,8 +67,8 @@ public static class AuditOutbox
             {
                 // 只投已落库的行：Id 为 0 说明调用方在提交前就调用了本方法，交给后台投递。
                 if (row.Id <= 0 || seen.Contains(row.Id)) continue;
-                var log = JsonSerializer.Deserialize<OperationLog>(row.Payload, PayloadJson);
-                if (log is null) continue;
+                // 损坏行跳过并留在发件箱，由后台投递器移入隔离区；不能让一条坏载荷中断整批的直接投递。
+                if (!AuditOutboxDrainer.TryDeserialize(row.Payload, out var log, out _)) continue;
                 // 与后台投递器使用同一个幂等键：即便两边同时投递，也只会落一条。
                 log.SourceId = row.Id;
                 runtime.OperationLogs.Add(log);

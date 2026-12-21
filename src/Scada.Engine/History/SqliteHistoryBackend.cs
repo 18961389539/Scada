@@ -14,7 +14,7 @@ using Scada.Data.Infrastructure;
 
 namespace Scada.Engine.History;
 
-public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateStreamReader
+public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateStreamReader, IHistoryBatchWriter
 {
     // 单条 INSERT 携带的行数：每行 4 个参数，200 行 800 个参数，低于 SQLite 的绑定上限，
     // 同时避免一个采集周期上千点时的往返次数（原先每点一次 ExecuteNonQuery）。
@@ -35,7 +35,11 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
     private readonly ILogger _logger;
     private readonly INodeRole? _explicitRole;
     private readonly IServiceProvider? _services;
+    private long _skippedAppliedBatches;
     private INodeRole Role => _explicitRole ?? _services?.GetService<INodeRole>() ?? new StandaloneNodeRole();
+
+    /// <summary>补传重放时因数据库批次账本已存在而跳过的批次数（用于核对幂等生效与诊断）。</summary>
+    public long SkippedAppliedBatches => Interlocked.Read(ref _skippedAppliedBatches);
 
     public SqliteHistoryBackend(
         IHistoryDbFactory factory,
@@ -186,7 +190,27 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         await WriteGatewayHistoryAsync(KeepLastPerTimestamp(values), cancellationToken);
     }
 
-    public async Task WriteGatewayHistoryAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+    // 暂存补传入口：BatchId 与样本写入在同一数据库事务内提交，批次账本只记录补传批次，
+    // 不参与稳态直写，避免每日直写批次无限膨胀账本。样本级现有去重/质量覆盖规则保持不变。
+    public async Task WriteRawBatchAsync(string batchId, IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+    {
+        if (values.Count == 0 || !Role.IsActive)
+        {
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(batchId))
+        {
+            await WriteRawAsync(values, cancellationToken);
+            return;
+        }
+        await WriteGatewayHistoryCoreAsync(KeepLastPerTimestamp(values), batchId, cancellationToken);
+    }
+
+    public Task WriteGatewayHistoryAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+        => WriteGatewayHistoryCoreAsync(values, batchId: null, cancellationToken);
+
+    private async Task WriteGatewayHistoryCoreAsync(
+        IReadOnlyCollection<HistoryValue> values, string? batchId, CancellationToken cancellationToken)
     {
         if (values.Count == 0) return;
         // 稳态刷盘整批落在同一个月，先确认再整批写入，避免为分组再分配一轮。
@@ -201,7 +225,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         if (month is null) return;
         if (singleMonth)
         {
-            await WriteMonthAsync(month.Value.Year, month.Value.Month, values, cancellationToken);
+            await WriteMonthAsync(month.Value.Year, month.Value.Month, values, batchId, cancellationToken);
             return;
         }
 
@@ -213,10 +237,11 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             list.Add(value);
         }
         foreach (var (key, rows) in groups)
-            await WriteMonthAsync(key.Year, key.Month, rows, cancellationToken);
+            await WriteMonthAsync(key.Year, key.Month, rows, batchId, cancellationToken);
     }
 
-    private async Task WriteMonthAsync(int year, int month, IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+    private async Task WriteMonthAsync(
+        int year, int month, IReadOnlyCollection<HistoryValue> values, string? batchId, CancellationToken cancellationToken)
     {
         var rows = values as IReadOnlyList<HistoryValue> ?? values.ToArray();
         if (rows.Count == 0) return;
@@ -225,6 +250,30 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         await db.Database.ExecuteSqlRawAsync(_synchronousPragma, cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var connection = db.Database.GetDbConnection();
+        if (batchId is not null)
+        {
+            // 按月库各记一份批次账本：跨月批次逐月提交，崩溃后重放时已提交的月份按 BatchId 跳过，
+            // 未提交的月份继续落库，同一事务保证数据与账本同生共死。
+            await using (var ledger = connection.CreateCommand())
+            {
+                ledger.Transaction = transaction.GetDbTransaction();
+                ledger.CommandText = "CREATE TABLE IF NOT EXISTS HistoryAppliedBatch (BatchId TEXT PRIMARY KEY NOT NULL, AppliedAt INTEGER NOT NULL) WITHOUT ROWID";
+                await ledger.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await using (var exists = connection.CreateCommand())
+            {
+                exists.Transaction = transaction.GetDbTransaction();
+                exists.CommandText = "SELECT 1 FROM HistoryAppliedBatch WHERE BatchId = $batch LIMIT 1";
+                AddParameter(exists, "$batch", batchId);
+                var found = await exists.ExecuteScalarAsync(cancellationToken);
+                if (found is not null)
+                {
+                    Interlocked.Increment(ref _skippedAppliedBatches);
+                    await transaction.CommitAsync(cancellationToken);
+                    return;
+                }
+            }
+        }
         // 整月一次事务、分块多值 INSERT：原先每点一次 ExecuteNonQuery，万点周期是一万次语句往返。
         // A spool replay may include a month already committed before a crash.
         // Keep the original sample and continue inserting the rest of the batch.
@@ -245,6 +294,15 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
                 AddParameter(command, "$simulated" + index, value.Simulated ? 1 : 0);
             }
             await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        if (batchId is not null)
+        {
+            await using var mark = connection.CreateCommand();
+            mark.Transaction = transaction.GetDbTransaction();
+            mark.CommandText = "INSERT INTO HistoryAppliedBatch (BatchId, AppliedAt) VALUES ($batch, $at)";
+            AddParameter(mark, "$batch", batchId);
+            AddParameter(mark, "$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            await mark.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
     }

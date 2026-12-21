@@ -3835,6 +3835,7 @@
     "qualityGood": "仅正常",
     "resume": "继续刷新",
     "unread": "未读取",
+    "subscriptionDenied": "无权限",
     "viewTrend": "查看趋势",
     "writeCurrent": "当前 {0} {1}",
     "writeRange": "量程 {0} ~ {1} {2}"
@@ -5592,6 +5593,7 @@
     "rawSegmentFailed": "原始数据查询失败",
     "rawSegmentClear": "清除框选",
     "gapDisconnected": "设备失联",
+    "gapQuarantined": "损坏隔离",
     "holdEvidenceTitle": "恒定保持证据（仅变化归档）",
     "holdEvidenceItem": "测点 #{0} 保持 {1}：{2} ~ {3}（来自 {4} 的采样，归档策略 {5}）",
     "holdEvidenceHint": "保持期间设备在线、无拒收/暂存丢失且无坏质量覆盖；中途失联会单独显示为“设备失联”缺口。"

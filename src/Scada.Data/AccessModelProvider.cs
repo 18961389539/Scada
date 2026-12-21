@@ -57,6 +57,20 @@ public sealed class AccessModelProvider
         finally { _gate.Release(); }
     }
 
+    // 绕过 TTL 立即重载并回填缓存：用于需要确保拿到最新设备/测点区域关系的场景（如升级扫描每轮刷新快照）。
+    public async Task<AccessModel> ReloadAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var generation = Interlocked.Read(ref _generation);
+            var built = await _loader(ct);
+            if (generation == Interlocked.Read(ref _generation)) _model = built;
+            return built;
+        }
+        finally { _gate.Release(); }
+    }
+
     public async Task<AccessContext> ForUserAsync(int? userId, CancellationToken ct = default) => (await GetAsync(ct)).For(userId);
 
     public static async Task<AccessModel> BuildAsync(ConfigDbContext db, CancellationToken ct)

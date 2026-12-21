@@ -399,7 +399,7 @@ const emailChannels = computed(() => channels.value.filter(c => c.type === 'Emai
 const areaName = (id: number) => areas.value.find(a => a.id === id)?.name ?? tr('reportCenterView.area2', [id])
 const summaryRowClass = ({ row }: { row: { summary?: boolean } }) => row.summary ? 'report-summary-row' : ''
 function gapKindLabel(kind: string): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as Record<string, string>)[kind]
+  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Quarantined: 'trendsView.gapQuarantined', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as Record<string, string>)[kind]
   return key ? tr(key) : kind
 }
 function effectiveCoverageCaption(current: ReportTableData | ReportCoverageData): string {

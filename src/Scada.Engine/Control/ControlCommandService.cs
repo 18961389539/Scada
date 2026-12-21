@@ -236,7 +236,7 @@ public sealed class ControlCommandService
         if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) return new(false, error, Outcome: GatewayCommandOutcome.NotSent);
         var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Screen, source, Confirmed: true, requestId);
         var oldValue = _cache.Get(tagId)?.Value;
-        var result = ControlSubmissionResult.From(await _collector.WriteIdentifiedAsync(deviceId, tag, value, new(requestId, actor.UserId, actor.UserName), ct));
+        var result = ControlSubmissionResult.From(await _collector.WriteIdentifiedAsync(deviceId, tag, value, new(requestId, actor.UserId, actor.UserName, Priority: true), ct));
         var text = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
             : result.Outcome == GatewayCommandOutcome.NotSent ? $"未下发：{result.Message}"
             : result.Success ? $"成功，回读 {result.ReadBack:0.###}" : $"失败：{result.Message}";

@@ -18,7 +18,8 @@ public sealed record ScreenSaveRequest(string Name, int Revision, ScreenDocument
 public sealed record ScreenFolderRequest(string Name, int? AreaId = null, int? ParentId = null, int SortOrder = 0, long? Revision = null);
 public sealed record ScreenFolderView(int Id, int? AreaId, int? ParentId, string Name, int SortOrder, long Revision);
 public sealed record ScreenFolderMoveRequest(int? FolderId);
-public sealed record ScreenRevisionRequest(int Revision, string? Note = null);
+// ConfirmWarnings：发布前检查只有警告项时，调用方在用户确认后显式传 true 才允许发布；严重错误始终阻断。
+public sealed record ScreenRevisionRequest(int Revision, string? Note = null, bool ConfirmWarnings = false);
 public sealed record ScreenRollbackRequest(int Revision, int TargetRevision, string? Note);
 public sealed record ScreenRuntimeReportRequest(string Kind, string? Message = null, int? PublishedRevision = null);
 public sealed record ScreenCommandRequest(int PublishedRevision, Guid? RequestId = null, bool Confirmed = false, double? Value = null, string? Operation = null, string? Phase = null);
@@ -382,11 +383,12 @@ public static class ScreenEndpoints
             return MapWrite(await screens.SaveDraftAsync(db, runtime, id, request.Name, request.Revision, request.Document, request.AreaId, request.UpdateArea, http.User.GetUserName(), http.User.GetUserId(), ct, request.FolderId, request.UpdateFolder));
         }).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
-        group.MapPost("/validate", async (ScreenDocument document, int? screenId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        group.MapPost("/validate", async (ScreenDocument document, int? screenId, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ScreenValidationService validator, CancellationToken ct) =>
         {
             await using var db = await factory.CreateDbContextAsync(ct);
-            var (issues, warnings) = await ValidateReferencesAsync(db, document, screenId, ct, await http.GetAccessAsync());
-            return Results.Ok(new { issues, warnings });
+            // issues / warnings 保留旧结构供既有调用方读取；results 为带规则编号与等级的统一明细，duringsMs 为本次检查耗时。
+            var result = await validator.ValidateAsync(db, document, screenId, ct, await http.GetAccessAsync());
+            return Results.Ok(new { issues = result.Issues, warnings = result.Warnings, results = result.Items, durationMs = result.DurationMs });
         }).RequireAuthorization(AccessPolicies.Configure).MarkReadOnlyQuery();
 
         group.MapGet("/{id:int}/versions", async (int id, int? limit, int? beforeRevision, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>

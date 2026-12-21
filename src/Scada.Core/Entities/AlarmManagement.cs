@@ -139,6 +139,8 @@ public class NotificationOutbox
     // 最终失败经人工“已知悉”后不再计入健康告警。
     public long? AcknowledgedTs { get; set; }
     public string? AcknowledgedBy { get; set; }
+    // 来源逻辑事件编号（AlarmEventOutbox.EventId），用于从报警事件追踪到各路由投递行；历史行与报表行为空。
+    public string? SourceEventId { get; set; }
 }
 
 public static class NotificationOutboxStatus
@@ -149,6 +151,37 @@ public static class NotificationOutboxStatus
     public const string Failed = "Failed";
     // 已按值班切换规则转交当班路由或备用渠道，由新的投递行继续，本身不再发送。
     public const string Reassigned = "Reassigned";
+}
+
+// 报警事件发件箱：报警状态变更与事件记录在同一个运行库事务提交，
+// 后台服务按持久化事件匹配路由并写入 NotificationOutbox，避免保存后仅进内存队列导致通知丢失。
+public class AlarmEventOutbox
+{
+    public long Id { get; set; }
+    // 事件唯一编号（GUID），供日志、诊断与投递行追踪。
+    public string EventId { get; set; } = string.Empty;
+    public int AlarmEventId { get; set; }
+    // 新报警与事件同一次提交时用导航让数据库先写出报警编号再写事件。接口不返回这层对象。
+    [JsonIgnore] public AlarmEvent? Event { get; set; }
+    public string Action { get; set; } = string.Empty;
+    public long CreatedTs { get; set; }
+    public string Status { get; set; } = AlarmEventOutboxStatus.Pending;
+    public int Attempts { get; set; }
+    public long NextAttemptTs { get; set; }
+    // 分发器抢占租约；处理中崩溃后租约过期由后台或接管主机继续处理。
+    public long? LeaseUntilTs { get; set; }
+    public long? ProcessedTs { get; set; }
+    public string? LastError { get; set; }
+    // 同一报警事件的逻辑版本（1 起递增），(AlarmEventId, EventVersion) 唯一保证重试/接管不重复入队。
+    public int EventVersion { get; set; } = 1;
+}
+
+public static class AlarmEventOutboxStatus
+{
+    public const string Pending = "Pending";
+    public const string Processing = "Processing";
+    public const string Processed = "Processed";
+    public const string Failed = "Failed";
 }
 
 // 投递生命周期阶段：发送请求 → 服务商受理 → 人员确认；失败/转交单独标示。

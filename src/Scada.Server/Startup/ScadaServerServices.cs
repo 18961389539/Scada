@@ -15,6 +15,7 @@ using Scada.Server.External.Rest;
 using Scada.Server.Hubs;
 using Scada.Server.Licensing;
 using Scada.Server.Mcp;
+using Scada.Server.Screens;
 using Scada.Server.Services;
 
 namespace Scada.Server.Startup;
@@ -113,7 +114,12 @@ internal static class ScadaServerServices
             return Task.CompletedTask;
         }));
 
-        builder.Services.AddSignalR(options => options.EnableDetailedErrors = builder.Environment.IsDevelopment())
+        builder.Services.AddSignalR(options =>
+            {
+                options.EnableDetailedErrors = builder.Environment.IsDevelopment();
+                // 放宽单帧上限，让超出单批规模（默认 500）的订阅/快照请求能到达 Hub 并得到明确错误，而不是被传输层模糊拒绝。
+                options.MaximumReceiveMessageSize = 1024 * 1024;
+            })
             .AddJsonProtocol(options =>
             {
                 options.PayloadSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
@@ -164,6 +170,7 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<RuntimeCleanupRunner>();
         RuntimeCleanupExecutor.EnsureRegistered();
         builder.Services.AddSingleton<ScreenPublicationNotifier>();
+        builder.Services.AddSingleton<ScreenValidationService>();
         builder.Services.AddSingleton<ScreenRuntimeHealth>();
         builder.Services.AddSingleton<Scada.Engine.Health.IHealthContributor>(sp => sp.GetRequiredService<ScreenRuntimeHealth>());
         builder.Services.AddSingleton<Scada.Data.Infrastructure.IConfiguredSerialProfiles, Scada.Engine.Calculations.ConfiguredSerialProfiles>();

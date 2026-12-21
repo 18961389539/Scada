@@ -756,6 +756,45 @@ namespace Scada.Data.Migrations.Config
                     b.ToTable("Asset", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.AuditDeadLetter", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ErrorMessage")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FailedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Resolved")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("ResolvedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RetryCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("SourceId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SourceId");
+
+                    b.HasIndex("Resolved", "FailedTs");
+
+                    b.ToTable("AuditDeadLetter", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.AuditOutboxEntry", b =>
                 {
                     b.Property<long>("Id")

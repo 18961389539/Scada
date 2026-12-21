@@ -93,6 +93,8 @@ const screenDocument = {
 interface HarnessState {
   offline: boolean
   unmocked: Set<string>
+  /** 记录页面发出的 SignalR 调用及单次测点数组长度，用于核对分批上限。 */
+  wsCalls: { target: string; size: number }[]
 }
 
 interface AppHarness {
@@ -221,7 +223,7 @@ async function handleApi(route: Route, state: HarnessState): Promise<void> {
 }
 
 async function openApp(page: Page): Promise<AppHarness> {
-  const state: HarnessState = { offline: false, unmocked: new Set<string>() }
+  const state: HarnessState = { offline: false, unmocked: new Set<string>(), wsCalls: [] }
   await page.addInitScript(user => {
     localStorage.setItem('scada_token', 'acceptance-token')
     localStorage.setItem('scada_user', JSON.stringify(user))
@@ -239,12 +241,24 @@ async function openApp(page: Page): Promise<AppHarness> {
   await page.routeWebSocket(/\/hubs\/realtime(?:\?|$)/, socket => {
     socket.onMessage(message => {
       for (const part of String(message).split('\x1e').filter(Boolean)) {
-        let frame: { protocol?: string; type?: number; invocationId?: string; target?: string }
+        let frame: { protocol?: string; type?: number; invocationId?: string; target?: string; arguments?: unknown[] }
         try { frame = JSON.parse(part) } catch { continue }
         if (frame.protocol) { socket.send('{}\x1e'); continue }
         if (frame.type === 1 && frame.invocationId) {
           const completion: Record<string, unknown> = { type: 3, invocationId: frame.invocationId }
+          const tagIds = Array.isArray(frame.arguments?.[0]) ? frame.arguments![0] as number[] : []
+          if (frame.target === 'Subscribe' || frame.target === 'Unsubscribe' || frame.target === 'Snapshot') {
+            state.wsCalls.push({ target: frame.target, size: tagIds.length })
+            // 与服务端一致：单次请求超过 500 个测点直接拒绝并返回明确错误。
+            if (tagIds.length > 500) {
+              completion.error = `realtime_${frame.target.toLowerCase()}_batch_too_large: 单次请求最多 500 个测点，本次请求 ${tagIds.length} 个`
+              socket.send(`${JSON.stringify(completion)}\x1e`)
+              continue
+            }
+          }
           if (frame.target === 'Snapshot') completion.result = []
+          // 与服务端一致：Subscribe 返回实际允许订阅的测点。
+          if (frame.target === 'Subscribe') completion.result = tagIds
           socket.send(`${JSON.stringify(completion)}\x1e`)
         }
       }
@@ -446,6 +460,16 @@ test('site-scale pages handle 20 rounds of switching and offline reconnects, the
     expect(diag, '页面应暴露 window.__scadaHubDiagnostics').not.toBeNull()
     expect(diag!.hasConnection).toBe(true)
     expect(diag!.tagRefTotal).toBe(0)
+    // 分批参数与订阅进度可通过诊断入口查看。
+    expect(diag!.batchConfig).toEqual({
+      subscribeBatchSize: 500, snapshotBatchSize: 500, snapshotMaxParallel: 2, batchTimeoutMs: 5000, maxRetries: 3
+    })
+    expect(diag!.subscriptionProgress.phase).toBe('completed')
+    expect(diag!.subscriptionProgress.completed).toBe(diag!.subscriptionProgress.total)
+    expect(diag!.subscriptionProgress.completedBatches).toBe(diag!.subscriptionProgress.totalBatches)
+    expect(diag!.subscriptionProgress.percent).toBe(100)
+    expect(diag!.subscriptionProgress.lastError).toBeNull()
+    expect(diag!.subscriptionProgress.snapshot.active).toBe(false)
     metrics.subscriptions.push({
       round: round + 1,
       tagSubscriptionCount: diag!.tagSubscriptionCount,
@@ -497,6 +521,10 @@ test('site-scale pages handle 20 rounds of switching and offline reconnects, the
   expect(metrics.reconnectMs).toHaveLength(ROUNDS)
   expect(metrics.subscriptions).toHaveLength(ROUNDS)
   expect(report.summary.subscriptionsReleasedEveryRound).toBe(true)
+  // 页面切换与断网重连期间所有 SignalR 订阅/快照请求都不超过单批上限。
+  const subscribeFrames = harness.state.wsCalls.filter(call => call.target === 'Subscribe')
+  expect(subscribeFrames.length).toBeGreaterThan(0)
+  expect(harness.state.wsCalls.every(call => call.size <= 500)).toBe(true)
 })
 
 test('weak network keeps unsubmitted drafts and applied filters, and restores them after reconnect and reload', async ({ page }) => {

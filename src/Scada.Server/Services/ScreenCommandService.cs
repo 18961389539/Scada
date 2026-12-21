@@ -29,6 +29,8 @@ public enum ScreenCommandError
     VersionNotFound,
     Conflict,
     ValidationFailed,
+    // 发布前检查只存在警告：必须由调用方显式确认（ConfirmWarnings）后才能发布新版本。
+    WarningsUnconfirmed,
     FolderInvalid
 }
 
@@ -42,17 +44,20 @@ public sealed class ScreenCommandResult
     public IReadOnlyList<ScreenIssue> Warnings { get; init; } = [];
     public int? ConfigVersionId { get; init; }
     public bool SnapshotFailed { get; init; }
+    // 发布前检查的完整结果（规则编号、等级、耗时），供接口与审计查看。
+    public ScreenValidationResult? Validation { get; init; }
 
     public static ScreenCommandResult Failed(ScreenCommandError error, string? message = null,
-        IReadOnlyList<ScreenIssue>? issues = null, IReadOnlyList<ScreenIssue>? warnings = null, ProcessScreen? screen = null) =>
-        new() { Error = error, Message = message, Issues = issues ?? [], Warnings = warnings ?? [], Screen = screen };
+        IReadOnlyList<ScreenIssue>? issues = null, IReadOnlyList<ScreenIssue>? warnings = null, ProcessScreen? screen = null,
+        ScreenValidationResult? validation = null) =>
+        new() { Error = error, Message = message, Issues = issues ?? [], Warnings = warnings ?? [], Screen = screen, Validation = validation };
 
     public static ScreenCommandResult Ok(ProcessScreen screen, IReadOnlyList<ScreenIssue>? warnings = null,
-        int? versionId = null, bool snapshotFailed = false) =>
-        new() { Success = true, Screen = screen, Warnings = warnings ?? [], ConfigVersionId = versionId, SnapshotFailed = snapshotFailed };
+        int? versionId = null, bool snapshotFailed = false, ScreenValidationResult? validation = null) =>
+        new() { Success = true, Screen = screen, Warnings = warnings ?? [], ConfigVersionId = versionId, SnapshotFailed = snapshotFailed, Validation = validation };
 }
 
-public sealed class ScreenCommandService(ProjectService projects, ScreenPublicationNotifier notifier)
+public sealed class ScreenCommandService(ProjectService projects, ScreenPublicationNotifier notifier, ScreenValidationService validation)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -136,7 +141,8 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
 
     public async Task<ScreenCommandResult> PublishAsync(
         ConfigDbContext db, RuntimeDbContext runtime, int screenId, int revision, int? rollbackToRevision,
-        string? note, string actorName, int? actorUserId, CancellationToken cancellationToken, AccessContext? access = null)
+        string? note, string actorName, int? actorUserId, CancellationToken cancellationToken, AccessContext? access = null,
+        bool confirmWarnings = false)
     {
         var text = note?.Trim() ?? "";
         if (text.Length > 500 || rollbackToRevision is not null && text.Length == 0)
@@ -176,8 +182,10 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
             return ScreenCommandResult.Failed(ScreenCommandError.AreaMismatch, mismatch, screen: screen);
 
         IReadOnlyList<ScreenIssue> warnings = [];
+        ScreenValidationResult? checkedResult = null;
         if (rollbackToRevision is not null)
         {
+            // 回退到历史已发布版本只做原有发布态校验：新增的发布前检查规则不会让旧画面失效。
             var issues = await ScreenPublication.ValidatePublishedAsync(db, document, screenId, cancellationToken);
             if (issues.Count > 0)
             {
@@ -187,11 +195,26 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
         }
         else
         {
-            var publication = await ScreenPublication.PrepareAsync(db, document, screenId, cancellationToken, access: access);
-            if (publication.Issues.Count > 0)
-                return ScreenCommandResult.Failed(ScreenCommandError.ValidationFailed, "发布校验未通过", publication.Issues, publication.Warnings, screen);
-            warnings = publication.Warnings;
-            json = JsonSerializer.Serialize(publication.Document, Json);
+            ScreenValidationResult checkedNow;
+            try
+            {
+                checkedNow = await validation.ValidateAsync(db, document, screenId, cancellationToken, access: access);
+            }
+            catch (Exception)
+            {
+                // 检查本身失败：明确取消发布，不改动任何已发布数据，线上正在运行的画面继续使用上一发布版本。
+                return ScreenCommandResult.Failed(ScreenCommandError.ValidationFailed,
+                    "发布前检查执行失败，已取消发布，线上运行画面不受影响", screen: screen);
+            }
+            checkedResult = checkedNow;
+            if (checkedNow.Issues.Count > 0 || checkedNow.Document is null)
+                return ScreenCommandResult.Failed(ScreenCommandError.ValidationFailed, "发布校验未通过",
+                    checkedNow.Issues, checkedNow.Warnings, screen, checkedNow);
+            if (checkedNow.Warnings.Count > 0 && !confirmWarnings)
+                return ScreenCommandResult.Failed(ScreenCommandError.WarningsUnconfirmed,
+                    "发布前检查存在警告项，确认后才能发布新版本", [], checkedNow.Warnings, screen, checkedNow);
+            warnings = checkedNow.Warnings;
+            json = JsonSerializer.Serialize(checkedNow.Document, Json);
         }
 
         var now = ScadaTime.NowMs();
@@ -234,7 +257,7 @@ public sealed class ScreenCommandService(ProjectService projects, ScreenPublicat
             projects.ReportSnapshotFailure(action, ex);
             snapshotFailed = true;
         }
-        return ScreenCommandResult.Ok(screen, warnings, versionId, snapshotFailed);
+        return ScreenCommandResult.Ok(screen, warnings, versionId, snapshotFailed, checkedResult);
     }
 
     private static bool ValidName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 100;

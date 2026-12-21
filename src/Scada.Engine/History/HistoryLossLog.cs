@@ -5,7 +5,7 @@ using Scada.Core.Models;
 namespace Scada.Engine.History;
 
 /// <summary>
-/// 历史拒收与暂存丢弃窗口。默认持久化到历史目录下的 history-loss.jsonl，
+/// 历史拒收、暂存丢弃与损坏隔离窗口。默认持久化到历史目录下的 history-loss.jsonl，
 /// 保留期与原始历史库一致；进程重启后仍能在趋势上标出这些缺口。
 /// 缺失与坏质量来自历史库本身，不写入本日志，避免与曲线计算结果重复计数。
 /// </summary>
@@ -50,13 +50,34 @@ public sealed class HistoryLossLog
     {
         var range = Normalize(from, to);
         var window = new HistoryLossWindow(kind, tagId, range.From, range.To, detail, count);
-        if (kind is not HistoryGapKind.Rejected and not HistoryGapKind.SpoolDropped)
+        if (!IsPersistedKind(kind))
         {
             // 其他类型由查询结果直接计算，不进入持久化日志。
             AddMemory(window, persist: false);
             return;
         }
         AddMemory(window, persist: true);
+    }
+
+    private static bool IsPersistedKind(HistoryGapKind kind) =>
+        kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Quarantined;
+
+    /// <summary>
+    /// 人工修复并重新导入隔离数据后，移除对应隔离记录在趋势上留下的缺口窗口。
+    /// 隔离窗口带 [q:记录ID] 标记，按标记精确匹配；其他拒收/丢弃窗口不受影响。
+    /// </summary>
+    public bool ResolveQuarantine(string quarantineId)
+    {
+        if (string.IsNullOrWhiteSpace(quarantineId)) return false;
+        var marker = $"[q:{quarantineId}]";
+        lock (_gate)
+        {
+            var removed = _windows.RemoveAll(x => x.Kind == HistoryGapKind.Quarantined
+                                                  && x.Detail is not null
+                                                  && x.Detail.Contains(marker, StringComparison.Ordinal));
+            if (removed > 0) PersistUnlocked();
+            return removed > 0;
+        }
     }
 
     public IReadOnlyList<HistoryGap> Overlapping(long from, long to, int? tagId = null)
@@ -133,7 +154,7 @@ public sealed class HistoryLossLog
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     var row = JsonSerializer.Deserialize<LossRow>(line, Json);
                     if (row is null) continue;
-                    if (row.Kind is not HistoryGapKind.Rejected and not HistoryGapKind.SpoolDropped) continue;
+                    if (!IsPersistedKind(row.Kind)) continue;
                     var range = Normalize(row.From, row.To);
                     MergeUnlocked(new HistoryLossWindow(row.Kind, row.TagId, range.From, range.To, row.Detail, row.Count));
                     added++;
@@ -181,6 +202,21 @@ public sealed class HistoryLossLog
 
     private void MergeUnlocked(HistoryLossWindow gap)
     {
+        if (gap.Kind == HistoryGapKind.Quarantined)
+        {
+            for (var i = 0; i < _windows.Count; i++)
+            {
+                var existing = _windows[i];
+                if (existing.Kind != gap.Kind || existing.TagId != gap.TagId) continue;
+                // 同一隔离记录（相同标记、范围）重复登记时去重；不同记录不合并，便于重新导入后精确移除。
+                if (existing.From == gap.From && existing.To == gap.To
+                    && string.Equals(existing.Detail, gap.Detail, StringComparison.Ordinal))
+                    return;
+            }
+            _windows.Add(gap);
+            CapUnlocked();
+            return;
+        }
         for (var i = 0; i < _windows.Count; i++)
         {
             var existing = _windows[i];
@@ -227,7 +263,7 @@ public sealed class HistoryLossLog
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 var row = JsonSerializer.Deserialize<LossRow>(line, Json);
                 if (row is null) continue;
-                if (row.Kind is not HistoryGapKind.Rejected and not HistoryGapKind.SpoolDropped) continue;
+                if (!IsPersistedKind(row.Kind)) continue;
                 var range = Normalize(row.From, row.To);
                 MergeUnlocked(new HistoryLossWindow(row.Kind, row.TagId, range.From, range.To, row.Detail, row.Count));
             }
@@ -250,7 +286,7 @@ public sealed class HistoryLossLog
             using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.Read))
             using (var writer = new StreamWriter(stream))
             {
-                foreach (var gap in _windows.Where(x => x.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped))
+                foreach (var gap in _windows.Where(x => IsPersistedKind(x.Kind)))
                     writer.WriteLine(JsonSerializer.Serialize(new LossRow(gap.Kind, gap.TagId, gap.From, gap.To, gap.Detail, gap.Count), Json));
             }
             File.Move(temp, _path, true);

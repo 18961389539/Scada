@@ -58,7 +58,8 @@
 
 - **查询先分库取数，再按稳定 ID 组合**：配置库、运行库、历史库是三个独立 SQLite 文件，不做跨库 `JOIN`/`ATTACH`。需要关联时分别从各库取数，再用稳定 ID（`DeviceId`、`TagId`、`ScreenId`、请求/记录 `Id`）在内存组合；例如 `GatewayCenterService.Ingest` 分别读取配置库网关定义与运行库收件箱/流进度，再按 `GatewayId`/`StreamId` 组合。
 - **跨库写操作保存阶段进度与可重试标识**：
-  - 审计投递：配置库业务写入与 `AuditOutbox` 行同事务提交；运行库按 `OperationLog.SourceId = AuditOutbox.Id` 唯一索引查重；投递成功后由后台任务删行。失败时保留 `Attempts`、`NextAttemptTs`、`LastError` 作为重试状态。
+  - 审计投递：配置库业务写入与 `AuditOutbox` 行同事务提交；运行库按 `OperationLog.SourceId = AuditOutbox.Id` 唯一索引查重；有效行投递成功后，损坏行与删除原发件箱行在同一个配置库事务提交——损坏行移入 `AuditDeadLetter` 隔离区，隔离写入失败则整批保留原行重试；修复重放继续用原发件箱行号作幂等键，重放前先确认运行库已有同日志才标记 `Resolved`。失败时保留 `Attempts`、`NextAttemptTs`、`LastError` 作为重试状态。
+  - 审计隔离区：`AuditDeadLetter` 只保存损坏记录原始载荷与失败原因，不写入 `OperationLog`；查看/重放接口仅系统管理权限可访问；存在未处理记录时健康告警 `audit_outbox_dead_letters` 持续提示，处理完（`Resolved=1`）后自动消除。
   - 网关入库：运行库 `GatewayInbox` 保存认领标识与退避时间，`GatewayStream.ProcessedThrough` 保存已处理到的批次序号；历史库按 `(TagId, Ts)` 主键幂等写入。
   - 历史数据搬移/清理：按波次写入 `OperationalImport` 标记并在校验行数后才推进。
 - **审计积压最老时间**：
@@ -74,3 +75,6 @@
 | 模拟业务提交后审计暂不可写，恢复后同一事件只落一份审计记录 | `AuditOutboxTests.BusinessCommitSurvivesUnwritableAuditThenRecoveryWritesExactlyOneAudit`（同时断言积压最老时间与清空归零） |
 | 迁移前备份覆盖三库、可按前缀保留 | `PreMigrationBackupTests`（运行库/历史库备份可读、保留份数、空库不备份） |
 | 审计积压最老时间进入健康告警 | `AuditOutboxHealthTests.WarningCarriesOldestPendingBacklogAgeAndCount` |
+| 损坏审计记录不被直接删除：正常/混合/全损坏批次、隔离写入失败、写后退出重启、修复重放幂等 | `AuditOutboxTests.DrainDeliversHundredNormalRecordsWithoutQuarantine` / `MixedBatchDeliversValidRecordsAndQuarantinesTheCorruptOne` / `AllCorruptBatchQuarantinesEveryRecordAndBackgroundKeepsRunning` / `QuarantineWriteFailureKeepsOriginalOutboxRowsForRetry` / `CrashAfterRuntimeWriteThenRestartDoesNotDuplicateOperationLogs` / `RepairedDeadLetterReplayWritesExactlyOneLogPerRecord` / `ReplayRejectsUnparseablePayloadAndKeepsTheLetterUnresolved` / `InlineDeliverySkipsCorruptRowsAndLeavesQuarantineToBackground` |
+| 存在未处理损坏记录时健康中心告警，处理后消除 | `AuditOutboxHealthTests.WarnsWhileUnresolvedCorruptRecordsRemainInQuarantine` |
+| 隔离记录仅系统管理员可见/可重放 | `AuditDeadLetterApiTests.OnlySystemAdministratorsCanListOrReplayQuarantinedAudits` |

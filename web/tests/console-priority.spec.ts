@@ -83,7 +83,10 @@ async function fixture(page: Page, request: APIRequestContext, options: { viewer
       for (const part of String(message).split('\x1e').filter(Boolean)) {
         const frame = JSON.parse(part)
         if (frame.protocol) socket.send('{}\x1e')
-        else if (frame.type === 1 && frame.invocationId) socket.send(JSON.stringify({ type: 3, invocationId: frame.invocationId }) + '\x1e')
+        else if (frame.type === 1 && frame.invocationId) socket.send(JSON.stringify({
+          type: 3, invocationId: frame.invocationId,
+          ...(frame.target === 'Subscribe' ? { result: frame.arguments?.[0] ?? [] } : {})
+        }) + '\x1e')
       }
     })
   })

@@ -45,7 +45,10 @@ test('console keeps the alarm cache bounded during a long push burst', async ({ 
       for (const part of String(message).split('\x1e').filter(Boolean)) {
         const frame = JSON.parse(part)
         if (frame.protocol) { ws.send('{}\x1e'); hubReady() }
-        else if (frame.type === 1 && frame.invocationId) ws.send(JSON.stringify({ type: 3, invocationId: frame.invocationId }) + '\x1e')
+        else if (frame.type === 1 && frame.invocationId) ws.send(JSON.stringify({
+          type: 3, invocationId: frame.invocationId,
+          ...(frame.target === 'Subscribe' ? { result: frame.arguments?.[0] ?? [] } : {})
+        }) + '\x1e')
       }
     })
   })

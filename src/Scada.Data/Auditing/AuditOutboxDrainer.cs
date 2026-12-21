@@ -61,11 +61,12 @@ public sealed class AuditOutboxDrainer(
                 .Where(x => x.NextAttemptTs <= ScadaTime.NowMs())
                 .OrderBy(x => x.Id).Take(maxRows)
                 .ToListAsync(cancellationToken);
-            await RefreshBacklogAsync(config, cancellationToken);
+            await RefreshHealthAsync(config, cancellationToken);
             if (rows.Count == 0) { health.RecordSuccess(ScadaTime.NowMs()); return true; }
-            var logs = Read(rows);
-            if (logs.Count > 0) await DeliverAsync(logs, commandTimeoutSeconds, cancellationToken);
-            // 行留着：后台 DrainAsync 会按 SourceId 查重后安全删掉，不会写出重复审计。
+            var batch = Read(rows);
+            if (batch.Logs.Count > 0) await DeliverAsync(batch.Logs, commandTimeoutSeconds, cancellationToken);
+            // 行留着：后台 DrainAsync 会按 SourceId 查重后安全删掉有效行、把损坏行移入隔离区，
+            // 不会写出重复审计，也不会因为一条坏载荷把整批原始记录删掉。
             health.RecordSuccess(ScadaTime.NowMs());
             return true;
         }
@@ -107,15 +108,31 @@ public sealed class AuditOutboxDrainer(
                 .OrderBy(x => x.Id)
                 .Take(maxRows)
                 .ToListAsync(cancellationToken);
-            await RefreshBacklogAsync(config, cancellationToken);
+            await RefreshHealthAsync(config, cancellationToken);
             if (rows.Count == 0) { health.RecordSuccess(ScadaTime.NowMs()); return true; }
 
-            var logs = Read(rows);
-            if (logs.Count > 0) await DeliverAsync(logs, commandTimeoutSeconds, cancellationToken);
+            var batch = Read(rows);
+            if (batch.Logs.Count > 0) await DeliverAsync(batch.Logs, commandTimeoutSeconds, cancellationToken);
 
+            // 有效记录已写入运行库（已存在同 SourceId 的视为已投递）；损坏记录与删除原发件箱行
+            // 必须在同一个配置库事务里提交：隔离区写入失败时 SaveChanges 整体回滚，
+            // 原始发件箱行一条不删，下一轮重试（有效记录靠 SourceId 查重不会写出重复审计）。
+            var failedTs = ScadaTime.NowMs();
+            foreach (var corrupt in batch.Corrupt)
+            {
+                config.Set<AuditDeadLetter>().Add(new AuditDeadLetter
+                {
+                    SourceId = corrupt.Row.Id,
+                    Payload = corrupt.Row.Payload,
+                    ErrorMessage = Truncate(string.IsNullOrWhiteSpace(corrupt.Error) ? "审计载荷反序列化失败" : corrupt.Error, 500),
+                    FailedTs = failedTs,
+                    RetryCount = 0,
+                    Resolved = false
+                });
+            }
             config.Set<AuditOutboxEntry>().RemoveRange(rows);
             await config.SaveChangesAsync(cancellationToken);
-            await RefreshBacklogAsync(config, cancellationToken);
+            await RefreshHealthAsync(config, cancellationToken);
             health.RecordSuccess(ScadaTime.NowMs());
             return true;
         }
@@ -142,6 +159,18 @@ public sealed class AuditOutboxDrainer(
         health.RecordBacklog(backlog?.Oldest ?? 0, backlog?.Count ?? 0);
     }
 
+    /// <summary>刷新健康快照：发件箱积压水位 + 隔离区未处理损坏记录数。只读，不参与投递事务。</summary>
+    private async Task RefreshHealthAsync(ConfigDbContext config, CancellationToken cancellationToken)
+    {
+        await RefreshBacklogAsync(config, cancellationToken);
+        var deadLetters = await config.Set<AuditDeadLetter>().AsNoTracking()
+            .Where(x => !x.Resolved)
+            .GroupBy(_ => 1)
+            .Select(g => new { Count = g.Count(), Oldest = g.Min(x => x.FailedTs) })
+            .FirstOrDefaultAsync(cancellationToken);
+        health.RecordDeadLetters(deadLetters?.Count ?? 0, deadLetters?.Oldest ?? 0);
+    }
+
     /// <summary>失败路径的尽力刷新：配置库都读不到时保留上一次快照，不让统计反过来影响投递。</summary>
     private async Task TryRefreshBacklogAsync()
     {
@@ -149,7 +178,7 @@ public sealed class AuditOutboxDrainer(
         {
             await using var config = await configFactory.CreateDbContextAsync(CancellationToken.None);
             config.Database.SetCommandTimeout(InlineTimeoutSeconds);
-            await RefreshBacklogAsync(config, CancellationToken.None);
+            await RefreshHealthAsync(config, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -205,30 +234,67 @@ public sealed class AuditOutboxDrainer(
         }
     }
 
-    private static List<OperationLog> Read(IEnumerable<AuditOutboxEntry> rows)
+    private sealed record CorruptRow(AuditOutboxEntry Row, string? Error);
+
+    private sealed record ParsedBatch(List<OperationLog> Logs, List<CorruptRow> Corrupt);
+
+    private static ParsedBatch Read(IEnumerable<AuditOutboxEntry> rows)
     {
         var logs = new List<OperationLog>();
+        var corrupt = new List<CorruptRow>();
         foreach (var row in rows)
         {
-            var log = Deserialize(row);
-            if (log is null) continue;
+            if (!TryDeserialize(row.Payload, out var log, out var error))
+            {
+                // 解析失败的行不能悄悄跳过：收集起来交给 DrainCoreAsync 移入隔离区。
+                corrupt.Add(new CorruptRow(row, error));
+                continue;
+            }
             // 幂等键就在这里赋值：发件箱行号在写入时还不知道（自增主键），
             // 但在投递时是稳定的，重复投递会被 OperationLog.SourceId 上的唯一索引挡住。
             log.SourceId = row.Id;
             logs.Add(log);
         }
-        return logs;
+        return new ParsedBatch(logs, corrupt);
     }
 
-    private static OperationLog? Deserialize(AuditOutboxEntry row)
+    /// <summary>
+    /// 把发件箱载荷解析成审计日志。解析失败不抛异常，由调用方决定是隔离（后台投递器）
+    /// 还是跳过留给后台（内联/直接投递路径，不能写配置库）。
+    /// </summary>
+    internal static bool TryDeserialize(string? payload, [NotNullWhen(true)] out OperationLog? log, [NotNullWhen(false)] out string? error)
     {
+        log = null;
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            error = "审计载荷为空";
+            return false;
+        }
         try
         {
-            return JsonSerializer.Deserialize<OperationLog>(row.Payload, PayloadJson);
+            log = JsonSerializer.Deserialize<OperationLog>(payload, PayloadJson);
+            if (log is not null)
+            {
+                // 载荷里的主键与来源编号不可信：日志主键由运行库生成，幂等键由调用方按发件箱行号/隔离源行号赋值。
+                log.Id = 0;
+                log.SourceId = 0;
+                error = null;
+                return true;
+            }
+            error = "审计载荷反序列化结果为空";
+            return false;
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            return null; // 坏行直接丢弃，不能让它永远卡住发件箱。
+            log = null;
+            error = string.IsNullOrWhiteSpace(ex.Message) ? "审计载荷 JSON 解析失败" : ex.Message;
+            return false;
+        }
+        catch (NotSupportedException ex)
+        {
+            log = null;
+            error = string.IsNullOrWhiteSpace(ex.Message) ? "审计载荷类型不受支持" : ex.Message;
+            return false;
         }
     }
 

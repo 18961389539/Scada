@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { realtimeApi } from '../api'
-import { onHubReconnected, subscribeTags, type TagSubscription } from '../realtime/hub'
+import { onHubReconnected, onTagSubscriptionStateChange, subscribeTags, tagSubscriptionState, type TagSubscription } from '../realtime/hub'
 import type { TagValue } from '../types'
 
 /**
@@ -24,6 +24,13 @@ export function useDesignerTagValues(options: {
   let timer: number | undefined
   let stopped = false
   let disposeReconnect: (() => void) | undefined
+  const disposeSubscriptionState = onTagSubscriptionStateChange(({ tagId, state }) => {
+    if (state !== 'denied' || !(tagId in values.value)) return
+    // 被拒绝的测点立即清掉缓存值，避免设计器继续显示无权限数据。
+    const next = { ...values.value }
+    delete next[tagId]
+    values.value = next
+  })
 
   function stopSubscription(): void {
     generation++
@@ -54,8 +61,13 @@ export function useDesignerTagValues(options: {
       const snapshot = await realtimeApi.get(ids)
       const next = { ...values.value }
       for (const value of snapshot) {
+        if (tagSubscriptionState(value.tagId) === 'denied') continue
         const previous = next[value.tagId]
         if (!previous || value.ts >= previous.ts) next[value.tagId] = value
+      }
+      for (const key of Object.keys(next)) {
+        const id = Number(key)
+        if (tagSubscriptionState(id) === 'denied') delete next[id]
       }
       values.value = next
       failed.value = false
@@ -88,6 +100,7 @@ export function useDesignerTagValues(options: {
   }
 
   onBeforeUnmount(stop)
+  onBeforeUnmount(() => { disposeSubscriptionState() })
 
   return { values, failed, refresh, start, stop }
 }

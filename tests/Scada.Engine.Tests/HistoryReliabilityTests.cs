@@ -403,6 +403,357 @@ public sealed class HistoryReliabilityTests
         Assert.True(File.Exists(path + ".corrupt") || spool.CorruptLines >= 2);
     }
 
+    private static readonly JsonSerializerOptions SpoolJson = new(JsonSerializerDefaults.Web);
+
+    private static string JsonLine(HistoryValue[] batch) => JsonSerializer.Serialize(batch, SpoolJson);
+
+    private static string SingleSegment(HistorySpool spool) =>
+        Directory.GetFiles(spool.DirectoryPath, HistorySpool.SegmentPrefix + "*" + HistorySpool.SegmentSuffix).Single();
+
+    private static long FixedClock() =>
+        new DateTimeOffset(2026, 12, 21, 8, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+    [Fact]
+    public async Task TruncatedTailIsQuarantinedAndValidBatchesRecover()
+    {
+        using var dir = new TempDir();
+        var spool = new HistorySpool(dir.Path, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        await spool.AppendAsync(Batch(2, 2000), default);
+        var path = SingleSegment(spool);
+        var partial = "[{\"tagId\":3,\"ts\":3000,\"value\":30";
+        await File.AppendAllTextAsync(path, partial);
+        var fileName = Path.GetFileName(path);
+
+        var written = new List<int>();
+        await spool.DrainAsync(batch => { written.AddRange(batch.Select(x => x.TagId)); return Task.CompletedTask; }, default);
+
+        Assert.Equal(new[] { 1, 2 }, written);
+        Assert.Equal(0, spool.PendingBytes);
+        Assert.Equal(1, spool.CorruptLines);
+        var record = Assert.Single(spool.Quarantine.List());
+        Assert.Equal(fileName, record.SourceFile);
+        Assert.Equal(3, record.LineNumber);
+        Assert.Equal(1, record.LineCount);
+        Assert.Equal(FixedClock(), record.DiscoveredAt);
+        Assert.Equal(HistoryQuarantineErrorTypes.TruncatedTail, record.ErrorType);
+        Assert.Equal(partial, record.RawContent);
+        Assert.Equal(new[] { 3 }, record.TagIds);
+        Assert.Equal(3000, record.TimeFrom);
+        Assert.Equal(3000, record.TimeTo);
+        Assert.Null(record.MissingSamples);
+        Assert.True(record.Repairable);
+        Assert.Equal(HistoryQuarantineStatus.Pending, record.RecoveryStatus);
+        var dayDir = Path.Combine(spool.Quarantine.Root, "2026-12-21");
+        Assert.True(File.Exists(Path.Combine(dayDir, Path.GetFileName(record.MetadataFile))));
+        var payload = Assert.Single(Directory.GetFiles(dayDir, "*.corrupt"));
+        Assert.Equal(partial, await File.ReadAllTextAsync(payload));
+        using var meta = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(dayDir, Path.GetFileName(record.MetadataFile))));
+        Assert.Equal(fileName, meta.RootElement.GetProperty("sourceFile").GetString());
+        Assert.Equal(3, meta.RootElement.GetProperty("lineNumber").GetInt32());
+        Assert.Equal(JsonValueKind.Null, meta.RootElement.GetProperty("missingSamples").ValueKind);
+        Assert.Equal(partial, meta.RootElement.GetProperty("rawContent").GetString());
+    }
+
+    [Fact]
+    public async Task SingleMidFileCorruptLineIsQuarantinedAndOtherBatchesReplay()
+    {
+        using var dir = new TempDir();
+        var spool = new HistorySpool(dir.Path, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        var path = SingleSegment(spool);
+        var good1 = JsonLine(Batch(1, 1000));
+        var good2 = JsonLine(Batch(2, 2000));
+        var corrupt = "[{\"tagId\":4,\"ts\":4000,\"value\":40,\"qual";
+        await File.WriteAllTextAsync(path, good1 + "\n" + corrupt + "\n" + good2 + "\n");
+        var expectedOffset = System.Text.Encoding.UTF8.GetByteCount(good1 + "\n");
+
+        var written = new List<int>();
+        await spool.DrainAsync(batch => { written.AddRange(batch.Select(x => x.TagId)); return Task.CompletedTask; }, default);
+
+        Assert.Equal(new[] { 1, 2 }, written);
+        Assert.Equal(0, spool.PendingBytes);
+        Assert.Equal(1, spool.CorruptLines);
+        var record = Assert.Single(spool.Quarantine.List());
+        Assert.Equal(Path.GetFileName(path), record.SourceFile);
+        Assert.Equal(expectedOffset, record.SourceOffset);
+        Assert.Equal(2, record.LineNumber);
+        Assert.Equal(1, record.LineCount);
+        Assert.Equal(HistoryQuarantineErrorTypes.InvalidJson, record.ErrorType);
+        Assert.Equal(corrupt, record.RawContent);
+        Assert.Equal(new[] { 4 }, record.TagIds);
+        Assert.Equal(4000, record.TimeFrom);
+        Assert.Equal(4000, record.TimeTo);
+        Assert.True(record.Repairable);
+        Assert.Null(record.MissingSamples);
+        Assert.NotEqual((long?)record.LineCount, record.MissingSamples);
+    }
+
+    [Fact]
+    public async Task HundredConsecutiveCorruptLinesKeepCompleteQuarantineRecord()
+    {
+        using var dir = new TempDir();
+        var spool = new HistorySpool(dir.Path, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        var path = SingleSegment(spool);
+        var good1 = JsonLine(Batch(1, 1000));
+        var good2 = JsonLine(Batch(2, 9000));
+        var corruptLines = Enumerable.Range(0, 100)
+            .Select(i => $"[{{\"tagId\":5,\"ts\":{5000 + i},\"value\":5,\"qual")
+            .ToArray();
+        await File.WriteAllTextAsync(path, good1 + "\n" + string.Join("\n", corruptLines) + "\n" + good2 + "\n");
+
+        var written = new List<int>();
+        await spool.DrainAsync(batch => { written.AddRange(batch.Select(x => x.TagId)); return Task.CompletedTask; }, default);
+
+        Assert.Equal(new[] { 1, 2 }, written);
+        Assert.Equal(0, spool.PendingBytes);
+        Assert.Equal(100, spool.CorruptLines);
+        var record = Assert.Single(spool.Quarantine.List());
+        Assert.Equal(2, record.LineNumber);
+        Assert.Equal(100, record.LineCount);
+        Assert.Equal(100, record.RawContent.Split('\n').Length);
+        Assert.Equal(string.Join("\n", corruptLines), record.RawContent);
+        Assert.Equal(new[] { 5 }, record.TagIds);
+        Assert.Equal(5000, record.TimeFrom);
+        Assert.Equal(5099, record.TimeTo);
+        Assert.Null(record.MissingSamples);
+        var payload = Path.Combine(spool.Quarantine.Root, record.PayloadFile.Replace('/', Path.DirectorySeparatorChar));
+        var payloadLines = (await File.ReadAllTextAsync(payload)).Split('\n');
+        Assert.Equal(corruptLines, payloadLines);
+        var metadata = Path.Combine(spool.Quarantine.Root, record.MetadataFile.Replace('/', Path.DirectorySeparatorChar));
+        var reparsed = JsonSerializer.Deserialize<HistoryQuarantineRecord>(await File.ReadAllTextAsync(metadata), SpoolJson);
+        Assert.NotNull(reparsed);
+        Assert.Equal(record.Id, reparsed!.Id);
+        Assert.Equal(100, reparsed.LineCount);
+        Assert.Equal(100, reparsed.RawContent.Split('\n').Length);
+    }
+
+    [Fact]
+    public async Task UnwritableQuarantineDirectoryPreservesRawCorruptData()
+    {
+        using var dir = new TempDir();
+        var spool = new HistorySpool(dir.Path, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        var path = SingleSegment(spool);
+        var good1 = JsonLine(Batch(1, 1000));
+        var good2 = JsonLine(Batch(2, 2000));
+        var corrupt = "[{\"tagId\":4,\"ts\":4000,\"broken";
+        await File.WriteAllTextAsync(path, good1 + "\n" + corrupt + "\n" + good2 + "\n");
+        var blocker = Path.Combine(spool.DirectoryPath, HistoryQuarantineStore.DirectoryName);
+        await File.WriteAllTextAsync(blocker, "blocked");
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => spool.DrainAsync(_ => Task.CompletedTask, default));
+
+            var kept = await File.ReadAllTextAsync(path);
+            Assert.Contains(corrupt, kept);
+            Assert.Contains(good2, kept);
+            Assert.True(spool.IsolateFailures >= 1);
+            Assert.Equal(0, spool.QuarantineRecordCount);
+            Assert.True(spool.PendingBytes > 0);
+        }
+        finally
+        {
+            File.Delete(blocker);
+        }
+
+        var written = new List<int>();
+        await spool.DrainAsync(batch => { written.AddRange(batch.Select(x => x.TagId)); return Task.CompletedTask; }, default);
+        Assert.Contains(2, written);
+        Assert.Equal(0, spool.PendingBytes);
+        var record = Assert.Single(spool.Quarantine.List());
+        Assert.Equal(corrupt, record.RawContent);
+    }
+
+    [Fact]
+    public async Task UnwritableQuarantineDirectoryKeepsTruncatedTailFileUntouched()
+    {
+        using var dir = new TempDir();
+        var spool = new HistorySpool(dir.Path, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        await spool.AppendAsync(Batch(2, 2000), default);
+        var path = SingleSegment(spool);
+        var original = await File.ReadAllTextAsync(path);
+        var partial = "[{\"tagId\":3,\"ts\":3000";
+        await File.WriteAllTextAsync(path, original + partial);
+        var before = await File.ReadAllBytesAsync(path);
+        var blocker = Path.Combine(spool.DirectoryPath, HistoryQuarantineStore.DirectoryName);
+        await File.WriteAllTextAsync(blocker, "blocked");
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => spool.DrainAsync(_ => Task.CompletedTask, default));
+
+            Assert.Equal(before, await File.ReadAllBytesAsync(path));
+            Assert.True(spool.IsolateFailures >= 1);
+            Assert.Equal(0, spool.QuarantineRecordCount);
+            Assert.True(spool.PendingBytes > 0);
+        }
+        finally
+        {
+            File.Delete(blocker);
+        }
+
+        var written = new List<int>();
+        await spool.DrainAsync(batch => { written.AddRange(batch.Select(x => x.TagId)); return Task.CompletedTask; }, default);
+        Assert.Equal(new[] { 1, 2 }, written);
+        Assert.Equal(0, spool.PendingBytes);
+        var record = Assert.Single(spool.Quarantine.List());
+        Assert.Equal(HistoryQuarantineErrorTypes.TruncatedTail, record.ErrorType);
+        Assert.Equal(partial, record.RawContent);
+    }
+
+    [Fact]
+    public async Task RepeatedStartupReplayDoesNotDuplicateQuarantineRecords()
+    {
+        using var dir = new TempDir();
+        var spool = new HistorySpool(dir.Path, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        var path = SingleSegment(spool);
+        var good1 = JsonLine(Batch(1, 1000));
+        var good2 = JsonLine(Batch(2, 2000));
+        var corrupt = "[{\"tagId\":4,\"ts\":4000,\"value\":40,\"qual";
+        var content = good1 + "\n" + corrupt + "\n" + good2 + "\n";
+        await File.WriteAllTextAsync(path, content);
+
+        await spool.DrainAsync(_ => Task.CompletedTask, default);
+        var first = Assert.Single(spool.Quarantine.List());
+        var filesAfterFirst = Directory.GetFiles(spool.Quarantine.Root, "*", SearchOption.AllDirectories).OrderBy(x => x).ToArray();
+        Assert.Equal(2, filesAfterFirst.Length);
+
+        // 模拟“隔离记录已落盘但源分段尚未来得及改写/删除”时的重启补传。
+        await File.WriteAllTextAsync(path, content);
+        var restarted = new HistorySpool(dir.Path, clock: FixedClock);
+        await restarted.DrainAsync(_ => Task.CompletedTask, default);
+
+        var again = Assert.Single(restarted.Quarantine.List());
+        Assert.Equal(first.Id, again.Id);
+        var filesAfterSecond = Directory.GetFiles(restarted.Quarantine.Root, "*", SearchOption.AllDirectories).OrderBy(x => x).ToArray();
+        Assert.Equal(filesAfterFirst, filesAfterSecond);
+        Assert.Equal(1, restarted.CorruptLines);
+        Assert.Equal(0, restarted.PendingBytes);
+    }
+
+    [Fact]
+    public async Task TrendGapShowsQuarantinedReasonAndUnknownLostSampleCount()
+    {
+        using var dir = new TempDir();
+        var settings = Options.Create(new ScadaSettings { HistoryRoot = dir.Path });
+        var store = new HistoryStore(new HistoryDbFactory(settings));
+        var lossPath = Path.Combine(dir.Path, HistoryLossLog.FileName);
+        var loss = new HistoryLossLog(lossPath, null);
+        var spool = new HistorySpool(dir.Path, lossLog: loss, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        var path = SingleSegment(spool);
+        var good1 = JsonLine(Batch(1, 1000));
+        var good2 = JsonLine(Batch(2, 9000));
+        var corrupt = "[{\"tagId\":4,\"ts\":4000,\"value\":40,\"qual";
+        await File.WriteAllTextAsync(path, good1 + "\n" + corrupt + "\n" + good2 + "\n");
+
+        await spool.DrainAsync(batch => store.WriteRawAsync(batch, default), default);
+        var record = Assert.Single(spool.Quarantine.List());
+        Assert.Null(record.MissingSamples);
+
+        using var query = new HistoryQueryService(store, settings, loss);
+        var result = await query.QueryRawExactResultAsync([4], 0, 10_000, default);
+        var gap = Assert.Single(result.Gaps!, x => x.Kind == HistoryGapKind.Quarantined && x.TagId == 4);
+        Assert.Equal(4000, gap.From);
+        Assert.Equal(4001, gap.To);
+        Assert.Contains($"[q:{record.Id}]", gap.Detail!);
+        Assert.Contains(record.SourceFile, gap.Detail!);
+        Assert.Contains("第 2 行", gap.Detail!);
+        Assert.Contains("invalid_json", gap.Detail!);
+        Assert.Contains("丢失样本数未知", gap.Detail!);
+        Assert.DoesNotContain("丢失 1 条", gap.Detail!);
+
+        // 重启后缺口日志仍保留隔离缺口与原因。
+        var reloadedLoss = new HistoryLossLog(lossPath, null);
+        using var reloadedQuery = new HistoryQueryService(store, settings, reloadedLoss);
+        var reloaded = await reloadedQuery.QueryRawExactResultAsync([4], 0, 10_000, default);
+        Assert.Contains(reloaded.Gaps!, x => x.Kind == HistoryGapKind.Quarantined && x.TagId == 4 && x.Detail!.Contains($"[q:{record.Id}]"));
+    }
+
+    [Fact]
+    public async Task RepairedQuarantineDataCanBeValidatedAndReimported()
+    {
+        using var dir = new TempDir();
+        var settings = Options.Create(new ScadaSettings { HistoryRoot = dir.Path });
+        var store = new HistoryStore(new HistoryDbFactory(settings));
+        var lossPath = Path.Combine(dir.Path, HistoryLossLog.FileName);
+        var loss = new HistoryLossLog(lossPath, null);
+        var spool = new HistorySpool(dir.Path, lossLog: loss, clock: FixedClock);
+        await spool.AppendAsync(Batch(1, 1000), default);
+        var path = SingleSegment(spool);
+        var good1 = JsonLine(Batch(1, 1000));
+        var good2 = JsonLine(Batch(2, 9000));
+        var good3 = JsonLine(Batch(3, 9500));
+        var corrupt1 = "[{\"tagId\":4,\"ts\":4000,\"value\":40,\"qual";
+        var corrupt2 = "[{\"tagId\":5,\"ts\":6000,\"value\":60,\"qual";
+        await File.WriteAllTextAsync(path, good1 + "\n" + corrupt1 + "\n" + good2 + "\n" + corrupt2 + "\n" + good3 + "\n");
+        await spool.DrainAsync(batch => store.WriteRawAsync(batch, default), default);
+        var records = spool.Quarantine.List();
+        Assert.Equal(2, records.Count);
+        var record1 = records.Single(x => x.RawContent == corrupt1);
+        var record2 = records.Single(x => x.RawContent == corrupt2);
+        var repairedAt = FixedClock() + 60_000;
+        var service = new HistoryQuarantineService(spool.Quarantine, spool, loss, () => repairedAt);
+
+        var bad = service.Validate(record1.Id, "{still broken");
+        Assert.False(bad.Valid);
+        Assert.NotEmpty(bad.Errors);
+
+        var repaired = JsonLine([new HistoryValue(4, 4000, 40, TagQuality.Good)]);
+        var valid = service.Validate(record1.Id, repaired);
+        Assert.True(valid.Valid);
+        Assert.Equal(1, valid.SampleCount);
+        Assert.Equal(new[] { 4 }, valid.TagIds);
+        Assert.Equal(4000, valid.TimeFrom);
+
+        using (var query = new HistoryQueryService(store, settings, loss))
+        {
+            var before = await query.QueryRawExactResultAsync([4], 0, 10_000, default);
+            Assert.Contains(before.Gaps!, x => x.Kind == HistoryGapKind.Quarantined && x.TagId == 4);
+        }
+
+        var reimported = await service.ReimportAsync(record1.Id, repaired, "alice", "手工修复", default);
+        Assert.True(reimported.Ok);
+        Assert.True(reimported.Validation.Valid);
+        Assert.Equal(HistoryQuarantineStatus.Reimported, reimported.Record!.RecoveryStatus);
+        Assert.Equal(repairedAt, reimported.Record.ReimportedAt);
+        Assert.Equal("alice", reimported.Record.ReimportedBy);
+        Assert.Equal(1, reimported.Record.ImportedSamples);
+        Assert.True(spool.PendingBytes > 0);
+
+        // 再次导入被拒绝，不会重复追加。
+        var duplicate = await service.ReimportAsync(record1.Id, repaired, "alice", null, default);
+        Assert.False(duplicate.Ok);
+
+        var written = new List<HistoryValue>();
+        await spool.DrainAsync(batch => { written.AddRange(batch); return store.WriteRawAsync(batch, default); }, default);
+        Assert.Contains(written, x => x.TagId == 4 && x.Ts == 4000 && x.Value == 40);
+        Assert.Equal(0, spool.PendingBytes);
+
+        using (var query = new HistoryQueryService(store, settings, loss))
+        {
+            var after = await query.QueryRawExactResultAsync([4], 0, 10_000, default);
+            Assert.DoesNotContain(after.Gaps!, x => x.Kind == HistoryGapKind.Quarantined && x.TagId == 4);
+            Assert.Equal(40, Assert.Single(Assert.Single(after.Series).Points).Value);
+        }
+        Assert.DoesNotContain(new HistoryLossLog(lossPath, null).Snapshot(), x => x.Kind == HistoryGapKind.Quarantined && x.Detail!.Contains($"[q:{record1.Id}]"));
+
+        // 人工直接编辑 .corrupt 文件后，不带请求内容也可校验并重新导入。
+        var payload2 = Path.Combine(spool.Quarantine.Root, record2.PayloadFile.Replace('/', Path.DirectorySeparatorChar));
+        var repaired2 = JsonLine([new HistoryValue(5, 6000, 60, TagQuality.Good)]);
+        await File.WriteAllTextAsync(payload2, repaired2);
+        var validEdited = service.Validate(record2.Id, null);
+        Assert.True(validEdited.Valid);
+        Assert.Equal(1, validEdited.SampleCount);
+        var reimported2 = await service.ReimportAsync(record2.Id, null, "bob", "编辑隔离文件", default);
+        Assert.True(reimported2.Ok);
+        Assert.Equal(1, reimported2.Record!.ImportedSamples);
+        Assert.Equal(HistoryQuarantineStatus.Reimported, new HistoryQuarantineStore(dir.Path).Get(record1.Id).RecoveryStatus);
+    }
+
     [Fact]
     public async Task LegacySingleFileSpoolStillDrains()
     {

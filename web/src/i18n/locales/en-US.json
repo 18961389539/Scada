@@ -3835,6 +3835,7 @@
     "qualityGood": "Good only",
     "resume": "Resume",
     "unread": "Unread",
+    "subscriptionDenied": "No permission",
     "viewTrend": "View trend",
     "writeCurrent": "Current {0} {1}",
     "writeRange": "Range {0} ~ {1} {2}"
@@ -5592,6 +5593,7 @@
     "rawSegmentFailed": "Raw data query failed",
     "rawSegmentClear": "Clear selection",
     "gapDisconnected": "Device offline",
+    "gapQuarantined": "Corrupt data quarantined",
     "holdEvidenceTitle": "Constant-state evidence (change-only archive)",
     "holdEvidenceItem": "Tag #{0} held {1}: {2} – {3} (sample at {4}, archive mode {5})",
     "holdEvidenceHint": "During hold the device stayed online with no rejections, spool loss or bad-quality coverage; a mid-interval disconnect appears as a separate device-offline gap."

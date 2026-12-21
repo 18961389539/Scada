@@ -420,6 +420,7 @@
               · {{ $t('dutyHandover.momentaryReleaseValue') }} {{ lease.releaseValue }}
               <span v-if="lease.source"> · {{ lease.source }}</span>
               <span v-if="lease.releaseRetrying"> · {{ $t('dutyHandover.momentaryRetrying') }}</span>
+              <span v-if="lease.persistenceState && lease.persistenceState !== 'Persisted'" data-test="handover-momentary-persistence"> · {{ momentaryPersistenceLabel(lease.persistenceState) }}</span>
             </router-link>
             <el-button v-if="canOperate" link type="primary" size="small" class="no-print" data-test="handover-follow-up-add" @click="openFollowUp(followUpFromLease(lease))">{{ $t('dutyHandover.addFollowUp') }}</el-button>
           </li>
@@ -721,6 +722,16 @@ function kindLabel(kind: string): string {
   if (kind === 'batch') return tr('dutyHandover.kindBatch')
   if (kind === 'sequence') return tr('dutyHandover.kindSequence')
   return kind
+}
+
+function momentaryPersistenceLabel(state: string): string {
+  const labels: Record<string, string> = {
+    PendingSync: tr('dutyHandover.momentaryPersistencePending'),
+    SyncFailed: tr('dutyHandover.momentaryPersistenceSyncFailed'),
+    ReleasePending: tr('dutyHandover.momentaryPersistenceReleasePending'),
+    ReleasedRowCleanupPending: tr('dutyHandover.momentaryPersistenceCleanupPending')
+  }
+  return labels[state] ?? state
 }
 
 function runStatusLabel(status: string): string {

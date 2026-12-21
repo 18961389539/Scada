@@ -1021,6 +1021,283 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/history/quarantine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List quarantined history corruption records */
+        get: {
+            parameters: {
+                query?: {
+                    status?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryQuarantineList"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/quarantine/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one quarantined history corruption record with raw content */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryQuarantineDetail"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/quarantine/{id}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate manually repaired content for a quarantined history record */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["HistoryQuarantineRepairRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryQuarantineValidationResult"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/quarantine/{id}/reimport": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate and reimport manually repaired quarantined history data */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["HistoryQuarantineRepairRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryQuarantineReimportResult"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/alarm-shelves": {
         parameters: {
             query?: never;
@@ -24387,7 +24664,7 @@ export interface components {
             detail?: null | string;
         };
         /** @enum {unknown} */
-        HistoryGapKind: "BadQuality" | "Missing" | "Rejected" | "SpoolDropped" | "Simulated" | "Disconnected";
+        HistoryGapKind: "BadQuality" | "Missing" | "Rejected" | "SpoolDropped" | "Simulated" | "Disconnected" | "Quarantined";
         HistoryHoldEvidence: {
             /** Format: int32 */
             tagId: number | string;
@@ -24419,6 +24696,109 @@ export interface components {
             to: number | string;
             /** @default false */
             simulated: boolean;
+        };
+        HistoryQuarantineDetail: {
+            record: components["schemas"]["HistoryQuarantineRecord"];
+            rawContent: string;
+        };
+        HistoryQuarantineList: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            pending: number | string;
+            /** Format: int32 */
+            reimported: number | string;
+            items: components["schemas"]["HistoryQuarantineSummary"][];
+        };
+        HistoryQuarantineRecord: {
+            id: string;
+            sourceFile: string;
+            /** Format: int64 */
+            sourceOffset: number | string;
+            /** Format: int32 */
+            lineNumber: number | string;
+            /** Format: int32 */
+            lineCount: number | string;
+            /** Format: int64 */
+            discoveredAt: number | string;
+            errorType: string;
+            errorDetail: null | string;
+            rawContent: string;
+            /** Format: int64 */
+            timeFrom: null | number | string;
+            /** Format: int64 */
+            timeTo: null | number | string;
+            tagIds: (number | string)[];
+            repairable: boolean;
+            repairHint: null | string;
+            /** Format: int64 */
+            missingSamples: null | number | string;
+            recoveryStatus: string;
+            /** @default  */
+            payloadFile: string;
+            /** @default  */
+            metadataFile: string;
+            /** Format: int64 */
+            reimportedAt?: null | number | string;
+            reimportedBy?: null | string;
+            /** Format: int64 */
+            importedSamples?: null | number | string;
+            note?: null | string;
+        };
+        HistoryQuarantineReimportResult: {
+            ok: boolean;
+            record: null | components["schemas"]["HistoryQuarantineRecord"];
+            validation: components["schemas"]["HistoryQuarantineValidationResult"];
+            message: string;
+        };
+        HistoryQuarantineRepairRequest: {
+            content: null | string;
+            note: null | string;
+        };
+        HistoryQuarantineSummary: {
+            id: string;
+            sourceFile: string;
+            /** Format: int64 */
+            sourceOffset: number | string;
+            /** Format: int32 */
+            lineNumber: number | string;
+            /** Format: int32 */
+            lineCount: number | string;
+            /** Format: int64 */
+            discoveredAt: number | string;
+            errorType: string;
+            /** Format: int64 */
+            timeFrom: null | number | string;
+            /** Format: int64 */
+            timeTo: null | number | string;
+            tagIds: (number | string)[];
+            repairable: boolean;
+            repairHint: null | string;
+            /** Format: int64 */
+            missingSamples: null | number | string;
+            recoveryStatus: string;
+            payloadFile: string;
+            /** Format: int64 */
+            rawBytes: number | string;
+            /** Format: int64 */
+            reimportedAt: null | number | string;
+            reimportedBy: null | string;
+            /** Format: int64 */
+            importedSamples: null | number | string;
+            note: null | string;
+        };
+        HistoryQuarantineValidationResult: {
+            valid: boolean;
+            /** Format: int32 */
+            lineCount: number | string;
+            /** Format: int32 */
+            sampleCount: number | string;
+            tagIds: (number | string)[];
+            /** Format: int64 */
+            timeFrom: null | number | string;
+            /** Format: int64 */
+            timeTo: null | number | string;
+            errors: string[];
         };
         HistoryRangeResponse: {
             resolution: string;

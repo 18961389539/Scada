@@ -41,7 +41,7 @@ Scada 是一套单站点优先的工业监控平台，由以下进程/组件构�
 3. **控制**：`ControlCommandService` / `ControlWorkflowService` 负责审批（含双人确认）、超时、回执与状态流转（`ControlRequestStatus`）；命令经 `ICollectorControl` 下发到本机 `DeviceWorker` 或经网关中心转发，写入后由 `DeviceWriteVerifier` 回读校验。
 4. **网关**：`Gateway.Host` 在本地运行采集与 `GatewayAgentStore`（Outbox 有序号、容量上限、SHA-256 校验；命令日志支持中断恢复），通过 `Gateway {id}:{token}` 认证头与服务端 `GatewayCenterService` 会话/配置/命令/遥测接口交互。
 5. **脚本**：`Scada.Server` 通过匿名管道拉起 `Scada.ScriptWorker` 进程，先握手（协议版本、执行器版本）再发送携带策略版本/部署授权的编译/执行请求；`ScriptPolicy` 在编译期禁止文件、网络、反射、DllImport 等 API 并叠加部署额外禁用项，运行时限制超时、内存、子进程、授权串口/写点与工作目录。
-6. **接口与前端**：`Scada.Server` 暴露 `/api/*`（内部 UI，请求/响应头 `X-Scada-Api-Version: 1`，错误为 ProblemDetails + `message`/`issues` 兼容字段）、`/api/v1/*`（外部集成，API Key 认证）与 SignalR `RealtimeHub`（前端单一共享连接 `web/src/realtime/hub.ts`，引用计数订阅与断线重连）；`RealtimeBus` 按报警/界面/历史分通道计量队列深度、最老待处理时间与拒收数，重连后先取带时间戳的 `Snapshot` 对齐最新快照再按水位放行增量（旧连接迟到消息不会让时间回退）。OpenAPI（`/openapi/v1.json`）生成 `web/src/api/contract.ts`，由 `npm run api:types:check` 校验漂移。
+6. **接口与前端**：`Scada.Server` 暴露 `/api/*`（内部 UI，请求/响应头 `X-Scada-Api-Version: 1`，错误为 ProblemDetails + `message`/`issues` 兼容字段）、`/api/v1/*`（外部集成，API Key 认证）与 SignalR `RealtimeHub`（前端单一共享连接 `web/src/realtime/hub.ts`，引用计数订阅与断线重连）；`RealtimeBus` 按报警/界面/历史分通道计量队列深度、最老待处理时间与拒收数，重连后先取带时间戳的 `Snapshot` 对齐最新快照再按水位放行增量（旧连接迟到消息不会让时间回退）；对齐期间实时值按测点合并为 `Map<tagId, TagValue>`（每测点仅保留最新有效值，15 秒总时限超时自动重连并提示、缓存超限重拉快照，合并数量与恢复耗时写入 `hubDiagnostics()`，报警/操作事件仍走独立有序分发）。OpenAPI（`/openapi/v1.json`）生成 `web/src/api/contract.ts`，由 `npm run api:types:check` 校验漂移。
 
 
 **单点命令账本、统一追踪与人工核对**

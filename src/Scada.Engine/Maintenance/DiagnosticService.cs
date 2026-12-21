@@ -55,7 +55,7 @@ public sealed class DiagnosticService(
     public string Root => Path.GetFullPath(options.Value.DiagnosticsRoot);
 
     // 诊断包内所有文本（日志、JSON、错误摘要）统一脱敏：只保留敏感字段名，值替换为 ***。
-    internal static string Redact(string? text)
+    public static string Redact(string? text)
     {
         if (string.IsNullOrEmpty(text)) return text ?? string.Empty;
         var result = AuthorizationHeader.Replace(text, "$1***");
@@ -200,7 +200,7 @@ public sealed class DiagnosticService(
                     rejected = metrics.Rejected
                 };
             }).ToArray(),
-            historySpool = new { pendingBytes = spool.PendingBytes, spilledBatches = spool.SpilledBatches, rejectedBatches = spool.DroppedBatches, segmentCount = spool.SegmentCount, corruptLines = spool.CorruptLines },
+            historySpool = new { pendingBytes = spool.PendingBytes, spilledBatches = spool.SpilledBatches, rejectedBatches = spool.DroppedBatches, segmentCount = spool.SegmentCount, corruptLines = spool.CorruptLines, isolateFailures = spool.IsolateFailures, quarantineRecords = spool.QuarantineRecordCount, quarantinePending = spool.QuarantinePendingCount, quarantineDirectory = spool.Quarantine.Root },
             historyWriter = historyWriter?.Diagnostics(),
             historyRejections = extras.HistoryRejections,
             historyRejected = extras.HistoryRejections,
@@ -274,6 +274,8 @@ public sealed class DiagnosticService(
             historyLaneRejected = bus.LaneMetrics(RealtimeLane.History).Rejected,
             spoolDroppedBatches = spool.DroppedBatches,
             spoolCorruptLines = spool.CorruptLines,
+            spoolQuarantineRecords = spool.QuarantineRecordCount,
+            spoolQuarantinePending = spool.QuarantinePendingCount,
             writerLost = writer?.Lost ?? 0,
             writerSpoolDroppedBatches = writer?.SpoolDroppedBatches ?? 0,
             writerDbWriteFailures = writer?.DbWriteFailures ?? 0,

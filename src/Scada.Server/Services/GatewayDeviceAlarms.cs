@@ -151,6 +151,7 @@ public sealed partial class GatewayCenterService
             }
             var removed = states.Where(x => !devices.TryGetValue(x.DeviceId, out var device) || !device.Enabled || ActiveGatewayId(device) != x.GatewayId || counts.GetValueOrDefault(x.DeviceId) == 0).ToArray();
             runtime.GatewayDeviceHealth.RemoveRange(removed);
+            await Scada.Engine.Alarms.AlarmEventOutboxWriter.AddRangeAsync(runtime, notifications, Now, ct);
             await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
             if (_occupancy is not null)

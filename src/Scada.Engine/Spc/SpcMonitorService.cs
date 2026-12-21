@@ -8,6 +8,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Engine.Alarms;
 
 namespace Scada.Engine.Spc;
 
@@ -352,6 +353,7 @@ public sealed class SpcMonitorService(
                         AlarmEventId = alarm.Id, Ts = now, User = "spc-monitor", Action = "recover",
                         Note = $"SPC 恢复：{chart.Name} · {SpcRuleText.Label(violation.Rule)}"
                     });
+                    await AlarmEventOutboxWriter.AddAsync(runtime, alarm, "recover", now, ct);
                 }
             }
         }
@@ -397,6 +399,7 @@ public sealed class SpcMonitorService(
                     Value = value, StartTs = sample.Ts, Message = Truncate(message, 500), MessageEn = Truncate(messageEn, 500)
                 };
                 runtime.AlarmEvents.Add(alarm);
+                await AlarmEventOutboxWriter.AddAsync(runtime, alarm, "raise", now, ct);
                 await SaveWithRetryAsync(runtime, ct);
                 runtime.AlarmActivities.Add(new AlarmActivity
                 {
@@ -450,6 +453,7 @@ public sealed class SpcMonitorService(
                         AlarmEventId = alarm.Id, Ts = now, User = "spc-monitor", Action = "recover",
                         Note = "SPC 控制图停用、删除或采样口径已变化"
                     });
+                    await AlarmEventOutboxWriter.AddAsync(runtime, alarm, "recover", now, ct);
                 }
             }
         }

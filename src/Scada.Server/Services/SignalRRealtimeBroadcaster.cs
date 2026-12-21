@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Scada.Core.Interfaces;
@@ -24,6 +25,7 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
     private readonly AccessModelProvider _access;
     private readonly SessionRegistry _sessions;
     private readonly ILicenseEnforcement? _license;
+    private readonly ITagDiagnosticsRecorder? _tagDiagnostics;
     // 每个测点最近一次真正推送给界面的采样时间戳；周期校准时只补发缓存时间戳已推进的常值点。
     private readonly Dictionary<int, long> _lastSentTs = new();
 
@@ -37,8 +39,10 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
         IConfigSnapshot configuration,
         AccessModelProvider access,
         SessionRegistry sessions,
-        ILicenseEnforcement? license = null)
+        ILicenseEnforcement? license = null,
+        ITagDiagnosticsRecorder? tagDiagnostics = null)
     {
+        _tagDiagnostics = tagDiagnostics;
         _access = access;
         _sessions = sessions;
         _license = license;
@@ -82,6 +86,8 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                 }
 
                 var payloads = await BuildPayloadsAsync(buffer, stoppingToken);
+                var delivered = new ConcurrentDictionary<int, byte>();
+                var failed = new ConcurrentDictionary<int, string>();
                 // 逐个连接 await 会让慢连接拖住后面所有连接：1000 个连接即使每个 1 毫秒也要 1 秒，
                 // 正好顶满推送周期。改为受限并发，单个连接失败只影响自己。
                 await Parallel.ForEachAsync(payloads,
@@ -91,13 +97,16 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
                         try
                         {
                             await _hub.Clients.Client(payload.Key).SendAsync("values", payload.Value, token);
+                            foreach (var value in payload.Value) delivered[value.TagId] = 0;
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             _logger.LogDebug(ex, "实时数据推送失败：{ConnectionId}", payload.Key);
+                            foreach (var value in payload.Value) failed.TryAdd(value.TagId, ex.Message);
                         }
                     });
 
+                RecordPushOutcomes(buffer, delivered, failed);
                 foreach (var value in buffer) TrackSent(value);
                 buffer.Clear();
             }
@@ -132,6 +141,41 @@ public sealed class SignalRRealtimeBroadcaster : BackgroundService
     {
         if (!_lastSentTs.TryGetValue(value.TagId, out var last) || value.Ts > last)
             _lastSentTs[value.TagId] = value.Ts;
+    }
+
+    // 诊断旁路：窗口发送结束后按测点回填推送结果。没有活跃诊断会话时只做一次布尔判断。
+    private void RecordPushOutcomes(
+        IReadOnlyList<TagValue> buffer,
+        IReadOnlyDictionary<int, byte> delivered,
+        IReadOnlyDictionary<int, string> failed)
+    {
+        var recorder = _tagDiagnostics;
+        if (recorder is null || !recorder.HasActiveSessions) return;
+        var licenseDenied = _license is not null && !_license.Allows(LicenseCapability.Monitoring);
+        var now = ScadaTime.NowMs();
+        var seen = new HashSet<int>();
+        for (var i = buffer.Count - 1; i >= 0; i--)
+        {
+            var value = buffer[i];
+            if (!seen.Add(value.TagId)) continue;
+            if (!recorder.IsRecording(value.TagId)) continue;
+            var subscribers = _subscriptions.SubscribersOf(value.TagId).Count;
+            try
+            {
+                if (licenseDenied)
+                    recorder.RecordPush(value.TagId, value.Ts, TagDiagnosticsPushStatus.Failed, subscribers, now, "当前许可不允许监视推送");
+                else if (failed.TryGetValue(value.TagId, out var error))
+                    recorder.RecordPush(value.TagId, value.Ts, TagDiagnosticsPushStatus.Failed, subscribers, now, error);
+                else if (delivered.ContainsKey(value.TagId))
+                    recorder.RecordPush(value.TagId, value.Ts, TagDiagnosticsPushStatus.Pushed, subscribers, now, null);
+                else
+                    recorder.RecordPush(value.TagId, value.Ts, TagDiagnosticsPushStatus.NoSubscriber, subscribers, now, null);
+            }
+            catch
+            {
+                // 旁路观测，不能影响推送。
+            }
+        }
     }
 
     // 推送前按连接所属用户的当前授权逐条过滤：订阅后被降权、设备换区域，都会立即停止推送。

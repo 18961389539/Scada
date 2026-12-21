@@ -7,6 +7,16 @@ public interface IGatewayHistoryWriter
     Task WriteGatewayHistoryAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// 历史暂存补传的幂等批次写入契约。BatchId 由暂存批次在首次落盘时生成并保持不变，
+/// 数据库把“批次已应用”账本与样本写入放在同一事务里，覆盖“已提交但暂存进度未落盘”的崩溃重放。
+/// 批次去重不能退化为按 (TagId, Ts) 判定，同一测点同一时间下合法的后续采样仍按历史库既有冲突规则处理。
+/// </summary>
+public interface IHistoryBatchWriter
+{
+    Task WriteRawBatchAsync(string batchId, IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken);
+}
+
 public interface IHistoryStreamReader
 {
     IAsyncEnumerable<HistoryValue> ReadAsync(IReadOnlyCollection<int> tagIds, long from, long to,

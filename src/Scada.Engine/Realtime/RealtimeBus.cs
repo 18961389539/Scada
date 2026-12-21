@@ -27,6 +27,7 @@ public sealed class RealtimeBus : IRealtimeBus, IDisposable
     private readonly CancellationTokenSource? _historyDeferralStop;
     private readonly Task? _historyDeferralPump;
     private readonly Func<long> _clock;
+    private readonly ITagDiagnosticsRecorder? _tagDiagnostics;
     private int _disposed;
 
     // 三个消费者通道分开：报警严格 FIFO，界面允许合并中间值，历史单独大队列 + 缺口标记小队列。
@@ -49,9 +50,10 @@ public sealed class RealtimeBus : IRealtimeBus, IDisposable
     private long _edgeCount;
     private long _edgeEvicted;
 
-    public RealtimeBus(TimeSpan? historyBackpressureWait = null, Func<long>? clock = null, int edgeCapacity = EdgeJournalCapacity)
+    public RealtimeBus(TimeSpan? historyBackpressureWait = null, Func<long>? clock = null, int edgeCapacity = EdgeJournalCapacity, ITagDiagnosticsRecorder? diagnostics = null)
     {
         _clock = clock ?? ScadaTime.NowMs;
+        _tagDiagnostics = diagnostics;
         _edgeCapacity = Math.Max(1, edgeCapacity);
         _edgeRing = new RealtimeEdge[_edgeCapacity];
         _historyWait = historyBackpressureWait is { } wait && wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
@@ -113,6 +115,7 @@ public sealed class RealtimeBus : IRealtimeBus, IDisposable
         var now = _clock();
         // 先把状态变化写入可回放边沿日志，再唤醒订阅者：订阅者被唤醒时日志里一定已有对应边沿。
         RecordEdge(value);
+        var uiRejected = false;
         foreach (var subscriber in _ui.Slots.Values)
         {
             // 严格订阅满即拒收并计数：宁可慢一拍被观测到，也不要悄悄挤掉已排队的数据。
@@ -121,8 +124,10 @@ public sealed class RealtimeBus : IRealtimeBus, IDisposable
             {
                 _ui.MarkRejected();
                 subscriber.MarkRejected();
+                uiRejected = true;
             }
         }
+        if (uiRejected) NotifyUiRejected(value);
         foreach (var subscriber in _alarm.Slots.Values)
         {
             if (subscriber.TryWrite(value, now)) continue;
@@ -317,6 +322,32 @@ public sealed class RealtimeBus : IRealtimeBus, IDisposable
             _historyGaps.MarkRejected();
             gaps.MarkRejected();
         }
+        NotifyHistoryRejected(value, gap.Error!);
+    }
+
+    // 诊断旁路：只在该测点正在录制时回填"归档失败/推送失败"，其余情况只做一次布尔判断，不分配对象。
+    private void NotifyUiRejected(TagValue value)
+    {
+        var diagnostics = _tagDiagnostics;
+        if (diagnostics is null || !diagnostics.HasActiveSessions) return;
+        try
+        {
+            if (diagnostics.IsRecording(value.TagId))
+                diagnostics.RecordPush(value.TagId, value.Ts, TagDiagnosticsPushStatus.Failed, 0, _clock(), "实时推送队列已满，样本被丢弃");
+        }
+        catch { }
+    }
+
+    private void NotifyHistoryRejected(TagValue value, string error)
+    {
+        var diagnostics = _tagDiagnostics;
+        if (diagnostics is null || !diagnostics.HasActiveSessions) return;
+        try
+        {
+            if (diagnostics.IsRecording(value.TagId))
+                diagnostics.RecordArchive(value.TagId, value.Ts, TagDiagnosticsArchiveStatus.Failed, null, error, "历史写入队列已满");
+        }
+        catch { }
     }
 
     private int DeferredBacklog()

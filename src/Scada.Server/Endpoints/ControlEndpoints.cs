@@ -579,7 +579,10 @@ public static class ControlEndpoints
                     state = row.State.ToString(),
                     createdTs = row.CreatedTs,
                     expiresTs = row.ExpiresTs,
-                    releaseRetrying = row.ReleaseRetrying
+                    releaseRetrying = row.ReleaseRetrying,
+                    persistenceOk = row.PersistenceState == MomentaryLeasePersistenceState.Persisted,
+                    persistenceState = row.PersistenceState.ToString(),
+                    persistenceError = row.PersistenceError
                 });
             }
             return Results.Ok(items);

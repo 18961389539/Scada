@@ -1,7 +1,10 @@
+using System.Data.Common;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -10,6 +13,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Health;
 using Scada.Engine.Maintenance;
@@ -28,8 +32,30 @@ public sealed record NotificationDelivery(int RouteId, int ChannelId, string Act
     public bool MayDuplicate { get; init; }
 }
 
-// 报警通知分发：按优先级（等级）、区域、班次把报警路由到邮件/webhook/短信通道；未确认超时按升级路由再发。
-// 入口只入队不等待网络；每次投递写 AlarmNotificationLog 并在报警时间线留痕。
+// 报警升级扫描跨轮次游标：记录本轮最后访问的 (StartTs, AlarmId)，下一轮从其后继续。
+public sealed record EscalationScanCursor(
+    long LastStartTs,
+    int LastAlarmId,
+    long UpdatedTs);
+
+// 每轮升级扫描统计：扫描数量、耗时、最久未扫描时间与游标。LongestUnscannedMs 为本轮访问/待访问的
+// 符合条件报警中，最老一条从触发到本轮扫描时的等待时长。
+public sealed record EscalationScanStats(
+    int Scanned,
+    int PriorityScanned,
+    long ElapsedMs,
+    long LongestUnscannedMs,
+    int Batches,
+    bool Wrapped,
+    EscalationScanCursor? Cursor,
+    long CompletedTs)
+{
+    public static readonly EscalationScanStats Empty = new(0, 0, 0, 0, 0, false, null, 0);
+}
+
+// 报警通知分发：以持久化 AlarmEventOutbox 为唯一事件来源，按优先级（等级）、区域、班次把报警路由到邮件/webhook/短信通道，
+// 写入 NotificationOutbox 后由后台投递；未确认超时按升级路由再发。
+// 报警状态变更与事件行同事务落库，这里只负责处理事件与投递，不再用内存队列承载通知内容。
 public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotifier, IHealthContributor
 {
     private readonly IDbContextFactory<ConfigDbContext> _factory;
@@ -40,12 +66,19 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     private readonly ScadaSettings _settings;
     private readonly ILogger _logger;
     private readonly Func<DateTimeOffset> _clock;
-    private readonly Channel<(AlarmEvent Alarm, string Action)> _queue =
-        Channel.CreateBounded<(AlarmEvent, string)>(new BoundedChannelOptions(1000) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });
+    private readonly NotificationRoutingCache _routing;
+    // 仅作唤醒信号：真正待处理的通知在上报事务提交的 AlarmEventOutbox 里，进程退出后重启轮询即可恢复。
+    private readonly Channel<byte> _wake = Channel.CreateBounded<byte>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
     private readonly SemaphoreSlim _drainGate = new(1, 1);
+    // 新高优先级报警唤醒信号：让升级扫描不必等到常规周期才处理。
+    private readonly SemaphoreSlim _escalationWake = new(0, 1);
     private long _sent, _failed, _dropped, _spilled;
     private string? _lastError;
     private readonly ILegacyAlarmWebhookDelivery? _legacyWebhook;
+
+    public const int EventBatchSize = 200;
+    public const long EventLeaseMs = 60_000L;
+    public const int EventOutboxPollMs = 500;
 
     public AlarmNotificationDispatcher(
         IDbContextFactory<ConfigDbContext> factory,
@@ -56,7 +89,8 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         IOptions<ScadaSettings> options,
         ILogger<AlarmNotificationDispatcher> logger,
         Func<DateTimeOffset>? clock = null,
-        ILegacyAlarmWebhookDelivery? legacyWebhook = null)
+        ILegacyAlarmWebhookDelivery? legacyWebhook = null,
+        NotificationRoutingCache? routing = null)
     {
         _factory = factory;
         _runtime = runtime;
@@ -67,10 +101,24 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         _logger = logger;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _legacyWebhook = legacyWebhook;
+        _routing = routing ?? new NotificationRoutingCache(factory, access);
     }
 
     public const int EscalationScanBatchSize = 500;
     public const int EscalationScanMaxBatches = 20;
+    // 高优先级报警独立扫描：不受普通报警游标进度影响；紧急窗口内按最新优先，保证新报警及时处理。
+    public const AlarmLevel EscalationPriorityMinLevel = AlarmLevel.Critical;
+    public const int EscalationPriorityScanBatchSize = 500;
+    public const int EscalationPriorityMaxBatches = 4;
+    public const long EscalationPriorityUrgentWindowMs = 3_600_000L;
+
+    // 最近一轮升级扫描统计与跨轮次游标（同时持久化在运行库 EscalationScanStates）。
+    public EscalationScanStats LastEscalationScanStats { get; private set; } = EscalationScanStats.Empty;
+    public EscalationScanCursor? EscalationCursor { get; private set; }
+    public EscalationScanCursor? PriorityEscalationCursor { get; private set; }
+    public int LastEscalationScanCount => LastEscalationScanStats.Scanned;
+    public long LastEscalationScanElapsedMs => LastEscalationScanStats.ElapsedMs;
+    public long LongestUnscannedMs => LastEscalationScanStats.LongestUnscannedMs;
 
     // 稳定投递标识：事件+动作+渠道+接收方（规范化排序后取摘要）。重试与跨班沿用同一标识，
     // 只有目标（渠道或接收方）真正变化时才生成新标识。
@@ -120,49 +168,78 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     IEnumerable<SystemWarning> IHealthContributor.HealthWarnings() =>
         Warnings().Select(message => new SystemWarning("alarm_notification_failed", message));
 
-    public async Task PublishAlarmAsync(AlarmEvent alarm, string action, CancellationToken cancellationToken = default)
+    public Task PublishAlarmAsync(AlarmEvent alarm, string action, CancellationToken cancellationToken = default)
     {
-        if (action is not ("raise" or "recover" or "unshelve" or "unsuppress")) return;
-        var copy = Clone(alarm);
-        if (_queue.Writer.TryWrite((copy, action))) return;
-        // 备机不外发。队列满时不再丢弃：直接写入发件箱，由后续 Drain 投递。
-        if (!IsActive()) return;
-        try
-        {
-            await EnqueueMatchingAsync(copy, action, cancellationToken);
-            Interlocked.Increment(ref _spilled);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception ex)
-        {
-            Interlocked.Increment(ref _dropped);
-            _logger.LogError(ex, "报警外发队列已满，改写入发件箱失败");
-        }
+        // 报警状态与 AlarmEventOutbox 事件行已在调用方事务中提交；这里只唤醒后台循环尽快处理，
+        // 不把通知内容放进内存队列，因此即使唤醒之后进程立即退出也不会丢事件。
+        if (action is "raise" or "unshelve" or "unsuppress") SignalHighPriorityScan(alarm);
+        _wake.Writer.TryWrite(0);
+        return Task.CompletedTask;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var scan = Task.Run(() => EscalationLoopAsync(stoppingToken), stoppingToken);
+        var scan = EscalationLoopAsync(stoppingToken);
+        var events = EventLoopAsync(stoppingToken);
+        try { await Task.WhenAll(scan, events); }
+        catch (OperationCanceledException) { }
+    }
+
+    // 持久化事件处理循环：启动即扫描一次（恢复上次退出时未处理/处理中的事件），之后由唤醒信号或定时轮询推进。
+    private async Task EventLoopAsync(CancellationToken stoppingToken)
+    {
+        using var poll = new PeriodicTimer(TimeSpan.FromMilliseconds(EventOutboxPollMs));
+        var wake = _wake.Reader.WaitToReadAsync(stoppingToken).AsTask();
+        var tick = poll.WaitForNextTickAsync(stoppingToken).AsTask();
         try
         {
-            await foreach (var (alarm, action) in _queue.Reader.ReadAllAsync(stoppingToken))
+            while (!stoppingToken.IsCancellationRequested)
             {
-                if (!IsActive()) continue;
-                try { await ProcessAsync(alarm, action, stoppingToken); }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-                catch (Exception ex) { _logger.LogWarning(ex, "报警通知分发失败"); }
+                if (IsActive())
+                {
+                    try { await ProcessEventOutboxAsync(stoppingToken); }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+                    catch (Exception ex) { _logger.LogWarning(ex, "报警事件发件箱处理失败"); }
+                }
+
+                await Task.WhenAny(wake, tick);
+                if (wake.IsCompleted)
+                {
+                    if (wake.IsCompletedSuccessfully && wake.Result)
+                    {
+                        _wake.Reader.TryRead(out _);
+                        wake = _wake.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                    }
+                    else break;
+                }
+                if (tick.IsCompleted)
+                {
+                    if (!await tick) break;
+                    tick = poll.WaitForNextTickAsync(stoppingToken).AsTask();
+                }
             }
         }
         catch (OperationCanceledException) { }
-        try { await scan; } catch (OperationCanceledException) { }
     }
 
     private async Task EscalationLoopAsync(CancellationToken ct)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(_settings.AlarmEscalationScanSec, 1)));
+        var interval = TimeSpan.FromSeconds(Math.Max(_settings.AlarmEscalationScanSec, 1));
         var nextPurge = 0L;
-        while (await timer.WaitForNextTickAsync(ct))
+        var first = true;
+        while (!ct.IsCancellationRequested)
         {
+            try
+            {
+                if (first)
+                {
+                    // 启动后立即扫描一次：重启后从持久化游标继续，不必等待首个周期。
+                    first = false;
+                    await _escalationWake.WaitAsync(0, ct);
+                }
+                else await _escalationWake.WaitAsync(interval, ct);
+            }
+            catch (OperationCanceledException) { break; }
             if (!IsActive()) continue;
             if (Environment.TickCount64 >= nextPurge)
             {
@@ -176,70 +253,514 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         }
     }
 
+    private void SignalHighPriorityScan(AlarmEvent alarm)
+    {
+        if (alarm.Level < EscalationPriorityMinLevel || alarm.EndTs is not null || alarm.AckTs is not null) return;
+        try { _escalationWake.Release(); }
+        catch (SemaphoreFullException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    // 处理持久化报警事件：扫描到期的 Pending 或租约过期的 Processing，逐条匹配路由写入 NotificationOutbox，
+// 最后投递到期通知。返回本轮成功处理的事件数（测试与诊断用）。
+    public async Task<int> ProcessEventOutboxAsync(CancellationToken ct = default)
+    {
+        if (!IsActive()) return 0; // 备机不消费事件、也不外发
+        var total = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            var processed = await ProcessEventBatchAsync(ct);
+            total += processed;
+            if (processed < EventBatchSize) break;
+        }
+        await DrainAsync(ct);
+        return total;
+    }
+
+    private async Task<int> ProcessEventBatchAsync(CancellationToken ct)
+    {
+        var now = _clock().ToUnixTimeMilliseconds();
+        List<long> due;
+        await using (var db = await _runtime.CreateDbContextAsync(ct))
+        {
+            due = await db.AlarmEventOutbox.AsNoTracking()
+                .Where(x => (x.Status == AlarmEventOutboxStatus.Pending && x.NextAttemptTs <= now)
+                    || (x.Status == AlarmEventOutboxStatus.Processing && x.LeaseUntilTs != null && x.LeaseUntilTs < now))
+                .OrderBy(x => x.Id).Select(x => x.Id).Take(EventBatchSize).ToListAsync(ct);
+        }
+
+        var processed = 0;
+        if (due.Count == 0) return processed;
+        // 整批事件共用一份配置/授权快照，避免 1 万条报警逐条查配置库。
+        var matcher = IsActive()
+            ? new NotificationRouteMatcher(await _routing.GetSnapshotAsync(ct), AlarmNotificationComposer.ToShiftTime(_clock(), _settings.ShiftTimeZone))
+            : null;
+        foreach (var id in due)
+        {
+            if (!IsActive()) break;
+            if (await ProcessEventOneAsync(id, matcher, ct)) processed++;
+        }
+        return processed;
+    }
+
+    private async Task<bool> ProcessEventOneAsync(long id, NotificationRouteMatcher? matcher, CancellationToken ct)
+    {
+        var now = _clock().ToUnixTimeMilliseconds();
+        var lease = now + EventLeaseMs;
+        await using var runtime = await _runtime.CreateDbContextAsync(ct);
+        var claimed = await runtime.AlarmEventOutbox
+            .Where(x => x.Id == id && ((x.Status == AlarmEventOutboxStatus.Pending && x.NextAttemptTs <= now)
+                || (x.Status == AlarmEventOutboxStatus.Processing && x.LeaseUntilTs != null && x.LeaseUntilTs < now)))
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(x => x.Status, AlarmEventOutboxStatus.Processing)
+                .SetProperty(x => x.LeaseUntilTs, lease)
+                .SetProperty(x => x.Attempts, x => x.Attempts + 1), ct);
+        if (claimed != 1) return false;
+
+        try
+        {
+            var evt = await runtime.AlarmEventOutbox.SingleAsync(x => x.Id == id, ct);
+            var alarm = await runtime.AlarmEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == evt.AlarmEventId, ct);
+            if (alarm is null)
+            {
+                evt.Status = AlarmEventOutboxStatus.Failed;
+                evt.LeaseUntilTs = null;
+                evt.ProcessedTs = now;
+                evt.LastError = "报警事件不存在或已删除";
+                await runtime.SaveChangesAsync(ct);
+                return true;
+            }
+
+            if (evt.Action is "raise" or "recover" or "unshelve" or "unsuppress")
+                await EnqueueMatchingCoreAsync(runtime, alarm, evt.Action, now, evt.EventId, matcher, ct);
+            // 事件标记与 NotificationOutbox 新行同一次 SaveChanges 提交：要么都成功，要么租约过期后整体重试。
+            evt.Status = AlarmEventOutboxStatus.Processed;
+            evt.LeaseUntilTs = null;
+            evt.ProcessedTs = now;
+            evt.LastError = null;
+            await runtime.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await ReleaseEventAsync(id, "处理被取消，等待重启后继续", now, CancellationToken.None);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            var error = ex.Message.Length > 480 ? ex.Message[..480] : ex.Message;
+            var retryBaseSec = Math.Max(_settings.NotificationRetryBaseSec, 1);
+            var retryMaxSec = Math.Max(_settings.NotificationRetryMaxSec, retryBaseSec);
+            var retryDelayTs = Math.Min(retryBaseSec, retryMaxSec) * 1000L;
+            await ReleaseEventAsync(id, error, now + retryDelayTs, CancellationToken.None);
+            _logger.LogWarning(ex, "报警事件 #{EventId} 路由处理失败，稍后重试", id);
+            return false;
+        }
+    }
+
+    // 仅释放仍处于 Processing 的事件，避免覆盖已被其他实例处理完成的结果。
+    private async Task ReleaseEventAsync(long id, string error, long nextAttemptTs, CancellationToken ct)
+    {
+        try
+        {
+            await using var db = await _runtime.CreateDbContextAsync(ct);
+            await db.AlarmEventOutbox
+                .Where(x => x.Id == id && x.Status == AlarmEventOutboxStatus.Processing)
+                .ExecuteUpdateAsync(u => u
+                    .SetProperty(x => x.Status, AlarmEventOutboxStatus.Pending)
+                    .SetProperty(x => x.LeaseUntilTs, (long?)null)
+                    .SetProperty(x => x.LastError, error)
+                    .SetProperty(x => x.NextAttemptTs, nextAttemptTs), ct);
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "记录报警事件重试状态失败"); }
+    }
+
     // 处理一条报警事件：匹配路由写入发件箱（幂等），随即投递到期条目；返回本报警的投递结果（测试与诊断用）。
     public async Task<IReadOnlyList<NotificationDelivery>> ProcessAsync(AlarmEvent alarm, string action, CancellationToken ct = default)
     {
+        SignalHighPriorityScan(alarm);
         await EnqueueMatchingAsync(alarm, action, ct);
         return (await DrainAsync(ct)).Where(x => x.AlarmEventId == alarm.Id).ToList();
     }
 
-    // 只入队、不在调用方线程上发送。队列溢出时走这里，避免报警引擎被邮件发送堵住，也不把通知丢掉。
     private async Task EnqueueMatchingAsync(AlarmEvent alarm, string action, CancellationToken ct)
+    {
+        await using var runtime = await _runtime.CreateDbContextAsync(ct);
+        await EnqueueMatchingCoreAsync(runtime, alarm, action, _clock().ToUnixTimeMilliseconds(), null, null, ct);
+        await runtime.SaveChangesAsync(ct);
+    }
+
+    // 事件路由匹配核心：解除暂挂/抑制后仍活动未确认时按新触发补发；路由只决定是否新建投递行，
+    // 幂等键与 NotificationOutbox 唯一约束保证同一逻辑投递只入队一次。
+    private async Task<int> EnqueueMatchingCoreAsync(
+        RuntimeDbContext runtime, AlarmEvent alarm, string action,
+        long now, string? sourceEventId, NotificationRouteMatcher? matcher, CancellationToken ct)
     {
         if (action is "unshelve" or "unsuppress")
         {
-            // 暂挂/抑制解除后仍活动且未确认，按新触发补发（已入发件箱的路由不重复）。
-            if (alarm.EndTs is not null || alarm.AckTs is not null) return;
+            if (alarm.EndTs is not null || alarm.AckTs is not null) return 0;
             action = "raise";
         }
-        if (!AlarmStates.Annunciated(alarm)) return;
+        if (action is not ("raise" or "recover")) return 0;
+        if (!AlarmStates.Annunciated(alarm)) return 0;
 
-        await using var db = await _factory.CreateDbContextAsync(ct);
-        var routes = await MatchingRoutesAsync(db, alarm, escalation: false, ct);
-        foreach (var (route, channel) in routes.Where(r => action == "raise" ? r.Route.OnRaise : r.Route.OnRecover))
-            await EnqueueAsync(alarm.Id, route.Id, channel.Id, action, route.Recipients, ct);
+        if (matcher is null)
+        {
+            var snapshot = await _routing.GetSnapshotAsync(ct);
+            matcher = new NotificationRouteMatcher(snapshot, AlarmNotificationComposer.ToShiftTime(_clock(), _settings.ShiftTimeZone));
+        }
+        var created = 0;
+        foreach (var (route, channel) in matcher.Match(alarm, escalation: false).Where(r => action == "raise" ? r.Route.OnRaise : r.Route.OnRecover))
+            if (await EnqueueCoreAsync(runtime, alarm.Id, route.Id, channel.Id, action, route.Recipients, sourceEventId, now, ct))
+                created++;
+        return created;
     }
 
     public async Task<IReadOnlyList<NotificationDelivery>> ScanEscalationsAsync(CancellationToken ct = default)
     {
-        await using (var db = await _factory.CreateDbContextAsync(ct))
-        await using (var runtime = await _runtime.CreateDbContextAsync(ct))
+        var stopwatch = Stopwatch.StartNew();
+        var visited = new HashSet<int>();
+        var priorityVisited = new HashSet<int>();
+        var batches = 0;
+        long longestWaitMs = 0;
+        var wrapped = false;
+        EscalationScanCursor? finalCursor = null;
+        EscalationScanCursor? finalPriorityCursor = null;
+
+        var snapshot = await _routing.RefreshAsync(ct);
+        var escalations = snapshot.EscalationRoutes;
+        if (escalations.Count > 0)
         {
-            var escalations = await db.NotificationRoutes.AsNoTracking().Where(x => x.Enabled && x.EscalateAfterMinutes != null).ToListAsync(ct);
-            if (escalations.Count > 0)
+            var now = _clock().ToUnixTimeMilliseconds();
+            var minMs = escalations.Min(x => Math.Max(x.EscalateAfterMinutes!.Value, 0)) * 60_000L;
+            var matcher = new NotificationRouteMatcher(snapshot, AlarmNotificationComposer.ToShiftTime(_clock(), _settings.ShiftTimeZone));
+
+            EscalationScanState? state;
+            await using (var stateDb = await _runtime.CreateDbContextAsync(ct))
+                state = await stateDb.EscalationScanStates.AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == EscalationScanState.SingletonId, ct);
+            var cursor = state?.LastStartTs is long lastStart && state.LastAlarmId is int lastId
+                ? new EscalationScanCursor(lastStart, lastId, state.UpdatedTs) : null;
+            var priorityCursor = state?.PriorityLastStartTs is long priorityStart && state.PriorityLastAlarmId is int priorityId
+                ? new EscalationScanCursor(priorityStart, priorityId, state.PriorityUpdatedTs) : null;
+            EscalationCursor = cursor;
+            PriorityEscalationCursor = priorityCursor;
+            finalCursor = cursor;
+            finalPriorityCursor = priorityCursor;
+
+            void Track(IReadOnlyList<AlarmEvent> list, bool priority)
             {
-                var now = _clock().ToUnixTimeMilliseconds();
-                var minMs = escalations.Min(x => Math.Max(x.EscalateAfterMinutes!.Value, 0)) * 60_000L;
-                long? afterStart = null;
-                var afterId = 0;
-                for (var batch = 0; batch < EscalationScanMaxBatches; batch++)
+                foreach (var alarm in list)
                 {
-                    var query = runtime.AlarmEvents.AsNoTracking()
-                        .Where(x => x.EndTs == null && x.AckTs == null && !x.Shelved && !x.Suppressed && !x.Chattering && x.StartTs <= now - minMs);
-                    if (afterStart is long start)
-                        query = query.Where(x => x.StartTs > start || x.StartTs == start && x.Id > afterId);
-                    var candidates = await query.OrderBy(x => x.StartTs).ThenBy(x => x.Id).Take(EscalationScanBatchSize).ToListAsync(ct);
-                    if (candidates.Count == 0) break;
-                    var ids = candidates.Select(x => x.Id).ToList();
-                    var existing = (await runtime.NotificationOutbox.AsNoTracking()
-                        .Where(x => x.Action == "escalate" && x.AlarmEventId != null && ids.Contains(x.AlarmEventId.Value))
-                        .Select(x => new { x.DedupKey, x.DeliveryKey })
-                        .ToListAsync(ct))
-                        .SelectMany(x => new[] { x.DedupKey, x.DeliveryKey ?? "" })
-                        .ToHashSet(StringComparer.Ordinal);
-                    foreach (var alarm in candidates)
-                        foreach (var (route, channel) in await MatchingRoutesAsync(db, alarm, escalation: true, ct))
-                            if (now - alarm.StartTs >= route.EscalateAfterMinutes!.Value * 60_000L
-                                && !existing.Contains(DeliveryKey(alarm.Id, "escalate", channel.Id, SplitRecipients(route.Recipients)))
-                                && !existing.Contains($"escalate:{alarm.Id}:{route.Id}")) // 升级前旧版发件箱行按路由去重，升级后不重复补发
-                                await EnqueueAsync(alarm.Id, route.Id, channel.Id, "escalate", route.Recipients, ct);
-                    afterStart = candidates[^1].StartTs;
-                    afterId = candidates[^1].Id;
-                    if (candidates.Count < EscalationScanBatchSize) break;
+                    visited.Add(alarm.Id);
+                    if (priority) priorityVisited.Add(alarm.Id);
+                    var wait = now - alarm.StartTs;
+                    if (wait > longestWaitMs) longestWaitMs = wait;
                 }
             }
+
+            async Task ProcessAsync(IReadOnlyList<AlarmEvent> list, bool priority)
+            {
+                if (list.Count == 0) return;
+                Track(list, priority);
+                await ProcessEscalationBatchAsync(matcher, list, now, ct);
+            }
+
+            // 高优先级新报警：独立及时通道，不受普通报警游标进度影响；紧急窗口内按最新优先。
+            var urgentSince = now - Math.Max(EscalationPriorityUrgentWindowMs, Math.Max(minMs, 0) + 60_000L);
+            await using (var priorityDb = await _runtime.CreateDbContextAsync(ct))
+            {
+                var urgent = await priorityDb.AlarmEvents.AsNoTracking()
+                    .Where(x => x.Level >= EscalationPriorityMinLevel && x.EndTs == null && x.AckTs == null
+                        && !x.Shelved && !x.Suppressed && !x.Chattering
+                        && x.StartTs <= now - minMs && x.StartTs >= urgentSince)
+                    .OrderByDescending(x => x.StartTs).ThenByDescending(x => x.Id)
+                    .Take(EscalationPriorityScanBatchSize)
+                    .Select(x => new AlarmEvent { Id = x.Id, TagId = x.TagId, DeviceId = x.DeviceId, Level = x.Level, Simulated = x.Simulated, StartTs = x.StartTs })
+                    .ToListAsync(ct);
+                await ProcessAsync(urgent, priority: true);
+            }
+
+            // 高优先级独立游标扫描：压缩过滤全部普通报警，保证高优先级积压也能按自己的节奏扫完。
+            await using (var priorityDb = await _runtime.CreateDbContextAsync(ct))
+            {
+                var priorityBatches = 0;
+                while (priorityBatches < EscalationPriorityMaxBatches)
+                {
+                    IQueryable<AlarmEvent> PriorityQuery(EscalationScanCursor? c)
+                    {
+                        var q = priorityDb.AlarmEvents.AsNoTracking()
+                            .Where(x => x.Level >= EscalationPriorityMinLevel && x.EndTs == null && x.AckTs == null
+                                && !x.Shelved && !x.Suppressed && !x.Chattering && x.StartTs <= now - minMs);
+                        if (c is not null)
+                            q = q.Where(x => x.StartTs > c.LastStartTs || x.StartTs == c.LastStartTs && x.Id > c.LastAlarmId);
+                        return q;
+                    }
+                    var list = await PriorityQuery(priorityCursor).OrderBy(x => x.StartTs).ThenBy(x => x.Id)
+                        .Take(EscalationScanBatchSize)
+                        .Select(x => new AlarmEvent { Id = x.Id, TagId = x.TagId, DeviceId = x.DeviceId, Level = x.Level, Simulated = x.Simulated, StartTs = x.StartTs })
+                        .ToListAsync(ct);
+                    if (list.Count == 0)
+                    {
+                        if (priorityCursor is not null)
+                        {
+                            priorityCursor = null;
+                            finalPriorityCursor = null;
+                            wrapped = true;
+                            await SaveEscalationStateAsync(EscalationCursorKind.Priority, null, null, ct);
+                            list = await PriorityQuery(null).OrderBy(x => x.StartTs).ThenBy(x => x.Id)
+                                .Take(EscalationScanBatchSize)
+                                .Select(x => new AlarmEvent { Id = x.Id, TagId = x.TagId, DeviceId = x.DeviceId, Level = x.Level, Simulated = x.Simulated, StartTs = x.StartTs })
+                                .ToListAsync(ct);
+                        }
+                        if (list.Count == 0) break;
+                    }
+                    await ProcessAsync(list, priority: true);
+                    priorityBatches++;
+                    batches++;
+                    priorityCursor = new EscalationScanCursor(list[^1].StartTs, list[^1].Id, _clock().ToUnixTimeMilliseconds());
+                    finalPriorityCursor = priorityCursor;
+                    if (list.Count < EscalationScanBatchSize)
+                    {
+                        // 已到达末尾：保存进度后归零，下一轮从头开始扫描。
+                        await SaveEscalationStateAsync(EscalationCursorKind.Priority, priorityCursor, null, ct);
+                        priorityCursor = null;
+                        finalPriorityCursor = null;
+                        wrapped = true;
+                        await SaveEscalationStateAsync(EscalationCursorKind.Priority, null, null, ct);
+                        break;
+                    }
+                    await SaveEscalationStateAsync(EscalationCursorKind.Priority, priorityCursor, null, ct);
+                }
+            }
+            PriorityEscalationCursor = finalPriorityCursor;
+
+            // 主游标扫描：每轮最多 EscalationScanMaxBatches 批，跨轮次从上次结束位置继续。
+            await using (var mainDb = await _runtime.CreateDbContextAsync(ct))
+            {
+                var processedBatches = 0;
+                while (processedBatches < EscalationScanMaxBatches)
+                {
+                    IQueryable<AlarmEvent> BuildQuery(EscalationScanCursor? c)
+                    {
+                        var q = mainDb.AlarmEvents.AsNoTracking()
+                            .Where(x => x.EndTs == null && x.AckTs == null && !x.Shelved && !x.Suppressed && !x.Chattering && x.StartTs <= now - minMs);
+                        if (c is not null)
+                            q = q.Where(x => x.StartTs > c.LastStartTs || x.StartTs == c.LastStartTs && x.Id > c.LastAlarmId);
+                        return q;
+                    }
+                    var list = await BuildQuery(cursor).OrderBy(x => x.StartTs).ThenBy(x => x.Id)
+                        .Take(EscalationScanBatchSize)
+                        .Select(x => new AlarmEvent { Id = x.Id, TagId = x.TagId, DeviceId = x.DeviceId, Level = x.Level, Simulated = x.Simulated, StartTs = x.StartTs })
+                        .ToListAsync(ct);
+                    if (list.Count == 0)
+                    {
+                        if (cursor is not null)
+                        {
+                            // 已到达末尾，游标归零；本轮内从头继续，下一轮也从头开始。
+                            cursor = null;
+                            finalCursor = null;
+                            wrapped = true;
+                            await SaveEscalationStateAsync(EscalationCursorKind.Main, null, null, ct);
+                            list = await BuildQuery(null).OrderBy(x => x.StartTs).ThenBy(x => x.Id)
+                                .Take(EscalationScanBatchSize)
+                                .Select(x => new AlarmEvent { Id = x.Id, TagId = x.TagId, DeviceId = x.DeviceId, Level = x.Level, Simulated = x.Simulated, StartTs = x.StartTs })
+                                .ToListAsync(ct);
+                        }
+                        if (list.Count == 0) break;
+                    }
+                    await ProcessAsync(list, priority: false);
+                    processedBatches++;
+                    batches++;
+                    cursor = new EscalationScanCursor(list[^1].StartTs, list[^1].Id, _clock().ToUnixTimeMilliseconds());
+                    finalCursor = cursor;
+                    if (list.Count < EscalationScanBatchSize)
+                    {
+                        // 已到达末尾：保存已完成位置后归零，下一轮从第一条开始重新扫描。
+                        await SaveEscalationStateAsync(EscalationCursorKind.Main, cursor, null, ct);
+                        cursor = null;
+                        finalCursor = null;
+                        wrapped = true;
+                        await SaveEscalationStateAsync(EscalationCursorKind.Main, null, null, ct);
+                        break;
+                    }
+                    await SaveEscalationStateAsync(EscalationCursorKind.Main, cursor, null, ct);
+                }
+            }
+            EscalationCursor = finalCursor;
+        }
+
+        var completedTs = _clock().ToUnixTimeMilliseconds();
+        stopwatch.Stop();
+        var stats = new EscalationScanStats(visited.Count, priorityVisited.Count, stopwatch.ElapsedMilliseconds,
+            longestWaitMs, batches, wrapped, finalCursor, completedTs);
+        LastEscalationScanStats = stats;
+        if (escalations.Count > 0)
+        {
+            try { await SaveEscalationStateAsync(EscalationCursorKind.Main, finalCursor, stats, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "保存升级扫描游标统计失败"); }
+            _logger.LogDebug("报警升级扫描完成：扫描 {Scanned} 条，高优先级 {Priority} 条，批次 {Batches}，耗时 {Elapsed} ms，最久未扫描 {Longest} ms，游标 {Cursor}",
+                stats.Scanned, stats.PriorityScanned, stats.Batches, stats.ElapsedMs, stats.LongestUnscannedMs, stats.Cursor);
         }
         return await DrainAsync(ct);
+    }
+
+    private enum EscalationCursorKind { Main, Priority }
+
+    // 每批把已处理到的游标落库；服务中途重启后下一轮从最近完成的批次继续。
+    private async Task SaveEscalationStateAsync(EscalationCursorKind kind, EscalationScanCursor? cursor, EscalationScanStats? stats, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                await using var db = await _runtime.CreateDbContextAsync(ct);
+                var updatedTs = cursor?.UpdatedTs ?? _clock().ToUnixTimeMilliseconds();
+                var lastStart = cursor?.LastStartTs;
+                var lastId = cursor?.LastAlarmId;
+                int rows;
+                if (kind == EscalationCursorKind.Main)
+                {
+                    if (stats is null)
+                    {
+                        rows = await db.EscalationScanStates.Where(x => x.Id == EscalationScanState.SingletonId)
+                            .ExecuteUpdateAsync(u => u.SetProperty(x => x.LastStartTs, lastStart)
+                                .SetProperty(x => x.LastAlarmId, lastId)
+                                .SetProperty(x => x.UpdatedTs, updatedTs), ct);
+                    }
+                    else
+                    {
+                        var scanned = stats.Scanned;
+                        var priorityScanned = stats.PriorityScanned;
+                        var elapsedMs = stats.ElapsedMs;
+                        var longestUnscannedMs = stats.LongestUnscannedMs;
+                        var completedTs = stats.CompletedTs;
+                        rows = await db.EscalationScanStates.Where(x => x.Id == EscalationScanState.SingletonId)
+                            .ExecuteUpdateAsync(u => u.SetProperty(x => x.LastStartTs, lastStart)
+                                .SetProperty(x => x.LastAlarmId, lastId)
+                                .SetProperty(x => x.UpdatedTs, updatedTs)
+                                .SetProperty(x => x.LastRoundScanned, scanned)
+                                .SetProperty(x => x.LastRoundPriorityScanned, priorityScanned)
+                                .SetProperty(x => x.LastRoundElapsedMs, elapsedMs)
+                                .SetProperty(x => x.LastRoundLongestUnscannedMs, longestUnscannedMs)
+                                .SetProperty(x => x.LastRoundCompletedTs, completedTs), ct);
+                    }
+                }
+                else
+                {
+                    rows = await db.EscalationScanStates.Where(x => x.Id == EscalationScanState.SingletonId)
+                        .ExecuteUpdateAsync(u => u.SetProperty(x => x.PriorityLastStartTs, lastStart)
+                            .SetProperty(x => x.PriorityLastAlarmId, lastId)
+                            .SetProperty(x => x.PriorityUpdatedTs, updatedTs), ct);
+                }
+                if (rows > 0) return;
+                var row = new EscalationScanState { Id = EscalationScanState.SingletonId };
+                if (kind == EscalationCursorKind.Main)
+                {
+                    row.LastStartTs = lastStart;
+                    row.LastAlarmId = lastId;
+                    row.UpdatedTs = updatedTs;
+                }
+                else
+                {
+                    row.PriorityLastStartTs = lastStart;
+                    row.PriorityLastAlarmId = lastId;
+                    row.PriorityUpdatedTs = updatedTs;
+                }
+                if (stats is not null)
+                {
+                    row.LastRoundScanned = stats.Scanned;
+                    row.LastRoundPriorityScanned = stats.PriorityScanned;
+                    row.LastRoundElapsedMs = stats.ElapsedMs;
+                    row.LastRoundLongestUnscannedMs = stats.LongestUnscannedMs;
+                    row.LastRoundCompletedTs = stats.CompletedTs;
+                }
+                db.EscalationScanStates.Add(row);
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            catch (DbUpdateException) when (attempt == 0) { }
+        }
+    }
+
+    // 扫描批次内批量匹配路由并幂等入队：配置快照在本轮开头一次构建，逐条报警只在内存中匹配；
+    // 入队前复核报警当前状态，扫描过程中已确认/恢复/暂挂的报警不再生成升级投递。
+    private async Task ProcessEscalationBatchAsync(NotificationRouteMatcher matcher, IReadOnlyList<AlarmEvent> candidates, long now, CancellationToken ct)
+    {
+        if (candidates.Count == 0) return;
+        var ids = candidates.Select(x => x.Id).ToList();
+        await using var db = await _runtime.CreateDbContextAsync(ct);
+        // 只取仍然活动未确认的编号集合做轻量复核：报警的等级/测点/开始时间不可变，匹配仍复用扫描候选，
+        // 同时避免每批重复拉取整行报警实体。
+        var activeIds = (await db.AlarmEvents.AsNoTracking()
+            .Where(x => ids.Contains(x.Id) && x.EndTs == null && x.AckTs == null
+                && !x.Shelved && !x.Suppressed && !x.Chattering)
+            .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+        var existing = (await db.NotificationOutbox.AsNoTracking()
+            .Where(x => x.Action == "escalate" && x.AlarmEventId != null && ids.Contains(x.AlarmEventId.Value))
+            .Select(x => new { x.DedupKey, x.DeliveryKey })
+            .ToListAsync(ct))
+            .SelectMany(x => new[] { x.DedupKey, x.DeliveryKey ?? "" })
+            .ToHashSet(StringComparer.Ordinal);
+        var pending = new List<(int AlarmId, int RouteId, int ChannelId, string Key, string? Recipients)>();
+        foreach (var alarm in candidates)
+        {
+            if (!activeIds.Contains(alarm.Id)) continue;
+            foreach (var (route, channel) in matcher.Match(alarm, escalation: true))
+            {
+                if (now - alarm.StartTs < route.EscalateAfterMinutes!.Value * 60_000L) continue;
+                var key = DeliveryKey(alarm.Id, "escalate", channel.Id, SplitRecipients(route.Recipients));
+                var legacyKey = $"escalate:{alarm.Id}:{route.Id}"; // 升级前旧版发件箱行按路由去重，升级后不重复补发
+                if (existing.Contains(key) || existing.Contains(legacyKey)) continue;
+                existing.Add(key);
+                pending.Add((alarm.Id, route.Id, channel.Id, key, route.Recipients));
+            }
+        }
+        if (pending.Count == 0) return;
+        var ts = _clock().ToUnixTimeMilliseconds();
+        try
+        {
+            // 大批量扫描时绕过 EF 逐实体跟踪，整批在一个事务内用参数化命令写入，避免 5 万条升级时过慢。
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var conn = db.Database.GetDbConnection();
+            await db.Database.OpenConnectionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx.GetDbTransaction();
+            cmd.CommandText = """
+                INSERT INTO "NotificationOutbox"
+                    ("DedupKey","DeliveryKey","AlarmEventId","RouteId","ChannelId","Action","Status","Attempts","MaxAttempts","NextAttemptTs","CreatedTs")
+                SELECT $key,$key2,$alarm,$route,$channel,$action,$status,0,$max,$next,$created
+                WHERE EXISTS (
+                    SELECT 1 FROM "AlarmEvent" e
+                    WHERE e."Id" = $alarm
+                      AND e."EndTs" IS NULL AND e."AckTs" IS NULL
+                      AND e."Shelved" = 0 AND e."Suppressed" = 0 AND e."Chattering" = 0)
+                """;
+            var pKey = cmd.CreateParameter(); pKey.ParameterName = "$key"; cmd.Parameters.Add(pKey);
+            var pKey2 = cmd.CreateParameter(); pKey2.ParameterName = "$key2"; cmd.Parameters.Add(pKey2);
+            var pAlarm = cmd.CreateParameter(); pAlarm.ParameterName = "$alarm"; cmd.Parameters.Add(pAlarm);
+            var pRoute = cmd.CreateParameter(); pRoute.ParameterName = "$route"; cmd.Parameters.Add(pRoute);
+            var pChannel = cmd.CreateParameter(); pChannel.ParameterName = "$channel"; cmd.Parameters.Add(pChannel);
+            var pAction = cmd.CreateParameter(); pAction.ParameterName = "$action"; pAction.Value = "escalate"; cmd.Parameters.Add(pAction);
+            var pStatus = cmd.CreateParameter(); pStatus.ParameterName = "$status"; pStatus.Value = NotificationOutboxStatus.Pending; cmd.Parameters.Add(pStatus);
+            var pMax = cmd.CreateParameter(); pMax.ParameterName = "$max"; pMax.Value = Math.Max(_settings.NotificationMaxAttempts, 1); cmd.Parameters.Add(pMax);
+            var pNext = cmd.CreateParameter(); pNext.ParameterName = "$next"; pNext.Value = ts; cmd.Parameters.Add(pNext);
+            var pCreated = cmd.CreateParameter(); pCreated.ParameterName = "$created"; pCreated.Value = ts; cmd.Parameters.Add(pCreated);
+            foreach (var item in pending)
+            {
+                pKey.Value = item.Key; pKey2.Value = item.Key; pAlarm.Value = item.AlarmId;
+                pRoute.Value = item.RouteId; pChannel.Value = item.ChannelId;
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            await tx.CommitAsync(ct);
+        }
+        catch (DbException)
+        {
+            // 并发扫描撞上唯一约束时回退逐条幂等入队，保证同批其他报警不丢。
+            db.ChangeTracker.Clear();
+            foreach (var item in pending)
+                await EnqueueAsync(item.AlarmId, item.RouteId, item.ChannelId, "escalate", item.Recipients, ct);
+        }
     }
 
     // 幂等入队：DedupKey/DeliveryKey 唯一约束保证同一“事件+动作+渠道+接收方”只有一行，
@@ -247,18 +768,34 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
     private async Task<bool> EnqueueAsync(int alarmId, int routeId, int channelId, string action, string? recipients, CancellationToken ct)
     {
         if (alarmId <= 0) return false;
-        var key = DeliveryKey(alarmId, action, channelId, SplitRecipients(recipients));
-        var legacyKey = $"{action}:{alarmId}:{routeId}"; // 升级前旧版幂等键：已有行视为同一投递，避免重启后补发
         await using var db = await _runtime.CreateDbContextAsync(ct);
-        if (await db.NotificationOutbox.AnyAsync(x => x.DedupKey == key || x.DeliveryKey == key || x.DedupKey == legacyKey, ct)) return false;
+        if (action == "escalate" && !await db.AlarmEvents.AsNoTracking().AnyAsync(x => x.Id == alarmId
+            && x.EndTs == null && x.AckTs == null && !x.Shelved && !x.Suppressed && !x.Chattering, ct)) return false;
         var now = _clock().ToUnixTimeMilliseconds();
-        db.NotificationOutbox.Add(new NotificationOutbox
-        {
-            DedupKey = key, DeliveryKey = key, AlarmEventId = alarmId, RouteId = routeId, ChannelId = channelId, Action = action,
-            MaxAttempts = Math.Max(_settings.NotificationMaxAttempts, 1), NextAttemptTs = now, CreatedTs = now
-        });
+        if (!await EnqueueCoreAsync(db, alarmId, routeId, channelId, action, recipients, null, now, ct)) return false;
         try { await db.SaveChangesAsync(ct); return true; }
         catch (DbUpdateException) { return false; } // 并发入队撞上唯一约束：已有人入队
+    }
+
+    // 幂等入队核心：DedupKey/DeliveryKey/旧版键任一命中都视为同一逻辑投递，并由 SourceEventId 指回报警事件发件箱。
+    private async Task<bool> EnqueueCoreAsync(
+        RuntimeDbContext db, int alarmId, int routeId, int channelId, string action, string? recipients,
+        string? sourceEventId, long now, CancellationToken ct)
+    {
+        if (alarmId <= 0) return false;
+        var key = DeliveryKey(alarmId, action, channelId, SplitRecipients(recipients));
+        var legacyKey = $"{action}:{alarmId}:{routeId}";
+        var pendingLocal = db.ChangeTracker.Entries<NotificationOutbox>()
+            .Any(e => e.State == EntityState.Added
+                && (e.Entity.DedupKey == key || e.Entity.DeliveryKey == key || e.Entity.DedupKey == legacyKey));
+        if (pendingLocal) return false;
+        if (await db.NotificationOutbox.AnyAsync(x => x.DedupKey == key || x.DeliveryKey == key || x.DedupKey == legacyKey, ct)) return false;
+        db.NotificationOutbox.Add(new NotificationOutbox
+        {
+            DedupKey = key, DeliveryKey = key, SourceEventId = sourceEventId, AlarmEventId = alarmId, RouteId = routeId, ChannelId = channelId, Action = action,
+            MaxAttempts = Math.Max(_settings.NotificationMaxAttempts, 1), NextAttemptTs = now, CreatedTs = now
+        });
+        return true;
     }
 
     // 报表邮件入队：与报警通知共用发件箱（重试、退避、重启续发、去重、清理一致）。只支持邮件通道（需要附件）。
@@ -473,13 +1010,16 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         return new(item.RouteId, item.ChannelId, item.Action, error is null, error) { AlarmEventId = item.AlarmEventId ?? 0, Attempt = item.Attempts, Final = item.Status != NotificationOutboxStatus.Pending, DeliveryKey = item.DeliveryKey ?? item.DedupKey };
     }
 
-    // 保留期清理：删除早于保留天数的已发送/最终失败/已转交记录；待发与发送中的记录永不清理。
+    // 保留期清理：删除早于保留天数的已发送/最终失败/已转交记录以及已处理的报警事件；待发/处理中/待处理记录永不清理。
     public async Task<int> PurgeAsync(CancellationToken ct = default)
     {
         var cutoff = _clock().ToUnixTimeMilliseconds() - Math.Max(1, _settings.NotificationOutboxRetentionDays) * 86_400_000L;
         await using var db = await _runtime.CreateDbContextAsync(ct);
         var removed = await db.NotificationOutbox
             .Where(x => (x.Status == NotificationOutboxStatus.Sent || x.Status == NotificationOutboxStatus.Failed || x.Status == NotificationOutboxStatus.Reassigned) && (x.FinishedTs ?? x.CreatedTs) < cutoff)
+            .ExecuteDeleteAsync(ct);
+        await db.AlarmEventOutbox
+            .Where(x => (x.Status == AlarmEventOutboxStatus.Processed || x.Status == AlarmEventOutboxStatus.Failed) && (x.ProcessedTs ?? x.CreatedTs) < cutoff)
             .ExecuteDeleteAsync(ct);
         if (removed > 0) _logger.LogInformation("已清理 {Count} 条过期发件箱记录", removed);
         return removed;
@@ -499,6 +1039,11 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         await using var runtime = await _runtime.CreateDbContextAsync(ct);
         await using var config = await _factory.CreateDbContextAsync(ct);
         var lease = now + LeaseMs;
+        var previous = await runtime.NotificationOutbox.AsNoTracking().Where(x => x.Id == id)
+            .Select(x => new { x.Status, x.LeaseUntilTs }).FirstOrDefaultAsync(ct);
+        if (previous is null) return (null, null);
+        // 发送中租约过期再被认领：上一次调用可能已经到达服务商但结果未落库，必须按结果未知处理。
+        var reclaimedExpiredSending = previous.Status == NotificationOutboxStatus.Sending && previous.LeaseUntilTs < now;
         var claimed = await runtime.NotificationOutbox
             .Where(x => x.Id == id && ((x.Status == NotificationOutboxStatus.Pending && x.NextAttemptTs <= now) || (x.Status == NotificationOutboxStatus.Sending && x.LeaseUntilTs < now)))
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, NotificationOutboxStatus.Sending).SetProperty(x => x.LeaseUntilTs, lease).SetProperty(x => x.Attempts, x => x.Attempts + 1), ct);
@@ -507,14 +1052,27 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         var item = await runtime.NotificationOutbox.SingleAsync(x => x.Id == id, ct);
         var deliveryKey = item.DeliveryKey ?? item.DedupKey;
         item.DeliveryKey ??= deliveryKey;
-        if (item.ReportRunId is long reportRunId) return (await DeliverReportAsync(config, runtime, item, reportRunId, ct), null);
+        if (reclaimedExpiredSending) item.OutcomeUnknown = true;
+        if (item.ReportRunId is long reportRunId)
+        {
+            if (reclaimedExpiredSending) item.MayDuplicate = true;
+            return (await DeliverReportAsync(config, runtime, item, reportRunId, ct), null);
+        }
         if (_legacyWebhook is not null && _legacyWebhook.IsLegacy(item))
             return (await DeliverLegacyOutboxAsync(runtime, item, ct), null);
         var alarm = await runtime.AlarmEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.AlarmEventId, ct);
         var route = await config.NotificationRoutes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.RouteId, ct);
         var channel = await config.NotificationChannels.AsNoTracking().FirstOrDefaultAsync(x => x.Id == item.ChannelId, ct);
         var channelSettings = channel is null ? null : NotificationChannelSettings.Parse(channel.SettingsJson);
-        var priorOutcomeUnknown = item.OutcomeUnknown;
+        var priorOutcomeUnknown = item.OutcomeUnknown || reclaimedExpiredSending;
+        // 非幂等渠道（如邮件）上一次结果未知时重试，下游可能已收到过一份，必须明确标记可能重复。
+        if (priorOutcomeUnknown && channelSettings?.SupportsIdempotency != true) item.MayDuplicate = true;
+        if (reclaimedExpiredSending)
+        {
+            // 先把“发送中中断、结果未知”落库，避免再次中断时丢失标记。
+            item.OutcomeUnknown = true;
+            await runtime.SaveChangesAsync(ct);
+        }
 
         // 跨班重试：原路由绑定的班次已结束，按规则转交当前在班的匹配路由（新目标产生新的投递标识，原行保留为已转交）。
         if (alarm is not null && route is not null && item.Attempts > 1
@@ -578,7 +1136,8 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         var permanent = alarm is null || route is null || channel is null || !route.Enabled || !channel.Enabled;
         item.LeaseUntilTs = null;
         item.LastError = error;
-        item.OutcomeUnknown = error is not null && ambiguous;
+        // 成功表示本次请求已被受理；上次结果未知留下的可能重复标记继续保留。失败时只要上次或本次结果无法确认，就保持“未知”。
+        item.OutcomeUnknown = error is not null && (ambiguous || priorOutcomeUnknown);
         if (error is null)
         {
             item.Status = NotificationOutboxStatus.Sent;
@@ -605,7 +1164,7 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
             var name = route?.Name ?? $"#{item.RouteId}";
             var via = channel?.Name ?? $"#{item.ChannelId}";
             var priorNote = priorOutcomeUnknown
-                ? (channelSettings?.SupportsIdempotency == true ? "（上次应答未知，按幂等键重试）" : "（上次应答未知且未启用幂等，可能重复）")
+                ? (channelSettings?.SupportsIdempotency == true ? "（上次结果未知，按幂等键重试）" : "（上次结果未知且未启用幂等，可能重复）")
                 : "";
             var retryNote = ambiguous
                 ? (channelSettings?.SupportsIdempotency == true ? "（应答超时，结果未知；重试将带幂等键）" : "（应答超时，结果未知；重试可能重复）")
@@ -716,24 +1275,6 @@ public sealed class AlarmNotificationDispatcher : BackgroundService, IAlarmNotif
         var alarm = new AlarmEvent { Id = 0, Level = AlarmLevel.Info, Message = $"SCADA 通知通道测试：{channel.Name}", StartTs = _clock().ToUnixTimeMilliseconds() };
         await sender.SendAsync(NotificationChannelSettings.Parse(channel.SettingsJson), Secret(channel), recipients,
             AlarmNotificationComposer.Compose(alarm, "test", "通道测试", [], AlarmNotificationComposer.AlarmContext.Empty, _settings.ShiftTimeZone), ct);
-    }
-
-    private async Task<List<(NotificationRoute Route, NotificationChannel Channel)>> MatchingRoutesAsync(ConfigDbContext db, AlarmEvent alarm, bool escalation, CancellationToken ct)
-    {
-        var routes = await db.NotificationRoutes.AsNoTracking().Where(x => x.Enabled && (x.EscalateAfterMinutes != null) == escalation).ToListAsync(ct);
-        if (routes.Count == 0) return [];
-        var channels = await db.NotificationChannels.AsNoTracking().Where(x => x.Enabled).ToDictionaryAsync(x => x.Id, ct);
-        var shifts = await db.DutyShifts.AsNoTracking().ToDictionaryAsync(x => x.Id, ct);
-        var areas = await AreasOfAsync(alarm, ct);
-        var local = AlarmNotificationComposer.ToShiftTime(_clock(), _settings.ShiftTimeZone);
-        return routes
-            .Where(r => alarm.Level >= r.MinLevel)
-            .Where(r => r.AreaId is not int area || areas.Contains(area))
-            .Where(r => r.ShiftId is not int s || (shifts.TryGetValue(s, out var shift) && ShiftActive(shift, local)))
-            .Where(r => !alarm.Simulated || r.IncludeSimulated)
-            .Where(r => channels.ContainsKey(r.ChannelId))
-            .Select(r => (r, channels[r.ChannelId]))
-            .ToList();
     }
 
     // 报警所属区域：测点按授权模型推导（计算测点可能跨多个区域），设备按设备区域；网关级报警不属于任何区域，只走全区域路由。

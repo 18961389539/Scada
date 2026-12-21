@@ -22,7 +22,7 @@ export interface PixelSamplingResult {
 }
 
 function isConfirmedGap(gap: HistoryGap): boolean {
-  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected'
+  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected' || gap.kind === 'Quarantined'
 }
 
 function isSpecialPoint(point: HistoryPoint): boolean {

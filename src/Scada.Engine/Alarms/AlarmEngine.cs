@@ -539,6 +539,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
 
                 _suppressed.Remove(rule.Id);
                 db.AlarmActivities.Add(Activity(alarm, "recover", SimulationEndedReason));
+                await AlarmEventOutboxWriter.AddAsync(db, alarm, "recover", now, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _occupancy.Remove(alarm.DeviceId, alarm.Simulated);
                 _activeEventIds.Remove(rule.Id);
@@ -602,6 +603,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
 
                 db.AlarmEvents.Add(alarm);
                 db.AlarmActivities.Add(Activity(alarm, "raise", RaiseNote(alarm)));
+                await AlarmEventOutboxWriter.AddAsync(db, alarm, "raise", transition.Value.Ts, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _occupancy.Add(alarm.DeviceId, alarm.Simulated);
                 _activeEventIds[rule.Id] = alarm.Id;
@@ -665,6 +667,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
 
                 _suppressed.Remove(rule.Id);
                 db.AlarmActivities.Add(Activity(alarm, "recover", alarm.EndReason));
+                await AlarmEventOutboxWriter.AddAsync(db, alarm, "recover", transition.Value.Ts, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 _occupancy.Remove(alarm.DeviceId, alarm.Simulated);
                 _activeEventIds.Remove(rule.Id);
@@ -679,6 +682,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 ApplyFlags(alarm, rule, transition.Value.Ts);
                 db.AlarmEvents.Add(alarm);
                 db.AlarmActivities.Add(Activity(alarm, "change", RaiseNote(alarm)));
+                await AlarmEventOutboxWriter.AddAsync(db, alarm, "change", transition.Value.Ts, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 latched = true;
                 await NotifyAsync(alarm, "change", cancellationToken);
@@ -766,6 +770,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 db.AlarmActivities.Add(Activity(alarm, "suppress", reason));
             }
 
+            await AlarmEventOutboxWriter.AddRangeAsync(db, suppressed.Select(alarm => (alarm, "suppress")), cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             foreach (var alarm in suppressed) await NotifyAsync(alarm, "suppress", cancellationToken);
         }
@@ -800,6 +805,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 }
             }
 
+            await AlarmEventOutboxWriter.AddRangeAsync(db, changed.Select(x => (x.Alarm, x.Action)), cancellationToken: cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             foreach (var (alarm, action) in changed) await NotifyAsync(alarm, action, cancellationToken);
         }
@@ -1381,6 +1387,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         alarm.Suppressed = reason is not null;
         alarm.SuppressReason = reason;
         db.AlarmActivities.Add(Activity(alarm, reason is null ? "unsuppress" : "suppress", reason ?? "抑制条件解除"));
+        await AlarmEventOutboxWriter.AddAsync(db, alarm, reason is null ? "unsuppress" : "suppress", now, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await NotifyAsync(alarm, reason is null ? "unsuppress" : "suppress", cancellationToken);
     }

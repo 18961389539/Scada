@@ -4,6 +4,8 @@ namespace Scada.Data.Auditing;
 /// 发件箱投递状态的只读快照，供健康检查与运维页面读取。
 /// <para><see cref="OldestPendingTs"/> 是最老一条仍留在发件箱里的审计写入时间（毫秒），
 /// 无积压时为 0；<see cref="PendingCount"/> 是当前积压条数。</para>
+/// <para><see cref="DeadLetterCount"/> 是隔离区里尚未处理（未修复重放）的损坏审计条数，
+/// <see cref="OldestDeadLetterTs"/> 是其中最早一条的隔离时间（毫秒），没有损坏记录时为 0。</para>
 /// </summary>
 public sealed record AuditOutboxHealthSnapshot(
     long LastSuccessTs,
@@ -11,7 +13,9 @@ public sealed record AuditOutboxHealthSnapshot(
     int ConsecutiveFailures,
     string? LastError,
     long OldestPendingTs = 0,
-    int PendingCount = 0);
+    int PendingCount = 0,
+    int DeadLetterCount = 0,
+    long OldestDeadLetterTs = 0);
 
 /// <summary>
 /// 投递器与健康告警共享的状态：投递器写，健康聚合只读。
@@ -29,6 +33,8 @@ public sealed class AuditOutboxHealthState
     private string? _lastError;
     private long _oldestPendingTs;
     private int _pendingCount;
+    private int _deadLetterCount;
+    private long _oldestDeadLetterTs;
 
     public void RecordSuccess(long ts)
     {
@@ -65,8 +71,21 @@ public sealed class AuditOutboxHealthState
         }
     }
 
+    /// <summary>
+    /// 记录隔离区里尚未处理的损坏审计条数与最早隔离时间；全部处理完后归零。
+    /// 与投递成功/失败分开记录：投递恢复正常后，隔离区里的损坏记录仍需管理员处理，告警不能随之消失。
+    /// </summary>
+    public void RecordDeadLetters(int count, long oldestFailedTs)
+    {
+        lock (_gate)
+        {
+            _deadLetterCount = Math.Max(0, count);
+            _oldestDeadLetterTs = _deadLetterCount == 0 ? 0 : oldestFailedTs;
+        }
+    }
+
     public AuditOutboxHealthSnapshot Snapshot()
     {
-        lock (_gate) return new(_lastSuccessTs, _lastFailureTs, _failures, _lastError, _oldestPendingTs, _pendingCount);
+        lock (_gate) return new(_lastSuccessTs, _lastFailureTs, _failures, _lastError, _oldestPendingTs, _pendingCount, _deadLetterCount, _oldestDeadLetterTs);
     }
 }

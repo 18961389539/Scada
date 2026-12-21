@@ -27,6 +27,7 @@ interface RecoveryHarness {
     holdSubscriptions: boolean
     failSubscriptions: number
     holdSnapshots: boolean
+    denyTags: number[]
     snapshot: { tagId: number; value?: number; quality?: string; ts?: number; source?: string; sourceGeneration?: number; sequence?: number }[]
   }
   subscriptions: Record<string, TagSubscription>
@@ -37,6 +38,7 @@ interface RecoveryHarness {
   snapshots: number[][]
   closed: number
   alarms: number
+  changes: { tagId: number; state: string; previous: string }[]
   watch: () => void
   subscribe: (name: string, ids: number[]) => Promise<void>
 }
@@ -51,7 +53,7 @@ const hubJavaScript = ts.transpileModule(readFileSync(fileURLToPath(new URL('../
 // Only dependencies are stubbed; each browser imports the real production module in isolation.
 const signalRStub = `
 export const HubConnectionState = { Disconnected: 'Disconnected', Connecting: 'Connecting', Connected: 'Connected', Reconnecting: 'Reconnecting' }
-export const mock = { connections: [], holdStarts: false, failStarts: 0, holdSubscriptions: false, failSubscriptions: 0, holdSnapshots: false, snapshot: [] }
+export const mock = { connections: [], holdStarts: false, failStarts: 0, holdSubscriptions: false, failSubscriptions: 0, holdSnapshots: false, denyTags: [], snapshot: [] }
 class Hub {
   state = 'Disconnected'; startCalls = 0; stopCalls = 0; calls = []; subscribed = new Set(); events = {}; pendingInvokes = []; pendingSnapshots = []
   on(event, handler) { this.events[event] = handler }
@@ -81,9 +83,15 @@ class Hub {
     }
     return new Promise(resolve => {
       const finish = () => {
-        if (method === 'Subscribe') for (const id of ids) this.subscribed.add(id)
-        else if (method === 'Unsubscribe') for (const id of ids) this.subscribed.delete(id)
-        if (method === 'Snapshot') resolve(mock.snapshot.map(item => ({ ...item })))
+        // 与服务端一致：Subscribe 返回实际允许订阅的测点，其余测点视为被拒绝。
+        let result = []
+        if (method === 'Subscribe') {
+          for (const id of ids) if (!mock.denyTags.includes(id)) { this.subscribed.add(id); result.push(id) }
+        } else if (method === 'Unsubscribe') {
+          for (const id of ids) this.subscribed.delete(id)
+        }
+        if (method === 'Subscribe') resolve(result)
+        else if (method === 'Snapshot') resolve(mock.snapshot.filter(item => ids.includes(item.tagId)).map(item => ({ ...item })))
         else resolve()
       }
       if (method === 'Subscribe' && mock.holdSubscriptions) this.pendingInvokes.push(finish)
@@ -107,7 +115,8 @@ async function state(page: Page) {
     return {
       state: h.api.hubState().value, connections: h.mock.connections.length,
       snapshots: h.snapshots, closed: h.closed, alarms: h.alarms,
-      calls: h.mock.connections.map(hub => hub.calls), seen: h.seen
+      calls: h.mock.connections.map(hub => hub.calls), seen: h.seen,
+      diagnostics: h.api.hubDiagnostics()
     }
   })
 }
@@ -137,7 +146,7 @@ test.beforeEach(async ({ page }) => {
     const hubUrl = '/src/realtime/hub.js', stubUrl = '/signalr.js'
     const api = await import(hubUrl), { mock } = await import(stubUrl)
     const h: RecoveryHarness = window.hubRecovery = {
-      api, mock, subscriptions: {}, pending: {}, disposers: {}, seen: {}, values: [], snapshots: [], closed: 0, alarms: 0,
+      api, mock, subscriptions: {}, pending: {}, disposers: {}, seen: {}, values: [], snapshots: [], closed: 0, alarms: 0, changes: [],
       watch: () => {
         h.disposers.reconnected = api.onHubReconnected(() => { h.snapshots.push([...mock.connections.at(-1).subscribed]) })
         h.disposers.closed = api.onHubClosed(() => { h.closed++ })
@@ -197,6 +206,11 @@ test('automatic reconnect restores current refs, isolates callbacks and waits fo
     h.mock.connections[0].reconnected()
   })
   expect(await state(page)).toMatchObject({ state: 'reconnecting', snapshots: [] })
+  expect((await state(page)).diagnostics).toMatchObject({
+    requestedSubscriptionCount: 1, pendingSubscriptionCount: 1, pendingTagIds: [22],
+    serverSubscribedCount: 0, deniedSubscriptionCount: 0
+  })
+  expect(await page.evaluate(() => window.hubRecovery.api.tagSubscriptionState(22))).toBe('pending')
   await page.evaluate(() => { window.hubRecovery.mock.connections[0].finishInvoke() })
   await recovered(page, 1, 1)
   expect((await state(page)).calls[0]).toEqual([
@@ -483,4 +497,194 @@ test('reconnect aligns timestamped snapshot before buffered increments and late 
     window.hubRecovery.mock.connections[0].emit('values', [{ tagId: 121, ts: 1500, value: -5, quality: 'Good' }])
   })
   expect(await page.evaluate(() => window.hubRecovery.values.map(item => item.ts))).toEqual([1000, 3000, 2500, 3500])
+})
+
+test('server allowance controls actual subscriptions: 100 requested, 80 allowed, denied tags never loop or leak values', async ({ page }) => {
+  const requested = Array.from({ length: 100 }, (_, index) => index + 1)
+  const denied = Array.from({ length: 20 }, (_, index) => index + 81)
+  await page.evaluate(async ({ requested, denied }) => {
+    const h = window.hubRecovery
+    h.mock.denyTags = denied
+    h.watch()
+    await h.subscribe('main', requested)
+  }, { requested, denied })
+  await recovered(page, 1, 0)
+
+  const current = await state(page)
+  expect(current.calls[0]).toEqual([{ method: 'Subscribe', ids: requested }])
+  expect(current.diagnostics).toMatchObject({
+    requestedSubscriptionCount: 100,
+    pendingSubscriptionCount: 0,
+    serverSubscribedCount: 80,
+    deniedSubscriptionCount: 20,
+    deniedTagIds: denied,
+    pendingTagIds: []
+  })
+  expect(await page.evaluate(() => {
+    const h = window.hubRecovery
+    return {
+      server: [...h.mock.connections[0].subscribed].sort((a, b) => a - b),
+      allowed: h.api.tagSubscriptionState(11),
+      denied: h.api.tagSubscriptionState(81),
+      deniedLast: h.api.tagSubscriptionState(100)
+    }
+  })).toEqual({
+    server: Array.from({ length: 80 }, (_, index) => index + 1),
+    allowed: 'subscribed', denied: 'denied', deniedLast: 'denied'
+  })
+
+  // 被拒绝的订阅不自动重试：推进 60 秒仍只有最初那一次 Subscribe。
+  await page.clock.runFor(60000)
+  expect((await state(page)).calls[0]).toHaveLength(1)
+
+  // 迟到推送不能进入已拒绝测点的缓存或回调，允许的测点照常送达。
+  await page.evaluate(() => {
+    window.hubRecovery.mock.connections[0].emit('values', [
+      { tagId: 81, ts: 1000, value: 99 }, { tagId: 11, ts: 1000, value: 1 }
+    ])
+  })
+  expect((await state(page)).seen).toEqual({ main: [11] })
+})
+
+test('denied tags are re-requested only after explicit permission/config trigger and reconnect matches server', async ({ page }) => {
+  await page.evaluate(async () => {
+    const h = window.hubRecovery
+    h.mock.denyTags = [12]
+    h.watch()
+    await h.subscribe('main', [11, 12])
+  })
+  await recovered(page, 1, 0)
+  expect(await page.evaluate(() => {
+    const h = window.hubRecovery
+    return { diag: h.api.hubDiagnostics(), s11: h.api.tagSubscriptionState(11), s12: h.api.tagSubscriptionState(12) }
+  })).toMatchObject({
+    diag: { requestedSubscriptionCount: 2, pendingSubscriptionCount: 0, serverSubscribedCount: 1, deniedSubscriptionCount: 1, deniedTagIds: [12] },
+    s11: 'subscribed', s12: 'denied'
+  })
+  await page.clock.runFor(60000)
+  expect((await state(page)).calls[0]).toHaveLength(1)
+
+  // 权限恢复：由权限/配置变化触发重新申请，被拒绝的测点重新订阅成功。
+  await page.evaluate(async () => {
+    const h = window.hubRecovery
+    h.mock.denyTags = []
+    await h.api.retryDeniedSubscriptions()
+  })
+  await expect.poll(async () => (await state(page)).calls[0]).toEqual([
+    { method: 'Subscribe', ids: [11, 12] },
+    { method: 'Subscribe', ids: [12] }
+  ])
+  expect(await page.evaluate(() => {
+    const h = window.hubRecovery
+    return { diag: h.api.hubDiagnostics(), s12: h.api.tagSubscriptionState(12) }
+  })).toMatchObject({
+    diag: { serverSubscribedCount: 2, deniedSubscriptionCount: 0, deniedTagIds: [], pendingSubscriptionCount: 0 },
+    s12: 'subscribed'
+  })
+
+  // 连接变化后按最新权限整体重申请，客户端记录与服务端实际订阅一致。
+  await page.evaluate(() => {
+    const h = window.hubRecovery
+    h.mock.denyTags = [11]
+    h.mock.connections[0].reconnecting(); h.mock.connections[0].reconnected()
+  })
+  await recovered(page, 1, 1)
+  expect((await state(page)).calls[0].slice(-2)).toEqual([
+    { method: 'Subscribe', ids: [11, 12] }, { method: 'Snapshot', ids: [12] }
+  ])
+  expect(await page.evaluate(() => {
+    const h = window.hubRecovery
+    return {
+      diag: h.api.hubDiagnostics(),
+      server: [...h.mock.connections[0].subscribed].sort((a, b) => a - b),
+      s11: h.api.tagSubscriptionState(11), s12: h.api.tagSubscriptionState(12)
+    }
+  })).toMatchObject({
+    diag: { serverSubscribedCount: 1, deniedSubscriptionCount: 1, deniedTagIds: [11], pendingSubscriptionCount: 0 },
+    server: [12], s11: 'denied', s12: 'subscribed'
+  })
+})
+
+test('permission revocation purges cached values, notifies denied state and allows clean resubscribe after recovery', async ({ page }) => {
+  await page.evaluate(async () => {
+    const h = window.hubRecovery
+    h.watch()
+    h.api.onTagSubscriptionStateChange(change => { h.changes.push(change) })
+    await h.subscribe('main', [131, 132])
+    await h.api.subscribeTags([131, 132], value => { h.values.push({ tagId: value.tagId, ts: value.ts, value: value.value }) })
+  })
+  await recovered(page, 1, 0)
+  await page.evaluate(() => {
+    window.hubRecovery.mock.connections[0].emit('values', [
+      { tagId: 131, ts: 5000, value: 50, quality: 'Good' },
+      { tagId: 132, ts: 5000, value: 60, quality: 'Good' }
+    ])
+  })
+  expect(await page.evaluate(() => window.hubRecovery.values)).toEqual([
+    { tagId: 131, ts: 5000, value: 50 },
+    { tagId: 132, ts: 5000, value: 60 }
+  ])
+
+  // 权限撤销：重连后服务端只允许 131，132 进入 denied 并通知消费者清理缓存。
+  await page.evaluate(() => {
+    const h = window.hubRecovery
+    h.mock.denyTags = [132]
+    h.mock.snapshot = [
+      { tagId: 131, ts: 6000, value: 51, quality: 'Good' },
+      { tagId: 132, ts: 6000, value: 61, quality: 'Good' }
+    ]
+    h.mock.connections[0].reconnecting(); h.mock.connections[0].reconnected()
+  })
+  await recovered(page, 1, 1)
+  expect(await page.evaluate(() => {
+    const h = window.hubRecovery
+    return {
+      diag: h.api.hubDiagnostics(),
+      s131: h.api.tagSubscriptionState(131), s132: h.api.tagSubscriptionState(132),
+      changes: h.changes,
+      server: [...h.mock.connections[0].subscribed].sort((a, b) => a - b)
+    }
+  })).toMatchObject({
+    diag: { serverSubscribedCount: 1, deniedSubscriptionCount: 1, deniedTagIds: [132] },
+    s131: 'subscribed', s132: 'denied', server: [131]
+  })
+  const revocation = await page.evaluate(() => {
+    const h = window.hubRecovery
+    return { changes: h.changes, values: h.values }
+  })
+  expect(revocation.changes).toContainEqual({ tagId: 132, state: 'denied', previous: 'pending' })
+  // 快照只包含允许的 131；撤销后的 132 既不会落入快照也不会接受迟到推送。
+  expect(revocation.values).toEqual([
+    { tagId: 131, ts: 5000, value: 50 },
+    { tagId: 132, ts: 5000, value: 60 },
+    { tagId: 131, ts: 6000, value: 51 }
+  ])
+  await page.evaluate(() => {
+    window.hubRecovery.mock.connections[0].emit('values', [{ tagId: 132, ts: 7000, value: 70, quality: 'Good' }])
+  })
+  expect(await page.evaluate(() => window.hubRecovery.values.map(item => item.tagId))).toEqual([131, 132, 131])
+
+  // 权限恢复后重新订阅，旧水位缓存已清理：更早时间戳的新连接推送也能正常生效。
+  await page.evaluate(async () => {
+    const h = window.hubRecovery
+    h.mock.denyTags = []
+    await h.api.retryDeniedSubscriptions()
+    h.mock.connections[0].emit('values', [
+      { tagId: 131, ts: 7000, value: 52, quality: 'Good' },
+      { tagId: 132, ts: 4000, value: 40, quality: 'Good' }
+    ])
+  })
+  await expect.poll(async () => (await state(page)).calls[0].at(-1)).toEqual({ method: 'Subscribe', ids: [132] })
+  expect(await page.evaluate(() => {
+    const h = window.hubRecovery
+    return {
+      diag: h.api.hubDiagnostics(),
+      s132: h.api.tagSubscriptionState(132),
+      values: h.values.slice(-2)
+    }
+  })).toMatchObject({
+    diag: { serverSubscribedCount: 2, deniedSubscriptionCount: 0, pendingSubscriptionCount: 0 },
+    s132: 'subscribed',
+    values: [{ tagId: 131, ts: 7000, value: 52 }, { tagId: 132, ts: 4000, value: 40 }]
+  })
 })

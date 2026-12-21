@@ -13,7 +13,7 @@ import {
   storeUser
 } from '../api/http'
 import { invalidateCatalogs } from '../api/catalogCache'
-import { resetHub } from '../realtime/hub'
+import { resetHub, retryDeniedSubscriptions } from '../realtime/hub'
 import type { AuthUser } from '../types'
 import { currentLocale, LOCALE_KEY, normalizeLocale, tr } from '../i18n'
 
@@ -73,6 +73,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (!token.value) return
     user.value = await authApi.me()
     persist()
+    // 权限变化后重新申请此前被拒绝的实时订阅，由最新授权决定是否放行。
+    void retryDeniedSubscriptions()
   }
 
   async function ensureUser(): Promise<void> {

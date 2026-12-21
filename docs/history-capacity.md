@@ -84,6 +84,14 @@ SQLite 单次底层操作取消仍受其驱动行为约束；读取循环会逐�
 - 对账口径：`Accepted = Stored（已入库） + PendingMemory（内存积压） + (PendingSpool - 启动基线)（磁盘暂存积压） + Lost（明确损失）`，差值为 `Unaccounted`，正常应为 0。`SpoolDroppedBatches` 只统计直接调用暂存拒收的次数；写入服务持有内存重试的样本由写入服务在真正丢弃时统一记账，避免重复计数。
 - 故障演练：`HistoryOutageResilienceTests` 用可控时钟模拟 30 分钟数据库与暂存目录同时不可写再恢复，校验内存峰值受上限约束、每分钟重试次数受退避约束、发布延迟不随历史故障放大、恢复时间与最终对账；另覆盖关键点优先溢出、单次排空时长预算、空闲通道等待任务复用、缺口日志不可写保留。
 
+### 暂存流式补传与断点续传
+
+- 暂存补传逐行流式读取分段（`HistorySpoolReader` 基于 `FileStream` 批量缓冲），不再整文件读入、整文件拆分或把剩余批次整文件重写；内存只与单批大小和固定读缓冲有关，不随历史积压总容量线性增长。
+- 单行（单批）最大字节数由 `HistorySpoolMaxBatchBytes` 控制（默认 8 MiB）。超过上限的行不整行载入内存，跳过剩余字节并转入隔离目录（`line_too_large`，原始内容仅保留前 4 KiB 预览，详情记录实际字节数），不阻塞后续有效批次。
+- 每个分段旁维护 `*.ndjson.checkpoint.json` 断点（原子替换并保留 `.bak`），记录下一行字节偏移、行号、重放统计与文件开头 64 KiB 指纹。批次写入成功或损坏行隔离落盘后才推进断点；取消、时间预算暂停或进程重启后从断点继续，已确认批次不重复、不丢失；源文件被替换/截短时指纹校验失败并自动从头重放。
+- 补传期间活跃分段保持不可变，实时写入滚动到新分段，`AppendAsync` 不被长时间补传阻塞；本轮排空完后再检查新分段继续追传。
+- 验收覆盖：10 GiB 级积压补传内存增量峰值不超过 256 MiB、样本计数与原始数据一致、取消后重启断点续传、损坏段/截断尾部/超长行不阻塞其他可恢复数据、补传期间实时写入持续落盘。对应测试见 `HistorySpoolStreamingDrainTests` 与 `HistoryReliabilityTests`。
+
 ## 容量与告警
 
 系统健康页展示历史库、聚合库、WAL/SHM、暂存和其他文件的分项实际占用、独立历史磁盘可用量、
@@ -325,3 +333,26 @@ This does not change the default history storage backend.
 写入拒收和暂存丢弃窗口会记入历史目录下的 `history-loss.jsonl`，保留期与原始历史库相同。
 趋势图和分析面板用这些窗口标出缺口；缺失与坏质量仍由历史库本身计算，不会在日志里再记一遍。
 完整备份会打包该日志。系统健康页展示是否已持久化及当前窗口数，不暴露文件系统路径。
+
+## 历史数据损坏隔离与追踪
+
+历史暂存的尾部截断和文件中间损坏行不再只计数后丢弃，而是先写入隔离目录再继续补传：
+
+```
+{HistoryRoot}/_spool/quarantine/<yyyy-MM-dd>/
+  <来源分段名>-L<行号>-<记录ID前8位>.corrupt         原始损坏内容（可人工编辑）
+  <来源分段名>-L<行号>-<记录ID前8位>.metadata.json   隔离元数据
+```
+
+- 元数据包含：原始文件名、原始文件偏移量、损坏行号（起始行与行数）、发现时间（UTC）、错误类型（`truncated_tail`/`invalid_json`/`empty_batch`）、错误详情、原始损坏内容、从损坏内容中可识别的时间范围与测点、是否可修复与修复提示、丢失样本数（无法确定时为 `null`，接口显示“未知”）、恢复状态（`Pending`/`Reimported`）、重新导入时间/操作者/样本数与备注。连续损坏行合并为一条记录（`lineCount` 为行数），不会把行数当成丢失样本数。
+- 持久化顺序：先原子写 `.corrupt` 并刷盘，再原子写 `.metadata.json`；记录 ID 由来源文件名、行号与原始损坏内容哈希确定，重复启动/重试命中相同 ID 时直接复用已有记录，不重复生成文件。
+- 文件尾部截断：隔离成功后才截断源文件；隔离目录不可写时源文件（含损坏尾部）保持原样，不截断、不改写、不删除，并计入 `IsolateFailures`、触发写入退避与 `history_spool_isolate_failed` 告警。
+- 文件中间损坏行：隔离成功后才从分段中移除；隔离失败时原始损坏行原样保留在暂存文件中，其余未处理行也保持原序，等待下一轮重试。有效批次照常补传。
+- 趋势缺口：能从损坏内容识别时间戳时写入 `history-loss.jsonl`（`HistoryGapKind.Quarantined`，明细带 `[q:<记录ID>]`、来源文件、行号、错误类型与“丢失样本数未知”），同一隔离记录重复登记会去重，重启后仍显示；缺口也可在“历史分析”和趋势图例中查看，标为“损坏隔离”。无法识别时间的记录仍完整保留在隔离目录与查询接口中。
+- 追踪与修复接口（需对应权限）：
+  - `GET /api/history/quarantine?status=Pending|Reimported`：列出隔离记录（含总数/待修复/已重新导入计数）。
+  - `GET /api/history/quarantine/{id}`：查看元数据与当前隔离文件内容。
+  - `POST /api/history/quarantine/{id}/validate`：校验修复内容（请求体 `content` 为空时读取 `.corrupt` 文件，支持直接人工编辑隔离文件）；逐行校验 JSON、非空样本、测点编号与时间戳，返回样本数、测点与时间范围。
+  - `POST /api/history/quarantine/{id}/reimport`：校验通过后把修复样本重新写入历史暂存（由 `HistoryWriterService` 补传入库），更新记录为 `Reimported` 并移除对应的趋势隔离缺口；校验失败返回 `ok=false` 与错误列表，重复导入返回 409。
+- 诊断：`health.json` 的 `historySpool` 增加 `isolateFailures/quarantineRecords/quarantinePending/quarantineDirectory`，Prometheus 增加 `scada_history_spool_isolate_failures_total`、`scada_history_quarantine_records`、`scada_history_quarantine_pending`。
+- 验收覆盖（`HistoryReliabilityTests`）：尾部截断、文件中间 1 行损坏、连续 100 行损坏、隔离目录不可写（中间行与尾部两种场景原始数据保留）、重复启动补传不重复生成记录、趋势缺口原因与未知丢失样本数、人工修复校验与重新导入（含直接编辑 `.corrupt` 文件）；接口权限与流程见 `HistoryQuarantineEndpointTests`，缺口日志持久化/去重/解除见 `HistoryLossLogTests`。

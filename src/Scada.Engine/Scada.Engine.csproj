@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Scada.Engine.Tests" />
+    <InternalsVisibleTo Include="Scada.Endurance.Tests" />
   </ItemGroup>
 
 </Project>

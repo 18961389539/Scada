@@ -29,6 +29,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
     private readonly INodeRole _role;
     private readonly LivenessRegistry? _liveness;
     private readonly IDeviceAcquisitionPaths _paths;
+    private readonly ITagDiagnosticsRecorder? _tagDiagnostics;
     private long _loadedRoleGeneration = -1;
 
     private readonly ConcurrentDictionary<int, DeviceWorker> _workers = new();
@@ -71,8 +72,10 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         ICollectorJournal? journal = null,
         INodeRole? role = null,
         LivenessRegistry? liveness = null,
-        IDeviceAcquisitionPaths? paths = null)
+        IDeviceAcquisitionPaths? paths = null,
+        ITagDiagnosticsRecorder? tagDiagnostics = null)
     {
+        _tagDiagnostics = tagDiagnostics;
         _liveness = liveness;
         _role = role ?? new StandaloneNodeRole();
         _config = config;
@@ -184,7 +187,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         CollectorCommandContext context,
         CancellationToken cancellationToken = default)
     {
-        var result = await WriteCoreAsync(deviceId, tag, value, context.RequestId, cancellationToken);
+        var result = await WriteCoreAsync(deviceId, tag, value, context.RequestId, cancellationToken, context.Priority);
         // 原命令编号一路带到采集任务与只读复核事件；调用方已给出的编号不再改写。
         return context.RequestId is { } id && result.CommandId is null ? result with { CommandId = id } : result;
     }
@@ -194,7 +197,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         Tag tag,
         double value,
         Guid? commandId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool priority = false)
     {
         if (tag.Kind != TagKind.Physical || tag.DeviceId != deviceId) return CommandResults.Of(GatewayCommandOutcome.NotSent, "测点不是该设备的物理测点");
         if (!_role.IsActive) return CommandResults.Of(GatewayCommandOutcome.NotSent, _role.StandbyMessage);
@@ -208,7 +212,7 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             return CommandResults.Of(GatewayCommandOutcome.NotSent, "设备不存在或未启用");
         }
 
-        return await worker.ExecuteWriteAsync(tag, value, cancellationToken, commandId);
+        return await worker.ExecuteWriteAsync(tag, value, cancellationToken, commandId, priority);
     }
 
     public Task<CommandExecutionResult> WriteTextAsync(
@@ -482,7 +486,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
                     _logger,
                     _config.CollectionVersion,
                     _journal,
-                    _driverFactory.GetCapabilities(device)),
+                    _driverFactory.GetCapabilities(device),
+                    _tagDiagnostics),
                 driver,
                 _planBuilder,
                 // 只接受当前代次的状态：旧 worker 在 5 秒放弃后仍可能回调，

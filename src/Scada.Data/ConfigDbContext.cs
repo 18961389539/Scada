@@ -84,6 +84,8 @@ public class ConfigDbContext : DbContext
 
     // 审计发件箱：与业务写入同事务落库，再异步搬到运行库的 OperationLog（见 AuditInterceptor）。
     public DbSet<AuditOutboxEntry> AuditOutbox => Set<AuditOutboxEntry>();
+    // 审计隔离区：无法解析的损坏审计从发件箱移到这里，原样保留等待修复重放。
+    public DbSet<AuditDeadLetter> AuditDeadLetters => Set<AuditDeadLetter>();
 
     public DbSet<TraceabilityJob> TraceabilityJobs => Set<TraceabilityJob>();
     public DbSet<TraceabilityJobVersion> TraceabilityJobVersions => Set<TraceabilityJobVersion>();
@@ -143,6 +145,15 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.Version).IsRequired().HasMaxLength(32);
             entity.Property(x => x.Checksum).IsRequired().HasMaxLength(64);
             entity.Property(x => x.InstalledBy).IsRequired().HasMaxLength(100);
+        });
+        // 审计隔离区与发件箱同库：隔离写入和删除原发件箱行在同一事务提交，隔离失败时原始记录一条不丢。
+        modelBuilder.Entity<AuditDeadLetter>(entity =>
+        {
+            entity.ToTable("AuditDeadLetter"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Payload).IsRequired();
+            entity.Property(x => x.ErrorMessage).IsRequired().HasMaxLength(500);
+            entity.HasIndex(x => x.SourceId);
+            entity.HasIndex(x => new { x.Resolved, x.FailedTs });
         });
     }
 }

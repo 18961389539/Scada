@@ -596,7 +596,7 @@ export interface HistorySnapshotResult {
   items: HistorySnapshotItem[]
 }
 
-export type HistoryGapKind = 'BadQuality' | 'Missing' | 'Rejected' | 'SpoolDropped' | 'Simulated' | 'Disconnected'
+export type HistoryGapKind = 'BadQuality' | 'Missing' | 'Rejected' | 'SpoolDropped' | 'Simulated' | 'Disconnected' | 'Quarantined'
 
 export interface HistoryGap {
   tagId?: number | null

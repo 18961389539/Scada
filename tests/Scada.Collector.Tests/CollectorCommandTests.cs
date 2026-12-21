@@ -216,6 +216,29 @@ public class CollectorCommandTests
         Assert.Equal(1, rig.Engine.GetDiagnostics(1)!.Metrics.CommandsExpired);
     }
 
+    [Fact]
+    public async Task PriorityReleaseCommandExecutesBeforeQueuedNormalControlWrites()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync();
+        rig.Driver.BlockWrites = true;
+        var first = rig.Engine.WriteAsync(1, rig.Tag, 20);
+        await rig.Driver.WriteBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // 首条普通写入执行期间，依次排队一条普通控制写入与一条失电优先的释放写入。
+        var queuedNormal = rig.Engine.WriteAsync(1, rig.Tag, 30);
+        var priorityRelease = rig.Engine.WriteIdentifiedAsync(1, rig.Tag, 0, new CollectorCommandContext(Guid.NewGuid(), null, "test", Priority: true));
+        await Task.Delay(150);
+        Assert.Equal(2, rig.Engine.GetDiagnostics(1)!.PendingCommands);
+
+        rig.Driver.ResumeWrites.TrySetResult();
+        var results = await Task.WhenAll(first, queuedNormal, priorityRelease).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.All(results, result => Assert.True(result.Success, result.Message));
+        // 释放写入抢在已排队的普通控制写入之前执行，但不会打断正在执行的写入。
+        Assert.Equal([200d, 0d, 300d], rig.Driver.Writes.ToArray());
+    }
+
     private sealed class ToggleRole : INodeRole
     {
         public volatile bool Active;

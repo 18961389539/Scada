@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Scada.Core\Scada.Core.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Data\Scada.Data.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Engine\Scada.Engine.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Collector\Scada.Collector.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Gateway\Scada.Gateway.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\shared\TempCleanup.cs" Link="TempCleanup.cs" />
+  </ItemGroup>
+</Project>

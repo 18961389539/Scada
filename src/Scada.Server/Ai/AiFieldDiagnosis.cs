@@ -458,6 +458,7 @@ public static class AiFieldDiagnosis
                 HistoryGapKind.BadQuality => "bad_quality",
                 HistoryGapKind.Rejected => "history_rejected",
                 HistoryGapKind.SpoolDropped => "history_spool_dropped",
+                HistoryGapKind.Quarantined => "history_quarantined",
                 HistoryGapKind.Simulated => "simulated_data",
                 _ => "history_gap"
             };
@@ -467,6 +468,7 @@ public static class AiFieldDiagnosis
                 HistoryGapKind.BadQuality => "采样质量为非 Good",
                 HistoryGapKind.Rejected => "历史写入被拒绝",
                 HistoryGapKind.SpoolDropped => "历史暂存被丢弃",
+                HistoryGapKind.Quarantined => "历史损坏数据已隔离",
                 HistoryGapKind.Simulated => "仿真数据区间",
                 _ => "历史缺口"
             };

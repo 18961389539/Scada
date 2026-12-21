@@ -23,6 +23,10 @@ public sealed class NotificationOutboxConfiguration : IEntityTypeConfiguration<N
         entity.Property(x => x.ConfirmedBy).HasMaxLength(100);
         entity.Property(x => x.Status).IsRequired().HasMaxLength(20);
         entity.Property(x => x.LastError).HasMaxLength(500);
+        // 逻辑事件来源：从 AlarmEventOutbox.EventId 可反查该事件经路由生成的全部投递行。
+        entity.Property(x => x.SourceEventId).HasMaxLength(80);
+        entity.HasIndex(x => x.SourceEventId);
+        entity.HasIndex(x => new { x.AlarmEventId, x.Action });
         entity.HasIndex(x => new { x.Status, x.NextAttemptTs });
         entity.HasOne<AlarmEvent>().WithMany().HasForeignKey(x => x.AlarmEventId).OnDelete(DeleteBehavior.Cascade);
     }

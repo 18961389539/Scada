@@ -79,6 +79,8 @@ public sealed class ScadaSettings
     // 历史暂存总容量与单段大小；满盘默认拒收，DropOldestOnFull=true 时删最旧完整段再写。
     public long HistorySpoolMaxBytes { get; set; } = 256L * 1024 * 1024;
     public long HistorySpoolSegmentBytes { get; set; } = 16L * 1024 * 1024;
+    // 流式补传时单批（单行）最大字节数：超长行不整行载入内存，转入隔离目录并保留有界预览。
+    public int HistorySpoolMaxBatchBytes { get; set; } = 8 * 1024 * 1024;
     public bool HistorySpoolDropOldestOnFull { get; set; }
     // 暂存拒收门槛（MB）：可用空间低于此值才拒绝落盘；DiskFreeWarnGb 只负责告警。0 表示不检查。
     public long HistorySpoolMinFreeMb { get; set; } = 512;
@@ -87,6 +89,9 @@ public sealed class ScadaSettings
     // 配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回；
     // 时限内能补进历史队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。
     public int RealtimeBusHistoryWaitMs { get; set; }
+    // 统一运行健康中心：页面默认刷新间隔（秒）与单模块采集超时（毫秒）；任一模块超时不影响其他模块展示。
+    public int SystemHealthRefreshSeconds { get; set; } = 5;
+    public int SystemHealthModuleTimeoutMs { get; set; } = 2000;
     // 定时全量备份间隔（小时）；0 表示关闭，默认每周一次。
     public int FullBackupIntervalHours { get; set; } = 168;
     // 完整备份保留：至少保留最近 N 份；超过 BackupRetentionDays 天且不在最近 N 份内的删除。异地目标按各自的 KeepLatest 保留。
@@ -201,13 +206,17 @@ public sealed class ScadaSettings
     public int CalcScriptTimeoutMs { get; set; } = 50;
     public long CalcScriptMaxSteps { get; set; } = 100_000;
     // 通知发件箱：最多尝试次数、首次重试间隔（之后指数退避）与上限。
-    public int NotificationMaxAttempts { get; set; } = 5;
+    // 默认 20 次、退避封顶 1800s，可覆盖约 7 小时的邮件/第三方通道离线窗口后再恢复投递。
+    public int NotificationMaxAttempts { get; set; } = 20;
     public int NotificationRetryBaseSec { get; set; } = 30;
     public int NotificationRetryMaxSec { get; set; } = 1800;
     public int PushIntervalMs { get; set; } = 500;
     // 常值点周期校准（轻量心跳）间隔毫秒：采集在数值/质量不变时不推总线，缓存时间戳仍随采样推进；
     // 推送侧按此周期把时间戳已推进的常值点补发给界面，刷新新鲜度。0 关闭。
     public int RealtimeHeartbeatMs { get; set; } = 5000;
+    // 实时订阅单次请求规模上限：客户端按批发送 Subscribe/Unsubscribe 与 Snapshot，超限时服务端返回明确错误。
+    public int RealtimeMaxSubscribeBatchSize { get; set; } = 500;
+    public int RealtimeMaxSnapshotBatchSize { get; set; } = 500;
     public int CommandTimeoutMs { get; set; } = 5000;
     // 测点 Excel 导入的每张工作表最大数据行数，防止超大文件长时间占用内存与配置库写锁。
     public int TagImportMaxRows { get; set; } = 50000;

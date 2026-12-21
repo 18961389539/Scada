@@ -669,6 +669,123 @@ public class AlarmManagementTests
     }
 
     [Fact]
+    public async Task EscalationScanResumesAcrossRoundsAndServiceRestart()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync(); var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SeedHookAsync(factory, new NotificationRoute { Id = 1, Name = "升级", ChannelId = 1, MinLevel = AlarmLevel.Info, EscalateAfterMinutes = 1 });
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 10, 0, TimeSpan.Zero);
+        var start = clock.ToUnixTimeMilliseconds() - 5 * 60_000L;
+        var alarms = await AddAlarmsBulkAsync(runtime, 10001, start, 1);
+
+        var dispatcher = Dispatcher(factory, runtime, new CapturingSender(), () => clock);
+        await dispatcher.ScanEscalationsAsync();
+        Assert.Equal(10000, dispatcher.LastEscalationScanCount);
+        Assert.NotNull(dispatcher.EscalationCursor);
+        Assert.Equal(alarms[9999].Id, dispatcher.EscalationCursor!.LastAlarmId);
+        Assert.True(dispatcher.LastEscalationScanElapsedMs >= 0);
+        Assert.True(dispatcher.LongestUnscannedMs >= 5 * 60_000L);
+
+        // 模拟服务重启：新实例从持久化游标继续，两轮内覆盖第 10001 条。
+        var restarted = Dispatcher(factory, runtime, new CapturingSender(), () => clock);
+        await restarted.ScanEscalationsAsync();
+        Assert.Equal(1, restarted.LastEscalationScanCount);
+        await using var db = runtime.CreateDbContext();
+        var outbox = await db.NotificationOutbox.Where(x => x.Action == "escalate").ToListAsync();
+        Assert.Equal(10001, outbox.Count);
+        Assert.Equal(10001, outbox.Select(x => x.AlarmEventId).Distinct().Count());
+        Assert.Contains(outbox, x => x.AlarmEventId == alarms[^1].Id);
+    }
+
+    [Fact]
+    public async Task EscalationScanVisitsFiftyThousandSameTimestampAlarmsWithinFiveRounds()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync(); var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SeedHookAsync(factory, new NotificationRoute { Id = 1, Name = "升级", ChannelId = 1, MinLevel = AlarmLevel.Info, EscalateAfterMinutes = 1 });
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 10, 0, TimeSpan.Zero);
+        var start = clock.ToUnixTimeMilliseconds() - 5 * 60_000L;
+        var alarms = await AddAlarmsBulkAsync(runtime, 50000, start, 0);
+
+        var dispatcher = Dispatcher(factory, runtime, new CapturingSender(), () => clock);
+        for (var round = 0; round < 5; round++)
+        {
+            await dispatcher.ScanEscalationsAsync();
+            Assert.Equal(10000, dispatcher.LastEscalationScanCount);
+        }
+        await using var db = runtime.CreateDbContext();
+        var covered = await db.NotificationOutbox.Where(x => x.Action == "escalate")
+            .Select(x => x.AlarmEventId!.Value).Distinct().OrderBy(x => x).ToListAsync();
+        Assert.Equal(alarms.Select(x => x.Id).OrderBy(x => x), covered);
+    }
+
+    [Fact]
+    public async Task HighPriorityAlarmEscalatesImmediatelyOutsideNormalCursor()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync(); var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SeedHookAsync(factory, new NotificationRoute { Id = 1, Name = "升级", ChannelId = 1, MinLevel = AlarmLevel.Info, EscalateAfterMinutes = 1 });
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 10, 0, TimeSpan.Zero);
+        var start = clock.ToUnixTimeMilliseconds() - 5 * 60_000L;
+        await AddAlarmsBulkAsync(runtime, 10001, start, 1, AlarmLevel.Warning);
+        // 时间戳排在所有普通报警之后，普通游标首轮扫不到；高优先级独立机制必须首轮处理。
+        var critical = await AddAlarmAsync(runtime, 1, AlarmLevel.Critical, start + 20_000);
+
+        var dispatcher = Dispatcher(factory, runtime, new CapturingSender(), () => clock);
+        await dispatcher.ScanEscalationsAsync();
+        Assert.True(dispatcher.LastEscalationScanStats.PriorityScanned >= 1);
+        await using var db = runtime.CreateDbContext();
+        Assert.True(await db.NotificationOutbox.AnyAsync(x => x.AlarmEventId == critical.Id && x.Action == "escalate"));
+    }
+
+    [Fact]
+    public async Task AlarmAcknowledgedDuringScanIsNotEscalated()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync(); var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SeedHookAsync(factory, new NotificationRoute { Id = 1, Name = "升级", ChannelId = 1, MinLevel = AlarmLevel.Info, EscalateAfterMinutes = 1 });
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 10, 0, TimeSpan.Zero);
+        var start = clock.ToUnixTimeMilliseconds() - 5 * 60_000L;
+        var first = await AddAlarmAsync(runtime, 1, AlarmLevel.Warning, start);
+        var second = await AddAlarmAsync(runtime, 1, AlarmLevel.Warning, start + 1);
+        var target = await AddAlarmAsync(runtime, 1, AlarmLevel.Warning, start + 2);
+
+        var sender = new CapturingSender
+        {
+            OnSend = async _ =>
+            {
+                await using var db = runtime.CreateDbContext();
+                await db.AlarmEvents.Where(x => x.Id == target.Id)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.AckTs, 123L).SetProperty(x => x.AckUser, "op"));
+            }
+        };
+        var dispatcher = Dispatcher(factory, runtime, sender, () => clock);
+        await dispatcher.ScanEscalationsAsync();
+        Assert.Equal(2, sender.Calls.Count);
+        await using var db = runtime.CreateDbContext();
+        Assert.False(await db.AlarmNotificationLogs.AnyAsync(x => x.AlarmEventId == target.Id && x.Action == "escalate"));
+        Assert.True(await db.NotificationOutbox.AnyAsync(x => x.AlarmEventId == first.Id && x.Action == "escalate"));
+        Assert.True(await db.NotificationOutbox.AnyAsync(x => x.AlarmEventId == second.Id && x.Action == "escalate"));
+    }
+
+    [Fact]
+    public async Task RepeatedEscalationScansDoNotCreateDuplicateDeliveries()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync(); var factory = new Factory(connection);
+        await using var runtimeConnection = TestRuntime.Open(); var runtime = TestRuntime.Factory(runtimeConnection);
+        await SeedHookAsync(factory, new NotificationRoute { Id = 1, Name = "升级", ChannelId = 1, MinLevel = AlarmLevel.Info, EscalateAfterMinutes = 1 });
+        var clock = new DateTimeOffset(2026, 10, 19, 10, 10, 0, TimeSpan.Zero);
+        var start = clock.ToUnixTimeMilliseconds() - 5 * 60_000L;
+        await AddAlarmsBulkAsync(runtime, 3, start, 1);
+        var sender = new CapturingSender();
+        var dispatcher = Dispatcher(factory, runtime, sender, () => clock);
+        for (var i = 0; i < 3; i++) await dispatcher.ScanEscalationsAsync();
+        Assert.Equal(3, sender.Calls.Count);
+        await using var db = runtime.CreateDbContext();
+        Assert.Equal(3, await db.NotificationOutbox.CountAsync(x => x.Action == "escalate"));
+    }
+
+    [Fact]
     public async Task FailedOutboxCanBeManuallyRetriedKeepingAckAndSkippingRecoveredEscalation()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:"); await connection.OpenAsync(); var factory = new Factory(connection);
@@ -736,6 +853,17 @@ public class AlarmManagementTests
         db.AlarmEvents.Add(alarm); await db.SaveChangesAsync(); return alarm;
     }
 
+    private static async Task<List<AlarmEvent>> AddAlarmsBulkAsync(IDbContextFactory<RuntimeDbContext> runtime, int count, long start, long step, AlarmLevel level = AlarmLevel.Warning)
+    {
+        await using var db = runtime.CreateDbContext();
+        var alarms = new List<AlarmEvent>(count);
+        for (var i = 0; i < count; i++)
+            alarms.Add(new AlarmEvent { TagId = 1, Level = level, StartTs = start + i * step, Message = $"批量报警{i}" });
+        db.AlarmEvents.AddRange(alarms);
+        await db.SaveChangesAsync();
+        return alarms;
+    }
+
     private static async Task SeedRuleAsync(Factory factory)
     {
         await using var db = factory.CreateDbContext();
@@ -765,11 +893,13 @@ public class AlarmManagementTests
     {
         public bool Fail { get; set; }
         public int DelayMs { get; set; }
+        public Func<CancellationToken, Task>? OnSend { get; set; }
         public ConcurrentQueue<(string? Secret, IReadOnlyList<string> To, NotificationMessage Message)> Calls { get; } = new();
         public NotificationChannelType Type => NotificationChannelType.Webhook;
         public async Task SendAsync(NotificationChannelSettings settings, string? secret, IReadOnlyList<string> recipients, NotificationMessage message, CancellationToken ct)
         {
             Calls.Enqueue((secret, recipients, message));
+            if (OnSend is not null) await OnSend(ct);
             if (DelayMs > 0) await Task.Delay(DelayMs, ct);
             if (Fail) throw new HttpRequestException("模拟失败");
         }
