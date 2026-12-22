@@ -1,0 +1,642 @@
+[
+  {
+    "key": "测试台设备",
+    "areas": [],
+    "data": {
+      "name": "测试台设备",
+      "draft": {
+        "schemaVersion": 1,
+        "tags": [
+          {
+            "key": "state",
+            "addressOffset": 0,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "设备状态",
+              "description": "0=停止 1=运行 2=待机 3=故障",
+              "area": "HoldingRegister",
+              "dataType": "UInt16",
+              "minValue": 0,
+              "maxValue": 3
+            }
+          },
+          {
+            "key": "cycleTime",
+            "addressOffset": 1,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "节拍",
+              "description": "单件测试周期",
+              "area": "HoldingRegister",
+              "dataType": "Float",
+              "unit": "s",
+              "minValue": 0,
+              "maxValue": 600,
+              "deadband": 0.1
+            }
+          },
+          {
+            "key": "vacuum",
+            "addressOffset": 3,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "真空度",
+              "description": "吸盘真空度，低于下限触发报警",
+              "area": "HoldingRegister",
+              "dataType": "Float",
+              "unit": "kPa",
+              "minValue": 0,
+              "maxValue": 100,
+              "deadband": 0.5
+            }
+          },
+          {
+            "key": "flow",
+            "addressOffset": 5,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "流量",
+              "description": "测试气路流量",
+              "area": "HoldingRegister",
+              "dataType": "Float",
+              "unit": "L/min",
+              "minValue": 0,
+              "maxValue": 200,
+              "deadband": 0.5
+            }
+          },
+          {
+            "key": "verdict",
+            "addressOffset": 7,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "判定",
+              "description": "0=未判定 1=OK 2=NG",
+              "area": "HoldingRegister",
+              "dataType": "UInt16",
+              "minValue": 0,
+              "maxValue": 2
+            }
+          },
+          {
+            "key": "faultCode",
+            "addressOffset": 8,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "故障码",
+              "description": "0 表示无故障",
+              "area": "HoldingRegister",
+              "dataType": "UInt16",
+              "minValue": 0,
+              "maxValue": 65535
+            }
+          },
+          {
+            "key": "serialNumber",
+            "addressOffset": 9,
+            "direction": "read",
+            "required": true,
+            "aliases": [],
+            "properties": {
+              "deviceId": 1,
+              "name": "序列号",
+              "description": "产品序列号 SN（ASCII，20 字节）",
+              "area": "HoldingRegister",
+              "dataType": "String",
+              "textLength": 20
+            }
+          }
+        ],
+        "alarms": [
+          {
+            "key": "fault",
+            "tagKey": "faultCode",
+            "properties": {
+              "tagId": 1,
+              "type": "High",
+              "threshold": 0,
+              "level": "Critical",
+              "message": "{device} 故障码非零，请按代码排查",
+              "cause": "测试台自检失败或安全回路断开",
+              "action": "读取故障码，排除后复位并确认设备状态"
+            }
+          },
+          {
+            "key": "cycleHigh",
+            "tagKey": "cycleTime",
+            "properties": {
+              "tagId": 1,
+              "type": "High",
+              "threshold": 30,
+              "level": "Warning",
+              "message": "{device} 节拍超过 30 秒",
+              "cause": "工位卡滞、来料延迟或人工补料",
+              "action": "检查夹具动作与来料供应后确认节拍"
+            }
+          },
+          {
+            "key": "vacuumLow",
+            "tagKey": "vacuum",
+            "properties": {
+              "tagId": 1,
+              "type": "Low",
+              "threshold": 60,
+              "level": "Warning",
+              "message": "{device} 真空度低于 60 kPa",
+              "cause": "真空泵未建立负压或吸盘管路泄漏",
+              "action": "检查真空泵、吸盘与管路密封"
+            }
+          }
+        ],
+        "panel": {
+          "width": 800,
+          "height": 480,
+          "nodes": [
+            {
+              "id": "title",
+              "type": "text",
+              "text": "测试台设备面板",
+              "x": 50,
+              "y": 20,
+              "width": 700,
+              "height": 50
+            },
+            {
+              "id": "stateLabel",
+              "type": "text",
+              "text": "设备状态",
+              "x": 50,
+              "y": 90,
+              "width": 180,
+              "height": 32
+            },
+            {
+              "id": "state",
+              "type": "value",
+              "text": "设备状态",
+              "x": 50,
+              "y": 128,
+              "width": 180,
+              "height": 48
+            },
+            {
+              "id": "cycleTimeLabel",
+              "type": "text",
+              "text": "节拍 / s",
+              "x": 270,
+              "y": 90,
+              "width": 180,
+              "height": 32
+            },
+            {
+              "id": "cycleTime",
+              "type": "value",
+              "text": "节拍",
+              "x": 270,
+              "y": 128,
+              "width": 180,
+              "height": 48
+            },
+            {
+              "id": "vacuumLabel",
+              "type": "text",
+              "text": "真空度 / kPa",
+              "x": 490,
+              "y": 90,
+              "width": 180,
+              "height": 32
+            },
+            {
+              "id": "vacuum",
+              "type": "value",
+              "text": "真空度",
+              "x": 490,
+              "y": 128,
+              "width": 180,
+              "height": 48
+            },
+            {
+              "id": "flowLabel",
+              "type": "text",
+              "text": "流量 / L/min",
+              "x": 50,
+              "y": 220,
+              "width": 180,
+              "height": 32
+            },
+            {
+              "id": "flow",
+              "type": "value",
+              "text": "流量",
+              "x": 50,
+              "y": 258,
+              "width": 180,
+              "height": 48
+            },
+            {
+              "id": "verdictLabel",
+              "type": "text",
+              "text": "判定",
+              "x": 270,
+              "y": 220,
+              "width": 180,
+              "height": 32
+            },
+            {
+              "id": "verdict",
+              "type": "value",
+              "text": "判定",
+              "x": 270,
+              "y": 258,
+              "width": 180,
+              "height": 48
+            },
+            {
+              "id": "faultLabel",
+              "type": "text",
+              "text": "故障码",
+              "x": 490,
+              "y": 220,
+              "width": 180,
+              "height": 32
+            },
+            {
+              "id": "faultCode",
+              "type": "value",
+              "text": "故障码",
+              "x": 490,
+              "y": 258,
+              "width": 180,
+              "height": 48
+            },
+            {
+              "id": "serialLabel",
+              "type": "text",
+              "text": "序列号 SN",
+              "x": 50,
+              "y": 350,
+              "width": 400,
+              "height": 32
+            },
+            {
+              "id": "serialNumber",
+              "type": "value",
+              "text": "序列号",
+              "x": 50,
+              "y": 388,
+              "width": 400,
+              "height": 48
+            }
+          ]
+        },
+        "bindings": {
+          "state": "state",
+          "cycleTime": "cycleTime",
+          "vacuum": "vacuum",
+          "flow": "flow",
+          "verdict": "verdict",
+          "faultCode": "faultCode",
+          "serialNumber": "serialNumber"
+        },
+        "actionBindings": {}
+      },
+      "versions": [
+        {
+          "version": 1,
+          "document": {
+            "schemaVersion": 1,
+            "tags": [
+              {
+                "key": "state",
+                "addressOffset": 0,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "设备状态",
+                  "description": "0=停止 1=运行 2=待机 3=故障",
+                  "area": "HoldingRegister",
+                  "dataType": "UInt16",
+                  "minValue": 0,
+                  "maxValue": 3
+                }
+              },
+              {
+                "key": "cycleTime",
+                "addressOffset": 1,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "节拍",
+                  "description": "单件测试周期",
+                  "area": "HoldingRegister",
+                  "dataType": "Float",
+                  "unit": "s",
+                  "minValue": 0,
+                  "maxValue": 600,
+                  "deadband": 0.1
+                }
+              },
+              {
+                "key": "vacuum",
+                "addressOffset": 3,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "真空度",
+                  "description": "吸盘真空度，低于下限触发报警",
+                  "area": "HoldingRegister",
+                  "dataType": "Float",
+                  "unit": "kPa",
+                  "minValue": 0,
+                  "maxValue": 100,
+                  "deadband": 0.5
+                }
+              },
+              {
+                "key": "flow",
+                "addressOffset": 5,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "流量",
+                  "description": "测试气路流量",
+                  "area": "HoldingRegister",
+                  "dataType": "Float",
+                  "unit": "L/min",
+                  "minValue": 0,
+                  "maxValue": 200,
+                  "deadband": 0.5
+                }
+              },
+              {
+                "key": "verdict",
+                "addressOffset": 7,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "判定",
+                  "description": "0=未判定 1=OK 2=NG",
+                  "area": "HoldingRegister",
+                  "dataType": "UInt16",
+                  "minValue": 0,
+                  "maxValue": 2
+                }
+              },
+              {
+                "key": "faultCode",
+                "addressOffset": 8,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "故障码",
+                  "description": "0 表示无故障",
+                  "area": "HoldingRegister",
+                  "dataType": "UInt16",
+                  "minValue": 0,
+                  "maxValue": 65535
+                }
+              },
+              {
+                "key": "serialNumber",
+                "addressOffset": 9,
+                "direction": "read",
+                "required": true,
+                "aliases": [],
+                "properties": {
+                  "deviceId": 1,
+                  "name": "序列号",
+                  "description": "产品序列号 SN（ASCII，20 字节）",
+                  "area": "HoldingRegister",
+                  "dataType": "String",
+                  "textLength": 20
+                }
+              }
+            ],
+            "alarms": [
+              {
+                "key": "fault",
+                "tagKey": "faultCode",
+                "properties": {
+                  "tagId": 1,
+                  "type": "High",
+                  "threshold": 0,
+                  "level": "Critical",
+                  "message": "{device} 故障码非零，请按代码排查",
+                  "cause": "测试台自检失败或安全回路断开",
+                  "action": "读取故障码，排除后复位并确认设备状态"
+                }
+              },
+              {
+                "key": "cycleHigh",
+                "tagKey": "cycleTime",
+                "properties": {
+                  "tagId": 1,
+                  "type": "High",
+                  "threshold": 30,
+                  "level": "Warning",
+                  "message": "{device} 节拍超过 30 秒",
+                  "cause": "工位卡滞、来料延迟或人工补料",
+                  "action": "检查夹具动作与来料供应后确认节拍"
+                }
+              },
+              {
+                "key": "vacuumLow",
+                "tagKey": "vacuum",
+                "properties": {
+                  "tagId": 1,
+                  "type": "Low",
+                  "threshold": 60,
+                  "level": "Warning",
+                  "message": "{device} 真空度低于 60 kPa",
+                  "cause": "真空泵未建立负压或吸盘管路泄漏",
+                  "action": "检查真空泵、吸盘与管路密封"
+                }
+              }
+            ],
+            "panel": {
+              "width": 800,
+              "height": 480,
+              "nodes": [
+                {
+                  "id": "title",
+                  "type": "text",
+                  "text": "测试台设备面板",
+                  "x": 50,
+                  "y": 20,
+                  "width": 700,
+                  "height": 50
+                },
+                {
+                  "id": "stateLabel",
+                  "type": "text",
+                  "text": "设备状态",
+                  "x": 50,
+                  "y": 90,
+                  "width": 180,
+                  "height": 32
+                },
+                {
+                  "id": "state",
+                  "type": "value",
+                  "text": "设备状态",
+                  "x": 50,
+                  "y": 128,
+                  "width": 180,
+                  "height": 48
+                },
+                {
+                  "id": "cycleTimeLabel",
+                  "type": "text",
+                  "text": "节拍 / s",
+                  "x": 270,
+                  "y": 90,
+                  "width": 180,
+                  "height": 32
+                },
+                {
+                  "id": "cycleTime",
+                  "type": "value",
+                  "text": "节拍",
+                  "x": 270,
+                  "y": 128,
+                  "width": 180,
+                  "height": 48
+                },
+                {
+                  "id": "vacuumLabel",
+                  "type": "text",
+                  "text": "真空度 / kPa",
+                  "x": 490,
+                  "y": 90,
+                  "width": 180,
+                  "height": 32
+                },
+                {
+                  "id": "vacuum",
+                  "type": "value",
+                  "text": "真空度",
+                  "x": 490,
+                  "y": 128,
+                  "width": 180,
+                  "height": 48
+                },
+                {
+                  "id": "flowLabel",
+                  "type": "text",
+                  "text": "流量 / L/min",
+                  "x": 50,
+                  "y": 220,
+                  "width": 180,
+                  "height": 32
+                },
+                {
+                  "id": "flow",
+                  "type": "value",
+                  "text": "流量",
+                  "x": 50,
+                  "y": 258,
+                  "width": 180,
+                  "height": 48
+                },
+                {
+                  "id": "verdictLabel",
+                  "type": "text",
+                  "text": "判定",
+                  "x": 270,
+                  "y": 220,
+                  "width": 180,
+                  "height": 32
+                },
+                {
+                  "id": "verdict",
+                  "type": "value",
+                  "text": "判定",
+                  "x": 270,
+                  "y": 258,
+                  "width": 180,
+                  "height": 48
+                },
+                {
+                  "id": "faultLabel",
+                  "type": "text",
+                  "text": "故障码",
+                  "x": 490,
+                  "y": 220,
+                  "width": 180,
+                  "height": 32
+                },
+                {
+                  "id": "faultCode",
+                  "type": "value",
+                  "text": "故障码",
+                  "x": 490,
+                  "y": 258,
+                  "width": 180,
+                  "height": 48
+                },
+                {
+                  "id": "serialLabel",
+                  "type": "text",
+                  "text": "序列号 SN",
+                  "x": 50,
+                  "y": 350,
+                  "width": 400,
+                  "height": 32
+                },
+                {
+                  "id": "serialNumber",
+                  "type": "value",
+                  "text": "序列号",
+                  "x": 50,
+                  "y": 388,
+                  "width": 400,
+                  "height": 48
+                }
+              ]
+            },
+            "bindings": {
+              "state": "state",
+              "cycleTime": "cycleTime",
+              "vacuum": "vacuum",
+              "flow": "flow",
+              "verdict": "verdict",
+              "faultCode": "faultCode",
+              "serialNumber": "serialNumber"
+            },
+            "actionBindings": {}
+          }
+        }
+      ]
+    }
+  }
+]

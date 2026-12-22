@@ -191,3 +191,36 @@ public sealed class TraceabilityManualRecord
     public string Operator { get; set; } = "";
     public long CreatedTs { get; set; }
 }
+
+// 原材料批次：单件生产全过程视图按产品 SN 关联原材料批次，并支持批次反查受影响产品。
+public sealed class TraceabilityMaterialLot
+{
+    public int Id { get; set; }
+    public int AreaId { get; set; } = Area.DefaultId;
+    public string LotNo { get; set; } = "";
+    public string MaterialCode { get; set; } = "";
+    public string MaterialName { get; set; } = "";
+    public string Supplier { get; set; } = "";
+    public string CreatedBy { get; set; } = "";
+    public long CreatedTs { get; set; }
+    public long UpdatedTs { get; set; }
+}
+
+// 原材料批次与产品 SN 的投料绑定：一条记录代表一次投料/绑定事件，只追加不覆盖。
+public sealed class TraceabilityMaterialBinding
+{
+    public long Id { get; set; }
+    public int LotId { get; set; }
+    public string Sn { get; set; } = "";
+    public int AreaId { get; set; } = Area.DefaultId;
+    public int? JobId { get; set; }
+    public string JobName { get; set; } = "";
+    public double? Quantity { get; set; }
+    public string Unit { get; set; } = "";
+    public string Operator { get; set; } = "";
+    public string Source { get; set; } = "Manual";
+    public string Note { get; set; } = "";
+    public long BoundTs { get; set; }
+    public string CreatedBy { get; set; } = "";
+    public long CreatedTs { get; set; }
+}

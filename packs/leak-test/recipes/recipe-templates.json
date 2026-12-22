@@ -1,0 +1,75 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "targetPressure",
+          "name": "目标压力设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标压力设定",
+          "unit": "kPa",
+          "min": 0,
+          "max": 250,
+          "defaultValue": 150
+        },
+        {
+          "key": "leakLimit",
+          "name": "泄漏上限设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}泄漏上限设定",
+          "unit": "mL/min",
+          "min": 0,
+          "max": 200,
+          "defaultValue": 30
+        }
+      ],
+      "recipes": [
+        {
+          "name": "标准气密",
+          "description": "常规气密检测",
+          "values": [
+            {
+              "key": "targetPressure",
+              "value": 150
+            },
+            {
+              "key": "leakLimit",
+              "value": 30
+            }
+          ]
+        },
+        {
+          "name": "高压气密",
+          "description": "高压产品检测",
+          "values": [
+            {
+              "key": "targetPressure",
+              "value": 220
+            },
+            {
+              "key": "leakLimit",
+              "value": 20
+            }
+          ]
+        },
+        {
+          "name": "快速检测",
+          "description": "低压力快速筛查",
+          "values": [
+            {
+              "key": "targetPressure",
+              "value": 100
+            },
+            {
+              "key": "leakLimit",
+              "value": 60
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

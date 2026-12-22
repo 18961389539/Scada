@@ -176,7 +176,7 @@ public sealed class HistoryOutageResilienceTests
             Assert.True(d.MaxRetryAttemptsPerMinute <= 8, $"每分钟重试次数过高：{d.MaxRetryAttemptsPerMinute}");
             Assert.True(publishMaxMs < 250, $"采集发布被历史写入阻塞：{publishMaxMs:F1} ms");
 
-            var losses = loss.DetailedSnapshot();
+            var losses = loss.DetailedSnapshot().Where(x => HistoryLossLog.IsActualLossKind(x.Kind)).ToArray();
             Assert.NotEmpty(losses);
             Assert.Equal(d.Lost, losses.Sum(x => x.Count ?? 0));
             Assert.All(losses, x =>
@@ -213,6 +213,82 @@ public sealed class HistoryOutageResilienceTests
             Assert.Equal(recovered.Lost, finalLoss);
         }
         finally { await writer.StopAsync(default); }
+    }
+
+    [Fact]
+    public async Task BlockedHistoryStoreForThirtySecondsDoesNotBlockPublishAndDrainsAfterRecovery()
+    {
+        using var dir = new TempDir();
+        var start = 1_700_000_000_000L;
+        var clock = new ManualClock(start);
+        var store = new BlockingStore();
+        // 小容量总线模拟真实背压：历史队列 200、缺口队列 20，发布方默认不等待。
+        using var bus = new RealtimeBus(new RealtimeBusCapacities(Subscriber: 500, History: 200, HistoryGap: 20, EdgeJournal: 1_024, HistoryDeferral: 0));
+        var tags = new[] { new Tag { Id = 1, DeviceId = 1, Name = "p", ArchiveMode = ArchiveMode.OnChange } };
+        var devices = new[] { new Device { Id = 1, Name = "d1", Enabled = true, Host = "127.0.0.1", Port = 502 } };
+        var settings = Options.Create(new ScadaSettings
+        {
+            HistoryRoot = dir.Path, ArchiveFlushIntervalMs = 10, ArchiveBatchSize = 20,
+            ArchiveRetryBaseMs = 1_000, ArchiveRetryMaxMs = 30_000, ArchiveDrainBudgetMs = 50
+        });
+        using var writer = new HistoryWriterService(bus, new RealtimeCache(), new TestSnapshot(devices, tags), store,
+            settings, new HistorySpool(dir.Path), NullLogger<HistoryWriterService>.Instance, clock: () => clock.Now);
+        await writer.StartAsync(default);
+        try
+        {
+            await Task.Delay(80); // 等写入循环订阅历史通道
+            for (var i = 0; i < 20; i++)
+            {
+                clock.Advance(20);
+                bus.Publish(new TagValue(1, i + 1, TagQuality.Good, clock.Now, 0));
+            }
+            // 写入循环达到批大小后进入数据库写入，并被 BlockingStore 卡住。
+            await store.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+            // 数据库阻塞 30 秒期间持续采集：发布方不得被历史写入拖住，积压只留在历史通道里。
+            var blockedAt = clock.Now;
+            var publishMaxMs = 0d;
+            for (var i = 0; i < 600; i++)
+            {
+                if (i % 20 == 0) clock.Advance(1_000); // 30 次推进 = 30 秒
+                var sw = Stopwatch.StartNew();
+                bus.Publish(new TagValue(1, 1_000 + i, TagQuality.Good, clock.Now, 0));
+                sw.Stop();
+                if (sw.Elapsed.TotalMilliseconds > publishMaxMs) publishMaxMs = sw.Elapsed.TotalMilliseconds;
+            }
+            Assert.Equal(30_000, clock.Now - blockedAt);
+            Assert.True(publishMaxMs < 100, $"历史数据库阻塞期间发布被拖慢：{publishMaxMs:F1} ms");
+
+            var blockedMetrics = bus.LaneMetrics(RealtimeLane.History);
+            Assert.True(blockedMetrics.Depth <= blockedMetrics.Capacity);
+            Assert.Equal(600 - 200, bus.HistoryRejected); // 200 条进历史队列，其余 400 条明确拒收
+            Assert.Equal(20, blockedMetrics.Depth - 200); // 20 条缺口标记进入缺口队列，剩余 380 条缺口标记也计数
+            Assert.Equal(380, bus.HistoryGapRejected);
+            Assert.Equal(600 - 200 + 380, blockedMetrics.Rejected);
+            Assert.Equal(RealtimeCapacityLevel.Critical, blockedMetrics.CapacityLevel);
+
+            // 解除阻塞：积压逐步下降并清空，已写入的 20 + 200 条全部落库，拒收部分保持可对账。
+            store.Release();
+            await WaitUntilAsync(() => bus.LaneMetrics(RealtimeLane.History).Depth == 0, timeoutMs: 5_000);
+            await WaitUntilAsync(() =>
+            {
+                var d = writer.Diagnostics();
+                return d.PendingMemoryRecords == 0 && d.PendingSpoolRecords == 0 && d.Stored >= 220;
+            }, timeoutMs: 5_000);
+            var recovered = writer.Diagnostics();
+            // 220 条原始样本 + 20 条 Uncertain 缺口标记（历史侧按原逻辑归档以保留数据断点）。
+            Assert.Equal(240, recovered.Stored);
+            Assert.Equal(0, recovered.PendingMemoryRecords);
+            Assert.True(recovered.Balanced);
+            Assert.Equal(0, recovered.Unaccounted);
+            Assert.Equal(240, store.Written.Count);
+            Assert.Equal(0, bus.LaneMetrics(RealtimeLane.History).Depth);
+        }
+        finally
+        {
+            store.Release();
+            await writer.StopAsync(default);
+        }
     }
 
     [Fact]
@@ -377,6 +453,33 @@ public sealed class HistoryOutageResilienceTests
                 Interlocked.Increment(ref _failures);
                 throw new IOException("history db unavailable");
             }
+            foreach (var value in values) Written.Enqueue(value);
+        }
+
+        public Task<IReadOnlyList<HistorySeries>> QueryRawAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<HistorySeries>>([]);
+        public Task WriteAggregate5MinAsync(IReadOnlyCollection<AggregateValue> values, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task WriteAggregateHourAsync(IReadOnlyCollection<AggregateValue> values, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task<IReadOnlyList<HistorySeries>> QueryAggregate5MinAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<HistorySeries>>([]);
+        public Task<IReadOnlyList<HistorySeries>> QueryAggregateHourAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<HistorySeries>>([]);
+        public Task<IReadOnlyList<AggregateValue>> QueryRawAggregatesAsync(long from, long to, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AggregateValue>>([]);
+        public Task<IReadOnlyList<AggregateValue>> Query5MinAggregatesAsync(long from, long to, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AggregateValue>>([]);
+        public Task<IReadOnlyList<AggregatePoint>> QueryHourAggregatePointsAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AggregatePoint>>([]);
+        public Task<IReadOnlyList<AggregatePoint>> QueryAggregatePointsAsync(IReadOnlyCollection<int> tagIds, long from, long to, HistoryResolution resolution, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<AggregatePoint>>([]);
+    }
+
+    // 模拟"数据库阻塞 30 秒"：WriteRawAsync 一直等待 Release，期间不抛异常也不返回。
+    private sealed class BlockingStore : IHistoryStore
+    {
+        private readonly TaskCompletionSource<bool> _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<HistoryValue> Written { get; } = new();
+
+        public void Release() => _release.TrySetResult(true);
+
+        public async Task WriteRawAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult(true);
+            await _release.Task.WaitAsync(cancellationToken);
             foreach (var value in values) Written.Enqueue(value);
         }
 

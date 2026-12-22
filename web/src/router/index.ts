@@ -27,6 +27,7 @@ const router = createRouter({
         { path: 'config/kiosk-playlists', component: () => import('../views/KioskPlaylistsView.vue'), meta: { title: tr('kioskPlaylists.title'), policy: 'global-configure' } },
         { path: 'config/hmi-library', component: () => import('../views/HmiLibraryView.vue'), meta: { title: tr('index.symbolsTemplates'), policy: 'global-configure' } },
         { path: 'config/object-templates', component: () => import('../views/ObjectTemplatesView.vue'), meta: { title: tr('index.deviceObjectsTemplates'), policy: 'global-configure' } },
+        { path: 'config/industry-templates', component: () => import('../views/IndustryTemplatesView.vue'), meta: { title: tr('industryTemplates.title'), policy: 'global-configure' } },
         { path: 'config/gateways', component: () => import('../views/GatewaysView.vue'), meta: { title: tr('index.collectionGateways'), policy: 'global-configure' } },
         { path: 'calc-jobs', component: () => import('../views/CalcJobsView.vue'), meta: { title: tr('index.calculationJobs') } },
         { path: 'calculations/explain', component: () => import('../views/CalculationExplainView.vue'), meta: { title: tr('calculationExplain.title'), policy: 'any-view' } },
@@ -104,6 +105,7 @@ const router = createRouter({
           meta: { title: tr('index.alarmRules'), policy: 'any-configure' }
         },
         { path: 'ops', name: 'ops', component: () => import('../views/OpsView.vue'), meta: { title: tr('index.operationsHa'), policy: 'global-system' } },
+        { path: 'ops/takeover-integrity', name: 'ha-takeover-integrity', component: () => import('../views/HaTakeoverIntegrityView.vue'), meta: { title: tr('haIntegrity.title'), policy: 'global-system' } },
         {
           path: 'system',
           name: 'system',

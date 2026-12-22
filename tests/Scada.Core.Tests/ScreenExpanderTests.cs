@@ -163,6 +163,59 @@ public class ScreenExpanderTests
     }
 
 
+    [Fact]
+    public void ExpandSubstitutesInstanceTextParameters()
+    {
+        var inner = new ScreenNode
+        {
+            Id = "inner", Type = "text", Text = "${MotorName} (${DeviceId}) ${date}",
+            Texts = new Dictionary<string, string> { ["en-US"] = "${MotorName} motor" }
+        };
+        var instance = new ScreenNode
+        {
+            Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100,
+            Params = new Dictionary<string, string> { ["MotorName"] = "M01", ["DeviceId"] = "D01" }
+        };
+
+        var node = Assert.Single(ScreenExpander.Expand(Document(instance), (_, _) => Template(inner)).Nodes);
+
+        Assert.Equal("M01 (D01) ${date}", node.Text);
+        Assert.Equal("M01 motor", node.Texts!["en-US"]);
+        Assert.Null(node.Params);
+        Assert.Equal(["MotorName", "DeviceId"], ScreenExpander.TextParamKeys([inner]));
+    }
+
+    [Fact]
+    public void InstanceIssuesReportMissingTextParameters()
+    {
+        var inner = new ScreenNode { Id = "inner", Type = "text", Text = "${MotorName}" };
+        var template = new HmiTemplateDefinition("tpl", 1, 100, 100, [inner], []);
+        var instance = new ScreenNode { Id = "inst", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100 };
+
+        var issue = Assert.Single(ScreenExpander.InstanceIssues(Document(instance), (_, _) => template));
+
+        Assert.Contains("MotorName", issue.Message);
+        Assert.Equal(ScreenIssueCategories.MissingBinding, issue.Category);
+    }
+
+    [Fact]
+    public void ValidatorRejectsInvalidTextParamsAndResponsiveFields()
+    {
+        var node = new ScreenNode
+        {
+            Id = "n1", Type = "template", TemplateKey = "tpl", Width = 100, Height = 100,
+            AnchorX = 0.3, AnchorY = -1, ScaleRule = "zoom",
+            Params = new Dictionary<string, string> { ["bad key"] = "x" }
+        };
+
+        var issues = ScreenValidator.Validate(Document(node), templateDocument: false);
+
+        Assert.Contains(issues, x => x.Message == "横向锚点必须为 0、0.5 或 1");
+        Assert.Contains(issues, x => x.Message == "纵向锚点必须为 0、0.5 或 1");
+        Assert.Contains(issues, x => x.Message == "缩放规则不支持");
+        Assert.Contains(issues, x => x.Message == "模板文字参数无效");
+    }
+
     private static string Json(object? value) => JsonSerializer.Serialize(value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     private static void Fill(ScreenNode n)

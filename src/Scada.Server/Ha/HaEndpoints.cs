@@ -16,6 +16,7 @@ namespace Scada.Server.Ha;
 public sealed record HaActionRequest(string? Reason, bool Force = false);
 public sealed record HaVerifyCommandRequest(string? Result, string? Note);
 public sealed record HaVerifyCommandResponse(Guid CommandId, string Result, string Note, long VerifiedTs, string VerifiedBy, int PendingUnknownCommands, int VerifiedCommands);
+public sealed record HaIntegrityReviewRequest(string? ItemKey, string? Result, string? Note);
 
 public static class HaEndpoints
 {
@@ -54,6 +55,33 @@ public static class HaEndpoints
                 _ => EndpointHelpers.BadRequest(result.Message)
             };
         }).Produces<HaVerifyCommandResponse>().MarkConfigurationWrite();
+        // 评审项 15：接管完整性核对报告（只读查询）与人工核实工作台接口。
+        group.MapGet("/takeover-integrity", (TakeoverIntegrityService integrity) => Results.Ok(integrity.ListReports())).Produces<IReadOnlyList<TakeoverIntegrityReport>>();
+        group.MapGet("/takeover-integrity/{id}", (string id, TakeoverIntegrityService integrity) =>
+        {
+            var report = integrity.GetReport(id);
+            return report is null ? Results.NotFound() : Results.Ok(report);
+        }).Produces<TakeoverIntegrityReport>();
+        group.MapPost("/takeover-integrity/{id}/run", async (string id, HaCoordinator ha, TakeoverIntegrityService integrity, CancellationToken ct) =>
+        {
+            if (!ha.IsActive) return ApiProblem.Conflict("备机只读：请在主机上重新执行完整性核对");
+            if (integrity.GetReport(id) is null) return Results.NotFound();
+            var report = await integrity.RunAsync(id, ct);
+            return report is null ? ApiProblem.Conflict("该接管记录没有完整性核对基线，无法重新核对") : Results.Ok(report);
+        }).Produces<TakeoverIntegrityReport>().MarkConfigurationWrite();
+        group.MapPost("/takeover-integrity/{id}/review", async (string id, HaIntegrityReviewRequest request, HttpContext http, HaCoordinator ha, TakeoverIntegrityService integrity, CancellationToken ct) =>
+        {
+            if (!ha.IsActive) return ApiProblem.Conflict("备机只读：请在主机上核实接管完整性差异项");
+            var userId = http.User.GetUserId(); var userName = http.User.GetUserName();
+            var (outcome, report, message) = await integrity.ReviewAsync(id, request.ItemKey, request.Result, request.Note, userId, userName, ct);
+            return outcome switch
+            {
+                TakeoverIntegrityReviewOutcome.Recorded => Results.Ok(report),
+                TakeoverIntegrityReviewOutcome.NotFound => Results.NotFound(),
+                TakeoverIntegrityReviewOutcome.ItemNotFound => ApiProblem.FromStatus(404, message),
+                _ => EndpointHelpers.BadRequest(message)
+            };
+        }).Produces<TakeoverIntegrityReport>().MarkConfigurationWrite();
         group.MapPost("/switchover", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
             RunAsync(http, factory, runtimeFactory, "主备手动切换", request, ct, (user, name, reason) => ha.SwitchoverAsync(user, name, reason, ct))).MarkConfigurationWrite();
         group.MapPost("/promote", (HaActionRequest request, HttpContext http, HaCoordinator ha, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>

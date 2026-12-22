@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -17,25 +18,34 @@ using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Core.Versioning;
 using Scada.Data;
+using Scada.Data.Auditing;
 using Scada.Engine.Control;
 using Scada.Engine.History;
 using Scada.Engine.Maintenance;
+using Scada.Engine.Realtime;
 using Scada.Server.Desktop;
+using Scada.Server.Ha;
 using Scada.Server.Screens;
 
 namespace Scada.Server.Services;
 
 /// <summary>
-/// 项目交付前自动验收：捕获配置 + 运行数据快照，按 11 大类 29 条只读规则评估并归档报告。
-/// 默认验收全程不向现场设备写任何值；实际设备写入测试是独立入口 <see cref="RunWriteTestAsync"/>。
-/// 同一快照可重复评估（重检失败项），评估器不读取实时状态，结果保持一致。
+/// 项目交付验收中心：捕获配置 + 运行数据快照，按 11 大类 35 条只读规则评估并归档报告。
+/// 默认验收全程不向现场设备写任何值；涉及设备动作的测试（如写入测试）必须先在
+/// <see cref="IssueAuthorizationAsync"/> 取得独立授权，并在执行时提交现场条件确认，
+/// 未执行的动作测试在报告中记为 not-executed，不能自动判为通过。
+/// 同一快照可重复评估（重检未通过项），评估器不读取实时状态，结果保持一致。
 /// </summary>
 public sealed partial class ProjectAcceptanceService
 {
     public const int MaxStoredReports = 50;
     public const int MaxStoredWriteTests = 50;
+    public const int MaxStoredAuthorizations = 200;
     public const string WriteTestSource = "项目交付验收·独立写入测试";
     public const string ConfigVersionEmpty = "未建立";
+    public const string PhaseFat = "fat";
+    public const string PhaseSat = "sat";
+    public const string PhasePrecheck = "precheck";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -54,11 +64,15 @@ public sealed partial class ProjectAcceptanceService
     private readonly HistorySpool _historySpool;
     private readonly HistoryLossLog _historyLossLog;
     private readonly HistoryQuarantineStore _quarantineStore;
+    private readonly HistoryQueryService _historyQuery;
+    private readonly IRealtimeCache _realtime;
     private readonly BackupService _backups;
     private readonly BackupScheduler _backupScheduler;
     private readonly GatewayCenterService _gateways;
     private readonly DesktopClientRegistry _desktopClients;
     private readonly ControlCommandService _commands;
+    private readonly HaCoordinator _ha;
+    private readonly AuditOutboxHealthState _auditOutbox;
     private readonly TimeProvider _clock;
     private readonly IProjectAcceptanceSystemProbe _systemProbe;
     private readonly ILogger<ProjectAcceptanceService>? _logger;
@@ -73,11 +87,15 @@ public sealed partial class ProjectAcceptanceService
         HistorySpool historySpool,
         HistoryLossLog historyLossLog,
         HistoryQuarantineStore quarantineStore,
+        HistoryQueryService historyQuery,
+        IRealtimeCache realtime,
         BackupService backups,
         BackupScheduler backupScheduler,
         GatewayCenterService gateways,
         DesktopClientRegistry desktopClients,
         ControlCommandService commands,
+        HaCoordinator ha,
+        AuditOutboxHealthState auditOutbox,
         TimeProvider clock,
         IProjectAcceptanceSystemProbe systemProbe,
         ILogger<ProjectAcceptanceService>? logger = null)
@@ -90,11 +108,15 @@ public sealed partial class ProjectAcceptanceService
         _historySpool = historySpool;
         _historyLossLog = historyLossLog;
         _quarantineStore = quarantineStore;
+        _historyQuery = historyQuery;
+        _realtime = realtime;
         _backups = backups;
         _backupScheduler = backupScheduler;
         _gateways = gateways;
         _desktopClients = desktopClients;
         _commands = commands;
+        _ha = ha;
+        _auditOutbox = auditOutbox;
         _clock = clock;
         _systemProbe = systemProbe;
         _logger = logger;
@@ -102,25 +124,51 @@ public sealed partial class ProjectAcceptanceService
 
     public string Root => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_options.Value.ConfigDbPath))!, "acceptance");
     private string WriteTestsRoot => Path.Combine(Root, "write-tests");
+    private string AuthorizationsRoot => Path.Combine(Root, "device-action-authorizations");
+
+    /// <summary>验收阶段：fat=工厂验收，sat=现场验收，precheck=只读预检（不计入设备动作项）。</summary>
+    public static string NormalizePhase(string? phase)
+    {
+        if (string.IsNullOrWhiteSpace(phase)) return PhaseFat;
+        var value = phase.Trim().ToLowerInvariant();
+        return value is PhaseFat or PhaseSat or PhasePrecheck
+            ? value
+            : throw new ArgumentException($"未知的验收阶段：{phase}（支持 fat、sat、precheck）");
+    }
+
+    public static string PhaseLabel(string? phase) => phase switch
+    {
+        PhaseSat => "现场验收（SAT）",
+        PhasePrecheck => "只读预检",
+        _ => "工厂验收（FAT）"
+    };
 
     // -----------------------------------------------------------------------
     // 执行验收 / 重检 / 查询 / 对比
     // -----------------------------------------------------------------------
 
-    public async Task<ProjectAcceptanceReport> RunAsync(string checkedBy, CancellationToken ct = default)
+    public async Task<ProjectAcceptanceReport> RunAsync(string checkedBy, CancellationToken ct = default, string? phase = null)
     {
+        var normalizedPhase = NormalizePhase(phase);
         var watch = Stopwatch.StartNew();
         var snapshot = await CaptureSnapshotAsync(ct);
-        var (categories, summary) = ProjectAcceptanceEvaluator.Evaluate(snapshot);
+        IReadOnlyList<ProjectAcceptanceDeviceAction> actions = [];
+        if (normalizedPhase != PhasePrecheck)
+        {
+            var writeTests = await ReadAllWriteTestsAsync(ct);
+            actions = BuildDeviceActions(snapshot, writeTests);
+        }
+        var (categories, summary) = ProjectAcceptanceEvaluator.Evaluate(snapshot, actions);
         var report = BuildReport(snapshot, categories, summary, "acceptance", snapshot.CapturedTs,
-            watch.ElapsedMilliseconds, checkedBy, null, []);
+            watch.ElapsedMilliseconds, checkedBy, null, [], normalizedPhase, actions);
         await StoreReportAsync(report, snapshot, ct);
-        _logger?.LogInformation("Project acceptance {ReportId} finished: {Status} ({Failed} failed, {Warnings} warnings)",
-            report.Id, summary.Status, summary.Failed, summary.Warnings);
+        _logger?.LogInformation(
+            "Project acceptance {ReportId} ({Phase}) finished: {Status} ({Failed} failed, {Warnings} warnings, {NotExecuted} not-executed)",
+            report.Id, normalizedPhase, summary.Status, summary.Failed, summary.Warnings, summary.NotExecuted);
         return report;
     }
 
-    /// <summary>只重检未通过（失败/警告）的检查项，或重检调用方指定的检查项；始终基于原报告快照。</summary>
+    /// <summary>只重检未通过（失败/警告/未执行）的检查项，或重检调用方指定的检查项；始终基于原报告快照。</summary>
     public async Task<ProjectAcceptanceReport> RecheckAsync(string reportId, IReadOnlyCollection<string>? ruleKeys,
         string checkedBy, CancellationToken ct = default)
     {
@@ -132,6 +180,11 @@ public sealed partial class ProjectAcceptanceService
 
         var existingChecks = stored.Report.Categories.SelectMany(category => category.Checks)
             .ToDictionary(check => check.RuleKey, StringComparer.Ordinal);
+        if (ProjectAcceptanceRuleCatalog.Rules.Any(rule => !existingChecks.ContainsKey(rule.Key)))
+            throw new ArgumentException("该报告由旧版验收规则生成，请重新执行验收");
+        static bool IsRecheckable(string status) => status is ProjectAcceptanceStatus.Fail or ProjectAcceptanceStatus.Warning
+            or ProjectAcceptanceStatus.NotExecuted;
+
         var targets = new List<string>();
         if (ruleKeys is { Count: > 0 })
         {
@@ -141,7 +194,7 @@ public sealed partial class ProjectAcceptanceService
                     throw new ArgumentException($"未知的验收检查项：{key}");
                 if (!existingChecks.TryGetValue(key, out var check))
                     throw new ArgumentException($"验收报告不包含检查项：{key}");
-                if (check.Status == ProjectAcceptanceStatus.Pass)
+                if (!IsRecheckable(check.Status))
                     throw new ArgumentException("只能重新检查未通过的检查项");
                 targets.Add(key);
             }
@@ -149,10 +202,10 @@ public sealed partial class ProjectAcceptanceService
         else
         {
             targets.AddRange(stored.Report.Categories.SelectMany(category => category.Checks)
-                .Where(check => check.Status != ProjectAcceptanceStatus.Pass)
+                .Where(check => IsRecheckable(check.Status))
                 .Select(check => check.RuleKey));
             if (targets.Count == 0)
-                throw new ArgumentException("所有检查项均已通过，没有需要重新检查的失败项");
+                throw new ArgumentException("所有检查项均已通过或为不适用，没有需要重新检查的失败项");
         }
 
         var targetSet = targets.ToHashSet(StringComparer.Ordinal);
@@ -160,66 +213,137 @@ public sealed partial class ProjectAcceptanceService
             .ToDictionary(check => check.RuleKey, StringComparer.Ordinal);
 
         var categories = new List<ProjectAcceptanceCategoryResult>();
-        string overall = ProjectAcceptanceStatus.Pass;
-        int passed = 0, warnings = 0, failed = 0, errors = 0, warningFindings = 0;
         foreach (var definition in ProjectAcceptanceRuleCatalog.Categories)
         {
             var checks = new List<ProjectAcceptanceCheckResult>();
             foreach (var rule in definition.Rules)
             {
-                var check = targetSet.Contains(rule.Key) && reevaluated.TryGetValue(rule.Key, out var fresh)
-                    ? fresh : existingChecks[rule.Key];
-                checks.Add(check);
+                checks.Add(targetSet.Contains(rule.Key) && reevaluated.TryGetValue(rule.Key, out var fresh)
+                    ? fresh : existingChecks[rule.Key]);
             }
-            var categoryStatus = ProjectAcceptanceStatus.Pass;
+            var categoryStatus = ProjectAcceptanceStatus.NotApplicable;
             foreach (var check in checks)
-            {
                 categoryStatus = ProjectAcceptanceStatus.Worst(categoryStatus, check.Status);
+            categories.Add(new ProjectAcceptanceCategoryResult(definition.Key, definition.Name, definition.Description,
+                categoryStatus, checks.Count(c => c.Status == ProjectAcceptanceStatus.Pass),
+                checks.Count(c => c.Status == ProjectAcceptanceStatus.Warning),
+                checks.Count(c => c.Status == ProjectAcceptanceStatus.Fail), checks,
+                checks.Count(c => c.Status == ProjectAcceptanceStatus.NotExecuted),
+                checks.Count(c => c.Status == ProjectAcceptanceStatus.NotApplicable)));
+        }
+        var actions = stored.Report.DeviceActions ?? [];
+        var summary = Summarize(categories, actions);
+        var orderedTargets = ProjectAcceptanceRuleCatalog.Rules.Select(rule => rule.Key)
+            .Where(targetSet.Contains).ToList();
+        var report = BuildReport(snapshot, categories, summary, "recheck", NowMs(),
+            watch.ElapsedMilliseconds, checkedBy, stored.Report.Id, orderedTargets,
+            string.IsNullOrWhiteSpace(stored.Report.Phase) ? PhaseFat : stored.Report.Phase, actions);
+        await StoreReportAsync(report, snapshot, ct);
+        return report;
+    }
+
+    private static ProjectAcceptanceSummary Summarize(IReadOnlyList<ProjectAcceptanceCategoryResult> categories,
+        IReadOnlyList<ProjectAcceptanceDeviceAction> actions)
+    {
+        int passed = 0, warnings = 0, failed = 0, notExecuted = 0, notApplicable = 0, errors = 0, warningFindings = 0;
+        var overall = ProjectAcceptanceStatus.Pass;
+        foreach (var category in categories)
+        {
+            foreach (var check in category.Checks)
+            {
                 if (check.Status == ProjectAcceptanceStatus.Fail) failed++;
                 else if (check.Status == ProjectAcceptanceStatus.Warning) warnings++;
+                else if (check.Status == ProjectAcceptanceStatus.NotExecuted) notExecuted++;
+                else if (check.Status == ProjectAcceptanceStatus.NotApplicable) notApplicable++;
                 else passed++;
                 foreach (var finding in check.Findings)
                 {
                     if (finding.Severity == ProjectAcceptanceSeverity.Error) errors++;
                     else warningFindings++;
                 }
+                if (check.Status != ProjectAcceptanceStatus.NotApplicable)
+                    overall = ProjectAcceptanceStatus.Worst(overall, check.Status);
             }
-            overall = ProjectAcceptanceStatus.Worst(overall, categoryStatus);
-            categories.Add(new ProjectAcceptanceCategoryResult(definition.Key, definition.Name, definition.Description,
-                categoryStatus, checks.Count(c => c.Status == ProjectAcceptanceStatus.Pass),
-                checks.Count(c => c.Status == ProjectAcceptanceStatus.Warning),
-                checks.Count(c => c.Status == ProjectAcceptanceStatus.Fail), checks));
         }
-        var resultText = overall == ProjectAcceptanceStatus.Fail ? "不通过"
-            : overall == ProjectAcceptanceStatus.Warning ? "有条件通过" : "通过";
-        var summary = new ProjectAcceptanceSummary(overall, resultText, categories.Count,
-            passed + warnings + failed, passed, warnings, failed, errors, warningFindings);
-        var orderedTargets = ProjectAcceptanceRuleCatalog.Rules.Select(rule => rule.Key)
-            .Where(targetSet.Contains).ToList();
-        var report = BuildReport(snapshot, categories, summary, "recheck", NowMs(),
-            watch.ElapsedMilliseconds, checkedBy, stored.Report.Id, orderedTargets);
-        await StoreReportAsync(report, snapshot, ct);
-        return report;
+        var actionPassed = actions.Count(action => action.Status == ProjectAcceptanceStatus.Pass);
+        var actionFailed = actions.Count(action => action.Status == ProjectAcceptanceStatus.Fail);
+        var actionNotExecuted = actions.Count(action => action.Status == ProjectAcceptanceStatus.NotExecuted);
+        var actionNotApplicable = actions.Count(action => action.Status == ProjectAcceptanceStatus.NotApplicable);
+        foreach (var action in actions)
+        {
+            if (action.Status == ProjectAcceptanceStatus.Fail) errors++;
+            if (action.Status is ProjectAcceptanceStatus.Fail or ProjectAcceptanceStatus.NotExecuted or ProjectAcceptanceStatus.Warning)
+                overall = ProjectAcceptanceStatus.Worst(overall, action.Status);
+        }
+        return new ProjectAcceptanceSummary(overall, ProjectAcceptanceStatus.ResultText(overall), categories.Count,
+            passed + warnings + failed + notExecuted + notApplicable, passed, warnings, failed, errors, warningFindings,
+            notExecuted, notApplicable, actions.Count, actionPassed, actionFailed, actionNotExecuted, actionNotApplicable);
     }
 
     private ProjectAcceptanceReport BuildReport(ProjectAcceptanceSnapshot snapshot,
         IReadOnlyList<ProjectAcceptanceCategoryResult> categories, ProjectAcceptanceSummary summary,
         string kind, long checkedTs, long durationMs, string checkedBy, string? previousReportId,
-        IReadOnlyList<string> recheckedRuleKeys)
+        IReadOnlyList<string> recheckedRuleKeys, string phase, IReadOnlyList<ProjectAcceptanceDeviceAction> deviceActions)
     {
         var configHash = Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(snapshot.Config, Json));
         var dataHash = Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            snapshot.CapturedTs, snapshot.Runtime, snapshot.History, snapshot.Backup,
-            snapshot.Gateways, snapshot.System, snapshot.Versions
+            snapshot.CapturedTs, snapshot.Runtime, snapshot.Realtime, snapshot.Alarms, snapshot.History, snapshot.Backup,
+            snapshot.Gateways, snapshot.Ha, snapshot.Database, snapshot.Audit, snapshot.System, snapshot.Versions,
+            snapshot.ConfigVersion, snapshot.ConfigContentHash
         }, Json));
         var snapshotHash = Sha256Hex(Encoding.UTF8.GetBytes($"{configHash}:{dataHash}"));
-        var resultHash = Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(categories, Json));
+        var resultHash = Sha256Hex(JsonSerializer.SerializeToUtf8Bytes(new { categories, deviceActions }, Json));
         var sequence = NextReportSequenceLocked();
         var id = $"AR{sequence:D4}-{Guid.NewGuid().ToString("N")[..6]}";
+        var binding = new ProjectAcceptanceBinding(snapshot.ServerVersion, snapshot.ConfigVersion,
+            snapshot.ConfigContentHash, configHash, snapshotHash, dataHash, resultHash);
         return new ProjectAcceptanceReport(id, sequence, kind, snapshot.ProjectName, snapshot.ServerVersion,
             snapshot.ConfigVersion, checkedTs, durationMs, checkedBy, snapshotHash, configHash, dataHash,
-            resultHash, true, summary, categories, recheckedRuleKeys, previousReportId);
+            resultHash, true, summary, categories, recheckedRuleKeys, previousReportId,
+            string.IsNullOrWhiteSpace(phase) ? PhaseFat : phase, snapshot.ConfigContentHash, binding, deviceActions);
+    }
+
+    private static IReadOnlyList<ProjectAcceptanceDeviceAction> BuildDeviceActions(ProjectAcceptanceSnapshot snapshot,
+        IReadOnlyList<ProjectAcceptanceWriteTestReport> writeTests)
+    {
+        var enabledDeviceIds = snapshot.Config.Devices.Where(device => device.Enabled)
+            .Select(device => device.Id).ToHashSet();
+        var candidates = snapshot.Config.Tags
+            .Where(tag => tag.Kind == "Physical" && tag.Writable && tag.DataType != "String"
+                && tag.DeviceId is int deviceId && enabledDeviceIds.Contains(deviceId))
+            .OrderBy(tag => tag.Id).ToList();
+        if (candidates.Count == 0) return [];
+        var actions = new List<ProjectAcceptanceDeviceAction>();
+        foreach (var tag in candidates)
+        {
+            var targetId = tag.Id.ToString(CultureInfo.InvariantCulture);
+            var matching = writeTests
+                .Where(record => record.TagId == tag.Id
+                    && string.Equals(record.ProductVersion, snapshot.ServerVersion, StringComparison.Ordinal)
+                    && string.Equals(record.ConfigVersion, snapshot.ConfigVersion, StringComparison.Ordinal)
+                    && !string.IsNullOrWhiteSpace(record.AuthorizationId)
+                    && !string.IsNullOrWhiteSpace(record.AuthorizedBy)
+                    && record.SiteConditionsConfirmed
+                    && !string.IsNullOrWhiteSpace(record.SiteConfirmedBy))
+                .OrderByDescending(record => record.CheckedTs).ThenByDescending(record => record.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (matching is null)
+            {
+                actions.Add(new ProjectAcceptanceDeviceAction($"write-test:tag:{tag.Id}", "write-test",
+                    $"设备写入测试·{tag.Name}", "tag", targetId, tag.Name, ProjectAcceptanceStatus.NotExecuted,
+                    "未执行经独立授权与现场条件确认的写入测试", null, null, null, null, null, null,
+                    snapshot.ServerVersion, snapshot.ConfigVersion));
+                continue;
+            }
+            actions.Add(new ProjectAcceptanceDeviceAction($"write-test:tag:{tag.Id}", "write-test",
+                $"设备写入测试·{tag.Name}", "tag", targetId, tag.Name,
+                matching.Success ? ProjectAcceptanceStatus.Pass : ProjectAcceptanceStatus.Fail,
+                matching.Message, matching.Id, matching.AuthorizationId, matching.AuthorizedBy,
+                matching.SiteConfirmedBy, matching.CheckedTs, matching.CheckedBy,
+                matching.ProductVersion, matching.ConfigVersion));
+        }
+        return actions;
     }
 
     public async Task<IReadOnlyList<ProjectAcceptanceReportSummary>> ListAsync(int limit = 30)
@@ -230,6 +354,10 @@ public sealed partial class ProjectAcceptanceService
     }
 
     public async Task<ProjectAcceptanceReport?> GetAsync(string id) => (await LoadStoredAsync(id))?.Report;
+
+    /// <summary>读取归档报告及快照，供客户交付材料导出使用。</summary>
+    public async Task<ProjectAcceptanceStoredReport?> GetStoredAsync(string id, CancellationToken ct = default) =>
+        await LoadStoredAsync(id, ct);
 
     public async Task<ProjectAcceptanceReport?> GetLatestAsync()
     {
@@ -269,15 +397,144 @@ public sealed partial class ProjectAcceptanceService
     }
 
     // -----------------------------------------------------------------------
-    // 独立设备写入测试（只由显式入口调用，默认验收不触碰）
+    // 独立设备动作测试：独立授权 + 现场条件确认（只由显式入口调用，默认验收不触碰）
     // -----------------------------------------------------------------------
 
+    public async Task<ProjectAcceptanceDeviceActionAuthorization> IssueAuthorizationAsync(
+        string kind, int? tagId, string requestedBy, string authorizedBy, string? reason, int? validMinutes,
+        CancellationToken ct = default)
+    {
+        if (!string.Equals(kind, "write-test", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"未知的设备动作测试类型：{kind}");
+        if (string.IsNullOrWhiteSpace(authorizedBy))
+            throw new ArgumentException("必须填写独立授权人");
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("必须填写设备动作测试的授权原因");
+        if (validMinutes is < 1 or > 1440)
+            throw new ArgumentException("授权有效期必须在 1–1440 分钟之间");
+        if (tagId is not int id)
+            throw new ArgumentException("写入测试授权必须指定测点编号");
+        await using var configDb = await _configFactory.CreateDbContextAsync(ct);
+        var tag = await configDb.Tags.AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, ct)
+            ?? throw new KeyNotFoundException($"未找到测点 {id}");
+        if (tag.Kind != TagKind.Physical || !tag.Writable || tag.DataType == TagDataType.String)
+            throw new ArgumentException("只有可写的数值采集测点才能申请写入测试授权");
+        if (tag.DeviceId is not int deviceId)
+            throw new ArgumentException("测点未绑定采集设备");
+        var device = await configDb.Devices.AsNoTracking().FirstOrDefaultAsync(item => item.Id == deviceId, ct)
+            ?? throw new ArgumentException($"测点绑定的设备 #{deviceId} 不存在");
+        if (!device.Enabled)
+            throw new ArgumentException("设备未启用，不能申请写入测试授权");
+        var now = NowMs();
+        var authorization = new ProjectAcceptanceDeviceActionAuthorization(
+            $"DA-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid().ToString("N")[..6]}",
+            "write-test", "tag", id.ToString(CultureInfo.InvariantCulture), tag.Name,
+            requestedBy, authorizedBy.Trim(), reason.Trim(), now, now + (validMinutes ?? 30) * 60_000L, "active");
+        await StoreAuthorizationAsync(authorization, ct);
+        return authorization;
+    }
+
+    public async Task<IReadOnlyList<ProjectAcceptanceDeviceActionAuthorization>> ListAuthorizationsAsync(int limit = 50)
+    {
+        EnsureRoot();
+        if (!Directory.Exists(AuthorizationsRoot)) return [];
+        var items = new List<ProjectAcceptanceDeviceActionAuthorization>();
+        foreach (var file in Directory.GetFiles(AuthorizationsRoot, "*.json"))
+        {
+            try
+            {
+                var stored = JsonSerializer.Deserialize<ProjectAcceptanceDeviceActionAuthorizationStored>(
+                    await File.ReadAllTextAsync(file), Json);
+                if (stored?.Authorization is { } authorization && !string.IsNullOrWhiteSpace(authorization.Id))
+                    items.Add(NormalizeAuthorization(authorization));
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+            {
+                _logger?.LogWarning(ex, "跳过无法读取的设备动作授权 {File}", file);
+            }
+        }
+        return items.OrderByDescending(item => item.CreatedTs).Take(Math.Clamp(limit, 1, MaxStoredAuthorizations)).ToList();
+    }
+
+    private ProjectAcceptanceDeviceActionAuthorization NormalizeAuthorization(ProjectAcceptanceDeviceActionAuthorization authorization) =>
+        authorization.Status == "active" && authorization.ExpiresTs <= NowMs()
+            ? authorization with { Status = "expired" }
+            : authorization;
+
+    private async Task<ProjectAcceptanceDeviceActionAuthorization?> LoadAuthorizationAsync(string id, CancellationToken ct)
+    {
+        if (!IsSafeId(id)) return null;
+        var path = Path.Combine(AuthorizationsRoot, id + ".json");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var stored = JsonSerializer.Deserialize<ProjectAcceptanceDeviceActionAuthorizationStored>(
+                await File.ReadAllTextAsync(path, ct), Json);
+            return stored?.Authorization is { } authorization ? NormalizeAuthorization(authorization) : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "读取设备动作授权失败 {Id}", id);
+            return null;
+        }
+    }
+
+    private async Task StoreAuthorizationAsync(ProjectAcceptanceDeviceActionAuthorization authorization, CancellationToken ct)
+    {
+        EnsureRoot();
+        Directory.CreateDirectory(AuthorizationsRoot);
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var path = Path.Combine(AuthorizationsRoot, authorization.Id + ".json");
+            await File.WriteAllTextAsync(path,
+                JsonSerializer.Serialize(new ProjectAcceptanceDeviceActionAuthorizationStored { Authorization = authorization }, Json), ct);
+            PruneDirectory(AuthorizationsRoot, MaxStoredAuthorizations);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task MarkAuthorizationConsumedAsync(string id, string consumedBy, string recordId, CancellationToken ct)
+    {
+        var existing = await LoadAuthorizationAsync(id, ct);
+        if (existing is null || existing.Status != "active") return;
+        var consumed = existing with
+        {
+            Status = "consumed", ConsumedTs = NowMs(), ConsumedBy = consumedBy, ConsumedByRecordId = recordId
+        };
+        await StoreAuthorizationAsync(consumed, ct);
+    }
+
     public async Task<ProjectAcceptanceWriteTestReport> RunWriteTestAsync(int tagId, double value, bool confirm,
-        ControlActor actor, CancellationToken ct = default)
+        ControlActor actor, string? authorizationId = null, ProjectAcceptanceSiteConditions? siteConditions = null,
+        CancellationToken ct = default)
     {
         if (!confirm)
             throw new ArgumentException("请确认已了解写入测试会操作现场设备");
+        // 涉及设备动作：必须先完成独立授权与现场条件确认，二者缺一不可。
+        if (siteConditions is null)
+            throw new ArgumentException("设备动作测试必须提交现场条件确认");
+        if (!siteConditions.FieldPersonnelPresent || !siteConditions.EquipmentInSafeState || !siteConditions.SiteConditionsChecked)
+            throw new ArgumentException("现场条件未全部确认（现场人员、设备安全状态、现场条件核对），不能执行设备动作测试");
+        if (string.IsNullOrWhiteSpace(siteConditions.ConfirmedBy))
+            throw new ArgumentException("必须填写现场条件确认人");
+        if (string.IsNullOrWhiteSpace(authorizationId))
+            throw new ArgumentException("设备动作测试必须提供独立授权编号");
+
         var watch = Stopwatch.StartNew();
+        var authorization = await LoadAuthorizationAsync(authorizationId, ct)
+            ?? throw new KeyNotFoundException($"未找到设备动作授权 {authorizationId}");
+        if (authorization.Status != "active")
+            throw new ArgumentException("设备动作授权已失效、已使用或已被撤销，请重新申请独立授权");
+        if (authorization.ExpiresTs <= NowMs())
+            throw new ArgumentException("设备动作授权已过期，请重新申请独立授权");
+        if (authorization.Kind != "write-test"
+            || !string.Equals(authorization.TargetId, tagId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            throw new ArgumentException("设备动作授权与本次测试目标不匹配");
+
         await using var configDb = await _configFactory.CreateDbContextAsync(ct);
         var tag = await configDb.Tags.AsNoTracking().FirstOrDefaultAsync(item => item.Id == tagId, ct)
             ?? throw new KeyNotFoundException($"未找到测点 {tagId}");
@@ -289,13 +546,28 @@ public sealed partial class ProjectAcceptanceService
             throw new ArgumentException("测点未绑定采集设备");
         var device = await configDb.Devices.AsNoTracking().FirstOrDefaultAsync(item => item.Id == deviceId, ct);
         var deviceName = device?.Name ?? $"设备 #{deviceId}";
+        var latestConfigVersion = await configDb.ConfigVersions.AsNoTracking().OrderByDescending(item => item.Id)
+            .Select(item => new { item.Id, item.ContentSha256 }).FirstOrDefaultAsync(ct);
+        var configVersion = latestConfigVersion is null ? ConfigVersionEmpty : $"v{latestConfigVersion.Id}";
+        var configContentHash = latestConfigVersion?.ContentSha256 ?? "";
         var checkedTs = NowMs();
         var source = WriteTestSource;
+        var confirmedBy = siteConditions.ConfirmedBy.Trim();
+        var note = string.IsNullOrWhiteSpace(siteConditions.Note) ? null : siteConditions.Note.Trim();
 
         ProjectAcceptanceWriteTestReport Finish(bool success, double? readBack, string message, string? sourceText = null) =>
             new(NewWriteTestId(), _options.Value.SiteName, ProductVersion.Current, checkedTs,
                 actor.UserName, deviceId, deviceName, tag.Id, tag.Name, value, success, readBack,
-                message, Math.Max(watch.ElapsedMilliseconds, 1), sourceText ?? source);
+                message, Math.Max(watch.ElapsedMilliseconds, 1), sourceText ?? source,
+                configVersion, configContentHash, authorization.Id, authorization.AuthorizedBy,
+                true, confirmedBy, note);
+
+        async Task<ProjectAcceptanceWriteTestReport> CompleteAsync(ProjectAcceptanceWriteTestReport report, CancellationToken token)
+        {
+            await StoreWriteTestAsync(report, token);
+            await MarkAuthorizationConsumedAsync(authorization.Id, actor.UserName, report.Id, token);
+            return report;
+        }
 
         var check = await _commands.CheckAndGrantAsync(tagId, value, actor, ct);
         if (check is null)
@@ -303,25 +575,28 @@ public sealed partial class ProjectAcceptanceService
         if (check.Refusals.Count > 0)
         {
             var refused = Finish(false, null, string.Join("；", check.Refusals));
-            await StoreWriteTestAsync(refused, ct);
-            return refused;
+            return await CompleteAsync(refused, ct);
         }
         if (check.DualApproval)
         {
             var dual = Finish(false, null, "该测点要求双人复核，不能通过独立写入测试直接下发，请使用控制页正式流程");
-            await StoreWriteTestAsync(dual, ct);
-            return dual;
+            return await CompleteAsync(dual, ct);
         }
 
         var result = await _commands.SubmitAsync(new ControlSubmission(
             tagId, value, actor, ControlOrigin.Operator, source, Confirmed: true, RequestId: Guid.NewGuid()), ct);
         var report = Finish(result.Success, result.ReadBack, string.IsNullOrWhiteSpace(result.Message)
             ? (result.Success ? "写入测试成功" : "写入测试失败") : result.Message);
-        await StoreWriteTestAsync(report, ct);
-        return report;
+        return await CompleteAsync(report, ct);
     }
 
     public async Task<IReadOnlyList<ProjectAcceptanceWriteTestReport>> ListWriteTestsAsync(int limit = 20)
+    {
+        var items = await ReadAllWriteTestsAsync(CancellationToken.None);
+        return items.OrderByDescending(item => item.CheckedTs).Take(Math.Clamp(limit, 1, 200)).ToList();
+    }
+
+    private async Task<List<ProjectAcceptanceWriteTestReport>> ReadAllWriteTestsAsync(CancellationToken ct)
     {
         EnsureRoot();
         if (!Directory.Exists(WriteTestsRoot)) return [];
@@ -330,7 +605,7 @@ public sealed partial class ProjectAcceptanceService
         {
             try
             {
-                var stored = JsonSerializer.Deserialize<ProjectAcceptanceWriteTestStored>(await File.ReadAllTextAsync(file), Json);
+                var stored = JsonSerializer.Deserialize<ProjectAcceptanceWriteTestStored>(await File.ReadAllTextAsync(file, ct), Json);
                 if (stored?.Report is { } report && !string.IsNullOrWhiteSpace(report.Id)) items.Add(report);
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -338,7 +613,7 @@ public sealed partial class ProjectAcceptanceService
                 _logger?.LogWarning(ex, "跳过无法读取的写入测试记录 {File}", file);
             }
         }
-        return items.OrderByDescending(item => item.CheckedTs).Take(Math.Clamp(limit, 1, 200)).ToList();
+        return items;
     }
 
     private async Task StoreWriteTestAsync(ProjectAcceptanceWriteTestReport report, CancellationToken ct)
@@ -466,7 +741,10 @@ public sealed partial class ProjectAcceptanceService
         report.CheckedTs, report.CheckedBy, report.SnapshotHash, report.ResultHash,
         report.Summary.Status, report.Summary.ResultText, report.Summary.Passed, report.Summary.Warnings,
         report.Summary.Failed, report.Summary.Errors, report.Summary.WarningFindings,
-        report.PreviousReportId, report.RecheckedRuleKeys);
+        report.PreviousReportId, report.RecheckedRuleKeys,
+        string.IsNullOrWhiteSpace(report.Phase) ? PhaseFat : report.Phase,
+        report.Summary.NotExecuted, report.Summary.NotApplicable,
+        report.Summary.DeviceActionsFailed + report.Summary.DeviceActionsNotExecuted);
 
     // -----------------------------------------------------------------------
     // 快照捕获
@@ -493,9 +771,10 @@ public sealed partial class ProjectAcceptanceService
         var assignments = await db.UserRoleAssignments.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
         var areas = await db.Areas.AsNoTracking().OrderBy(item => item.Id).ToListAsync(ct);
         var latestConfigVersion = await db.ConfigVersions.AsNoTracking().OrderByDescending(item => item.Id)
-            .Select(item => new { item.Id }).FirstOrDefaultAsync(ct);
+            .Select(item => new { item.Id, item.ContentSha256 }).FirstOrDefaultAsync(ct);
 
         var configVersion = latestConfigVersion is null ? ConfigVersionEmpty : $"v{latestConfigVersion.Id}";
+        var configContentHash = latestConfigVersion?.ContentSha256 ?? "";
         var tagNames = tags.ToDictionary(tag => tag.Id, tag => tag.Name);
         var deviceNames = devices.ToDictionary(device => device.Id, device => device.Name);
         var channelMap = channels.ToDictionary(channel => channel.Id);
@@ -678,6 +957,7 @@ public sealed partial class ProjectAcceptanceService
         var diag = _historyWriter.Diagnostics();
         var spoolPending = _historySpool.DescribePending();
         var lossWindows = _historyLossLog.DetailedSnapshot();
+        var lossSummary = _historyLossLog.Summary();
         var historyRoot = Path.GetFullPath(settings.HistoryRoot);
         string[] historyDbFiles = Directory.Exists(historyRoot)
             ? Directory.GetFiles(historyRoot, "*.db", SearchOption.TopDirectoryOnly) : [];
@@ -694,6 +974,11 @@ public sealed partial class ProjectAcceptanceService
             PendingSpoolRecords = diag.PendingSpoolRecords,
             PendingSpoolBytes = diag.PendingSpoolBytes,
             LostRecords = diag.Lost,
+            ActualLostSamples = lossSummary.ActualLostSamples,
+            DiagnosticEvents = lossSummary.DiagnosticEvents,
+            EstimatedRangeWindows = lossSummary.EstimatedRangeWindows,
+            RecoveryPendingWindows = lossSummary.RecoveryPendingWindows,
+            RecoveryCompletedWindows = lossSummary.RecoveryCompletedWindows,
             DbWriteFailures = diag.DbWriteFailures,
             SpoolWriteFailures = diag.SpoolWriteFailures,
             SpoolDroppedBatches = diag.SpoolDroppedBatches,
@@ -710,9 +995,39 @@ public sealed partial class ProjectAcceptanceService
             LossWindows = lossWindows.Select(window => new AcceptanceHistoryLossWindow
             {
                 Kind = window.Kind.ToString(), TagId = window.TagId, From = window.From, To = window.To,
-                Detail = window.Detail, Count = window.Count
+                Detail = window.Detail, Count = window.Count,
+                DeviceId = window.DeviceId, EventId = window.EventId,
+                RangeConfidence = window.RangeConfidence.ToString(),
+                RecoveryStatus = window.RecoveryStatus.ToString(),
+                EventCount = window.EventCount, RecoveredTs = window.RecoveredTs
             }).ToList()
         };
+
+        // 只读历史查询探针：验证查询链路可用并记录耗时，不写任何数据。
+        var probeTag = tags.FirstOrDefault(tag => tag.Kind == TagKind.Physical);
+        history.QueryTimeoutSeconds = settings.HistoryQueryTimeoutSeconds;
+        if (probeTag is not null)
+        {
+            history.QueryProbeTagId = probeTag.Id;
+            var probeWatch = Stopwatch.StartNew();
+            try
+            {
+                var queryResult = await _historyQuery.QueryAsync([probeTag.Id], now - 24L * 3600 * 1000, now, ct);
+                history.QueryProbePoints = queryResult.Series.Sum(series => series.Points.Count);
+                history.QueryProbeOk = true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                history.QueryProbeOk = false;
+                history.QueryProbeError = ex.Message;
+            }
+            finally
+            {
+                probeWatch.Stop();
+                history.QueryProbeMs = Math.Max(probeWatch.ElapsedMilliseconds, 1);
+                history.QueryProbePerformed = true;
+            }
+        }
 
         // ---- 数据备份 ----
         var backupFiles = _backups.List().OrderByDescending(file => file.CreatedAt).ToList();
@@ -820,17 +1135,134 @@ public sealed partial class ProjectAcceptanceService
             DesktopLatestVersion = desktopOptions.LatestVersion ?? ""
         };
 
+        // ---- 测点实时质量与有效期 ----
+        var deviceById = devices.ToDictionary(device => device.Id);
+        var realtimeSnapshot = new ProjectAcceptanceRealtimeSnapshot();
+        foreach (var tag in tags.Where(tag => tag.Kind == TagKind.Physical).OrderBy(tag => tag.Id))
+        {
+            var value = _realtime.Get(tag.Id);
+            var device = tag.DeviceId is int deviceId && deviceById.TryGetValue(deviceId, out var dev) ? dev : null;
+            var staleAfter = TagFreshness.StaleAfterMs(tag, device);
+            realtimeSnapshot.Tags.Add(value is null
+                ? new AcceptanceTagSample { TagId = tag.Id, HasValue = false, StaleAfterMs = staleAfter }
+                : new AcceptanceTagSample
+                {
+                    TagId = tag.Id, HasValue = true, Quality = value.Quality.ToString(), Value = value.Value,
+                    Ts = value.Ts, Simulated = value.Simulated,
+                    Stale = now - value.Ts > staleAfter, StaleAfterMs = staleAfter
+                });
+        }
+
+        // ---- 报警运行记录（最近 200 条 + 汇总计数） ----
+        var recentAlarmEvents = await runtime.AlarmEvents.AsNoTracking()
+            .OrderByDescending(item => item.StartTs).ThenByDescending(item => item.Id).Take(200).ToListAsync(ct);
+        var alarmSnapshot = new ProjectAcceptanceAlarmSnapshot
+        {
+            TotalRules = alarmRules.Count,
+            EnabledRules = alarmRules.Count(rule => rule.Enabled && !rule.OutOfService),
+            EventsTotal = await runtime.AlarmEvents.CountAsync(ct),
+            EventsActive = await runtime.AlarmEvents.CountAsync(item => item.EndTs == null, ct),
+            EventsUnacked = await runtime.AlarmEvents.CountAsync(item => item.AckTs == null, ct),
+            EventsAcked = await runtime.AlarmEvents.CountAsync(item => item.AckTs != null, ct),
+            EventsRecovered = await runtime.AlarmEvents.CountAsync(item => item.EndTs != null, ct),
+            RecentEvents = recentAlarmEvents.Select(item => new AcceptanceAlarmEvent
+            {
+                Id = item.Id, RuleId = item.RuleId, TagId = item.TagId,
+                TagName = item.TagId is int alarmTagId && tagNames.TryGetValue(alarmTagId, out var alarmTagName)
+                    ? alarmTagName : null,
+                Level = item.Level.ToString(), Message = item.Message, StartTs = item.StartTs,
+                EndTs = item.EndTs, AckTs = item.AckTs, AckUser = item.AckUser,
+                ResponseTimeSec = item.ResponseTimeSec, Simulated = item.Simulated,
+                Shelved = item.Shelved, Suppressed = item.Suppressed
+            }).ToList()
+        };
+
+        // ---- 主备状态 ----
+        var haStatus = _ha.Status();
+        var takeovers = haStatus.Takeovers ?? [];
+        var latestTakeover = takeovers.OrderByDescending(item => item.Ts).FirstOrDefault();
+        var haSnapshot = new ProjectAcceptanceHaSnapshot
+        {
+            Enabled = haStatus.Enabled,
+            NodeId = haStatus.NodeId,
+            Role = haStatus.Role,
+            Term = haStatus.Term,
+            Generation = haStatus.Generation,
+            Witness = haStatus.Witness,
+            WitnessError = haStatus.WitnessError,
+            AutoFailover = haStatus.AutoFailover,
+            ReplicationError = haStatus.ReplicationError ?? haStatus.Replication?.LastError,
+            HistoryRowsBehind = haStatus.Replication?.HistoryRowsBehind ?? haStatus.HistoryRowsBehind,
+            RuntimeRowsBehind = haStatus.Replication?.RuntimeRowsBehind ?? haStatus.RuntimeRowsBehind,
+            ConfigAgeMs = haStatus.Replication?.ConfigAgeMs,
+            HistoryAgeMs = haStatus.Replication?.HistoryAgeMs,
+            RuntimeAgeMs = haStatus.Replication?.RuntimeAgeMs,
+            Switchovers = haStatus.Switchovers,
+            Qualified = haStatus.Qualification?.Qualified ?? !haStatus.Enabled,
+            QualificationState = haStatus.Qualification?.State ?? "",
+            QualificationReason = haStatus.Qualification?.Reason ?? "",
+            ControlAllowed = haStatus.Control?.Allowed ?? true,
+            Primary = haStatus.Control?.Primary ?? (haStatus.Role == "Primary" || !haStatus.Enabled),
+            RuntimeSessionsTrusted = haStatus.Control?.RuntimeSessionsTrusted ?? haStatus.RuntimeSessionsTrusted,
+            ControlReason = haStatus.Control?.Reason ?? "",
+            TakeoverCount = takeovers.Count,
+            LastTakeoverTs = latestTakeover?.Ts,
+            LastTakeoverReason = latestTakeover?.Reason
+        };
+
+        // ---- 数据库容量 ----
+        static long FileBytes(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
+        var databaseSnapshot = new ProjectAcceptanceDatabaseSnapshot
+        {
+            ConfigDbBytes = FileBytes(configDbPath),
+            RuntimeDbBytes = FileBytes(Path.GetFullPath(settings.RuntimeDbPath)),
+            HistoryDbBytes = history.HistoryDbBytes,
+            TotalBytes = FileBytes(configDbPath) + FileBytes(Path.GetFullPath(settings.RuntimeDbPath)) + history.HistoryDbBytes,
+            DataDiskRoot = system.DataDiskRoot,
+            DataDiskTotalBytes = system.DataDiskTotalBytes,
+            DataDiskFreeBytes = system.DataDiskFreeBytes,
+            HistoryDiskRoot = system.HistoryDiskRoot,
+            HistoryDiskTotalBytes = system.HistoryDiskTotalBytes,
+            HistoryDiskFreeBytes = system.HistoryDiskFreeBytes,
+            DiskFreeWarnGb = settings.DiskFreeWarnGb,
+            HistorySizeWarnGb = settings.HistorySizeWarnGb
+        };
+
+        // ---- 审计发件箱 ----
+        var auditState = _auditOutbox.Snapshot();
+        var auditCutoff = now - 30L * 24 * 3600 * 1000;
+        var recentControlLogs = await runtime.OperationLogs.AsNoTracking()
+            .CountAsync(item => item.Ts >= auditCutoff && (item.TargetType == "control" || item.EventPhase != null), ct);
+        var auditSnapshot = new ProjectAcceptanceAuditSnapshot
+        {
+            Available = true,
+            ConsecutiveFailures = auditState.ConsecutiveFailures,
+            LastError = auditState.LastError,
+            LastSuccessTs = auditState.LastSuccessTs,
+            LastFailureTs = auditState.LastFailureTs,
+            PendingCount = auditState.PendingCount,
+            OldestPendingTs = auditState.OldestPendingTs,
+            DeadLetterCount = auditState.DeadLetterCount,
+            RecentControlLogs = recentControlLogs
+        };
+
         return new ProjectAcceptanceSnapshot
         {
             CapturedTs = now,
             ProjectName = string.IsNullOrWhiteSpace(settings.SiteName) ? "SCADA" : settings.SiteName,
             ServerVersion = ProductVersion.Current,
             ConfigVersion = configVersion,
+            ConfigContentHash = configContentHash,
             Config = config,
             Runtime = runtimeSnapshot,
+            Realtime = realtimeSnapshot,
+            Alarms = alarmSnapshot,
             History = history,
             Backup = backup,
             Gateways = gatewaySnapshot,
+            Ha = haSnapshot,
+            Database = databaseSnapshot,
+            Audit = auditSnapshot,
             System = system,
             Versions = versions
         };

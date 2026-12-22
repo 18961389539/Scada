@@ -22,7 +22,7 @@ internal static class Program
         {
             // 数据目录不可写时仍尽量启动，由后续配置/日志错误给出提示。
         }
-        WireExceptionHandlers();
+        WireExceptionHandlers(paths);
         DesktopLogger.Info($"客户端启动：{Environment.ProcessPath}");
 
         if (ProvisionCommand.IsRequested(args)) return ProvisionCommand.Run(args, paths);
@@ -128,20 +128,38 @@ internal static class Program
         }
     }
 
-    private static void WireExceptionHandlers()
+    private static void WireExceptionHandlers(DesktopPaths paths)
     {
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) =>
         {
             DesktopLogger.Error("界面线程未处理异常", e.Exception);
+            RecordUnhandled(paths, "界面线程", e.Exception);
             Environment.Exit(ExitCodes.Crash);
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
             DesktopLogger.Error("进程未处理异常", e.ExceptionObject as Exception);
+            RecordUnhandled(paths, "进程", e.ExceptionObject as Exception);
+        };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
             DesktopLogger.Error("未观察的任务异常", e.Exception);
             e.SetObserved();
         };
+    }
+
+    /// <summary>未处理异常计数写入运行状态，供诊断清单与故障诊断包读取（写失败不能掩盖原始异常退出）。</summary>
+    private static void RecordUnhandled(DesktopPaths paths, string source, Exception? exception)
+    {
+        try
+        {
+            var detail = exception is null ? source : $"{source}：{exception.GetType().Name}：{exception.Message}";
+            DesktopStabilityLedger.RecordUnhandledException(paths, detail);
+        }
+        catch
+        {
+            // 诊断写入失败不影响异常退出路径。
+        }
     }
 }

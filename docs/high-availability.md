@@ -45,6 +45,62 @@
 
 结果未知的本机控制命令只能由授权人员逐条核对：`POST /api/ha/takeover-review/commands/{id}/verify`，请求体 `{ "result": "not_executed" | "executed" | "unresolved", "note": "..." }`。除全局系统权限外，还需要该命令所属测点区域的控制权限（测点已不存在时要求全局控制权限）。核对只在运行库 `OperationLog` 追加一条记录（`Action=接管核对：确认未知控制命令`），命令状态保持 `Unknown`，不重发、不改变命令号、不续跑；`executed`/`not_executed` 将该命令从未决列表排除并计入 `verifiedCommands`，`unresolved` 只追加核对经过、命令继续留在未决列表；已确认的命令再次提交返回 409。该操作没有批量接口。
 
+## 接管后的完整性核对
+
+评审项 15：每次升主后在置为主机之前记录最后同步位置并采集接管前基线，随后自动运行一次只读完整性核对，按 7 个业务模块产出差异报告、可能丢失的数据窗口，并提供独立的人工核实工作台。核对不修改业务数据，也不续跑或重发任何控制命令。
+
+### 接管前基线与自动检查任务
+
+- `HaCoordinator.PromoteAsync` 在追加接管记录（`StateDir/takeover-log.json`，含 `lastConfigSyncTs`/`lastHistorySyncTs`/`lastRuntimeSyncTs`/`historyRowsBehind`/`runtimeRowsBehind`/`configSha`/`syncCursors`/`gapFromTs`/`gapToTs`）之后、置 `_primary = true` 之前调用 `TakeoverIntegrityService.CreateTaskAsync`，把最后同步位置与 7 个模块的接管前快照固化为 `pending` 任务；单个模块基线采集失败只记入 `baseline.captureErrors`，不阻塞接管。
+- 历史基线除游标（`file|table` → 最大 rowid）外，还通过 `SqliteHistoryReplica.Position` 按与历史复制相同的列顺序和文本化规则，对游标 `≤ through` 的最后 200 行计算 SHA-256 尾部摘要（`tailHash`/`tailRows`），用于发现接管前后“同游标位置但内容被改写”的差异；`HistoryValueRewrite` 表按改写后的当前行状态取摘要。
+- `TakeoverIntegrityWorker` 每秒检查待执行任务，等待 1.5 秒让接管后写入落稳后调用 `RunPendingAsync`；失败记录 `status=failed` 与 `error`，可手动重试。报告持久化在 `StateDir/takeover-integrity.json`（保留最近 50 条，原子替换写入）。
+- 对启用该功能之前的历史接管记录，`ListReports` 用 `not_recorded` 占位报告补齐（仅含接管记录与可能丢失窗口，`modules` 为空、`baseline` 为空）。因此**每个接管事件都有可查询的完整报告条目**。
+
+### 七模块核对内容
+
+| 模块 | 核对内容（接管前基线 vs 接管后观测） |
+|---|---|
+| 配置 `config` | 配置快照 SHA、`ConfigVersions` 最新版本号/条目数/校验值与接管前变化，版本回退或内容被改写记为差异 |
+| 历史 `history` | 各游标 `file\|table` 覆盖是否达到游标（缺失数据库/表/行即报缺口）、尾部行数与 SHA-256 摘要、缺口日志窗口、未回放暂存、接管窗口 `history:gap` |
+| 报警 `alarms` | 活动报警数量与逐条 ID、确认状态、活动/已确认数量变化，活动报警丢失、被结束、确认状态回退均列出 |
+| 控制 `control` | 未完成与 `Unknown` 状态命令、顺控运行/中断记录、未释放点动租约；`Unknown` 命令仅列出并要求人工核实，绝不自动续跑 |
+| 配方 `recipes` | 配方当前版本与发布版本、缺失/回退/发布丢失、配方摘要、下发中 `RecipeDownloads` 变为中断/失败/滞留或补完 |
+| 生产批次 `batches` | 批次总数与数量合计（合格/报废/返工/待检）、跟踪中批次（`Starting`/`Running`/`NeedsConfirmation`）状态与数量变化 |
+| 网关 `gateways` | 网关数量与缺失、数据流更换/缺失、`ReceivedThrough`/`ProcessedThrough` 回退、收件箱死信增加 |
+
+每个模块输出 `{ module, status(match|diff|review|info|error), summary, facts[] }`，`facts` 每行携带 `key/label/baseline/current/status/detail` 证据；`diffs[]` 只列需要关注的差异项，字段 `{ key, module, title, detail, baseline, current, severity(diff|review), needsReview }`。例：`config:version`、`config:sha`、`history:cursor:{file}|{table}`、`history:gap`、`alarms:missing:{id}`、`alarms:ack:{id}`、`control:unknown:{id}`、`control:unknown-changed:{id}`、`control:unfinished:{id}`、`control:sequence:{id}`、`recipes:version:{id}`、`recipes:download:{id}`、`batches:quantity:{id}`、`batches:status:{id}`、`gateways:stream:{gatewayId}:{streamId}`。
+
+### 可能丢失的数据窗口
+
+报告的 `gap` 字段为 `{ from, to, lastHistorySyncTs, lastRuntimeSyncTs, open, sources[] }`：`from/to` 取接管记录的 `gapFromTs`/`gapToTs`（`gapToTs` 为空且 `open=true` 表示新主机尚未发生首次业务写入、窗口仍在持续）；`sources` 汇总造成窗口的来源（历史/运行库落后、缺口日志 `history-loss.jsonl`、未回放暂存 `_spool/`、历史游标缺失、接管记录窗口）。核对结果同时以 `history:gap` 差异项呈现，工作台顶部与报告均明确展示，不把估算窗口伪装成精确丢失条数。
+
+### API 与独立工作台
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/ha/takeover-integrity` | 列出全部接管核对报告（新的在前；历史接管以 `not_recorded` 占位） |
+| `GET /api/ha/takeover-integrity/{id}` | 获取单个接管事件的完整报告，不存在返回 404 |
+| `POST /api/ha/takeover-integrity/{id}/run` | 仅当前持租约主机可执行（否则 409）；按当前数据重新做一次只读核对并更新报告，无基线返回 409 |
+| `POST /api/ha/takeover-integrity/{id}/review` | 仅主机可提交；请求体 `{ "itemKey": "...", "result": "confirmed" \| "issue" \| "ignored", "note": "..." }`，追加人工核实记录 `reviews[]` 并在运行库 `OperationLog` 写入审计（`Action=接管核对：人工核实完整性项`，`TargetType=HaTakeoverIntegrity`，`TargetId={takeoverId}:{itemKey}`）；非主机返回 409 |
+
+以上接口均要求全局系统权限（`global-system`）。前端独立工作台为 `/ops/takeover-integrity`（侧栏「系统 → 接管完整性核对」，运维页工具栏也有入口）：左侧接管事件列表（接管节点/时间/状态/人工核实进度/摘要），右侧选中报告的摘要、可能丢失窗口、七模块折叠明细（基线/当前值/结论/说明）、差异项与人工核实对话框（`confirmed` 已确认、`issue` 存在问题、`ignored` 已忽略，必填备注）；存在 `pending`/`running` 报告时每 5 秒轮询刷新。人工核实结果中 `confirmed`/`ignored` 视为已闭环，`issue` 仍计为待核实。
+
+健康贡献项 `ha_takeover_integrity`：最近一次报告失败、尚未完成（`pending`/`running`），或存在尚未闭环（未经 `confirmed`/`ignored` 核实）的差异项时给出警告，提示到工作台逐项核实。
+
+### 未知控制命令与验收标准对照
+
+未知控制命令的核对接口（`POST /api/ha/takeover-review/commands/{id}/verify`）保持不变；完整性核对只读取 `LocalControlCommands` 并在报告中列出 `control:unknown:{id}` 待核实项，**不改变命令状态、不重发、不续跑、不改变命令号**。同一控制命令不会因切换重复执行。
+
+| 验收标准 | 实现与验证 |
+|---|---|
+| 连续执行 100 次主备故障切换，无双主写入 | 单写者由租约（含时钟偏差）与见证仲裁保证，写入口统一校验 `ha.IsActive` 与租约持有；`HaTakeoverSimulationTests`/`HaClusterTests` 在每次切换与分区恢复后断言无 `dualPrimary`、备机写请求 503 |
+| 主机异常断电后，备机按照租约规则接管 | 租约过期后自动接管（`reasonKind=lease_expired`），双机模拟验收覆盖 |
+| 同一控制命令不会因为切换重复执行 | 未完成命令收口为 `Unknown` 不自动重发；完整性核对只读列出未知命令；`TakeoverIntegrityTests` 断言核对前后命令状态不变 |
+| 接管后明确列出可能丢失的数据窗口 | 接管记录 `gapFromTs`/`gapToTs` + 报告 `gap` + `history:gap` 差异项；`TakeoverIntegrityTests` 验证窗口与游标缺口被列出 |
+| 原主机恢复后能够重新同步 | 原主机重启回到备机并继续复制配置/历史/运行库，双机模拟验收覆盖 |
+| 见证不可用时不会出现两个可写主机 | 读不到租约时不自动接管，双方均拒绝写入（503）且均为 `Standby`，双机模拟验收覆盖 |
+| 所有接管事件具备可查询的完整报告 | `StateDir/takeover-integrity.json` 持久化、`GET /api/ha/takeover-integrity` 列出（历史接管以 `not_recorded` 占位）、工作台可查 |
+
 ### 双机模拟验收
 
 `HaTakeoverSimulationTests` 与 `HaClusterTests` 用两个独立进程 + 共享仲裁目录覆盖：
@@ -58,6 +114,7 @@
 | 新主机首次写入 | 首次业务表写入后接管记录补上 `firstWriteTs`，`gapToTs` 闭合到该时间 |
 | 部署预检 | `/api/ha/preflight` 返回各检查项与 `ready` |
 | 不续跑未知操作 | 未知命令核对只追加 `OperationLog`，命令状态保持 `Unknown` |
+| 接管后完整性核对 | 自动生成报告：`status=completed`、7 个模块齐全、`gap.from > 0`，`history:gap` 可人工核实且结果持久化到 `reviews[]` |
 
 ## 完整备份中的报表归档
 

@@ -217,6 +217,25 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
         }
     }
 
+    /// <summary>
+    /// 轻量网络连通性探测：读取匿名站点信息，3 秒超时。只判断能否到达服务端，任何失败都返回 false，
+    /// 不抛异常、不影响正在进行的登录/心跳请求。
+    /// </summary>
+    public async Task<bool> ProbeAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            using var response = await _http.GetAsync("api/auth/site-info", HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>匿名读取 HA 角色；不可达时返回 null，由调用方按“未知”处理。</summary>
     public async Task<HaRoleInfo?> GetHaRoleAsync(CancellationToken cancellationToken = default)
     {

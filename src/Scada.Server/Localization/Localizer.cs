@@ -31,14 +31,14 @@ public static class Localizer
         if (locale != EnUs || string.IsNullOrEmpty(text) || !HasHan(text)) return text;
         var table = Table.Value;
         if (table.Exact.TryGetValue(text, out var exact)) return exact;
+        // 前缀比通用占位模板更具体（如“预检查未通过，未下发任何参数：……”不应被 {0}：{1} 抢先拆分）。
+        foreach (var (zh, en) in table.Prefixes)
+            if (text.StartsWith(zh, StringComparison.Ordinal)) return en + T(text[zh.Length..], locale);
         foreach (var (pattern, en) in table.Patterns)
         {
             var m = pattern.Match(text);
             if (m.Success) return Regex.Replace(en, @"\{(\d+)\}", x => int.TryParse(x.Groups[1].Value, out var i) && i + 1 < m.Groups.Count ? T(m.Groups[i + 1].Value, locale) : x.Value);
         }
-        // 前缀 + 动态细节（如“预检查未通过，未下发任何参数：……”）
-        foreach (var (zh, en) in table.Prefixes)
-            if (text.StartsWith(zh, StringComparison.Ordinal)) return en + T(text[zh.Length..], locale);
         // 多条提示以分号拼接时逐段翻译
         foreach (var sep in new[] { "；", "; " })
             if (text.Contains(sep)) return string.Join("; ", text.Split(sep).Select(x => T(x, locale)));

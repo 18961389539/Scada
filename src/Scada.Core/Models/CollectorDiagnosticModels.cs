@@ -1,4 +1,5 @@
 using System.Globalization;
+using Scada.Core.Acquisition;
 using Scada.Core.Enums;
 
 namespace Scada.Core.Models;
@@ -30,12 +31,41 @@ public sealed record CollectorDiagnosticMetrics(long ConnectAttempts, long Conne
     string? LastFailure, long CommandsSucceeded, long CommandsFailed, long CommandsExpired, long CommandsRejected,
     long? LastCommandTs, double LastPollMs, double WindowAvgMs, double WindowMaxMs, double WindowP95Ms, int WindowSamples,
     CollectorErrorCounts? Errors = null, CollectorErrorKind LastErrorKind = CollectorErrorKind.None, CollectorStageMetrics? Stages = null);
+/// <summary>
+/// 单个采集档位（ScanCadence 车道）的实测统计：目标周期与等级、实际采集周期（相邻两次成功采集的间隔）、
+/// 通信耗时与超时次数。ActualInterval 在被失败/断线打断后会重新起算，不把停机空档算成采集周期。
+/// </summary>
+public sealed record CollectorScanLaneStats(
+    int TargetIntervalMs,
+    AcquisitionLevel Level,
+    double ActualIntervalAvgMs,
+    double ActualIntervalP95Ms,
+    double CommAvgMs,
+    double CommP95Ms,
+    long Successes,
+    long Timeouts,
+    long Failures,
+    int EffectiveIntervalMs = 0,
+    int ThrottleFactor = 1);
+
+/// <summary>
+/// 采集器的自适应调度状态：连续失败退避、慢设备隔离（降速倍数）与隔离原因。
+/// 这些值直接由采集循环产生，现场不必靠日志猜设备是否被限速。
+/// </summary>
+public sealed record CollectorAdaptiveState(
+    int ThrottleFactor,
+    bool Isolated,
+    string? Reason,
+    int ReconnectBackoffMs,
+    long? NextConnectTs);
+
 public sealed record CollectorDeviceDiagnostics(int DeviceId, string Name, string Protocol, string Connection, string State,
     string Operation, int? OperationTagId, string? CurrentError, bool Enabled, bool ConfigurationPending, int ConfigVersion,
     long CapturedTs, long StartedTs, int PollIntervalMs, int TimeoutMs, long StaleAfterMs, int PendingCommands,
     int PointCount, CollectorQualityCounts Quality, CollectorDiagnosticMetrics Metrics, IReadOnlyList<CollectorReadGroup> ReadGroups,
     IReadOnlyList<CollectorTagDiagnostic> Points, IReadOnlyList<CollectorDiagnosticEvent> Events, IReadOnlyList<CollectorPollSample> Samples, int? GatewayId = null, string? ConfigurationRevision = null,
-    DeviceErrorCause CurrentErrorCause = DeviceErrorCause.None);
+    DeviceErrorCause CurrentErrorCause = DeviceErrorCause.None, IReadOnlyList<CollectorScanLaneStats>? ScanLanes = null,
+    CollectorAdaptiveState? Adaptive = null, AcquisitionLoadForecast? LoadForecast = null);
 
 public sealed record CollectorDiagnosticQuery(int Page = 1, int PageSize = 100, string? Search = null, TagQuality? Quality = null, bool StaleOnly = false);
 public sealed record CollectorDiagnosticPage(CollectorDeviceDiagnostics Diagnostics, int Total, int Page, int PageSize);

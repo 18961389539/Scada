@@ -231,7 +231,9 @@ public static class SystemHealthOverviewServiceCollectionExtensions
             sp.GetService<AlarmEngine>()));
         services.AddSingleton<ISystemHealthProbe, NotificationsHealthProbe>();
         services.AddSingleton<ISystemHealthProbe, ControlHealthProbe>();
-        services.AddSingleton<ISystemHealthProbe, AuditHealthProbe>();
+        services.AddSingleton<ISystemHealthProbe>(sp => new AuditHealthProbe(
+            sp.GetRequiredService<AuditOutboxHealthState>(),
+            sp.GetService<Scada.Engine.Control.ControlAuditService>()));
         services.AddSingleton<ISystemHealthProbe, GatewayHealthProbe>();
         services.AddSingleton<SystemHealthOverviewService>();
         return services;

@@ -35,6 +35,8 @@ public sealed class ProjectPackage
     public bool Partial { get; set; }
     public Dictionary<string, List<ProjectItem>> Sections { get; set; } = new();
     public List<ProjectItem> Section(string name) => Sections.TryGetValue(name, out var list) ? list : Sections[name] = [];
+    // 旧版本工程包/旧快照加载时自动完成的兼容升级（不参与序列化与内容哈希）。
+    [JsonIgnore] public List<string> CompatibilityUpgrades { get; } = [];
 }
 
 public static class ProjectFormat
@@ -101,6 +103,7 @@ public static class ProjectFormat
     public static void UpgradeLegacyRules(ProjectPackage package, IReadOnlyDictionary<string, string> currentLegacyKeys)
     {
         var rules = package.Section("alarmRules");
+        var upgraded = 0;
         for (var i = 0; i < rules.Count; i++)
         {
             var item = rules[i];
@@ -108,7 +111,10 @@ public static class ProjectFormat
             var legacy = LegacyRuleKey(item.Data, item.Key);
             item.Data["key"] = currentLegacyKeys.GetValueOrDefault(legacy) ?? $"legacy-{item.Data["type"]?.GetValue<string>()?.ToLowerInvariant()}-{Ordinal(item.Key)}";
             item.Key = KeyOf("alarmRules", item.Data);
+            upgraded++;
         }
+        if (upgraded > 0 && !package.CompatibilityUpgrades.Any(x => x.Contains("报警规则", StringComparison.Ordinal)))
+            package.CompatibilityUpgrades.Add($"旧版报警规则（无稳定键）已自动补全 {upgraded} 条稳定键");
         var dup = rules.GroupBy(x => x.Key).FirstOrDefault(g => g.Count() > 1);
         if (dup is not null) throw new ProjectException($"报警规则 键重复：{dup.Key}");
     }
@@ -125,22 +131,68 @@ public static class ProjectFormat
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToJsonString())));
     }
 
+    // 原始内容哈希：不做任何旧格式升级，用于校验版本快照自保存以来内容没有被篡改/损坏。
+    // 旧版本快照保存时也是按原始内容算的哈希，所以旧格式版本仍能通过完整性校验。
+    public static string? RawContentHash(string json)
+    {
+        try
+        {
+            var package = JsonSerializer.Deserialize<ProjectPackage>(json, Json);
+            return package is null ? null : ContentHash(package);
+        }
+        catch (JsonException) { return null; }
+    }
+
     public static Dictionary<string, int> Summary(ProjectPackage package) => Sections.ToDictionary(x => x, x => package.Section(x).Count);
 
     public static ProjectPackage Parse(string json)
     {
         ProjectPackage? package;
-        try { package = JsonSerializer.Deserialize<ProjectPackage>(json, Json); }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw new ProjectException("工程包格式无效：根节点必须是对象");
+            var hasFormat = root.TryGetProperty("format", out var formatElement) || root.TryGetProperty("Format", out formatElement);
+            var rawFormat = 1;
+            if (hasFormat)
+            {
+                if (formatElement.ValueKind != JsonValueKind.Number || !formatElement.TryGetInt32(out rawFormat))
+                    throw new ProjectException("工程包格式无效：format 必须是数字");
+                if (rawFormat is not (0 or 1))
+                    throw new ProjectException($"工程包版本不受支持（format={rawFormat}，当前程序支持 format=1）");
+            }
+            package = JsonSerializer.Deserialize<ProjectPackage>(json, Json);
+            if (package is null) throw new ProjectException("工程包格式无效：内容为空");
+            package.Format = 1;
+            // 旧版工程包没有 format 或写 0：按 format=1 兼容加载；缺少的新分区随后由 Section() 自动补空列表。
+            if (!hasFormat || rawFormat == 0)
+                package.CompatibilityUpgrades.Add(hasFormat ? "旧版工程包 format=0 已按 format=1 自动兼容" : "旧版工程包缺少 format，已按 format=1 自动兼容");
+        }
         catch (JsonException ex) { throw new ProjectException($"工程包格式无效：{ex.Message}"); }
-        if (package is null || package.Format != 1) throw new ProjectException("工程包版本不受支持（需要 format=1）");
+        package.Sections ??= new Dictionary<string, List<ProjectItem>>();
         foreach (var name in package.Sections.Keys) if (!Sections.Contains(name)) throw new ProjectException($"未知分区：{name}");
+        var legacyLayouts = 0;
         foreach (var section in Sections)
         {
             var items = package.Section(section);
-            foreach (var item in items) if (item.Data is null) throw new ProjectException($"{SectionLabels[section]} {item.Key} 缺少内容");
+            for (var i = items.Count - 1; i >= 0; i--) if (items[i] is null) items.RemoveAt(i);
+            foreach (var item in items)
+            {
+                item.Key ??= "";
+                if (item.Data is null) throw new ProjectException($"{SectionLabels[section]} {item.Key} 缺少内容");
+                // 旧版运行布局只有 document：统一升级成 draft/published，原行为保持不变。
+                if (section == "hmiLayouts" && !item.Data.ContainsKey("draft") && item.Data.ContainsKey("document"))
+                {
+                    item.Data = LayoutData(item.Data);
+                    legacyLayouts++;
+                }
+            }
             var dup = items.GroupBy(x => x.Key).FirstOrDefault(g => g.Count() > 1);
             if (dup is not null) throw new ProjectException($"{SectionLabels[section]} 键重复：{dup.Key}");
         }
+        if (legacyLayouts > 0)
+            package.CompatibilityUpgrades.Add($"旧版运行布局 document 已自动升级为草稿/发布结构（{legacyLayouts} 项）");
         return package;
     }
 }

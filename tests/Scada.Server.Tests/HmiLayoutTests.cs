@@ -11,7 +11,11 @@ public sealed class HmiLayoutTests : IClassFixture<HmiLayoutTests.LayoutSite>
 {
     public sealed class LayoutSite : ControlTests.ControlSite
     {
-        protected override void ConfigureSettings(IWebHostBuilder b) => b.UseSetting("Scada:ControlRequireConfirmByDefault", "false");
+        protected override void ConfigureSettings(IWebHostBuilder b)
+        {
+            base.ConfigureSettings(b);
+            b.UseSetting("Scada:ControlRequireConfirmByDefault", "false");
+        }
     }
 
     private readonly LayoutSite _site;

@@ -1,0 +1,173 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}真空度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}真空度",
+      "description": "真空度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+0}}",
+      "dataType": "Float",
+      "unit": "kPa",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.05,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}流量",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}流量",
+      "description": "流量",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+2}}",
+      "dataType": "Float",
+      "unit": "L/min",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}功率",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}功率",
+      "description": "功率",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+4}}",
+      "dataType": "Float",
+      "unit": "W",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.25,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 500
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}电流",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}电流",
+      "description": "电流",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+6}}",
+      "dataType": "Float",
+      "unit": "A",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}温度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}温度",
+      "description": "温度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+8}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}测试状态",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}测试状态",
+      "description": "测试状态",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+10}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0025,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 5
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}判定结果",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}判定结果",
+      "description": "判定结果",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+12}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}真空度设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}真空度设定",
+      "description": "真空度设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+14}}",
+      "dataType": "Float",
+      "unit": "kPa",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.05,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}流量设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}流量设定",
+      "description": "流量设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+16}}",
+      "dataType": "Float",
+      "unit": "L/min",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  }
+]

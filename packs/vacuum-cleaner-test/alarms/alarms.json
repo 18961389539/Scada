@@ -1,0 +1,68 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}真空度|vacuumLow",
+    "areas": [],
+    "data": {
+      "key": "vacuumLow",
+      "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+      "type": "Low",
+      "threshold": 12,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "真空度低于合格下限",
+      "messageEn": "真空度 低于合格下限",
+      "cause": "真空度超出工艺允许范围",
+      "action": "检查真空度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}输入功率|powerHigh",
+    "areas": [],
+    "data": {
+      "key": "powerHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}输入功率",
+      "type": "High",
+      "threshold": 1600,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "输入功率高于额定功率",
+      "messageEn": "输入功率 高于额定功率",
+      "cause": "输入功率超出工艺允许范围",
+      "action": "检查输入功率相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}噪声|noiseHigh",
+    "areas": [],
+    "data": {
+      "key": "noiseHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}噪声",
+      "type": "High",
+      "threshold": 85,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "噪声高于限值",
+      "messageEn": "噪声 高于限值",
+      "cause": "噪声超出工艺允许范围",
+      "action": "检查噪声相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

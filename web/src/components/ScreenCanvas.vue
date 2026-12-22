@@ -337,7 +337,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useNowTicker } from '../composables/useNowTicker'
 import { Check, Position } from '@element-plus/icons-vue'
@@ -354,9 +354,15 @@ import { tr } from '../i18n'
 import { alarmMessage } from '../utils'
 import { isSampleStale } from './sampleFreshness'
 import type { CommandFeedbackState } from './commandFeedback'
-const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[]; lockouts?: Record<number, { kind: string; reason: string; placedBy?: string }[]> }>(),
-  { values: () => ({}), sampleMaxAge: () => ({}), history: () => ({}), alarmEvents: () => [], alarmUnavailable: false, alarmLimited: false, historyUnavailable: false, oeeUnavailable: false, tagMeta: () => ({}), oee: () => ({}), editing: false, zoom: 1, viewport: null, selectedIds: () => [], library: () => [], libraryFailed: false, busyNodeIds: () => [], highlightTagIds: () => [], commandFeedback: () => ({}), recipeTemplates: () => [], recipes: () => [], replayAt: null, preview: false })
+const props = withDefaults(defineProps<{ document: ScreenDocument; values?: Record<number, TagValue>; sampleMaxAge?: Record<number, number>; history?: Record<number, HistoryPoint[]>; alarmEvents?: AlarmEvent[]; alarmUnavailable?: boolean; alarmLimited?: boolean; historyUnavailable?: boolean; oeeUnavailable?: boolean; tagMeta?: Record<number, { name: string; unit: string }>; oee?: Record<number, OeeKpi>; editing?: boolean; zoom?: number; viewport?: { x: number; y: number; width: number; height: number } | null; selectedIds?: string[]; selectionBox?: ScreenRect | null; guides?: { vertical: number[]; horizontal: number[] } | null; library?: LibraryItem[]; libraryFailed?: boolean; canCommand?: (tagId: number | null) => boolean; controlBusy?: boolean; busyNodeIds?: string[]; commandFeedback?: Record<string, { state: CommandFeedbackState | 'pending' | 'ok'; text: string }>; recipeTemplates?: RecipeTemplate[]; recipes?: Recipe[]; canRecipe?: (templateId: number) => boolean; replayAt?: number | null; preview?: boolean; highlightTagIds?: number[]; lockouts?: Record<number, { kind: string; reason: string; placedBy?: string }[]>; renderTick?: number; onRenderCost?: (ms: number) => void }>(),
+  { values: () => ({}), sampleMaxAge: () => ({}), history: () => ({}), alarmEvents: () => [], alarmUnavailable: false, alarmLimited: false, historyUnavailable: false, oeeUnavailable: false, tagMeta: () => ({}), oee: () => ({}), editing: false, zoom: 1, viewport: null, selectedIds: () => [], library: () => [], libraryFailed: false, busyNodeIds: () => [], highlightTagIds: () => [], commandFeedback: () => ({}), recipeTemplates: () => [], recipes: () => [], replayAt: null, preview: false, renderTick: 0 })
 const { locale } = useI18n()
+// 实测刷新耗时：值批次写入后到本帧 DOM 补丁完成的时间，供画面性能分析显示（只统计有回调时）。
+watch(() => props.renderTick, () => {
+  if (!props.onRenderCost || typeof performance === 'undefined') return
+  const started = performance.now()
+  void nextTick(() => props.onRenderCost?.(Math.round((performance.now() - started) * 100) / 100))
+}, { flush: 'sync' })
 const nodes = computed(() => {
   const expanded = expandNodes(props.document.nodes, props.library)
   const width = props.viewport?.width ?? props.document.width * props.zoom

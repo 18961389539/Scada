@@ -64,6 +64,14 @@ public sealed class HistoryWriterService : BackgroundService
     private long _gapMarkFrom;
     private long _gapMarkTo;
     private int _gapMarkCount;
+    private long _eventSequence;
+    private string? _sampleRejectEventId;
+    private long _sampleRejectEventAt;
+    private string? _gapMarkerRejectEventId;
+    private long _gapMarkerRejectEventAt;
+    private string? _spoolDropEventId;
+    private long _spoolDropEventAt;
+    private string? _dbOutageEventId;
     private bool _spoolFailed;
     private long _spoolWarningAt;
 
@@ -470,7 +478,18 @@ public sealed class HistoryWriterService : BackgroundService
         var now = _clock();
         if (Interlocked.Read(ref _degradedSinceMs) == 0) Interlocked.Exchange(ref _degradedSinceMs, now);
         if (!_pendingLosses.TryGetValue(reason, out var bucket))
-            _pendingLosses[reason] = bucket = new LossBucket { Reason = reason };
+        {
+            _pendingLosses[reason] = bucket = new LossBucket
+            {
+                Reason = reason, TagId = tagId, DeviceId = DeviceIdFor(tagId)
+            };
+        }
+        else if (bucket.TagId != tagId)
+        {
+            // 同一原因涉及多个测点时合并为全局窗口，不把某个测点误标成整段时间的归属。
+            bucket.TagId = null;
+            bucket.DeviceId = null;
+        }
         if (ts < bucket.From) bucket.From = ts;
         if (ts > bucket.To) bucket.To = ts;
         bucket.Count++;
@@ -484,11 +503,16 @@ public sealed class HistoryWriterService : BackgroundService
             _lossLog?.RetryPersist();
             return;
         }
+        var now = _clock();
+        var eventId = ActiveEventId(ref _spoolDropEventId, ref _spoolDropEventAt, "spool-dropped", now, 60_000);
         foreach (var bucket in _pendingLosses.Values)
         {
             if (bucket.Count == 0) continue;
             _lossLog?.Record(HistoryGapKind.SpoolDropped, bucket.From, bucket.To,
-                detail: $"{bucket.Reason}，共 {bucket.Count} 条", count: bucket.Count);
+                tagId: bucket.TagId,
+                detail: $"{bucket.Reason}，共 {bucket.Count} 条", count: bucket.Count,
+                deviceId: bucket.DeviceId, eventId: eventId,
+                rangeConfidence: HistoryGapRangeConfidence.Exact);
         }
         _pendingLosses.Clear();
         _lossLog?.RetryPersist();
@@ -593,9 +617,17 @@ public sealed class HistoryWriterService : BackgroundService
     private void OnDbFailure(long now, Exception ex, int count)
     {
         Interlocked.Increment(ref _dbWriteFailures);
+        if (_dbOutageEventId is null) _dbOutageEventId = NextEventId("db-failure", now);
         _dbFailures = Math.Min(_dbFailures + 1, 30);
         _dbRetryAtMs = now + BackoffMs(_dbFailures);
         if (Interlocked.Read(ref _degradedSinceMs) == 0) Interlocked.Exchange(ref _degradedSinceMs, now);
+        // 数据库异常是诊断事件，不是已确认丢失：样本转入磁盘暂存，等待补传；补传完成后标记为已恢复并保留发生记录。
+        var detail = $"数据库写入失败，数据转入暂存等待补传：{ex.Message}";
+        if (detail.Length > 480) detail = detail[..480];
+        _lossLog?.Record(HistoryGapKind.DatabaseFailure, now, now,
+            detail: detail, eventId: _dbOutageEventId,
+            rangeConfidence: HistoryGapRangeConfidence.Estimated,
+            recoveryStatus: HistoryGapRecoveryStatus.Pending, eventCount: 1);
         if (_dbFailures == 1 || now - _lastFailureLogTs >= 60_000)
         {
             _lastFailureLogTs = now;
@@ -607,6 +639,16 @@ public sealed class HistoryWriterService : BackgroundService
     private void OnOutageFailure(long now, Exception spoolException, int count)
     {
         Interlocked.Increment(ref _spoolWriteFailures);
+        if (_dbOutageEventId is null)
+        {
+            _dbOutageEventId = NextEventId("db-failure", now);
+            var detail = $"历史暂存写入失败，样本留在内存等待重试：{spoolException.Message}";
+            if (detail.Length > 480) detail = detail[..480];
+            _lossLog?.Record(HistoryGapKind.DatabaseFailure, now, now,
+                detail: detail, eventId: _dbOutageEventId,
+                rangeConfidence: HistoryGapRangeConfidence.Estimated,
+                recoveryStatus: HistoryGapRecoveryStatus.Pending, eventCount: 1);
+        }
         _outageFailures = Math.Min(_outageFailures + 1, 30);
         _outageRetryAtMs = now + BackoffMs(_outageFailures);
         if (Interlocked.Read(ref _degradedSinceMs) == 0) Interlocked.Exchange(ref _degradedSinceMs, now);
@@ -627,7 +669,21 @@ public sealed class HistoryWriterService : BackgroundService
         _dbRetryAtMs = 0;
         if (_spoolFailed) { _logger.LogInformation("历史暂存补传已恢复"); _spoolFailed = false; }
         var since = Interlocked.Read(ref _degradedSinceMs);
-        if (since > 0 && Interlocked.Read(ref _pendingRecords) == 0 && _spool.PendingSamples == 0)
+        var fullyDrained = Interlocked.Read(ref _pendingRecords) == 0 && _spool.PendingSamples == 0;
+        if (fullyDrained)
+        {
+            // 补传完成：保留数据库异常/等待恢复的缺口发生记录，只更新恢复状态为已完成。
+            if (_dbOutageEventId is not null)
+            {
+                _lossLog?.CompleteRecoveryForEvent(_dbOutageEventId, now);
+                _dbOutageEventId = null;
+            }
+            else if (_lossLog is { PendingRecoveries: > 0 })
+            {
+                _lossLog.CompletePendingRecoveries(now);
+            }
+        }
+        if (since > 0 && fullyDrained)
         {
             Interlocked.Exchange(ref _lastRecoveryDurationMs, Math.Max(0, now - since));
             Interlocked.Exchange(ref _lastRecoveredTs, now > 0 ? now : 1);
@@ -695,7 +751,8 @@ public sealed class HistoryWriterService : BackgroundService
             await DrainSpoolWithBudgetAsync(cancellationToken);
             if (_spoolFailed) _logger.LogInformation("历史暂存补传已恢复");
             _spoolFailed = false;
-            if (pendingBefore > 0) OnDbWriteSucceeded(now);
+            // 无论本轮开始时是否有积压都走一次成功收口：重启后旧日志里的“等待恢复”窗口需要在这里标记为已恢复。
+            if (pendingBefore > 0 || _spool.PendingSamples == 0) OnDbWriteSucceeded(now);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -724,10 +781,13 @@ public sealed class HistoryWriterService : BackgroundService
         _gapMarkCount++;
     }
 
-    // 只把历史订阅拒收与缺口标记队列溢出记入损失日志；界面订阅积压（DroppedTotal）不计入历史缺口。
-    // 窗口优先用已读到的缺口标记时间戳；标记队列本身溢出时没有时间戳，才退回本次冲洗周期。
+    // 只把历史订阅拒收、缺口标记队列溢出与暂存丢弃记入损失日志；界面订阅积压（DroppedTotal）不计入历史缺口。
+    // 样本拒收属于实际丢失（SampleRejected，按条数汇总）；缺口标记拒收只是描述丢失的诊断事件（GapMarkerRejected），
+    // 单独归类、只累加诊断事件数，汇总实际丢失时不会把它算成额外丢失样本。
+    // 时间范围优先用真实样本时间戳或已读到的缺口标记时间戳；都拿不到时才退回本次冲洗周期并标记为估算值。
     internal void ReportBusDrops()
     {
+        ReloadConfigIfNeeded();
         var rejected = _bus.HistoryRejected;
         var prevRejected = Interlocked.Exchange(ref _reportedHistoryRejected, rejected);
         var gapRejected = _bus.HistoryGapRejected;
@@ -736,22 +796,57 @@ public sealed class HistoryWriterService : BackgroundService
         var flush = Math.Max(_settings.ArchiveFlushIntervalMs, 10);
         if (rejected > prevRejected)
         {
-            var from = _gapMarkCount > 0 ? _gapMarkFrom : now - flush;
-            var to = _gapMarkCount > 0 ? _gapMarkTo : now;
             var delta = rejected - prevRejected;
-            _lossLog?.Record(HistoryGapKind.Rejected, from, to,
-                detail: $"总线拒收 {delta} 条历史样本", count: delta);
+            var eventId = ActiveEventId(ref _sampleRejectEventId, ref _sampleRejectEventAt, "sample-rejected", now, Math.Max(flush * 2, 1000));
+            long attributed = 0;
+            foreach (var group in _bus.DrainHistoryRejections())
+            {
+                if (group.Count <= 0) continue;
+                var take = Math.Min(group.Count, delta - attributed);
+                if (take <= 0) break;
+                attributed += take;
+                _lossLog?.Record(HistoryGapKind.SampleRejected, group.From, group.To, group.TagId,
+                    detail: $"总线拒收 {take} 条历史样本", count: take,
+                    deviceId: DeviceIdFor(group.TagId), eventId: eventId,
+                    rangeConfidence: HistoryGapRangeConfidence.Exact);
+            }
+            var remainder = delta - attributed;
+            if (remainder > 0)
+            {
+                var hasMarks = _gapMarkCount > 0;
+                var from = hasMarks ? _gapMarkFrom : now - flush;
+                var to = hasMarks ? _gapMarkTo : now;
+                _lossLog?.Record(HistoryGapKind.SampleRejected, from, to,
+                    detail: $"总线拒收 {remainder} 条历史样本", count: remainder,
+                    eventId: eventId,
+                    rangeConfidence: hasMarks ? HistoryGapRangeConfidence.Exact : HistoryGapRangeConfidence.Estimated);
+            }
             _logger.LogError("历史订阅队列已满，新增拒收 {Count} 条，累计 {Total} 条", delta, rejected);
         }
         if (gapRejected > prevGapRejected)
         {
             var delta = gapRejected - prevGapRejected;
-            _lossLog?.Record(HistoryGapKind.Rejected, now - flush, now,
-                detail: $"缺口标记队列溢出 {delta} 条", count: delta);
+            var eventId = ActiveEventId(ref _gapMarkerRejectEventId, ref _gapMarkerRejectEventAt, "gap-marker-rejected", now, Math.Max(flush * 2, 1000));
+            _lossLog?.Record(HistoryGapKind.GapMarkerRejected, now - flush, now,
+                detail: $"缺口标记队列溢出 {delta} 条（诊断事件，不计入实际丢失样本）", count: null,
+                eventId: eventId, rangeConfidence: HistoryGapRangeConfidence.Estimated, eventCount: delta);
             _logger.LogError("历史缺口标记队列已满，新增丢弃 {Count} 条，累计 {Total} 条", delta, gapRejected);
         }
         _gapMarkCount = 0;
     }
+
+    private string NextEventId(string prefix, long now) =>
+        $"{prefix}-{now}-{Interlocked.Increment(ref _eventSequence)}";
+
+    private string ActiveEventId(ref string? current, ref long lastAt, string prefix, long now, long windowMs)
+    {
+        if (current is null || now - lastAt > windowMs) current = NextEventId(prefix, now);
+        lastAt = now;
+        return current;
+    }
+
+    private int? DeviceIdFor(int? tagId) =>
+        tagId is int id && _tags.TryGetValue(id, out var tag) ? tag.DeviceId : null;
 
     private void MarkStored(IReadOnlyCollection<HistoryValue> values, string status = TagDiagnosticsArchiveStatus.Stored)
     {
@@ -850,6 +945,8 @@ public sealed class HistoryWriterService : BackgroundService
     private sealed class LossBucket
     {
         public string Reason = string.Empty;
+        public int? TagId;
+        public int? DeviceId;
         public long From = long.MaxValue;
         public long To = long.MinValue;
         public long Count;

@@ -16,6 +16,7 @@
         <span v-if="ha?.enabled" class="tiny muted">{{ $t('opsView.nodeTerm', [ha.nodeId, ha.term]) }}</span>
         <span class="spacer" />
         <el-button @click="refresh()">{{ $t('opsView.refresh') }}</el-button>
+        <el-button data-test="ha-integrity-entry" @click="router.push('/ops/takeover-integrity')">{{ $t('haIntegrity.entryAction') }}</el-button>
         <el-button v-if="ha?.enabled && ha.role === 'Primary'" type="warning" :loading="haBusy" data-test="ha-switchover" @click="act('switchover')">{{ $t('opsView.switchStandby') }}</el-button>
         <el-button v-if="ha?.enabled && ha.role === 'Standby'" type="danger" :loading="haBusy" data-test="ha-promote" @click="act('promote')">{{ $t('opsView.takeOverHere') }}</el-button>
       </div>
@@ -117,6 +118,85 @@
       <p v-if="hiddenHealthWarningCount" class="tiny muted" data-test="ops-health-more">{{ $t('opsView.moreHealthWarnings', [hiddenHealthWarningCount]) }}</p>
     </div>
 
+    <div id="maintenance-center" class="panel" data-test="maintenance-center-panel">
+      <div class="toolbar">
+        <h3>{{ $t('opsView.maintenanceCenter.title') }}</h3>
+        <el-tag v-if="maintenance" size="small" :type="maintenanceTagType" data-test="mc-status">{{ maintenanceStatusText }}</el-tag>
+        <span v-if="maintenance" class="tiny muted">{{ $t('opsView.maintenanceCenter.lastSampled', [formatTime(Date.parse(maintenance.forecast.checkedAt))]) }}</span>
+        <span class="spacer" />
+        <el-button :loading="mcBusy" data-test="mc-refresh" @click="refreshMaintenance()">{{ $t('opsView.refresh') }}</el-button>
+        <el-button :loading="mcIntegrityBusy" :disabled="mcBusy || mcIntegrityBusy" data-test="mc-integrity" @click="runIntegrityCheck()">{{ $t('opsView.maintenanceCenter.integrityCheck') }}</el-button>
+        <el-button :loading="mcPreviewBusy" :disabled="mcBusy || mcPreviewBusy" data-test="mc-preview-retention" @click="previewRetention()">{{ $t('opsView.maintenanceCenter.previewRetention') }}</el-button>
+        <el-button type="primary" :loading="mcRunBusy" :disabled="mcBusy || mcRunBusy" data-test="mc-run" @click="runFullMaintenance()">{{ $t('opsView.maintenanceCenter.runMaintenance') }}</el-button>
+      </div>
+      <el-alert v-if="mcError" type="error" :closable="false" show-icon :title="mcError" data-test="mc-error" style="margin-bottom: 8px" />
+      <template v-if="maintenance">
+        <el-alert v-for="alert in maintenance.alerts" :key="alert.code" :type="alert.severity === 'critical' ? 'error' : 'warning'" :closable="false" show-icon :title="alert.message" data-test="mc-alert" style="margin-bottom: 8px" />
+        <el-table :data="maintenanceMetricRows" size="small" border data-test="mc-metrics">
+          <el-table-column prop="label" :label="$t('opsView.maintenanceCenter.metric')" width="180" />
+          <el-table-column :label="$t('opsView.maintenanceCenter.value')" min-width="320">
+            <template #default="{ row }">
+              <span>{{ row.value }}</span>
+              <el-tag v-if="row.tag" size="small" :type="row.tagType" style="margin-left: 8px">{{ row.tag }}</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="mc-precheck" data-test="mc-precheck">
+          <strong class="tiny">{{ $t('opsView.maintenanceCenter.precheckTitle') }}</strong>
+          <el-tag v-for="item in maintenance.precheck.items" :key="item.code" size="small" :type="severityTagType(item.severity)" :title="item.code">{{ item.message }}</el-tag>
+        </div>
+        <div class="toolbar" style="margin-top: 12px"><strong class="tiny">{{ $t('opsView.maintenanceCenter.recentOperations') }}</strong></div>
+        <el-table :data="maintenance.recentOperations" size="small" :empty-text="$t('opsView.maintenanceCenter.noOperations')" data-test="mc-operations">
+          <el-table-column :label="$t('opsView.time')" width="170"><template #default="{ row }">{{ formatTime(Date.parse(row.finishedAt)) }}</template></el-table-column>
+          <el-table-column :label="$t('opsView.type')" width="120"><template #default="{ row }">{{ operationKindText(row.kind) }}</template></el-table-column>
+          <el-table-column :label="$t('opsView.maintenanceCenter.result')" min-width="260">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.ok ? 'success' : 'danger'">{{ row.ok ? $t('opsView.maintenanceCenter.operationDone') : $t('opsView.maintenanceCenter.operationFailed') }}</el-tag>
+              <span class="tiny" style="margin-left: 6px">{{ row.summary }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('opsView.maintenanceCenter.recoveryPath')" min-width="280">
+            <template #default="{ row }">
+              <ol v-if="!row.ok && row.recoveryPath.length" class="mc-recovery"><li v-for="(step, i) in row.recoveryPath" :key="i">{{ step }}</li></ol>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="toolbar" style="margin-top: 12px"><strong class="tiny">{{ $t('opsView.maintenanceCenter.openExceptions') }}</strong></div>
+        <p v-if="!maintenance.openExceptions.length" class="tiny muted" data-test="mc-no-exceptions">{{ $t('opsView.maintenanceCenter.noExceptions') }}</p>
+        <el-table v-else :data="maintenance.openExceptions" size="small" data-test="mc-exceptions">
+          <el-table-column :label="$t('opsView.time')" width="170"><template #default="{ row }">{{ formatTime(Date.parse(row.ts)) }}</template></el-table-column>
+          <el-table-column :label="$t('opsView.maintenanceCenter.exceptionStage')" width="190"><template #default="{ row }">{{ row.operation }} / {{ row.stage }}</template></el-table-column>
+          <el-table-column :label="$t('opsView.maintenanceCenter.error')" min-width="200"><template #default="{ row }"><span class="tiny">{{ row.message }}</span></template></el-table-column>
+          <el-table-column :label="$t('opsView.maintenanceCenter.recoveryPath')" min-width="300">
+            <template #default="{ row }"><ol class="mc-recovery"><li v-for="(step, i) in row.recoveryPath" :key="i">{{ step }}</li></ol></template>
+          </el-table-column>
+          <el-table-column :label="$t('opsView.actions')" width="100">
+            <template #default="{ row }">
+              <el-button size="small" :loading="mcAcking === row.id" data-test="mc-ack" @click="ackException(row.id)">{{ $t('opsView.maintenanceCenter.ack') }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </div>
+
+    <el-dialog v-model="mcPreviewVisible" :title="$t('opsView.maintenanceCenter.previewTitle')" width="680px" data-test="mc-preview-dialog">
+      <template v-if="mcPreview">
+        <p class="tiny muted">{{ $t('opsView.maintenanceCenter.previewHint') }}</p>
+        <el-table :data="previewRows" size="small" border>
+          <el-table-column prop="label" :label="$t('opsView.maintenanceCenter.metric')" width="220" />
+          <el-table-column prop="value" :label="$t('opsView.maintenanceCenter.value')" />
+        </el-table>
+        <el-alert v-if="!mcPreview.scanComplete" type="warning" :closable="false" show-icon :title="$t('opsView.maintenanceCenter.scanIncomplete')" style="margin-top: 8px" />
+        <p v-if="mcPreview.rawFiles.length" class="tiny muted" style="margin-top: 8px">{{ $t('opsView.maintenanceCenter.rawFilesToDelete') }}：{{ mcPreview.rawFiles.join('、') }}</p>
+        <p v-if="mcPreview.rawDeferredFiles.length" class="tiny muted">{{ $t('opsView.maintenanceCenter.rawDeferredFiles') }}：{{ mcPreview.rawDeferredFiles.join('、') }}</p>
+      </template>
+      <template #footer>
+        <el-button @click="mcPreviewVisible = false">{{ $t('opsView.close') }}</el-button>
+        <el-button type="danger" :loading="mcCleanupBusy" :disabled="!mcPreview" data-test="mc-cleanup-confirm" @click="confirmCleanup()">{{ $t('opsView.maintenanceCenter.cleanupAction') }}</el-button>
+      </template>
+    </el-dialog>
+
     <div class="panel" data-test="desktop-clients-panel">
       <div class="toolbar">
         <h3>{{ $t('opsView.desktopClients.title') }}</h3>
@@ -217,12 +297,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { opsApi } from '../api/ops'
 import { healthApi } from '../api'
 import type { Health } from '../types'
-import type { BackupRun, BackupSecurity, BackupSummary, DesktopClient, DesktopClientList, HaPreflightReport, HaStatus, HaTakeoverRecord } from '../api/ops'
+import type { BackupRun, BackupSecurity, BackupSummary, DesktopClient, DesktopClientList, HaPreflightReport, HaStatus, HaTakeoverRecord, HistoryRetentionPreview, MaintenanceCenterOverview } from '../api/ops'
 import { errorMessage } from '../api/http'
 import { downloadBlob, formatBytes, formatTime } from '../utils'
 import { usePolling } from '../composables/usePolling'
@@ -230,6 +310,7 @@ import { useAuthStore } from '../stores/auth'
 import { tr } from '../i18n'
 
 const auth = useAuthStore()
+const router = useRouter()
 
 const ha = ref<HaStatus | null>(null)
 const preflight = ref<HaPreflightReport | null>(null)
@@ -261,6 +342,221 @@ const healthWarnings = ref<NonNullable<Health['warnings']>>([])
 // 画面运行错误可能一次报十几二十条：运维页只铺前 8 条，其余给数量，避免整页被告警淹没。
 const shownHealthWarnings = computed(() => healthWarnings.value.slice(0, 8))
 const hiddenHealthWarningCount = computed(() => Math.max(0, healthWarnings.value.length - shownHealthWarnings.value.length))
+
+// 数据库容量预测与维护中心
+const maintenance = ref<MaintenanceCenterOverview | null>(null)
+const mcError = ref('')
+const mcBusy = ref(false)
+const mcIntegrityBusy = ref(false)
+const mcPreviewBusy = ref(false)
+const mcCleanupBusy = ref(false)
+const mcRunBusy = ref(false)
+const mcAcking = ref('')
+const mcPreviewVisible = ref(false)
+const mcPreview = ref<HistoryRetentionPreview | null>(null)
+type McTagType = 'success' | 'warning' | 'danger' | 'info'
+interface McMetricRow { key: string; label: string; value: string; tag?: string; tagType?: McTagType }
+function severityTagType(severity: string): McTagType {
+  if (severity === 'critical') return 'danger'
+  if (severity === 'warning') return 'warning'
+  if (severity === 'ok') return 'success'
+  return 'info'
+}
+const maintenanceTagType = computed<McTagType>(() => {
+  const current = maintenance.value
+  if (!current) return 'info'
+  if (current.forecast.severity === 'critical' || current.alerts.some(a => a.severity === 'critical')) return 'danger'
+  if (current.forecast.severity === 'warning' || current.alerts.length > 0) return 'warning'
+  if (current.forecast.severity === 'ok') return 'success'
+  return 'info'
+})
+const maintenanceStatusText = computed(() => {
+  const severity = maintenance.value?.forecast.severity
+  if (severity === 'critical') return tr('opsView.maintenanceCenter.statusCritical')
+  if (severity === 'warning') return tr('opsView.maintenanceCenter.statusWarning')
+  if (severity === 'ok') return tr('opsView.maintenanceCenter.statusOk')
+  return tr('opsView.maintenanceCenter.statusUnknown')
+})
+function ageText(seconds: number | null): string {
+  if (seconds === null) return tr('opsView.maintenanceCenter.never')
+  if (seconds < 60) return tr('opsView.maintenanceCenter.ageJustNow')
+  if (seconds < 3600) return tr('opsView.maintenanceCenter.ageMinutes', [Math.floor(seconds / 60)])
+  if (seconds < 86400) return tr('opsView.maintenanceCenter.ageHours', [Math.floor(seconds / 3600)])
+  return tr('opsView.maintenanceCenter.ageDays', [Math.floor(seconds / 86400)])
+}
+function forecastMethodText(method: string): string {
+  if (method === '7d-regression') return tr('opsView.maintenanceCenter.methodSevenDay')
+  if (method === '24h-delta') return tr('opsView.maintenanceCenter.methodDayDelta')
+  if (method === 'warmup') return tr('opsView.maintenanceCenter.methodWarmup')
+  return tr('opsView.maintenanceCenter.methodInsufficient')
+}
+function operationKindText(kind: string): string {
+  if (kind === 'integrity-check') return tr('opsView.maintenanceCenter.opKindIntegrity')
+  if (kind === 'retention-cleanup') return tr('opsView.maintenanceCenter.opKindRetention')
+  if (kind === 'full-maintenance') return tr('opsView.maintenanceCenter.opKindFull')
+  return kind
+}
+const maintenanceMetricRows = computed<McMetricRow[]>(() => {
+  const m = maintenance.value
+  if (!m) return []
+  const c = m.capacity
+  const f = m.forecast
+  const b = m.lastBackup
+  const integrity = m.lastIntegrityCheck
+  const rows: McMetricRow[] = []
+  rows.push({ key: 'historyDb', label: tr('opsView.maintenanceCenter.historyDatabase'), value: formatBytes(c.historyDbBytes) })
+  rows.push({
+    key: 'dailyGrowth',
+    label: tr('opsView.maintenanceCenter.dailyGrowth'),
+    value: f.dailyGrowthBytes === null ? '—' : `${formatBytes(f.dailyGrowthBytes)}${tr('opsView.maintenanceCenter.perDay')}`,
+    tag: forecastMethodText(f.method),
+    tagType: f.reliable ? 'success' : 'info'
+  })
+  rows.push({
+    key: 'weeklyGrowth',
+    label: tr('opsView.maintenanceCenter.weeklyGrowth'),
+    value: f.weeklyGrowthBytes === null ? '—' : `${formatBytes(f.weeklyGrowthBytes)}${tr('opsView.maintenanceCenter.perWeek')}`
+  })
+  rows.push({
+    key: 'diskFree',
+    label: tr('opsView.maintenanceCenter.remainingDisk'),
+    value: `${formatBytes(c.diskFreeBytes)} / ${formatBytes(c.diskTotalBytes)}`,
+    ...(c.scanComplete ? {} : { tag: tr('opsView.maintenanceCenter.scanIncomplete'), tagType: 'warning' as McTagType })
+  })
+  rows.push({
+    key: 'daysRemaining',
+    label: tr('opsView.maintenanceCenter.remainingDays'),
+    value: f.daysRemaining === null ? tr('opsView.maintenanceCenter.warmingUp') : tr('opsView.maintenanceCenter.daysValue', [f.daysRemaining.toFixed(1)]),
+    tag: f.severity === 'critical' ? tr('opsView.maintenanceCenter.severityCritical') : f.severity === 'warning' ? tr('opsView.maintenanceCenter.severityWarning') : f.severity === 'ok' ? tr('opsView.maintenanceCenter.severityOk') : tr('opsView.maintenanceCenter.severityUnknown'),
+    tagType: severityTagType(f.severity)
+  })
+  rows.push({
+    key: 'lastBackup',
+    label: tr('opsView.maintenanceCenter.lastBackup'),
+    value: b.at ? `${ageText(b.ageSeconds)}${b.fileName ? ` · ${b.fileName}` : ''}` : tr('opsView.maintenanceCenter.never'),
+    tag: b.ok === null ? undefined : b.ok ? tr('opsView.maintenanceCenter.backupSucceeded') : tr('opsView.maintenanceCenter.backupFailed'),
+    tagType: b.ok === false ? 'danger' : 'success'
+  })
+  rows.push({
+    key: 'lastIntegrity',
+    label: tr('opsView.maintenanceCenter.lastIntegrityCheck'),
+    value: integrity ? formatTime(Date.parse(integrity.checkedAt)) : tr('opsView.maintenanceCenter.integrityNever'),
+    tag: integrity ? (integrity.ok ? tr('opsView.maintenanceCenter.integrityOk') : tr('opsView.maintenanceCenter.integrityFailed')) : undefined,
+    tagType: integrity?.ok === false ? 'danger' : 'success'
+  })
+  rows.push({ key: 'wal', label: tr('opsView.maintenanceCenter.walFiles'), value: formatBytes(c.walBytes) })
+  rows.push({ key: 'spool', label: tr('opsView.maintenanceCenter.spoolFiles'), value: formatBytes(c.spoolBytes) })
+  rows.push({ key: 'report', label: tr('opsView.maintenanceCenter.reportSpace'), value: formatBytes(c.reportBytes) })
+  rows.push({ key: 'systemDb', label: tr('opsView.maintenanceCenter.systemDatabase'), value: formatBytes(c.systemDbBytes) })
+  rows.push({
+    key: 'load',
+    label: tr('opsView.maintenanceCenter.runtimeLoad'),
+    value: tr('opsView.maintenanceCenter.loadSummary', [m.load.activeHistoryQueries, m.load.maxConcurrentQueries, m.load.busBacklog, formatBytes(m.load.spoolBytes), formatBytes(m.load.processMemoryBytes)]),
+    tag: m.load.writerDegraded ? tr('opsView.maintenanceCenter.writerDegraded') : undefined,
+    tagType: 'danger'
+  })
+  return rows
+})
+const previewRows = computed<McMetricRow[]>(() => {
+  const p = mcPreview.value
+  if (!p) return []
+  return [
+    { key: 'cutoff', label: tr('opsView.maintenanceCenter.rawCutoff', [p.rawRetentionMonths]), value: p.rawCutoffMonth },
+    { key: 'retention', label: tr('opsView.maintenanceCenter.retentionPolicy'), value: tr('opsView.maintenanceCenter.retentionPolicyValue', [p.rawRetentionMonths, p.fiveMinuteRetentionDays, p.hourRetentionDays]) },
+    { key: 'rawFiles', label: tr('opsView.maintenanceCenter.rawFilesCount'), value: String(p.rawFilesToDelete) },
+    { key: 'rawBytes', label: tr('opsView.maintenanceCenter.rawBytes'), value: formatBytes(p.rawBytesToDelete) },
+    { key: 'rawSamples', label: tr('opsView.maintenanceCenter.rawSamples'), value: String(p.rawSamplesToDelete) },
+    { key: 'agg5', label: tr('opsView.maintenanceCenter.agg5MinRows'), value: String(p.agg5MinRowsToDelete) },
+    { key: 'aggHour', label: tr('opsView.maintenanceCenter.aggHourRows'), value: String(p.aggHourRowsToDelete) },
+    { key: 'total', label: tr('opsView.maintenanceCenter.totalRows'), value: String(p.totalRowsToDelete) },
+    { key: 'deferred', label: tr('opsView.maintenanceCenter.rawDeferred', [p.rawDeferredFiles.length]), value: tr('opsView.maintenanceCenter.rawDeferredPending', [p.rawDeferredPendingWindows]) }
+  ]
+})
+async function refreshMaintenance(): Promise<void> {
+  mcBusy.value = true
+  try {
+    maintenance.value = await opsApi.maintenanceOverview()
+    mcError.value = ''
+  } catch (e) {
+    mcError.value = errorMessage(e, tr('opsView.maintenanceCenter.loadFailed'))
+  } finally {
+    mcBusy.value = false
+  }
+}
+async function runIntegrityCheck(): Promise<void> {
+  if (mcIntegrityBusy.value) return
+  mcIntegrityBusy.value = true
+  try {
+    const outcome = await opsApi.integrityCheck()
+    if (outcome.ok) ElMessage.success(outcome.summary)
+    else ElMessage.warning(outcome.summary)
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.maintenanceCenter.operationFailed')))
+  } finally {
+    mcIntegrityBusy.value = false
+    await refreshMaintenance()
+  }
+}
+async function previewRetention(): Promise<void> {
+  if (mcPreviewBusy.value) return
+  mcPreviewBusy.value = true
+  try {
+    mcPreview.value = await opsApi.retentionPreview()
+    mcPreviewVisible.value = true
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.maintenanceCenter.previewFailed')))
+  } finally {
+    mcPreviewBusy.value = false
+  }
+}
+async function confirmCleanup(): Promise<void> {
+  const p = mcPreview.value
+  if (!p || mcCleanupBusy.value) return
+  try {
+    await ElMessageBox.confirm(tr('opsView.maintenanceCenter.cleanupConfirm', [p.rawFilesToDelete, p.rawSamplesToDelete, p.agg5MinRowsToDelete + p.aggHourRowsToDelete]), tr('opsView.maintenanceCenter.cleanupTitle'), { type: 'warning', confirmButtonText: tr('opsView.maintenanceCenter.cleanupAction'), cancelButtonText: tr('opsView.cancel') })
+  } catch { return }
+  mcCleanupBusy.value = true
+  try {
+    const outcome = await opsApi.retentionCleanup()
+    if (outcome.ok) { ElMessage.success(outcome.summary); mcPreviewVisible.value = false }
+    else ElMessage.warning(outcome.summary)
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.maintenanceCenter.cleanupFailed')))
+  } finally {
+    mcCleanupBusy.value = false
+    await refreshMaintenance()
+  }
+}
+async function runFullMaintenance(): Promise<void> {
+  if (mcRunBusy.value) return
+  try {
+    await ElMessageBox.confirm(tr('opsView.maintenanceCenter.runConfirm'), tr('opsView.maintenanceCenter.runConfirmTitle'), { type: 'warning', confirmButtonText: tr('opsView.maintenanceCenter.runMaintenance'), cancelButtonText: tr('opsView.cancel') })
+  } catch { return }
+  mcRunBusy.value = true
+  try {
+    const outcome = await opsApi.runMaintenance()
+    if (outcome.ok) ElMessage.success(outcome.summary)
+    else ElMessage.warning(outcome.error ?? outcome.summary)
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.maintenanceCenter.operationFailed')))
+  } finally {
+    mcRunBusy.value = false
+    await refreshMaintenance()
+  }
+}
+async function ackException(id: string): Promise<void> {
+  if (mcAcking.value) return
+  mcAcking.value = id
+  try {
+    await opsApi.ackMaintenanceException(id)
+    ElMessage.success(tr('opsView.maintenanceCenter.acknowledged'))
+    await refreshMaintenance()
+  } catch (e) {
+    ElMessage.error(errorMessage(e, tr('opsView.maintenanceCenter.ackFailed')))
+  } finally {
+    mcAcking.value = ''
+  }
+}
 const running = ref(false)
 const verifying = ref('')
 const downloading = ref('')
@@ -524,7 +820,7 @@ function scrollToBackup(): void {
   void nextTick(() => document.getElementById('backup')?.scrollIntoView({ block: 'start' }))
 }
 watch(() => route.hash, scrollToBackup)
-onMounted(() => { void refresh(); scrollToBackup() })
+onMounted(() => { void refresh(); void refreshMaintenance(); scrollToBackup() })
 </script>
 
 <style scoped>
@@ -532,4 +828,6 @@ onMounted(() => { void refresh(); scrollToBackup() })
 .ha-facet { border: 1px solid var(--el-border-color-lighter); border-radius: 4px; padding: 8px; }
 .ha-facet h4 { margin: 0 0 6px; font-size: 13px; }
 .ha-facet p { margin: 4px 0 0; }
+.mc-precheck { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.mc-recovery { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.5; }
 </style>

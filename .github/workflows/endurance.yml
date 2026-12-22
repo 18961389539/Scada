@@ -1,16 +1,32 @@
 name: Endurance
 
-# 长时运行与故障注入测试（评审项 16）：
-#   - 每日 02:00（北京时间）按小型档跑满 8 小时；
-#   - 发布前通过 workflow_dispatch 选择 medium（72h）或 large（168h，需在固定测试机上执行）。
+# 长时运行与故障注入测试（评审项 16 / 修复项 06）：
+#   - 每日 02:00（北京时间）按 small 档跑满 8 小时（同步作业，timeout 540 分钟覆盖 480 分钟测试 + 余量）；
+#   - workflow_dispatch 发起：
+#       * small（8h）：同步作业，timeout 540 分钟；
+#       * medium（72h）：同步作业，timeout 4500 分钟（75h，覆盖 4320 分钟测试 + 余量）；
+#       * large（168h）：工作流只负责发起持久化进程（timeout 20 分钟，作业结束/超时不会终止测试），
+#         实际测试在独立测试机的持久化 worker 中执行：每 5 分钟保存运行指标、每小时生成阶段报告，
+#         测试机重启/进程消失/心跳超时会被识别为 interrupted 并保留已产生数据，正式 168h 中断后须重新执行完整窗口；
+#   - workflow_dispatch 的 operation=status 查询状态、operation=collect 收集报告/指标/阶段报告；
+#   - 覆盖 duration_seconds / fault_cycles 的调试运行会在报告与状态中明确标注“调试运行（非正式验收）”。
 # 提交检查只跑 tools/ci/run-endurance.ps1 的 regression 冒烟档（见 ci.yml 的 endurance-regression 作业）。
 on:
   schedule:
     - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
+      operation:
+        description: '操作：start(发起测试) / status(查询状态) / collect(收集结果)'
+        required: true
+        default: 'start'
+        type: choice
+        options:
+          - start
+          - status
+          - collect
       scale:
-        description: '规模档位：small(8h) / medium(72h) / large(168h)'
+        description: '规模档位：small(8h) / medium(72h) / large(168h，独立测试机持久化进程)'
         required: true
         default: 'small'
         type: choice
@@ -19,42 +35,149 @@ on:
           - medium
           - large
       duration_seconds:
-        description: '覆盖连续运行秒数（0 表示按档位标准时长，仅用于调试）'
+        description: '调试覆盖连续运行秒数（0=按档位标准时长；非0=调试运行，非正式验收）'
         required: false
         default: '0'
       fault_cycles:
-        description: '覆盖故障注入循环次数（0 表示按档位默认值）'
+        description: '调试覆盖故障注入循环次数（0=按档位默认值；非0=调试运行，非正式验收）'
         required: false
         default: '0'
+      run_id:
+        description: '指定运行 ID（仅 status/collect；留空表示最近一次）'
+        required: false
+        default: ''
 
+# 按操作分组：同步长测试与状态查询/结果收集互不阻塞。
 concurrency:
-  group: endurance-${{ github.ref }}
+  group: endurance-${{ github.event_name == 'workflow_dispatch' && inputs.operation || 'schedule' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  endurance:
-    name: 长时运行与故障注入（${{ inputs.scale || 'small' }} 档）
-    # 必须使用固定测试机（自托管 runner，标签 scada-endurance）：正式验收要求固定 CPU/内存/磁盘，
-    # 且 medium/large 的墙钟时长超过 GitHub 托管 runner 单作业上限。测试机需预先安装 .NET SDK 10.0.401。
+  small-medium:
+    name: 同步长时测试（${{ inputs.scale || 'small' }} 档）
+    # small 8h=480min + 60min 余量 = 540；medium 72h=4320min + 180min 余量 = 4500（自托管 runner 单作业上限 5 天）。
+    if: github.event_name == 'schedule' || (inputs.operation == 'start' && inputs.scale != 'large')
     runs-on: [self-hosted, windows, scada-endurance]
-    timeout-minutes: 4400
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' && inputs.scale == 'medium') && 4500 || 540 }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.401
-      - name: 运行长时测试
+      - name: 运行长时测试（small/medium）
         shell: pwsh
+        env:
+          ENDURANCE_SCALE: ${{ inputs.scale || 'small' }}
+          ENDURANCE_DURATION: ${{ inputs.duration_seconds || '0' }}
+          ENDURANCE_CYCLES: ${{ inputs.fault_cycles || '0' }}
         run: |
-          $scale = "${{ inputs.scale || 'small' }}"
-          $duration = [int]"${{ inputs.duration_seconds || '0' }}"
-          $cycles = [int]"${{ inputs.fault_cycles || '0' }}"
-          ./tools/ci/run-endurance.ps1 -Scale $scale -DurationSeconds $duration -FaultCycles $cycles -Project Scada.Endurance.Tests -ReportDir "TestResults/endurance"
+          ./tools/ci/run-endurance.ps1 -Mode run -Scale $env:ENDURANCE_SCALE -DurationSeconds ([int]$env:ENDURANCE_DURATION) -FaultCycles ([int]$env:ENDURANCE_CYCLES) -Project Scada.Endurance.Tests -ReportDir "TestResults/endurance" -Commit "${{ github.sha }}"
+      - name: 校验验收报告完整性
+        if: always()
+        shell: pwsh
+        env:
+          ENDURANCE_SCALE: ${{ inputs.scale || 'small' }}
+          ENDURANCE_DURATION: ${{ inputs.duration_seconds || '0' }}
+          ENDURANCE_CYCLES: ${{ inputs.fault_cycles || '0' }}
+        run: |
+          $formal = ($env:ENDURANCE_SCALE -ne 'regression') -and ([int]$env:ENDURANCE_DURATION -le 0) -and ([int]$env:ENDURANCE_CYCLES -le 0)
+          $params = @{ ReportDir = 'TestResults/endurance'; RequirePassed = $true; ExpectedCommit = '${{ github.sha }}' }
+          if ($formal) { $params.RequireAcceptance = $true }
+          & ./tools/ci/verify-endurance-report.ps1 @params
       - name: 上传长时测试报告
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: endurance-${{ inputs.scale || 'small' }}-report
+          name: endurance-${{ inputs.scale || 'small' }}-${{ github.sha }}-report-${{ github.run_id }}
           path: TestResults/endurance
           retention-days: 90
-          if-no-files-found: ignore
+          if-no-files-found: error
+
+  large-start:
+    name: 发起大型持久化长时测试（168h）
+    # 作业只负责在独立测试机上发起持久化进程并确认 worker 已登记；作业退出或超时不会终止测试进程。
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'start' && inputs.scale == 'large'
+    runs-on: [self-hosted, windows, scada-endurance]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 发起独立持久化测试进程
+        id: start
+        shell: pwsh
+        env:
+          ENDURANCE_DURATION: ${{ inputs.duration_seconds || '0' }}
+          ENDURANCE_CYCLES: ${{ inputs.fault_cycles || '0' }}
+        run: |
+          $output = & ./tools/ci/run-endurance.ps1 -Mode start -Scale large -DurationSeconds ([int]$env:ENDURANCE_DURATION) -FaultCycles ([int]$env:ENDURANCE_CYCLES) -Project Scada.Endurance.Tests -Commit "${{ github.sha }}"
+          $output | ForEach-Object { Write-Host $_ }
+          $runIdLine = $output | Where-Object { $_ -like 'RUN_ID=*' } | Select-Object -First 1
+          if (-not $runIdLine) { throw '持久化测试未返回 RUN_ID' }
+          $runId = $runIdLine.Substring(7)
+          "run_id=$runId" >> $env:GITHUB_OUTPUT
+      - name: 写入作业摘要并查询启动状态
+        if: always()
+        shell: pwsh
+        env:
+          START_RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          "## 大型长时测试（168h 持久化进程）`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($env:START_RUN_ID) {
+            & ./tools/ci/run-endurance.ps1 -Mode status -RunId $env:START_RUN_ID | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } else {
+            "未成功发起（见上方步骤日志）。" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+  status:
+    name: 查询长时测试状态
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'status'
+    runs-on: [self-hosted, windows, scada-endurance]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: 查询状态
+        shell: pwsh
+        env:
+          QUERY_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          $extra = @()
+          if ($env:QUERY_RUN_ID) { $extra = @('-RunId', $env:QUERY_RUN_ID) }
+          & ./tools/ci/run-endurance.ps1 -Mode status @extra | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+  collect:
+    name: 收集长时测试结果
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'collect'
+    runs-on: [self-hosted, windows, scada-endurance]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 收集报告、指标与阶段报告
+        shell: pwsh
+        env:
+          QUERY_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          $extra = @()
+          if ($env:QUERY_RUN_ID) { $extra = @('-RunId', $env:QUERY_RUN_ID) }
+          & ./tools/ci/run-endurance.ps1 -Mode collect -ReportDir "TestResults/endurance-collected" @extra | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+      - name: 校验收集结果的验收报告完整性
+        if: always()
+        shell: pwsh
+        run: |
+          $stateFile = 'TestResults/endurance-collected/state.json'
+          $metaFile = 'TestResults/endurance-collected/run.json'
+          if (-not (Test-Path -LiteralPath $stateFile) -or -not (Test-Path -LiteralPath $metaFile)) {
+            throw '收集结果缺少 state.json 或 run.json，无法校验验收报告完整性'
+          }
+          $state = Get-Content -LiteralPath $stateFile -Raw -Encoding utf8 | ConvertFrom-Json
+          $meta = Get-Content -LiteralPath $metaFile -Raw -Encoding utf8 | ConvertFrom-Json
+          if ([string]$state.status -in @('starting', 'running')) {
+            Write-Host '[endurance-report] 运行仍在进行中，本次收集为阶段性快照，尚未形成最终验收结论'
+            return
+          }
+          $params = @{ ReportDir = 'TestResults/endurance-collected/reports'; RequirePassed = $true; ExpectedCommit = [string]$meta.commit }
+          if ([bool]$meta.official) { $params.RequireAcceptance = $true }
+          & ./tools/ci/verify-endurance-report.ps1 @params
+      - name: 上传收集结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance-collected-${{ github.run_id }}
+          path: TestResults/endurance-collected
+          retention-days: 90
+          if-no-files-found: error

@@ -1,0 +1,959 @@
+{
+  "format": 1,
+  "product": "Scada",
+  "exportedTs": 0,
+  "exportedBy": "",
+  "partial": false,
+  "sections": {
+    "devices": [
+      {
+        "key": "{{stationName}}",
+        "areas": [],
+        "data": {
+          "name": "{{stationName}}",
+          "protocol": "ModbusTcp",
+          "host": "{{deviceIp}}",
+          "port": 502,
+          "stationNumber": "{{plcAddress}}",
+          "byteOrder": "ABCD",
+          "pollIntervalMs": 1000,
+          "timeoutMs": 3000,
+          "enabled": true,
+          "simulationEnabled": true,
+          "simulationOptions": "{\"waveform\":\"Sine\",\"periodSec\":90,\"noisePercent\":1.2,\"seed\":21}"
+        }
+      }
+    ],
+    "tags": [
+      {
+        "key": "{{stationName}}/{{tagPrefix}}真空度",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}真空度",
+          "description": "真空度",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+0}}",
+          "dataType": "Float",
+          "unit": "kPa",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.03,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 60
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}流量",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}流量",
+          "description": "流量",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+2}}",
+          "dataType": "Float",
+          "unit": "L/s",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.0025,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 5
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}输入功率",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}输入功率",
+          "description": "输入功率",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+4}}",
+          "dataType": "Float",
+          "unit": "W",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 1.0,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 2000
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}吸入效率",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}吸入效率",
+          "description": "吸入效率",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+6}}",
+          "dataType": "Float",
+          "unit": "%",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.05,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 100
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}噪声",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}噪声",
+          "description": "噪声",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+8}}",
+          "dataType": "Float",
+          "unit": "dB",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.05,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 100
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}电机转速",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}电机转速",
+          "description": "电机转速",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+10}}",
+          "dataType": "Float",
+          "unit": "rpm",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 15.0,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 30000
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}测试时间",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}测试时间",
+          "description": "测试时间",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+12}}",
+          "dataType": "Float",
+          "unit": "s",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.3,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 600
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}运行状态",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}运行状态",
+          "description": "运行状态",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+14}}",
+          "dataType": "Float",
+          "unit": "",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.0005,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 1
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}判定结果",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}判定结果",
+          "description": "判定结果",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+16}}",
+          "dataType": "Float",
+          "unit": "",
+          "writable": false,
+          "archiveMode": "OnChange",
+          "deadband": 0.0005,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 1
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}目标真空度设定",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}目标真空度设定",
+          "description": "目标真空度设定",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+18}}",
+          "dataType": "Float",
+          "unit": "kPa",
+          "writable": true,
+          "archiveMode": "OnChange",
+          "deadband": 0.03,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 60
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}目标流量设定",
+        "areas": [],
+        "data": {
+          "deviceRef": "{{stationName}}",
+          "name": "{{tagPrefix}}目标流量设定",
+          "description": "目标流量设定",
+          "area": "HoldingRegister",
+          "address": "{{plcBaseAddress+20}}",
+          "dataType": "Float",
+          "unit": "L/s",
+          "writable": true,
+          "archiveMode": "OnChange",
+          "deadband": 0.0025,
+          "archivePeriodSec": 60,
+          "minValue": 0,
+          "maxValue": 5
+        }
+      }
+    ],
+    "alarmRules": [
+      {
+        "key": "{{stationName}}/{{tagPrefix}}真空度|vacuumLow",
+        "areas": [],
+        "data": {
+          "key": "vacuumLow",
+          "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+          "type": "Low",
+          "threshold": 12,
+          "level": "Warning",
+          "category": "Process",
+          "consequence": "Major",
+          "responseTimeSec": 600,
+          "autoPriority": false,
+          "delaySec": 1,
+          "recoverDeadband": 1.0,
+          "enabled": true,
+          "message": "真空度低于合格下限",
+          "messageEn": "真空度 低于合格下限",
+          "cause": "真空度超出工艺允许范围",
+          "action": "检查真空度相关工艺参数与设备状态，必要时停机确认"
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}输入功率|powerHigh",
+        "areas": [],
+        "data": {
+          "key": "powerHigh",
+          "tagRef": "{{stationName}}/{{tagPrefix}}输入功率",
+          "type": "High",
+          "threshold": 1600,
+          "level": "Warning",
+          "category": "Process",
+          "consequence": "Major",
+          "responseTimeSec": 600,
+          "autoPriority": false,
+          "delaySec": 1,
+          "recoverDeadband": 1.0,
+          "enabled": true,
+          "message": "输入功率高于额定功率",
+          "messageEn": "输入功率 高于额定功率",
+          "cause": "输入功率超出工艺允许范围",
+          "action": "检查输入功率相关工艺参数与设备状态，必要时停机确认"
+        }
+      },
+      {
+        "key": "{{stationName}}/{{tagPrefix}}噪声|noiseHigh",
+        "areas": [],
+        "data": {
+          "key": "noiseHigh",
+          "tagRef": "{{stationName}}/{{tagPrefix}}噪声",
+          "type": "High",
+          "threshold": 85,
+          "level": "Warning",
+          "category": "Process",
+          "consequence": "Major",
+          "responseTimeSec": 600,
+          "autoPriority": false,
+          "delaySec": 1,
+          "recoverDeadband": 1.0,
+          "enabled": true,
+          "message": "噪声高于限值",
+          "messageEn": "噪声 高于限值",
+          "cause": "噪声超出工艺允许范围",
+          "action": "检查噪声相关工艺参数与设备状态，必要时停机确认"
+        }
+      }
+    ],
+    "screens": [
+      {
+        "key": "{{stationName}}主画面",
+        "areas": [],
+        "data": {
+          "name": "{{stationName}}主画面",
+          "areaRef": null,
+          "folderRef": null,
+          "draft": {
+            "schemaVersion": 1,
+            "width": 1000,
+            "height": 640,
+            "background": "#101b2d",
+            "nodes": [
+              {
+                "id": "title",
+                "type": "text",
+                "x": 32,
+                "y": 18,
+                "width": 936,
+                "height": 44,
+                "rotation": 0,
+                "text": "{{stationName}} · {{productModel}} 性能测试",
+                "color": "#e6eefc",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "fontSize": 24,
+                "bold": true
+              },
+              {
+                "id": "subtitle",
+                "type": "text",
+                "x": 32,
+                "y": 62,
+                "width": 936,
+                "height": 26,
+                "rotation": 0,
+                "text": "吸尘器性能测试 · 真空度 / 流量 / 功率 / 效率",
+                "color": "#8fa6c4",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "fontSize": 14
+              },
+              {
+                "id": "kpi-1",
+                "type": "value",
+                "x": 32,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "真空度",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "kPa",
+                "decimals": 1,
+                "min": 0,
+                "max": 60,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "kpi-2",
+                "type": "value",
+                "x": 270,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "流量",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "L/s",
+                "decimals": 1,
+                "min": 0,
+                "max": 5,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}流量",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "kpi-3",
+                "type": "value",
+                "x": 508,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "输入功率",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "W",
+                "decimals": 1,
+                "min": 0,
+                "max": 2000,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}输入功率",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "kpi-4",
+                "type": "value",
+                "x": 746,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "吸入效率",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "%",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}吸入效率",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "gauge-main",
+                "type": "gauge",
+                "x": 32,
+                "y": 210,
+                "width": 300,
+                "height": 230,
+                "rotation": 0,
+                "text": "真空度",
+                "color": "#7394b8",
+                "activeColor": "#34d399",
+                "unit": "kPa",
+                "decimals": 1,
+                "min": 0,
+                "max": 60,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+                "fontSize": 16
+              },
+              {
+                "id": "chart-trend",
+                "type": "chart-line",
+                "x": 356,
+                "y": 210,
+                "width": 612,
+                "height": 230,
+                "rotation": 0,
+                "text": "真空度 / 流量趋势",
+                "color": "#7394b8",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRefs": [
+                  "{{stationName}}/{{tagPrefix}}真空度",
+                  "{{stationName}}/{{tagPrefix}}流量"
+                ],
+                "windowSec": 300,
+                "chartOptions": {
+                  "legend": true,
+                  "grid": true,
+                  "yUnit": "kPa"
+                }
+              },
+              {
+                "id": "footer",
+                "type": "text",
+                "x": 32,
+                "y": 596,
+                "width": 936,
+                "height": 26,
+                "rotation": 0,
+                "text": "由模拟设备驱动 · 无需现场 PLC 即可离线演示",
+                "color": "#6f86a6",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "fontSize": 13
+              }
+            ]
+          },
+          "published": {
+            "schemaVersion": 1,
+            "width": 1000,
+            "height": 640,
+            "background": "#101b2d",
+            "nodes": [
+              {
+                "id": "title",
+                "type": "text",
+                "x": 32,
+                "y": 18,
+                "width": 936,
+                "height": 44,
+                "rotation": 0,
+                "text": "{{stationName}} · {{productModel}} 性能测试",
+                "color": "#e6eefc",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "fontSize": 24,
+                "bold": true
+              },
+              {
+                "id": "subtitle",
+                "type": "text",
+                "x": 32,
+                "y": 62,
+                "width": 936,
+                "height": 26,
+                "rotation": 0,
+                "text": "吸尘器性能测试 · 真空度 / 流量 / 功率 / 效率",
+                "color": "#8fa6c4",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "fontSize": 14
+              },
+              {
+                "id": "kpi-1",
+                "type": "value",
+                "x": 32,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "真空度",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "kPa",
+                "decimals": 1,
+                "min": 0,
+                "max": 60,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "kpi-2",
+                "type": "value",
+                "x": 270,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "流量",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "L/s",
+                "decimals": 1,
+                "min": 0,
+                "max": 5,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}流量",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "kpi-3",
+                "type": "value",
+                "x": 508,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "输入功率",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "W",
+                "decimals": 1,
+                "min": 0,
+                "max": 2000,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}输入功率",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "kpi-4",
+                "type": "value",
+                "x": 746,
+                "y": 98,
+                "width": 220,
+                "height": 96,
+                "rotation": 0,
+                "text": "吸入效率",
+                "color": "#9fb6d4",
+                "activeColor": "#ffffff",
+                "unit": "%",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}吸入效率",
+                "fontSize": 26,
+                "bold": true
+              },
+              {
+                "id": "gauge-main",
+                "type": "gauge",
+                "x": 32,
+                "y": 210,
+                "width": 300,
+                "height": 230,
+                "rotation": 0,
+                "text": "真空度",
+                "color": "#7394b8",
+                "activeColor": "#34d399",
+                "unit": "kPa",
+                "decimals": 1,
+                "min": 0,
+                "max": 60,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+                "fontSize": 16
+              },
+              {
+                "id": "chart-trend",
+                "type": "chart-line",
+                "x": 356,
+                "y": 210,
+                "width": 612,
+                "height": 230,
+                "rotation": 0,
+                "text": "真空度 / 流量趋势",
+                "color": "#7394b8",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "tagRefs": [
+                  "{{stationName}}/{{tagPrefix}}真空度",
+                  "{{stationName}}/{{tagPrefix}}流量"
+                ],
+                "windowSec": 300,
+                "chartOptions": {
+                  "legend": true,
+                  "grid": true,
+                  "yUnit": "kPa"
+                }
+              },
+              {
+                "id": "footer",
+                "type": "text",
+                "x": 32,
+                "y": 596,
+                "width": 936,
+                "height": 26,
+                "rotation": 0,
+                "text": "由模拟设备驱动 · 无需现场 PLC 即可离线演示",
+                "color": "#6f86a6",
+                "activeColor": "#34d399",
+                "unit": "",
+                "decimals": 1,
+                "min": 0,
+                "max": 100,
+                "activeThreshold": 0.5,
+                "action": {
+                  "type": "none",
+                  "screenId": null,
+                  "tagId": null,
+                  "value": 0
+                },
+                "fontSize": 13
+              }
+            ]
+          },
+          "publishedName": "{{stationName}}主画面"
+        }
+      }
+    ],
+    "reportTemplates": [
+      {
+        "key": "{{stationName}}测试报表",
+        "areas": [],
+        "data": {
+          "name": "{{stationName}}测试报表",
+          "period": "Day",
+          "shiftStarts": "08:00,20:00",
+          "columns": [
+            {
+              "key": "vacuum_avg",
+              "title": "真空度均值",
+              "kind": "TagAvg",
+              "factor": 1,
+              "decimals": 2,
+              "unit": "kPa",
+              "tagRef": "{{stationName}}/{{tagPrefix}}真空度"
+            },
+            {
+              "key": "vacuum_min",
+              "title": "真空度最小值",
+              "kind": "TagMin",
+              "factor": 1,
+              "decimals": 2,
+              "unit": "kPa",
+              "tagRef": "{{stationName}}/{{tagPrefix}}真空度"
+            },
+            {
+              "key": "vacuum_max",
+              "title": "真空度最大值",
+              "kind": "TagMax",
+              "factor": 1,
+              "decimals": 2,
+              "unit": "kPa",
+              "tagRef": "{{stationName}}/{{tagPrefix}}真空度"
+            },
+            {
+              "key": "flow_avg",
+              "title": "流量均值",
+              "kind": "TagAvg",
+              "factor": 1,
+              "decimals": 3,
+              "unit": "L/s",
+              "tagRef": "{{stationName}}/{{tagPrefix}}流量"
+            },
+            {
+              "key": "power_max",
+              "title": "功率峰值",
+              "kind": "TagMax",
+              "factor": 1,
+              "decimals": 1,
+              "unit": "W",
+              "tagRef": "{{stationName}}/{{tagPrefix}}输入功率"
+            },
+            {
+              "key": "efficiency_avg",
+              "title": "吸入效率均值",
+              "kind": "TagAvg",
+              "factor": 1,
+              "decimals": 1,
+              "unit": "%",
+              "tagRef": "{{stationName}}/{{tagPrefix}}吸入效率"
+            },
+            {
+              "key": "alarm_count",
+              "title": "报警次数",
+              "kind": "AlarmCount",
+              "factor": 1,
+              "decimals": 0,
+              "unit": "次",
+              "minLevel": 1
+            }
+          ],
+          "scheduleEnabled": false,
+          "scheduleDelayMin": 10,
+          "emailRecipients": ""
+        }
+      }
+    ],
+    "recipeTemplates": [
+      {
+        "key": "{{stationName}}测试配方",
+        "areas": [],
+        "data": {
+          "name": "{{stationName}}测试配方",
+          "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+          "dualApproval": false,
+          "parameters": [
+            {
+              "key": "targetVacuum",
+              "name": "目标真空度设定",
+              "tagRef": "{{stationName}}/{{tagPrefix}}目标真空度设定",
+              "unit": "kPa",
+              "min": 0,
+              "max": 60,
+              "defaultValue": 40
+            },
+            {
+              "key": "targetFlow",
+              "name": "目标流量设定",
+              "tagRef": "{{stationName}}/{{tagPrefix}}目标流量设定",
+              "unit": "L/s",
+              "min": 0,
+              "max": 5,
+              "defaultValue": 3.2
+            }
+          ],
+          "recipes": [
+            {
+              "name": "标准模式",
+              "description": "常规吸力档位测试",
+              "values": [
+                {
+                  "key": "targetVacuum",
+                  "value": 40
+                },
+                {
+                  "key": "targetFlow",
+                  "value": 3.2
+                }
+              ]
+            },
+            {
+              "name": "强力模式",
+              "description": "最大吸力档位测试",
+              "values": [
+                {
+                  "key": "targetVacuum",
+                  "value": 52
+                },
+                {
+                  "key": "targetFlow",
+                  "value": 2.6
+                }
+              ]
+            },
+            {
+              "name": "节能模式",
+              "description": "低功耗档位测试",
+              "values": [
+                {
+                  "key": "targetVacuum",
+                  "value": 28
+                },
+                {
+                  "key": "targetFlow",
+                  "value": 2.0
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,14 +1,14 @@
 <template>
-  <div class="page spc-page">
+  <div class="page spc-page" :aria-busy="loading">
     <div class="panel">
       <ShiftTimeZoneBar readonly />
       <div class="toolbar filter-row">
         <span class="hint">{{ $t('spc.subtitle') }}</span>
         <span class="spacer" />
-        <el-select v-model="selectedId" :placeholder="$t('spc.selectChart')" style="width: 260px" data-test="spc-chart-select" @change="loadSeries">
+        <el-select v-model="selectedId" :placeholder="$t('spc.selectChart')" style="width: 260px" data-test="spc-chart-select">
           <el-option v-for="chart in charts" :key="chart.id" :label="chart.name" :value="chart.id" />
         </el-select>
-        <el-select v-model="rangeHours" style="width: 130px" data-test="spc-range" @change="loadSeries">
+        <el-select v-model="rangeHours" style="width: 130px" data-test="spc-range">
           <el-option v-for="hours in rangeOptions" :key="hours" :label="hours >= 24 ? $t('spc.days', [hours / 24]) : $t('spc.hours', [hours])" :value="hours" />
         </el-select>
         <el-button data-test="spc-refresh" @click="loadAll">{{ $t('spc.refresh') }}</el-button>
@@ -55,8 +55,10 @@
         <el-alert v-if="samplesTruncated" :title="$t('spc.samplesTruncated', [SAMPLE_TAKE])" type="warning" :closable="false" show-icon data-test="spc-samples-truncated" />
         <el-alert v-if="violationsTruncated" :title="$t('spc.violationsTruncated', [VIOLATION_TAKE])" type="warning" :closable="false" show-icon data-test="spc-violations-truncated" />
 
-        <div ref="meanChartRef" class="spc-chart" data-test="spc-mean-chart" />
-        <div ref="rangeChartRef" class="spc-chart" data-test="spc-range-chart" />
+        <div v-loading="loading" class="spc-charts" data-test="spc-charts">
+          <div ref="meanChartRef" class="spc-chart" data-test="spc-mean-chart" />
+          <div ref="rangeChartRef" class="spc-chart" data-test="spc-range-chart" />
+        </div>
 
         <div class="panel-subtitle">{{ $t('spc.violations') }}</div>
         <el-table :data="violations" size="small" :empty-text="$t('spc.noViolations')" data-test="spc-violations">
@@ -240,6 +242,7 @@ import { areaApi, deviceApi, spcApi, tagApi } from '../api'
 import { errorMessage } from '../api/http'
 import { can } from '../access/policies'
 import { tr } from '../i18n'
+import { usePolling } from '../composables/usePolling'
 import { useAuthStore } from '../stores/auth'
 import { formatTime } from '../utils'
 import ShiftTimeZoneBar from '../components/ShiftTimeZoneBar.vue'
@@ -271,7 +274,8 @@ const meanChartRef = ref<HTMLDivElement>()
 const rangeChartRef = ref<HTMLDivElement>()
 let meanChart: echarts.ECharts | null = null
 let rangeChart: echarts.ECharts | null = null
-let timer: number | null = null
+const AUTO_REFRESH_MS = 30000
+const SERIES_DEBOUNCE_MS = 200
 // 图表数据点 -> 样本序号；插入的断线点映射为 -1。
 let meanClickMap: number[] = []
 let rangeClickMap: number[] = []
@@ -425,40 +429,65 @@ async function loadCharts() {
     loadError.value = errorMessage(e, tr('spc.loadFailed'))
   }
 }
+let seriesSeq = 0
+let seriesController: AbortController | undefined
+let seriesTimer: number | undefined
+// 递增后触发 watch：手动刷新、保存、重置限值、删除后的统一重载入口。
+const reloadToken = ref(0)
 async function loadAll() {
   await loadCharts()
-  await loadSeries()
+  // 查询条件变化统一由 watch 防抖调度；这里只推进重载令牌，不直接发请求，避免和 watch 各发一组。
+  reloadToken.value++
 }
-let seriesSeq = 0
+function clearSeriesTimer() {
+  if (seriesTimer != null) {
+    window.clearTimeout(seriesTimer)
+    seriesTimer = undefined
+  }
+}
+// 作废在途请求：序号递增保证过期响应被丢弃，AbortController 让上一次请求真正被取消。
+function invalidateSeries() {
+  seriesSeq++
+  seriesController?.abort()
+  seriesController = undefined
+}
+function clearSeriesView() {
+  samples.value = []
+  violations.value = []
+  loading.value = false
+  renderCharts()
+}
 async function loadSeries() {
-  const seq = ++seriesSeq
+  clearSeriesTimer()
+  invalidateSeries()
   const chart = selectedChart.value
   if (!chart) {
-    samples.value = []
-    violations.value = []
-    renderCharts()
+    // 无选中控制图：复位数据与加载状态，避免旧请求的 loading 卡住。
+    clearSeriesView()
     return
   }
+  const seq = ++seriesSeq
+  const controller = seriesController = new AbortController()
   loading.value = true
   try {
     const to = Date.now()
     const from = to - rangeHours.value * 3600_000
     const [sampleRows, violationRows, chartView] = await Promise.all([
-      spcApi.samples(chart.id, { from, to, take: SAMPLE_TAKE }),
-      spcApi.violations(chart.id, { from, to, take: VIOLATION_TAKE }),
-      spcApi.chart(chart.id)
+      spcApi.samples(chart.id, { from, to, take: SAMPLE_TAKE }, controller.signal),
+      spcApi.violations(chart.id, { from, to, take: VIOLATION_TAKE }, controller.signal),
+      spcApi.chart(chart.id, controller.signal)
     ])
-    if (seq !== seriesSeq || chart.id !== selectedId.value) return
+    if (seq !== seriesSeq || controller.signal.aborted || chart.id !== selectedId.value) return
     samples.value = sampleRows
     violations.value = violationRows
     const index = charts.value.findIndex(item => item.id === chart.id)
     if (index >= 0) charts.value[index] = chartView
     loadError.value = ''
     await nextTick()
-    if (seq !== seriesSeq || chart.id !== selectedId.value) return
+    if (seq !== seriesSeq || controller.signal.aborted || chart.id !== selectedId.value) return
     renderCharts()
   } catch (e) {
-    if (seq !== seriesSeq || chart.id !== selectedId.value) return
+    if (seq !== seriesSeq || controller.signal.aborted) return
     loadError.value = errorMessage(e, tr('spc.loadFailed'))
   } finally {
     if (seq === seriesSeq) loading.value = false
@@ -488,6 +517,9 @@ function limitStepSeries(field: 'centerLine' | 'upperControlLimit' | 'lowerContr
 }
 function renderCharts() {
   if (!meanChartRef.value || !rangeChartRef.value) return
+  // 切换/清空控制图时容器可能被重建，旧实例绑在已卸载的 DOM 上，必须按容器重新初始化。
+  if (meanChart && meanChart.getDom() !== meanChartRef.value) { meanChart.dispose(); meanChart = null; meanClickBound = false }
+  if (rangeChart && rangeChart.getDom() !== rangeChartRef.value) { rangeChart.dispose(); rangeChart = null; rangeClickBound = false }
   if (!meanChart) meanChart = echarts.init(meanChartRef.value)
   if (!rangeChart) rangeChart = echarts.init(rangeChartRef.value)
   if (!meanClickBound && meanChart) { onChartClick(meanChart, 'mean'); meanClickBound = true }
@@ -653,7 +685,7 @@ async function saveChart() {
     chartDialog.value = false
     selectedId.value = saved.id
     await loadCharts()
-    await loadSeries()
+    reloadToken.value++
     ElMessage.success(tr('spc.saved'))
   } catch (e) {
     dialogError.value = errorMessage(e, tr('spc.saveFailed'))
@@ -671,7 +703,7 @@ async function resetLimits() {
     const updated = await spcApi.resetLimits(chart.id)
     selectedId.value = updated.id
     await loadCharts()
-    await loadSeries()
+    reloadToken.value++
     ElMessage.success(tr('spc.saved'))
   } catch (e) {
     loadError.value = errorMessage(e, tr('spc.actionFailed'))
@@ -684,14 +716,31 @@ async function removeChart() {
     await spcApi.remove(chart.id)
     selectedId.value = undefined
     await loadCharts()
-    await loadSeries()
+    reloadToken.value++
     ElMessage.success(tr('spc.deleted'))
   } catch (e) {
     loadError.value = errorMessage(e, tr('spc.deleteFailed'))
   }
 }
 
-watch(selectedId, () => { void loadSeries() })
+// 查询条件（控制图、时间范围）与重载令牌统一由 watch 合并处理：条件变化时立即作废在途请求，防抖窗口结束后只发最后一组。
+watch([selectedId, rangeHours, reloadToken], () => {
+  if (!selectedChart.value) {
+    void loadSeries()
+    return
+  }
+  clearSeriesTimer()
+  invalidateSeries()
+  seriesTimer = window.setTimeout(() => {
+    seriesTimer = undefined
+    void loadSeries()
+  }, SERIES_DEBOUNCE_MS)
+})
+
+// 30 秒兜底刷新：页面隐藏时由 usePolling 暂停，编辑弹窗打开、未选控制图或上一轮未完成时跳过。
+usePolling(() => loadSeries(), AUTO_REFRESH_MS, {
+  enabled: () => !chartDialog.value && !!selectedChart.value && !loading.value
+})
 
 function resize() {
   meanChart?.resize()
@@ -703,11 +752,11 @@ onMounted(async () => {
   await loadAll()
   window.addEventListener('resize', resize)
   disposeTheme = onThemeChanged(() => renderCharts())
-  timer = window.setInterval(() => { if (!chartDialog.value) void loadSeries() }, 30000)
 })
 onUnmounted(() => {
   disposeTheme?.()
-  if (timer != null) window.clearInterval(timer)
+  clearSeriesTimer()
+  invalidateSeries()
   window.removeEventListener('resize', resize)
   meanChart?.dispose()
   rangeChart?.dispose()

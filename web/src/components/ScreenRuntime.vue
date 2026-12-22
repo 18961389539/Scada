@@ -4,13 +4,16 @@
       <slot name="toolbar-start" />
       <strong v-if="toolbarMode !== 'embedded'">{{ previewTargetId ? detail?.name : previewName ?? detail?.name ?? $t('screenRuntime.loadingScreen') }}</strong>
       <el-tag v-if="isPreview" type="warning">{{ $t('screenRuntime.draftPreviewControlActionsDisabled') }}</el-tag>
+      <el-tag v-if="offlineSimulation" type="success" size="small" data-test="runtime-offline-simulation">{{ $t('designerEfficiency.previewOfflineBadge') }}</el-tag>
       <el-tag v-if="lockoutSummaryCount" type="danger" size="small" data-test="runtime-lockout-summary">{{ $t('controlLockout.screenSummary', [lockoutSummaryCount]) }}</el-tag>
       <el-tag v-if="monitorMode" type="info" size="small" data-test="runtime-monitor-mode">{{ $t('runtimeImprovements.monitorReadOnly') }}</el-tag>
       <el-tag v-if="mobileReadOnly" type="info" size="small" data-test="mobile-readonly">{{ $t('screenRuntime.mobileReadOnly') }}</el-tag>
-      <el-tag v-if="replayMode" type="warning" size="small" data-test="runtime-replay-mode">{{ $t('screenReplay.active', [formatTime(replayAt ?? 0)]) }}</el-tag>
-      <el-tag v-else-if="resuming" type="info" size="small" data-test="runtime-resuming">{{ $t('screenRuntime.resuming') }}</el-tag>
-      <span v-else-if="connected" class="runtime-live">{{ $t('screenRuntime.live') }}</span>
-      <el-tag v-else type="warning" size="small">{{ $t('screenRuntime.reconnectingSnapshotRefresh') }}</el-tag>
+      <template v-if="!offlineSimulation">
+        <el-tag v-if="replayMode" type="warning" size="small" data-test="runtime-replay-mode">{{ $t('screenReplay.active', [formatTime(replayAt ?? 0)]) }}</el-tag>
+        <el-tag v-else-if="resuming" type="info" size="small" data-test="runtime-resuming">{{ $t('screenRuntime.resuming') }}</el-tag>
+        <span v-else-if="connected" class="runtime-live">{{ $t('screenRuntime.live') }}</span>
+        <el-tag v-else type="warning" size="small">{{ $t('screenRuntime.reconnectingSnapshotRefresh') }}</el-tag>
+      </template>
       <el-tag v-if="!isPreview && detail?.publishedRevision != null" class="tag-quiet" :type="undefined" :disable-transitions="true" size="small" data-test="runtime-version">{{ $t('screenRuntime.runtimeVersion', [detail.publishedRevision]) }}</el-tag>
       <DataTrustBadge v-if="boundIds.length && !replayMode" :state="dataTrustState" :last-success-at="lastSuccessAt" :count="missingCount" />
       <span class="spacer" />
@@ -82,7 +85,8 @@
         :can-command="canCommandTag" :control-busy="readOnly" :replay-at="replayMode ? replayAt : null"
         :lockouts="tagLockoutsMap"
         :busy-node-ids="busyNodeIds" :command-feedback="commandFeedback" :recipe-templates="recipeTemplates" :recipes="recipes"
-        :can-recipe="canControlRecipeTemplate" @activate="activate" @command="activateCommand" @momentary="activateMomentary"
+        :can-recipe="canControlRecipeTemplate" :render-tick="renderTick" :on-render-cost="handleRenderCost"
+        @activate="activate" @command="activateCommand" @momentary="activateMomentary"
         @trend="openTrend" @trend-tag="openTagTrend" @recipe="openRecipeDownload" />
     </div>
     <el-empty v-else-if="!loading && !error" :description="$t('screenRuntime.noScreenToRun')" />
@@ -176,8 +180,10 @@ const props = withDefaults(defineProps<{ screenId?: number; previewDocument?: Sc
   navigateMode?: 'router' | 'emit' | 'tabs'; compact?: boolean; fill?: boolean; initialZoom?: number | 'fit'; editReturnTo?: string
   toolbarMode?: 'default' | 'embedded'; monitorMode?: boolean; replayAt?: number | null; autoRefresh?: boolean
   // 多页面宿主切换到其他标签时置为 true，关闭当前实例的浮动弹窗，避免残留到其他页面。
-  suspended?: boolean; highlightTagIds?: number[]; expectedRevision?: number | null }>(), { expectedRevision: null, depth: 0, preview: false, publishedPreview: false, asOfTs: null, historicRevision: null, navigateMode: 'router', compact: false, fill: false, initialZoom: .75, toolbarMode: 'default', monitorMode: false, replayAt: null, autoRefresh: false, suspended: false, highlightTagIds: () => [] })
-const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[]; publishedRevision: number | null } | null]; 'data-trust': [snapshot: WorkspaceTrustSnapshot] }>()
+  suspended?: boolean; highlightTagIds?: number[]; expectedRevision?: number | null
+  // 离线预览：用父组件生成的仿真快照运行，不订阅、不轮询、不读写任何真实设备。
+  offlineSimulation?: boolean; simulationValues?: Record<number, TagValue> }>(), { expectedRevision: null, depth: 0, preview: false, publishedPreview: false, asOfTs: null, historicRevision: null, navigateMode: 'router', compact: false, fill: false, initialZoom: .75, toolbarMode: 'default', monitorMode: false, replayAt: null, autoRefresh: false, suspended: false, highlightTagIds: () => [], offlineSimulation: false, simulationValues: () => ({}) })
+const emit = defineEmits<{ navigate: [screenId: number]; popup: [screenId: number]; 'screen-loaded': [screen: { id: number; name: string; tagIds: number[]; publishedRevision: number | null } | null]; 'data-trust': [snapshot: WorkspaceTrustSnapshot]; 'render-cost': [ms: number] }>()
 const route = useRoute(), router = useRouter(), auth = useAuthStore()
 const highlightTagIds = computed(() => props.highlightTagIds ?? [])
 const commandError = ref('')
@@ -226,6 +232,14 @@ watch(stage, el => {
   updateViewport(el)
 })
 const values = reactive<Record<number, TagValue>>({}), popupId = ref<number>(), popupVisible = ref(false)
+// 每次刷新写值后递增，ScreenCanvas 以它为准测量「从值变化到 DOM 补丁完成」的实测刷新耗时。
+const renderTick = ref(0)
+function handleRenderCost(ms: number): void { emit('render-cost', ms) }
+function applySimulationValues(snapshot: Record<number, TagValue> | undefined = props.simulationValues): void {
+  for (const key of Object.keys(values)) delete values[Number(key)]
+  for (const value of Object.values(snapshot ?? {})) values[value.tagId] = value
+  samplesReady.value = true; valueError.value = ''; renderTick.value++
+}
 const popupTitle = ref(''), popupPos = reactive({ x: 48, y: 64 }), samplesReady = ref(false), receivedSinceReconnect = ref(true)
 const deniedTagIds = ref<Set<number>>(new Set())
 let disposeSubscriptionState: (() => void) | undefined
@@ -429,7 +443,8 @@ watch(connected, (value, previous) => {
   if (!props.suspended && !replayMode.value) void poll()
 })
 const hasStatus = computed(() => !!(replayMode.value || error.value || valueError.value || alarmError.value || alarmLimited.value || historyError.value || oeeError.value || (library.error && usesLibrary.value) || (deviceError.value && needsDeviceCatalog.value) || tagError.value || pathSwitching.value || acquisitionError.value || unverifiedCount.value || deniedCount.value || sequenceError.value || recipeError.value || commandError.value || newerRevision.value || versionDrift.value))
-watch(boundIds, () => { if (props.suspended) return; void resubscribe(); void poll() })
+watch(boundIds, () => { if (props.suspended || props.offlineSimulation) return; void resubscribe(); void poll() })
+watch(() => props.simulationValues, snapshot => { if (props.offlineSimulation && !disposed) applySimulationValues(snapshot) })
 watch(lineTagIds, () => { void loadHistory() })
 let replayAuxAt = 0
 watch(() => props.replayAt, async (at, previous) => {
@@ -464,7 +479,7 @@ const valueBatcher = createFrameBatcher<TagValue>((batch) => {
       applied = true
     }
   }
-  if (applied) receivedSinceReconnect.value = true
+  if (applied) { receivedSinceReconnect.value = true; renderTick.value++ }
 })
 function applyValue(value: TagValue): void {
   if (!disposed && tagSubscriptionState(value.tagId) !== 'denied' && (!values[value.tagId] || value.ts >= values[value.tagId]!.ts)) {
@@ -479,7 +494,7 @@ function queueValue(value: TagValue): void {
 // 共享连接按 tagId 只回传本画面订阅的测点；订阅走引用计数，
 // 多个画面（主画面 + 弹窗）订阅同一测点时互不干扰，离开时只释放自己那份。
 async function resubscribe(): Promise<void> {
-  if (disposed) return
+  if (disposed || props.offlineSimulation) return
   if (replayMode.value) {
     subscription?.dispose(); subscription = undefined; subscriptionSeq++
     return
@@ -674,6 +689,7 @@ async function abortSequenceRun(item: SequenceWatch): Promise<void> {
 usePolling(refreshSequenceRuns, 1000, { enabled: () => sequenceWatches.value.some(item => item.abortable) })
 
 async function poll(): Promise<void> {
+  if (props.offlineSimulation) return
   if (pollingGeneration === generation || !document.value || disposed) return
   if (replayMode.value) { await pollReplay(); return }
   const ids = boundIds.value
@@ -762,6 +778,8 @@ async function load(retryCatalogs = false): Promise<void> {
   // 画面切换/重载：丢弃尚未刷新的旧订阅值，避免它们在清空 values 后回填到新画面。
   valueBatcher.clear()
   for (const key of Object.keys(values)) delete values[Number(key)]
+  // 离线预览：只写父组件给的仿真快照，不访问画面/测点/报警/历史接口。
+  if (props.offlineSimulation) { detail.value = null; applySimulationValues(); loading.value = false; return }
   try {
     if (retryCatalogs) await Promise.all([draftPreview.value ? library.reload() : undefined, loadDevices(), loadTags()])
     if (disposed || generation !== currentGeneration) return
@@ -790,6 +808,8 @@ async function load(retryCatalogs = false): Promise<void> {
 async function activate(node: ScreenNode): Promise<void> {
   // 历史复盘只允许浏览和导航，任何控制、复位、消音、配方、顺控都拒绝。
   const navigation = node.action.type === 'navigate' || node.action.type === 'popup'
+  // 离线预览只运行当前画面的仿真数据，不跳转/弹窗加载其他画面，避免触发任何网络读取。
+  if (props.offlineSimulation) { if (navigation) commandError.value = tr('designerEfficiency.offlinePreviewNoNavigation'); return }
   if (replayMode.value && !navigation) { commandError.value = tr('screenReplay.readOnly'); return }
   if (stalePublication.value && !navigation) { blockStale(); return }
   // 复位（报警）与消音按当前用户可见范围批量执行，走报警/声光端点而不是画面控制闭环。
@@ -1066,7 +1086,7 @@ function startPopupMove(event: PointerEvent): void {
 async function previewHome(): Promise<void> { previewTargetId.value = undefined; await load() }
 watch(() => props.screenId, () => { popupVisible.value = false; void load() })
 // 兜底轮询：断开时每秒拉一次，连上后 30 秒补一次漏。重连由 onHubReconnected 立刻拉。画面切到后台自动暂停。
-usePolling(() => { if (replayMode.value) return; if (shouldRefreshScreenSnapshot(connected.value, lastSnapshot, Date.now())) return poll() }, 1000, { enabled: () => !props.suspended })
+usePolling(() => { if (replayMode.value || props.offlineSimulation) return; if (shouldRefreshScreenSnapshot(connected.value, lastSnapshot, Date.now())) return poll() }, 1000, { enabled: () => !props.suspended })
 
 onMounted(async () => {
   if (isMobileClient.value) void loadClientPolicy()
@@ -1080,7 +1100,8 @@ onMounted(async () => {
     }
   })
   disposePublished = onHubEvent('screenPublished', onScreenPublished)
-  await Promise.all([draftPreview.value ? library.ensure() : undefined, loadTags(), loadDevices()])
+  if (props.offlineSimulation) await (draftPreview.value ? library.ensure() : Promise.resolve())
+  else await Promise.all([draftPreview.value ? library.ensure() : undefined, loadTags(), loadDevices()])
   if (disposed) return
   await load(); if (disposed) return
   await resubscribe()
@@ -1089,7 +1110,7 @@ onMounted(async () => {
     subscription?.dispose()
     subscription = undefined
     subscriptionSeq++
-  } else {
+  } else if (!props.offlineSimulation) {
     startAuxTimers()
     startRevisionPolling()
   }

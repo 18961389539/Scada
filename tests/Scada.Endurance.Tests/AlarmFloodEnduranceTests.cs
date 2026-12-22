@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Core;
@@ -147,6 +149,133 @@ public sealed class AlarmFloodEnduranceTests
         }
     }
 
+    /// <summary>
+    /// 验收：10 秒内产生 1000 条报警不崩溃、全部应记录事件可追溯（事件 + raise 活动一一对应）、
+    /// 洪水分析保留全部原始报警（关键报警不被聚合隐藏）、聚合不会自动确认原始报警。
+    /// </summary>
+    [Fact]
+    public async Task ThousandAlarmsWithinTenSeconds_AreAllTraceableAndSurviveFloodAnalysis()
+    {
+        var profile = EnduranceProfile.Current;
+        using var monitor = new EnduranceMonitor(nameof(ThousandAlarmsWithinTenSeconds_AreAllTraceableAndSurviveFloodAnalysis), profile);
+
+        await using var configConnection = EnduranceSqlite.OpenInMemory();
+        var configFactory = new ConfigFactory(configConnection);
+        await using (var db = configFactory.CreateDbContext()) await db.Database.EnsureCreatedAsync();
+
+        // 共享内存运行库：避免每条报警都新建文件连接，真实反映引擎在高频写入下的吞吐。
+        await using var runtimeConnection = EnduranceSqlite.OpenInMemory();
+        var runtimeFactory = new RuntimeFactory(runtimeConnection);
+        await using (var db = runtimeFactory.CreateDbContext()) await db.Database.EnsureCreatedAsync();
+
+        const int deviceCount = 10;
+        const int rulesPerDevice = 100;
+        const int totalAlarms = deviceCount * rulesPerDevice; // 1000 条报警
+
+        var deviceList = Enumerable.Range(1, deviceCount)
+            .Select(i => new Device { Id = i, Name = $"PLC-{i}", AreaId = 1, Enabled = true, PollIntervalMs = 1000 }).ToList();
+        var tagList = new List<Tag>();
+        var ruleList = new List<AlarmRule>();
+        var tagId = 0;
+        var ruleId = 0;
+        for (var device = 1; device <= deviceCount; device++)
+        {
+            for (var r = 1; r <= rulesPerDevice; r++)
+            {
+                tagList.Add(new Tag { Id = ++tagId, DeviceId = device, Name = $"D{device}-T{r}", Kind = TagKind.Physical });
+                var level = r % 10 == 0 ? AlarmLevel.Critical : AlarmLevel.Warning;
+                ruleList.Add(new AlarmRule
+                {
+                    Id = ++ruleId, TagId = tagId, Type = AlarmRuleType.High, Threshold = 50, Level = level, Enabled = true,
+                    Message = level == AlarmLevel.Critical ? $"D{device}-关键报警-{r}" : $"D{device}-报警-{r}"
+                });
+            }
+        }
+        var areaList = new List<Area> { new() { Id = 1, Name = "一车间" } };
+        var snapshot = new EnduranceConfigSnapshot(deviceList, tagList, ruleList, areaList);
+
+        var settings = new ScadaSettings
+        {
+            AlarmFloodThreshold = 5,
+            AlarmFloodAutoSuppress = true,
+            AlarmFloodFirstOut = true,
+            AlarmFloodSuppressMaxLevel = AlarmLevel.Warning,
+            AlarmChatterCount = 0
+        };
+        var bus = new RealtimeBus();
+        var cache = new RealtimeCache();
+        var notifier = new FloodNotifier(monitor);
+        using var engine = new AlarmEngine(bus, snapshot, cache, configFactory, runtimeFactory, notifier,
+            NullLogger<AlarmEngine>.Instance, options: Options.Create(settings), floodGuard: new AlarmFloodGuard(settings));
+
+        var elapsed = TimeSpan.Zero;
+        try
+        {
+            await engine.StartAsync(CancellationToken.None);
+            var stopwatch = Stopwatch.StartNew();
+            var sampleTs = ScadaTime.NowMs();
+            foreach (var rule in ruleList)
+            {
+                var tagValue = new TagValue(rule.TagId, 60, TagQuality.Good, ++sampleTs);
+                cache.Set(tagValue);
+                bus.Publish(tagValue);
+            }
+            await notifier.WaitForAsync(x => x.Raises >= totalAlarms, TimeSpan.FromSeconds(15),
+                "10 秒内产生 1000 条报警未完成", monitor);
+            stopwatch.Stop();
+            elapsed = stopwatch.Elapsed;
+            Assert.True(elapsed <= TimeSpan.FromSeconds(10), $"1000 条报警产生耗时 {elapsed.TotalSeconds:F2}s，超过 10s 验收线");
+
+            await EnduranceWait.WithTimeoutAsync(engine.StopAsync(CancellationToken.None), TimeSpan.FromSeconds(20), "停止报警引擎", monitor);
+
+            await using var check = runtimeFactory.CreateDbContext();
+            var alarms = await check.AlarmEvents.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
+            Assert.Equal(totalAlarms, alarms.Count);
+            Assert.Equal((long)totalAlarms, notifier.Raises);
+            Assert.Equal(0, alarms.Count(x => x.AckTs != null));
+
+            // 所有应记录报警均可追溯：每条报警都有一条同编号的 raise 活动记录，且事件与活动一一对应。
+            var raiseActivities = await check.AlarmActivities.AsNoTracking()
+                .Where(x => x.Action == "raise").OrderBy(x => x.AlarmEventId).ToListAsync();
+            Assert.Equal(totalAlarms, raiseActivities.Count);
+            Assert.Equal(alarms.Select(x => (long)x.Id).ToArray(), raiseActivities.Select(x => (long)x.AlarmEventId).ToArray());
+
+            Assert.True(notifier.Suppresses > 0, "洪水抑制未实际触发");
+            Assert.True(alarms.Any(x => x.Level == AlarmLevel.Critical && !x.Suppressed), "关键报警不应被隐藏");
+
+            // 洪水/根因分析：1000 条原始报警全部进入分析结果，关键报警全部保留，无自动确认。
+            var deviceDict = deviceList.ToDictionary(d => d.Id, d => new AlarmFloodDevice(d.Id, d.Name, d.AreaId));
+            var dependencies = Enumerable.Range(1, deviceCount - 1)
+                .Select(i => new AlarmFloodDependency(i, i, i + 1, "产线", "", true)).ToList();
+            var now = ScadaTime.NowMs();
+            var analysis = AlarmFloodAnalyzer.Analyze(new AlarmFloodAnalyzerInput(
+                alarms, dependencies, deviceDict,
+                new Dictionary<int, AlarmFloodRuleInfo>(), [], [], new Dictionary<int, int>(),
+                new Dictionary<long, long>(), alarms.Min(x => x.StartTs) - 1, now + 1, now,
+                WindowMinutes: 10, FloodThreshold: settings.AlarmFloodThreshold,
+                ChatterCount: 3, ChatterWindowSec: 60));
+            Assert.Equal(totalAlarms, analysis.LoadedEvents);
+            Assert.Equal(totalAlarms, analysis.Groups.Sum(g => g.EventCount));
+            Assert.Equal(alarms.Count(x => x.Level == AlarmLevel.Critical), analysis.Summary.CriticalEvents);
+            Assert.Equal(alarms.Count(x => x.Suppressed), analysis.Summary.SuppressedEvents);
+            Assert.All(analysis.Groups.SelectMany(g => g.Events), e => Assert.False(e.Acknowledged));
+
+            monitor.Counter("报警事件总数", alarms.Count);
+            monitor.Counter("raise 活动记录数", raiseActivities.Count);
+            monitor.Counter("洪水抑制低等级通知数", (int)notifier.Suppresses);
+            monitor.Counter("关键报警数", analysis.Summary.CriticalEvents);
+            monitor.Counter("分析事件总数", analysis.Summary.TotalEvents);
+            monitor.Gate("10 秒 1000 条报警", "墙钟耗时 ≤ 10s 且无崩溃",
+                $"耗时 {elapsed.TotalSeconds:F2}s，事件 {alarms.Count}，活动 {raiseActivities.Count}",
+                elapsed <= TimeSpan.FromSeconds(10) && alarms.Count == totalAlarms);
+            monitor.FinishAndAssert(unexpectedDataLoss: 0, duplicateControl: 0, requireLatency: false);
+        }
+        finally
+        {
+            try { await engine.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)); } catch { }
+        }
+    }
+
     private sealed class ConfigFactory(SqliteConnection connection) : IDbContextFactory<ConfigDbContext>
     {
         public ConfigDbContext CreateDbContext() => new(new DbContextOptionsBuilder<ConfigDbContext>().UseSqlite(connection).Options);
@@ -155,7 +284,7 @@ public sealed class AlarmFloodEnduranceTests
 
     private sealed class RuntimeFactory : IDbContextFactory<RuntimeDbContext>
     {
-        private static readonly FastSqlitePragmaInterceptor Pragmas = new();
+        private static readonly MemoryJournalPragmaInterceptor Pragmas = new();
         private readonly DbContextOptions<RuntimeDbContext> _options;
 
         public RuntimeFactory(string dbPath)
@@ -165,8 +294,31 @@ public sealed class AlarmFloodEnduranceTests
                 .AddInterceptors(Pragmas).Options;
         }
 
+        public RuntimeFactory(SqliteConnection connection)
+        {
+            _options = new DbContextOptionsBuilder<RuntimeDbContext>().UseSqlite(connection).Options;
+        }
+
         public RuntimeDbContext CreateDbContext() => new(_options);
         public Task<RuntimeDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) => Task.FromResult(CreateDbContext());
+    }
+
+    private sealed class MemoryJournalPragmaInterceptor : DbConnectionInterceptor
+    {
+        public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData) => Apply(connection);
+
+        public override Task ConnectionOpenedAsync(DbConnection connection, ConnectionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            Apply(connection);
+            return Task.CompletedTask;
+        }
+
+        private static void Apply(DbConnection connection)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA temp_store=MEMORY;";
+            command.ExecuteNonQuery();
+        }
     }
 
     private sealed class FloodNotifier(EnduranceMonitor monitor) : IAlarmNotifier
@@ -203,7 +355,7 @@ public sealed class AlarmFloodEnduranceTests
             if (action == "raise")
             {
                 Interlocked.Increment(ref _raises);
-                monitor.RecordLatency(Math.Max(0, ScadaTime.NowMs() - alarm.StartTs));
+                monitor.RecordLatency(EnduranceLatencyMetric.Alarm, Math.Max(0, ScadaTime.NowMs() - alarm.StartTs));
             }
             else if (action == "recover")
             {

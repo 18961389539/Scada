@@ -231,6 +231,7 @@
         <el-form-item :label="$t('oee.targetP')"><el-input-number v-model="thForm.targetPerformance" :min="0" :max="1" :step="0.01" /></el-form-item>
         <el-form-item :label="$t('oee.targetQ')"><el-input-number v-model="thForm.targetQuality" :min="0" :max="1" :step="0.01" /></el-form-item>
         <el-form-item :label="$t('oee.clampP')"><el-switch v-model="thForm.clampPerformance" /></el-form-item>
+        <el-form-item :label="$t('oee.microStopMaxSec')"><el-input-number v-model="thForm.microStopMaxSec" :min="1" :max="3600" :step="10" data-test="oee-th-microstop" /></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="saving" @click="thGuard.close">{{ $t('oee.cancel') }}</el-button><el-button type="primary" :loading="saving" data-test="oee-th-save" @click="saveTh">{{ $t('oee.save') }}</el-button></template>
     </el-dialog>
@@ -703,7 +704,7 @@ async function openThresholds() {
   try {
     const r = await oeeApi.thresholds()
     if (disposed) return
-    thForm.value = { ...r.thresholds }; thRev.value = r.revision; formError.value = ''; thDlg.value = true
+    thForm.value = { ...r.thresholds, microStopMaxSec: r.thresholds.microStopMaxSec ?? 120 }; thRev.value = r.revision; formError.value = ''; thDlg.value = true
   } catch (error) {
     if (!disposed) actionError.value = errorMessage(error, t('oee.loadFailed'))
   } finally { if (!disposed) thOpening.value = false }

@@ -1,0 +1,75 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "lightLevel",
+          "name": "光源亮度设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}光源亮度设定",
+          "unit": "%",
+          "min": 0,
+          "max": 100,
+          "defaultValue": 60
+        },
+        {
+          "key": "exposureMs",
+          "name": "曝光时间设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}曝光时间设定",
+          "unit": "ms",
+          "min": 0,
+          "max": 50,
+          "defaultValue": 8
+        }
+      ],
+      "recipes": [
+        {
+          "name": "标准产品",
+          "description": "常规表面检测",
+          "values": [
+            {
+              "key": "lightLevel",
+              "value": 60
+            },
+            {
+              "key": "exposureMs",
+              "value": 8
+            }
+          ]
+        },
+        {
+          "name": "高反光产品",
+          "description": "降低曝光避免过曝",
+          "values": [
+            {
+              "key": "lightLevel",
+              "value": 45
+            },
+            {
+              "key": "exposureMs",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "name": "深色产品",
+          "description": "提高亮度与曝光",
+          "values": [
+            {
+              "key": "lightLevel",
+              "value": 85
+            },
+            {
+              "key": "exposureMs",
+              "value": 15
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

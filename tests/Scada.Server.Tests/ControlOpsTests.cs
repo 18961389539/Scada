@@ -121,7 +121,11 @@ public sealed class ControlConfirmDefaultTests : IClassFixture<ControlConfirmDef
 {
     public sealed class ConfirmSite : ControlTests.ControlSite
     {
-        protected override void ConfigureSettings(IWebHostBuilder b) => b.UseSetting("Scada:ControlRequireConfirmByDefault", "true");
+        protected override void ConfigureSettings(IWebHostBuilder b)
+        {
+            base.ConfigureSettings(b);
+            b.UseSetting("Scada:ControlRequireConfirmByDefault", "true");
+        }
     }
     private readonly ConfirmSite _site;
     public ControlConfirmDefaultTests(ConfirmSite site) => _site = site;

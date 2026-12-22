@@ -34,6 +34,37 @@ public sealed class TagUsageService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly HashSet<string> WriteControlTypes = ["switch", "slider", "spinner", "input", "jog", "pulse", "selector", "knob"];
+    // 这些模块的引用只做检测与提示，不参与批量替换（替换需要按各自业务校验后手动修改）。
+    private static readonly HashSet<string> ManualRebindCategories = ["controlPoint", "calcJob", "reportTemplate", "productionLine", "annunciator", "spcChart", "traceabilityJob", "qualityStandard"];
+
+    public static string CategoryLabel(string category) => category switch
+    {
+        "screenDraft" => "画面草稿",
+        "screenPublished" => "已发布画面",
+        "template" => "图库模板",
+        "alarmRule" => "报警规则",
+        "sequence" => "顺控",
+        "recipe" => "配方模板",
+        "controlPoint" => "控制策略",
+        "calcJob" => "计算任务",
+        "reportTemplate" => "报表模板",
+        "productionLine" => "产线",
+        "annunciator" => "声光面板",
+        "spcChart" => "SPC 控制图",
+        "traceabilityJob" => "追溯任务",
+        "qualityStandard" => "检验标准",
+        "calculatedTag" => "计算测点",
+        _ => category
+    };
+
+    // 单个引用位置的可读描述：类别「名称」（明细）。
+    public static string Describe(TagUsageRef reference) =>
+        string.IsNullOrWhiteSpace(reference.Detail)
+            ? $"{CategoryLabel(reference.Category)}「{reference.Name}」"
+            : $"{CategoryLabel(reference.Category)}「{reference.Name}」（{reference.Detail}）";
+
+    // 列出全部引用位置，不截断；删除测点被拒绝时直接展示给用户。
+    public static string DescribeAll(IEnumerable<TagUsageRef> references) => string.Join("；", references.Select(Describe));
 
     public async Task<TagUsageView> ScanAsync(ConfigDbContext db, Tag tag, AccessContext? access, CancellationToken ct)
     {
@@ -90,10 +121,60 @@ public sealed class TagUsageService
         {
             var parameters = ParseParameters(template.ParametersJson);
             if (parameters is null) { unreadable = true; continue; }
-            var count = parameters.Count(parameter => parameter.TagId == tag.Id);
+            var count = parameters.Count(parameter => parameter.TagId == tag.Id || parameter.StagingTagId == tag.Id)
+                + (template.StagingApplyTagId == tag.Id ? 1 : 0);
             if (count > 0)
                 references.Add(new("recipe", template.Id, template.Name, count.ToString(), access is null || access.Has(Permission.Configure, template.AreaId)));
         }
+
+        foreach (var point in await db.ControlPoints.AsNoTracking().ToListAsync(ct))
+        {
+            if (point.TagId != tag.Id && !ExpressionReferences(point.PermitExpression, tag.Id) && !ExpressionReferences(point.FeedbackExpression, tag.Id)) continue;
+            var detail = point.TagId == tag.Id ? $"反馈超时 {point.FeedbackTimeoutMs}ms" : "许可/反馈表达式";
+            references.Add(new("controlPoint", point.Id, $"控制策略 #{point.Id}", detail, access is null || access.CanTag(Permission.Configure, point.TagId)));
+        }
+
+        foreach (var job in await db.CalcJobs.AsNoTracking().ToListAsync(ct))
+        {
+            var parts = CalcJobReferenceParts(job, tag.Id);
+            if (parts.Count > 0)
+                references.Add(new("calcJob", job.Id, job.Name, string.Join("、", parts), access is null || access.Has(Permission.Configure, job.AreaId)));
+        }
+
+        foreach (var template in await db.ReportTemplates.AsNoTracking().ToListAsync(ct))
+        {
+            var columns = ReportColumns(template.ColumnsJson);
+            if (columns is null) { unreadable = true; continue; }
+            var titles = columns.Where(column => column.TagId == tag.Id).Select(column => $"列「{column.Title}」").ToList();
+            if (titles.Count > 0)
+                references.Add(new("reportTemplate", template.Id, template.Name, string.Join("、", titles), access is null || access.Has(Permission.Configure, template.AreaId)));
+        }
+
+        foreach (var line in await db.ProductionLines.AsNoTracking().ToListAsync(ct))
+        {
+            var parts = ProductionLineReferenceParts(line, tag.Id);
+            if (parts.Count > 0)
+                references.Add(new("productionLine", line.Id, line.Name, string.Join("、", parts), access is null || access.Has(Permission.Configure, line.AreaId)));
+        }
+
+        var panelNames = await db.AnnunciatorPanels.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        foreach (var output in await db.AnnunciatorOutputs.AsNoTracking().Where(x => x.TagId == tag.Id).ToListAsync(ct))
+            references.Add(new("annunciator", output.Id, panelNames.GetValueOrDefault(output.PanelId, $"面板 #{output.PanelId}"), $"输出通道 {output.Kind}", access is null || access.HasGlobal(Permission.Configure)));
+
+        foreach (var chart in await db.SpcCharts.AsNoTracking().Where(x => x.TagId == tag.Id).ToListAsync(ct))
+            references.Add(new("spcChart", chart.Id, chart.Name, "SPC 控制图数据源", access is null || access.Has(Permission.Configure, chart.AreaId)));
+
+        foreach (var job in await db.TraceabilityJobs.AsNoTracking().ToListAsync(ct))
+        {
+            var parts = TraceabilityReferenceParts(job, tag.Id, out var parseFailed);
+            if (parseFailed) unreadable = true;
+            if (parts.Count > 0)
+                references.Add(new("traceabilityJob", job.Id, job.Name, string.Join("、", parts), access is null || access.HasGlobal(Permission.Configure)));
+        }
+
+        var standards = await db.QualityStandards.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        foreach (var item in await db.QualityStandardItems.AsNoTracking().Where(x => x.TagId == tag.Id).ToListAsync(ct))
+            references.Add(new("qualityStandard", item.Id, $"{standards.GetValueOrDefault(item.StandardId, $"标准 #{item.StandardId}")} / {item.Name}", $"检验项 #{item.Seq}", access is null || access.HasGlobal(Permission.Configure)));
 
         var calculatedIds = await db.TagDependencies.AsNoTracking().Where(x => x.InputTagId == tag.Id).Select(x => x.TagId).Distinct().ToListAsync(ct);
         if (calculatedIds.Count > 0)
@@ -195,10 +276,84 @@ public sealed class TagUsageService
             if (parameters is null) { unreadable = true; continue; }
             foreach (var tagId in wanted)
             {
-                var count = parameters.Count(parameter => parameter.TagId == tagId);
-                if (count > 0)
-                    references.Add((tagId, new("recipe", template.Id, template.Name, $"#{tagId} x{count}", true)));
+                var refs = parameters.Count(parameter => parameter.TagId == tagId || parameter.StagingTagId == tagId)
+                    + (template.StagingApplyTagId == tagId ? 1 : 0);
+                if (refs > 0)
+                    references.Add((tagId, new("recipe", template.Id, template.Name, $"#{tagId} x{refs}", true)));
             }
+        }
+
+        foreach (var point in await db.ControlPoints.AsNoTracking().ToListAsync(ct))
+        {
+            foreach (var tagId in wanted)
+            {
+                if (point.TagId != tagId && !ExpressionReferences(point.PermitExpression, tagId) && !ExpressionReferences(point.FeedbackExpression, tagId)) continue;
+                var detail = point.TagId == tagId ? $"#{tagId} · 反馈超时 {point.FeedbackTimeoutMs}ms" : $"#{tagId} · 许可/反馈表达式";
+                references.Add((tagId, new("controlPoint", point.Id, $"控制策略 #{point.Id}", detail, true)));
+            }
+        }
+
+        foreach (var job in await db.CalcJobs.AsNoTracking().ToListAsync(ct))
+        {
+            foreach (var tagId in wanted)
+            {
+                var parts = CalcJobReferenceParts(job, tagId);
+                if (parts.Count > 0)
+                    references.Add((tagId, new("calcJob", job.Id, job.Name, $"#{tagId} · {string.Join("、", parts)}", true)));
+            }
+        }
+
+        foreach (var template in await db.ReportTemplates.AsNoTracking().ToListAsync(ct))
+        {
+            var columns = ReportColumns(template.ColumnsJson);
+            if (columns is null) { unreadable = true; continue; }
+            foreach (var tagId in wanted)
+            {
+                var titles = columns.Where(column => column.TagId == tagId).Select(column => $"列「{column.Title}」").ToList();
+                if (titles.Count > 0)
+                    references.Add((tagId, new("reportTemplate", template.Id, template.Name, $"#{tagId} · {string.Join("、", titles)}", true)));
+            }
+        }
+
+        foreach (var line in await db.ProductionLines.AsNoTracking().ToListAsync(ct))
+        {
+            foreach (var tagId in wanted)
+            {
+                var parts = ProductionLineReferenceParts(line, tagId);
+                if (parts.Count > 0)
+                    references.Add((tagId, new("productionLine", line.Id, line.Name, $"#{tagId} · {string.Join("、", parts)}", true)));
+            }
+        }
+
+        var panelNames = await db.AnnunciatorPanels.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        foreach (var output in await db.AnnunciatorOutputs.AsNoTracking().ToListAsync(ct))
+        {
+            if (!wanted.Contains(output.TagId)) continue;
+            references.Add((output.TagId, new("annunciator", output.Id, panelNames.GetValueOrDefault(output.PanelId, $"面板 #{output.PanelId}"), $"#{output.TagId} · 输出通道 {output.Kind}", true)));
+        }
+
+        foreach (var chart in await db.SpcCharts.AsNoTracking().ToListAsync(ct))
+        {
+            if (!wanted.Contains(chart.TagId)) continue;
+            references.Add((chart.TagId, new("spcChart", chart.Id, chart.Name, $"#{chart.TagId} · SPC 控制图数据源", true)));
+        }
+
+        foreach (var job in await db.TraceabilityJobs.AsNoTracking().ToListAsync(ct))
+        {
+            foreach (var tagId in wanted)
+            {
+                var parts = TraceabilityReferenceParts(job, tagId, out var parseFailed);
+                if (parseFailed) unreadable = true;
+                if (parts.Count > 0)
+                    references.Add((tagId, new("traceabilityJob", job.Id, job.Name, $"#{tagId} · {string.Join("、", parts)}", true)));
+            }
+        }
+
+        var standards = await db.QualityStandards.AsNoTracking().ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        foreach (var item in await db.QualityStandardItems.AsNoTracking().Where(x => x.TagId != null && wanted.Contains(x.TagId.Value)).ToListAsync(ct))
+        {
+            var tagId = item.TagId!.Value;
+            references.Add((tagId, new("qualityStandard", item.Id, $"{standards.GetValueOrDefault(item.StandardId, $"标准 #{item.StandardId}")} / {item.Name}", $"#{tagId} · 检验项 #{item.Seq}", true)));
         }
 
         var calculated = await db.TagDependencies.AsNoTracking()
@@ -229,6 +384,9 @@ public sealed class TagUsageService
         var calculated = usage.References.Where(reference => reference.Category == "calculatedTag").ToList();
         if (calculated.Count > 0)
             throw new TagRebindException($"测点仍被计算测点引用，表达式需手动修改：{NameList(calculated)}");
+        var manual = usage.References.Where(reference => ManualRebindCategories.Contains(reference.Category)).ToList();
+        if (manual.Count > 0)
+            throw new TagRebindException($"测点仍被以下配置引用，请先手动修改后再替换：{DescribeAll(manual)}");
         var forbidden = usage.References.Where(reference => !reference.Editable).ToList();
         if (forbidden.Count > 0)
             throw new TagRebindException($"以下引用不在你的配置权限内，无法批量替换：{NameList(forbidden)}", forbidden: true);
@@ -344,6 +502,99 @@ public sealed class TagUsageService
         return new(screens, templates, alarmRules, sequences, recipes, published);
     }
 
+    private static List<string> CalcJobReferenceParts(CalcJob job, int tagId)
+    {
+        var parts = new List<string>();
+        if (job.InputTagId == tagId) parts.Add("输入测点");
+        if (TagIdList(job.ReadTags).Contains(tagId)) parts.Add("草稿读白名单");
+        if (TagIdList(job.WriteTags).Contains(tagId)) parts.Add("草稿写白名单");
+        if (TagIdList(job.PublishedReadTags).Contains(tagId)) parts.Add("已发布读白名单");
+        if (TagIdList(job.PublishedWriteTags).Contains(tagId)) parts.Add("已发布写白名单");
+        return parts;
+    }
+
+    private static HashSet<int> TagIdList(string? value)
+    {
+        var result = new HashSet<int>();
+        if (string.IsNullOrWhiteSpace(value)) return result;
+        foreach (var part in value.Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries))
+            if (int.TryParse(part.Trim(), out var id)) result.Add(id);
+        return result;
+    }
+
+    private static List<string> ProductionLineReferenceParts(ProductionLine line, int tagId)
+    {
+        var parts = new List<string>();
+        if (line.StateTagId == tagId) parts.Add("状态测点");
+        if (line.GoodCountTagId == tagId) parts.Add("良品计数");
+        if (line.RejectCountTagId == tagId) parts.Add("不良计数");
+        if (line.TotalCountTagId == tagId) parts.Add("总产量计数");
+        return parts;
+    }
+
+    private static List<(int? TagId, string Title)>? ReportColumns(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return [];
+            var result = new List<(int?, string)>();
+            foreach (var column in document.RootElement.EnumerateArray())
+            {
+                if (column.ValueKind != JsonValueKind.Object) continue;
+                int? tagId = null;
+                if (column.TryGetProperty("tagId", out var tagElement) && tagElement.ValueKind == JsonValueKind.Number && tagElement.TryGetInt32(out var id)) tagId = id;
+                var title = column.TryGetProperty("title", out var titleElement) && titleElement.ValueKind == JsonValueKind.String ? titleElement.GetString() ?? "" : "";
+                if (string.IsNullOrEmpty(title) && column.TryGetProperty("key", out var keyElement) && keyElement.ValueKind == JsonValueKind.String) title = keyElement.GetString() ?? "";
+                result.Add((tagId, title));
+            }
+            return result;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static List<string> TraceabilityReferenceParts(TraceabilityJob job, int tagId, out bool parseFailed)
+    {
+        parseFailed = false;
+        var parts = new List<string>();
+        if (job.TriggerTagId == tagId) parts.Add("触发测点");
+        if (job.CycleTagId == tagId) parts.Add("循环号测点");
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(job.SnTagIdsJson))
+            {
+                using var document = JsonDocument.Parse(job.SnTagIdsJson);
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    var index = 0;
+                    foreach (var item in document.RootElement.EnumerateArray())
+                    {
+                        index++;
+                        if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var id) && id == tagId) parts.Add($"SN 寄存器 #{index}");
+                        else if (item.ValueKind == JsonValueKind.String && int.TryParse(item.GetString(), out var textId) && textId == tagId) parts.Add($"SN 寄存器 #{index}");
+                    }
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(job.FieldsJson))
+            {
+                using var document = JsonDocument.Parse(job.FieldsJson);
+                if (document.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var field in document.RootElement.EnumerateArray())
+                    {
+                        if (field.ValueKind != JsonValueKind.Object) continue;
+                        if (!field.TryGetProperty("tagId", out var tagElement) || !tagElement.TryGetInt32(out var id) || id != tagId) continue;
+                        var name = field.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String ? nameElement.GetString() : null;
+                        parts.Add($"采集字段「{name ?? "未命名"}」");
+                    }
+                }
+            }
+        }
+        catch (JsonException) { parseFailed = true; }
+        return parts;
+    }
+
     private static HmiLayoutDocument? TryParseLayout(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
@@ -457,6 +708,15 @@ public sealed class TagUsageService
         "alarmRule" => 3,
         "sequence" => 4,
         "recipe" => 5,
-        _ => 6
+        "controlPoint" => 6,
+        "calcJob" => 7,
+        "reportTemplate" => 8,
+        "productionLine" => 9,
+        "annunciator" => 10,
+        "spcChart" => 11,
+        "traceabilityJob" => 12,
+        "qualityStandard" => 13,
+        "calculatedTag" => 14,
+        _ => 15
     };
 }

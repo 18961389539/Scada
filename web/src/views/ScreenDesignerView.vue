@@ -27,6 +27,10 @@
       <span class="spacer" />
       <el-button :disabled="!history.canUndo" @click="undo">{{ $t('screenDesignerView.undo') }}</el-button><el-button :disabled="!history.canRedo" @click="redo">{{ $t('screenDesignerView.redo') }}</el-button>
       <template v-if="!embedded"><el-button @click="validate">{{ $t('screenDesignerView.validate') }}</el-button><el-button @click="previewVisible = true">{{ $t('screenDesignerView.preview') }}</el-button>
+        <el-button :disabled="busy || loading" data-test="designer-tag-replace" @click="tagReplaceVisible = true">{{ $t('designerEfficiency.tagReplace') }}</el-button>
+        <el-button :disabled="busy || loading" data-test="designer-device-template" @click="deviceTemplateVisible = true">{{ $t('designerEfficiency.deviceTemplate') }}</el-button>
+        <el-button :disabled="busy || loading" data-test="designer-resolution" @click="resolutionVisible = true">{{ $t('designerEfficiency.resolution') }}</el-button>
+        <el-button :disabled="busy || loading" data-test="designer-performance" @click="performanceVisible = true">{{ $t('designerEfficiency.performance') }}</el-button>
         <el-button v-if="!loading && !loadError" :disabled="busy" data-test="designer-version-history" @click="versionsVisible = true">{{ $t('screenVersions.title') }}</el-button>
         <el-button :loading="busy" @click="save">{{ $t('screenDesignerView.saveDraft') }}</el-button>
         <el-tooltip :content="$t('screenDesignerView.unsavedChangesAreSavedBeforePublishing')" placement="bottom" :show-after="200">
@@ -183,7 +187,11 @@
       <template #footer><el-button @click="templateVisible = false">{{ $t('screenDesignerView.cancel') }}</el-button><el-button type="primary" data-test="template-create" @click="createTemplate">{{ $t('screenDesignerView.createTemplate') }}</el-button></template>
     </el-dialog>
     <ScreenVersionsDialog v-if="!embedded && !loading && !loadError" v-model="versionsVisible" :screen-id="id" :revision="revision" :published-revision="publishedRevision" :dirty="dirty" :busy="busy" :current-document="document" @busy="setVersionsBusy" @rolled-back="applyRollback" />
-    <el-dialog v-model="previewVisible" :title="$t('screenDesignerView.previewTitle', [name])" width="94%" destroy-on-close><ScreenRuntime v-if="previewVisible" :preview-document="document" :preview-name="name" /></el-dialog>
+    <ScreenPreviewDialog v-model="previewVisible" :document="document" :name="name" :tags="tags" :library="library.items" @render-cost="onPreviewRenderCost" />
+    <TagReplaceDialog v-model="tagReplaceVisible" :document="document" :tags="tags" :devices="devices" @apply="onTagReplaceApply" />
+    <DeviceTemplateDialog v-model="deviceTemplateVisible" :templates="templates" :devices="devices" :tags="tags" :document="document" :selected-template-key="selectedTemplateKey" :tag-label="tagLabel" @generate="onGenerateInstances" />
+    <ResolutionDialog v-model="resolutionVisible" :document="document" @apply="onResolutionApply" />
+    <ScreenPerfDialog v-model="performanceVisible" :document="document" :library="library.items" :measured-refresh-ms="previewPerfMs" @locate="onLocatePerfNode" />
     <el-dialog v-model="issuesVisible" :title="$t('screenDesignerView.screenCheckResults')" width="600px" data-test="designer-issues">
       <ScreenValidationPanel :results="validationResults" :error="issuesError" :checking="validating" :duration-ms="validationDurationMs" :issue-label="issueLabel" @locate="focusIssue" />
       <template #footer>
@@ -256,13 +264,20 @@
 import ScreenCanvas from '../components/ScreenCanvas.vue'
 import PalettePreview from '../components/PalettePreview.vue'
 import ScreenPropertiesPanel from '../components/ScreenPropertiesPanel.vue'
-import ScreenRuntime from '../components/ScreenRuntime.vue'
+import ScreenPreviewDialog from '../components/ScreenPreviewDialog.vue'
+import TagReplaceDialog from '../components/TagReplaceDialog.vue'
+import DeviceTemplateDialog from '../components/DeviceTemplateDialog.vue'
+import ResolutionDialog from '../components/ResolutionDialog.vue'
+import ScreenPerfDialog from '../components/ScreenPerfDialog.vue'
 import ScreenValidationPanel from '../components/ScreenValidationPanel.vue'
 import ScreenVersionsDialog from '../components/ScreenVersionsDialog.vue'
+import { ElMessage } from 'element-plus'
+import { tr } from '../i18n'
+import { averageRefreshMs } from '../screens/perfAnalysis'
 import { ArrowDown, ArrowUp, Close, Hide, Lock, Menu as MenuIcon, Operation, Setting, Unlock, View } from '@element-plus/icons-vue'
 import { useScreenDesigner } from '../composables/useScreenDesigner'
 import { computed, nextTick, watch } from 'vue'
-import type { ScreenDocument, ScreenIssue } from '../screens/model'
+import type { ScreenDocument, ScreenIssue, ScreenNode } from '../screens/model'
 import { groupPublishIssues, type PublishIssueCategory } from '../screens/publishCheck'
 import { sanitizeSvgForRender } from '../screens/symbols'
 import type { Tag } from '../types'
@@ -270,7 +285,28 @@ const props = withDefaults(defineProps<{ embedded?: boolean; modelValue?: Screen
 const emit = defineEmits<{ 'update:modelValue': [document: ScreenDocument]; save: [] }>()
 // 用户符号来自服务端，调色板预览不能直接交给 v-html；内置符号同样是常量也一并过白名单，避免新增来源时漏网。
 function safeSvg(svg: string | null | undefined): string { return sanitizeSvgForRender(svg) ?? '' }
-const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp } = useScreenDesigner(props, emit)
+const { router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, stage, propertiesPanel, recipeTemplates, previewVisible, issuesVisible, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, beginWaypoint, mobilePanel, guides, selectionBox, dirty, recoverableDraft, draftError, localSavedAt, draftBaseChanged, restoreLocalDraft, discardLocalDraft, commit, undo, redo, tagLabel, add, library, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, addSymbol, addTemplate, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, beginSelection, remove, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, arrangeOperations, arrange, panelApi, issueLabel, reloadServerDraft, overwriteServerDraft, mergeConflict, settlePublishDiff, settlePublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, publish, focusIssue, ref, formatTime, openShortcutHelp, devices, selected, addNodes, replaceTags, applyDocumentPatch } = useScreenDesigner(props, emit)
+
+// 工程设计效率工具：测点批量替换、参数化设备模板、分辨率适配与画面性能分析。
+const tagReplaceVisible = ref(false), deviceTemplateVisible = ref(false), resolutionVisible = ref(false), performanceVisible = ref(false)
+const previewPerfMs = ref<number | null>(null)
+const selectedTemplateKey = computed(() => selected.value?.type === 'template' ? selected.value.templateKey ?? null : null)
+function onPreviewRenderCost(ms: number): void {
+  previewPerfMs.value = previewPerfMs.value === null ? ms : averageRefreshMs([previewPerfMs.value], ms)
+}
+function onTagReplaceApply(mapping: Record<number, number>): void {
+  if (replaceTags(mapping)) ElMessage.success(tr('designerEfficiency.replacedMessage'))
+}
+function onGenerateInstances(nodes: ScreenNode[]): void {
+  if (addNodes(nodes)) ElMessage.success(tr('designerEfficiency.generatedMessage', [nodes.length]))
+}
+function onResolutionApply(next: ScreenDocument): void {
+  if (applyDocumentPatch(next)) ElMessage.success(tr('designerEfficiency.resolutionApplied'))
+}
+async function onLocatePerfNode(nodeId: string): Promise<void> {
+  selectedIds.value = [nodeId]
+  await revealSelection()
+}
 
 // 发布提醒确认框按固定分类集中列出；检查结果弹窗由 ScreenValidationPanel 按规则编号分组并支持双击定位。
 const pendingWarningGroups = computed(() => groupPublishIssues(pendingWarnings.value))

@@ -101,13 +101,11 @@ public sealed class TagCommandService(ConfigReloader reloader, TagUsageService u
                 [new ValidationIssue("tag.referenced.unreadable", null, "存在无法解析的画面或模板，无法确认测点引用，暂不能删除")]);
         if (references.References.Count > 0)
         {
-            var summary = string.Join("、", references.References
-                .GroupBy(reference => reference.Category)
-                .OrderBy(group => group.Key)
-                .Select(group => $"{CategoryLabel(group.Key)} {group.Count()}"));
+            // 验收要求：删除被引用的测点时列出全部引用位置，而不是只给类别计数。
+            var locations = TagUsageService.DescribeAll(references.References);
             return TagCommandResult.Failed(TagCommandError.Referenced,
                 [new ValidationIssue("tag.referenced.configurations", null,
-                    $"测点仍被 {references.References.Count} 处配置引用：{summary}。请先使用“替换测点”或修改这些配置")]);
+                    $"测点仍被 {references.References.Count} 处配置引用：{locations}。请先使用“替换测点”或修改这些配置")]);
         }
 
         if (momentary is not null)
@@ -202,18 +200,6 @@ public sealed class TagCommandService(ConfigReloader reloader, TagUsageService u
     // 审计由 AuditInterceptor 在保存后自动落（Tag 实现了 IAuditedEntity），
     // 这里只剩「通知运行时重载」：漏掉重载的后果是配置改了但采集器还按旧点表跑。
     private Task ReloadAsync(CancellationToken cancellationToken) => reloader.ReloadAsync(cancellationToken);
-
-    private static string CategoryLabel(string category) => category switch
-    {
-        "screenDraft" => "画面草稿",
-        "screenPublished" => "已发布画面",
-        "template" => "图库模板",
-        "alarmRule" => "报警规则",
-        "sequence" => "顺控流程",
-        "recipe" => "配方模板",
-        "calculatedTag" => "计算测点",
-        _ => category
-    };
 }
 
 public enum TagCommandError

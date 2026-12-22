@@ -46,7 +46,9 @@ public sealed class HaHistoryLagTests
 
         HaHistoryLagMonitor.RecordPromotionGap(log, 42, 1_000, 2_000, "强制接管");
         var gap = Assert.Single(log.Snapshot());
-        Assert.Equal(HistoryGapKind.Rejected, gap.Kind);
+        Assert.Equal(HistoryGapKind.SampleRejected, gap.Kind);
+        Assert.Equal(42, gap.LostSamples);
+        Assert.True(gap.RangeEstimated);
         Assert.Equal(1_000, gap.From);
         Assert.Equal(2_000, gap.To);
         Assert.Contains("未同步尾段 42 行", gap.Detail);

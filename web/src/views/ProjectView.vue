@@ -26,7 +26,8 @@
     <el-tabs v-model="tab">
       <el-tab-pane :label="$t('projectView.versionSnapshots')" name="versions">
         <div class="toolbar">
-          <el-input v-model="note" :placeholder="$t('projectView.snapshotNoteEGPre')" :aria-label="$t('projectView.snapshotNoteEGPre')" style="width: 280px" maxlength="200" data-test="project-note" />
+          <el-input v-model="note" :placeholder="$t('projectView.snapshotNoteEGPre')" :aria-label="$t('projectView.snapshotNoteEGPre')" style="width: 260px" maxlength="200" data-test="project-note" />
+          <el-input v-model="snapshotReason" :placeholder="$t('projectView.snapshotReasonPlaceholder')" :aria-label="$t('projectView.snapshotReasonPlaceholder')" style="width: 230px" maxlength="200" data-test="project-snapshot-reason" />
           <el-button type="primary" :loading="busy" data-test="project-snapshot" @click="snapshot()">{{ $t('projectView.takeSnapshot') }}</el-button>
           <span class="spacer" />
           <span class="tiny">{{ $t('projectView.compare') }}</span>
@@ -54,7 +55,8 @@
         <el-table :data="versions" row-key="id" size="small" :empty-text="readError && !versions.length ? readError : $t('projectView.noSnapshotsYet')" data-test="project-versions" max-height="360">
           <el-table-column :label="$t('projectView.version')" width="80" show-overflow-tooltip><template #default="{ row }">#{{ row.id }}</template></el-table-column>
           <el-table-column :label="$t('projectView.type')" width="110" show-overflow-tooltip><template #default="{ row }"><el-tag size="small" :type="row.kind === 'manual' ? 'primary' : 'info'">{{ kindLabels[row.kind] ?? row.kind }}</el-tag></template></el-table-column>
-          <el-table-column prop="note" :label="$t('projectView.description')" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="note" :label="$t('projectView.description')" min-width="180" show-overflow-tooltip />
+          <el-table-column :label="$t('projectView.changeReason')" min-width="180" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.changeReason || row.note }}</span></template></el-table-column>
           <el-table-column :label="$t('projectView.create')" min-width="170" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ formatTime(row.createdTs) }} · {{ row.createdBy }}</span></template></el-table-column>
           <el-table-column :label="$t('projectView.content')" min-width="200" show-overflow-tooltip><template #default="{ row }"><span class="tiny muted">{{ summaryText(row.summary) }}</span></template></el-table-column>
           <el-table-column :label="$t('projectView.actions')" width="160"><template #default="{ row }">
@@ -64,6 +66,15 @@
         <el-pagination :current-page="versionPage" :page-size="versionPageSize" :total="versionTotal" :pager-count="5" layout="total, prev, pager, next" hide-on-single-page data-test="project-version-pagination" @current-change="changeVersionPage" />
         <template v-if="diff">
           <h4>{{ $t('projectView.differences', [diffTitle]) }}</h4>
+          <p class="tiny muted">{{ $t('projectView.propertyDiffHint') }}</p>
+          <el-table :data="diff.changeRows ?? []" size="small" max-height="420" :empty-text="$t('projectView.noDifferences')" data-test="project-diff-rows">
+            <el-table-column :label="$t('projectView.action')" width="90"><template #default="{ row }"><el-tag size="small" :type="actionTypes[row.action] as never">{{ actionLabels[row.action] ?? row.action }}</el-tag></template></el-table-column>
+            <el-table-column :label="$t('projectView.object')" min-width="200" show-overflow-tooltip><template #default="{ row }"><span>{{ row.object }}</span><span v-if="row.objectKey && row.objectKey !== row.object" class="tiny muted"> · {{ row.objectKey }}</span></template></el-table-column>
+            <el-table-column :label="$t('projectView.property')" min-width="130" show-overflow-tooltip><template #default="{ row }"><span :title="row.property">{{ row.propertyLabel && row.propertyLabel !== row.property ? row.propertyLabel : row.property }}</span></template></el-table-column>
+            <el-table-column :label="$t('projectView.oldValue')" min-width="170" show-overflow-tooltip><template #default="{ row }"><span class="mono old">{{ row.oldValue ?? '—' }}</span></template></el-table-column>
+            <el-table-column :label="$t('projectView.newValue')" min-width="170" show-overflow-tooltip><template #default="{ row }"><span class="mono new">{{ row.newValue ?? '—' }}</span></template></el-table-column>
+          </el-table>
+          <h5 class="section-title">{{ $t('projectView.groupedDiffTitle') }}</h5>
           <plan-table :plan="diff" />
         </template>
       </el-tab-pane>
@@ -73,6 +84,7 @@
           <span class="tiny">{{ $t('projectView.defaultConflictHandling') }}</span>
           <el-select v-model="resolution" style="width: 120px" :disabled="busy" data-test="project-resolution" @change="markPlanStale()">
             <el-option value="Skip" :label="$t('projectView.skip')" /><el-option value="Overwrite" :label="$t('projectView.overwrite')" /><el-option value="Rename" :label="$t('projectView.importWithRename')" /></el-select>
+          <el-input v-model="importReason" :placeholder="$t('projectView.importReasonPlaceholder')" :aria-label="$t('projectView.importReasonPlaceholder')" style="width: 230px" maxlength="200" data-test="project-import-reason" />
           <el-button :disabled="!pkg" :loading="busy" data-test="project-preview" @click="previewImport()">{{ $t('projectView.previewDifferences') }}</el-button>
           <el-button type="primary" :disabled="!canApply" :loading="busy" data-test="project-apply" @click="applyImport()">{{ $t('projectView.importPublish2') }}</el-button>
         </div>
@@ -88,9 +100,10 @@
     <p class="tiny">{{ $t('projectView.impactRollbackCurrentConfigAdd') }}</p>
     <el-alert v-if="rollbackDeleteSummary" type="warning" :closable="false" show-icon :title="$t('projectView.willDeleteItems', [rollbackDeleteSummary])" data-test="project-rollback-deletions" />
     <el-alert v-if="rollbackError" :title="rollbackError" type="error" :closable="false" show-icon data-test="project-rollback-error" />
+    <el-input v-model="rollbackReason" :placeholder="$t('projectView.rollbackReasonPlaceholder')" :aria-label="$t('projectView.rollbackReasonPlaceholder')" maxlength="200" style="margin: 8px 0" data-test="project-rollback-reason" />
     <plan-table v-if="rollbackPlan" :plan="rollbackPlan" />
     <template #footer><el-button @click="rollbackDialog = false">{{ $t('projectView.cancel') }}</el-button>
-      <el-button type="danger" :disabled="!rollbackPlan || rollbackPlan.errors.length > 0 || rollbackPlan.forbidden.length > 0 || rollbackPlan.entries.length === 0 || !rollbackPlan.previewToken" :loading="busy" data-test="project-rollback-confirm" @click="rollback()">{{ $t('projectView.confirmRollback') }}</el-button></template>
+      <el-button type="danger" :disabled="!rollbackPlan || rollbackPlan.errors.length > 0 || rollbackPlan.forbidden.length > 0 || rollbackPlan.entries.length === 0 || !rollbackPlan.previewToken || precheckBlocked(rollbackPlan)" :loading="busy" data-test="project-rollback-confirm" @click="rollback()">{{ $t('projectView.confirmRollback') }}</el-button></template>
   </el-dialog>
   </div>
 </template>
@@ -117,6 +130,14 @@ const sectionLabels: Record<string, string> = {
   annunciatorPanels: tr('projectView.section.annunciatorPanels')
 }
 const highImpactSections = new Set(['controlPoints', 'alarmRules'])
+const precheckLabelKeys: Record<string, string> = {
+  validation: 'projectView.precheckValidation', 'tag.references': 'projectView.precheckTagReferences',
+  'version.integrity': 'projectView.precheckVersionIntegrity', 'package.compatibility': 'projectView.precheckCompatibility',
+  'publish.snapshot': 'projectView.precheckSnapshot', 'failure.atomic': 'projectView.precheckFailureAtomic',
+  'rollback.boundaries': 'projectView.precheckRollbackBoundaries', 'operator.audit': 'projectView.precheckOperatorAudit'
+}
+const precheckLabel = (item: { key: string; label: string }): string => precheckLabelKeys[item.key] ? tr(precheckLabelKeys[item.key]) : item.label
+const precheckBlocked = (plan: PlanView | null): boolean => !!plan?.precheck && !plan.precheck.passed
 
 // 差异/计划表：按条目展示动作与字段级变化；导入时冲突条目可单独选择处理方式。
 // 高影响筛选只改变表格可见行，不改变发布内容，发布仍提交完整计划。
@@ -155,9 +176,38 @@ const PlanTable = defineComponent({
         ...p.warnings.map(x => h(ElAlert, { type: 'warning', title: x, closable: false }))
       ]
       const conflict = (row: PlanEntry) => props.resolutions && (row.action === 'update' || row.action === 'skip' || (row.action === 'rename' && row.key !== row.finalKey && row.section !== 'tags'))
+      const precheck = p.precheck
+      const precheckBox = precheck ? h('div', { class: 'precheck-box', 'data-test': 'plan-precheck' }, [
+        h('p', { class: 'tiny' }, tr('projectView.precheckSummary', [precheck.summary])),
+        ...precheck.items.map(item => h('div', { class: 'precheck-item' }, [
+          h(ElTag, { size: 'small', type: item.passed ? 'success' : (item.blocking ? 'danger' : 'warning') }, () => item.passed ? tr('projectView.precheckPassed') : tr('projectView.precheckFailed')),
+          h('span', { class: 'tiny' }, `${precheckLabel(item)}：${item.detail}`)
+        ])),
+        h('div', { class: 'precheck-guarantees tiny muted' }, [
+          h('p', tr('projectView.guaranteeHistory')),
+          h('p', tr('projectView.guaranteeControl')),
+          h('p', tr('projectView.guaranteeAtomic'))
+        ])
+      ]) : null
+      const deletedRefs = p.deletedTagReferences ?? []
+      const deletedRefsBox = deletedRefs.length ? h('div', { class: 'deleted-refs', 'data-test': 'plan-deleted-refs' }, [
+        h('h5', { class: 'section-title' }, tr('projectView.deletedTagReferencesTitle')),
+        ...deletedRefs.flatMap(group => [
+          h('p', { class: 'tiny' }, tr('projectView.deletedTagReferenceItem', [group.tagName, group.tagKey, group.references.length])),
+          h('ul', group.references.map(ref => h('li', { class: 'tiny' }, `${ref.categoryLabel} · ${ref.name}${ref.detail ? ` · ${ref.detail}` : ''}`)))
+        ])
+      ]) : null
+      const upgrades = p.compatibilityUpgrades ?? []
+      const upgradesBox = upgrades.length ? h('div', { class: 'precheck-box', 'data-test': 'plan-compat-upgrades' }, [
+        h('p', { class: 'tiny' }, tr('projectView.compatibilityUpgradesTitle', [upgrades.length])),
+        h('ul', upgrades.map(x => h('li', { class: 'tiny' }, x)))
+      ]) : null
       return h('div', { class: 'plan', 'data-test': 'plan-table' }, [
         h('p', { class: 'tiny' }, tr('projectView.text2', [counts || tr('projectView.noDifferences'), p.hidden ? tr('projectView.moreOutsideYourPermissions', [p.hidden]) : ''])),
         ...alerts,
+        precheckBox,
+        deletedRefsBox,
+        upgradesBox,
         impactLines.value.length ? h('div', { class: 'impact-preview', 'data-test': 'plan-impact' },
           impactLines.value.map(line => h('p', { class: 'tiny' }, line))) : null,
         h('div', { class: 'plan-filters' }, [
@@ -190,13 +240,13 @@ const auth = useAuthStore()
 const globalConfigure = computed(() => canGlobal(auth.user, 'Configure'))
 const kindLabels: Record<string, string> = { manual: tr('projectView.manual'), import: tr('projectView.importPublish'), 'pre-import': tr('projectView.beforeImport'), rollback: tr('projectView.afterRollback'), 'pre-rollback': tr('projectView.beforeRollback'), 'screen-publish': tr('projectView.screenPublishing') }
 const publishStageLabels: Record<string, string> = { alarms: tr('projectView.publishStageAlarms'), runtime: tr('projectView.publishStageRuntime'), done: tr('projectView.publishStageDone') }
-const tab = ref('versions'), versions = ref<ConfigVersion[]>([]), note = ref(''), busy = ref(false), loading = ref(true), readError = ref('')
+const tab = ref('versions'), versions = ref<ConfigVersion[]>([]), note = ref(''), snapshotReason = ref(''), busy = ref(false), loading = ref(true), readError = ref('')
 const compareFrom = ref(''), compareTo = ref('current'), compareOptions = ref<ConfigVersion[]>([]), compareLoading = ref(false), diff = ref<PlanView | null>(null), diffTitle = ref(''), compareError = ref('')
 const versionPage = ref(1), versionPageSize = ref(50), versionTotal = ref(0)
 const versionIdQuery = ref(''), versionNoteQuery = ref(''), versionUserQuery = ref(''), versionRange = ref<[string, string] | null>(null)
-const rollbackDialog = ref(false), rollbackTarget = ref<ConfigVersion | null>(null), rollbackPlan = ref<PlanView | null>(null), rollbackError = ref('')
+const rollbackDialog = ref(false), rollbackTarget = ref<ConfigVersion | null>(null), rollbackPlan = ref<PlanView | null>(null), rollbackError = ref(''), rollbackReason = ref('')
 const fileInput = ref<HTMLInputElement | null>(null), fileName = ref(''), pkg = ref<ProjectPackage | null>(null)
-const resolution = ref<ConflictResolution>('Skip'), resolutions = ref<Record<string, ConflictResolution>>({}), importPlan = ref<PlanView | null>(null), importError = ref(''), actionError = ref('')
+const resolution = ref<ConflictResolution>('Skip'), resolutions = ref<Record<string, ConflictResolution>>({}), importPlan = ref<PlanView | null>(null), importError = ref(''), actionError = ref(''), importReason = ref('')
 const planStale = ref(false)
 const publishIssue = ref<{ versionId: number; stage: string; error: string } | null>(null)
 const publishStatus = ref<PublishStatus | null>(null)
@@ -213,7 +263,7 @@ const verificationText = computed(() => {
     + (v.siteSettingsPreserved ? ' · ' + tr('projectView.siteSettingsPreserved') : '')
     + (v.localCredentialsPreserved ? ' · ' + tr('projectView.localCredentialsPreserved') : '')
 })
-const canApply = computed(() => !!importPlan.value?.baseSha && !!importPlan.value.previewToken && !planStale.value && importPlan.value.errors.length === 0 && importPlan.value.forbidden.length === 0 && importPlan.value.entries.some(x => x.action !== 'skip'))
+const canApply = computed(() => !!importPlan.value?.baseSha && !!importPlan.value.previewToken && !planStale.value && importPlan.value.errors.length === 0 && importPlan.value.forbidden.length === 0 && !precheckBlocked(importPlan.value) && importPlan.value.entries.some(x => x.action !== 'skip'))
 const summaryText = (s: Record<string, number>) => Object.entries(s).filter(([, v]) => v > 0).map(([k, v]) => `${sectionLabels[k] ?? k} ${v}`).join(' · ')
 const rollbackDeleteSummary = computed(() => {
   if (!rollbackPlan.value) return ''
@@ -269,8 +319,8 @@ async function snapshot(): Promise<void> {
   busy.value = true
   actionError.value = ''
   try {
-    const v = await projectApi.snapshot(note.value.trim())
-    note.value = ''
+    const v = await projectApi.snapshot(note.value.trim(), snapshotReason.value.trim() || undefined)
+    note.value = ''; snapshotReason.value = ''
     versionIdQuery.value = ''; versionNoteQuery.value = ''; versionUserQuery.value = ''; versionRange.value = null; versionPage.value = 1
     ElMessage.success(tr('projectView.snapshotCreated', [v.id]))
     compareOptions.value = []
@@ -293,7 +343,7 @@ async function compare(): Promise<void> {
 let rollbackSeq = 0
 async function previewRollback(v: ConfigVersion): Promise<void> {
   const seq = ++rollbackSeq
-  rollbackTarget.value = v; rollbackPlan.value = null; rollbackError.value = ''; rollbackDialog.value = true; rollbackVerification.value = null; publishStatus.value = null
+  rollbackTarget.value = v; rollbackPlan.value = null; rollbackError.value = ''; rollbackDialog.value = true; rollbackVerification.value = null; publishStatus.value = null; rollbackReason.value = ''
   try {
     const plan = await projectApi.rollbackPreview(v.id)
     if (seq !== rollbackSeq) return
@@ -307,7 +357,7 @@ async function rollback(): Promise<void> {
   try { await ElMessageBox.confirm(message, tr('projectView.confirmRollback'), { type: 'warning', confirmButtonText: tr('projectView.rollback') }) } catch { return }
   busy.value = true; rollbackError.value = ''
   try {
-    const result = await projectApi.rollback(rollbackTarget.value.id, rollbackPlan.value.baseSha, rollbackPlan.value.previewToken)
+    const result = await projectApi.rollback(rollbackTarget.value.id, rollbackPlan.value.baseSha, rollbackPlan.value.previewToken, rollbackReason.value.trim() || undefined)
     publishStatus.value = result.status ?? result.publish?.status ?? null
     if (result.verification) rollbackVerification.value = result.verification
     if (result.versionId && result.publish && result.publish.stage !== 'done') {
@@ -339,14 +389,14 @@ const resolutionLabel = (value: ConflictResolution): string =>
   ({ Skip: tr('projectView.skip'), Overwrite: tr('projectView.overwrite'), Rename: tr('projectView.importWithRename') })[value]
 // 发布必须提交与屏幕上这份计划相同的冲突策略：只采纳最后一次预览，并记下它用的策略
 let previewSeq = 0
-let plannedWith: { resolution: ConflictResolution; resolutions: Record<string, ConflictResolution> } | null = null
+let plannedWith: { resolution: ConflictResolution; resolutions: Record<string, ConflictResolution>; reason: string } | null = null
 async function previewImport(): Promise<void> {
   if (!pkg.value) return
   const seq = ++previewSeq
-  const request = { resolution: resolution.value, resolutions: { ...resolutions.value } }
+  const request = { resolution: resolution.value, resolutions: { ...resolutions.value }, reason: importReason.value.trim() }
   busy.value = true; importError.value = ''; publishStatus.value = null; rollbackVerification.value = null
   try {
-    const plan = await projectApi.importPreview(pkg.value, request.resolution, request.resolutions)
+    const plan = await projectApi.importPreview(pkg.value, request.resolution, request.resolutions, request.reason || undefined)
     if (seq !== previewSeq) return
     importPlan.value = plan; plannedWith = request; importError.value = ''; planStale.value = false
   } catch (e) {
@@ -364,7 +414,7 @@ async function applyImport(): Promise<void> {
   try { await ElMessageBox.confirm(`${tr('projectView.publishImportedChangesIfAny', [n])}${detail}`, tr('projectView.confirmPublish'), { type: 'warning', confirmButtonText: tr('projectView.publish') }) } catch { return }
   busy.value = true; importError.value = ''
   try {
-    const result = await projectApi.importApply(pkg.value, planned.resolution, planned.resolutions, importPlan.value.baseSha, importPlan.value.previewToken)
+    const result = await projectApi.importApply(pkg.value, planned.resolution, planned.resolutions, importPlan.value.baseSha, importPlan.value.previewToken, planned.reason || undefined)
     publishStatus.value = result.status ?? result.publish?.status ?? null
     if (result.versionId && result.publish && result.publish.stage !== 'done') {
       publishIssue.value = { versionId: result.versionId, stage: result.publish.stage, error: result.publish.error ?? '' }
@@ -403,10 +453,17 @@ onMounted(refresh)
 <style scoped>
 :deep(.changes) { font-size: 12px; border-collapse: collapse; margin: 4px 24px; }
 :deep(.changes td) { padding: 2px 8px; border-bottom: 1px solid var(--el-border-color-lighter); vertical-align: top; word-break: break-all; }
-:deep(.changes .old) { color: var(--el-color-danger); }
-:deep(.changes .new) { color: var(--el-color-success); }
+:deep(.changes .old), :deep(.old) { color: var(--el-color-danger); }
+:deep(.changes .new), :deep(.new) { color: var(--el-color-success); }
 :deep(.mono) { font-family: ui-monospace, Consolas, monospace; }
 .plan-filters { display: flex; align-items: center; gap: 12px; margin: 4px 0 8px; flex-wrap: wrap; }
 .publish-issue { display: flex; align-items: center; gap: 12px; margin: 8px 0; flex-wrap: wrap; }
+.precheck-box { border: 1px solid var(--el-border-color-lighter); border-radius: 4px; padding: 8px 10px; margin: 8px 0; }
+.precheck-item { display: flex; align-items: flex-start; gap: 8px; margin: 3px 0; }
+.precheck-guarantees { margin-top: 6px; }
+.precheck-guarantees p { margin: 2px 0; }
+.deleted-refs { margin: 8px 0; }
+.deleted-refs ul { margin: 2px 0 6px 18px; padding: 0; }
+.section-title { margin: 14px 0 6px; }
 h4 { margin: 16px 0 6px; }
 </style>

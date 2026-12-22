@@ -1,0 +1,173 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}测试压力",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}测试压力",
+      "description": "测试压力",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+0}}",
+      "dataType": "Float",
+      "unit": "kPa",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.15,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 300
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}泄漏量",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}泄漏量",
+      "description": "泄漏量",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+2}}",
+      "dataType": "Float",
+      "unit": "mL/min",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.25,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 500
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}测试时间",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}测试时间",
+      "description": "测试时间",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+4}}",
+      "dataType": "Float",
+      "unit": "s",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}保压时间",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}保压时间",
+      "description": "保压时间",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+6}}",
+      "dataType": "Float",
+      "unit": "s",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.03,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 60
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}温度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}温度",
+      "description": "温度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+8}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.03,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 60
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}测试状态",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}测试状态",
+      "description": "测试状态",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+10}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.002,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 4
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}判定结果",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}判定结果",
+      "description": "判定结果",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+12}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}目标压力设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}目标压力设定",
+      "description": "目标压力设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+14}}",
+      "dataType": "Float",
+      "unit": "kPa",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.125,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 250
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}泄漏上限设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}泄漏上限设定",
+      "description": "泄漏上限设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+16}}",
+      "dataType": "Float",
+      "unit": "mL/min",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.1,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 200
+    }
+  }
+]

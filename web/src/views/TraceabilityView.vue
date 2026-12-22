@@ -90,6 +90,298 @@
         <p class="tiny muted" data-test="trace-outcome-hint">{{ $t('ux.trace.historyHint') }}</p>
         <el-pagination :current-page="page" :page-size="50" :total="total" :disabled="queryLoading || pendingConditions || !displayedQuery" layout="prev, pager, next, total" data-test="trace-pagination" @current-change="changePage" />
       </el-tab-pane>
+      <el-tab-pane :label="$t('traceability.lifecycleTab')" name="lifecycle">
+        <p class="tiny muted trace-page-hint" data-test="trace-lifecycle-hint">{{ $t('traceability.lifecycleHint') }}</p>
+        <form class="toolbar trace-filters" @submit.prevent="loadOverview()">
+          <el-input v-model="overviewSn" clearable maxlength="200" :prefix-icon="Search" :placeholder="$t('traceability.snQuery')" :aria-label="$t('traceability.snQuery')" data-test="trace-overview-sn" />
+          <el-button native-type="submit" type="primary" :icon="Search" :loading="overviewLoading" :disabled="!overviewSn.trim()" data-test="trace-overview-load">{{ $t('traceability.loadLifecycle') }}</el-button>
+          <template v-if="overview?.found">
+            <el-button :icon="Download" :loading="reportLoading === 'pdf'" :disabled="!!reportLoading" data-test="trace-overview-export-pdf" @click="exportOverview('pdf')">{{ $t('traceability.exportPdf') }}</el-button>
+            <el-button :icon="Download" :loading="reportLoading === 'xlsx'" :disabled="!!reportLoading" data-test="trace-overview-export-xlsx" @click="exportOverview('xlsx')">{{ $t('traceability.exportXlsx') }}</el-button>
+            <el-button v-if="canControl" :icon="Plus" plain type="primary" data-test="trace-open-bind-lot" @click="openBindLot">{{ $t('traceability.bindMaterialLot') }}</el-button>
+          </template>
+        </form>
+        <el-alert v-if="overviewError" :title="overviewError" type="error" :closable="false" show-icon data-test="trace-overview-error" />
+        <div v-if="overviewLoading" v-loading="true" class="trace-history-loading" />
+        <template v-else-if="overview">
+          <el-empty v-if="!overview.found" :description="$t('traceability.overviewEmpty', [overview.sn])" data-test="trace-overview-empty" />
+          <div v-else class="trace-overview" data-test="trace-overview">
+            <section class="trace-overview-hero">
+              <div class="trace-overview-hero-head">
+                <div>
+                  <div class="tiny muted">{{ $t('traceability.lifecycleTab') }}</div>
+                  <h3>{{ overview.sn }}</h3>
+                </div>
+                <el-tag size="large" :type="outcomeTagType(overview.summary.finalResult)" data-test="trace-overview-final">{{ outcomeStatusLabel(overview.summary.finalResult) }}</el-tag>
+              </div>
+              <el-descriptions :column="3" border data-test="trace-overview-identity">
+                <el-descriptions-item :label="$t('traceability.productModel')">{{ overview.product.productModel || '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.productCode')">{{ overview.product.productCode || '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.batch')">{{ overview.product.bindingBatchNo || '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.recipe')">{{ overview.batch?.recipeName || '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.recipeVersion')">{{ overview.batch?.recipeVersion ?? '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.unitName')">{{ overview.batch?.unitName || '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.firstRecord')">{{ overview.summary.firstTs ? formatTime(overview.summary.firstTs) : '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.lastRecord')">{{ overview.summary.lastTs ? formatTime(overview.summary.lastTs) : '-' }}</el-descriptions-item>
+                <el-descriptions-item :label="$t('traceability.recordCount')">{{ overview.summary.recordCount }}</el-descriptions-item>
+              </el-descriptions>
+              <div class="trace-overview-stats">
+                <el-tag type="success" effect="plain">{{ $t('traceability.passed') }} {{ overview.summary.passedRecordCount }}</el-tag>
+                <el-tag type="danger" effect="plain">{{ $t('traceability.failed') }} {{ overview.summary.failedRecordCount }}</el-tag>
+                <el-tag type="warning" effect="plain">{{ $t('traceability.reworkCount') }} {{ overview.summary.reworkCount }}</el-tag>
+                <el-tag type="warning" effect="plain">{{ $t('traceability.retestCount') }} {{ overview.summary.retestCount }}</el-tag>
+                <el-tag type="info" effect="plain">{{ $t('traceability.materialLotCount') }} {{ overview.summary.materialLotCount }}</el-tag>
+                <el-tag type="info" effect="plain">{{ $t('traceability.inspectionCount') }} {{ overview.summary.inspectionCount }}</el-tag>
+                <el-tag type="info" effect="plain">{{ $t('traceability.alarmCount') }} {{ overview.summary.alarmCount }}</el-tag>
+                <el-tag type="info" effect="plain">{{ $t('traceability.operatorCount') }} {{ overview.summary.operatorCount }}</el-tag>
+                <el-tag type="info" effect="plain">{{ $t('traceability.curveCount') }} {{ overview.summary.curveCount }}</el-tag>
+              </div>
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-station-summary">
+              <h4>{{ $t('traceability.stationSummary') }}</h4>
+              <div v-if="overview.stationSummaries.length" class="trace-station-strip">
+                <div v-for="station in overview.stationSummaries" :key="station.jobId" class="trace-station-chip">
+                  <strong>{{ station.stationName }}</strong>
+                  <el-tag size="small" :type="outcomeTagType(station.latestOutcome)">{{ outcomeStatusLabel(station.latestOutcome) }}</el-tag>
+                  <span class="tiny muted">{{ $t('traceability.visits', [station.visits]) }} · {{ $t('traceability.stationPassFail', [station.passed, station.failed]) }}</span>
+                </div>
+              </div>
+              <el-empty v-else :image-size="42" :description="$t('traceability.noStations')" />
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-materials">
+              <h4>{{ $t('traceability.materialLot') }} <span class="tiny muted">{{ overview.materialLots.length }}</span></h4>
+              <el-table v-if="overview.materialLots.length" :data="overview.materialLots" size="small" data-test="trace-overview-material-table">
+                <el-table-column prop="lotNo" :label="$t('traceability.lotNo')" min-width="140" show-overflow-tooltip />
+                <el-table-column :label="$t('traceability.materialName')" min-width="160" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.materialName || '-' }}<span v-if="row.materialCode" class="tiny muted"> · {{ row.materialCode }}</span></template>
+                </el-table-column>
+                <el-table-column prop="supplier" :label="$t('traceability.supplier')" min-width="120" show-overflow-tooltip />
+                <el-table-column prop="jobName" :label="$t('traceability.station')" min-width="120" show-overflow-tooltip />
+                <el-table-column :label="$t('traceability.quantity')" width="100"><template #default="{ row }">{{ row.quantity != null ? `${formatNumber(row.quantity)}${row.unit || ''}` : '-' }}</template></el-table-column>
+                <el-table-column :label="$t('traceability.boundAt')" min-width="150"><template #default="{ row }">{{ formatTime(row.boundTs) }}</template></el-table-column>
+                <el-table-column prop="operator" :label="$t('traceability.operator')" width="110" show-overflow-tooltip />
+              </el-table>
+              <el-empty v-else :image-size="42" :description="$t('traceability.noMaterialLot')" />
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-stations">
+              <h4>{{ $t('traceability.stationJourney') }} <span class="tiny muted">{{ overview.stations.length }}</span></h4>
+              <p class="tiny muted">{{ $t('traceability.stationJourneyHint') }}</p>
+              <el-empty v-if="!overview.stations.length" :image-size="42" :description="$t('traceability.noStations')" />
+              <div v-else class="trace-lifecycle-stations">
+                <article v-for="station in overview.stations" :key="station.id" class="trace-lifecycle-station" :data-test="'trace-overview-station-' + station.id">
+                  <header class="trace-lifecycle-station-head">
+                    <div class="trace-lifecycle-station-title">
+                      <strong>{{ station.stationName }}</strong>
+                      <el-tag size="small" :type="outcomeTagType(station.outcome)">{{ outcomeStatusLabel(station.outcome) }}</el-tag>
+                      <el-tag v-if="station.runKind !== 'Normal'" size="small" type="warning">{{ runKindLabel(station.runKind) }}<span v-if="station.round"> #{{ station.round }}</span></el-tag>
+                      <el-tag v-if="station.simulated" size="small" type="info">{{ $t('traceability.simulated') }}</el-tag>
+                    </div>
+                    <div class="tiny muted">{{ formatTime(station.ts) }} · #{{ station.id }}<span v-if="station.cycleNo"> · {{ $t('traceability.cycleNo') }} {{ station.cycleNo }}</span></div>
+                  </header>
+                  <div class="trace-lifecycle-meta tiny muted">
+                    <span v-if="station.areaName">{{ station.areaName }}</span>
+                    <span v-if="station.deviceName">{{ station.deviceName }}</span>
+                    <span>{{ $t('traceability.jobRevision') }} r{{ station.jobRevision }}</span>
+                    <span>{{ $t('traceability.ack') }}: {{ station.acknowledged ? $t('traceability.acknowledged') : $t('traceability.awaitingReply') }}</span>
+                    <span v-if="station.originalRecordId">{{ $t('traceability.originalRecordRef') }} #{{ station.originalRecordId }}<template v-if="station.originalStationName"> · {{ station.originalStationName }}</template><template v-if="station.originalOutcome"> · {{ outcomeStatusLabel(station.originalOutcome) }}</template></span>
+                  </div>
+                  <el-table v-if="station.parameters.length" :data="station.parameters" size="small" class="trace-lifecycle-params">
+                    <el-table-column prop="name" :label="$t('traceability.fieldName')" min-width="140" show-overflow-tooltip />
+                    <el-table-column :label="$t('traceability.value')" width="130"><template #default="{ row }">{{ formatNumber(row.value) }} {{ row.unit || '' }}</template></el-table-column>
+                    <el-table-column :label="$t('ux.trace.result')" width="100"><template #default="{ row }"><el-tag v-if="row.outcome" size="small" :type="outcomeTagType(row.outcome)">{{ outcomeStatusLabel(row.outcome) }}</el-tag><span v-else>-</span></template></el-table-column>
+                    <el-table-column :label="$t('traceability.sampledAt')" min-width="150"><template #default="{ row }">{{ row.ts ? formatTime(row.ts) : '-' }}</template></el-table-column>
+                    <el-table-column :label="$t('traceability.quality')" width="90"><template #default="{ row }">{{ row.quality || '-' }}</template></el-table-column>
+                  </el-table>
+                </article>
+              </div>
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-vision">
+              <h4>{{ $t('traceability.visionSection') }} <span class="tiny muted">{{ overview.visionResults.length }}</span></h4>
+              <p class="tiny muted">{{ $t('traceability.visionSectionHint') }}</p>
+              <el-empty v-if="!overview.visionResults.length" :image-size="42" :description="$t('traceability.noVision')" />
+              <div v-else class="trace-vision-list">
+                <article v-for="item in overview.visionResults" :key="`${item.source}-${item.sourceId}`" class="trace-lifecycle-station">
+                  <header class="trace-lifecycle-station-head">
+                    <div class="trace-lifecycle-station-title">
+                      <strong>{{ item.stationName || '-' }}</strong>
+                      <el-tag size="small" type="info">{{ visionSourceLabel(item.source) }}</el-tag>
+                      <el-tag size="small" :type="outcomeTagType(item.result)">{{ outcomeStatusLabel(item.result) }}</el-tag>
+                      <el-tag v-if="item.inspector" size="small" type="info">{{ item.inspector }}</el-tag>
+                    </div>
+                    <div class="tiny muted">{{ formatTime(item.ts) }}<span v-if="item.instrument"> · {{ item.instrument }}</span></div>
+                  </header>
+                  <p v-if="item.note" class="tiny muted">{{ item.note }}</p>
+                  <el-table v-if="item.items.length" :data="item.items" size="small">
+                    <el-table-column prop="name" :label="$t('traceability.inspectionItems')" min-width="140" show-overflow-tooltip />
+                    <el-table-column :label="$t('traceability.measuredValue')" width="120"><template #default="{ row }">{{ formatNumber(row.measuredValue) }} {{ row.unit || '' }}</template></el-table-column>
+                    <el-table-column :label="$t('traceability.nominalValue')" width="110"><template #default="{ row }">{{ formatNumber(row.nominal) }}</template></el-table-column>
+                    <el-table-column :label="$t('traceability.tolerance')" width="130"><template #default="{ row }">{{ toleranceText(row) }}</template></el-table-column>
+                    <el-table-column :label="$t('ux.trace.result')" width="90"><template #default="{ row }"><el-tag size="small" :type="row.passed ? 'success' : 'danger'">{{ $t(row.passed ? 'traceability.passed' : 'traceability.failed') }}</el-tag></template></el-table-column>
+                  </el-table>
+                  <el-table v-if="item.parameters.length" :data="item.parameters" size="small">
+                    <el-table-column prop="name" :label="$t('traceability.fieldName')" min-width="140" show-overflow-tooltip />
+                    <el-table-column :label="$t('traceability.value')" width="130"><template #default="{ row }">{{ formatNumber(row.value) }} {{ row.unit || '' }}</template></el-table-column>
+                    <el-table-column :label="$t('ux.trace.result')" width="100"><template #default="{ row }"><el-tag v-if="row.outcome" size="small" :type="outcomeTagType(row.outcome)">{{ outcomeStatusLabel(row.outcome) }}</el-tag><span v-else>-</span></template></el-table-column>
+                    <el-table-column :label="$t('traceability.sampledAt')" min-width="150"><template #default="{ row }">{{ row.ts ? formatTime(row.ts) : '-' }}</template></el-table-column>
+                  </el-table>
+                </article>
+              </div>
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-curves">
+              <h4>{{ $t('traceability.curvesSection') }} <span class="tiny muted">{{ overview.summary.curveCount }}</span></h4>
+              <p class="tiny muted">{{ $t('traceability.curvesSectionHint') }}</p>
+              <el-empty v-if="!overview.testData.some(row => row.curves.length)" :image-size="42" :description="$t('traceability.noCurves')" />
+              <div v-else class="trace-curve-grid">
+                <template v-for="row in overview.testData" :key="row.recordId">
+                  <div v-for="(curve, index) in row.curves" :key="`${row.recordId}-${curve.tagId}-${index}`" class="trace-curve-card" :data-test="'trace-curve-' + curve.tagId">
+                    <div class="trace-curve-head">
+                      <strong>{{ curve.name }}</strong>
+                      <span class="tiny muted">{{ curve.stationName }} · {{ formatTime(curve.capturedTs) }}</span>
+                    </div>
+                    <svg v-if="curve.points.length > 1" class="trace-curve-svg" viewBox="0 0 240 60" role="img" :aria-label="curve.name">
+                      <path :d="curvePath(curve.points)" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" />
+                    </svg>
+                    <div v-else class="trace-curve-single tiny muted">{{ $t('traceability.curveSourceCapture') }}</div>
+                    <div class="trace-curve-stats">
+                      <span>{{ $t('traceability.curveCaptured') }}: <strong>{{ formatNumber(curve.capturedValue) }} {{ curve.unit || '' }}</strong></span>
+                      <span>{{ $t('traceability.curveRange') }}: {{ formatNumber(curve.min) }} ~ {{ formatNumber(curve.max) }}</span>
+                      <span>{{ $t('traceability.curveAvg') }}: {{ formatNumber(curve.avg) }}</span>
+                      <span>{{ $t('traceability.curvePoints', [curve.pointCount]) }}</span>
+                      <el-tag size="small" type="info">{{ curve.source === 'History' ? $t('traceability.curveSourceHistory') : $t('traceability.curveSourceCapture') }}</el-tag>
+                    </div>
+                  </div>
+                </template>
+              </div>
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-operators">
+              <h4>{{ $t('traceability.operatorsSection') }} <span class="tiny muted">{{ overview.operators.length }}</span></h4>
+              <div v-if="overview.operators.length" class="trace-operator-list">
+                <div v-for="operator in overview.operators" :key="operator.name" class="trace-operator-chip">
+                  <strong>{{ operator.name }}</strong>
+                  <el-tag v-for="role in operator.roles" :key="role" size="small" type="info">{{ operatorRoleLabel(role) }}</el-tag>
+                  <span class="tiny muted">{{ operator.eventCount }} · {{ operator.lastTs ? formatTime(operator.lastTs) : '-' }}</span>
+                </div>
+              </div>
+              <el-empty v-else :image-size="42" :description="$t('traceability.noOperators')" />
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-recipes">
+              <h4>{{ $t('traceability.recipesSection') }} <span class="tiny muted">{{ overview.recipes.length }}</span></h4>
+              <el-table v-if="overview.recipes.length" :data="overview.recipes" size="small">
+                <el-table-column prop="recipeName" :label="$t('traceability.recipe')" min-width="140" show-overflow-tooltip />
+                <el-table-column prop="version" :label="$t('traceability.recipeVersion')" width="90" />
+                <el-table-column prop="status" :label="$t('traceability.recipeStatus')" min-width="120" show-overflow-tooltip />
+                <el-table-column :label="$t('traceability.recipeDownload')" width="100"><template #default="{ row }">{{ row.downloadId ? '#' + row.downloadId : '-' }}</template></el-table-column>
+                <el-table-column prop="requestedBy" :label="$t('traceability.recipeRequestedBy')" width="110" show-overflow-tooltip />
+                <el-table-column :label="$t('traceability.recipeApprovedBy')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.approvedBy || '-' }}</template></el-table-column>
+                <el-table-column :label="$t('traceability.boundAt')" min-width="150"><template #default="{ row }">{{ row.startedTs ? formatTime(row.startedTs) : '-' }}</template></el-table-column>
+                <el-table-column prop="written" :label="$t('traceability.recipeWritten')" width="100" />
+              </el-table>
+              <el-empty v-else :image-size="42" :description="$t('traceability.noRecipes')" />
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-alarms">
+              <h4>{{ $t('traceability.alarmsSection') }} <span class="tiny muted">{{ overview.alarms.length }}</span></h4>
+              <p class="tiny muted">{{ $t('traceability.alarmsSectionHint') }}</p>
+              <el-table v-if="overview.alarms.length" :data="overview.alarms" size="small">
+                <el-table-column :label="$t('traceability.time')" min-width="150"><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
+                <el-table-column :label="$t('traceability.station')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.stationName || row.deviceName || '-' }}</template></el-table-column>
+                <el-table-column prop="message" :label="$t('traceability.alarmMessage')" min-width="200" show-overflow-tooltip />
+                <el-table-column prop="level" :label="$t('traceability.alarmLevel')" width="90" />
+                <el-table-column prop="state" :label="$t('traceability.alarmState')" width="100" />
+                <el-table-column :label="$t('traceability.alarmAckBy')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.ackUser || '-' }}</template></el-table-column>
+              </el-table>
+              <el-empty v-else :image-size="42" :description="$t('traceability.noAlarms')" />
+            </section>
+
+            <section class="trace-overview-section" data-test="trace-overview-rework">
+              <h4>{{ $t('traceability.reworkSection') }} <span class="tiny muted">{{ overview.reworkRetests.length }}</span></h4>
+              <p class="tiny muted">{{ $t('traceability.reworkSectionHint') }}</p>
+              <el-alert :title="$t('traceability.historyOriginalRetained')" type="info" :closable="false" show-icon />
+              <el-table v-if="overview.reworkRetests.length" :data="overview.reworkRetests" size="small" data-test="trace-overview-rework-table">
+                <el-table-column :label="$t('traceability.time')" min-width="150"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+                <el-table-column prop="stationName" :label="$t('traceability.station')" min-width="130" show-overflow-tooltip />
+                <el-table-column :label="$t('traceability.reworkType')" width="100"><template #default="{ row }">{{ reworkTypeLabel(row.type) }}</template></el-table-column>
+                <el-table-column :label="$t('ux.trace.result')" width="100"><template #default="{ row }"><el-tag size="small" :type="outcomeTagType(row.result)">{{ outcomeStatusLabel(row.result) }}</el-tag></template></el-table-column>
+                <el-table-column :label="$t('traceability.originalRecordRef')" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <span v-if="row.originalRecordId">#{{ row.originalRecordId }}<template v-if="row.originalStationName"> · {{ row.originalStationName }}</template><template v-if="row.originalResult"> · {{ outcomeStatusLabel(row.originalResult) }}</template></span>
+                    <span v-else>-</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="round" :label="$t('traceability.reworkRound')" width="70" />
+                <el-table-column prop="cycleNo" :label="$t('traceability.cycleNo')" width="120" show-overflow-tooltip />
+                <el-table-column :label="$t('traceability.operator')" width="110" show-overflow-tooltip><template #default="{ row }">{{ row.operator || '-' }}</template></el-table-column>
+                <el-table-column :label="$t('traceability.note')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.note || '-' }}</template></el-table-column>
+              </el-table>
+              <el-empty v-else :image-size="42" :description="$t('traceability.noRework')" />
+            </section>
+
+            <el-collapse class="trace-overview-extra">
+              <el-collapse-item :title="`${$t('traceability.manualSection')} (${overview.manualRecords.length})`" name="manual">
+                <el-table v-if="overview.manualRecords.length" :data="overview.manualRecords" size="small">
+                  <el-table-column :label="$t('traceability.time')" min-width="150"><template #default="{ row }">{{ formatTime(row.ts) }}</template></el-table-column>
+                  <el-table-column prop="jobName" :label="$t('traceability.station')" min-width="130" />
+                  <el-table-column prop="operator" :label="$t('traceability.operator')" width="110" />
+                  <el-table-column prop="reason" :label="$t('traceability.reason')" min-width="160" show-overflow-tooltip />
+                  <el-table-column :label="$t('ux.trace.result')" width="100"><template #default="{ row }"><el-tag size="small" :type="outcomeTagType(row.outcome)">{{ outcomeStatusLabel(row.outcome) }}</el-tag></template></el-table-column>
+                </el-table>
+                <el-empty v-else :image-size="42" :description="$t('traceability.noManual')" />
+              </el-collapse-item>
+              <el-collapse-item :title="`${$t('traceability.dispositionSection')} (${overview.dispositions.length})`" name="disposition">
+                <el-table v-if="overview.dispositions.length" :data="overview.dispositions" size="small">
+                  <el-table-column :label="$t('traceability.time')" min-width="150"><template #default="{ row }">{{ formatTime(row.openedTs) }}</template></el-table-column>
+                  <el-table-column prop="status" :label="$t('traceability.alarmState')" width="100" />
+                  <el-table-column prop="method" :label="$t('traceability.reworkType')" width="100" />
+                  <el-table-column prop="owner" :label="$t('traceability.operator')" width="110" />
+                  <el-table-column prop="closeNote" :label="$t('traceability.note')" min-width="160" show-overflow-tooltip />
+                </el-table>
+                <el-empty v-else :image-size="42" :description="$t('traceability.noDisposition')" />
+              </el-collapse-item>
+            </el-collapse>
+          </div>
+        </template>
+      </el-tab-pane>
+      <el-tab-pane :label="$t('traceability.lotReverseTab')" name="lotReverse">
+        <p class="tiny muted trace-page-hint" data-test="trace-lot-hint">{{ $t('traceability.lotReverseHint') }}</p>
+        <form class="toolbar trace-filters" @submit.prevent="searchLot(1)">
+          <el-input v-model="lotQuery" clearable maxlength="100" :prefix-icon="Search" :placeholder="$t('traceability.lotQuery')" :aria-label="$t('traceability.lotQuery')" data-test="trace-lot-query" />
+          <el-button native-type="submit" type="primary" :icon="Search" :loading="lotLoading" :disabled="!lotQuery.trim()" data-test="trace-lot-search">{{ $t('traceability.lotSearch') }}</el-button>
+        </form>
+        <el-alert v-if="lotError" :title="lotError" type="error" :closable="false" show-icon data-test="trace-lot-error" />
+        <div v-if="lotLoading" v-loading="true" class="trace-history-loading" />
+        <template v-else-if="lotResult">
+          <el-descriptions :column="3" border class="trace-lot-info" data-test="trace-lot-info">
+            <el-descriptions-item :label="$t('traceability.lotNo')">{{ lotResult.lot.lotNo }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.materialName')">{{ lotResult.lot.materialName || '-' }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.materialCode')">{{ lotResult.lot.materialCode || '-' }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.supplier')">{{ lotResult.lot.supplier || '-' }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.area')">{{ lotResult.lot.areaName || '-' }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('traceability.lotAffectedCount')">{{ lotResult.total }}</el-descriptions-item>
+          </el-descriptions>
+          <el-table :data="lotResult.items" size="small" data-test="trace-lot-products" :empty-text="$t('traceability.empty')">
+            <el-table-column label="SN" min-width="180" show-overflow-tooltip>
+              <template #default="{ row }"><el-button link type="primary" class="trace-sn-link" data-test="trace-lot-product-sn" @click="openLifecycle(row.sn)">{{ row.sn }}</el-button></template>
+            </el-table-column>
+            <el-table-column :label="$t('traceability.productModel')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.productModel || '-' }}<span v-if="row.productCode" class="tiny muted"> · {{ row.productCode }}</span></template></el-table-column>
+            <el-table-column prop="batchNumber" :label="$t('traceability.batch')" min-width="120" show-overflow-tooltip />
+            <el-table-column :label="$t('traceability.stations')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.stationNames.join(' → ') || '-' }}</template></el-table-column>
+            <el-table-column prop="recordCount" :label="$t('traceability.recordCount')" width="100" />
+            <el-table-column :label="$t('traceability.latestResult')" width="110"><template #default="{ row }"><el-tag size="small" :type="outcomeTagType(row.latestResult)">{{ outcomeStatusLabel(row.latestResult) }}</el-tag></template></el-table-column>
+            <el-table-column prop="bindingCount" :label="$t('traceability.bindingCount')" width="100" />
+            <el-table-column :label="$t('traceability.lastBound')" min-width="150"><template #default="{ row }">{{ formatTime(row.lastBoundTs) }}</template></el-table-column>
+            <el-table-column :label="$t('traceability.reworkType')" width="110"><template #default="{ row }"><el-tag v-if="row.hasReworkRetest" size="small" type="warning">{{ $t('traceability.hasReworkRetest') }}</el-tag><span v-else>-</span></template></el-table-column>
+          </el-table>
+          <el-pagination :current-page="lotPage" :page-size="20" :total="lotResult.total" :disabled="lotLoading" layout="prev, pager, next, total" data-test="trace-lot-pagination" @current-change="searchLot" />
+        </template>
+        <el-empty v-else-if="lotSearched && !lotError" :description="$t('traceability.lotNotFound')" />
+      </el-tab-pane>
       <el-tab-pane :label="$t('traceability.manualRecords')" name="manualRecords">
         <p class="tiny muted trace-page-hint" data-test="trace-manual-records-hint">{{ $t('traceability.manualRecordsHint') }}</p>
         <form class="toolbar trace-filters" @submit.prevent="loadManualRecords(1)">
@@ -287,6 +579,9 @@
       <template v-else>
         <el-alert v-if="historyError" :title="historyError" type="error" :closable="false" show-icon data-test="trace-history-error" />
         <template v-else-if="history">
+          <div class="trace-history-actions">
+            <el-button link type="primary" :icon="Search" data-test="trace-history-open-overview" @click="openLifecycle(historySn)">{{ $t('traceability.viewLifecycle') }}</el-button>
+          </div>
           <p class="tiny muted">{{ $t('traceability.historyHint') }}</p>
           <p v-if="historyRange" class="tiny muted" data-test="trace-history-range">{{ $t('traceability.historyRange', [formatTime(historyRange.start), formatTime(historyRange.end), history.events.length]) }}</p>
           <el-alert v-if="history.batch.state !== 'Bound'" :title="$t('traceability.batchUnlinked', [history.batch.reason])" type="warning" :closable="false" show-icon />
@@ -415,12 +710,36 @@
       </el-form>
       <template #footer><el-button :disabled="saving" @click="editGuard.close()">{{ $t('traceability.cancel') }}</el-button><el-button :icon="Check" type="primary" :loading="saving" data-test="trace-save" @click="save">{{ $t('traceability.save') }}</el-button></template>
     </el-dialog>
+    <el-dialog v-model="bindOpen" :title="$t('traceability.bindMaterialLot')" width="min(600px, calc(100vw - 24px))" :close-on-click-modal="false" data-test="trace-bind-lot-dialog">
+      <p class="tiny muted">{{ $t('traceability.bindLotHint') }}</p>
+      <el-alert v-if="bindError" :title="bindError" type="error" :closable="false" show-icon data-test="trace-bind-lot-error" />
+      <el-form label-position="top" @submit.prevent="saveBindLot">
+        <div class="trace-form-grid">
+          <el-form-item :label="$t('traceability.lotNo')" required><el-input v-model="bindForm.lotNo" maxlength="100" data-test="trace-bind-lot-no" /></el-form-item>
+          <el-form-item :label="$t('traceability.materialCode')"><el-input v-model="bindForm.materialCode" maxlength="100" data-test="trace-bind-material-code" /></el-form-item>
+          <el-form-item :label="$t('traceability.materialName')"><el-input v-model="bindForm.materialName" maxlength="200" data-test="trace-bind-material-name" /></el-form-item>
+          <el-form-item :label="$t('traceability.supplier')"><el-input v-model="bindForm.supplier" maxlength="200" data-test="trace-bind-supplier" /></el-form-item>
+          <el-form-item :label="$t('traceability.jobOptional')">
+            <el-select v-model="bindForm.jobId" clearable filterable :placeholder="$t('traceability.allJobs')">
+              <el-option v-for="job in jobs" :key="job.id" :value="job.id" :label="job.name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$t('traceability.quantity')"><el-input-number v-model="bindForm.quantity" :min="0" :controls="false" data-test="trace-bind-quantity" /></el-form-item>
+          <el-form-item :label="$t('traceability.unit')"><el-input v-model="bindForm.unit" maxlength="20" /></el-form-item>
+        </div>
+        <el-form-item :label="$t('traceability.note')"><el-input v-model="bindForm.note" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="bindSaving" @click="bindOpen = false">{{ $t('traceability.cancel') }}</el-button>
+        <el-button type="primary" :loading="bindSaving" data-test="trace-bind-lot-save" @click="saveBindLot">{{ $t('traceability.save') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Check, Delete, Edit, Link, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Check, Delete, Download, Edit, Link, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { deviceApi, tagApi } from '../api'
@@ -431,7 +750,9 @@ import {
   traceabilityApi, type SnSource, type TraceabilityAttempt, type TraceabilityDiagnosis,
   type TraceabilityDiagnosisFact, type TraceabilityFailureKind, type TraceabilityHistoryResponse, type TraceabilityJob, type TraceabilityJobInput,
   type TraceabilityPendingScan, type TraceabilityRecord, type TraceabilityRunKind, type TraceabilityScannerOptions,
-  type TraceabilityOutcome, type TraceabilityQuery, type TraceabilityManualRecord
+  type TraceabilityOutcome, type TraceabilityQuery, type TraceabilityManualRecord,
+  type TraceabilityCurvePoint, type TraceabilityInspectionItemView, type TraceabilityLotAffectedProducts,
+  type TraceabilityProductOverview
 } from '../api/traceability'
 import { tr } from '../i18n'
 import { useAuthStore } from '../stores/auth'
@@ -611,6 +932,147 @@ const originalChoices = ref<TraceabilityRecord[]>([])
 const historyOpen = ref(false), historyLoading = ref(false), history = ref<TraceabilityHistoryResponse>()
 const historySn = ref(''), historyError = ref(''), historyOlderError = ref(''), historyLoadingOlder = ref(false)
 let historyVersion = 0
+const overviewSn = ref(''), overview = ref<TraceabilityProductOverview | null>(null)
+const overviewLoading = ref(false), overviewError = ref(''), reportLoading = ref<'' | 'pdf' | 'xlsx'>('')
+let overviewVersion = 0
+const bindOpen = ref(false), bindSaving = ref(false), bindError = ref('')
+const bindForm = reactive({
+  lotNo: '', materialCode: '', materialName: '', supplier: '',
+  jobId: undefined as number | undefined, quantity: undefined as number | undefined, unit: '', note: ''
+})
+const lotQuery = ref(''), lotLoading = ref(false), lotError = ref(''), lotSearched = ref(false), lotPage = ref(1)
+const lotResult = ref<TraceabilityLotAffectedProducts | null>(null)
+const formatNumber = (value: number | null | undefined): string => {
+  if (value == null || !Number.isFinite(value)) return '-'
+  if (Number.isInteger(value)) return String(value)
+  return value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')
+}
+const outcomeStatusLabel = (value?: string | null): string => tr(`traceability.outcomeStatuses.${value || 'Unknown'}`)
+const outcomeTagType = (value?: string | null): 'success' | 'danger' | 'warning' | 'info' => {
+  if (value === 'Passed') return 'success'
+  if (value === 'Failed' || value === 'Scrap') return 'danger'
+  if (value === 'Rework' || value === 'Pending' || value === 'NotEvaluated' || value === 'Unknown') return 'warning'
+  return 'info'
+}
+const operatorRoleLabel = (role: string): string => {
+  const key = `traceability.operatorRoles.${role}`
+  const label = tr(key)
+  return label === key ? tr('traceability.operatorRoles.other') : label
+}
+const reworkTypeLabel = (type: string): string => {
+  const key = `traceability.reworkTypes.${type}`
+  const label = tr(key)
+  return label === key ? type : label
+}
+const visionSourceLabel = (source: string): string => source === 'Capture' ? tr('traceability.visionSourceCapture') : tr('traceability.visionSourceInspection')
+const toleranceText = (item: TraceabilityInspectionItemView): string => {
+  const lower = item.lowerTolerance, upper = item.upperTolerance
+  if (lower == null && upper == null) return '-'
+  if (lower != null && upper != null) return `${formatNumber(lower)} ~ ${formatNumber(upper)}`
+  return lower != null ? `≥ ${formatNumber(lower)}` : `≤ ${formatNumber(upper)}`
+}
+function curvePath(points: TraceabilityCurvePoint[]): string {
+  if (!points.length) return ''
+  const values = points.map(point => point.value)
+  const min = Math.min(...values), max = Math.max(...values), span = max - min || 1
+  return points.map((point, index) => {
+    const x = points.length === 1 ? 120 : index * 240 / (points.length - 1)
+    const y = 54 - ((point.value - min) / span) * 46
+    return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+}
+async function loadOverview(value?: string): Promise<void> {
+  const sn = (value ?? overviewSn.value).trim()
+  if (!sn) return
+  overviewSn.value = sn
+  const version = ++overviewVersion
+  overviewLoading.value = true; overviewError.value = ''
+  try {
+    const result = await traceabilityApi.overview(sn)
+    if (disposed || version !== overviewVersion) return
+    overview.value = result
+  } catch (error) {
+    if (disposed || version !== overviewVersion) return
+    overview.value = null
+    overviewError.value = errorMessage(error, tr('traceability.overviewFailed'))
+  } finally {
+    if (!disposed && version === overviewVersion) overviewLoading.value = false
+  }
+}
+async function openLifecycle(sn: string): Promise<void> {
+  historyOpen.value = false
+  tab.value = 'lifecycle'
+  overviewSn.value = sn
+  await loadOverview(sn)
+}
+async function exportOverview(format: 'pdf' | 'xlsx'): Promise<void> {
+  const current = overview.value
+  if (!current?.found || reportLoading.value) return
+  reportLoading.value = format
+  try {
+    const blob = await traceabilityApi.exportReport(current.sn, format)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `traceability-${current.sn.replace(/[^A-Za-z0-9_-]/g, '_')}.${format}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    ElMessage.success(tr('traceability.reportGenerated'))
+  } catch (error) {
+    ElMessage.error(errorMessage(error, tr('traceability.exportFailed')))
+  } finally {
+    reportLoading.value = ''
+  }
+}
+function openBindLot(): void {
+  bindError.value = ''
+  bindForm.lotNo = ''; bindForm.materialCode = ''; bindForm.materialName = ''; bindForm.supplier = ''
+  bindForm.jobId = undefined; bindForm.quantity = undefined; bindForm.unit = ''; bindForm.note = ''
+  bindOpen.value = true
+}
+async function saveBindLot(): Promise<void> {
+  const current = overview.value
+  const lotNo = bindForm.lotNo.trim()
+  if (!current?.found || !lotNo) {
+    bindError.value = tr('traceability.bindRequired')
+    return
+  }
+  bindSaving.value = true; bindError.value = ''
+  try {
+    await traceabilityApi.bindMaterialLot({
+      lotNo, sn: current.sn, jobId: bindForm.jobId,
+      materialCode: bindForm.materialCode.trim() || null, materialName: bindForm.materialName.trim() || null,
+      supplier: bindForm.supplier.trim() || null, quantity: bindForm.quantity ?? null,
+      unit: bindForm.unit.trim() || null, note: bindForm.note.trim() || null
+    })
+    bindOpen.value = false
+    ElMessage.success(tr('traceability.bindSaved'))
+    await loadOverview(current.sn)
+  } catch (error) {
+    bindError.value = errorMessage(error, tr('traceability.bindFailed'))
+  } finally {
+    bindSaving.value = false
+  }
+}
+async function searchLot(nextPage = 1): Promise<void> {
+  const lotNo = lotQuery.value.trim()
+  if (!lotNo || lotLoading.value) return
+  lotLoading.value = true; lotError.value = ''; lotSearched.value = true
+  try {
+    const result = await traceabilityApi.lotProducts(lotNo, { page: nextPage, pageSize: 20 })
+    if (disposed) return
+    lotResult.value = result; lotPage.value = nextPage
+  } catch (error) {
+    if (disposed) return
+    lotResult.value = null
+    const status = (error as { response?: { status?: number } })?.response?.status
+    lotError.value = status === 404 ? tr('traceability.lotNotFound') : errorMessage(error, tr('traceability.lotSearchFailed'))
+  } finally {
+    if (!disposed) lotLoading.value = false
+  }
+}
 const historyRange = computed(() => {
   const events = history.value?.events ?? []
   if (!events.length) return null
@@ -911,8 +1373,15 @@ onMounted(async () => {
   await Promise.all([loadMeta(), query(initialPage)])
   if (!disposed) { timer = setTimeout(poll, 2000); clockTimer = setInterval(() => { clock.value = Date.now() }, 1000) }
   if (route.query.history === '1' && typeof route.query.sn === 'string') void openHistory(route.query.sn)
+  if (route.query.tab === 'lifecycle') {
+    tab.value = 'lifecycle'
+    if (typeof route.query.sn === 'string' && route.query.sn.trim()) {
+      overviewSn.value = route.query.sn.trim()
+      void loadOverview(overviewSn.value)
+    }
+  }
 })
-onBeforeUnmount(() => { disposed = true; if (timer) clearTimeout(timer); if (clockTimer) clearInterval(clockTimer); queryVersion++ })
+onBeforeUnmount(() => { disposed = true; if (timer) clearTimeout(timer); if (clockTimer) clearInterval(clockTimer); queryVersion++; overviewVersion++ })
 </script>
 
 <style scoped>
@@ -954,6 +1423,33 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearTimeout(timer); if (clo
 .trace-source-options { display: flex; flex-wrap: wrap; row-gap: 8px; }
 .trace-field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 40px; gap: 8px; margin: 10px 0; }
 .trace-values { width: calc(100% - 48px); margin: 8px 24px; }
+.trace-overview { display: grid; gap: 18px; }
+.trace-overview-hero { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 14px; display: grid; gap: 12px; }
+.trace-overview-hero-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.trace-overview-hero-head h3 { margin: 2px 0 0; font-size: 18px; overflow-wrap: anywhere; }
+.trace-overview-stats { display: flex; flex-wrap: wrap; gap: 8px; }
+.trace-overview-section { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.trace-overview-section h4 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+.trace-station-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+.trace-station-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; }
+.trace-lifecycle-stations, .trace-vision-list { display: grid; gap: 12px; }
+.trace-lifecycle-station { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.trace-lifecycle-station-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.trace-lifecycle-station-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trace-lifecycle-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.trace-lifecycle-params { min-width: 0; }
+.trace-curve-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.trace-curve-card { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 10px; display: grid; gap: 6px; min-width: 0; }
+.trace-curve-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trace-curve-head strong { overflow-wrap: anywhere; }
+.trace-curve-svg { width: 100%; height: 60px; color: var(--el-color-primary); display: block; }
+.trace-curve-single { padding: 20px 0; text-align: center; }
+.trace-curve-stats { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--scada-text-secondary); align-items: center; }
+.trace-operator-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.trace-operator-chip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; }
+.trace-overview-extra { border: 1px solid var(--el-border-color); border-radius: 8px; padding: 0 12px; }
+.trace-lot-info { margin-bottom: 12px; }
+.trace-history-actions { display: flex; justify-content: flex-end; margin-bottom: 4px; }
 .el-select { width: 100%; }
 .el-pagination { margin-top: 16px; max-width: 100%; overflow-x: auto; }
 .el-alert { margin-bottom: 12px; }
@@ -964,5 +1460,6 @@ onBeforeUnmount(() => { disposed = true; if (timer) clearTimeout(timer); if (clo
   .trace-field-row, .trace-manual-row { grid-template-columns: minmax(0, 1fr) 40px; }
   .trace-field-row > .el-input { grid-column: 1 / -1; }
   .trace-scan :deep(.el-descriptions__content) { overflow-wrap: anywhere; }
+  .trace-overview-hero :deep(.el-descriptions__body), .trace-lot-info :deep(.el-descriptions__body) { overflow-x: auto; }
 }
 </style>

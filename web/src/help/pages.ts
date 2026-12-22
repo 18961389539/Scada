@@ -30,6 +30,7 @@ const EXACT: Record<string, string> = {
   '/config/kiosk-playlists': 'layouts',
   '/config/layout-preview': 'console',
   '/config/object-templates': 'objectTemplates',
+  '/config/industry-templates': 'industryTemplates',
   '/config/tags': 'tags',
   '/config/project': 'project',
   '/config/calculations': 'calculations',

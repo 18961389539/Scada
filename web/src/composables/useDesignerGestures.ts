@@ -3,6 +3,7 @@ import type Moveable from 'moveable'
 import type Selecto from 'selecto'
 import { clampNode, portPoint, translateNodes } from '../screens/model'
 import type { ScreenDocument, ScreenNode, ScreenPort } from '../screens/model'
+import { snapMove, type SnapGuides } from '../screens/designerSnap'
 
 interface GestureOptions {
   document: Ref<ScreenDocument>
@@ -93,32 +94,11 @@ export function useDesignerGestures(options: GestureOptions) {
     dragState.value = { x: event.clientX, y: event.clientY, nodes: JSON.parse(JSON.stringify(document.value.nodes.filter(node => selectedIds.value.includes(node.id)))), resize, moved: false }
   }
 
-  function snapAlignment(originals: ScreenNode[], dx: number, dy: number): { dx: number; dy: number } {
-    const threshold = Math.max(2, 6 / zoom.value)
-    const selected = new Set(originals.map(node => node.id))
-    const others = document.value.nodes.filter(node => !selected.has(node.id) && !node.hidden)
-    const xs: number[] = [0, document.value.width / 2, document.value.width]
-    const ys: number[] = [0, document.value.height / 2, document.value.height]
-    for (const node of others) { xs.push(node.x, node.x + node.width / 2, node.x + node.width); ys.push(node.y, node.y + node.height / 2, node.y + node.height) }
-    let snapDx = dx, snapDy = dy, bestX = threshold + 1, bestY = threshold + 1
-    for (const node of originals) {
-      for (const value of [node.x + dx, node.x + dx + node.width / 2, node.x + dx + node.width]) for (const target of xs) {
-        const delta = target - value
-        if (Math.abs(delta) <= threshold && Math.abs(delta) < Math.abs(bestX)) { bestX = delta; snapDx = dx + delta }
-      }
-      for (const value of [node.y + dy, node.y + dy + node.height / 2, node.y + dy + node.height]) for (const target of ys) {
-        const delta = target - value
-        if (Math.abs(delta) <= threshold && Math.abs(delta) < Math.abs(bestY)) { bestY = delta; snapDy = dy + delta }
-      }
-    }
-    return { dx: snapDx, dy: snapDy }
-  }
-
-  function updateGuides(moved: ScreenNode[]): void {
+  function updateGuides(moved: ScreenNode[], snapped?: SnapGuides | null): void {
     const threshold = Math.max(1, 2 / zoom.value)
     const selected = new Set(dragState.value?.nodes.map(node => node.id) ?? [])
     const others = document.value.nodes.filter(node => !selected.has(node.id) && !node.hidden)
-    const vertical = new Set<number>(), horizontal = new Set<number>()
+    const vertical = new Set<number>(snapped?.vertical ?? []), horizontal = new Set<number>(snapped?.horizontal ?? [])
     for (const node of moved) {
       const xs = [node.x, node.x + node.width / 2, node.x + node.width]
       const ys = [node.y, node.y + node.height / 2, node.y + node.height]
@@ -135,7 +115,13 @@ export function useDesignerGestures(options: GestureOptions) {
     if (!drag || busy.value) return
     const grid = snap.value ? 10 : 1
     let dx = Math.round((event.clientX - drag.x) / zoom.value / grid) * grid, dy = Math.round((event.clientY - drag.y) / zoom.value / grid) * grid
-    if (snap.value && !drag.resize) ({ dx, dy } = snapAlignment(drag.nodes, dx, dy))
+    let snapped: SnapGuides | null = null
+    if (snap.value && !drag.resize) {
+      const selected = new Set(drag.nodes.map(node => node.id))
+      const others = document.value.nodes.filter(node => !selected.has(node.id) && !node.hidden)
+      const result = snapMove(drag.nodes, others, document.value, dx, dy, Math.max(2, 6 / zoom.value))
+      dx = result.dx; dy = result.dy; snapped = result.guides
+    }
     const moved = drag.resize
       ? drag.nodes.map(original => clampNode({ ...original, width: original.width + dx, height: original.height + dy }, document.value))
       : translateNodes(drag.nodes, document.value, dx, dy)
@@ -143,7 +129,7 @@ export function useDesignerGestures(options: GestureOptions) {
       const index = document.value.nodes.findIndex(original => original.id === node.id)
       document.value.nodes[index] = node
     }
-    if (snap.value && !drag.resize) updateGuides(moved); else guides.value = null
+    if (snap.value && !drag.resize) updateGuides(moved, snapped); else guides.value = null
     if (moved.some((node, index) => { const original = drag.nodes[index]; return node.x !== original.x || node.y !== original.y || node.width !== original.width || node.height !== original.height })) drag.moved = true
   }
 
@@ -231,7 +217,7 @@ export function useDesignerGestures(options: GestureOptions) {
   return {
     guides, marquee, selectionBox,
     canvasPoint, beginWaypoint, beginDrag, beginSelection,
-    startTransform, snapAlignment, updateGuides, transformNodes, finishTransform,
+    startTransform, updateGuides, transformNodes, finishTransform,
     syncInteractionTargets, initializeInteractions, disposeInteractions
   }
 }

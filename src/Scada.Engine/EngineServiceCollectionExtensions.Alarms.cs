@@ -20,6 +20,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddSingleton<AlarmKpiService>();
         services.AddSingleton<AlarmAnalyticsService>();
         services.AddSingleton<AlarmIncidentService>();
+        services.AddSingleton<AlarmFloodAnalysisService>();
         services.AddSingleton<AlarmRollupService>();
         services.AddSingleton<AnnunciatorService>();
         services.AddSingleton<IAlarmSink, AlarmSink>();

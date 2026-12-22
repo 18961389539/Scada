@@ -84,7 +84,10 @@ public static class HistoryAnalysis
         {
             var windows = MergeWindows(gaps
                 .Where(gap => (gap.TagId is null || gap.TagId == series.TagId)
-                    && gap.Kind is HistoryGapKind.Disconnected or HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Missing or HistoryGapKind.Quarantined)
+                    && gap.RecoveryStatus != HistoryGapRecoveryStatus.Completed
+                    && gap.Kind is HistoryGapKind.Disconnected or HistoryGapKind.DeviceOffline or HistoryGapKind.Rejected
+                        or HistoryGapKind.SampleRejected or HistoryGapKind.SpoolDropped or HistoryGapKind.DatabaseFailure
+                        or HistoryGapKind.Missing or HistoryGapKind.Quarantined)
                 .Select(gap => (Math.Max(gap.From, from), Math.Min(gap.To, to)))
                 .Where(pair => pair.Item2 > pair.Item1));
             var holdPoints = points.Where(p => p.Quality == TagQuality.Good && !p.Simulated).OrderBy(p => p.Ts).ToList();

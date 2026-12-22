@@ -1149,11 +1149,13 @@ public sealed class HistorySpool
         if (record.TagIds.Length > 0)
         {
             foreach (var tagId in record.TagIds)
-                _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, tagId, detail, count: null);
+                _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, tagId, detail, count: null,
+                    eventId: $"quarantine:{record.Id}", rangeConfidence: HistoryGapRangeConfidence.Estimated);
         }
         else
         {
-            _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, null, detail, count: null);
+            _lossLog.Record(HistoryGapKind.Quarantined, timeFrom, timeTo, null, detail, count: null,
+                eventId: $"quarantine:{record.Id}", rangeConfidence: HistoryGapRangeConfidence.Estimated);
         }
     }
 
@@ -1310,7 +1312,11 @@ public sealed class HistorySpool
                 HistorySpoolCheckpoint.TryDelete(path);
                 Interlocked.Exchange(ref _pendingSamples, -1);
                 Interlocked.Increment(ref _dropped);
-                _lossLog?.Record(HistoryGapKind.SpoolDropped, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), detail: $"丢弃暂存分段 {Path.GetFileName(path)}");
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                _lossLog?.Record(HistoryGapKind.SpoolDropped, now - 1, now,
+                    detail: $"丢弃暂存分段 {Path.GetFileName(path)}",
+                    eventId: $"spool-segment:{now}:{Path.GetFileName(path)}",
+                    rangeConfidence: HistoryGapRangeConfidence.Estimated);
                 pending -= length;
                 if (pending + neededBytes <= _maxBytes) return true;
             }
@@ -1328,7 +1334,8 @@ public sealed class HistorySpool
         if (batch.Count == 0) return;
         var from = batch.Min(x => x.Ts);
         var to = batch.Max(x => x.Ts);
-        _lossLog?.Record(HistoryGapKind.SpoolDropped, from, to, detail: $"{reason}，{batch.Count} 条");
+        _lossLog?.Record(HistoryGapKind.SpoolDropped, from, to, detail: $"{reason}，{batch.Count} 条", count: batch.Count,
+            eventId: $"spool-drop:{from}:{to}:{batch.Count}", rangeConfidence: HistoryGapRangeConfidence.Exact);
     }
 
 

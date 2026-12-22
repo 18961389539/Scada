@@ -230,9 +230,18 @@ public sealed class DiagnosticServiceTests
             .ToDictionary(x => x.GetProperty("lane").GetString()!, x => x);
         Assert.Equal(3, lanes.Count);
         Assert.Equal(1, lanes["Ui"].GetProperty("depth").GetInt32());
+        Assert.Equal(20_000, lanes["Ui"].GetProperty("capacity").GetInt32());
+        Assert.True(lanes["Ui"].GetProperty("usageRatio").GetDouble() > 0);
+        Assert.True(lanes["Ui"].GetProperty("producedPerSecond").GetDouble() >= 0);
+        Assert.True(lanes["Ui"].TryGetProperty("consumedPerSecond", out _));
+        Assert.True(lanes["Ui"].TryGetProperty("estimatedFullSeconds", out _));
+        Assert.Equal("Normal", lanes["Ui"].GetProperty("capacityLevel").GetString());
         Assert.True(lanes["Ui"].GetProperty("oldestPendingTs").GetInt64() > 0);
         Assert.Equal(0, lanes["Alarm"].GetProperty("depth").GetInt32());
+        Assert.Equal(65_536, lanes["Alarm"].GetProperty("edgeJournalCapacity").GetInt32());
         Assert.Equal(0, lanes["History"].GetProperty("depth").GetInt32());
+        var edgeJournal = health.RootElement.GetProperty("busEdgeJournal");
+        Assert.Equal(65_536, edgeJournal.GetProperty("capacity").GetInt32());
         Assert.Equal(1, health.RootElement.GetProperty("totalDevices").GetInt32());
         Assert.Equal("ok", health.RootElement.GetProperty("status").GetString());
     }

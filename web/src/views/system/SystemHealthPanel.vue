@@ -114,6 +114,8 @@
           <h4>{{ $t('systemView.historyLoss') }}</h4>
           <p class="muted">{{ $t('systemView.historyLossHint') }}</p>
           <p class="muted">{{ health.historyLoss.persistent ? $t('systemView.historyLossPersistent') : $t('systemView.historyLossMemory') }} · {{ $t('systemView.historyLossWindows') }} {{ health.historyLoss.windows }}</p>
+          <p class="muted" data-test="history-loss-totals">{{ $t('systemView.historyLossActual', [health.historyLoss.actualLostSamples ?? 0, health.historyLoss.diagnosticEvents ?? 0]) }}</p>
+          <p class="muted" data-test="history-loss-details">{{ $t('systemView.historyLossDetails', [health.historyLoss.estimatedRangeWindows ?? 0, health.historyLoss.recoveryPendingWindows ?? 0, health.historyLoss.recoveryCompletedWindows ?? 0]) }}</p>
           <p class="muted">{{ health.historyLoss.note }}</p>
         </div>
 

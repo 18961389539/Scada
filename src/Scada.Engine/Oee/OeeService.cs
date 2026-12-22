@@ -165,7 +165,8 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
                 var planned = r?.IsPlanned == true || (r?.Category == OeeLossCategory.Availability && r.IsPlanned);
                 var kind = r?.IsPlanned == true ? OeeStateKind.PlannedDown : ToKind(e.State, false);
                 if (r?.Category == OeeLossCategory.Performance && e.State != LineState.Fault) kind = OeeStateKind.Setup;
-                return new OeeInterval(Math.Max(e.StartTs, from), Math.Min(e.EndTs ?? to, to), kind, e.ReasonId, r?.Code, r?.Name ?? e.State.ToString(), r?.IsPlanned == true, e.RawCode);
+                return new OeeInterval(Math.Max(e.StartTs, from), Math.Min(e.EndTs ?? to, to), kind, e.ReasonId, r?.Code, r?.Name ?? e.State.ToString(), r?.IsPlanned == true, e.RawCode,
+                    e.Id, e.Source, e.Note, [e.Id]);
             })
             .Where(i => i.EndTs > i.StartTs)
             .ToList();
@@ -210,7 +211,8 @@ public sealed class OeeService(IDbContextFactory<ConfigDbContext> factory, IDbCo
             cursor = Math.Max(cursor, iv.EndTs);
         }
         if (cursor < to) result.Add(new OeeInterval(cursor, to, OeeStateKind.Running));
-        return result;
+        // 重叠停机（tag 事件 + 手工事件、多条未映射码区间等）按状态优先级归一化，避免时长/次数重复累计。
+        return OeeMath.ResolveOverlaps(from, to, result);
     }
 
     public async Task<OeeReport> AnalyzeAsync(long from, long to, IReadOnlyList<int> lineIds, int? productId, int? shiftId, long now, OeeThresholds th, CancellationToken ct)

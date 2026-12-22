@@ -35,7 +35,10 @@ public sealed partial class GatewayCenterService
             || report.ActivePause is not null && (!ValidPause(report.ActivePause) || report.ActivePause.ResumedFirstSampleTs is not null)
             || report.CommandJournal is null || report.CommandJournal.Total < 0 || report.CommandJournal.Unreported < 0
             || report.CommandJournal.Limit is < 1 or > 1_000_000 || report.CommandJournal.Unreported > report.CommandJournal.Total
-            || report.UpdatedTs > now + 3_600_000)
+            || report.UpdatedTs > now + 3_600_000
+            || report.RemainingQueueBytes < 0 || report.RemainingDiskBytes < 0 || report.RemainingCapacityBytes < 0
+            || !ValidBackfill(report.Backfill) || !ValidUploadFlow(report.UploadFlow)
+            || !ValidUploadBudget(report.UploadBudget) || !ValidQuarantine(report.Quarantine))
             return false;
         return true;
     }

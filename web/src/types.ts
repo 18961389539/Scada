@@ -596,7 +596,9 @@ export interface HistorySnapshotResult {
   items: HistorySnapshotItem[]
 }
 
-export type HistoryGapKind = 'BadQuality' | 'Missing' | 'Rejected' | 'SpoolDropped' | 'Simulated' | 'Disconnected' | 'Quarantined'
+export type HistoryGapKind = 'BadQuality' | 'Missing' | 'Rejected' | 'SpoolDropped' | 'Simulated' | 'Disconnected' | 'Quarantined' | 'SampleRejected' | 'GapMarkerRejected' | 'DatabaseFailure' | 'DeviceOffline' | 'InvalidQuality' | 'RecoveryPending' | 'RecoveryCompleted'
+export type HistoryGapRangeConfidence = 'Exact' | 'Estimated'
+export type HistoryGapRecoveryStatus = 'None' | 'Pending' | 'Completed'
 
 export interface HistoryGap {
   tagId?: number | null
@@ -604,6 +606,13 @@ export interface HistoryGap {
   to: number
   kind: HistoryGapKind
   detail?: string | null
+  deviceId?: number | null
+  eventId?: string | null
+  rangeConfidence?: HistoryGapRangeConfidence
+  recoveryStatus?: HistoryGapRecoveryStatus
+  lostSamples?: number | null
+  diagnosticEvents?: number | null
+  recoveredTs?: number | null
 }
 
 export interface HistoryHoldEvidence {
@@ -843,6 +852,12 @@ export interface Health {
     windows: number
     oldestFrom?: number | null
     note: string
+    actualLostSamples?: number
+    diagnosticEvents?: number
+    estimatedRangeWindows?: number
+    recoveryPendingWindows?: number
+    recoveryCompletedWindows?: number
+    kinds?: { kind: HistoryGapKind; windows: number; actualLostSamples: number; diagnosticEvents: number; estimatedRangeWindows: number; recoveryPendingWindows: number; recoveryCompletedWindows: number }[]
   } | null
   takeoverReview?: {
     unknownCommands: number

@@ -50,19 +50,21 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
     private readonly HistoryLossLog? _historyLoss;
     private readonly HistorySpool? _spool;
     private readonly HaTakeoverJournal _takeover;
+    private readonly TakeoverIntegrityService? _integrity;
     // 最近一次看到对端自报 Primary 的时间 / 本机最近一次从主机降级的时间：接管记录用它们计算恢复耗时。
     private long _peerPrimarySeenTs, _demotedTs;
 
-    public HaCoordinator(IOptions<HaOptions> options, IOptions<ScadaSettings> settings, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HaReplication replication, ILogger<HaCoordinator> logger, LivenessRegistry? liveness = null, HistoryLossLog? historyLoss = null, HistorySpool? spool = null)
+    public HaCoordinator(IOptions<HaOptions> options, IOptions<ScadaSettings> settings, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HaReplication replication, ILogger<HaCoordinator> logger, LivenessRegistry? liveness = null, HistoryLossLog? historyLoss = null, HistorySpool? spool = null, HaTakeoverJournal? takeoverJournal = null, TakeoverIntegrityService? integrity = null)
     {
         _liveness = liveness;
         _historyLoss = historyLoss;
         _spool = spool;
+        _integrity = integrity;
         _options = options.Value; _options.Validate();
         _factory = factory;
         _runtimeFactory = runtimeFactory; _replication = replication; _logger = logger;
-        _stateDir = Path.GetFullPath(_options.StateDir ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settings.Value.ConfigDbPath))!, "ha"));
-        _takeover = new HaTakeoverJournal(_stateDir, logger).Load();
+        _stateDir = HaPaths.ResolveStateDir(_options, settings.Value);
+        _takeover = takeoverJournal ?? new HaTakeoverJournal(_stateDir, logger).Load();
         if (!_options.Enabled) { _primary = true; return; }
         Directory.CreateDirectory(_stateDir);
         _state = LoadState();
@@ -392,7 +394,9 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
             var from = spool.From ?? promotedAt;
             var to = spool.To ?? promotedAt;
             if (to < from) to = from;
-            _historyLoss?.Record(HistoryGapKind.SpoolDropped, from, to, detail: $"主备接管时主机未回放暂存约 {spool.ApproxCount} 条（{spool.Bytes} 字节；{reason}）");
+            _historyLoss?.Record(HistoryGapKind.SpoolDropped, from, to,
+                detail: $"主备接管时主机未回放暂存约 {spool.ApproxCount} 条（{spool.Bytes} 字节；{reason}）",
+                count: spool.ApproxCount, eventId: $"ha-spool:{promotedAt}", rangeConfidence: HistoryGapRangeConfidence.Exact);
         }
         // 先安装运行库变更触发器再置为主机：安装失败时保持备机，下一拍重新尝试接管，
         // 避免已经持有租约却没有变更流，也避免接管记录缺失。
@@ -400,6 +404,13 @@ public sealed class HaCoordinator : BackgroundService, INodeRole, IHealthContrib
         // 基线必须在写审计之前取：审计 OperationLog 不算业务数据写入，首次写入观察会跳过它。
         var baseline = SafeRuntimeWatermark();
         var takeover = _takeover.Record(BuildTakeoverRecord(promotedAt, term, kind, reason, actor, baseline));
+        // 评审项 15：置主前记录各业务模块的接管前基线并生成完整性核对任务；置主后由后台循环自动核对并产出差异报告。
+        // 核对只读，不修改任何业务数据，也不触碰结果未知的控制命令。
+        if (_integrity is not null)
+        {
+            try { await _integrity.CreateTaskAsync(takeover, CancellationToken.None); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "接管后生成完整性核对任务失败"); }
+        }
         _primary = true;
         Interlocked.Increment(ref _generation); Interlocked.Increment(ref _switchovers);
         Record("promote", $"本机成为主机：{reason}" + (takeover.RecoveryMs is long recoveryMs ? $"（恢复耗时 {recoveryMs} 毫秒）" : ""), actor?.Name);

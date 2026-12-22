@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Core.Licensing;
 using Scada.Core.Options;
@@ -33,6 +34,21 @@ public sealed record ControlSubmissionResult(bool Success, string Message, doubl
 }
 
 public sealed record ControlRefusal(string Code, string Message);
+
+// 独立反馈等待的最终分类。写入已成功但反馈无法确认时，调用方必须按 Unknown 处理，绝不自动重发。
+public enum ControlFeedbackStatus { Success, Timeout, InvalidQuality, Stale, Cancelled, Unknown }
+
+public sealed record ControlFeedbackResult(
+    ControlFeedbackStatus Status,
+    string Reason,
+    TimeSpan Elapsed,
+    DateTimeOffset StartedUtc,
+    DateTimeOffset CompletedUtc)
+{
+    public bool Ok => Status == ControlFeedbackStatus.Success;
+    public long ElapsedMs => (long)Math.Round(Elapsed.TotalMilliseconds, MidpointRounding.AwayFromZero);
+    public bool Indeterminate => Status is ControlFeedbackStatus.InvalidQuality or ControlFeedbackStatus.Stale or ControlFeedbackStatus.Unknown;
+}
 
 // 控制前检查结果（供界面确认框展示，也是下发前的强制检查）。
 public sealed record ControlCheck(int TagId, string TagName, double? Current, IReadOnlyList<string> Refusals, bool RequireConfirm, bool DualApproval,
@@ -113,21 +129,40 @@ public sealed class ControlCommandService
     private readonly IDbContextFactory<ConfigDbContext> _contextFactory;
     private readonly IDbContextFactory<RuntimeDbContext> _runtimeFactory;
     private readonly ILogger<ControlCommandService> _logger;
-    public static int FeedbackPollMs { get; set; } = 100;
+    private readonly TimeProvider _timeProvider;
+    private readonly int _feedbackPollMs;
+    public const int DefaultFeedbackPollMs = 100;
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web) { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private readonly bool _confirmByDefault;
     private readonly INodeRole _role;
     private readonly ILicenseEnforcement _license;
     private readonly ControlConfirmationStore _confirmations;
+    private readonly ControlConditionValidator _conditionValidator;
+    private readonly ControlAuditService _auditService;
 
-    public ControlCommandService(IConfigSnapshot config, ICollectorControl collector, IRealtimeCache cache, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ILogger<ControlCommandService> logger, IOptions<ScadaSettings>? options = null, INodeRole? role = null, ILicenseEnforcement? license = null, ControlConfirmationStore? confirmations = null)
+    public ControlCommandService(IConfigSnapshot config, ICollectorControl collector, IRealtimeCache cache, IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ILogger<ControlCommandService> logger, IOptions<ScadaSettings>? options = null, INodeRole? role = null, ILicenseEnforcement? license = null, ControlConfirmationStore? confirmations = null, ControlConditionValidator? conditionValidator = null, TimeProvider? timeProvider = null, ControlAuditService? auditService = null)
     {
         _role = role ?? new StandaloneNodeRole();
         _license = license ?? AllowAllLicense.Instance;
         _confirmations = confirmations ?? new ControlConfirmationStore();
+        _conditionValidator = conditionValidator ?? new ControlConditionValidator(config, cache);
         _confirmByDefault = options?.Value.ControlRequireConfirmByDefault ?? true;
+        _feedbackPollMs = Math.Clamp(options?.Value.ControlFeedbackPollMs ?? DefaultFeedbackPollMs, 1, 60_000);
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _auditService = auditService ?? CreateFallbackAuditService(runtimeFactory, options?.Value);
         _config = config; _collector = collector; _cache = cache; _contextFactory = contextFactory; _runtimeFactory = runtimeFactory; _logger = logger;
+    }
+
+    public ControlAuditService AuditService => _auditService;
+
+    private static ControlAuditService CreateFallbackAuditService(IDbContextFactory<RuntimeDbContext> runtimeFactory, ScadaSettings? settings)
+    {
+        // 非 DI 构造（测试/嵌入式调用）也保留真实持久化补偿能力：运行库路径可知时与运行库同级，否则用独立临时目录。
+        var directory = !string.IsNullOrWhiteSpace(settings?.RuntimeDbPath)
+            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settings.RuntimeDbPath)) ?? Path.GetTempPath(), "control-audit-outbox")
+            : Path.Combine(Path.GetTempPath(), "scada-control-audit-outbox", Guid.NewGuid().ToString("N"));
+        return new ControlAuditService(runtimeFactory, new ControlAuditOutbox(directory), NullLogger<ControlAuditService>.Instance);
     }
 
     public bool IsActive => _role.IsActive;
@@ -161,13 +196,17 @@ public sealed class ControlCommandService
                 return new(false, "输出测点或设备已挂禁止操作牌", Outcome: GatewayCommandOutcome.NotSent);
         }
         var actor = new ControlActor(null, "annunciator");
-        var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Annunciator, source, Confirmed: true, PreApproved: true);
+        var commandId = Guid.NewGuid();
+        var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Annunciator, source, Confirmed: true, PreApproved: true, RequestId: commandId);
         var oldValue = _cache.Get(tag.Id)?.Value;
-        var result = ControlSubmissionResult.From(await _collector.WriteIdentifiedAsync(device.Id, tag, value, new(null, null, "annunciator"), ct));
+        // 声光输出属于报警安全通道：仍尽力写补偿队列，但审计持久化失败不阻断公共输出。
+        await RecordIntentAsync(tag, submission, "声光输出意图", "声光输出", oldValue, null, null, required: false);
+        var result = await ExecuteWriteAsync(tag, submission, id =>
+            _collector.WriteIdentifiedAsync(device.Id, tag, value, new(id, null, "annunciator"), ct));
         var text = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
             : result.Outcome == GatewayCommandOutcome.NotSent ? $"未下发：{result.Message}"
             : result.Success ? $"成功，回读 {result.ReadBack:0.###}" : $"失败：{result.Message}";
-        await AuditAsync(tag, submission, "声光输出", text, oldValue, CancellationToken.None);
+        await RecordResultAsync(tag, submission, "声光输出", text, oldValue, outcome: result.Outcome);
         return result;
     }
 
@@ -178,6 +217,7 @@ public sealed class ControlCommandService
     {
         if (OutputBlocked() is { } blocked) return blocked;
         if (!_config.TryGetTag(tagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
+        if (requestId is null || requestId == Guid.Empty) requestId = Guid.NewGuid();
         var check = await CheckAsync(tagId, value, actor, ct);
         if (check is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
         var refusals = check.Refusals.ToList();
@@ -193,16 +233,20 @@ public sealed class ControlCommandService
         if (refusals.Count > 0)
         {
             var message = string.Join("；", refusals);
-            await AuditAsync(tag, submission, action + "被拒绝", "拒绝：" + message, null, ct);
-            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals);
+            LogRefusal(tag, submission, message);
+            await RecordResultAsync(tag, submission, action + "被拒绝", "拒绝：" + message, null, outcome: GatewayCommandOutcome.NotSent);
+            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: requestId);
         }
         var device = _config.TryGetDevice(tag.DeviceId!.Value, out var d) ? d : throw new InvalidOperationException();
         var oldValue = _cache.Get(tag.Id)?.Value;
-        var result = ControlSubmissionResult.From(await _collector.WriteIdentifiedAsync(device.Id, tag, value, new(requestId, actor.UserId, actor.UserName), ct));
+        if (!await RecordIntentAsync(tag, submission, action + "意图", action, oldValue, null, null, required: true))
+            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: requestId);
+        var result = await ExecuteWriteAsync(tag, submission, id =>
+            _collector.WriteIdentifiedAsync(device.Id, tag, value, new(id, actor.UserId, actor.UserName), ct));
         var text = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
             : result.Outcome == GatewayCommandOutcome.NotSent ? $"未下发：{result.Message}"
             : result.Success ? $"成功，回读 {result.ReadBack:0.###}" : $"失败：{result.Message}";
-        await AuditAsync(tag, submission, action, text, oldValue, CancellationToken.None);
+        await RecordResultAsync(tag, submission, action, text, oldValue, outcome: result.Outcome);
         return result;
     }
 
@@ -234,13 +278,17 @@ public sealed class ControlCommandService
             deviceId = currentDeviceId;
         }
         if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) return new(false, error, Outcome: GatewayCommandOutcome.NotSent);
+        if (requestId is null || requestId == Guid.Empty) requestId = Guid.NewGuid();
         var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Screen, source, Confirmed: true, requestId);
         var oldValue = _cache.Get(tagId)?.Value;
-        var result = ControlSubmissionResult.From(await _collector.WriteIdentifiedAsync(deviceId, tag, value, new(requestId, actor.UserId, actor.UserName, Priority: true), ct));
+        // 紧急释放路径（失电优先）：仍先尝试持久化意图/结果，但审计存储不可用不能挡住释放。
+        await RecordIntentAsync(tag, submission, "点动释放意图", "点动释放", oldValue, null, null, required: false);
+        var result = await ExecuteWriteAsync(tag, submission, id =>
+            _collector.WriteIdentifiedAsync(deviceId, tag, value, new(id, actor.UserId, actor.UserName, Priority: true), ct));
         var text = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
             : result.Outcome == GatewayCommandOutcome.NotSent ? $"未下发：{result.Message}"
             : result.Success ? $"成功，回读 {result.ReadBack:0.###}" : $"失败：{result.Message}";
-        await AuditAsync(tag, submission, "点动释放", text, oldValue, CancellationToken.None);
+        await RecordResultAsync(tag, submission, "点动释放", text, oldValue, outcome: result.Outcome);
         return result;
     }
 
@@ -283,16 +331,17 @@ public sealed class ControlCommandService
         {
             if (point.RequireFreshReference)
             {
-                var staleAfterMs = TagFreshness.StaleAfterMs(tag, targetDevice);
-                var referenceStale = cached is not null && ScadaTime.NowMs() - cached.Ts > staleAfterMs;
-                if (current is null || referenceStale)
-                    Refuse("reference.unavailable", "参考值不可用（无有效读数或已过期），禁止下发");
+                var reference = _conditionValidator.Validate(tag, targetDevice, cached, targetDevice is { SimulationEnabled: true });
+                if (!reference.Ok)
+                    Refuse("reference.unavailable", "参考值不可用（无有效读数或已过期），禁止下发：" + reference.Reason);
             }
             if (point.LimitMin is double min && value < min || point.LimitMax is double max && value > max)
                 Refuse("limit.range", $"超出操作限幅 [{Fmt(point.LimitMin)}, {Fmt(point.LimitMax)}]");
             if (point.MaxStep is double step)
             {
-                if (current is not double now) Refuse("limit.step", "当前值无效，无法校验变化率");
+                var currentCheck = _conditionValidator.Validate(tag, targetDevice, cached, targetDevice is { SimulationEnabled: true });
+                if (current is not double now || !currentCheck.Ok)
+                    Refuse("limit.step", currentCheck.Ok ? "当前值无效，无法校验变化率" : $"当前值无效，无法校验变化率：{currentCheck.Reason}");
                 else if (Math.Abs(value - now) > step + 1e-9) Refuse("limit.step", $"单次变化 {Fmt(Math.Abs(value - now))} 超过限制 {Fmt(step)}（当前 {Fmt(now)}）");
             }
             if (!string.IsNullOrWhiteSpace(point.PermitExpression) && Evaluate(point.PermitExpression, AllowsSimulatedConditions(tag.DeviceId)) is var (ok, why) && !ok)
@@ -418,6 +467,7 @@ public sealed class ControlCommandService
     {
         if (OutputBlocked() is { } blocked) return blocked;
         if (!_config.TryGetTag(s.TagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
+        if (s.RequestId is null || s.RequestId == Guid.Empty) s = s with { RequestId = Guid.NewGuid() };
         var check = await CheckTextAsync(s.TagId, s.Text ?? "", s.Actor, ct, s.Origin);
         if (check is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
         var interactive = s.Origin is ControlOrigin.Operator or ControlOrigin.Screen;
@@ -434,60 +484,61 @@ public sealed class ControlCommandService
         if (refusals.Count > 0)
         {
             var message = string.Join("；", refusals);
-            await AuditAsync(tag, s, "控制被拒绝", "拒绝：" + message, null, ct);
-            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals);
+            LogRefusal(tag, s, message);
+            await RecordResultAsync(tag, s, "控制被拒绝", "拒绝：" + message, null, oldText: null, newText: s.Text, outcome: GatewayCommandOutcome.NotSent);
+            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: s.RequestId);
         }
         if (check.DualApproval && !s.PreApproved)
         {
-            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent);
+            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
             await using var db = await _contextFactory.CreateDbContextAsync(ct);
             await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
             var timeout = (await db.ControlPoints.AsNoTracking().SingleAsync(x => x.TagId == tag.Id, ct)).ApprovalTimeoutSec;
             var request = new ControlRequest
             {
-                Id = s.RequestId ?? Guid.NewGuid(), Kind = "command", TagId = tag.Id, Text = s.Text, Source = s.Source, RequestedByUserId = requester, RequestedBy = s.Actor.UserName,
+                Id = s.RequestId!.Value, Kind = "command", TagId = tag.Id, Text = s.Text, Source = s.Source, RequestedByUserId = requester, RequestedBy = s.Actor.UserName,
                 RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + Math.Clamp(timeout, 30, 3600) * 1000L, Status = ControlRequestStatus.Pending
             };
-            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct)) return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id);
+            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct)) return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
             runtime.ControlRequests.Add(request);
-            runtime.OperationLogs.Add(Log(tag, s, "发起控制（待双人复核）", $"待复核，编号 {request.Id}", null, null, s.Text));
+            runtime.OperationLogs.Add(Log(tag, s, "发起控制（待双人复核）", $"待复核，编号 {request.Id}", null, null, s.Text, phase: ControlAuditPhases.ApprovalRequest));
             await runtime.SaveChangesAsync(ct);
-            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id);
+            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
         }
         var deviceId = tag.DeviceId!.Value;
-        if (!_config.TryGetDevice(deviceId, out var device)) return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent);
+        if (!_config.TryGetDevice(deviceId, out var device)) return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
 
         var oldText = _cache.Get(tag.Id)?.Text;
-        var result = ControlSubmissionResult.From(await _collector.WriteTextIdentifiedAsync(device.Id, tag, s.Text!, new(s.RequestId, s.Actor.UserId, s.Actor.UserName, Service: s.Service), ct));
+        if (!await RecordIntentAsync(tag, s, "控制意图", "控制写入", null, oldText, s.Text, required: true))
+            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+        var result = await ExecuteWriteAsync(tag, s, id =>
+            _collector.WriteTextIdentifiedAsync(device.Id, tag, s.Text!, new(id, s.Actor.UserId, s.Actor.UserName, Service: s.Service), ct));
+        ControlFeedbackResult? feedback = null;
         if (result.Success && !string.IsNullOrWhiteSpace(check.Feedback))
         {
             try
             {
                 var timeoutMs = await FeedbackTimeoutAsync(tag.Id, ct);
-                var (ok, why) = await WaitAsync(check.Feedback!, TimeSpan.FromMilliseconds(timeoutMs), ct, device.SimulationEnabled);
-                if (!ok) result = result with { Success = false, Outcome = GatewayCommandOutcome.Unknown, Message = $"写入及回读成功，但独立反馈超时未到位：{why}" };
-                else result = result with { Message = result.Message + "，反馈到位" };
+                feedback = await WaitAsync(check.Feedback!, TimeSpan.FromMilliseconds(timeoutMs), ct, device.SimulationEnabled);
+                result = ApplyFeedback(result, feedback);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                result = result with
-                {
-                    Success = false,
-                    Outcome = GatewayCommandOutcome.Unknown,
-                    Message = "写入及回读成功，但请求已取消，独立反馈未确认；请检查现场反馈，勿自动重发"
-                };
+                feedback ??= CancelledFeedback();
+                result = ApplyFeedback(result, feedback);
             }
         }
         var display = (result.ReadBackText ?? "").Length > 64 ? (result.ReadBackText ?? "")[..64] + "…" : result.ReadBackText;
         var resultText = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
             : result.Outcome == GatewayCommandOutcome.NotSent ? $"未下发：{result.Message}"
             : result.Success ? $"成功，回读 \"{display}\"" : $"失败：{result.Message}";
-        await AuditAsync(tag, s, "控制写入", resultText, null, oldText, s.Text, CancellationToken.None);
+        await RecordResultAsync(tag, s, "控制写入", resultText, null, oldText, s.Text, result.Outcome, feedback);
         return result;
     }
 
     public async Task<ControlSubmissionResult> SubmitAsync(ControlSubmission s, CancellationToken ct)
     {
+        if (s.RequestId is null || s.RequestId == Guid.Empty) s = s with { RequestId = Guid.NewGuid() };
         if (s.Text is not null) return await SubmitTextAsync(s, ct);
         if (OutputBlocked() is { } blocked) return blocked;
         if (!_config.TryGetTag(s.TagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
@@ -507,80 +558,224 @@ public sealed class ControlCommandService
         if (refusals.Count > 0)
         {
             var message = string.Join("；", refusals);
-            await AuditAsync(tag, s, "控制被拒绝", "拒绝：" + message, null, ct);
-            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals);
+            LogRefusal(tag, s, message);
+            await RecordResultAsync(tag, s, "控制被拒绝", "拒绝：" + message, null, outcome: GatewayCommandOutcome.NotSent);
+            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: s.RequestId);
         }
         if (check.DualApproval && !s.PreApproved)
         {
-            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent);
+            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
             await using var db = await _contextFactory.CreateDbContextAsync(ct);
             await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
             var timeout = (await db.ControlPoints.AsNoTracking().SingleAsync(x => x.TagId == tag.Id, ct)).ApprovalTimeoutSec;
             var request = new ControlRequest
             {
-                Id = s.RequestId ?? Guid.NewGuid(), Kind = "command", TagId = tag.Id, Value = s.Value, Source = s.Source, RequestedByUserId = requester, RequestedBy = s.Actor.UserName,
+                Id = s.RequestId!.Value, Kind = "command", TagId = tag.Id, Value = s.Value, Source = s.Source, RequestedByUserId = requester, RequestedBy = s.Actor.UserName,
                 RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + Math.Clamp(timeout, 30, 3600) * 1000L, Status = ControlRequestStatus.Pending
             };
-            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct)) return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id);
+            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct)) return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
             runtime.ControlRequests.Add(request);
-            runtime.OperationLogs.Add(Log(tag, s, "发起控制（待双人复核）", $"待复核，编号 {request.Id}", null));
-            await db.SaveChangesAsync(ct);
+            runtime.OperationLogs.Add(Log(tag, s, "发起控制（待双人复核）", $"待复核，编号 {request.Id}", null, phase: ControlAuditPhases.ApprovalRequest));
             await runtime.SaveChangesAsync(ct);
-            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id);
+            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
         }
 
         var device = _config.TryGetDevice(tag.DeviceId!.Value, out var d) ? d : throw new InvalidOperationException();
         var oldValue = _cache.Get(tag.Id)?.Value;
-        var result = ControlSubmissionResult.From(await _collector.WriteIdentifiedAsync(device.Id, tag, s.Value, new(s.RequestId, s.Actor.UserId, s.Actor.UserName, Service: s.Service), ct));
+        if (!await RecordIntentAsync(tag, s, "控制意图", "控制写入", oldValue, null, null, required: true))
+            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+        var result = await ExecuteWriteAsync(tag, s, id =>
+            _collector.WriteIdentifiedAsync(device.Id, tag, s.Value, new(id, s.Actor.UserId, s.Actor.UserName, Service: s.Service), ct));
+        ControlFeedbackResult? feedback = null;
         if (result.Success && !string.IsNullOrWhiteSpace(check.Feedback))
         {
             try
             {
                 var timeoutMs = await FeedbackTimeoutAsync(tag.Id, ct);
-                var (ok, why) = await WaitAsync(check.Feedback!, TimeSpan.FromMilliseconds(timeoutMs), ct, device.SimulationEnabled);
-                if (!ok) result = result with { Success = false, Outcome = GatewayCommandOutcome.Unknown, Message = $"写入及回读成功，但独立反馈超时未到位：{why}" };
-                else result = result with { Message = result.Message + "，反馈到位" };
+                feedback = await WaitAsync(check.Feedback!, TimeSpan.FromMilliseconds(timeoutMs), ct, device.SimulationEnabled);
+                result = ApplyFeedback(result, feedback);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 // 命令已下发且回读成功；请求取消后立即停止反馈等待，结果标记未知并提示不要自动重发。
-                result = result with
-                {
-                    Success = false,
-                    Outcome = GatewayCommandOutcome.Unknown,
-                    Message = "写入及回读成功，但请求已取消，独立反馈未确认；请检查现场反馈，勿自动重发"
-                };
+                feedback ??= CancelledFeedback();
+                result = ApplyFeedback(result, feedback);
             }
         }
         var text = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
             : result.Outcome == GatewayCommandOutcome.NotSent ? $"未下发：{result.Message}"
             : result.Success ? $"成功，回读 {result.ReadBack:0.###}{(check.Feedback is null ? "" : "，反馈到位")}" : $"失败：{result.Message}";
-        await AuditAsync(tag, s, "控制写入", text, oldValue, CancellationToken.None);
+        await RecordResultAsync(tag, s, "控制写入", text, oldValue, outcome: result.Outcome, feedback: feedback);
         return result;
     }
 
     private async Task<int> FeedbackTimeoutAsync(int tagId, CancellationToken ct)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(ct);
-        await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
         return Math.Clamp((await db.ControlPoints.AsNoTracking().SingleAsync(x => x.TagId == tagId, ct)).FeedbackTimeoutMs, 100, 600_000);
     }
 
-    // 等待条件为真。表达式为假时继续等；引用测点质量无效或结果非有限值时立即按无法判定失败，不再空等到超时。
-    public async Task<(bool Ok, string Why)> WaitAsync(string expression, TimeSpan timeout, CancellationToken ct, bool allowSimulated = false)
+    // 等待条件为真。使用 TimeProvider 的单调时间戳计算已等待时长，系统时间校准或手工改时不会提前/延长超时；
+    // 起止 UTC 时间只写入结果和日志。表达式为假时继续等；引用测点质量异常或数据过期立即分类返回。
+    public async Task<ControlFeedbackResult> WaitAsync(string expression, TimeSpan timeout, CancellationToken ct, bool allowSimulated = false)
     {
-        var deadline = DateTime.UtcNow + timeout;
+        if (timeout < TimeSpan.Zero) timeout = TimeSpan.Zero;
+        var startedUtc = _timeProvider.GetUtcNow();
+        var startedTimestamp = _timeProvider.GetTimestamp();
+        ControlFeedbackResult Complete(ControlFeedbackStatus status, string reason)
+        {
+            var elapsed = _timeProvider.GetElapsedTime(startedTimestamp);
+            var completedUtc = _timeProvider.GetUtcNow();
+            var result = new ControlFeedbackResult(status, reason, elapsed, startedUtc, completedUtc);
+            if (status != ControlFeedbackStatus.Success)
+            {
+                var level = status == ControlFeedbackStatus.Cancelled ? LogLevel.Information : LogLevel.Warning;
+                _logger.Log(level, "控制反馈等待结束：状态={FeedbackStatus}，已等待={ElapsedMs}ms，开始UTC={StartedUtc:O}，结束UTC={CompletedUtc:O}，原因={Reason}",
+                    status, result.ElapsedMs, startedUtc, completedUtc, reason);
+            }
+            return result;
+        }
+
+        TagExpression compiled;
+        try { compiled = TagExpression.Compile(expression); }
+        catch (TagExpressionException ex) { return Complete(ControlFeedbackStatus.Unknown, ex.Message); }
+
+        // 每个引用测点首次观察时记录“数据年龄”，之后只随单调时间增长；
+        // 避免等待期间系统时间前后跳变导致本来新鲜的反馈被误判过期。
+        var freshness = new Dictionary<int, (long Ts, long AgeMs, TimeSpan Elapsed)>();
         while (true)
         {
-            var (value, why) = TryEvaluate(expression, allowSimulated);
-            if (value is null) return (false, $"无法判定：{why}");
-            if (value.Value) return (true, "");
-            if (DateTime.UtcNow >= deadline) return (false, $"{why}，等待 {timeout.TotalMilliseconds:0} 毫秒超时");
-            await Task.Delay(FeedbackPollMs, ct);
+            if (ct.IsCancellationRequested)
+                return Complete(ControlFeedbackStatus.Cancelled, "等待反馈已取消");
+
+            var elapsed = _timeProvider.GetElapsedTime(startedTimestamp);
+            var wallNowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+            ControlFeedbackStatus? failure = null;
+            string? failureReason = null;
+            var matched = false;
+            try
+            {
+                var value = compiled.Evaluate(id =>
+                {
+                    var (input, status, reason) = ReadFeedbackInput(id, allowSimulated, wallNowMs, elapsed, freshness);
+                    if (status is not null && failure is null)
+                    {
+                        failure = status;
+                        failureReason = reason;
+                    }
+                    return input;
+                });
+                matched = value != 0;
+            }
+            catch (TagExpressionException ex)
+            {
+                if (failure is null)
+                {
+                    failure = ControlFeedbackStatus.Unknown;
+                    failureReason = ex.Message;
+                }
+            }
+            if (failure is not null)
+                return Complete(failure.Value, failureReason ?? "反馈条件无法判定");
+
+            if (matched)
+                return Complete(ControlFeedbackStatus.Success, "");
+
+            elapsed = _timeProvider.GetElapsedTime(startedTimestamp);
+            if (elapsed >= timeout)
+                return Complete(ControlFeedbackStatus.Timeout, $"{expression} 不成立，等待 {timeout.TotalMilliseconds:0} 毫秒超时");
+
+            // 最后一次轮询等待不能超过剩余超时时间，避免超时后再多睡一个轮询周期。
+            var remaining = timeout - elapsed;
+            var delay = remaining < TimeSpan.FromMilliseconds(_feedbackPollMs)
+                ? remaining
+                : TimeSpan.FromMilliseconds(_feedbackPollMs);
+            try
+            {
+                if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+                else ct.ThrowIfCancellationRequested();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Complete(ControlFeedbackStatus.Cancelled, "等待反馈已取消");
+            }
         }
     }
 
-    // 用实时值计算条件表达式；引用测点无有效值视为不满足（许可条件等同步判定仍用此口径）。
+    // 读取反馈表达式引用测点并映射为明确的反馈结果分类：质量异常、数据过期、未知（测点缺失/仿真/非有限数）。
+    private (double Value, ControlFeedbackStatus? Status, string? Reason) ReadFeedbackInput(int tagId, bool allowSimulated, long wallNowMs, TimeSpan elapsed,
+        Dictionary<int, (long Ts, long AgeMs, TimeSpan Elapsed)> freshness)
+    {
+        if (!_config.TryGetTag(tagId, out var tag))
+            return (double.NaN, ControlFeedbackStatus.Unknown, $"条件引用的测点 #{tagId} 不存在或已删除");
+        Device? device = null;
+        if (tag.DeviceId is int deviceId) _config.TryGetDevice(deviceId, out device);
+        var cached = _cache.Get(tagId);
+        var nowMs = wallNowMs;
+        if (cached is not null)
+        {
+            var ageMs = AnchoredAgeMs(tagId, cached.Ts, wallNowMs, elapsed, freshness);
+            nowMs = cached.Ts + ageMs;
+        }
+        var check = _conditionValidator.Validate(tag, device, cached, allowSimulated, nowMs);
+        if (check.Ok && check.Value is double value) return (value, null, null);
+        var status = check.Failure switch
+        {
+            ControlConditionFailure.NoValue or ControlConditionFailure.QualityBad or ControlConditionFailure.QualityUncertain or ControlConditionFailure.QualityUnavailable => ControlFeedbackStatus.InvalidQuality,
+            ControlConditionFailure.Stale or ControlConditionFailure.FutureTimestamp => ControlFeedbackStatus.Stale,
+            _ => ControlFeedbackStatus.Unknown
+        };
+        return (double.NaN, status, check.Reason ?? $"条件引用的测点 #{tagId} 无法判定");
+    }
+
+    // 同一份样本（时间戳未变）的数据年龄按单调时间推进；样本更新后才用墙钟重新锚定，兼容等待期间系统时间跳变。
+    private static long AnchoredAgeMs(int tagId, long valueTs, long wallNowMs, TimeSpan elapsed,
+        Dictionary<int, (long Ts, long AgeMs, TimeSpan Elapsed)> freshness)
+    {
+        var wallAgeMs = wallNowMs - valueTs;
+        if (freshness.TryGetValue(tagId, out var anchor) && anchor.Ts == valueTs)
+            return anchor.AgeMs + (long)Math.Max(0, (elapsed - anchor.Elapsed).TotalMilliseconds);
+        freshness[tagId] = (valueTs, wallAgeMs, elapsed);
+        return wallAgeMs;
+    }
+
+    private ControlFeedbackResult CancelledFeedback()
+    {
+        var now = _timeProvider.GetUtcNow();
+        return new ControlFeedbackResult(ControlFeedbackStatus.Cancelled, "等待反馈已取消", TimeSpan.Zero, now, now);
+    }
+
+    private static ControlSubmissionResult ApplyFeedback(ControlSubmissionResult result, ControlFeedbackResult feedback) => feedback.Status switch
+    {
+        ControlFeedbackStatus.Success => result with { Message = result.Message + "，反馈到位" },
+        ControlFeedbackStatus.Timeout => result with
+        {
+            Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            Message = $"写入及回读成功，但独立反馈超时未到位：{feedback.Reason}"
+        },
+        ControlFeedbackStatus.InvalidQuality => result with
+        {
+            Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            Message = $"写入及回读成功，但独立反馈无法判定（数据质量异常）：{feedback.Reason}"
+        },
+        ControlFeedbackStatus.Stale => result with
+        {
+            Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            Message = $"写入及回读成功，但独立反馈无法判定（数据过期）：{feedback.Reason}"
+        },
+        ControlFeedbackStatus.Cancelled => result with
+        {
+            Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            Message = "写入及回读成功，但请求已取消，独立反馈未确认；请检查现场反馈，勿自动重发"
+        },
+        _ => result with
+        {
+            Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            Message = $"写入及回读成功，但独立反馈无法判定：{feedback.Reason}"
+        }
+    };
+
+    // 用实时值计算条件表达式；引用测点无有效值、过期、时间戳超前、为仿真值或非有限数时视为不满足。
     public (bool Ok, string Why) Evaluate(string expression, bool allowSimulated = false)
     {
         string? missing = null;
@@ -588,12 +783,14 @@ public sealed class ControlCommandService
         {
             var compiled = TagExpression.Compile(expression);
             var value = compiled.Evaluate(id => ReadConditionInput(id, allowSimulated, ref missing));
-            return value != 0 && missing is null ? (true, "") : (false, missing ?? $"{expression} 不成立");
+            if (missing is not null) return (false, missing);
+            if (!double.IsFinite(value)) return (false, $"{expression} 结果无效");
+            return value != 0 ? (true, "") : (false, $"{expression} 不成立");
         }
         catch (TagExpressionException ex) { return (false, missing ?? ex.Message); }
     }
 
-    // 条件分支用：区分“不成立”与“无法判定”（引用测点无有效值、为仿真值或表达式错误时返回 null）。
+    // 条件分支用：区分“不成立”与“无法判定”（引用测点无有效值、过期、时间戳超前、为仿真值、非有限数或表达式错误时返回 null）。
     public (bool? Value, string Why) TryEvaluate(string expression, bool allowSimulated = false)
     {
         string? missing = null;
@@ -601,7 +798,7 @@ public sealed class ControlCommandService
         {
             var compiled = TagExpression.Compile(expression);
             var value = compiled.Evaluate(id => ReadConditionInput(id, allowSimulated, ref missing));
-            if (missing is not null || double.IsNaN(value)) return (null, missing ?? $"{expression} 结果无效");
+            if (missing is not null || !double.IsFinite(value)) return (null, missing ?? $"{expression} 结果无效");
             return (value != 0, value != 0 ? "" : $"{expression} 不成立");
         }
         catch (TagExpressionException ex) { return (null, missing ?? ex.Message); }
@@ -626,21 +823,14 @@ public sealed class ControlCommandService
     }
 
     public static bool IsSimulatedInput(TagValue? cached, Device? device) =>
-        cached is { Simulated: true } || device is { SimulationEnabled: true };
+        ControlConditionValidator.IsSimulatedInput(cached, device);
 
+    // 许可条件、独立反馈、顺控条件统一走条件校验：测点存在、质量 Good、未过期、时间戳未超前、非仿真、数值有限。
     private double ReadConditionInput(int id, bool allowSimulated, ref string? missing)
     {
-        var cached = _cache.Get(id);
-        Device? device = null;
-        if (_config.TryGetTag(id, out var tag) && tag.DeviceId is int deviceId)
-            _config.TryGetDevice(deviceId, out device);
-        if (cached is { Quality: TagQuality.Good } v)
-        {
-            if (SimulatedConditionReason(id, IsSimulatedInput(v, device), allowSimulated) is string reason)
-            { missing ??= reason; return double.NaN; }
-            return v.Value;
-        }
-        missing ??= $"条件引用的测点 #{id} 无有效值";
+        var result = _conditionValidator.Validate(id, allowSimulated);
+        if (result.Ok && result.Value is double value) return value;
+        missing ??= result.Reason ?? $"条件引用的测点 #{id} 无有效值";
         return double.NaN;
     }
 
@@ -658,13 +848,28 @@ public sealed class ControlCommandService
 
     private static string Fmt(double? v) => v?.ToString("0.###", CultureInfo.InvariantCulture) ?? "-";
 
+    // 控制被拒绝时同时写结构化日志与操作审计；拒绝原因内含引用测点名称、数据时间、有效期/超时与原因。
+    private void LogRefusal(Tag tag, ControlSubmission s, string message) =>
+        _logger.LogWarning("控制被拒绝：{TagName}(#{TagId})，来源 {Origin}/{Source}，操作人 {Actor}，原因：{Reason}",
+            tag.Name, tag.Id, s.Origin, s.Source, s.Actor.UserName, message);
+
     private static string Clip(string? text) => text is null ? "" : text.Length > 200 ? text[..200] + "…" : text;
 
-    private OperationLog Log(Tag tag, ControlSubmission s, string action, string result, double? oldValue, string? oldText = null, string? newText = null)
+    private OperationLog Log(Tag tag, ControlSubmission s, string action, string result, double? oldValue, string? oldText = null, string? newText = null,
+        ControlFeedbackResult? feedback = null, string? phase = null, string? resultAction = null, GatewayCommandOutcome? outcome = null)
     {
         // 请求内（HTTP/界面/网关）沿用身份中间件给出的来源并附上界面入口；后台任务（脚本/配方/顺控）用业务来源。
         var contextSource = Scada.Core.Security.AuditContext.Current.Source;
         var source = contextSource == "system" ? s.Source : $"{contextSource} / {s.Source}";
+        object? feedbackDetails = feedback is null ? null : new
+        {
+            status = feedback.Status.ToString(),
+            elapsedMs = feedback.ElapsedMs,
+            startedUtc = feedback.StartedUtc.ToString("O", CultureInfo.InvariantCulture),
+            completedUtc = feedback.CompletedUtc.ToString("O", CultureInfo.InvariantCulture),
+            reason = feedback.Reason
+        };
+        var fullResultAction = resultAction is null ? null : $"{resultAction} {tag.Name}";
         return new OperationLog
         {
             UserId = s.Actor.UserId, UserName = s.Actor.UserName, Ts = ScadaTime.NowMs(), Action = $"{action} {tag.Name}", TagId = tag.Id,
@@ -674,23 +879,46 @@ public sealed class ControlCommandService
             Source = source.Length > 100 ? source[..100] : source,
             Reason = Scada.Core.Security.AuditContext.CurrentReason,
             CommandId = s.RequestId?.ToString(),
-            Details = JsonSerializer.Serialize(new { origin = s.Origin.ToString(), source = s.Source, confirmed = s.Confirmed, confirmGrantTs = s.ConfirmationGrantTs, approvedBy = s.ApprovedBy, commandId = s.RequestId }, AuditJson)
+            EventPhase = phase,
+            Details = JsonSerializer.Serialize(new
+            {
+                origin = s.Origin.ToString(), source = s.Source, confirmed = s.Confirmed, confirmGrantTs = s.ConfirmationGrantTs,
+                approvedBy = s.ApprovedBy, commandId = s.RequestId, eventPhase = phase, resultAction = fullResultAction,
+                outcome = outcome?.ToString(), runId = phase == ControlAuditPhases.Intent ? _auditService.RunId : null, feedback = feedbackDetails
+            }, AuditJson)
         };
     }
 
-    private async Task AuditAsync(Tag tag, ControlSubmission s, string action, string result, double? oldValue, CancellationToken ct)
-        => await AuditAsync(tag, s, action, result, oldValue, null, null, ct);
+    // 写入前持久化控制意图；返回 false 时调用方必须拒绝下发（未能持久化意图的高风险操作不得执行设备写入）。
+    private async Task<bool> RecordIntentAsync(Tag tag, ControlSubmission s, string intentAction, string resultAction, double? oldValue,
+        string? oldText, string? newText, bool required)
+    {
+        var log = Log(tag, s, intentAction, "已持久化控制意图，等待执行", oldValue, oldText, newText,
+            phase: ControlAuditPhases.Intent, resultAction: resultAction);
+        return await _auditService.RecordIntentAsync(log, required, CancellationToken.None);
+    }
 
-    private async Task AuditAsync(Tag tag, ControlSubmission s, string action, string result, double? oldValue, string? oldText, string? newText, CancellationToken ct)
+    // 控制结果审计只写运行库（失败进入本地补偿队列），不再无意义地打开/保存配置库。
+    private Task<bool> RecordResultAsync(Tag tag, ControlSubmission s, string action, string result, double? oldValue,
+        string? oldText = null, string? newText = null, GatewayCommandOutcome? outcome = null, ControlFeedbackResult? feedback = null)
+    {
+        var log = Log(tag, s, action, result, oldValue, oldText, newText, feedback, ControlAuditPhases.Result, outcome: outcome);
+        return _auditService.RecordResultAsync(log, CancellationToken.None);
+    }
+
+    // 采集通道抛出异常时设备是否已动作无法确认：一律按 Unknown 记录，绝不自动重发。
+    private async Task<ControlSubmissionResult> ExecuteWriteAsync(Tag tag, ControlSubmission s, Func<Guid?, Task<CommandExecutionResult>> write)
     {
         try
         {
-            await using var db = await _contextFactory.CreateDbContextAsync(ct);
-            await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
-            runtime.OperationLogs.Add(Log(tag, s, action, result, oldValue, oldText, newText));
-            await db.SaveChangesAsync(ct);
-            await runtime.SaveChangesAsync(ct);
+            var result = ControlSubmissionResult.From(await write(s.RequestId));
+            return result.CommandId is null ? result with { CommandId = s.RequestId } : result;
         }
-        catch (Exception ex) { _logger.LogError(ex, "写操作日志失败"); }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "控制下发异常，结果标记为 Unknown：CommandId={CommandId}, Tag={TagName}(#{TagId})", s.RequestId, tag.Name, tag.Id);
+            return new(false, $"控制执行异常，结果未知：{ex.Message}；请核对现场状态，勿自动重发",
+                Outcome: GatewayCommandOutcome.Unknown, CommandId: s.RequestId);
+        }
     }
 }

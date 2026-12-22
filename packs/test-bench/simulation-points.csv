@@ -1,8 +1,0 @@
-相对地址,寄存器数,逻辑键,测点名称,数据类型,说明,演示模拟值
-0,1,state,设备状态,UInt16,0=停止 1=运行 2=待机 3=故障,1
-1,2,cycleTime,节拍,Float,单件测试周期(s),12.5
-3,2,vacuum,真空度,Float,吸盘真空度(kPa),75
-5,2,flow,流量,Float,测试气路流量(L/min),18
-7,1,verdict,判定,UInt16,0=未判定 1=OK 2=NG,1
-8,1,faultCode,故障码,UInt16,0表示无故障,0
-9,10,serialNumber,序列号,String,ASCII 20字节 SN,SN20261220A001

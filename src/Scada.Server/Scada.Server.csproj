@@ -9,6 +9,8 @@
     <EmbeddedResource Include="Localization\messages.en-US.json" LogicalName="Scada.Server.Localization.messages.en-US.json" WithCulture="false" />
     <!-- 授权公钥随程序集编译：不读外部文件，避免被替换公钥后自签激活码。 -->
     <EmbeddedResource Include="Licensing\license-public.pem" LogicalName="Scada.Server.Licensing.license-public.pem" />
+    <!-- 内置行业模板目录：由 tools/industry-pack/build.py 全部生成；运行时不依赖 packs 目录即可在新建项目时选择模板。 -->
+    <EmbeddedResource Include="..\..\packs\builtin-index.json" LogicalName="Scada.Server.builtin-packs.json" WithCulture="false" />
   </ItemGroup>
 
   <ItemGroup>

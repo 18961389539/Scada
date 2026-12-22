@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "description": "长时运行与故障注入正式验收的必需测试场景清单：C# 报告清单生成（manifest.json）与 tools/ci/verify-endurance-report.ps1 共用此清单，缺少任意一项即判定验收不通过。",
+  "scenarios": [
+    "ContinuousAcquisitionStaysStableWithNoLossAndBoundedResources",
+    "ModbusLinkOutageAutoReconnectsAndResumesWithoutRestart",
+    "SimulationCommFailureExpiresAndRecoversWhileOtherDevicesContinue",
+    "HistoryDatabaseOutageSpoolsAndAutoRecoversWithoutLoss",
+    "RestartedWriterReplaysSpoolInOrderWithoutLossOrDuplicates",
+    "HistoryDatabaseLockSpoolsUntilUnlocked",
+    "DiskFullRaisesAlarmAndDegradesInControlledFashion",
+    "RepeatedAlarmFloodSuppressesLowLevelKeepsCriticalAndStaysBounded",
+    "ThousandAlarmsWithinTenSeconds_AreAllTraceableAndSurviveFloodAnalysis",
+    "GatewaySpoolSurvivesCenterOutageIntermittentFaultsAndRestart",
+    "RepeatedPulsesWithRandomLatencyLeaveNoDuplicateOrOpenControl",
+    "ReleaseOutageRetriesUntilSingleConfirmedReleasePerCycle",
+    "RestartRecoversPersistedLeaseAndReleasesExactlyOnce",
+    "PlcPowerLossIsolatesFaultyDeviceWhileOtherDevicesContinue"
+  ]
+}

@@ -37,7 +37,14 @@ internal sealed class ClientForm : Form
     private readonly Button _popupClose = new();
     private string? _popupUrl;
     private readonly LinkLabel _toast = new();
+    private readonly Panel _connectivityBanner = new();
+    private readonly Label _connectivityText = new();
     private readonly HaFailoverCoordinator _failover = new();
+    private readonly PageHeartbeatTracker _pageHeartbeat = new(timeoutThreshold: 2);
+    private readonly PageRecoveryPolicy _recoveryPolicy = new();
+    private readonly ConnectivityTracker _connectivity = new();
+    private readonly DesktopStabilityLedger _stability = new(DateTime.UtcNow);
+    private readonly ResourceHistory _resources = new();
 
     private WebView2? _webView;
     private CoreWebView2? _core;
@@ -51,19 +58,34 @@ internal sealed class ClientForm : Form
     private string? _blockedReason;
     private System.Windows.Forms.Timer? _parentTimer;
     private System.Windows.Forms.Timer? _keepAwakeTimer;
-    private System.Windows.Forms.Timer? _reloadTimer;
     private System.Windows.Forms.Timer? _haTimer;
     private System.Windows.Forms.Timer? _toastTimer;
+    private System.Windows.Forms.Timer? _pageHeartbeatTimer;
+    private System.Windows.Forms.Timer? _connectivityTimer;
+    private System.Windows.Forms.Timer? _stabilityTimer;
+    private System.Windows.Forms.Timer? _degradeRetryTimer;
     private DateTime _lastLoginAttemptUtc = DateTime.MinValue;
     private bool _allowClose;
     private bool _shuttingDown;
     private bool _reloginInProgress;
     private bool _switching;
-    private bool _webViewRecovered;
     private bool _demoMode;
     private string? _fatalMessage;
     private Uri? _lastViewUri;
     private string? _pendingFailoverFrom;
+    private int _pageProbeBusy;
+    private int _connectivityBusy;
+    private int _pageGeneration;
+    private bool _recovering;
+    private bool _awaitingRecoveryConfirmation;
+    private DateTime _recoveryStartedUtc;
+    private int _recoveryAttemptNumber;
+    private string? _recoveryReason;
+    private RecoveryMarker? _pendingRecovery;
+    private bool _pageLoadFailed;
+    private bool _deferredRecoveryAfterOffline;
+    private bool _navigationInProgress;
+    private DateTime _navigationStartedUtc;
 
     public ClientForm(DesktopSettings settings, DesktopPaths paths, SettingsStore userStore, int parentProcessId)
     {
@@ -81,10 +103,12 @@ internal sealed class ClientForm : Form
         BackColor = Color.FromArgb(13, 22, 34);
         BuildOverlay();
         BuildToast();
+        BuildConnectivityBanner();
         // 登录与网络重试阶段还没有 WebView2，覆盖层必须先挂在窗体上，
         // 否则无人值守终端在服务器未就绪时只会看到一片黑屏。
         Controls.Add(_overlay);
         Controls.Add(_popupBanner);
+        Controls.Add(_connectivityBanner);
         Controls.Add(_toast);
         ApplyMonitorBounds();
         try
@@ -147,8 +171,7 @@ internal sealed class ClientForm : Form
         _parentTimer?.Dispose();
         _keepAwakeTimer?.Stop();
         _keepAwakeTimer?.Dispose();
-        _reloadTimer?.Stop();
-        _reloadTimer?.Dispose();
+        DisposeStabilityTimers();
         _haTimer?.Stop();
         _haTimer?.Dispose();
         _toastTimer?.Stop();
@@ -274,6 +297,19 @@ internal sealed class ClientForm : Form
         _toast.Visible = false;
     }
 
+    private void BuildConnectivityBanner()
+    {
+        _connectivityBanner.Dock = DockStyle.Top;
+        _connectivityBanner.Height = 42;
+        _connectivityBanner.BackColor = Color.FromArgb(122, 52, 22);
+        _connectivityBanner.Visible = false;
+        _connectivityText.Dock = DockStyle.Fill;
+        _connectivityText.TextAlign = ContentAlignment.MiddleCenter;
+        _connectivityText.ForeColor = Color.White;
+        _connectivityText.Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold);
+        _connectivityBanner.Controls.Add(_connectivityText);
+    }
+
     private async Task InitializeAsync()
     {
         try
@@ -349,6 +385,7 @@ internal sealed class ClientForm : Form
             _core.Navigate(target);
             if (Uri.TryCreate(target, UriKind.Absolute, out var targetUri)) _lastViewUri = targetUri;
             StartHaTimer();
+            StartStabilityMonitors();
         }
         catch (OperationCanceledException)
         {
@@ -466,6 +503,7 @@ internal sealed class ClientForm : Form
         Controls.Add(_webView);
         _overlay.BringToFront();
         _toast.BringToFront();
+        if (_connectivityBanner.Visible) _connectivityBanner.BringToFront();
 
         DesktopLogger.Info("正在创建 WebView2 环境");
         var environment = await CoreWebView2Environment.CreateAsync(null, _paths.WebViewDirectory);
@@ -514,7 +552,7 @@ internal sealed class ClientForm : Form
             _documentScriptId = null;
         }
         _documentScriptId = await _core.AddScriptToExecuteOnDocumentCreatedAsync(
-            InjectionScript.Build(_settings, _session, _bootId, force: false, _effectiveServerUrl, _pendingFailoverFrom));
+            InjectionScript.Build(_settings, _session, _bootId, force: false, _effectiveServerUrl, _pendingFailoverFrom, _pendingRecovery));
         _pendingFailoverFrom = null;
     }
 
@@ -573,13 +611,19 @@ internal sealed class ClientForm : Form
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
         if (_shuttingDown) return;
+        if (sender is CoreWebView2 core && !ReferenceEquals(core, _core)) return;
         if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return;
-        if (!TargetUrl.IsLoginPage(uri)) return;
-        if (string.IsNullOrWhiteSpace(_settings.PasswordCipher) && !_demoMode) return;
-        if (_reloginInProgress || _switching) return;
-
-        e.Cancel = true;
-        _ = EnsureReLoggedInAsync();
+        if (TargetUrl.IsLoginPage(uri) && (_demoMode || !string.IsNullOrWhiteSpace(_settings.PasswordCipher))
+            && !_reloginInProgress && !_switching)
+        {
+            e.Cancel = true;
+            _ = EnsureReLoggedInAsync();
+            return;
+        }
+        // 正常导航（首次加载、重新登录、主备切换、恢复重载）期间暂停页面心跳判定，避免把加载中的空白文档误判为卡死。
+        _navigationInProgress = true;
+        _navigationStartedUtc = DateTime.UtcNow;
+        _pageGeneration++;
     }
 
     private async Task EnsureReLoggedInAsync()
@@ -774,24 +818,46 @@ internal sealed class ClientForm : Form
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
         if (_shuttingDown) return;
+        if (sender is CoreWebView2 core && !ReferenceEquals(core, _core)) return;
+        _navigationInProgress = false;
         if (e.IsSuccess)
         {
-            _webViewRecovered = false;
+            _pageLoadFailed = false;
             if (_core?.Source is { Length: > 0 } source && Uri.TryCreate(source, UriKind.Absolute, out var current)
                 && (current.Scheme == Uri.UriSchemeHttp || current.Scheme == Uri.UriSchemeHttps))
             {
                 _lastViewUri = current;
             }
-            ClearFailure(FailureCodes.NavigationFailed, FailureCodes.WebViewProcessFailed);
+            ClearFailure(FailureCodes.NavigationFailed, FailureCodes.WebViewProcessFailed, FailureCodes.PageHeartbeatTimeout, FailureCodes.PageRecoveryFailed);
+            _deferredRecoveryAfterOffline = false;
+            if (_awaitingRecoveryConfirmation) ConfirmPageRecoveryIfPending();
             _ = HideOverlaySoonAsync();
             return;
         }
         if (_reloginInProgress || _switching) return;
+        if (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
         var reason = DescribeWebError(e.WebErrorStatus);
         RecordFailure(FailureCodes.NavigationFailed, reason);
-        SetOverlay("无法打开画面", reason + "\n处理建议：" + DesktopRemediation.NavigationFailedAdvice + "\n10 秒后重试…");
-        ScheduleReload();
+        _pageLoadFailed = true;
+        if (IsNetworkErrorStatus(e.WebErrorStatus))
+        {
+            // 网络类错误先交由连通性探测确认：断网由网络提示统一呈现，恢复后自动重新加载，不消耗页面恢复次数。
+            SetOverlay("无法打开画面", reason + "\n处理建议：" + DesktopRemediation.NetworkAdvice + "\n正在检查网络连接…");
+            _ = ProbeConnectivityAsync();
+            return;
+        }
+        SetOverlay("无法打开画面", reason + "\n处理建议：" + DesktopRemediation.NavigationFailedAdvice + "\n正在自动恢复画面…");
+        HandlePageFailure("页面加载失败：" + reason, browserLost: false);
     }
+
+    private static bool IsNetworkErrorStatus(CoreWebView2WebErrorStatus status) => status is
+        CoreWebView2WebErrorStatus.HostNameNotResolved
+        or CoreWebView2WebErrorStatus.CannotConnect
+        or CoreWebView2WebErrorStatus.ServerUnreachable
+        or CoreWebView2WebErrorStatus.Timeout
+        or CoreWebView2WebErrorStatus.ConnectionAborted
+        or CoreWebView2WebErrorStatus.ConnectionReset
+        or CoreWebView2WebErrorStatus.Disconnected;
 
     private async Task HideOverlaySoonAsync()
     {
@@ -813,40 +879,441 @@ internal sealed class ClientForm : Form
         _webView?.Focus();
     }
 
-    private void ScheduleReload()
-    {
-        if (_reloadTimer is not null) return;
-        _reloadTimer = new System.Windows.Forms.Timer { Interval = 10_000 };
-        _reloadTimer.Tick += (_, _) =>
-        {
-            _reloadTimer?.Stop();
-            _reloadTimer?.Dispose();
-            _reloadTimer = null;
-            if (_shuttingDown || _core is null) return;
-            try { _core.Reload(); }
-            catch (Exception exception) { DesktopLogger.Error("重新加载画面失败", exception); }
-        };
-        _reloadTimer.Start();
-    }
-
     private void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
     {
-        DesktopLogger.Error($"WebView2 进程异常：{e.ProcessFailedKind}");
-        RecordFailure(FailureCodes.WebViewProcessFailed, $"WebView2 进程异常：{e.ProcessFailedKind}");
-        if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited && !_webViewRecovered)
+        if (_shuttingDown) return;
+        if (sender is CoreWebView2 core && !ReferenceEquals(core, _core)) return;
+        var kind = e.ProcessFailedKind;
+        var reason = string.Empty;
+        try { reason = e.Reason.ToString(); } catch { /* 旧运行时可能无 Reason */ }
+        var failureClass = ProcessFailureClassifier.Classify(kind);
+        var detail = $"WebView2 进程异常：{kind}（{reason}）";
+        DesktopLogger.Error(detail);
+        var now = DateTime.UtcNow;
+        _stability.RecordProcessFailure(now, kind.ToString(), failureClass);
+        PersistStability(now);
+
+        if (failureClass == ProcessFailureClass.Soft)
         {
-            _webViewRecovered = true;
+            // GPU/Utility 等辅助进程退出时 WebView2 通常会自动拉起，先记录；窗口期内连续异常才升级为页面恢复。
+            var soft = _recoveryPolicy.DecideSoftFailure(now, detail);
+            if (soft.Strategy == PageRecoveryStrategy.None) return;
+            RecordFailure(FailureCodes.WebViewProcessFailed, detail);
+            if (soft.Strategy == PageRecoveryStrategy.Degrade) EnterDegradedMode(soft, now);
+            else if (soft.Strategy is PageRecoveryStrategy.Reload or PageRecoveryStrategy.RecreateWebView) _ = RunRecoveryAsync(soft, now);
+            return;
+        }
+
+        RecordFailure(FailureCodes.WebViewProcessFailed, detail);
+        if (_reloginInProgress || _switching) return;
+        HandlePageFailure(detail, browserLost: failureClass == ProcessFailureClass.Browser);
+    }
+
+    // ---- 长时间运行稳定性：监控定时器、页面心跳、网络探测、恢复/降级、资源采样 ----
+
+    private void StartStabilityMonitors()
+    {
+        if (_shuttingDown) return;
+        _pageHeartbeatTimer ??= CreateTimer(PageHeartbeatScript.IntervalMs, () => _ = ProbePageHeartbeatAsync());
+        _connectivityTimer ??= CreateTimer(ConnectivityTracker.ProbeIntervalMs, () => _ = ProbeConnectivityAsync());
+        _stabilityTimer ??= CreateTimer(60_000, SampleResources);
+        SampleResources();
+        _ = ProbeConnectivityAsync();
+    }
+
+    private static System.Windows.Forms.Timer CreateTimer(int intervalMs, Action tick)
+    {
+        var timer = new System.Windows.Forms.Timer { Interval = Math.Max(100, intervalMs) };
+        timer.Tick += (_, _) => tick();
+        timer.Start();
+        return timer;
+    }
+
+    private void DisposeStabilityTimers()
+    {
+        foreach (var timer in new[] { _pageHeartbeatTimer, _connectivityTimer, _stabilityTimer, _degradeRetryTimer })
+        {
+            if (timer is null) continue;
+            try { timer.Stop(); timer.Dispose(); } catch { /* 关闭阶段忽略释放异常 */ }
+        }
+        _pageHeartbeatTimer = null;
+        _connectivityTimer = null;
+        _stabilityTimer = null;
+        _degradeRetryTimer = null;
+    }
+
+    private void PersistStability(DateTime utcNow)
+    {
+        var snapshot = _stability.Snapshot(utcNow, _recoveryPolicy, _pageHeartbeat, _connectivity);
+        UpdateRuntimeStatus(status =>
+        {
+            status.Stability = snapshot;
+            if (!string.IsNullOrWhiteSpace(_webViewVersion)) status.WebView2Version = _webViewVersion;
+            status.EffectiveServerUrl = _effectiveServerUrl;
+        });
+    }
+
+    private void SampleResources()
+    {
+        if (_shuttingDown || IsDisposed) return;
+        var now = DateTime.UtcNow;
+        var sample = ClientResourceSampler.Capture(_core, now, _stability.PageSwitches);
+        _resources.Add(sample);
+        var snapshot = _resources.Summarize(recentLimit: 30);
+        UpdateRuntimeStatus(status =>
+        {
+            status.Resources = snapshot;
+            status.Stability = _stability.Snapshot(now, _recoveryPolicy, _pageHeartbeat, _connectivity);
+            if (!string.IsNullOrWhiteSpace(_webViewVersion)) status.WebView2Version = _webViewVersion;
+            status.EffectiveServerUrl = _effectiveServerUrl;
+        });
+        if (snapshot.SteadyStateGrowthOk == false || snapshot.PageSwitchLinearGrowth == true)
+            DesktopLogger.Warn("资源趋势异常：" + (snapshot.TrendMessage ?? "内存持续增长"));
+    }
+
+    private async Task ProbePageHeartbeatAsync()
+    {
+        if (_shuttingDown || IsDisposed || _core is null || _blockedReason is not null || _reloginInProgress || _switching) return;
+        if (_recovering || _recoveryPolicy.IsDegraded) return;
+        var now = DateTime.UtcNow;
+        // 页面恢复/导航进行中（宽限 20~25 秒）暂停心跳判定，避免把正在加载的空白文档误判为卡死；
+        // 超过宽限仍未完成导航则恢复探测，由心跳超时推动下一次恢复或降级。
+        if (_awaitingRecoveryConfirmation && now - _recoveryStartedUtc < TimeSpan.FromSeconds(20)) return;
+        if (_navigationInProgress && now - _navigationStartedUtc < TimeSpan.FromSeconds(25)) return;
+        if (Interlocked.Exchange(ref _pageProbeBusy, 1) == 1) return;
+        var core = _core;
+        var generation = _pageGeneration;
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            string? raw;
             try
             {
-                _core?.Reload();
+                var task = core.ExecuteScriptAsync(PageHeartbeatScript.Build());
+                raw = await task.WaitAsync(TimeSpan.FromMilliseconds(PageHeartbeatScript.ProbeTimeoutMs), _lifetime.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (TimeoutException)
+            {
+                if (generation == _pageGeneration && !_shuttingDown) HandlePageProbeFailure(started, "页面脚本执行超时");
                 return;
             }
             catch (Exception exception)
             {
-                DesktopLogger.Error("WebView2 恢复失败", exception);
+                if (generation != _pageGeneration || _shuttingDown || _core is null) return;
+                if (_awaitingRecoveryConfirmation) return;
+                HandlePageProbeFailure(started, exception.Message);
+                return;
             }
+            if (generation != _pageGeneration || _shuttingDown || _core is null) return;
+
+            var elapsed = ElapsedMs(started);
+            var data = PageHeartbeatScript.Parse(raw);
+            if (data is null || !data.Ok)
+            {
+                if (data is null && _awaitingRecoveryConfirmation) return;
+                HandlePageProbeFailure(started, data?.Error ?? "页面心跳响应无法识别");
+                return;
+            }
+
+            var utcNow = DateTime.UtcNow;
+            var outcome = _pageHeartbeat.RecordSuccess(utcNow, data, elapsed);
+            _stability.RecordPageHeartbeatSuccess(utcNow, data, elapsed);
+            if (_stability.RecordPageRoute(utcNow, data.Route))
+                DesktopLogger.Info($"画面切换：{data.Route}（累计 {_stability.PageSwitches} 次）");
+            if (outcome == PageHeartbeatResult.Restored)
+                DesktopLogger.Info($"页面心跳恢复（{elapsed} ms，页面 {data.Route}，实时连接 {data.HubState}）");
+            if (_awaitingRecoveryConfirmation) ConfirmPageRecoveryIfPending();
         }
-        RequestExit(ExitCodes.Crash);
+        finally
+        {
+            Interlocked.Exchange(ref _pageProbeBusy, 0);
+        }
+    }
+
+    private static long ElapsedMs(long startedTimestamp) =>
+        (long)((Stopwatch.GetTimestamp() - startedTimestamp) * 1000.0 / Stopwatch.Frequency);
+
+    private void HandlePageProbeFailure(long startedTimestamp, string detail)
+    {
+        var elapsed = ElapsedMs(startedTimestamp);
+        var now = DateTime.UtcNow;
+        var outcome = _pageHeartbeat.RecordTimeout(now, elapsed);
+        if (outcome != PageHeartbeatResult.TimedOut) return;
+        var description = _pageHeartbeat.DescribeTimeout(TimeSpan.FromMilliseconds(PageHeartbeatScript.ProbeTimeoutMs))
+            + (string.IsNullOrWhiteSpace(detail) ? string.Empty : "；" + detail);
+        DesktopLogger.Warn("页面心跳超时：" + description);
+        _stability.RecordPageHeartbeatTimeout(now, description);
+        RecordFailure(FailureCodes.PageHeartbeatTimeout, description);
+        _pageHeartbeat.ResetAfterRecovery();
+        HandlePageFailure("页面心跳超时：" + description, browserLost: false);
+    }
+
+    private async Task ProbeConnectivityAsync()
+    {
+        if (_shuttingDown || IsDisposed || _blockedReason is not null) return;
+        if (Interlocked.Exchange(ref _connectivityBusy, 1) == 1) return;
+        try
+        {
+            var api = _api;
+            if (api is null) return;
+            bool ok;
+            try { ok = await api.ProbeAsync(_lifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            if (_shuttingDown || IsDisposed) return;
+
+            var now = DateTime.UtcNow;
+            var result = _connectivity.RecordProbe(now, ok);
+            if (result.WentOffline)
+            {
+                var detail = $"连续 {result.ConsecutiveFailures} 次无法连接服务器（{api.BaseAddress}）";
+                DesktopLogger.Warn("网络连接异常：" + detail);
+                _stability.RecordNetworkOutage(now, detail);
+                RecordFailure(FailureCodes.Offline, detail);
+                PersistStability(now);
+                ShowConnectivityBanner("网络连接异常：无法连接服务器，正在自动重试；恢复后将自动重新订阅数据（页面显示的可能为最后有效值）");
+                if (_pageLoadFailed)
+                    SetOverlay("无法打开画面", "网络连接异常：无法连接服务器。\n处理建议：" + DesktopRemediation.NetworkAdvice + "\n网络恢复后将自动重新加载画面。");
+                return;
+            }
+            if (result.Recovered)
+            {
+                var duration = result.OutageDuration ?? TimeSpan.Zero;
+                var seconds = Math.Max(1, (int)Math.Round(duration.TotalSeconds));
+                var detail = $"网络已恢复，中断约 {seconds} 秒";
+                DesktopLogger.Info(detail);
+                _stability.RecordNetworkRecovered(now, duration);
+                HideConnectivityBanner();
+                ClearFailure(FailureCodes.Offline);
+                ShowToast(detail + "，正在自动重新订阅实时数据…", seconds: 8);
+                PersistStability(now);
+                _ = _heartbeat?.SendNowAsync();
+                _ = NudgePageAfterNetworkRecoveryAsync();
+                var shouldRecover = _pageLoadFailed || _recoveryPolicy.IsDegraded || _deferredRecoveryAfterOffline;
+                _deferredRecoveryAfterOffline = false;
+                if (shouldRecover) HandlePageFailure("网络恢复后重新恢复画面", browserLost: false);
+                return;
+            }
+            if (ok && _pageLoadFailed && !_recovering && !_awaitingRecoveryConfirmation && _connectivity.IsOnline)
+                HandlePageFailure("页面加载失败后网络探测正常，继续恢复画面", browserLost: false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _connectivityBusy, 0);
+        }
+    }
+
+    private async Task NudgePageAfterNetworkRecoveryAsync()
+    {
+        var core = _core;
+        if (core is null || _pageLoadFailed || _blockedReason is not null) return;
+        try
+        {
+            await core.ExecuteScriptAsync(ConnectivityScript.RealtimeNudge);
+            DesktopLogger.Info("网络恢复后已通知页面重新建立实时连接并重新订阅数据");
+        }
+        catch (Exception exception)
+        {
+            DesktopLogger.Warn("通知页面重新订阅实时数据失败：" + exception.Message);
+        }
+    }
+
+    private void ShowConnectivityBanner(string text)
+    {
+        if (_shuttingDown || IsDisposed) return;
+        _connectivityText.Text = text;
+        _connectivityBanner.Visible = true;
+        _connectivityBanner.BringToFront();
+        if (_toast.Visible) _toast.BringToFront();
+        if (_overlay.Visible) _overlay.BringToFront();
+    }
+
+    private void HideConnectivityBanner()
+    {
+        if (_shuttingDown || IsDisposed) return;
+        _connectivityBanner.Visible = false;
+    }
+
+    private void HandlePageFailure(string reason, bool browserLost)
+    {
+        if (_shuttingDown || IsDisposed) return;
+        if (_reloginInProgress || _switching)
+        {
+            // 登录/主备切换流程自身会重新导航，不需要恢复策略介入。
+            return;
+        }
+        if (_recovering) return;
+        if (!_connectivity.IsOnline)
+        {
+            _deferredRecoveryAfterOffline = true;
+            DesktopLogger.Warn("网络离线，暂缓页面恢复：" + reason);
+            return;
+        }
+        var now = DateTime.UtcNow;
+        var decision = _recoveryPolicy.Decide(now, reason, browserLost);
+        switch (decision.Strategy)
+        {
+            case PageRecoveryStrategy.Reload:
+            case PageRecoveryStrategy.RecreateWebView:
+                _ = RunRecoveryAsync(decision, now);
+                break;
+            case PageRecoveryStrategy.Degrade:
+                EnterDegradedMode(decision, now);
+                break;
+            case PageRecoveryStrategy.WaitForCooldown:
+            default:
+                break;
+        }
+    }
+
+    private async Task RunRecoveryAsync(PageRecoveryDecision decision, DateTime utcNow)
+    {
+        if (_recovering || _shuttingDown) return;
+        _recovering = true;
+        _recoveryAttemptNumber = decision.Attempt;
+        _recoveryReason = decision.Reason;
+        _recoveryStartedUtc = utcNow;
+        _deferredRecoveryAfterOffline = false;
+        _pageHeartbeat.ResetAfterRecovery();
+        _pageGeneration++;
+        _awaitingRecoveryConfirmation = true;
+        _pendingRecovery = new RecoveryMarker(utcNow, decision.Reason, decision.Attempt, decision.Strategy);
+        _stability.RecordRecoveryAttempt(utcNow, decision.Strategy, decision.Reason, decision.Attempt);
+        PersistStability(utcNow);
+        DesktopLogger.Warn($"开始恢复画面（第 {decision.Attempt} 次，策略 {decision.Strategy}）：{decision.Reason}");
+        SetOverlay("正在恢复画面…",
+            $"检测到画面异常（{decision.Reason}）。\n正在执行第 {decision.Attempt} 次恢复（{(decision.Strategy == PageRecoveryStrategy.Reload ? "重新加载页面" : "重建 WebView2")}），恢复过程不会提交任何未完成的设备操作…");
+
+        var failed = false;
+        string? failureMessage = null;
+        try
+        {
+            if (decision.Strategy == PageRecoveryStrategy.RecreateWebView)
+            {
+                await RecreateWebViewAsync();
+            }
+            else
+            {
+                await RegisterDocumentScriptAsync();
+                if (_core is null) throw new InvalidOperationException("WebView2 核心不可用");
+                _core.Reload();
+            }
+            if (_shuttingDown) return;
+            _pageLoadFailed = false;
+        }
+        catch (Exception exception)
+        {
+            failed = true;
+            failureMessage = exception.Message;
+            DesktopLogger.Error("发起画面恢复失败", exception);
+        }
+        finally
+        {
+            _recovering = false;
+        }
+        if (failed)
+        {
+            _awaitingRecoveryConfirmation = false;
+            _pendingRecovery = null;
+            _pageLoadFailed = true;
+            HandlePageFailure("恢复失败：" + failureMessage, browserLost: false);
+        }
+    }
+
+    private async Task RecreateWebViewAsync()
+    {
+        _pageGeneration++;
+        var oldCore = _core;
+        var oldWebView = _webView;
+        _core = null;
+        _webView = null;
+        _documentScriptId = null;
+        if (oldCore is not null)
+        {
+            try { oldCore.NavigationStarting -= OnNavigationStarting; } catch { }
+            try { oldCore.NavigationCompleted -= OnNavigationCompleted; } catch { }
+            try { oldCore.ProcessFailed -= OnProcessFailed; } catch { }
+        }
+        if (oldWebView is not null)
+        {
+            try { Controls.Remove(oldWebView); } catch { }
+            try { oldWebView.Dispose(); } catch (Exception exception) { DesktopLogger.Warn("释放旧 WebView2 控件失败：" + exception.Message); }
+        }
+        await CreateWebViewAsync();
+        if (_shuttingDown || _core is null) throw new InvalidOperationException("WebView2 重建后核心不可用");
+        var target = RestoreViewTarget(_effectiveServerUrl);
+        _core.Navigate(target);
+        if (Uri.TryCreate(target, UriKind.Absolute, out var targetUri)) _lastViewUri = targetUri;
+    }
+
+    private void ConfirmPageRecoveryIfPending()
+    {
+        if (!_awaitingRecoveryConfirmation) return;
+        var now = DateTime.UtcNow;
+        _awaitingRecoveryConfirmation = false;
+        _pendingRecovery = null;
+        _pageLoadFailed = false;
+        _pageHeartbeat.ResetAfterRecovery();
+        CancelDegradeRetryTimer();
+        ClearFailure(FailureCodes.NavigationFailed, FailureCodes.WebViewProcessFailed, FailureCodes.PageHeartbeatTimeout, FailureCodes.PageRecoveryFailed);
+        var wasRecovering = _recoveryPolicy.RecordSuccess(now);
+        if (!wasRecovering) return;
+        var duration = now - _recoveryStartedUtc;
+        if (duration < TimeSpan.Zero) duration = TimeSpan.Zero;
+        _stability.RecordRecoverySuccess(now, duration);
+        PersistStability(now);
+        DesktopLogger.Info($"画面恢复成功（第 {_recoveryAttemptNumber} 次，耗时 {(long)duration.TotalMilliseconds} ms）：{_recoveryReason}");
+        ShowToast($"画面已自动恢复（第 {_recoveryAttemptNumber} 次恢复，耗时 {Math.Max(1, (int)Math.Round(duration.TotalSeconds))} 秒）；未完成的设备操作不会自动提交，请核对现场后重新操作。", seconds: 10);
+    }
+
+    private void EnterDegradedMode(PageRecoveryDecision decision, DateTime utcNow)
+    {
+        _recovering = false;
+        _awaitingRecoveryConfirmation = false;
+        _pendingRecovery = null;
+        _stability.RecordDegraded(utcNow, decision.Reason, decision.Attempt);
+        PersistStability(utcNow);
+        DesktopLogger.Error("画面恢复进入降级状态：" + decision.Reason);
+        RecordFailure(FailureCodes.PageRecoveryFailed, decision.Reason);
+        var minutes = Math.Max(1, (int)Math.Round(_recoveryPolicy.DegradeCooldown.TotalMinutes));
+        SetOverlay("画面多次恢复失败",
+            $"10 分钟内已连续尝试 {decision.Attempt} 次恢复仍未成功（最近原因：{decision.Reason}）。\n"
+            + $"处理建议：{DesktopRemediation.PageRecoveryFailedAdvice}\n"
+            + $"已暂停自动恢复，{minutes} 分钟后自动重试；恢复过程不会自动提交未完成的设备操作。");
+        ScheduleDegradeRetry();
+    }
+
+    private void ScheduleDegradeRetry()
+    {
+        CancelDegradeRetryTimer();
+        var interval = Math.Max(1000, (int)_recoveryPolicy.DegradeCooldown.TotalMilliseconds);
+        _degradeRetryTimer = new System.Windows.Forms.Timer { Interval = interval };
+        _degradeRetryTimer.Tick += (_, _) =>
+        {
+            CancelDegradeRetryTimer();
+            if (_shuttingDown || IsDisposed) return;
+            if (!_connectivity.IsOnline)
+            {
+                // 仍离线时保持降级提示，等网络恢复或下一冷却周期再试。
+                ScheduleDegradeRetry();
+                return;
+            }
+            var now = DateTime.UtcNow;
+            var decision = _recoveryPolicy.TryRetryAfterCooldown(now, "降级冷却期结束，自动重试恢复画面");
+            if (decision.Strategy is PageRecoveryStrategy.Reload or PageRecoveryStrategy.RecreateWebView)
+                _ = RunRecoveryAsync(decision, now);
+        };
+        _degradeRetryTimer.Start();
+    }
+
+    private void CancelDegradeRetryTimer()
+    {
+        if (_degradeRetryTimer is null) return;
+        try { _degradeRetryTimer.Stop(); _degradeRetryTimer.Dispose(); } catch { /* 忽略 */ }
+        _degradeRetryTimer = null;
     }
 
     private void StartParentWatchdog()

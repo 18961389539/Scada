@@ -43,7 +43,7 @@ export const test = base.extend<{ isolatedServer: void }>({
       throw new Error('PW_BASE_URL must match the isolated worker server URL.')
     }
     await waitForPortFree(SERVER_PORT)
-    const args = ['tests/start-server.mjs', `--server-port=${SERVER_PORT}`, `--opc-port=${OPC_PORT}`, ...(needsOpcSimulator(testInfo.file) ? ['--opc'] : [])]
+    const args = ['tests/start-server.mjs', `--server-port=${SERVER_PORT}`, `--opc-port=${OPC_PORT}`, ...(needsOpcSimulator(testInfo.file) ? ['--opc'] : []), ...(process.env.PW_PUSH_INTERVAL_MS ? [`--push-interval-ms=${process.env.PW_PUSH_INTERVAL_MS}`] : [])]
     const child = fork(resolve(args[0]), args.slice(1), { silent: true })
     let output = ''
     const collect = (data: Buffer) => { output = (output + data.toString()).slice(-65536) }

@@ -61,12 +61,19 @@ export interface TrendComparison {
 
 const gapPriority: Record<HistoryGapKind, number> = {
   Rejected: 0,
+  SampleRejected: 0,
+  GapMarkerRejected: 0.25,
   Disconnected: 0.5,
+  DeviceOffline: 0.5,
+  DatabaseFailure: 0.8,
+  RecoveryPending: 0.9,
   SpoolDropped: 1,
   Quarantined: 1.5,
   BadQuality: 2,
+  InvalidQuality: 2,
   Simulated: 3,
-  Missing: 4
+  Missing: 4,
+  RecoveryCompleted: 5
 }
 
 export function aggregateBucketMs(resolution: string): number {
@@ -85,6 +92,7 @@ export function activeGapFor(gaps: HistoryGap[], tagId: number, ts: number): His
   let best: HistoryGap | null = null
   for (const gap of gaps) {
     if (gap.tagId != null && gap.tagId !== tagId) continue
+    if (gap.recoveryStatus === 'Completed' || gap.kind === 'RecoveryCompleted') continue
     if (!gapCovers(gap, ts)) continue
     if (!best || gapPriority[gap.kind] < gapPriority[best.kind]) best = gap
   }

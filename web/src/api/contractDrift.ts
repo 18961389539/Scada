@@ -18,8 +18,9 @@ import type {
   AlarmRootCauseHint, AlarmTimelineActivity, AlarmTimelineEvent
 } from './alarmAnalytics'
 import type {
-  GatewayCommandJournalStatus, GatewayFacet, GatewayHostHealth, GatewayImpactDevice, GatewayImpactInfo, GatewayPauseInterval,
-  GatewayStorageReport
+  GatewayBackfillProgress, GatewayCommandJournalStatus, GatewayFacet, GatewayHostHealth, GatewayImpactDevice, GatewayImpactInfo,
+  GatewayPauseInterval, GatewayQuarantineStatus, GatewayRecoveryReport, GatewayStorageReport, GatewayUploadBudgetStatus,
+  GatewayUploadLaneStats
 } from './gateways'
 import type { HandoverChecklist, HandoverChecklistItem, HandoverChecklistSource } from './handover'
 import type {
@@ -33,6 +34,10 @@ import type {
   TagRebindResult, TagUsageComponent, TagUsageLayoutRef, TagUsageRef
 } from './index'
 import type { KioskPlaylistRequest } from './kioskPlaylists'
+import type {
+  ProjectAcceptanceBinding, ProjectAcceptanceDeviceAction, ProjectAcceptanceDeviceActionAuthorization,
+  ProjectAcceptanceSiteConditions, ProjectAcceptanceWriteTestRequest
+} from './projectAcceptance'
 import type {
   SystemHealthIssue, SystemHealthMetric, SystemHealthModule, SystemHealthOverview, SystemHealthReport
 } from './systemHealth'
@@ -68,7 +73,12 @@ import type { ReportColumn, ReportDiff, ReportDiffCell, ReportDiffRow, ReportGen
 import type {
   TraceabilityAttemptKind, TraceabilityDiagnosis, TraceabilityDiagnosisFact, TraceabilityFailureKind, TraceabilityField, TraceabilityHistoryBatch,
   TraceabilityHistoryBinding, TraceabilityHistoryEvent, TraceabilityHistoryPage, TraceabilityHistoryResponse,
-  TraceabilityPendingScan, TraceabilityRunKind, TraceabilityScannerOptions, TraceabilityStatus
+  TraceabilityPendingScan, TraceabilityRunKind, TraceabilityScannerOptions, TraceabilityStatus,
+  TraceabilityProductOverview, TraceabilityBatchView, TraceabilityParameterView, TraceabilityInspectionItemView,
+  TraceabilityInspectionView, TraceabilityCurvePoint, TraceabilityCurveView, TraceabilityTestDataView,
+  TraceabilityOperatorView, TraceabilityRecipeView, TraceabilityAlarmView, TraceabilityReworkRetestView,
+  TraceabilityManualRecordView, TraceabilityDispositionEventView, TraceabilityDispositionView,
+  TraceabilityMaterialLotView, TraceabilityMaterialBindingView, TraceabilityMaterialLotPage
 } from './traceability'
 import type {
   AlarmRule,
@@ -208,6 +218,24 @@ export type ContractDrift = [
   NoDrift<Drift<TraceabilityHistoryPage, Schema['TraceabilityHistoryPage']>>,
   NoDrift<Drift<TraceabilityHistoryResponse, Schema['TraceabilityHistoryResponse']>>,
   NoDrift<Drift<TraceabilityPendingScan, Schema['TraceabilityPendingScanResponse']>>,
+  NoDrift<Drift<TraceabilityProductOverview, Schema['TraceabilityProductOverview']>>,
+  NoDrift<Drift<TraceabilityBatchView, Schema['TraceabilityBatchView']>>,
+  NoDrift<Drift<TraceabilityParameterView, Schema['TraceabilityParameterView']>>,
+  NoDrift<Drift<TraceabilityInspectionItemView, Schema['TraceabilityInspectionItemView']>>,
+  NoDrift<Drift<TraceabilityInspectionView, Schema['TraceabilityInspectionView']>>,
+  NoDrift<Drift<TraceabilityCurvePoint, Schema['TraceabilityCurvePoint']>>,
+  NoDrift<Drift<TraceabilityCurveView, Schema['TraceabilityCurveView']>>,
+  NoDrift<Drift<TraceabilityTestDataView, Schema['TraceabilityTestDataView']>>,
+  NoDrift<Drift<TraceabilityOperatorView, Schema['TraceabilityOperatorView']>>,
+  NoDrift<Drift<TraceabilityRecipeView, Schema['TraceabilityRecipeView']>>,
+  NoDrift<Drift<TraceabilityAlarmView, Schema['TraceabilityAlarmView']>>,
+  NoDrift<Drift<TraceabilityReworkRetestView, Schema['TraceabilityReworkRetestView']>>,
+  NoDrift<Drift<TraceabilityManualRecordView, Schema['TraceabilityManualRecordView']>>,
+  NoDrift<Drift<TraceabilityDispositionEventView, Schema['TraceabilityDispositionEventView']>>,
+  NoDrift<Drift<TraceabilityDispositionView, Schema['TraceabilityDispositionView']>>,
+  NoDrift<Drift<TraceabilityMaterialLotView, Schema['TraceabilityMaterialLotView']>>,
+  NoDrift<Drift<TraceabilityMaterialBindingView, Schema['TraceabilityMaterialBindingView']>>,
+  NoDrift<Drift<TraceabilityMaterialLotPage, Schema['TraceabilityMaterialLotPage']>>,
   NoDrift<Drift<TrendBaselineBatch, Schema['TrendBaselineBatch']>>,
   NoDrift<Drift<TrendDriftTag, Schema['TrendDriftTag']>>,
   NoDrift<Drift<TrendAdvisory, Schema['TrendAdvisory']>>,
@@ -229,6 +257,11 @@ export type ContractDrift = [
   NoDrift<Drift<GatewayPauseInterval, Schema['GatewayPauseInterval']>>,
   NoDrift<Drift<GatewayCommandJournalStatus, Schema['GatewayCommandJournalStatus']>>,
   NoDrift<Drift<GatewayStorageReport, Schema['GatewayStorageReport']>>,
+  NoDrift<Drift<GatewayUploadBudgetStatus, Schema['GatewayUploadBudgetStatus']>>,
+  NoDrift<Drift<GatewayUploadLaneStats, Schema['GatewayUploadLaneStats']>>,
+  NoDrift<Drift<GatewayBackfillProgress, Schema['GatewayBackfillProgress']>>,
+  NoDrift<Drift<GatewayQuarantineStatus, Schema['GatewayQuarantineStatus']>>,
+  NoDrift<Drift<GatewayRecoveryReport, Schema['GatewayRecoveryReport']>>,
   NoDrift<Drift<DeviceAcquisitionPathDraft, Schema['DevicePathDraft']>>,
   NoDrift<Drift<DeviceBusPeer, Schema['DeviceBusPeerInfo']>>,
   NoDrift<Drift<DeviceDeleteBlocker, Schema['DeviceDeleteBlocker']>>,
@@ -350,4 +383,9 @@ export type ContractDrift = [
   NoDrift<Drift<SystemHealthModule, Schema['SystemHealthModule']>>,
   NoDrift<Drift<SystemHealthOverview, Schema['SystemHealthOverview']>>,
   NoDrift<Drift<SystemHealthReport, Schema['SystemHealthReport']>>,
+  NoDrift<Drift<ProjectAcceptanceBinding, Schema['ProjectAcceptanceBinding']>>,
+  NoDrift<Drift<ProjectAcceptanceDeviceAction, Schema['ProjectAcceptanceDeviceAction']>>,
+  NoDrift<Drift<ProjectAcceptanceDeviceActionAuthorization, Schema['ProjectAcceptanceDeviceActionAuthorization']>>,
+  NoDrift<Drift<ProjectAcceptanceSiteConditions, Schema['ProjectAcceptanceSiteConditions']>>,
+  NoDrift<Drift<ProjectAcceptanceWriteTestRequest, Schema['ProjectAcceptanceWriteTestRequest']>>,
 ]

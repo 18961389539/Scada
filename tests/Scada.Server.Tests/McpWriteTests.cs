@@ -41,6 +41,7 @@ public sealed class McpWriteTests : IClassFixture<McpWriteTests.Site>
 
         protected override void ConfigureSettings(IWebHostBuilder builder)
         {
+            base.ConfigureSettings(builder);
             builder.UseSetting("Mcp:RequestsPerMinute", "1000");
             // 交付默认不注册写工具、只允许回环；写入用例必须显式打开这两类能力。
             builder.UseSetting("Mcp:AllowedCidrs:0", "*");

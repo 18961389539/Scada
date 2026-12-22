@@ -210,6 +210,197 @@ public static class AiToolManifest
                         additionalProperties = false
                     }
                 }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_fault",
+                    description = "设备故障诊断助手自然语言入口（GET /api/ai/diagnose）：确定性路由“停机/产量/报警/通信/参数/维护建议/日报”七类问题，返回固定六段结构（发现的问题、相关数据证据、可能原因及排序、需要进一步确认的事项、建议检查步骤、数据来源与查询时间范围）。所有数字可追溯到原始记录，数据不足时明确返回无法判断。只读，尊重调用者区域权限，不写 PLC。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["question"] = new { type = "string", description = "Natural-language diagnosis question, e.g. 为什么今天3号工站频繁停机？" },
+                            ["format"] = new { type = "string", description = "json (default) or text (fixed six-section plain text)." }
+                        },
+                        required = new[] { "question" },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_downtime",
+                    description = "停机分析（GET /api/ai/diagnose/downtime）：按可见产线统计窗口内已确认停机次数、时长、最长单次与原因排名，引用 DowntimeEvents 原始记录；未确认/缺原因显式列为缺口；仅有未确认事件时返回数据不足。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["lineId"] = new { type = "integer", description = "Optional production line ID." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID." },
+                            ["line"] = new { type = "string", description = "Optional line name keyword, e.g. 3号工站." },
+                            ["from"] = new { type = "string", description = "Start time as Unix ms or ISO-8601." },
+                            ["to"] = new { type = "string", description = "End time as Unix ms or ISO-8601." },
+                            ["date"] = new { type = "string", description = "Local date yyyy-MM-dd." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_output",
+                    description = "产量分析（GET /api/ai/diagnose/output）：按班次（date + shift/compareShift 或 shiftId/compareShiftId）或自定义时段对比 OEE 良品/不良/报废产量差，拆解时间与质量构成并按理想节拍折算影响排序，引用产量修正/停机/预聚合原始记录。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["lineId"] = new { type = "integer", description = "Optional production line ID." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID." },
+                            ["date"] = new { type = "string", description = "Local date yyyy-MM-dd for shift comparison." },
+                            ["shift"] = new { type = "string", description = "Current shift name, e.g. 夜班." },
+                            ["compareShift"] = new { type = "string", description = "Baseline shift name, e.g. 白班." },
+                            ["shiftId"] = new { type = "integer", description = "Optional explicit current shift ID." },
+                            ["compareShiftId"] = new { type = "integer", description = "Optional explicit baseline shift ID." },
+                            ["from"] = new { type = "string", description = "Custom period start (Unix ms or ISO-8601)." },
+                            ["to"] = new { type = "string", description = "Custom period end." },
+                            ["compareFrom"] = new { type = "string", description = "Custom baseline start." },
+                            ["compareTo"] = new { type = "string", description = "Custom baseline end." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_alarms",
+                    description = "报警分析（GET /api/ai/diagnose/alarm）：按可见区域统计非仿真报警并按规则/消息分组排名，报告抑制/暂挂/抖动与仿真数量，规则 Cause/Action 仅作未验证参考；无正式报警返回数据不足。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["areaId"] = new { type = "integer", description = "Optional area ID." },
+                            ["deviceId"] = new { type = "integer", description = "Optional device ID." },
+                            ["from"] = new { type = "string", description = "Start time as Unix ms or ISO-8601. Default 7 days before to." },
+                            ["to"] = new { type = "string", description = "End time." },
+                            ["date"] = new { type = "string", description = "Local date yyyy-MM-dd." },
+                            ["top"] = new { type = "integer", description = "Ranking size 1..50. Default 10." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_device_communication",
+                    description = "设备通信质量分析（GET /api/ai/diagnose/device）：读取 ICollectorControl 当前状态快照，按确定性扣分规则（离线10000 + 通信失败×10 + 超时×5 + 重连×2 + 周期超时惩罚0~100 + 错误文本5）找最差设备并给出扣分构成；采集器不可用时返回数据不足且不影响采集本身。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["deviceId"] = new { type = "integer", description = "Optional single device ID." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID." },
+                            ["top"] = new { type = "integer", description = "Ranking size 1..20. Default 5." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_diagnose_parameter_correlation",
+                    description = "参数相关性分析（GET /api/ai/diagnose/parameter）：按等宽时间桶计算质检不良率与 Good 非仿真历史样本桶均值的 Pearson 相关系数（至少 6 个配对桶，范围 ≤31 天，桶数 ≤400）。相关性仅表示统计关联不代表因果；样本不足或序列恒定返回数据不足。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["tagIds"] = new { type = "string", description = "Comma-separated numeric tag IDs, at most 10." },
+                            ["deviceId"] = new { type = "integer", description = "Optional device ID filter." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID filter." },
+                            ["from"] = new { type = "string", description = "Start time. Default 7 days before to." },
+                            ["to"] = new { type = "string", description = "End time." },
+                            ["bucketMinutes"] = new { type = "integer", description = "Bucket width 5..1440 minutes. Default 60." },
+                            ["top"] = new { type = "integer", description = "Ranking size 1..10. Default 5." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_suggest_maintenance",
+                    description = "维护建议（GET /api/ai/diagnose/maintenance）：近期与等长上期对比可见产线确认故障停机次数与设备非仿真报警次数，找出故障频率正在上升的设备/产线并给出排查优先级；无事件返回数据不足。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["lineId"] = new { type = "integer", description = "Optional production line ID." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID." },
+                            ["from"] = new { type = "string", description = "Recent period start. Default 7 days before to." },
+                            ["to"] = new { type = "string", description = "Recent period end." },
+                            ["compareFrom"] = new { type = "string", description = "Baseline period start. Default equal-length period before from." },
+                            ["compareTo"] = new { type = "string", description = "Baseline period end." },
+                            ["top"] = new { type = "integer", description = "Ranking size 1..20. Default 5." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
+            },
+            new
+            {
+                type = "function",
+                function = new
+                {
+                    name = "scada_generate_daily_report",
+                    description = "自动日报（GET /api/ai/diagnose/daily-report）：默认昨天本地日界，汇总可见产线 OEE KPI、已确认/未确认停机、非仿真报警与质检不良率；固定六段输出，引用原始记录与复算接口；无数据明确返回数据不足无法判断。只读。",
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = new Dictionary<string, object>
+                        {
+                            ["date"] = new { type = "string", description = "Local date yyyy-MM-dd. Default yesterday." },
+                            ["from"] = new { type = "string", description = "Optional custom start." },
+                            ["to"] = new { type = "string", description = "Optional custom end." },
+                            ["areaId"] = new { type = "integer", description = "Optional area ID." },
+                            ["lineId"] = new { type = "integer", description = "Optional production line ID." },
+                            ["format"] = new { type = "string", description = "json (default) or text." }
+                        },
+                        additionalProperties = false
+                    }
+                }
             }
         }
     };

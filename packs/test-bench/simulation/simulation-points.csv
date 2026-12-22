@@ -1,0 +1,10 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}真空度,0,kPa,0,100,false,主测量值
+{{tagPrefix}}流量,2,L/min,0,120,false,流量趋势
+{{tagPrefix}}功率,4,W,0,500,false,能耗评估
+{{tagPrefix}}电流,6,A,0,10,false,过流报警源
+{{tagPrefix}}温度,8,℃,0,120,false,温升报警源
+{{tagPrefix}}测试状态,10,,0,5,false,流程步序号
+{{tagPrefix}}判定结果,12,,0,1,false,1=OK / 0=NG
+{{tagPrefix}}真空度设定,14,kPa,0,100,true,配方可写参数
+{{tagPrefix}}流量设定,16,L/min,0,120,true,配方可写参数

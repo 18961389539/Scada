@@ -1,4 +1,5 @@
 import { tr } from '../i18n'
+import { substituteTextParams } from './templateParams'
 import { EMPTY_COLLECTION_FIELDS, EMPTY_OBJECT_FIELDS, FALSEY_NODE_FLAGS, FONT_SIZE_ORDER, NODE_SPECS, NODE_TYPES, NULLABLE_NODE_FIELDS, PALETTE_ORDER, typesWith, type NodeType } from './nodeSpecs'
 export type { NodeType } from './nodeSpecs'
 export interface ScreenPoint { x: number; y: number }
@@ -46,6 +47,10 @@ export interface ScreenNode {
   // 文字与形状样式：对齐、换行/自适应、加粗，以及形状透明度、边框与圆角。
   align?: 'left' | 'center' | 'right' | null; wrap?: boolean | null; autoFit?: boolean | null; bold?: boolean | null
   opacity?: number | null; borderWidth?: number | null; radius?: number | null
+  // 模板实例文字参数：键为模板内 ${Key}，值为实例化后的显示文本（如 DeviceId、MotorName）。
+  params?: Record<string, string> | null
+  // 分辨率适配：横向/纵向锚点（0 左/上、0.5 中、1 右/下）与缩放规则（stretch / proportional / fixed）。
+  anchorX?: number | null; anchorY?: number | null; scaleRule?: 'stretch' | 'proportional' | 'fixed' | null
   // 成组、锁定与隐藏；为空表示未成组/未锁定/正常显示。
   groupId?: string | null; locked?: boolean | null; hidden?: boolean | null
   // 仅渲染用：展开后的模板内部图元指向其实例。
@@ -93,9 +98,13 @@ export function expandNodes(nodes: ScreenNode[], library: LibraryItem[]): Screen
     if (template?.document) {
       const sx = node.width / template.width, sy = node.height / template.height
       const bound = new Map((node.bindings ?? []).map(b => [b.key, b.tagId]))
+      const params = node.params ?? null
       const resolve = (key?: string | null) => (key ? bound.get(key) ?? null : null)
       for (const inner of template.document.nodes) out.push({
         ...inner, id: `${node.id}${SEPARATOR}${inner.id}`, ownerId: node.id, x: node.x + inner.x * sx, y: node.y + inner.y * sy, width: inner.width * sx, height: inner.height * sy,
+        // 模板实例文字参数替换 ${Key}；未填写的参数与画面变量/内置变量原样保留，交给运行端继续解析。
+        text: substituteTextParams(inner.text, params),
+        texts: inner.texts ? Object.fromEntries(Object.entries(inner.texts).map(([lang, value]) => [lang, substituteTextParams(value, params)])) : null,
         tagId: inner.bind ? resolve(inner.bind) : null, alarmTagId: inner.alarmBind ? resolve(inner.alarmBind) : null, bind: null, alarmBind: null,
         tags: inner.tagBinds?.length ? inner.tagBinds.map(resolve).filter((id): id is number => id != null) : inner.tags,
         tagBinds: null, animationBind: null,

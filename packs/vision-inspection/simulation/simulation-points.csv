@@ -1,0 +1,10 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}检测总数,0,件,0,100000,false,累计检测数
+{{tagPrefix}}良品数,2,件,0,100000,false,累计良品
+{{tagPrefix}}不良数,4,件,0,100000,false,累计不良
+{{tagPrefix}}缺陷率,6,%,0,100,false,缺陷统计核心指标
+{{tagPrefix}}检测耗时,8,ms,0,5000,false,单次检测节拍
+{{tagPrefix}}光源在线,10,,0,1,false,0=离线报警
+{{tagPrefix}}判定结果,12,,0,1,false,1=OK
+{{tagPrefix}}光源亮度设定,14,%,0,100,true,配方可写
+{{tagPrefix}}曝光时间设定,16,ms,0,50,true,配方可写

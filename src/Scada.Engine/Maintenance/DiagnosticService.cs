@@ -15,6 +15,7 @@ using Scada.Data;
 using Scada.Data.Auditing;
 using Scada.Engine.Alarms;
 using Scada.Engine.History;
+using Scada.Engine.Realtime;
 
 namespace Scada.Engine.Maintenance;
 
@@ -179,10 +180,13 @@ public sealed class DiagnosticService(
     {
         var statuses = collector.GetStatuses();
         var snapshot = watch.Current;
+        var capacityWarnings = RealtimeBusCapacityMonitor.SnapshotWarnings(bus);
+        var warnings = snapshot.Warnings.Concat(capacityWarnings).ToArray();
+        var alarmMetrics = bus.LaneMetrics(RealtimeLane.Alarm);
         var health = new
         {
-            status = snapshot.Warnings.Count > 0 || (statuses.Count > 0 && statuses.All(x => !x.Online)) ? "degraded" : "ok",
-            warnings = snapshot.Warnings,
+            status = warnings.Length > 0 || (statuses.Count > 0 && statuses.All(x => !x.Online)) ? "degraded" : "ok",
+            warnings,
             devices = statuses,
             onlineDevices = statuses.Count(x => x.Online),
             totalDevices = statuses.Count,
@@ -195,11 +199,27 @@ public sealed class DiagnosticService(
                 {
                     lane = lane.ToString(),
                     depth = metrics.Depth,
+                    capacity = metrics.Capacity,
+                    usageRatio = metrics.UsageRatio,
+                    capacityLevel = metrics.CapacityLevel.ToString(),
+                    producedPerSecond = metrics.ProducedPerSecond,
+                    consumedPerSecond = metrics.ConsumedPerSecond,
                     oldestPendingTs = metrics.OldestPendingTs,
                     oldestPendingAgeMs = metrics.OldestPendingAgeMs,
-                    rejected = metrics.Rejected
+                    estimatedFullSeconds = metrics.EstimatedFullSeconds,
+                    rejected = metrics.Rejected,
+                    edgeJournalCapacity = metrics.EdgeJournalCapacity,
+                    edgeJournalDepth = metrics.EdgeJournalDepth
                 };
             }).ToArray(),
+            busEdgeJournal = new
+            {
+                capacity = alarmMetrics.EdgeJournalCapacity,
+                depth = alarmMetrics.EdgeJournalDepth,
+                usageRatio = alarmMetrics.EdgeJournalCapacity > 0 ? (double)alarmMetrics.EdgeJournalDepth / alarmMetrics.EdgeJournalCapacity : 0,
+                total = bus.EdgeCount,
+                evictedThrough = bus.EdgeEvictedThrough
+            },
             historySpool = new { pendingBytes = spool.PendingBytes, spilledBatches = spool.SpilledBatches, rejectedBatches = spool.DroppedBatches, segmentCount = spool.SegmentCount, corruptLines = spool.CorruptLines, isolateFailures = spool.IsolateFailures, quarantineRecords = spool.QuarantineRecordCount, quarantinePending = spool.QuarantinePendingCount, quarantineDirectory = spool.Quarantine.Root },
             historyWriter = historyWriter?.Diagnostics(),
             historyRejections = extras.HistoryRejections,

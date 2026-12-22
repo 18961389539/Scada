@@ -439,6 +439,39 @@ public sealed class HaTakeoverSimulationTests : IAsyncLifetime
         Assert.Equal(written.GetProperty("firstWriteTs").GetInt64(), written.GetProperty("gapToTs").GetInt64());
         Assert.True(written.GetProperty("gapToTs").GetInt64() >= written.GetProperty("gapFromTs").GetInt64());
 
+        // 评审项 15：接管置主前记录同步位置，接管后自动生成完整性检查任务，产出 7 模块报告与可能丢失窗口。
+        var takeoverId = record.GetProperty("id").GetString()!;
+        JsonElement? integrityReport = null;
+        await WaitAsync(async () =>
+        {
+            var resp = await SendAsync(HttpMethod.Get, _b, "api/ha/takeover-integrity", token);
+            if (!resp.IsSuccessStatusCode) return false;
+            var list = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.GetProperty("takeoverId").GetString() != takeoverId) continue;
+                integrityReport = item;
+                return item.GetProperty("status").GetString() == "completed";
+            }
+            return false;
+        }, "接管后自动生成完整性核对报告", 30);
+        var integrity = integrityReport!.Value;
+        Assert.Equal("completed", integrity.GetProperty("status").GetString());
+        Assert.Equal("node-b", integrity.GetProperty("nodeId").GetString());
+        var moduleNames = integrity.GetProperty("modules").EnumerateArray().Select(m => m.GetProperty("module").GetString()!).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        Assert.Equal(new[] { "alarms", "batches", "config", "control", "gateways", "history", "recipes" }, moduleNames);
+        Assert.Equal(JsonValueKind.Object, integrity.GetProperty("gap").ValueKind);
+        Assert.True(integrity.GetProperty("gap").GetProperty("from").GetInt64() > 0);
+        Assert.Equal(JsonValueKind.Array, integrity.GetProperty("diffs").ValueKind);
+        var reviewTarget = integrity.GetProperty("diffs").EnumerateArray().FirstOrDefault(d => d.GetProperty("key").GetString() == "history:gap");
+        if (reviewTarget.ValueKind == JsonValueKind.Undefined)
+            reviewTarget = integrity.GetProperty("diffs").EnumerateArray().First(d => d.GetProperty("needsReview").GetBoolean());
+        var reviewKey = reviewTarget.GetProperty("key").GetString()!;
+        using var reviewResponse = await SendAsync(HttpMethod.Post, _b, $"api/ha/takeover-integrity/{takeoverId}/review", token, new { itemKey = reviewKey, result = "confirmed", note = "集成测试人工核实完整性项" });
+        Assert.True(reviewResponse.IsSuccessStatusCode, await reviewResponse.Content.ReadAsStringAsync());
+        var reviewedReport = await reviewResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains(reviewedReport.GetProperty("reviews").EnumerateArray(), r => r.GetProperty("itemKey").GetString() == reviewKey && r.GetProperty("result").GetString() == "confirmed");
+
         // 生产部署预检接口：测试节点是本机回环 + 共享密钥 + 可用密钥环 + 可写仲裁目录，应全部通过。
         // 在原主机上查询：备机进程内 Data Protection 仍持有启动时生成的密钥环，需重启后才装载同步来的 keys/，
         // 预检如实报告哨兵无法解密属于既有密钥同步限制，不在本用例中当作部署通过。

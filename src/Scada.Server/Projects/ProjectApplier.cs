@@ -41,6 +41,7 @@ public sealed class ProjectApplier : ProjectSection
     }
 
     public IReadOnlyList<string> Warnings => Ctx.Warnings;
+    public IReadOnlyList<ProjectDeletedTagReference> DeletedTagReferences => Ctx.DeletedTagReferences;
 
     public async Task ClosePendingAlarmsAsync(CancellationToken ct)
     {

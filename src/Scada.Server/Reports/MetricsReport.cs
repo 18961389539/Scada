@@ -121,14 +121,26 @@ public sealed class MetricsReport(
         w.Counter("scada_bus_dropped_total", "实时总线界面订阅丢弃", bus.DroppedTotal);
         w.Counter("scada_bus_history_rejected_total", "实时总线历史订阅拒收", bus.HistoryRejected);
         w.Counter("scada_bus_history_gap_rejected_total", "实时总线历史缺口标记队列溢出", bus.HistoryGapRejected);
-        // 报警、界面、历史三条通道分别给出队列深度、最老待处理等待时长与拒收累计，便于区分是谁积压。
+        // 报警、界面、历史三条通道分别给出深度、容量、使用率、分级、供需速率、最老待处理等待时长、预计占满时间与拒收累计。
         foreach (var lane in new[] { RealtimeLane.Alarm, RealtimeLane.Ui, RealtimeLane.History })
         {
             var metrics = bus.LaneMetrics(lane);
             var name = lane.ToString().ToLowerInvariant();
             w.Gauge($"scada_bus_{name}_queue_depth", "实时总线分通道队列深度", metrics.Depth);
+            w.Gauge($"scada_bus_{name}_queue_capacity", "实时总线分通道队列容量", metrics.Capacity);
+            w.Gauge($"scada_bus_{name}_queue_usage_ratio", "实时总线分通道队列使用率（0～1）", metrics.UsageRatio);
+            w.Gauge($"scada_bus_{name}_queue_capacity_level", "实时总线分通道容量分级（0正常 1关注 2警告 3严重）", (int)metrics.CapacityLevel);
+            w.Gauge($"scada_bus_{name}_produced_per_second", "实时总线分通道每秒入队样本数（10 秒滑动窗口）", metrics.ProducedPerSecond);
+            w.Gauge($"scada_bus_{name}_consumed_per_second", "实时总线分通道每秒出队样本数（10 秒滑动窗口）", metrics.ConsumedPerSecond);
             w.Gauge($"scada_bus_{name}_oldest_pending_seconds", "实时总线分通道最老待处理样本等待秒数", metrics.OldestPendingAgeMs / 1000.0);
+            w.Gauge($"scada_bus_{name}_estimated_full_seconds", "按当前净流入速率预计队列占满秒数（不增长为 NaN）", metrics.EstimatedFullSeconds ?? double.NaN);
             w.Counter($"scada_bus_{name}_rejected_total", "实时总线分通道拒收/合并丢弃累计", metrics.Rejected);
+            if (lane == RealtimeLane.Alarm)
+            {
+                w.Gauge("scada_bus_alarm_edge_journal_depth", "报警可回放边沿日志当前留存条数", metrics.EdgeJournalDepth);
+                w.Gauge("scada_bus_alarm_edge_journal_capacity", "报警可回放边沿日志容量", metrics.EdgeJournalCapacity);
+                w.Gauge("scada_bus_alarm_edge_journal_usage_ratio", "报警可回放边沿日志占用率（0～1）", metrics.EdgeJournalCapacity > 0 ? (double)metrics.EdgeJournalDepth / metrics.EdgeJournalCapacity : 0);
+            }
         }
         // 报警引擎：先看报警订阅自己被拒收多少、边沿补放/丢失与缺口，再看积压。
         if (alarms is { } engine)

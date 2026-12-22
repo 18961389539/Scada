@@ -14,7 +14,9 @@
       </div>
       <el-button class="mobile-panel-close" :icon="Close" circle size="small" :aria-label="$t('screenDesignerView.closePanel')" data-test="close-property-panel" @click="closePanel" />
     </div>
-    <el-form label-position="top" size="small">
+    <el-alert v-if="selectedNodes.length === 1 && selected?.locked" :title="$t('designerEfficiency.lockedReadonly')" type="warning" :closable="false" show-icon data-test="locked-readonly-hint" />
+    <p v-else-if="selectedNodes.length > 1 && lockedSelectedCount" class="muted tiny" data-test="locked-skipped-hint">{{ $t('designerEfficiency.lockedSkippedHint', [lockedSelectedCount]) }}</p>
+    <el-form label-position="top" size="small" :disabled="formDisabled">
       <details class="prop-group" open data-test="canvas-settings">
         <summary>{{ $t('screenDesignerView.canvasProperties') }}</summary>
         <el-form-item :label="$t('screenDesignerView.canvasWidth')"><el-input-number v-model="document.width" :min="320" :max="7680" :step="20" @change="resizeCanvas" /></el-form-item>
@@ -62,6 +64,42 @@
         <el-form-item :label="$t('screenDesignerView.rotation')">
           <el-input-number :model-value="commonOf('rotation')" :min="-360" :max="360" :placeholder="mixedOf('rotation') ? $t('screenDesignerView.mixedValue') : ''" @change="applyNumber('rotation', $event)" />
         </el-form-item>
+        <el-form-item>
+          <template #label>{{ $t('screenDesignerView.text') }}<span v-if="mixedOf('text')" class="mixed-value"> · {{ $t('screenDesignerView.mixedValue') }}</span></template>
+          <el-input :model-value="commonOf('text')" maxlength="500" data-test="batch-text" :placeholder="mixedOf('text') ? $t('screenDesignerView.mixedValue') : ''" @change="applyAll('text', String($event))" />
+        </el-form-item>
+        <div class="field-pair">
+          <el-form-item>
+            <template #label>{{ $t('screenDesignerView.width') }}<span v-if="mixedOf('width')" class="mixed-value"> · {{ $t('screenDesignerView.mixedValue') }}</span></template>
+            <el-input-number :model-value="commonOf('width')" :min="16" :max="document.width" :controls="false" data-test="batch-width" :placeholder="mixedOf('width') ? $t('screenDesignerView.mixedValue') : ''" @change="(v: number | undefined) => applyNumber('width', v)" />
+          </el-form-item>
+          <el-form-item>
+            <template #label>{{ $t('screenDesignerView.high') }}<span v-if="mixedOf('height')" class="mixed-value"> · {{ $t('screenDesignerView.mixedValue') }}</span></template>
+            <el-input-number :model-value="commonOf('height')" :min="16" :max="document.height" :controls="false" data-test="batch-height" :placeholder="mixedOf('height') ? $t('screenDesignerView.mixedValue') : ''" @change="(v: number | undefined) => applyNumber('height', v)" />
+          </el-form-item>
+        </div>
+        <el-form-item :label="$t('screenDesignerView.textAlign')">
+          <el-radio-group :model-value="commonOf('align') ?? ''" size="small" data-test="batch-align" @update:model-value="(v: string | number | boolean | undefined) => applyAll('align', v === 'left' || v === 'right' ? v : null)">
+            <el-radio-button value="left">{{ $t('screenDesignerView.alignLeft') }}</el-radio-button>
+            <el-radio-button value="center">{{ $t('screenDesignerView.alignCenter') }}</el-radio-button>
+            <el-radio-button value="right">{{ $t('screenDesignerView.alignRight') }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <div class="style-flags">
+          <el-checkbox :model-value="!!commonOf('bold')" data-test="batch-bold" @update:model-value="(v: string | number | boolean) => applyAll('bold', v ? true : null)">{{ $t('screenDesignerView.textBold') }}</el-checkbox>
+          <el-checkbox :model-value="!!commonOf('wrap')" data-test="batch-wrap" @update:model-value="(v: string | number | boolean) => applyAll('wrap', v ? true : null)">{{ $t('screenDesignerView.textWrap') }}</el-checkbox>
+          <el-checkbox :model-value="!!commonOf('autoFit')" data-test="batch-autofit" @update:model-value="(v: string | number | boolean) => applyAll('autoFit', v ? true : null)">{{ $t('screenDesignerView.textAutoFit') }}</el-checkbox>
+        </div>
+        <div class="field-pair">
+          <el-form-item>
+            <template #label>{{ $t('screenDesignerView.shapeBorder') }}<span v-if="mixedOf('borderWidth')" class="mixed-value"> · {{ $t('screenDesignerView.mixedValue') }}</span></template>
+            <el-input-number :model-value="commonOf('borderWidth') ?? undefined" :min="0" :max="10" data-test="batch-border" :placeholder="mixedOf('borderWidth') ? $t('screenDesignerView.mixedValue') : ''" @change="(v: number | undefined) => applyNumber('borderWidth', v)" />
+          </el-form-item>
+          <el-form-item>
+            <template #label>{{ $t('screenDesignerView.shapeRadius') }}<span v-if="mixedOf('radius')" class="mixed-value"> · {{ $t('screenDesignerView.mixedValue') }}</span></template>
+            <el-input-number :model-value="commonOf('radius') ?? undefined" :min="0" :max="200" data-test="batch-radius" :placeholder="mixedOf('radius') ? $t('screenDesignerView.mixedValue') : ''" @change="(v: number | undefined) => applyNumber('radius', v)" />
+          </el-form-item>
+        </div>
         <el-form-item v-if="batchShowFontSize">
           <template #label>{{ $t('screenDesignerView.fontSize') }}<span v-if="mixedOf('fontSize')" class="mixed-value"> · {{ $t('screenDesignerView.mixedValue') }}</span></template>
           <el-input-number :model-value="commonOf('fontSize') ?? undefined" :min="8" :max="96" :step="1" :placeholder="mixedOf('fontSize') ? $t('screenDesignerView.mixedValue') : ''" @change="(v: number | undefined) => applyAll('fontSize', v ?? null)" />
@@ -178,6 +216,34 @@
             <el-form-item :label="$t('screenDesignerView.activeColor')"><ColorField v-model="selected.activeColor" :aria-label="$t('screenDesignerView.activeColor')" @change="commitField('activeColor')" /></el-form-item>
           </div>
         </details>
+        <details class="prop-group" data-test="property-group-responsive">
+          <summary>{{ $t('designerEfficiency.responsiveGroup') }}</summary>
+          <div class="field-pair">
+            <el-form-item :label="$t('designerEfficiency.anchorX')">
+              <el-radio-group :model-value="selected.anchorX ?? 0" size="small" data-test="anchor-x" @update:model-value="(v: string | number | boolean) => { if (selected) { selected.anchorX = Number(v); commitField('anchorX') } }">
+                <el-radio-button :value="0">0</el-radio-button>
+                <el-radio-button :value="0.5">0.5</el-radio-button>
+                <el-radio-button :value="1">1</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <el-form-item :label="$t('designerEfficiency.anchorY')">
+              <el-radio-group :model-value="selected.anchorY ?? 0" size="small" data-test="anchor-y" @update:model-value="(v: string | number | boolean) => { if (selected) { selected.anchorY = Number(v); commitField('anchorY') } }">
+                <el-radio-button :value="0">0</el-radio-button>
+                <el-radio-button :value="0.5">0.5</el-radio-button>
+                <el-radio-button :value="1">1</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+          </div>
+          <el-form-item :label="$t('designerEfficiency.scaleRule')">
+            <el-select :model-value="selected.scaleRule ?? ''" clearable data-test="scale-rule" :aria-label="$t('designerEfficiency.scaleRule')" @update:model-value="(v: string) => { if (selected) { selected.scaleRule = v === 'stretch' || v === 'proportional' || v === 'fixed' ? v : null; commitField('scaleRule') } }">
+              <el-option :label="$t('designerEfficiency.ruleDefault')" value="" />
+              <el-option :label="$t('designerEfficiency.ruleStretch')" value="stretch" />
+              <el-option :label="$t('designerEfficiency.ruleProportional')" value="proportional" />
+              <el-option :label="$t('designerEfficiency.ruleFixed')" value="fixed" />
+            </el-select>
+            <p class="field-hint">{{ $t('designerEfficiency.anchorHint') }}</p>
+          </el-form-item>
+        </details>
         <details v-if="showStyleSection" class="prop-group" open data-test="property-group-style">
           <summary>{{ $t('screenDesignerView.groupStyle') }}</summary>
           <el-form-item v-if="showTextStyle" :label="$t('screenDesignerView.textAlign')" data-test="text-align">
@@ -232,7 +298,16 @@
             <TagSelect v-model="b.tagId" :tags="tags" :devices="devices" :values="tagValues" :remote="!embedded && tags.length > 400" :label-formatter="tagLabel" :aria-label="b.key" :data-test="`binding-${b.key}`" @change="commit" />
             <p v-if="tagLiveText(b.tagId)" class="tag-live-row" :class="tagLiveClass(b.tagId)" :title="tagLiveTitle(b.tagId)">{{ $t('screenDesignerView.currentValue') }} · {{ tagLiveText(b.tagId) }}</p>
           </el-form-item>
-          <el-button size="small" @click="syncBindings(selected)">{{ $t('screenDesignerView.syncPlaceholders') }}</el-button>
+          <template v-if="selectedTemplateTextParams.length">
+            <el-divider>{{ $t('designerEfficiency.templateTextParams') }}</el-divider>
+            <el-form-item v-for="key in selectedTemplateTextParams" :key="`param-${key}`" :label="key" data-field="bindings">
+              <el-input :model-value="selected.params?.[key] ?? ''" :aria-label="key" :data-test="`template-param-${key}`" :placeholder="$t('designerEfficiency.paramPlaceholder')" @update:model-value="(v: string) => setTemplateParam(key, v)" />
+            </el-form-item>
+          </template>
+          <div class="template-actions">
+            <el-button size="small" @click="syncBindings(selected)">{{ $t('screenDesignerView.syncPlaceholders') }}</el-button>
+            <el-button size="small" data-test="template-sync-instances" @click="syncAllInstances">{{ $t('designerEfficiency.syncInstances') }}</el-button>
+          </div>
           <p v-if="fieldError('bindings')" class="field-error">{{ fieldError('bindings') }}</p>
         </template>
         <template v-else>
@@ -606,13 +681,48 @@ import { tr } from '../i18n'
 
 import { controlApi } from '../api/control'
 import { shouldWarnMomentaryConfirm } from '../screens/momentaryConfirm'
+import { textParamKeys } from '../screens/templateParams'
 
 const props = defineProps<{ api: DesignerPanelApi }>()
+// 锁定保护：单个锁定图元整表单只读；多选时跳过锁定图元并提示。
+const formDisabled = computed(() => selectedNodes.value.length === 1 ? !!selected.value?.locked : selectedNodes.value.length > 1 && selectedNodes.value.every(node => node.locked))
+const lockedSelectedCount = computed(() => selectedNodes.value.filter(node => node.locked).length)
 const templateVersionOptions = computed(() => {
   const item = templates.value.find(template => template.key === selected.value?.templateKey)
   const latest = item?.latestVersion ?? 0
   return Array.from({ length: latest }, (_, index) => latest - index)
 })
+const selectedTemplateTextParams = computed(() => {
+  if (selected.value?.type !== 'template') return []
+  const item = templates.value.find(template => template.key === selected.value?.templateKey)
+  return item ? textParamKeys(item.document) : []
+})
+function setTemplateParam(key: string, value: string): void {
+  const node = selected.value
+  if (!node || node.locked) return
+  const params = { ...(node.params ?? {}) }
+  if (value.trim()) params[key] = value; else delete params[key]
+  node.params = Object.keys(params).length ? params : null
+  commitField(`param-${key}`)
+}
+// 修改模板后把占位符/文字参数同步到本画面的所有同模板实例（保留已绑测点与已填参数，跳过锁定实例）。
+function syncAllInstances(): void {
+  const node = selected.value
+  if (!node || node.locked || node.type !== 'template') return
+  const item = templates.value.find(template => template.key === node.templateKey)
+  if (!item) return
+  const keys = textParamKeys(item.document)
+  for (const target of document.value.nodes) {
+    if (target.type !== 'template' || target.templateKey !== node.templateKey || target.locked) continue
+    const old = new Map((target.bindings ?? []).map(binding => [binding.key, binding.tagId]))
+    target.bindings = (item.placeholders ?? []).map(key => ({ key, tagId: old.get(key) ?? null }))
+    const params: Record<string, string> = {}
+    for (const key of keys) { const value = target.params?.[key]; if (value) params[key] = value }
+    target.params = Object.keys(params).length ? params : null
+    target.templateVersion = null
+  }
+  commitField('sync-instances')
+}
 const {
   selected, selectedNodes, selectedIds, document, embedded,
   tags, devices, tagValues, tagValuesError, screens, sequences, calcJobs, recipes, recipeTemplates,

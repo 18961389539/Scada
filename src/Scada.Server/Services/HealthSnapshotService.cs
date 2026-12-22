@@ -19,7 +19,10 @@ public sealed record HealthWebhook(bool Enabled, long Sent, long Suppressed, lon
 public sealed record HealthNotifications(long Sent, long Failed, long Dropped, string? LastError, int Pending, int FinalFailed);
 public sealed record HealthDisk(string Root, double TotalGb, double FreeGb);
 public sealed record HealthStorage(string ConfigDb, long ConfigDbBytes, long HistoryBytes);
-public sealed record HealthHistoryLoss(bool Persistent, int Windows, long? OldestFrom, string Note);
+public sealed record HealthHistoryLoss(bool Persistent, int Windows, long? OldestFrom, string Note,
+    long ActualLostSamples = 0, long DiagnosticEvents = 0, int EstimatedRangeWindows = 0,
+    int RecoveryPendingWindows = 0, int RecoveryCompletedWindows = 0,
+    IReadOnlyList<HistoryLossKindSummary>? Kinds = null);
 public sealed record HealthSimulationDevice(int Id, string Name);
 public sealed record HealthTakeoverRecovery(bool Active, long PromotedTs, string Message);
 
@@ -209,7 +212,10 @@ public sealed class HealthSnapshotService(
     {
         if (log is null) return null;
         var status = log.Status();
-        return new HealthHistoryLoss(status.Persistent, status.Windows, status.OldestFrom, status.Note);
+        var summary = log.Summary();
+        return new HealthHistoryLoss(status.Persistent, status.Windows, status.OldestFrom, status.Note,
+            summary.ActualLostSamples, summary.DiagnosticEvents, summary.EstimatedRangeWindows,
+            summary.RecoveryPendingWindows, summary.RecoveryCompletedWindows, summary.ByKind);
     }
 
     private static long ProcessUptimeSeconds()

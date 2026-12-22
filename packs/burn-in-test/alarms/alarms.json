@@ -1,0 +1,112 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道1温度|ch1TempHigh",
+    "areas": [],
+    "data": {
+      "key": "ch1TempHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}通道1温度",
+      "type": "High",
+      "threshold": 85,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 2,
+      "enabled": true,
+      "message": "通道1温度高于 85 ℃ 上限",
+      "messageEn": "通道1温度 高于 85 ℃ 上限",
+      "cause": "通道1温度超出工艺允许范围",
+      "action": "检查通道1温度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道2温度|ch2TempHigh",
+    "areas": [],
+    "data": {
+      "key": "ch2TempHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}通道2温度",
+      "type": "High",
+      "threshold": 85,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 2,
+      "enabled": true,
+      "message": "通道2温度高于 85 ℃ 上限",
+      "messageEn": "通道2温度 高于 85 ℃ 上限",
+      "cause": "通道2温度超出工艺允许范围",
+      "action": "检查通道2温度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道3温度|ch3TempHigh",
+    "areas": [],
+    "data": {
+      "key": "ch3TempHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}通道3温度",
+      "type": "High",
+      "threshold": 85,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 2,
+      "enabled": true,
+      "message": "通道3温度高于 85 ℃ 上限",
+      "messageEn": "通道3温度 高于 85 ℃ 上限",
+      "cause": "通道3温度超出工艺允许范围",
+      "action": "检查通道3温度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道4温度|ch4TempHigh",
+    "areas": [],
+    "data": {
+      "key": "ch4TempHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}通道4温度",
+      "type": "High",
+      "threshold": 85,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 2,
+      "enabled": true,
+      "message": "通道4温度高于 85 ℃ 上限",
+      "messageEn": "通道4温度 高于 85 ℃ 上限",
+      "cause": "通道4温度超出工艺允许范围",
+      "action": "检查通道4温度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}异常通道数|abnormalChannel",
+    "areas": [],
+    "data": {
+      "key": "abnormalChannel",
+      "tagRef": "{{stationName}}/{{tagPrefix}}异常通道数",
+      "type": "High",
+      "threshold": 0.5,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 0.1,
+      "enabled": true,
+      "message": "异常通道数出现异常通道",
+      "messageEn": "异常通道数 出现异常通道",
+      "cause": "异常通道数超出工艺允许范围",
+      "action": "检查异常通道数相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

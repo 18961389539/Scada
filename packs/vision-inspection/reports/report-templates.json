@@ -1,0 +1,79 @@
+[
+  {
+    "key": "{{stationName}}测试报表",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试报表",
+      "period": "Day",
+      "shiftStarts": "08:00,20:00",
+      "columns": [
+        {
+          "key": "total_diff",
+          "title": "检测总数",
+          "kind": "TagDiff",
+          "factor": 1,
+          "decimals": 0,
+          "unit": "件",
+          "tagRef": "{{stationName}}/{{tagPrefix}}检测总数"
+        },
+        {
+          "key": "good_diff",
+          "title": "良品数",
+          "kind": "TagDiff",
+          "factor": 1,
+          "decimals": 0,
+          "unit": "件",
+          "tagRef": "{{stationName}}/{{tagPrefix}}良品数"
+        },
+        {
+          "key": "ng_diff",
+          "title": "不良数",
+          "kind": "TagDiff",
+          "factor": 1,
+          "decimals": 0,
+          "unit": "件",
+          "tagRef": "{{stationName}}/{{tagPrefix}}不良数"
+        },
+        {
+          "key": "defect_avg",
+          "title": "缺陷率均值",
+          "kind": "TagAvg",
+          "factor": 1,
+          "decimals": 2,
+          "unit": "%",
+          "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率"
+        },
+        {
+          "key": "defect_max",
+          "title": "缺陷率峰值",
+          "kind": "TagMax",
+          "factor": 1,
+          "decimals": 2,
+          "unit": "%",
+          "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率"
+        },
+        {
+          "key": "time_avg",
+          "title": "平均检测耗时",
+          "kind": "TagAvg",
+          "factor": 1,
+          "decimals": 1,
+          "unit": "ms",
+          "tagRef": "{{stationName}}/{{tagPrefix}}检测耗时"
+        },
+        {
+          "key": "alarm_count",
+          "title": "报警次数",
+          "kind": "AlarmCount",
+          "factor": 1,
+          "decimals": 0,
+          "unit": "次",
+          "minLevel": 1
+        }
+      ],
+      "scheduleEnabled": false,
+      "scheduleDelayMin": 10,
+      "emailRecipients": ""
+    }
+  }
+]

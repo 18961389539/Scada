@@ -51,6 +51,8 @@ public static class RuntimeCleanupCatalog
         Retain<TraceabilityPendingScan>("待扫描队列按有效期自行清理，删除任务时无需在线大清理。"),
         Retain<TraceabilityScanEvent>("扫码接收流水，删除任务后仍要能追查扫码到达与触发。"),
         Retain<TraceabilityManualRecord>("人工补录记录独立保留，不覆盖原始采集。"),
+        Retain<TraceabilityMaterialLot>("原材料批次档案，供批次反查与单件全过程追溯。"),
+        Retain<TraceabilityMaterialBinding>("原材料批次与 SN 的投料绑定记录，只追加保留。"),
         Retain<RecipeDownload>("配方下发历史，接管核对仍要读取。"),
         Retain<RecipeDownloadVerification>("配方下发核对记录只追加保留，供交接与事后追溯。"),
         Retain<ReportRun>("报表运行归档记录。"),

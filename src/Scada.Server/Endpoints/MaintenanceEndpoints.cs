@@ -25,6 +25,66 @@ public static class MaintenanceEndpoints
             return Results.File(bundle.Path, "application/zip", bundle.FileName);
         }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
 
+        // 数据库容量预测与维护中心：只读总览/历史/异常列表；写操作带前置检查并记录审计。
+        maintenance.MapGet("/center", (MaintenanceCenterService center) => Results.Ok(center.GetOverview()));
+        maintenance.MapGet("/capacity/history", (double? days, MaintenanceCenterService center) =>
+            Results.Ok(center.GetHistory(days ?? 14)));
+        maintenance.MapGet("/retention/preview", async (MaintenanceCenterService center, CancellationToken cancellationToken) =>
+        {
+            var preview = await center.PreviewRetentionAsync(cancellationToken);
+            return preview is null
+                ? EndpointHelpers.BadRequest("当前历史后端不支持保留策略预演")
+                : Results.Ok(preview);
+        });
+        maintenance.MapGet("/exceptions", (int? limit, MaintenanceCenterService center) =>
+            Results.Ok(center.ListExceptions(limit ?? 50)));
+        maintenance.MapPost("/retention/cleanup", async (MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                var outcome = await center.RunRetentionCleanupAsync(cancellationToken);
+                await LogAsync(factory, runtimeFactory, http, "历史保留清理", outcome.OperationId, outcome.Summary, "Maintenance");
+                return Results.Ok(outcome);
+            }
+            catch (MaintenanceBusyException ex)
+            {
+                return ApiProblem.Conflict(ex.Message, code: "maintenance_busy");
+            }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
+        maintenance.MapPost("/integrity-check", async (MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                var outcome = await center.CheckIntegrityAsync(cancellationToken);
+                await LogAsync(factory, runtimeFactory, http, "数据库完整性检查", outcome.OperationId, outcome.Summary, "Maintenance");
+                return Results.Ok(outcome);
+            }
+            catch (MaintenanceBusyException ex)
+            {
+                return ApiProblem.Conflict(ex.Message, code: "maintenance_busy");
+            }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
+        maintenance.MapPost("/center/run", async (MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                var outcome = await center.RunFullMaintenanceAsync(cancellationToken);
+                await LogAsync(factory, runtimeFactory, http, "数据库维护", outcome.OperationId, outcome.Summary, "Maintenance");
+                return Results.Ok(outcome);
+            }
+            catch (MaintenanceBusyException ex)
+            {
+                return ApiProblem.Conflict(ex.Message, code: "maintenance_busy");
+            }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
+        maintenance.MapPost("/exceptions/{id}/ack", async (string id, AcknowledgeMaintenanceExceptionRequest? request, MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory) =>
+        {
+            var acknowledged = center.AcknowledgeException(id, request?.Note ?? http.User.GetUserName());
+            if (acknowledged is null) return ApiProblem.NotFound("维护异常记录不存在");
+            await LogAsync(factory, runtimeFactory, http, "确认维护异常", id, acknowledged.Operation + "/" + acknowledged.Stage, "Maintenance");
+            return Results.Ok(acknowledged);
+        }).MarkConfigurationWrite();
+
         maintenance.MapPost("/aggregates/rebuild", async (AggregateRebuildRequest request, AggregationService aggregation, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
         {
             try
@@ -122,15 +182,17 @@ public static class MaintenanceEndpoints
         });
     }
 
-    private static async Task LogAsync(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HttpContext http, string action, string target, string result)
+    private static async Task LogAsync(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, HttpContext http, string action, string target, string result, string targetType = "Backup")
     {
         await using var db = await factory.CreateDbContextAsync();
         await using var runtime = await runtimeFactory.CreateDbContextAsync();
         runtime.OperationLogs.Add(new() { UserId = http.User.GetUserId(), UserName = http.User.GetUserName(), Ts = Scada.Core.Models.ScadaTime.NowMs(), Action = action,
-            Result = result.Length > 500 ? result[..500] : result, TargetType = "Backup", TargetId = target });
+            Result = result.Length > 500 ? result[..500] : result, TargetType = targetType, TargetId = target });
         await db.SaveChangesAsync();
         await runtime.SaveChangesAsync();
     }
 }
 
 public sealed record AggregateRebuildRequest(long From, long To);
+
+public sealed record AcknowledgeMaintenanceExceptionRequest(string? Note);

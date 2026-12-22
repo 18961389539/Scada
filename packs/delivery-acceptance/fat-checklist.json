@@ -1,0 +1,36 @@
+{
+  "packId": "delivery-acceptance",
+  "phase": "fat",
+  "title": "FAT 工厂验收签认清单",
+  "purpose": "在设备出厂前于集成商/工厂环境执行自动化只读验收与经授权的设备动作测试，形成可追溯的 FAT 报告并完成客户签认。",
+  "entry": "POST /api/project-acceptance/runs?phase=fat",
+  "deliveryDocuments": [
+    "fat",
+    "points",
+    "alarms",
+    "communication",
+    "performance",
+    "issues"
+  ],
+  "preconditions": [
+    "已锁定软件版本与配置版本，报告生成后记录 binding.softwareVersion / binding.configVersion 与各指纹",
+    "设备与网关已按设计配置并启用（或明确标记为不适用）",
+    "具备查看权限的验收人员账号；如执行写入测试，还需控制权限与有效控制会话"
+  ],
+  "items": [
+    { "id": "fat-01", "category": "配置", "criterion": "配置版本、配置内容指纹、依赖关系与兼容性检查完成；报告绑定软件与配置版本", "required": true },
+    { "id": "fat-02", "category": "设备通信", "criterion": "已启用设备在线率、超时阈值与通信耗时满足验收指标，失败设备可定位到配置对象", "required": true },
+    { "id": "fat-03", "category": "测点", "criterion": "测点地址无冲突、数据类型合法、实时质量与有效期正常，测点检查清单可导出", "required": true },
+    { "id": "fat-04", "category": "报警", "criterion": "报警触发、恢复、确认与延时配置完整，报警测试记录可导出", "required": true },
+    { "id": "fat-05", "category": "历史", "criterion": "历史存储、查询与数据缺口检查完成，未执行项不得判为通过", "required": true },
+    { "id": "fat-06", "category": "HMI", "criterion": "无无效绑定，页面可加载且控件异常检查完成", "required": true },
+    { "id": "fat-07", "category": "控制", "criterion": "控制权限、联锁、反馈与审计检查通过", "required": true },
+    { "id": "fat-08", "category": "网关", "criterion": "离线缓存与断线恢复配置检查完成，不适用时明确标注不适用", "required": false },
+    { "id": "fat-09", "category": "主备", "criterion": "主备同步、接管与写入隔离检查完成；未启用主备时标记为不适用", "required": false },
+    { "id": "fat-10", "category": "数据库", "criterion": "数据库容量、备份与恢复检查通过，备份缺失不得判为通过", "required": true },
+    { "id": "fat-11", "category": "性能", "criterion": "CPU、内存与采集延迟在验收范围内，系统性能报告可导出", "required": true },
+    { "id": "fat-12", "category": "设备动作", "criterion": "涉及设备动作的测试已取得一次性独立授权并完成现场条件确认；未执行项保持未执行并列入未解决问题清单", "required": true },
+    { "id": "fat-13", "category": "交付材料", "criterion": "FAT 工厂验收报告、测点检查清单、报警测试记录、设备通信报告、系统性能报告、未解决问题清单均已导出 PDF 与 Excel", "required": true },
+    { "id": "fat-14", "category": "签认", "criterion": "未解决问题清单逐项确认责任人与关闭计划，客户代表与制造商代表签认", "required": true }
+  ]
+}

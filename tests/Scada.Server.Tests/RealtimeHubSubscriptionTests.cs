@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Scada.Core.Enums;
+using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Core.Security;
@@ -69,8 +70,8 @@ public sealed class RealtimeHubSubscriptionTests
         Assert.Empty(store.SubscribersOf(1));
 
         // 上限内的分批请求正常生效，每批不超过配置上限。
-        Assert.Equal([1, 2, 3], await hub.Subscribe([1, 2, 3]));
-        Assert.Equal([4], await hub.Subscribe([4]));
+        Assert.Equal(new[] { 1, 2, 3 }, await hub.Subscribe(new[] { 1, 2, 3 }));
+        Assert.Equal(new[] { 4 }, await hub.Subscribe(new[] { 4 }));
         Assert.Equal(["browser"], store.SubscribersOf(1));
         Assert.Equal(["browser"], store.SubscribersOf(4));
 
@@ -116,7 +117,7 @@ public sealed class RealtimeHubSubscriptionTests
 
     private static AccessModelProvider BuildAccess(int tagCount) => new(_ => Task.FromResult(AccessModel.Build(
         devices: [(1, 1)],
-        tags: Enumerable.Range(1, tagCount).Select(id => (id, TagKind.Physical, 1, (int?)null)).ToArray(),
+        tags: Enumerable.Range(1, tagCount).Select(id => ((int Id, TagKind Kind, int? DeviceId, int? AreaId))(id, TagKind.Physical, 1, null)).ToArray(),
         dependencies: [],
         users: [(1, UserRole.None, true)],
         assignments: [(1, Permission.View, 1)],

@@ -1366,6 +1366,18 @@ function resetRecoveryStats(): void {
 }
 
 /** 登出或布局卸载时断开共享连接；订阅注册表由各消费者自行 dispose。 */
+/**
+ * 桌面端网络恢复/页面恢复后调用：清除退避等待并立即尝试建立实时连接，连接成功后按现有恢复流程重新订阅测点。
+ * 正在启动或 SignalR 正在自动重连时保持原流程；只影响实时连接，不涉及任何控制提交。
+ */
+export function nudgeRealtimeReconnect(): void {
+  if (!canConnect()) return
+  if (connection?.starting) return
+  if (connection && connection.hub.state !== signalR.HubConnectionState.Disconnected) return
+  clearRetry()
+  void ensureConnection()
+}
+
 export function resetHub(): void {
   enabled = false
   connectedBefore = false

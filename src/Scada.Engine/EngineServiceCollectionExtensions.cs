@@ -1,14 +1,17 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Scada.Core.Interfaces;
+using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Engine.Alarms;
 using Scada.Engine.Aggregation;
 using Scada.Engine.Calculations;
 using Scada.Engine.Control;
 using Scada.Engine.Diagnostics;
+using Scada.Engine.Health;
 using Scada.Engine.History;
 using Scada.Engine.Maintenance;
 using Scada.Engine.Notifications;
@@ -54,10 +57,27 @@ public static partial class EngineServiceCollectionExtensions
         services.AddSingleton<TagDiagnosticsService>();
         services.AddSingleton<ITagDiagnosticsRecorder>(sp => sp.GetRequiredService<TagDiagnosticsService>());
         // 历史反压等待默认 0（非阻塞）：发布方是采集与计算线程，不该为历史落盘让步。
-        services.AddSingleton(sp => new RealtimeBus(
-            TimeSpan.FromMilliseconds(Math.Max(0, sp.GetRequiredService<IOptions<ScadaSettings>>().Value.RealtimeBusHistoryWaitMs)),
-            diagnostics: sp.GetRequiredService<ITagDiagnosticsRecorder>()));
+        // 五个主要队列的容量来自 ScadaSettings；旧项目未配置这些键时由属性默认值保持历史固定值。
+        services.AddSingleton(sp =>
+        {
+            var settings = sp.GetRequiredService<IOptions<ScadaSettings>>().Value;
+            var capacities = new RealtimeBusCapacities(
+                settings.RealtimeBusSubscriberCapacity,
+                settings.RealtimeBusHistoryCapacity,
+                settings.RealtimeBusHistoryGapCapacity,
+                settings.RealtimeBusEdgeJournalCapacity,
+                settings.RealtimeBusHistoryDeferralCapacity);
+            return new RealtimeBus(
+                capacities,
+                TimeSpan.FromMilliseconds(Math.Max(0, settings.RealtimeBusHistoryWaitMs)),
+                diagnostics: sp.GetRequiredService<ITagDiagnosticsRecorder>());
+        });
         services.AddSingleton<IRealtimeBus>(sp => sp.GetRequiredService<RealtimeBus>());
+        // 容量监测：500ms 级检查 80%/95% 水位，并作为健康贡献者把容量告警实时送入 /health 与 /metrics。
+        services.AddSingleton<RealtimeBusCapacityMonitor>(sp => new RealtimeBusCapacityMonitor(
+            sp.GetRequiredService<IRealtimeBus>(),
+            sp.GetRequiredService<ILogger<RealtimeBusCapacityMonitor>>()));
+        services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<RealtimeBusCapacityMonitor>());
         services.AddSingleton<ReportService>();
         return services;
     }
@@ -72,6 +92,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<WatchdogService>());
         services.AddHostedService(sp => sp.GetRequiredService<BackupSchedulerService>());
         services.AddHostedService(sp => sp.GetRequiredService<AlarmWebhookNotifier>());
+        services.AddHostedService(sp => sp.GetRequiredService<CapacityMonitorService>());
         services.AddHostedService(sp => sp.GetRequiredService<SystemWatch>());
         services.AddHostedService(sp => sp.GetRequiredService<AnnunciatorService>());
         services.AddHostedService(sp => sp.GetRequiredService<AlarmRollupService>());
@@ -79,6 +100,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<OeeRollupService>());
         services.AddHostedService(sp => sp.GetRequiredService<SpcMonitorService>());
         services.AddHostedService(sp => sp.GetRequiredService<MomentaryControlService>());
+        services.AddHostedService(sp => sp.GetRequiredService<ControlAuditRecoveryService>());
         services.AddHostedService(sp => sp.GetRequiredService<RecipeService>());
         services.AddHostedService(sp => sp.GetRequiredService<TraceabilityService>());
         services.AddHostedService(sp => sp.GetRequiredService<TraceabilityScannerHost>());
@@ -90,6 +112,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<CalculatedTagEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<AggregationService>());
         services.AddHostedService(sp => sp.GetRequiredService<MaintenanceService>());
+        services.AddHostedService(sp => sp.GetRequiredService<RealtimeBusCapacityMonitor>());
         return services;
     }
 }

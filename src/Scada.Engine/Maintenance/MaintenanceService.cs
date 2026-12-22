@@ -1,14 +1,26 @@
 using System.Data;
+using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Scada.Core.Interfaces;
+using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
+using Scada.Data.Maintenance;
 
 namespace Scada.Engine.Maintenance;
+
+public sealed record MaintenanceStepResult(string Step, bool Ok, string? Error, long DurationMs);
+
+public sealed record MaintenanceRunReport(
+    DateTimeOffset StartedAt,
+    DateTimeOffset FinishedAt,
+    bool Ok,
+    IReadOnlyList<MaintenanceStepResult> Steps,
+    IReadOnlyList<MaintenanceExceptionRecord> Exceptions);
 
 public sealed class MaintenanceService : BackgroundService
 {
@@ -19,6 +31,8 @@ public sealed class MaintenanceService : BackgroundService
     private readonly IDbContextFactory<RuntimeDbContext> _runtimeFactory;
     private readonly IDbContextFactory<ConfigDbContext>? _configFactory;
     private readonly SpaceReclaimService? _reclaim;
+    private readonly DatabaseExceptionLog? _exceptionLog;
+    private readonly MaintenanceStateStore? _stateStore;
 
     public MaintenanceService(
         IOptions<ScadaSettings> settings,
@@ -27,7 +41,9 @@ public sealed class MaintenanceService : BackgroundService
         IDbContextFactory<RuntimeDbContext> runtimeFactory,
         INodeRole? role = null,
         IDbContextFactory<ConfigDbContext>? configFactory = null,
-        SpaceReclaimService? reclaim = null)
+        SpaceReclaimService? reclaim = null,
+        DatabaseExceptionLog? exceptionLog = null,
+        MaintenanceStateStore? stateStore = null)
     {
         _settings = settings.Value;
         _history = history;
@@ -36,6 +52,8 @@ public sealed class MaintenanceService : BackgroundService
         _role = role ?? new StandaloneNodeRole();
         _configFactory = configFactory;
         _reclaim = reclaim;
+        _exceptionLog = exceptionLog;
+        _stateStore = stateStore;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -57,21 +75,75 @@ public sealed class MaintenanceService : BackgroundService
         }
     }
 
-    public async Task RunOnceAsync(CancellationToken cancellationToken)
+    public async Task<MaintenanceRunReport> RunOnceAsync(CancellationToken cancellationToken)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var steps = new List<MaintenanceStepResult>();
+        var exceptions = new List<MaintenanceExceptionRecord>();
+
+        async Task RunStepAsync(string step, Func<CancellationToken, Task> action)
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                await action(cancellationToken);
+                sw.Stop();
+                steps.Add(new MaintenanceStepResult(step, true, null, sw.ElapsedMilliseconds));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                _logger.LogError(ex, "数据库维护步骤 {Step} 失败", step);
+                steps.Add(new MaintenanceStepResult(step, false, ex.Message, sw.ElapsedMilliseconds));
+                if (_exceptionLog is not null)
+                {
+                    var (backupName, backupAt) = LatestBackupPackage();
+                    var record = _exceptionLog.Record(
+                        "数据库维护",
+                        step,
+                        ex,
+                        $"历史目录 {_settings.HistoryRoot}；备份目录 {_settings.BackupRoot}",
+                        MaintenanceRecovery.Guide("数据库维护", step, _settings, backupName, backupAt));
+                    exceptions.Add(record);
+                }
+            }
+        }
+
+        await RunStepAsync("backup-config", BackupConfigAsync);
+        await RunStepAsync("cleanup-backups", _ => { CleanupBackups(); return Task.CompletedTask; });
+        await RunStepAsync("history-retention", async ct =>
+        {
+            var result = await _history.CleanupRetentionWithReportAsync(ct);
+            if (result is not null)
+            {
+                _stateStore?.Update(state => state with { LastRetentionCleanup = result });
+                if (result.FailedFiles.Count > 0)
+                    throw new IOException("部分历史分片清理失败：" + string.Join("、", result.FailedFiles));
+            }
+        });
+        await RunStepAsync("cleanup-alarms", CleanupAlarmEventsAsync);
+        await RunStepAsync("cleanup-operation-logs", CleanupOperationLogsAsync);
+        await RunStepAsync("reclaim-space", ReclaimSpaceAsync);
+
+        return new MaintenanceRunReport(started, DateTimeOffset.UtcNow, steps.All(x => x.Ok), steps, exceptions);
+    }
+
+    private (string? FileName, DateTimeOffset? At) LatestBackupPackage()
     {
         try
         {
-            await BackupConfigAsync(cancellationToken);
-            CleanupBackups();
-            await _history.CleanupRetentionAsync(cancellationToken);
-            await CleanupAlarmEventsAsync(cancellationToken);
-            await CleanupOperationLogsAsync(cancellationToken);
-            await ReclaimSpaceAsync(cancellationToken);
+            if (!Directory.Exists(_settings.BackupRoot)) return (null, null);
+            var latest = new DirectoryInfo(_settings.BackupRoot)
+                .EnumerateFiles("full_*")
+                .OrderByDescending(file => file.LastWriteTimeUtc)
+                .FirstOrDefault();
+            return latest is null ? (null, null) : (latest.Name, new DateTimeOffset(latest.LastWriteTimeUtc, TimeSpan.Zero));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(ex, "数据库维护任务失败");
-        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, null); }
     }
 
     private async Task BackupConfigAsync(CancellationToken cancellationToken)

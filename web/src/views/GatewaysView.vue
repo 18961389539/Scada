@@ -53,6 +53,7 @@
                 <el-tag v-if="row.storage.activePause" size="small" type="danger">{{ $t('gatewaysView.storagePaused') }}</el-tag>
                 <span v-else class="muted">{{ offlineEstimateLabel(row.storage) }}</span>
               </div>
+              <div v-if="row.storage?.backfill && row.storage.backfill.state !== 'Idle'" class="tiny muted" data-test="gateway-backfill-brief">{{ backfillBrief(row.storage.backfill) }}</div>
               <div class="tiny muted" data-test="gateway-inbox-pending">{{ $t('gatewaysView.centerPending', [row.inboxBatches, bytes(row.inboxBytes)]) }}</div>
               <div v-if="row.deadLetterBatches > 0" class="tiny dead-letter" data-test="gateway-dead-letter-count">{{ $t('designReview2.deadLetterCount', [row.deadLetterBatches, bytes(row.deadLetterBytes)]) }}</div>
             </template>
@@ -229,7 +230,75 @@
           </el-table>
         </template>
         <p v-else class="tiny muted">{{ $t('gatewaysView.storageNoPause') }}</p>
+        <template v-if="detail.storage.backfill || detail.storage.uploadBudget">
+          <div class="toolbar" style="margin-top: 14px"><strong>{{ $t('gatewaysView.backfillSection') }}</strong></div>
+          <el-descriptions v-if="detail.storage.backfill" :column="3" border size="small" data-test="gateway-backfill-details">
+            <el-descriptions-item :label="$t('gatewaysView.backfillState')">
+              <el-tag size="small" :type="backfillStateType(detail.storage.backfill.state)">{{ backfillStateLabel(detail.storage.backfill.state) }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.backfillProgress')">
+              {{ $t('gatewaysView.backfillProgressValue', [detail.storage.backfill.recoveredBatches, detail.storage.backfill.totalBatches, bytes(detail.storage.backfill.recoveredBytes), bytes(detail.storage.backfill.totalBytes), percent(detail.storage.backfill.progressRatio)]) }}
+            </el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.backfillRemaining')">
+              {{ $t('gatewaysView.backfillRemainingValue', [detail.storage.backfill.pendingBatches, bytes(detail.storage.backfill.pendingBytes)]) }}
+            </el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.backfillEta')">{{ backfillEtaLabel(detail.storage.backfill) }}</el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.backfillThroughput')">
+              {{ $t('gatewaysView.backfillThroughputValue', [rate(detail.storage.backfill.throughputBytesPerSecond), detail.storage.backfill.throughputBatchesPerSecond.toFixed(1)]) }}
+            </el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.remainingCapacity')">
+              {{ $t('gatewaysView.remainingCapacityValue', [bytes(detail.storage.remainingCapacityBytes ?? 0), bytes(detail.storage.remainingQueueBytes ?? 0), bytes(detail.storage.remainingDiskBytes ?? 0)]) }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <el-descriptions v-if="detail.storage.uploadBudget" :column="3" border size="small" style="margin-top: 8px" data-test="gateway-upload-budget">
+            <el-descriptions-item :label="$t('gatewaysView.uploadBudgetRealtime')">
+              {{ $t('gatewaysView.uploadBudgetRealtimeValue', [detail.storage.uploadBudget.realtimeIntervalMs]) }}
+            </el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.uploadBudgetBackfill')">
+              {{ $t('gatewaysView.uploadBudgetBackfillValue', [detail.storage.uploadBudget.backfillIntervalMs, detail.storage.uploadBudget.effectiveBackfillIntervalMs, budgetBytes(detail.storage.uploadBudget.effectiveBackfillBytesPerSecond)]) }}
+            </el-descriptions-item>
+            <el-descriptions-item :label="$t('gatewaysView.uploadBudgetLoad')">
+              {{ $t('gatewaysView.uploadBudgetLoadValue', [serverLoadLabel(detail.storage.uploadBudget), detail.storage.uploadBudget.centerLoadScore.toFixed(2), detail.storage.uploadBudget.backfillThrottled ? $t('gatewaysView.uploadBudgetLoadThrottled') : '']) }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <div v-if="detail.storage.uploadFlow" class="tiny muted" style="margin-top: 6px" data-test="gateway-upload-lane-flow">
+            {{ $t('gatewaysView.uploadBudgetLaneFlow', [detail.storage.uploadFlow.windowSeconds]) }}
+            · {{ $t('gatewaysView.uploadBudgetLaneFlowValue', [detail.storage.uploadFlow.realtimeBatches, bytes(detail.storage.uploadFlow.realtimeBytes), detail.storage.uploadFlow.backfillBatches, bytes(detail.storage.uploadFlow.backfillBytes)]) }}
+            <span v-if="detail.storage.uploadBudget"> · {{ $t('gatewaysView.uploadBudgetWait', [durationText(detail.storage.uploadBudget.throttledWaitMs)]) }}</span>
+          </div>
+          <div v-if="detail.storage.quarantine" class="tiny muted" style="margin-top: 4px" data-test="gateway-quarantine-summary">
+            {{ $t('gatewaysView.quarantineSummary', [detail.storage.quarantine.openCount, detail.storage.quarantine.totalCount]) }}
+          </div>
+        </template>
       </template>
+      <template v-if="recovery && recoveryGatewayId === detail.id">
+        <div class="toolbar" style="margin-top: 18px">
+          <strong>{{ $t('gatewaysView.recoveryReport') }}</strong>
+          <span class="tiny muted" style="margin-left: 8px">{{ $t('gatewaysView.recoveryReportGenerated', [time(recovery.generatedTs)]) }}</span>
+          <span class="spacer" />
+          <el-button size="small" :loading="recoveryLoading" data-test="gateway-recovery-refresh" @click="loadRecovery(detail.id)">{{ $t('gatewaysView.recoveryRefresh') }}</el-button>
+        </div>
+        <el-alert v-if="recoveryError" :title="recoveryError" type="warning" :closable="false" show-icon data-test="gateway-recovery-error" />
+        <el-descriptions :column="3" border size="small" data-test="gateway-recovery-report">
+          <el-descriptions-item :label="$t('gatewaysView.backfillState')">
+            <el-tag size="small" :type="backfillStateType(recovery.state)">{{ backfillStateLabel(recovery.state) }}</el-tag>
+            <el-tag v-if="recovery.storagePaused" size="small" type="danger" style="margin-left: 4px">{{ $t('gatewaysView.recoveryStoragePaused') }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.backfillRemaining')">{{ $t('gatewaysView.backfillRemainingValue', [recovery.pendingBatches, bytes(recovery.pendingBytes)]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.backfillEta')">
+            <span v-if="recovery.estimatedRecoverySeconds != null">{{ $t('gatewaysView.backfillEtaValue', [durationText(recovery.estimatedRecoverySeconds * 1000)]) }}<span v-if="recovery.estimatedCompletionTs"> · {{ time(recovery.estimatedCompletionTs) }}</span></span>
+            <span v-else>{{ $t('gatewaysView.backfillEtaUnknown') }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.recoveryCenterPending')">{{ $t('gatewaysView.recoveryCenterPendingValue', [recovery.centerPendingBatches, bytes(recovery.centerPendingBytes)]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.recoveryDeadLetters')">{{ $t('gatewaysView.recoveryDeadLettersValue', [recovery.centerDeadLetterBatches, bytes(recovery.centerDeadLetterBytes)]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.recoveryGatewayQuarantine')">{{ $t('gatewaysView.recoveryGatewayQuarantineValue', [recovery.gatewayQuarantineOpen, recovery.gatewayQuarantineTotal]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.recoveryRecent')" :span="3">{{ $t('gatewaysView.recoveryRecentValue', [recovery.recentReceivedBatches, recovery.recentCompletedBatches, recovery.recentDeadLetteredBatches]) }}</el-descriptions-item>
+        </el-descriptions>
+        <ul v-if="recovery.notes.length" class="tiny muted replay-notes" data-test="gateway-recovery-notes">
+          <li v-for="note in recovery.notes" :key="note">{{ note }}</li>
+        </ul>
+      </template>
+      <p v-else-if="recoveryError && detail.storage" class="tiny muted" data-test="gateway-recovery-error">{{ recoveryError }}</p>
       <div class="toolbar" style="margin-top: 18px">
         <strong>{{ $t('gatewaysView.batchesSection') }}</strong>
         <span class="tiny muted" style="margin-left: 8px">{{ $t('gatewaysView.batchesHint') }}</span>
@@ -355,7 +424,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { gatewayApi, type GatewayInfo, type GatewayDevice, type GatewayDeadLetter, type GatewayDeadLetterPreview, type GatewayImpactInfo, type GatewayStorageReport, type GatewayBatchTrace, type GatewayHostHealth, type GatewayKeyRotationInfo } from '../api/gateways'
+import { gatewayApi, type GatewayBackfillProgress, type GatewayInfo, type GatewayDevice, type GatewayDeadLetter, type GatewayDeadLetterPreview, type GatewayImpactInfo, type GatewayRecoveryReport, type GatewayStorageReport, type GatewayUploadBudgetStatus, type GatewayBatchTrace, type GatewayHostHealth, type GatewayKeyRotationInfo } from '../api/gateways'
 import { errorMessage } from '../api/http'
 import { downloadBlob, formatTime } from '../utils'
 import GatewayAssignmentDialog from '../components/GatewayAssignmentDialog.vue'
@@ -367,6 +436,8 @@ import { tr } from '../i18n'
 const route = useRoute(), router = useRouter(), centreUrl = `${location.origin}/`
 const rows = ref<GatewayInfo[]>([]), assigned = ref<GatewayDevice[]>([]), assignedGatewayId = ref<number | null>(null)
 const batches = ref<GatewayBatchTrace[]>([]), batchesGatewayId = ref<number | null>(null), batchLoading = ref(false), batchError = ref('')
+const recovery = ref<GatewayRecoveryReport | null>(null), recoveryGatewayId = ref<number | null>(null), recoveryLoading = ref(false), recoveryError = ref('')
+let recoverySeq = 0
 const keyword = ref(''), autoRefresh = ref(true)
 const loading = ref(false), deviceLoading = ref(false), busy = ref(false)
 const readError = ref(''), deviceError = ref(''), actionError = ref(''), copyError = ref(''), mutationError = ref(''), lastRead = ref(0)
@@ -494,6 +565,29 @@ function pauseReasonLabel(reason: string): string {
   return reason === 'queue_full' ? tr('gatewaysView.pauseReasonQueueFull')
     : reason === 'storage_error' ? tr('gatewaysView.pauseReasonStorageError') : reason
 }
+function backfillStateLabel(state: GatewayBackfillProgress['state']): string {
+  return state === 'Recovering' ? tr('gatewaysView.backfillStateRecovering')
+    : state === 'Completed' ? tr('gatewaysView.backfillStateCompleted')
+    : state === 'Waiting' ? tr('gatewaysView.backfillStateWaiting') : tr('gatewaysView.backfillStateIdle')
+}
+function backfillStateType(state: GatewayBackfillProgress['state']): 'success' | 'warning' | 'info' | undefined {
+  return state === 'Recovering' ? undefined : state === 'Completed' ? 'success' : state === 'Waiting' ? 'warning' : 'info'
+}
+function backfillEtaLabel(progress: GatewayBackfillProgress): string {
+  return progress.remainingSeconds == null ? tr('gatewaysView.backfillEtaUnknown')
+    : tr('gatewaysView.backfillEtaValue', [durationText(progress.remainingSeconds * 1000)])
+}
+function backfillBrief(progress: GatewayBackfillProgress): string {
+  const eta = progress.remainingSeconds == null ? tr('gatewaysView.backfillEtaUnknown') : durationText(progress.remainingSeconds * 1000)
+  if (progress.state === 'Recovering') return tr('gatewaysView.backfillBriefRecovering', [percent(progress.progressRatio), progress.pendingBatches, bytes(progress.pendingBytes), eta])
+  if (progress.state === 'Completed') return tr('gatewaysView.backfillBriefCompleted', [progress.recoveredBatches])
+  return tr('gatewaysView.backfillBriefWaiting', [progress.pendingBatches, bytes(progress.pendingBytes), eta])
+}
+function serverLoadLabel(budget: GatewayUploadBudgetStatus): string {
+  return budget.centerLoadLevel === 'Overloaded' ? tr('gatewaysView.serverLoadOverloaded')
+    : budget.centerLoadLevel === 'Busy' ? tr('gatewaysView.serverLoadBusy') : tr('gatewaysView.serverLoadNormal')
+}
+function budgetBytes(value: number): string { return value > 0 ? bytes(value) : tr('gatewaysView.uploadBudgetBytesUnlimited') }
 function batchStateLabel(trace: GatewayBatchTrace): string {
   return trace.historyCompletedTs != null ? tr('gatewaysView.batchStateCompleted')
     : trace.deadLetteredTs != null ? tr('gatewaysView.batchStateDeadLetter')
@@ -502,6 +596,19 @@ function batchStateLabel(trace: GatewayBatchTrace): string {
 function batchStateType(trace: GatewayBatchTrace): 'success' | 'danger' | 'warning' | 'info' {
   return trace.historyCompletedTs != null ? 'success' : trace.deadLetteredTs != null ? 'danger' : trace.failure ? 'warning' : 'info'
 }
+async function loadRecovery(id: number, signal?: AbortSignal): Promise<void> {
+  const seq = ++recoverySeq
+  recoveryLoading.value = true; recoveryError.value = ''
+  try {
+    const report = await gatewayApi.recoveryReport(id, signal)
+    if (alive && seq === recoverySeq) { recovery.value = report; recoveryGatewayId.value = id; recoveryError.value = '' }
+  } catch (e) {
+    if (alive && seq === recoverySeq) {
+      recovery.value = null; recoveryGatewayId.value = null
+      recoveryError.value = errorMessage(e, tr('gatewaysView.recoveryReportFailed'))
+    }
+  } finally { if (alive && seq === recoverySeq) recoveryLoading.value = false }
+}
 async function refresh(force = false, background = false): Promise<void> {
   if (!alive || busy.value && !force) return
   const current = ++generation; controller?.abort(); const request = controller = new AbortController()
@@ -509,14 +616,17 @@ async function refresh(force = false, background = false): Promise<void> {
   const started = Date.now(), selected = detailId.value
   if (selected !== assignedGatewayId.value) { assigned.value = []; assignedGatewayId.value = null; deviceError.value = ''; deviceReadAt.value = 0 }
   if (selected !== batchesGatewayId.value) { batches.value = []; batchesGatewayId.value = null; batchError.value = '' }
-  if (selected && !background) { deviceLoading.value = true; batchLoading.value = true }
-  // 网关列表、设备明细与批次三阶段各自结算：任何一边失败都不影响另一边已经拿到的结果。
+  if (selected !== recoveryGatewayId.value) { recovery.value = null; recoveryGatewayId.value = null; recoveryError.value = '' }
+  if (selected && !background) { deviceLoading.value = true; batchLoading.value = true; recoveryLoading.value = true }
+  // 网关列表、设备明细、批次与恢复报告各自结算：任何一边失败都不影响另一边已经拿到的结果。
   const listTask = gatewayApi.list(request.signal).then(list => ({ ok: true as const, list }), error => ({ ok: false as const, error }))
   const deviceTask = selected == null ? Promise.resolve(null) : gatewayApi.devices(selected, request.signal)
     .then(devices => ({ ok: true as const, devices }), error => ({ ok: false as const, error }))
   const batchTask = selected == null ? Promise.resolve(null) : gatewayApi.batches(selected, 50, request.signal)
     .then(items => ({ ok: true as const, items }), error => ({ ok: false as const, error }))
-  const [listResult, deviceResult, batchResult] = await Promise.all([listTask, deviceTask, batchTask])
+  const recoveryTask = selected == null ? Promise.resolve(null) : gatewayApi.recoveryReport(selected, request.signal)
+    .then(report => ({ ok: true as const, report }), error => ({ ok: false as const, error }))
+  const [listResult, deviceResult, batchResult, recoveryResult] = await Promise.all([listTask, deviceTask, batchTask, recoveryTask])
   if (!alive || current !== generation) return
   if (listResult.ok) {
     rows.value = listResult.list; readError.value = ''; lastRead.value = Date.now(); refreshedAt = Date.now()
@@ -536,9 +646,13 @@ async function refresh(force = false, background = false): Promise<void> {
     if (batchResult.ok) { batches.value = batchResult.items; batchesGatewayId.value = selected; batchError.value = '' }
     else if (!request.signal.aborted) { batchError.value = errorMessage(batchResult.error, tr('gatewaysView.batchReadFailed')); batchesGatewayId.value = null }
   }
-  if (!background) { loading.value = false; deviceLoading.value = false; batchLoading.value = false }
+  if (recoveryResult && selected === detailId.value) {
+    if (recoveryResult.ok) { recovery.value = recoveryResult.report; recoveryGatewayId.value = selected; recoveryError.value = '' }
+    else if (!request.signal.aborted) { recovery.value = null; recoveryGatewayId.value = null; recoveryError.value = errorMessage(recoveryResult.error, tr('gatewaysView.recoveryReportFailed')) }
+  }
+  if (!background) { loading.value = false; deviceLoading.value = false; batchLoading.value = false; recoveryLoading.value = false }
 }
-function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; deviceLoading.value = false; batchLoading.value = false; mutationError.value = '' }
+function begin(): void { busy.value = true; generation++; controller?.abort(); loading.value = false; deviceLoading.value = false; batchLoading.value = false; recoveryLoading.value = false; mutationError.value = '' }
 function openCreate(): void { editing.value = null; name.value = ''; mutationError.value = ''; editVisible.value = true }
 function openEdit(gateway: GatewayInfo): void { editing.value = { ...gateway }; name.value = gateway.name; mutationError.value = ''; editVisible.value = true }
 function uncertain(e: unknown): string { return tr('gatewaysView.refreshVerifyActualStateWill', [errorMessage(e)]) }

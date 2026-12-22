@@ -4,6 +4,7 @@ using Scada.Core.Models;
 using Scada.Data;
 using Scada.Data.Auditing;
 using Scada.Engine.Alarms;
+using Scada.Engine.Control;
 using Scada.Engine.Notifications;
 using Scada.Server.Services;
 
@@ -195,12 +196,12 @@ public sealed class ControlHealthProbe(IDbContextFactory<RuntimeDbContext> runti
     }
 }
 
-// 审计：未投递记录、损坏/隔离记录、连续投递失败。
-public sealed class AuditHealthProbe(AuditOutboxHealthState state) : ISystemHealthProbe
+// 审计：配置审计未投递记录、损坏/隔离记录、连续投递失败；控制审计持久化补偿队列积压。
+public sealed class AuditHealthProbe(AuditOutboxHealthState state, ControlAuditService? controlAudit = null) : ISystemHealthProbe
 {
     public string Module => "audit";
 
-    public Task<SystemHealthModule> CollectAsync(SystemHealthProbeContext context, CancellationToken cancellationToken)
+    public async Task<SystemHealthModule> CollectAsync(SystemHealthProbeContext context, CancellationToken cancellationToken)
     {
         var detail = context.DetailPath("/system?tab=logs", "/overview");
         var snapshot = state.Snapshot();
@@ -218,6 +219,18 @@ public sealed class AuditHealthProbe(AuditOutboxHealthState state) : ISystemHeal
             HealthProbe.Metric("oldestPendingAgeSeconds", SystemHealthMetricKinds.Seconds, oldestPendingAge),
             HealthProbe.Metric("lastSuccessAt", SystemHealthMetricKinds.Timestamp, snapshot.LastSuccessTs > 0 ? snapshot.LastSuccessTs : null)
         };
+        if (controlAudit is not null)
+        {
+            var backlog = await controlAudit.GetBacklogAsync(cancellationToken);
+            var controlOldestAge = backlog.OldestPendingTs > 0 ? Math.Max(0, (now - backlog.OldestPendingTs) / 1000d) : (double?)null;
+            metrics.Add(HealthProbe.Metric("controlAuditPendingRecords", SystemHealthMetricKinds.Number, backlog.PendingCount,
+                level: backlog.PendingCount > 0 ? SystemHealthSeverities.Warning : null));
+            metrics.Add(HealthProbe.Metric("controlAuditOldestPendingAt", SystemHealthMetricKinds.Timestamp,
+                backlog.OldestPendingTs > 0 ? backlog.OldestPendingTs : null));
+            metrics.Add(HealthProbe.Metric("controlAuditOldestPendingAgeSeconds", SystemHealthMetricKinds.Seconds, controlOldestAge));
+            metrics.Add(HealthProbe.Metric("controlAuditCorruptRecords", SystemHealthMetricKinds.Number, backlog.CorruptCount,
+                level: backlog.CorruptCount > 0 ? SystemHealthSeverities.Warning : null));
+        }
         var issues = new List<SystemHealthIssue>();
         if (snapshot.ConsecutiveFailures > 0)
         {
@@ -241,7 +254,7 @@ public sealed class AuditHealthProbe(AuditOutboxHealthState state) : ISystemHeal
                 SystemHealthIssueTexts.AuditDeadLettersImpact, SystemHealthIssueTexts.AuditDeadLettersSuggestion,
                 detail, now));
         }
-        return Task.FromResult(HealthProbe.Result(Module, detail, metrics, issues));
+        return HealthProbe.Result(Module, detail, metrics, issues);
     }
 }
 

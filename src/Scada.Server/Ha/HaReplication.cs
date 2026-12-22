@@ -520,6 +520,9 @@ public sealed class HaHistoryLagMonitor(string subject = "历史复制")
     {
         if (log is null || behind <= 0) return;
         var from = lastSyncTs > 0 ? lastSyncTs : now;
-        log.Record(HistoryGapKind.Rejected, from, now, detail: $"主备接管时历史未同步尾段 {behind} 行（{reason}）");
+        // 接管时未同步的尾段是实际丢失样本；开始时间取最后同步水位，属于估算范围。
+        log.Record(HistoryGapKind.SampleRejected, from, now,
+            detail: $"主备接管时历史未同步尾段 {behind} 行（{reason}）", count: behind,
+            eventId: $"ha-promotion:{now}", rangeConfidence: HistoryGapRangeConfidence.Estimated);
     }
 }

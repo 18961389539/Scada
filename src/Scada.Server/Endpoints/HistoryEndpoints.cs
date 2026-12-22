@@ -24,6 +24,9 @@ public static class HistoryEndpoints
             string? from,
             string? to,
             string? resolution,
+            int? maxPoints,
+            int? pixelWidth,
+            bool? exact,
             HttpContext http,
             HistoryQueryService queryService,
             CancellationToken cancellationToken) =>
@@ -60,12 +63,14 @@ public static class HistoryEndpoints
                 {
                     return EndpointHelpers.BadRequest("原始数据查询区间不能超过 6 小时，请缩小框选范围");
                 }
-                var raw = await queryService.QueryRawExactResultAsync(ids, fromMs, toMs, cancellationToken);
+                var rawLimit = exact == true ? Math.Max(1, queryService.QueryMaxReadPoints) : 0;
+                var raw = await queryService.QueryRawExactResultAsync(ids, fromMs, toMs, cancellationToken, rawLimit);
                 return Results.Ok(new HistoryRangeResponse(raw.Resolution.ToString(), raw.Downsampled, raw.PointLimit, raw.Series, raw.Gaps ?? [], raw.Holds ?? []));
             }
 
+            // 返回点数由服务端按时间跨度 + 绘图区像素宽度决定（单曲线默认 ≤ 5000 点，显式 maxPoints 按总预算解释）。
             var result = await queryService.QueryAsync(
-                ids, fromMs, toMs, cancellationToken, HistoryDownsampler.DefaultMaxPoints);
+                ids, fromMs, toMs, cancellationToken, maxPoints ?? 0, pixelWidth ?? 0);
             return Results.Ok(new HistoryRangeResponse(result.Resolution.ToString(), result.Downsampled, result.PointLimit, result.Series, result.Gaps ?? [], result.Holds ?? []));
         }).Produces<HistoryRangeResponse>(StatusCodes.Status200OK)
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,

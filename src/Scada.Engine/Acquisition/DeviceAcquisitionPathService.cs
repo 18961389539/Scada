@@ -306,13 +306,13 @@ public sealed class DeviceAcquisitionPathService(
         });
     }
 
-    private string ActiveHealthDetail(Device device, long now)
+    private string ActiveHealthDetail(Device device, long now, int throttleFactor = 1)
     {
         var physical = config.TagsOfDevice(device.Id).Where(x => x.Kind == TagKind.Physical).ToList();
         if (physical.Count == 0) return "（未配置物理测点）";
         var good = 0;
         long? lastGoodTs = null;
-        var staleMs = StaleMs(device);
+        var staleMs = StaleMs(device, throttleFactor);
         foreach (var tag in physical)
         {
             var value = cache.Get(tag.Id);
@@ -527,6 +527,9 @@ public sealed class DeviceAcquisitionPathService(
             return;
 
         var decisions = new List<(Device Device, DeviceAcquisitionState State, (int PathId, string Reason)? Next)>();
+        // 慢设备隔离降速期间实际采集周期被拉长：路径健康陈旧阈值同步放宽，
+        // 避免把“采集器主动限速”误判为线路离线而触发无谓的备路径切换。
+        var throttleFactors = CollectorThrottleFactors();
         foreach (var device in members)
         {
             var state = await LoadStateAsync(runtime, device, now, ct);
@@ -534,14 +537,15 @@ public sealed class DeviceAcquisitionPathService(
             state.ActivePathId = current;
             state.ActivePath = current == DeviceAcquisitionRules.PrimaryPathId ? AcquisitionPathKind.Primary : AcquisitionPathKind.Standby;
             _active[device.Id] = current;
-            var activeHealthy = IsRouteHealthy(device, now);
+            var throttle = throttleFactors.GetValueOrDefault(device.Id, 1);
+            var activeHealthy = IsRouteHealthy(device, now, throttle);
             if (current != DeviceAcquisitionRules.PrimaryPathId)
                 RequestProbe(device, DeviceAcquisitionRules.PrimaryPathId, ct);
             var nextId = DeviceAcquisitionRules.NextFailoverPathId(device, current, localCollectionEnabled);
             if (nextId is int candidate) RequestProbe(device, candidate, ct);
             var primaryHealthy = current == DeviceAcquisitionRules.PrimaryPathId ? activeHealthy : IsProbedHealthy(device.Id, DeviceAcquisitionRules.PrimaryPathId, now);
             var next = Evaluate(device, state, activeHealthy, primaryHealthy, now, localCollectionEnabled,
-                pathId => IsProbedUnhealthy(device.Id, pathId, now), ActiveHealthDetail(device, now));
+                pathId => IsProbedUnhealthy(device.Id, pathId, now), ActiveHealthDetail(device, now, throttle));
             decisions.Add((device, state, next));
         }
 
@@ -614,14 +618,32 @@ public sealed class DeviceAcquisitionPathService(
 
     internal static int StaleMs(Device device) => Math.Max(device.PollIntervalMs * 3, 3_000);
 
+    // 隔离降速中的设备实际采集周期按倍数拉长，健康判定阈值同步放大。
+    internal static int StaleMs(Device device, int throttleFactor)
+    {
+        var baseline = StaleMs(device);
+        var factor = Math.Clamp(throttleFactor, 1, 16);
+        return factor <= 1 ? baseline : baseline * factor;
+    }
+
+    private Dictionary<int, int> CollectorThrottleFactors()
+    {
+        var statuses = (services?.GetService(typeof(ILocalCollector)) as ILocalCollector)?.GetStatuses();
+        if (statuses is null || statuses.Count == 0) return [];
+        var map = new Dictionary<int, int>();
+        foreach (var status in statuses)
+            if (status.ThrottleFactor > 1) map[status.DeviceId] = Math.Clamp(status.ThrottleFactor, 1, 16);
+        return map;
+    }
+
     internal static bool IsSampleHealthy(int physicalCount, int goodCount) =>
         physicalCount > 0 && goodCount * 2 >= physicalCount;
 
-    private bool IsRouteHealthy(Device device, long now)
+    private bool IsRouteHealthy(Device device, long now, int throttleFactor = 1)
     {
         var physical = config.TagsOfDevice(device.Id).Where(x => x.Kind == TagKind.Physical).ToList();
         if (physical.Count == 0) return false;
-        var staleMs = StaleMs(device);
+        var staleMs = StaleMs(device, throttleFactor);
         var healthy = 0;
         foreach (var tag in physical)
         {

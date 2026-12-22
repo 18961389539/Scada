@@ -1,0 +1,75 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "targetTemp",
+          "name": "目标温度设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标温度设定",
+          "unit": "℃",
+          "min": 0,
+          "max": 100,
+          "defaultValue": 60
+        },
+        {
+          "key": "targetVoltage",
+          "name": "目标电压设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标电压设定",
+          "unit": "V",
+          "min": 0,
+          "max": 250,
+          "defaultValue": 220
+        }
+      ],
+      "recipes": [
+        {
+          "name": "常温老化",
+          "description": "40 ℃ 常温老化",
+          "values": [
+            {
+              "key": "targetTemp",
+              "value": 40
+            },
+            {
+              "key": "targetVoltage",
+              "value": 220
+            }
+          ]
+        },
+        {
+          "name": "高温老化",
+          "description": "75 ℃ 高温老化",
+          "values": [
+            {
+              "key": "targetTemp",
+              "value": 75
+            },
+            {
+              "key": "targetVoltage",
+              "value": 220
+            }
+          ]
+        },
+        {
+          "name": "加速老化",
+          "description": "85 ℃ 加速老化",
+          "values": [
+            {
+              "key": "targetTemp",
+              "value": 85
+            },
+            {
+              "key": "targetVoltage",
+              "value": 250
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

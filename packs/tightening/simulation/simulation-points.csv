@@ -1,0 +1,10 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}扭矩,0,N·m,0,100,false,核心拧紧指标
+{{tagPrefix}}角度,2,°,0,720,false,拧紧角度
+{{tagPrefix}}转速,4,rpm,0,2000,false,工具转速
+{{tagPrefix}}拧紧时间,6,ms,0,10000,false,节拍
+{{tagPrefix}}圈数,8,圈,0,20,false,螺纹圈数
+{{tagPrefix}}判定结果,10,,0,1,false,1=合格
+{{tagPrefix}}二次拧紧次数,12,次,0,10,false,返修追溯
+{{tagPrefix}}目标扭矩设定,14,N·m,0,80,true,配方可写
+{{tagPrefix}}目标角度设定,16,°,0,360,true,配方可写

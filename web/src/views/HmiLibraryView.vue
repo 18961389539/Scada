@@ -225,6 +225,7 @@
       <el-tag v-for="p in placeholders" :key="p.tagId" closable size="small" :data-test="`placeholder-${p.key}`" @close="removePlaceholder(p)">{{ p.key }}</el-tag>
       <el-input v-model="newPlaceholder" size="small" style="width: 140px" :placeholder="$t('hmiLibraryView.newPlaceholder')" data-test="placeholder-new" @keyup.enter="addPlaceholder()" />
       <el-button size="small" @click="addPlaceholder()">{{ $t('hmiLibraryView.add') }}</el-button>
+      <el-checkbox v-model="syncAfterSave" size="small" :disabled="editSaving" data-test="library-template-sync">{{ $t('designerEfficiency.syncInstancesOnSave') }}</el-checkbox>
       <span class="tiny muted">{{ $t('hmiTemplateEditing.bindingHint') }}</span>
     </div>
     <ScreenDesignerView v-if="editVisible && editDoc" :key="editKey" embedded :model-value="editDoc" :binding-tags="placeholderTags" :disabled="editSaving" @update:model-value="d => (editDoc = d)" @save="saveTemplate()" />
@@ -555,7 +556,7 @@ async function remove(row: LibraryItem): Promise<void> {
 
 // IDs are allocated once, never reused: removing a placeholder must not retarget bindings or undo history.
 const editVisible = ref(false), editSaving = ref(false), editError = ref(''), editing = ref<LibraryItem | null>(null), editDoc = ref<ScreenDocument | null>(null), editKey = ref(0)
-const placeholders = ref<TemplatePlaceholder[]>([]), newPlaceholder = ref(''), editBaseline = ref('')
+const placeholders = ref<TemplatePlaceholder[]>([]), newPlaceholder = ref(''), editBaseline = ref(''), syncAfterSave = ref(true)
 let nextPlaceholderId = -1
 const allocatePlaceholder = (key: string): TemplatePlaceholder => ({ key, tagId: nextPlaceholderId-- })
 const placeholderTags = computed<Tag[]>(() => placeholders.value.map(p => ({
@@ -591,7 +592,7 @@ function editTemplate(row: LibraryItem): void {
   const bindings = row.placeholders.map(allocatePlaceholder)
   try {
     const doc = templateToEditor(JSON.parse(JSON.stringify(row.document)) as ScreenDocument, bindings)
-    editing.value = row; placeholders.value = bindings; newPlaceholder.value = ''; actionError.value = ''
+    editing.value = row; placeholders.value = bindings; newPlaceholder.value = ''; actionError.value = ''; syncAfterSave.value = true
     editError.value = ''; editDoc.value = doc; editKey.value++
     editBaseline.value = editSnapshot()
     editVisible.value = true
@@ -616,6 +617,12 @@ async function saveTemplate(): Promise<void> {
     const width = Math.max(16, ...nodes.map(n => n.x + n.width)), height = Math.max(16, ...nodes.map(n => n.y + n.height))
     const r = await hmiLibraryApi.update(row.id, { ...toInput(row), placeholders: placeholders.value.map(p => p.key), width, height, revision: row.revision, document: { ...converted, nodes } })
     ElMessage.success(r.usedBy.length ? tr('hmiTemplateEditing.savedAffected', [r.usedBy.join('、')]) : tr('hmiLibraryView.saved'))
+    if (syncAfterSave.value) {
+      try {
+        const synced = await hmiLibraryApi.syncInstances(row.id)
+        if (synced.instanceCount > 0) ElMessage.success(tr('designerEfficiency.syncedInstances', [synced.screens.length, synced.instanceCount]))
+      } catch (error) { actionError.value = errorMessage(error, tr('designerEfficiency.syncInstancesFailed')) }
+    }
     editBaseline.value = ''
     editVisible.value = false
     try { await library.reload() } catch (error) { actionError.value = errorMessage(error, tr('hmiLibraryView.listFailed')) }

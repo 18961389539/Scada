@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Xunit.Sdk;
@@ -18,13 +20,16 @@ public sealed record EnduranceGate(string Name, string Target, string Actual, bo
 public sealed class EnduranceMonitor : IDisposable
 {
     private readonly EnduranceProfile _profile;
+    private readonly EnduranceReportStore _reportStore;
+    private readonly DateTime _startedAtUtc = DateTime.UtcNow;
     private readonly Process _process = Process.GetCurrentProcess();
     private readonly TimeSpan _startCpu;
     private readonly long _startWorkingSet;
     private readonly long _startTimestamp = Stopwatch.GetTimestamp();
     private readonly object _gate = new();
     private readonly List<EnduranceSample> _samples = [];
-    private readonly List<double> _latencies = [];
+    // 每个延迟指标独立统计：全周期蓄水池抽样 + 最近 5 分钟滚动窗口 + 每小时趋势，均为固定内存。
+    private readonly ConcurrentDictionary<EnduranceLatencyMetric, LatencyTracker> _latencyTrackers = new();
     private readonly List<string> _exceptions = [];
     private readonly List<string> _faultsInjected = [];
     private readonly List<string> _faultsTraced = [];
@@ -33,19 +38,37 @@ public sealed class EnduranceMonitor : IDisposable
     private readonly CancellationTokenSource _samplingStop = new();
     private readonly Task _samplingTask;
     private readonly TimeSpan _sampleInterval;
+    private readonly TimeSpan? _progressInterval;
+    private long _nextProgressAtMs;
     private long _lastBeatTimestamp = Stopwatch.GetTimestamp();
     private int _deadlockCount;
     private bool _finished;
 
-    public EnduranceMonitor(string testName, EnduranceProfile profile)
+    public EnduranceMonitor(string testName, EnduranceProfile profile, EnduranceReportStore? reportStore = null)
     {
         TestName = testName;
         _profile = profile;
+        _reportStore = reportStore ?? EnduranceReportStore.ResolveForEnvironment(profile);
+        // 统一基准口径：每个场景报告都带上档位规模、固定负载参数与负载指纹，跨版本对比前先核对指纹。
+        _counters["负载指纹"] = profile.WorkloadFingerprint;
+        _counters["基准规模"] = $"{profile.Devices}设备/{profile.EffectiveTagCount}测点/{profile.WebClients}实时客户端/{profile.Duration.TotalHours:0.##}h";
+        _counters["采集周期分布"] = profile.PollIntervalSummary;
+        _counters["历史存储比例 %"] = profile.HistoryStoragePercent.ToString(CultureInfo.InvariantCulture);
+        _counters["测点变化率 %"] = profile.ChangeRatePercent.ToString(CultureInfo.InvariantCulture);
+        _counters["初始历史库行数"] = profile.HistoryDatabaseInitialRows.ToString(CultureInfo.InvariantCulture);
+        _counters["模拟网络延迟 ms"] = profile.NetworkLatencyMs.ToString(CultureInfo.InvariantCulture);
+        // 正式验收下报告目录不可写/缺少提交编号时立即失败；普通开发运行仅记录告警。
+        _reportStore.BeginScenario(testName);
         _process.Refresh();
         _startCpu = _process.TotalProcessorTime;
         _startWorkingSet = _process.WorkingSet64;
         // 长时运行按半小时级采样即可覆盖 24h 窗口；短测按 250ms 采样以观察稳态。
         _sampleInterval = profile.Duration.TotalSeconds >= 3_600 ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(250);
+        // 长时/正式验收运行每 5 分钟落盘一次阶段性指标快照，进程意外中断时仍保留最后一份数据。
+        _progressInterval = EnduranceReport.ReportDirectory is not null && profile.Duration >= TimeSpan.FromMinutes(5)
+            ? TimeSpan.FromMinutes(5)
+            : null;
+        _nextProgressAtMs = _progressInterval is null ? long.MaxValue : (long)_progressInterval.Value.TotalMilliseconds;
         _samplingTask = Task.Run(SampleLoopAsync);
     }
 
@@ -90,15 +113,16 @@ public sealed class EnduranceMonitor : IDisposable
         lock (_gate) _exceptions.Add($"{context}: {ex.GetType().Name}: {ex.Message}");
     }
 
-    public void RecordLatency(double milliseconds)
+    /// <summary>
+    /// 按指标分类记录一个毫秒延迟。每个分类独立使用标准蓄水池抽样（Algorithm R）保存全周期分布，
+    /// 并以固定内存直方图维护最近 5 分钟与每小时趋势；不再用“随机槽位覆盖”导致早期样本被指数级遗忘。
+    /// </summary>
+    public void RecordLatency(EnduranceLatencyMetric metric, double milliseconds)
     {
         if (!double.IsFinite(milliseconds) || milliseconds < 0) return;
-        lock (_gate)
-        {
-            const int capacity = 200_000;
-            if (_latencies.Count < capacity) _latencies.Add(milliseconds);
-            else _latencies[(int)(Random.Shared.NextInt64(capacity))] = milliseconds;
-        }
+        var tracker = _latencyTrackers.GetOrAdd(metric, m => new LatencyTracker(seed: 20261222 + (int)m * 7919));
+        var nowMs = (long)Stopwatch.GetElapsedTime(_startTimestamp).TotalMilliseconds;
+        tracker.Record(milliseconds, nowMs);
     }
 
     public void FaultInjected(string name)
@@ -133,8 +157,6 @@ public sealed class EnduranceMonitor : IDisposable
         var endWorkingSet = _process.WorkingSet64;
 
         List<EnduranceSample> samples;
-        double p95;
-        int latencyCount;
         int injected, traced;
         int deadlock;
         List<string> exceptions;
@@ -143,8 +165,6 @@ public sealed class EnduranceMonitor : IDisposable
         lock (_gate)
         {
             samples = [.. _samples];
-            p95 = Percentile(_latencies, 0.95);
-            latencyCount = _latencies.Count;
             injected = _faultsInjected.Count;
             traced = _faultsTraced.Count;
             deadlock = _deadlockCount;
@@ -153,40 +173,131 @@ public sealed class EnduranceMonitor : IDisposable
             counters = new Dictionary<string, string>(_counters, StringComparer.Ordinal);
         }
 
+        var latencyNowMs = (long)Stopwatch.GetElapsedTime(_startTimestamp).TotalMilliseconds;
+        var latencyReports = new List<LatencyMetricReport>();
+        var latencySnapshots = new Dictionary<EnduranceLatencyMetric, LatencySnapshot>();
+        // 端到端（页面实时延迟）目标按档位基准 300/500/1000ms，其余指标沿用统一目录目标。
+        var endToEndTargetMs = _profile.PageRealtimeP95LimitMs;
+        var endToEndTargetText = string.Create(CultureInfo.InvariantCulture, $"P95 < {endToEndTargetMs:F0} ms（{_profile.Name}档页面实时延迟基准）");
+        foreach (var metric in EnduranceLatencyCatalog.ReportOrder)
+        {
+            if (!_latencyTrackers.TryGetValue(metric, out var tracker)) continue;
+            var snapshot = tracker.Snapshot(latencyNowMs);
+            if (!snapshot.Full.HasSamples) continue;
+            latencySnapshots[metric] = snapshot;
+            latencyReports.Add(new LatencyMetricReport(
+                EnduranceLatencyCatalog.Name(metric),
+                EnduranceLatencyCatalog.Scope(metric),
+                metric == EnduranceLatencyMetric.EndToEnd ? endToEndTargetText : EnduranceLatencyCatalog.TargetText(metric),
+                snapshot.Full,
+                snapshot.Last5Minutes,
+                snapshot.Hourly));
+        }
+
         var peakWorkingSet = samples.Count == 0 ? endWorkingSet : samples.Max(x => x.WorkingSetBytes);
         peakWorkingSet = Math.Max(peakWorkingSet, endWorkingSet);
         var maxThreads = samples.Count == 0 ? _process.Threads.Count : samples.Max(x => x.ThreadCount);
         var (growthRatio, growthWindow) = ComputeSteadyStateGrowth(samples, elapsedMs);
 
+        var cpuLimit = _profile.FullAcceptance ? _profile.CpuPercentLimit : 85d;
         var gates = new List<EnduranceGate>
         {
-            new("进程异常退出", "0 次", $"{(_process.HasExited ? 1 : 0) + exceptions.Count} 次（未处理异常/异常等待 {exceptions.Count}）",
-                !_process.HasExited && (!requireZeroExceptions || exceptions.Count == 0)),
+            new("未处理异常", "0 次", $"{exceptions.Count} 次", !requireZeroExceptions || exceptions.Count == 0),
+            new("进程崩溃", "0 次", _process.HasExited ? "1 次" : "0 次", !_process.HasExited),
             new("非预期数据丢失", "0 条", $"{unexpectedDataLoss} 条", unexpectedDataLoss == 0),
             new("非预期重复控制", "0 次", $"{duplicateControl} 次", duplicateControl == 0),
             new("线程死锁", "0 次", $"{deadlock} 次", deadlock == 0),
-            new("稳态内存增长", _profile.FullAcceptance ? "≤ 10%" : "仅记录（冒烟档运行过短，不判定稳态）",
+            new("稳态内存增长", _profile.FullAcceptance ? "≤ 10%" : "仅记录（非正式验收运行，不判定稳态）",
                 $"{growthRatio * 100:F2}%（{growthWindow}，峰值 {peakWorkingSet / 1024d / 1024d:F1} MB）",
-                _profile.FullAcceptance ? growthRatio <= 0.10 : true),
-            new("正常负载 CPU", _profile.FullAcceptance ? "平均 < 60%" : "平均 < 85%（冒烟档宽松阈值，仅供回归）",
+                _profile.FullAcceptance ? growthRatio <= EnduranceBaseline.MaxSteadyMemoryGrowth : true),
+            new("平均 CPU",
+                _profile.FullAcceptance
+                    ? string.Create(CultureInfo.InvariantCulture, $"平均 < {cpuLimit:F0}%（{_profile.Name}档基准）")
+                    : string.Create(CultureInfo.InvariantCulture, $"平均 < {cpuLimit:F0}%（非正式验收宽松阈值，仅供调试/回归）"),
                 $"{cpuPercent:F2}%（{Environment.ProcessorCount} 逻辑核）",
-                _profile.FullAcceptance ? cpuPercent < 60 : cpuPercent < 85),
+                cpuPercent < cpuLimit),
             new("关键异常可追踪", "全部可追踪", $"注入 {injected} / 观察到 {traced}", injected == traced)
         };
+        var latencyGates = new List<EnduranceGate>();
         if (requireLatency)
         {
-            gates.Add(new EnduranceGate("页面实时数据延迟 P95", "P95 < 500 ms",
-                latencyCount == 0 ? "无样本" : $"{p95:F1} ms（样本 {latencyCount}）",
-                latencyCount > 0 && p95 < 500));
+            // 阈值门按指标拆分：总线延迟 P95 < 50ms；推送/渲染/端到端由真实浏览器用例测量，
+            // 只要存在样本同样按 200/100/500ms 判定（C# 进程内长时用例通常只有采集/总线样本）。
+            foreach (var metric in new[]
+                     {
+                         EnduranceLatencyMetric.Bus, EnduranceLatencyMetric.Push,
+                         EnduranceLatencyMetric.Render, EnduranceLatencyMetric.EndToEnd
+                     })
+            {
+                var target = metric == EnduranceLatencyMetric.EndToEnd
+                    ? endToEndTargetMs
+                    : EnduranceLatencyCatalog.TargetP95Ms(metric)!.Value;
+                var targetText = metric == EnduranceLatencyMetric.EndToEnd
+                    ? endToEndTargetText
+                    : EnduranceLatencyCatalog.TargetText(metric);
+                if (!latencySnapshots.TryGetValue(metric, out var snapshot))
+                {
+                    if (metric == EnduranceLatencyMetric.Bus)
+                        latencyGates.Add(new EnduranceGate($"{EnduranceLatencyCatalog.Name(metric)} P95",
+                            targetText, "无样本", false));
+                    continue;
+                }
+                latencyGates.Add(new EnduranceGate(
+                    $"{EnduranceLatencyCatalog.Name(metric)} P95",
+                    targetText,
+                    FormatLatencyActual(snapshot),
+                    snapshot.Full.P95Ms < target));
+            }
         }
+        if (latencySnapshots.TryGetValue(EnduranceLatencyMetric.Acquisition, out var acquisition))
+        {
+            // 采集延迟按协议制定阈值，本表只记录五类口径中的采集延迟，不设统一数值门。
+            latencyGates.Add(new EnduranceGate("采集延迟（按协议记录）", EnduranceLatencyCatalog.TargetText(EnduranceLatencyMetric.Acquisition),
+                FormatLatencyActual(acquisition), true));
+        }
+        gates.AddRange(latencyGates);
         gates.AddRange(extra);
 
         Metrics = new EnduranceMetrics(
             TestName, _profile.Scale.ToString(), _profile.Name, elapsed.TotalSeconds, cpuPercent,
             _startWorkingSet, peakWorkingSet, endWorkingSet, growthRatio, growthWindow,
-            p95, latencyCount, maxThreads, deadlock, exceptions.Count, injected, traced,
-            !_process.HasExited, counters, gates);
+            maxThreads, deadlock, exceptions.Count, injected, traced,
+            !_process.HasExited, counters, latencyReports, gates,
+            _profile.FullAcceptance,
+            _profile.AcceptanceMode.ToString().ToLowerInvariant(),
+            _profile.AcceptanceLabel,
+            _profile.OverrideSummary,
+            _profile.StandardDuration.TotalSeconds,
+            _profile.Duration.TotalSeconds,
+            EnduranceEnvironment.Commit,
+            EnduranceEnvironment.RunId,
+            EnduranceEnvironment.MachineName,
+            EnduranceEnvironment.MachineConfig,
+            false,
+            EnduranceConclusion.Incomplete,
+            false,
+            _startedAtUtc.ToString("O"),
+            "",
+            "");
         return gates;
+    }
+
+    private static string FormatLatencyActual(LatencySnapshot snapshot)
+    {
+        var full = snapshot.Full;
+        var last5 = snapshot.Last5Minutes;
+        var last5Text = last5.HasSamples
+            ? string.Create(CultureInfo.InvariantCulture, $"P95 {last5.P95Ms:F1} ms（样本 {last5.TotalSamples}）")
+            : "无样本";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"全周期 P95 {full.P95Ms:F1} ms（P50 {full.P50Ms:F1} / P99 {full.P99Ms:F1} / 最大 {full.MaxMs:F1} ms，样本 {full.TotalSamples}/{full.SampledSamples}）；最近 5 分钟 {last5Text}");
+    }
+
+    private static string FormatLatencyBrief(EnduranceMetrics metrics)
+    {
+        if (metrics.Latencies.Count == 0) return "无延迟样本";
+        return string.Join("；", metrics.Latencies.Select(x =>
+            string.Create(CultureInfo.InvariantCulture, $"{x.Metric} P95 {x.FullPeriod.P95Ms:F1}ms（最近5分钟 {x.Last5Minutes.P95Ms:F1}ms）")));
     }
 
     public EnduranceMetrics? Metrics { get; private set; }
@@ -198,18 +309,54 @@ public sealed class EnduranceMonitor : IDisposable
         if (_finished) return Metrics!;
         _finished = true;
         var gates = Evaluate(unexpectedDataLoss, duplicateControl, requireLatency, requireZeroExceptions);
-        var metrics = Metrics!;
-        EnduranceReport.Write(metrics);
         var failed = gates.Where(x => !x.Passed).ToList();
+        var conclusion = failed.Count == 0 ? EnduranceConclusion.Passed : EnduranceConclusion.Failed;
+        Metrics = Metrics! with
+        {
+            Conclusion = conclusion,
+            Complete = true,
+            Interrupted = false,
+            StartedAtUtc = _startedAtUtc.ToString("O"),
+            FinishedAtUtc = DateTime.UtcNow.ToString("O"),
+            AbortReason = ""
+        };
+        var metrics = Metrics!;
+        string? failureMessage = null;
         if (failed.Count > 0)
         {
-            var message = new StringBuilder();
-            message.AppendLine($"长时/故障注入验收未通过（{TestName}，档位 {_profile.Name}）：");
-            foreach (var gate in failed) message.AppendLine($"  - {gate.Name}：目标 {gate.Target}，实际 {gate.Actual}");
-            message.AppendLine($"耗时 {metrics.DurationSeconds:F1}s，CPU {metrics.CpuPercent:F2}%，内存增长 {metrics.SteadyStateMemoryGrowthRatio * 100:F2}%，P95 {metrics.LatencyP95Ms:F1}ms");
-            throw new XunitException(message.ToString());
+            var builder = new StringBuilder();
+            builder.AppendLine($"长时/故障注入校验未通过（{TestName}，档位 {_profile.Name}，{_profile.AcceptanceLabel}）：");
+            foreach (var gate in failed) builder.AppendLine($"  - {gate.Name}：目标 {gate.Target}，实际 {gate.Actual}");
+            builder.AppendLine($"耗时 {metrics.DurationSeconds:F1}s，CPU {metrics.CpuPercent:F2}%，内存增长 {metrics.SteadyStateMemoryGrowthRatio * 100:F2}%，{FormatLatencyBrief(metrics)}");
+            failureMessage = builder.ToString();
         }
-        Console.WriteLine($"[endurance] {TestName} 通过：{metrics.DurationSeconds:F1}s，CPU {metrics.CpuPercent:F2}%，内存增长 {metrics.SteadyStateMemoryGrowthRatio * 100:F2}%，P95 {metrics.LatencyP95Ms:F1}ms，注入故障 {metrics.InjectedFaults}/{metrics.TracedFaults}");
+
+        var writeResult = _reportStore.CompleteScenario(TestName, metrics);
+        if (!writeResult.Success)
+        {
+            if (_reportStore.Context.IsAcceptance)
+            {
+                // 正式验收：报告必须成功生成；报告失败不能覆盖原始验收门失败明细。
+                var message = new StringBuilder();
+                if (failureMessage is not null)
+                {
+                    message.AppendLine(failureMessage.TrimEnd());
+                    message.AppendLine();
+                }
+                message.AppendLine($"正式验收报告生成失败，验收判定不通过（{TestName}）：{writeResult.Error}");
+                throw new XunitException(message.ToString());
+            }
+            Console.WriteLine($"[endurance] 警告：报告写入失败（{TestName}，普通开发运行不改变用例断言）：{writeResult.Error}");
+        }
+
+        if (failureMessage is not null)
+        {
+            var message = writeResult.Success
+                ? failureMessage
+                : $"{failureMessage.TrimEnd()}\n（附：报告写入亦失败：{writeResult.Error}）";
+            throw new XunitException(message);
+        }
+        Console.WriteLine($"[endurance] {TestName} 通过（{_profile.AcceptanceLabel}，结论 {conclusion}）：{metrics.DurationSeconds:F1}s，CPU {metrics.CpuPercent:F2}%，内存增长 {metrics.SteadyStateMemoryGrowthRatio * 100:F2}%，{FormatLatencyBrief(metrics)}，注入故障 {metrics.InjectedFaults}/{metrics.TracedFaults}");
         return metrics;
     }
 
@@ -221,10 +368,46 @@ public sealed class EnduranceMonitor : IDisposable
             {
                 await Task.Delay(_sampleInterval, _samplingStop.Token);
                 Sample();
+                TryWriteProgressSnapshot();
             }
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    private void TryWriteProgressSnapshot()
+    {
+        if (_progressInterval is null) return;
+        try
+        {
+            _process.Refresh();
+            var elapsedMs = (long)Stopwatch.GetElapsedTime(_startTimestamp).TotalMilliseconds;
+            if (elapsedMs < _nextProgressAtMs) return;
+            _nextProgressAtMs = elapsedMs + (long)_progressInterval.Value.TotalMilliseconds;
+            var elapsedSeconds = Math.Max(0.1, elapsedMs / 1000d);
+            var cpuDelta = _process.TotalProcessorTime - _startCpu;
+            var cpuPercent = cpuDelta.TotalMilliseconds / (elapsedMs * Math.Max(1, Environment.ProcessorCount)) * 100d;
+            // 进度快照的延迟摘要取总线延迟全周期 P95；五类完整指标在最终报告中分列。
+            var busSnapshot = _latencyTrackers.TryGetValue(EnduranceLatencyMetric.Bus, out var busTracker)
+                ? busTracker.Snapshot(elapsedMs)
+                : LatencySnapshot.Empty;
+            lock (_gate)
+            {
+                var progress = new EnduranceProgress(
+                    TestName, _profile.Scale.ToString(), _profile.Name,
+                    _profile.AcceptanceMode.ToString().ToLowerInvariant(), _profile.AcceptanceLabel,
+                    EnduranceEnvironment.Commit, EnduranceEnvironment.RunId, EnduranceEnvironment.MachineName,
+                    DateTime.UtcNow, elapsedSeconds, _profile.Duration.TotalSeconds, _profile.StandardDuration.TotalSeconds,
+                    "running", Math.Round(cpuPercent, 2), _process.WorkingSet64,
+                    Math.Round(busSnapshot.Full.P95Ms, 2), (int)Math.Min(int.MaxValue, busSnapshot.Full.TotalSamples),
+                    _deadlockCount, _exceptions.Count, _faultsInjected.Count, _faultsTraced.Count);
+                EnduranceReport.WriteProgress(progress);
+            }
+        }
+        catch (Exception)
+        {
+            // 阶段性快照仅用于中断留痕，写入失败不打断被测流程。
         }
     }
 
@@ -251,15 +434,6 @@ public sealed class EnduranceMonitor : IDisposable
     {
         try { _samplingStop.Cancel(); } catch (ObjectDisposedException) { }
         try { _samplingTask.Wait(TimeSpan.FromSeconds(5)); } catch { /* 采样退出失败不影响断言 */ }
-    }
-
-    private static double Percentile(List<double> values, double percentile)
-    {
-        if (values.Count == 0) return 0;
-        var copy = values.ToArray();
-        Array.Sort(copy);
-        var index = (int)Math.Ceiling(percentile * copy.Length) - 1;
-        return copy[Math.Clamp(index, 0, copy.Length - 1)];
     }
 
     private static (double Ratio, string Window) ComputeSteadyStateGrowth(List<EnduranceSample> samples, double elapsedMs)
@@ -296,14 +470,54 @@ public sealed class EnduranceMonitor : IDisposable
         if (!_finished)
         {
             _finished = true;
-            try { Evaluate(0, 0, requireLatency: false, requireZeroExceptions: false); } catch { /* 仅释放路径 */ }
-            if (Metrics is not null) EnduranceReport.Write(Metrics);
+            try
+            {
+                var gates = Evaluate(0, 0, requireLatency: false, requireZeroExceptions: false);
+                if (Metrics is not null)
+                {
+                    // 用例在调用 FinishAndAssert 前退出（断言失败/异常/取消）：兜底指标必须标记为 Aborted 且不完整，
+                    // 绝不能把异常退出时生成的兜底指标当作完整通过结果；报告失败也在释放路径吞掉，避免覆盖原始测试异常。
+                    var abortReason = "测试在调用 FinishAndAssert 之前退出（断言失败、异常或取消），以下为兜底指标，不构成完整测试结果";
+                    var fallbackGates = gates
+                        .Concat([new EnduranceGate("场景完整执行", "完成全部用例逻辑并调用 FinishAndAssert 收尾", "测试中途退出（未完成正常收尾）", false)])
+                        .ToList();
+                    Metrics = Metrics with
+                    {
+                        Gates = fallbackGates,
+                        Interrupted = true,
+                        Conclusion = EnduranceConclusion.Aborted,
+                        Complete = false,
+                        StartedAtUtc = _startedAtUtc.ToString("O"),
+                        FinishedAtUtc = DateTime.UtcNow.ToString("O"),
+                        AbortReason = abortReason
+                    };
+                    var writeResult = _reportStore.AbortScenario(TestName, Metrics, abortReason);
+                    if (!writeResult.Success)
+                        Console.WriteLine($"[endurance] 警告：中断兜底报告写入失败（{TestName}）：{writeResult.Error}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[endurance] 警告：中断兜底报告生成异常（{TestName}）：{ex.GetType().Name}: {ex.Message}");
+            }
         }
         StopSampling();
         _samplingStop.Dispose();
         _process.Dispose();
     }
 }
+
+/// <summary>
+/// 单个延迟指标的报告条目：指标名、测量范围、目标、全周期与最近 5 分钟摘要、每小时趋势。
+/// 不同口径（采集/总线/推送/渲染/端到端）分条保存，报告据此明确区分总线延迟与页面延迟。
+/// </summary>
+public sealed record LatencyMetricReport(
+    string Metric,
+    string MeasurementScope,
+    string Target,
+    LatencySummary FullPeriod,
+    LatencySummary Last5Minutes,
+    IReadOnlyList<LatencyHourBucket> HourlyTrend);
 
 public sealed record EnduranceMetrics(
     string TestName,
@@ -316,8 +530,6 @@ public sealed record EnduranceMetrics(
     long WorkingSetEndBytes,
     double SteadyStateMemoryGrowthRatio,
     string SteadyStateMemoryWindow,
-    double LatencyP95Ms,
-    int LatencySamples,
     int MaxThreads,
     int DeadlockCount,
     int UnhandledExceptions,
@@ -325,54 +537,106 @@ public sealed record EnduranceMetrics(
     int TracedFaults,
     bool ProcessAlive,
     IReadOnlyDictionary<string, string> Counters,
-    IReadOnlyList<EnduranceGate> Gates);
+    IReadOnlyList<LatencyMetricReport> Latencies,
+    IReadOnlyList<EnduranceGate> Gates,
+    bool OfficialAcceptance = false,
+    string AcceptanceMode = "regression",
+    string AcceptanceLabel = "回归冒烟（非正式验收）",
+    string OverrideSummary = "",
+    double StandardDurationSeconds = 0,
+    double PlannedDurationSeconds = 0,
+    string Commit = "unknown",
+    string RunId = "",
+    string MachineName = "",
+    string MachineConfig = "",
+    bool Interrupted = false,
+    string Conclusion = "Incomplete",
+    bool Complete = false,
+    string StartedAtUtc = "",
+    string FinishedAtUtc = "",
+    string AbortReason = "");
+
+/// <summary>长时运行期间每 5 分钟落盘的阶段性指标快照；进程意外中断时保留最后一份数据。</summary>
+public sealed record EnduranceProgress(
+    string TestName,
+    string Scale,
+    string ScaleName,
+    string AcceptanceMode,
+    string AcceptanceLabel,
+    string Commit,
+    string RunId,
+    string MachineName,
+    DateTime TimestampUtc,
+    double ElapsedSeconds,
+    double PlannedDurationSeconds,
+    double StandardDurationSeconds,
+    string Status,
+    double CpuPercent,
+    long WorkingSetBytes,
+    double LatencyP95Ms,
+    int LatencySamples,
+    int DeadlockCount,
+    int UnhandledExceptions,
+    int InjectedFaults,
+    int TracedFaults);
+
+/// <summary>报告元数据：提交版本、运行 ID 与测试机器配置。脚本/工作流通过环境变量注入，本地运行给出可解释的回退值。</summary>
+public static class EnduranceEnvironment
+{
+    public static string Commit => Read("SCADA_ENDURANCE_COMMIT") ?? "unknown";
+
+    public static string RunId => Read("SCADA_ENDURANCE_RUN_ID") ?? "local";
+
+    public static string MachineName => Environment.MachineName;
+
+    public static string MachineConfig => Read("SCADA_ENDURANCE_MACHINE_CONFIG") ?? BuildFallbackMachineConfig();
+
+    public static string? Read(string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name)?.Trim();
+        return string.IsNullOrEmpty(value) ? null : value;
+    }
+
+    private static string BuildFallbackMachineConfig()
+    {
+        var os = RuntimeInformation.OSDescription.Trim();
+        var memoryBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        var memory = memoryBytes > 0 ? $"{memoryBytes / 1024d / 1024d / 1024d:F1} GB" : "未知";
+        return $"{os} | CPU {Environment.ProcessorCount} 逻辑核 | 内存 {memory} | {RuntimeInformation.FrameworkDescription}";
+    }
+}
 
 /// <summary>
-/// 用例报告输出：设置 SCADA_ENDURANCE_REPORT_DIR 时写 JSON + Markdown，供夜间/发布前长测归档；
-/// 未设置时只在控制台输出摘要（本地回归不产生仓库文件）。
+/// 用例报告目录与运行中进度快照：正式报告（JSON + Markdown + manifest.json）由 <see cref="EnduranceReportStore"/> 负责，
+/// 先写临时文件再原子替换；设置 SCADA_ENDURANCE_REPORT_DIR 时落盘，未设置时只在控制台输出摘要（本地回归不产生仓库文件）。
 /// </summary>
 public static class EnduranceReport
 {
     public static string? ReportDirectory =>
         Environment.GetEnvironmentVariable("SCADA_ENDURANCE_REPORT_DIR") is { Length: > 0 } dir ? dir : null;
 
-    public static void Write(EnduranceMetrics metrics)
+    /// <summary>
+    /// 每 5 分钟保存一份运行中进度快照：追加到 {Scale}-{TestName}.progress.jsonl（完整历史），
+    /// 并覆盖 {Scale}-{TestName}.progress.json（最新一份）。进程被中断时已产生的数据仍在。
+    /// </summary>
+    public static void WriteProgress(EnduranceProgress progress)
     {
         var directory = ReportDirectory;
         if (string.IsNullOrWhiteSpace(directory)) return;
         try
         {
             Directory.CreateDirectory(directory);
-            var baseName = $"{metrics.Scale}-{metrics.TestName}";
-            var json = JsonSerializer.Serialize(metrics, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(Path.Combine(directory, baseName + ".json"), json);
-            var markdown = new StringBuilder();
-            markdown.AppendLine($"# {metrics.TestName}（{metrics.ScaleName} / {metrics.Scale}）");
-            markdown.AppendLine();
-            markdown.AppendLine($"- 运行时长：{metrics.DurationSeconds:F1} s");
-            markdown.AppendLine($"- CPU 平均：{metrics.CpuPercent:F2}%");
-            markdown.AppendLine($"- 工作集：起始 {metrics.WorkingSetStartBytes / 1024d / 1024d:F1} MB，峰值 {metrics.WorkingSetPeakBytes / 1024d / 1024d:F1} MB，结束 {metrics.WorkingSetEndBytes / 1024d / 1024d:F1} MB");
-            markdown.AppendLine($"- 稳态内存增长：{metrics.SteadyStateMemoryGrowthRatio * 100:F2}%（{metrics.SteadyStateMemoryWindow}）");
-            markdown.AppendLine($"- 延迟 P95：{metrics.LatencyP95Ms:F1} ms（样本 {metrics.LatencySamples}）");
-            markdown.AppendLine($"- 线程死锁：{metrics.DeadlockCount}，未处理异常：{metrics.UnhandledExceptions}，注入/观察故障：{metrics.InjectedFaults}/{metrics.TracedFaults}");
-            markdown.AppendLine();
-            markdown.AppendLine("| 验收项 | 目标 | 实际 | 结果 |");
-            markdown.AppendLine("|---|---|---|---|");
-            foreach (var gate in metrics.Gates)
-                markdown.AppendLine($"| {gate.Name} | {gate.Target} | {gate.Actual} | {(gate.Passed ? "通过" : "失败")} |");
-            if (metrics.Counters.Count > 0)
-            {
-                markdown.AppendLine();
-                markdown.AppendLine("## 计数明细");
-                markdown.AppendLine();
-                foreach (var (key, value) in metrics.Counters)
-                    markdown.AppendLine($"- {key}: {value}");
-            }
-            File.WriteAllText(Path.Combine(directory, baseName + ".md"), markdown.ToString());
+            var line = JsonSerializer.Serialize(progress);
+            File.AppendAllText(Path.Combine(directory, $"{progress.Scale}-{progress.TestName}.progress.jsonl"), line + Environment.NewLine);
+            var path = Path.Combine(directory, $"{progress.Scale}-{progress.TestName}.progress.json");
+            var json = JsonSerializer.Serialize(progress, new JsonSerializerOptions { WriteIndented = true });
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, json);
+            File.Move(temp, path, overwrite: true);
         }
         catch (Exception)
         {
-            // 报告输出失败不覆盖用例本身的成败判断。
+            // 快照写失败不影响主流程。
         }
     }
 }

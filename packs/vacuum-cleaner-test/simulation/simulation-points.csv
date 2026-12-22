@@ -1,0 +1,12 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}真空度,0,kPa,0,60,false,核心性能指标
+{{tagPrefix}}流量,2,L/s,0,5,false,风量指标
+{{tagPrefix}}输入功率,4,W,0,2000,false,能耗指标
+{{tagPrefix}}吸入效率,6,%,0,100,false,效率指标
+{{tagPrefix}}噪声,8,dB,0,100,false,噪声限值
+{{tagPrefix}}电机转速,10,rpm,0,30000,false,电机状态
+{{tagPrefix}}测试时间,12,s,0,600,false,单次测试时长
+{{tagPrefix}}运行状态,14,,0,1,false,1=运行
+{{tagPrefix}}判定结果,16,,0,1,false,1=合格
+{{tagPrefix}}目标真空度设定,18,kPa,0,60,true,配方可写
+{{tagPrefix}}目标流量设定,20,L/s,0,5,true,配方可写

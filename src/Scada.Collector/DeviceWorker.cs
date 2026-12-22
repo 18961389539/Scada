@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Scada.Collector.Observability;
+using Scada.Core.Acquisition;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
@@ -89,6 +90,11 @@ internal sealed class DeviceWorker
     private string? _stopReason;
     private long _lastPollTs;
     private double _lastCycleMs;
+    // 自适应调度状态：重连退避（封顶 + 稳定在线窗口清零）、下一次允许重连的单调时钟期限、慢设备降速。
+    private readonly AdaptiveThrottle _throttle;
+    private int _backoffMs;
+    private long _healthySinceMs;
+    private long _nextConnectAtMs;
     // 每测点单调递增的样本序号：缓存、历史与总线上的同一条值携带同一序号，供去重与排查使用。
     private readonly Dictionary<int, long> _sequences = new();
     // 本工作实例的来源代次：worker 重建/重启后换新代次，上一代实例的迟到值不会覆盖当前值。
@@ -132,6 +138,7 @@ internal sealed class DeviceWorker
         _capabilities = context.Capabilities ?? DriverCapabilities.Default;
         _tagDiagnostics = context.TagDiagnostics;
         _tagMap = _tags.ToDictionary(x => x.Id);
+        _throttle = new AdaptiveThrottle(context.Settings.CollectorSlowCommRatio, context.Settings.CollectorMaxSlowdownFactor, context.Settings.CollectorSlowRecoverySamples);
         _plan = _planBuilder.Build(_device, _tags);
         _lanes = BuildLanes(_device, _tags, _planBuilder);
         _diagnostics = new DeviceDiagnostics(_device, _tags, _plan, context.ConfigVersion);
@@ -139,6 +146,9 @@ internal sealed class DeviceWorker
     }
 
     public CollectorDeviceDiagnostics Diagnostics(bool pending) => _diagnostics.Snapshot(_commands.Reader.Count + _priorityCommands.Reader.Count, pending);
+
+    /// <summary>各档位实测周期/耗时/超时统计，供通道负载预测使用。</summary>
+    public IReadOnlyList<CollectorScanLaneStats> LaneStats() => _diagnostics.LaneStats();
 
     /// <summary>本设备各扫描周期档位最近窗口的实际读取延迟（供通道诊断按扫描周期分组）。</summary>
     public IReadOnlyList<ChannelScanCycleLane> LaneLatencies()
@@ -298,6 +308,59 @@ internal sealed class DeviceWorker
         foreach (var lane in _lanes) lane.NextDueMs = 0;
     }
 
+    // 慢设备隔离降速按「采集等级」落地：L1/L2 最多降速 2 倍，L3～L5 可用满配置上限。
+    private int ThrottleFactorFor(int intervalMs)
+    {
+        if (!_settings.CollectorAdaptiveSchedulingEnabled || _throttle.Factor <= 1) return 1;
+        var ceiling = AcquisitionLevelPolicy.ThrottleCeiling(AcquisitionLevelPolicy.Classify(intervalMs), Math.Max(1, _settings.CollectorMaxSlowdownFactor));
+        return Math.Min(_throttle.Factor, ceiling);
+    }
+
+    private int EffectiveIntervalMs(ScanLane lane) => lane.IntervalMs * Math.Max(1, ThrottleFactorFor(lane.IntervalMs));
+
+    private int NextBackoffDelayMs()
+    {
+        var baseMs = Math.Max(50, _settings.CollectorReconnectBaseMs);
+        var maxMs = Math.Max(baseMs, _settings.CollectorReconnectMaxMs);
+        _backoffMs = Backoff.Next(_backoffMs, baseMs, maxMs);
+        return _backoffMs;
+    }
+
+    // 退避期限用单调时钟记录：离线期间即使被写命令/探针/手动唤醒，也必须等满期限才能再次连接，
+    // 避免设备离线时因外部请求不断触发高频重连。
+    private void ArmBackoff(int delayMs)
+    {
+        _healthySinceMs = 0;
+        _backoffMs = Math.Max(0, delayMs);
+        _nextConnectAtMs = Environment.TickCount64 + _backoffMs;
+    }
+
+    private void ResetBackoff()
+    {
+        _backoffMs = 0;
+        _healthySinceMs = 0;
+        _nextConnectAtMs = 0;
+    }
+
+    // 一次成功采集后：推进慢设备降速/恢复判定；退避只在连续稳定在线达到窗口后才清零，
+    // 防止闪断设备在一次偶然成功后立刻回到最小重连间隔。
+    private bool NotePollSuccess(double commMs, int targetIntervalMs)
+    {
+        var cadenceChanged = _settings.CollectorAdaptiveSchedulingEnabled && _throttle.RecordSuccess(commMs, targetIntervalMs);
+        if (cadenceChanged) ResetLanes();
+        if (_backoffMs > 0)
+        {
+            var now = Environment.TickCount64;
+            if (_healthySinceMs == 0) _healthySinceMs = now;
+            if (now - _healthySinceMs >= Math.Max(0, _settings.CollectorReconnectStableMs))
+            {
+                _backoffMs = 0;
+                _healthySinceMs = 0;
+            }
+        }
+        return cadenceChanged;
+    }
+
     // 未对齐的档位优先（启动/退避恢复后先把各档都读一遍），其余取最早到期。
     private ScanLane NextLane()
     {
@@ -316,7 +379,7 @@ internal sealed class DeviceWorker
 
     private async Task RunCoreAsync(CancellationToken cancellationToken)
     {
-        var backoffMs = 0;
+        ResetBackoff();
         // 各档位独立栅格；0 表示尚未对齐（首轮、退避或日志故障后）。
         ResetLanes();
 
@@ -326,18 +389,29 @@ internal sealed class DeviceWorker
 
             if (Interlocked.Exchange(ref _reconnectRequested, 0) != 0)
             {
-                _driver.Disconnect(); _online = false; backoffMs = 0;
+                _driver.Disconnect(); _online = false;
+                ResetBackoff();
                 ResetLanes();
                 _diagnostics.Reconnecting(); ReportStatus();
             }
 
             if (!_driver.IsConnected)
             {
+                // 退避期限未到：处理旁路请求（离线写命令会被立即拒绝）后继续等剩余时间。
+                // 任何唤醒都不得绕过期限，否则离线设备会被外部写命令/探针打成高频重连。
+                var nowTick = Environment.TickCount64;
+                if (_nextConnectAtMs > nowTick)
+                {
+                    await WaitForWorkOrDelayAsync((int)Math.Min(_nextConnectAtMs - nowTick, int.MaxValue), cancellationToken);
+                    await ProcessCommandsAsync(cancellationToken);
+                    continue;
+                }
+
                 // 出站目标策略：保存时已校验，这里兜底直接改库、导入工程或下发网关配置绕过校验的情况。
                 // 被拒绝时根本不会发起连接，固定 30 秒退避即可，不必按指数退避打满。
                 if (OutboundTargetPolicy.ValidateDevice(_device, _settings) is string targetError)
                 {
-                    backoffMs = 30000;
+                    ArmBackoff(30_000);
                     ResetLanes();
                     _online = false;
                     _lastError = targetError;
@@ -345,13 +419,13 @@ internal sealed class DeviceWorker
                     {
                         _targetBlocked = true;
                         _commFailures++;
-                        _diagnostics.ConnectionFailed(targetError, CollectorErrorKind.Configuration, backoffMs);
+                        _diagnostics.ConnectionFailed(targetError, CollectorErrorKind.Configuration, _backoffMs);
                         await MarkOfflineAsync(targetError, cancellationToken, recordDiagnostics: false);
                         RecordFailureSamples(_tags, null, targetError);
                     }
                     ReportStatus();
                     await ProcessCommandsAsync(cancellationToken);
-                    await WaitForWorkOrDelayAsync(backoffMs, cancellationToken);
+                    await WaitForWorkOrDelayAsync(_backoffMs, cancellationToken);
                     continue;
                 }
                 _targetBlocked = false;
@@ -361,40 +435,44 @@ internal sealed class DeviceWorker
                     _diagnostics.Connecting();
                     await _driver.ConnectAsync(_device, cancellationToken);
                     _diagnostics.Connected();
+                    _nextConnectAtMs = 0;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _lastError = ex.Message;
                     _commFailures++;
-                    backoffMs = Backoff.Next(backoffMs, 1000, 30000);
+                    ArmBackoff(NextBackoffDelayMs());
                     ResetLanes();
-                    _diagnostics.ConnectionFailed(ex.Message, CollectorErrorClassifier.Classify(ex), backoffMs);
+                    _diagnostics.ConnectionFailed(ex.Message, CollectorErrorClassifier.Classify(ex), _backoffMs);
                     await MarkOfflineAsync(ex.Message, cancellationToken, recordDiagnostics: false);
                     RecordFailureSamples(_tags, null, ex.Message);
                     _reconnectAttempts++;
                     ReportStatus();
                     await ProcessCommandsAsync(cancellationToken);
-                    await WaitForWorkOrDelayAsync(backoffMs, cancellationToken);
+                    await WaitForWorkOrDelayAsync(_backoffMs, cancellationToken);
                     continue;
                 }
             }
 
             // 选出最早到期的档位。未对齐的档位（首轮/退避恢复）立即执行，
             // 因此启动时各档会依次读一遍，而稳态下每档按自己的周期独立运行。
+            // 被慢设备隔离降速的档位使用降速后的有效周期：L1/L2 最多 2 倍，L3～L5 用满上限。
             var lane = NextLane();
+            var intervalMs = EffectiveIntervalMs(lane);
             var dueNowMs = Environment.TickCount64;
-            lane.NextDueMs = PollSchedule.Align(lane.NextDueMs, dueNowMs, lane.IntervalMs);
+            lane.NextDueMs = PollSchedule.Align(lane.NextDueMs, dueNowMs, intervalMs);
             if (lane.NextDueMs > dueNowMs)
             {
                 // 等待期间仍会处理写命令、重连与即时读取；被唤醒后重新评估最早到期的档位。
-                await WaitForWorkOrDelayAsync(PollSchedule.DelayMs(lane.NextDueMs, dueNowMs, lane.IntervalMs), cancellationToken);
-                await ProcessCommandsAsync(cancellationToken, CommandBudgetMs(lane.IntervalMs));
+                await WaitForWorkOrDelayAsync(PollSchedule.DelayMs(lane.NextDueMs, dueNowMs, intervalMs), cancellationToken);
+                await ProcessCommandsAsync(cancellationToken, CommandBudgetMs(intervalMs));
                 continue;
             }
 
             var readStart = Stopwatch.GetTimestamp();
             _diagnostics.Stage(CollectorStage.Queue, Math.Max(0, dueNowMs - lane.NextDueMs));
             _diagnostics.Polling();
+            var cadenceChanged = false;
             try
             {
                 var rawValues = await _driver.ReadAsync(_device, lane.Plan, cancellationToken);
@@ -441,7 +519,7 @@ internal sealed class DeviceWorker
                     MarkStorageFault(_journalError);
                     ResetLanes();
                     await ProcessCommandsAsync(cancellationToken);
-                    await WaitForWorkOrDelayAsync(Math.Max(lane.IntervalMs, JournalRetryMs), cancellationToken);
+                    await WaitForWorkOrDelayAsync(Math.Max(intervalMs, JournalRetryMs), cancellationToken);
                     continue;
                 }
                 if (_journalFaulted)
@@ -471,21 +549,23 @@ internal sealed class DeviceWorker
                 await _alarmSink.RecoverOpenDeviceOfflineAsync(_device.Id, ts, cancellationToken);
                 _offlineAlarmId = null;
 
-                ReportStatus();
-                _diagnostics.Polled(readDurationMs, _lastError, lane.IntervalMs);
+                _diagnostics.Polled(readDurationMs, _lastError, lane.IntervalMs, intervalMs, ThrottleFactorFor(lane.IntervalMs));
                 CollectorMetrics.Polled(_device.Protocol, readDurationMs, badPoints);
-                backoffMs = 0;
+                cadenceChanged = NotePollSuccess(readDurationMs, lane.IntervalMs);
+                ReportStatus();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _lastError = ex.Message;
                 _commFailures++;
-                backoffMs = Backoff.Next(backoffMs, 1000, 30000);
-                ResetLanes();
                 var kind = CollectorErrorClassifier.Classify(ex);
+                var delayMs = NextBackoffDelayMs();
+                ArmBackoff(delayMs);
+                if (_settings.CollectorAdaptiveSchedulingEnabled) _throttle.RecordFailure(kind == CollectorErrorKind.Timeout);
+                ResetLanes();
                 var failedMs = Stopwatch.GetElapsedTime(readStart).TotalMilliseconds;
                 _diagnostics.Stage(CollectorStage.Transport, failedMs);
-                _diagnostics.PollFailed(failedMs, ex.Message, kind, Math.Max(lane.IntervalMs, backoffMs), lane.IntervalMs);
+                _diagnostics.PollFailed(failedMs, ex.Message, kind, Math.Max(intervalMs, _backoffMs), lane.IntervalMs);
                 CollectorMetrics.PollFailed(_device.Protocol, kind);
                 await MarkOfflineAsync(ex.Message, cancellationToken, recordDiagnostics: false);
                 RecordFailureSamples(lane.Tags, failedMs, ex.Message);
@@ -493,14 +573,14 @@ internal sealed class DeviceWorker
                 ReportStatus();
                 // 档位已全部重置，必须显式退避，否则下一轮会立刻重连重试。
                 await ProcessCommandsAsync(cancellationToken);
-                await WaitForWorkOrDelayAsync(backoffMs, cancellationToken);
+                await WaitForWorkOrDelayAsync(_backoffMs, cancellationToken);
                 continue;
             }
 
-            await ProcessCommandsAsync(cancellationToken, CommandBudgetMs(lane.IntervalMs));
+            await ProcessCommandsAsync(cancellationToken, CommandBudgetMs(intervalMs));
             // 推进该档位的固定栅格：本档采集耗时由下一轮的 Align 扣减，
-            // 落后超过一个周期时重新对齐，不连续补帧。
-            lane.NextDueMs = PollSchedule.Advance(lane.NextDueMs, lane.IntervalMs);
+            // 落后超过一个周期时重新对齐，不连续补帧；降速倍数刚变化时栅格已重置，不再推进旧栅格。
+            if (!cadenceChanged) lane.NextDueMs = PollSchedule.Advance(lane.NextDueMs, intervalMs);
         }
     }
 
@@ -986,6 +1066,11 @@ internal sealed class DeviceWorker
 
     private void ReportStatus()
     {
+        // 每次状态上报顺带刷新自适应状态：退避期限、慢设备隔离倍数与原因在诊断里可见。
+        var remaining = _nextConnectAtMs > 0 ? Math.Max(0, _nextConnectAtMs - Environment.TickCount64) : 0;
+        _diagnostics.Adaptive(_throttle.Factor, _throttle.IsIsolated, _throttle.Reason, _backoffMs,
+            _nextConnectAtMs > 0 ? ScadaTime.NowMs() + remaining : null);
+        var (actualCycleMs, timeoutCount) = _diagnostics.CycleSummary();
         _reportStatus(new CollectorDeviceStatus(
             _device.Id,
             _device.Name,
@@ -997,7 +1082,10 @@ internal sealed class DeviceWorker
             _reconnectAttempts,
             _commFailures,
             ScadaTime.NowMs(),
-            _lastError is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_lastError)));
+            _lastError is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_lastError),
+            actualCycleMs,
+            timeoutCount,
+            _throttle.Factor));
     }
 
     public async ValueTask DisposeAsync()

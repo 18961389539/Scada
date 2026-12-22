@@ -1,0 +1,173 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}扭矩",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}扭矩",
+      "description": "扭矩",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+0}}",
+      "dataType": "Float",
+      "unit": "N·m",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.05,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}角度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}角度",
+      "description": "角度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+2}}",
+      "dataType": "Float",
+      "unit": "°",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.36,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 720
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}转速",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}转速",
+      "description": "转速",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+4}}",
+      "dataType": "Float",
+      "unit": "rpm",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 1.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 2000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}拧紧时间",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}拧紧时间",
+      "description": "拧紧时间",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+6}}",
+      "dataType": "Float",
+      "unit": "ms",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 5.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}圈数",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}圈数",
+      "description": "圈数",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+8}}",
+      "dataType": "Float",
+      "unit": "圈",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.01,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 20
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}判定结果",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}判定结果",
+      "description": "判定结果",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+10}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}二次拧紧次数",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}二次拧紧次数",
+      "description": "二次拧紧次数",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+12}}",
+      "dataType": "Float",
+      "unit": "次",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}目标扭矩设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}目标扭矩设定",
+      "description": "目标扭矩设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+14}}",
+      "dataType": "Float",
+      "unit": "N·m",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.04,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 80
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}目标角度设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}目标角度设定",
+      "description": "目标角度设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+16}}",
+      "dataType": "Float",
+      "unit": "°",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.18,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 360
+    }
+  }
+]

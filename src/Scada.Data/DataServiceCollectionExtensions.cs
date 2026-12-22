@@ -38,6 +38,8 @@ public static class DataServiceCollectionExtensions
             options.UseSqlite(runtimeConnection).AddInterceptors(new SqlitePragmaInterceptor(fullDurability: true)));
 
         services.AddSingleton<IHistoryDbFactory, HistoryDbFactory>();
+        // 厂级组态统一配置版本仓库：所有配置版本的追加与查询都走这一个入口。
+        services.AddSingleton<ConfigVersionStore>();
         services.AddSingleton<IConfigSnapshot, ConfigSnapshot>();
         services.AddSingleton<IConfigChangeNotifier, ConfigChangeNotifier>();
         services.AddSingleton<ConfigChangeTracker>();

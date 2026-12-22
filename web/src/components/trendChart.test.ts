@@ -42,11 +42,13 @@ describe('trend chart honesty', () => {
     expect(brokenData.some(item => item[1] === null)).toBe(true)
     expect(brokenData).toHaveLength(5)
 
-    // A long spacing alone (heuristic Missing gap) must not break change-based archive curves.
+    // Missing gaps also break the line: missing intervals must not be interpolated as normal data.
     const inferred: HistoryGap[] = [{ tagId: 1, from: 2_100, to: 2_900, kind: 'Missing' }]
     const continuous = lineSeries(buildTrendChart([trace(1, points)], { from: 0, to: 5_000, resolution: 'Raw', palette, labels, gaps: inferred }))
     const continuousData = continuous[0].data as unknown as (number | null)[][]
-    expect(continuousData).toEqual([[1_000, 10], [2_000, 11], [3_000, 12], [4_000, 13]])
+    expect(continuousData).toHaveLength(5)
+    expect(continuousData.some(item => item[1] === null)).toBe(true)
+    expect(continuousData.filter(item => item[1] !== null)).toEqual([[1_000, 10], [2_000, 11], [3_000, 12], [4_000, 13]])
   })
 
   it('keeps recorded bad-quality and simulated values with distinct line styles and labels', () => {
@@ -124,5 +126,29 @@ describe('trend chart honesty', () => {
     expect(full.pixelSampled).toBe(false)
     expect(full.pixelKept).toBe(6000)
     expect(lineSeries(full)[0].data).toHaveLength(6000)
+  })
+
+  it('breaks for classified unrecovered gaps but reconnects after replay recovery', () => {
+    const points = [{ ts: 1_000, value: 10 }, { ts: 2_000, value: 11 }, { ts: 3_000, value: 12 }, { ts: 4_000, value: 13 }]
+    const sampleRejected: HistoryGap[] = [{ tagId: 1, from: 2_100, to: 2_900, kind: 'SampleRejected', lostSamples: 1000 }]
+    const broken = lineSeries(buildTrendChart([trace(1, points)], { from: 0, to: 5_000, resolution: 'Raw', palette, labels, gaps: sampleRejected }))
+    expect((broken[0].data as unknown as (number | null)[][]).some(item => item[1] === null)).toBe(true)
+
+    const markerRejected: HistoryGap[] = [{ tagId: 1, from: 2_100, to: 2_900, kind: 'GapMarkerRejected', diagnosticEvents: 100, rangeConfidence: 'Estimated' }]
+    const markerBroken = lineSeries(buildTrendChart([trace(1, points)], { from: 0, to: 5_000, resolution: 'Raw', palette, labels, gaps: markerRejected }))
+    expect((markerBroken[0].data as unknown as (number | null)[][]).some(item => item[1] === null)).toBe(true)
+    const markerArea = (markerBroken[0].markArea as { data: { itemStyle?: { borderType?: string } }[][] }).data
+    expect(markerArea[0][0].itemStyle?.borderType).toBe('dashed')
+
+    const pendingDb: HistoryGap[] = [{ tagId: 1, from: 2_100, to: 2_900, kind: 'DatabaseFailure', recoveryStatus: 'Pending', rangeConfidence: 'Estimated' }]
+    const pendingBroken = lineSeries(buildTrendChart([trace(1, points)], { from: 0, to: 5_000, resolution: 'Raw', palette, labels, gaps: pendingDb }))
+    expect((pendingBroken[0].data as unknown as (number | null)[][]).some(item => item[1] === null)).toBe(true)
+
+    const recoveredDb: HistoryGap[] = [{ tagId: 1, from: 2_100, to: 2_900, kind: 'DatabaseFailure', recoveryStatus: 'Completed', rangeConfidence: 'Estimated' }]
+    const recovered = lineSeries(buildTrendChart([trace(1, points)], { from: 0, to: 5_000, resolution: 'Raw', palette, labels, gaps: recoveredDb }))
+    const recoveredData = recovered[0].data as unknown as (number | null)[][]
+    expect(recoveredData).toEqual([[1_000, 10], [2_000, 11], [3_000, 12], [4_000, 13]])
+    const recoveredArea = (recovered[0].markArea as { data: { itemStyle?: { color?: string } }[][] }).data
+    expect(recoveredArea[0][0].itemStyle?.color).toContain('rgba(30, 150, 90')
   })
 })

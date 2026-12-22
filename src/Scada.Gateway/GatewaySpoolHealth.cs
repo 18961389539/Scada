@@ -37,7 +37,9 @@ public static class GatewaySpoolHealthEvaluator
 
     public static GatewayStorageReport Evaluate(GatewaySpoolStatus status, long maxPendingBytes, GatewayFlowSummary flow,
         GatewayCommandJournalStatus commands, IReadOnlyList<GatewayPauseInterval> pauses, GatewayDiskSpace disk,
-        GatewayCapacityThresholds limits, long nowMs)
+        GatewayCapacityThresholds limits, long nowMs,
+        GatewayBackfillProgress? backfill = null, GatewayUploadLaneStats? uploadFlow = null,
+        GatewayUploadBudgetStatus? uploadBudget = null, GatewayQuarantineStatus? quarantine = null)
     {
         ArgumentNullException.ThrowIfNull(status); ArgumentNullException.ThrowIfNull(flow);
         ArgumentNullException.ThrowIfNull(commands); ArgumentNullException.ThrowIfNull(pauses); ArgumentNullException.ThrowIfNull(disk);
@@ -83,6 +85,8 @@ public static class GatewaySpoolHealthEvaluator
             netRate, estimated, netRate > 0 ? (queueIsLimit ? LimitQueue : LimitDisk) : null,
             windowSeconds, flow.AddedBytes, flow.AcknowledgedBytes,
             reasons, activePause, recent, pauses.Count, pausedTotalMs,
-            commands, nowMs);
+            commands, nowMs,
+            queueRemaining, disk.Known ? usableDisk : 0, capacityBytes,
+            backfill, uploadFlow, uploadBudget, quarantine);
     }
 }

@@ -21,7 +21,7 @@ public class HistoryGapFinderTests
             ]
         };
         var gaps = HistoryGapFinder.FromSeries([series], 0, 21_000, HistoryResolution.Raw);
-        Assert.Contains(gaps, g => g.Kind == HistoryGapKind.BadQuality && g.TagId == 9 && g.From == 2_000);
+        Assert.Contains(gaps, g => g.Kind == HistoryGapKind.InvalidQuality && g.TagId == 9 && g.From == 2_000);
         Assert.Contains(gaps, g => g.Kind == HistoryGapKind.Missing && g.From == 3_000 && g.To == 20_000);
     }
 

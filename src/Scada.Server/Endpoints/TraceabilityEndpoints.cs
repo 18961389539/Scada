@@ -389,6 +389,8 @@ public static class TraceabilityEndpoints
             .Produces<TraceabilityManualRecordPageResponse>(StatusCodes.Status200OK)
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
                 StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable);
+
+        group.MapTraceabilityOverviewEndpoints();
     }
 
     private static int jobArea(TraceabilityJob job, ConfigDbContext db)

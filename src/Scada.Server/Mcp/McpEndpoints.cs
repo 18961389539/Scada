@@ -69,6 +69,7 @@ public static class McpEndpoints
             .WithHttpTransport(transport => transport.Stateless = true)
             .WithTools<McpQueryTools>(Json)
             .WithTools<McpAnalysisTools>(Json)
+            .WithTools<McpFaultDiagnosisTools>(Json)
             .WithTools<McpGovernanceTools>(Json)
             .WithTools<McpProductionQueryTools>(Json)
             // 写工具始终注册，由请求过滤器按调用方的授权项过滤 tools/list 并在执行前拦截；

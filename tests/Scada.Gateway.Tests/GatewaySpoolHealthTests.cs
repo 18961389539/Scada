@@ -4,6 +4,7 @@ using Scada.Core.Models;
 
 namespace Scada.Gateway.Tests;
 
+[Collection("gateway-recovery-serial")]
 public sealed class GatewaySpoolHealthTests
 {
     private const string Revision = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -138,7 +139,7 @@ public sealed class GatewaySpoolHealthTests
         using (var db = new SqliteConnection($"Data Source={temp.FilePath};Pooling=False"))
         {
             db.Open(); using var command = db.CreateCommand();
-            command.CommandText = "DROP TABLE SpoolFlow; DROP TABLE PauseIntervals; PRAGMA user_version=1"; command.ExecuteNonQuery();
+            command.CommandText = "DROP TABLE SpoolFlow; DROP TABLE PauseIntervals; DROP TABLE RecoveryRuns; DROP TABLE Quarantine; DROP TABLE LaneFlow; PRAGMA user_version=1"; command.ExecuteNonQuery();
         }
         var upgraded = temp.Open();
         Assert.Equal(store.StreamId, upgraded.StreamId); Assert.Equal(before.PendingBatches, (await upgraded.StatusAsync()).PendingBatches);
@@ -148,7 +149,7 @@ public sealed class GatewaySpoolHealthTests
         Assert.Equal(1, (await upgraded.GetFlowSummaryAsync()).AddedBatches);
         using var check = new SqliteConnection($"Data Source={temp.FilePath};Pooling=False");
         check.Open(); using var version = check.CreateCommand(); version.CommandText = "PRAGMA user_version";
-        Assert.Equal(2L, version.ExecuteScalar());
+        Assert.Equal(3L, version.ExecuteScalar());
     }
 
     [Fact]

@@ -667,6 +667,9 @@ export interface paths {
                     from?: string;
                     to?: string;
                     resolution?: string;
+                    maxPoints?: number | string;
+                    pixelWidth?: number | string;
+                    exact?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -5431,6 +5434,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gateways/{id}/recovery-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GatewayRecoveryReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/gateways/{id}/impact": {
         parameters: {
             query?: never;
@@ -6257,6 +6297,74 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/acquisition/load-forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/acquisition/load-forecast/{deviceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    deviceId: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9683,6 +9791,7 @@ export interface paths {
                     version?: number | string;
                     note?: string;
                     createdBy?: string;
+                    reason?: string;
                     fromTs?: number | string;
                     toTs?: number | string;
                     kind?: string;
@@ -9948,6 +10057,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/industry-packs/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/templates/{packId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    packId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["IndustryPackManifest"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/templates/{packId}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    packId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndustryPackTemplateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/templates/{packId}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    packId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndustryPackTemplateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/industry-packs/preview": {
         parameters: {
             query?: never;
@@ -10020,6 +10283,45 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/{packId}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    version?: string;
+                };
+                header?: never;
+                path: {
+                    packId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11257,7 +11559,9 @@ export interface paths {
         put?: never;
         post: {
             parameters: {
-                query?: never;
+                query?: {
+                    phase?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -11528,6 +11832,107 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/device-action-authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceDeviceActionAuthorization"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ProjectAcceptanceAuthorizationRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProjectAcceptanceDeviceActionAuthorization"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/project-acceptance/reports/{id}/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    format?: string;
+                    doc?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/pdf": string;
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11965,6 +12370,284 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarms/flood-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    deviceId?: number | string;
+                    groupId?: string;
+                    windowMinutes?: number | string;
+                    includeSimulated?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmFloodAnalysisResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarms/flood-dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceDependencyView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeviceDependencyRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceDependencyView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarms/flood-dependencies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeviceDependencyRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceDependencyView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarms/maintenance-knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceKnowledgeView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MaintenanceKnowledgeRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceKnowledgeView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/alarms/maintenance-knowledge/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["MaintenanceKnowledgeRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceKnowledgeView"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -13124,6 +13807,50 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/oee/loss-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    from?: string;
+                    to?: string;
+                    areaId?: number | string;
+                    lineId?: number | string;
+                    productId?: number | string;
+                    shiftId?: number | string;
+                    compareFrom?: string;
+                    compareTo?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OeeLossReport"];
+                    };
                 };
             };
         };
@@ -16520,6 +17247,140 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/traceability/sn/{sn}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Aggregate the complete production lifecycle of one product SN: model, material lots, stations, PLC parameters, vision/quality results, test curves, operators, recipe versions, alarms and rework/retest records. */
+        get: operations["GetTraceabilityProductOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/material-lots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List raw-material lots with affected product counts. Results are scoped to visible areas. */
+        get: operations["ListTraceabilityMaterialLots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/material-lots/{lotNo}/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reverse lookup: list all affected products bound to one raw-material lot, scoped to visible areas. */
+        get: operations["GetTraceabilityLotAffectedProducts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/material-lots/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TraceabilityMaterialLotBindRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TraceabilityMaterialBindingView"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/traceability/sn/{sn}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export a single-unit quality report (PDF or XLSX) with the complete production lifecycle of one product SN. */
+        get: operations["ExportTraceabilitySnReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports": {
         parameters: {
             query?: never;
@@ -18261,6 +19122,43 @@ export interface paths {
                     "application/json": components["schemas"]["HmiLibraryRestoreRequest"];
                 };
             };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/hmi/library/{id}/sync-instances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
             responses: {
                 /** @description OK */
                 200: {
@@ -21308,6 +22206,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 设备故障诊断助手（自然语言问法）
+         * @description Routes a diagnosis question (停机/产量/报警/设备通信/参数/维护建议/自动日报) to the deterministic read-only diagnosis engine. Returns the fixed six-section structure: findings, evidence, possibleCauses (ranked), confirmations, checkSteps, dataSourcesAndTimeRange. Every cited number is backed by evidence with raw record references; insufficient data yields an explicit cannot-determine verdict. Requires read scopes (history, alarms, tags); respects caller area permissions; never writes to PLC.
+         */
+        get: operations["aiFaultDiagnoseAsk"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/diagnose/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 设备故障诊断（按场景）
+         * @description Deterministic, read-only equipment fault diagnosis. kind = downtime | output | alarm | device | parameter | maintenance | daily-report. Common params: lineId, areaId, line (keyword), from, to, date(yyyy-MM-dd), top, format(json|text). output: shift/compareShift or shiftId/compareShiftId with date, or from/to + compareFrom/compareTo. alarm: deviceId. device: deviceId. parameter: tagIds (comma separated, max 10), deviceId, bucketMinutes(5..1440). maintenance: from/to + compareFrom/compareTo. daily-report: date or from/to. Fixed output structure: findings, evidence, possibleCauses, confirmations, checkSteps, dataSourcesAndTimeRange.
+         */
+        get: operations["aiFaultDiagnose"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system-health/overview": {
         parameters: {
             query?: never;
@@ -21662,6 +22600,280 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance/center": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/capacity/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    days?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/retention/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/exceptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/retention/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/integrity-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/center/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/exceptions/{id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["AcknowledgeMaintenanceExceptionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/maintenance/aggregates/rebuild": {
         parameters: {
             query?: never;
@@ -21800,6 +23012,156 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["HaVerifyCommandResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/takeover-integrity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TakeoverIntegrityReport"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/takeover-integrity/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TakeoverIntegrityReport"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/takeover-integrity/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TakeoverIntegrityReport"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ha/takeover-integrity/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["HaIntegrityReviewRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TakeoverIntegrityReport"];
                     };
                 };
             };
@@ -22330,6 +23692,9 @@ export interface components {
          * @enum {unknown}
          */
         AccumulatorMode: "Pulse" | "Flow";
+        AcknowledgeMaintenanceExceptionRequest: {
+            note: null | string;
+        };
         AckVisibleRequest: {
             note: null | string;
             /** Format: int32 */
@@ -22629,6 +23994,100 @@ export interface components {
             uiPath: string;
             apiPath: string;
         };
+        AiFaultDiagnosisCause: {
+            /** Format: int32 */
+            rank: number | string;
+            cause: string;
+            basis: string;
+            confidence: string;
+            evidenceIds: string[];
+            caveat?: null | string;
+        };
+        AiFaultDiagnosisCheckStep: {
+            /** Format: int32 */
+            order: number | string;
+            action: string;
+            purpose: string;
+            evidenceIds: string[];
+            target?: null | string;
+        };
+        AiFaultDiagnosisConfirmation: {
+            item: string;
+            reason: string;
+            evidenceIds: string[];
+            uiPath?: null | string;
+        };
+        AiFaultDiagnosisEvidence: {
+            id: string;
+            statement: string;
+            metric: null | string;
+            /** Format: double */
+            value: null | number | string;
+            unit: null | string;
+            recordType: null | string;
+            recordId: null | string;
+            /** Format: int64 */
+            ts: null | number | string;
+            uiPath?: null | string;
+            apiPath?: null | string;
+            metrics?: null | {
+                [key: string]: number | string;
+            };
+            records?: null | components["schemas"]["AiFaultDiagnosisRecordRef"][];
+            note?: null | string;
+        };
+        AiFaultDiagnosisFinding: {
+            code: string;
+            severity: string;
+            title: string;
+            detail: string;
+            evidenceIds: string[];
+        };
+        AiFaultDiagnosisRecordRef: {
+            recordType: string;
+            recordId: string;
+            /** Format: int64 */
+            ts: null | number | string;
+            label?: null | string;
+            uiPath?: null | string;
+            apiPath?: null | string;
+        };
+        AiFaultDiagnosisReport: {
+            diagnosis: string;
+            title: string;
+            question: string;
+            verdict: string;
+            canDetermine: boolean;
+            summary: string;
+            /** Format: int64 */
+            dataAsOf: number | string;
+            timeRange: components["schemas"]["AiDiagnosisTimeRange"];
+            sectionOrder: string[];
+            findings: components["schemas"]["AiFaultDiagnosisFinding"][];
+            evidence: components["schemas"]["AiFaultDiagnosisEvidence"][];
+            possibleCauses: components["schemas"]["AiFaultDiagnosisCause"][];
+            confirmations: components["schemas"]["AiFaultDiagnosisConfirmation"][];
+            checkSteps: components["schemas"]["AiFaultDiagnosisCheckStep"][];
+            dataSources: components["schemas"]["AiFaultDiagnosisSource"][];
+            gaps: components["schemas"]["AiDiagnosisGap"][];
+            devices: components["schemas"]["AiDiagnosisDevice"][];
+            verifiedSequence: components["schemas"]["AiDiagnosisEvent"][];
+            rawRecords: components["schemas"]["AiDiagnosisRawLink"][];
+            links: components["schemas"]["AiDiagnosisReportLink"][];
+        };
+        AiFaultDiagnosisSource: {
+            name: string;
+            kind: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int32 */
+            recordCount: number | string;
+            table?: null | string;
+            apiPath?: null | string;
+            note?: null | string;
+        };
         AiRealtimeResponse: {
             items: unknown[];
             /** Format: int32 */
@@ -22843,8 +24302,39 @@ export interface components {
             /** Format: int32 */
             topN?: number | string;
         };
+        AlarmBaseline: {
+            /** Format: int32 */
+            activeCount: number | string;
+            /** Format: int32 */
+            activeUnacked: number | string;
+            /** Format: int32 */
+            activeAcked: number | string;
+            active: components["schemas"]["AlarmRef"][];
+            truncated: boolean;
+        };
         /** @enum {unknown} */
         AlarmCategory: "Process" | "Equipment" | "Safety" | "Diagnostic";
+        AlarmChatterStat: {
+            source: string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: string;
+            message: string;
+            level: components["schemas"]["AlarmLevel"];
+            /** Format: int32 */
+            activations: number | string;
+            /** Format: int32 */
+            episodes: number | string;
+            /** Format: int32 */
+            maxInWindow: number | string;
+            /** Format: int32 */
+            chatteringEvents: number | string;
+            frequent: boolean;
+        };
         /** @enum {unknown} */
         AlarmConsequence: "Minor" | "Major" | "Severe" | "Safety";
         AlarmDeviceTrendBucket: {
@@ -22858,6 +24348,166 @@ export interface components {
             critical: number | string;
             /** Format: int32 */
             warning: number | string;
+        };
+        AlarmFloodAdvice: {
+            source: string;
+            title: string;
+            cause: string;
+            action: string;
+            reference: string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            /** Format: int64 */
+            knowledgeId: null | number | string;
+            /** Format: int64 */
+            workOrderId: null | number | string;
+            workOrderNumber: string;
+        };
+        AlarmFloodAnalysisResult: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int64 */
+            generatedTs: number | string;
+            /** Format: int32 */
+            windowMinutes: number | string;
+            /** Format: int32 */
+            floodThreshold: number | string;
+            /** Format: int32 */
+            chatterCount: number | string;
+            /** Format: int32 */
+            chatterWindowSec: number | string;
+            /** Format: int32 */
+            loadedEvents: number | string;
+            truncated: boolean;
+            /** Format: int32 */
+            deviceFilter: null | number | string;
+            groupFilter: null | string;
+            summary: components["schemas"]["AlarmFloodSummary"];
+            groups: components["schemas"]["AlarmFloodGroup"][];
+            chatter: components["schemas"]["AlarmChatterStat"][];
+        };
+        AlarmFloodEvent: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: string;
+            /** Format: int32 */
+            gatewayId: null | number | string;
+            level: components["schemas"]["AlarmLevel"];
+            category: components["schemas"]["AlarmCategory"];
+            message: string;
+            messageEn: null | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            /** Format: int64 */
+            ackTs: null | number | string;
+            ackUser: null | string;
+            state: string;
+            acknowledged: boolean;
+            recovered: boolean;
+            shelved: boolean;
+            suppressed: boolean;
+            suppressReason: null | string;
+            chattering: boolean;
+            firstOut: boolean;
+            firstUp: boolean;
+            simulated: boolean;
+            role: string;
+            primaryRootCause: boolean;
+            /** Format: int64 */
+            derivedFromEventId: null | number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: int64 */
+            downtimeMs: number | string;
+            /** Format: int64 */
+            oeeDowntimeMs: null | number | string;
+            advice: components["schemas"]["AlarmFloodAdvice"][];
+        };
+        AlarmFloodGroup: {
+            groupId: string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: number | string;
+            ongoing: boolean;
+            /** Format: int64 */
+            downtimeMs: number | string;
+            /** Format: int32 */
+            eventCount: number | string;
+            /** Format: int32 */
+            rootCauseCandidateCount: number | string;
+            /** Format: int32 */
+            derivedCount: number | string;
+            /** Format: int32 */
+            suppressedCount: number | string;
+            /** Format: int32 */
+            criticalCount: number | string;
+            highestLevel: components["schemas"]["AlarmLevel"];
+            isFlood: boolean;
+            /** Format: int64 */
+            firstEventId: number | string;
+            /** Format: int64 */
+            primaryRootCauseEventId: number | string;
+            primaryRootCauseMessage: string;
+            /** Format: int32 */
+            primaryRootCauseDeviceId: null | number | string;
+            primaryRootCauseDeviceName: string;
+            primaryRootCauseLevel: components["schemas"]["AlarmLevel"];
+            rootCauseBasis: string;
+            chainEventIds: (number | string)[];
+            links: components["schemas"]["AlarmFloodLink"][];
+            events: components["schemas"]["AlarmFloodEvent"][];
+        };
+        AlarmFloodLink: {
+            /** Format: int64 */
+            fromEventId: number | string;
+            /** Format: int64 */
+            toEventId: number | string;
+            /** Format: int32 */
+            fromDeviceId: null | number | string;
+            /** Format: int32 */
+            toDeviceId: null | number | string;
+            relation: string;
+        };
+        AlarmFloodSummary: {
+            /** Format: int32 */
+            totalEvents: number | string;
+            /** Format: int32 */
+            groupCount: number | string;
+            /** Format: int32 */
+            correlatedGroupCount: number | string;
+            /** Format: int32 */
+            floodGroupCount: number | string;
+            /** Format: int32 */
+            rootCauseCandidateCount: number | string;
+            /** Format: int32 */
+            derivedCount: number | string;
+            /** Format: int32 */
+            criticalEvents: number | string;
+            /** Format: int32 */
+            suppressedEvents: number | string;
+            /** Format: int32 */
+            chatteringEvents: number | string;
+            /** Format: int32 */
+            chatteringSources: number | string;
+            /** Format: int32 */
+            firstOutMarked: number | string;
+            /** Format: int32 */
+            openEvents: number | string;
+            /** Format: int64 */
+            groupDowntimeMs: number | string;
+            /** Format: int64 */
+            eventDowntimeMs: number | string;
         };
         AlarmIncidentEvent: {
             /** Format: int64 */
@@ -22925,6 +24575,13 @@ export interface components {
             /** Format: int32 */
             limit: number | string;
             capped: boolean;
+        };
+        AlarmRef: {
+            /** Format: int32 */
+            id: number | string;
+            acked: boolean;
+            /** Format: int64 */
+            startTs: number | string;
         };
         AlarmReviewCluster: {
             key: string;
@@ -23420,6 +25077,35 @@ export interface components {
          * @enum {unknown}
          */
         BadQualityPolicy: "Hold" | "Skip" | "Zero";
+        BatchBaseline: {
+            /** Format: int32 */
+            totalCount: number | string;
+            /** Format: int64 */
+            goodTotal: number | string;
+            /** Format: int64 */
+            scrapTotal: number | string;
+            /** Format: int64 */
+            reworkTotal: number | string;
+            /** Format: int64 */
+            pendingInspectionTotal: number | string;
+            trackedBatches: components["schemas"]["BatchRef"][];
+        };
+        BatchRef: {
+            /** Format: int32 */
+            id: number | string;
+            batchNumber: string;
+            /** Format: int32 */
+            status: number | string;
+            /** Format: int32 */
+            good: number | string;
+            /** Format: int32 */
+            scrap: number | string;
+            /** Format: int32 */
+            rework: number | string;
+            /** Format: int32 */
+            pendingInspection: number | string;
+            reviewResolved: boolean;
+        };
         /** @enum {unknown} */
         ByteOrder: "ABCD" | "BADC" | "CDAB" | "DCBA";
         CalcJobExecution: {
@@ -23816,6 +25502,21 @@ export interface components {
             /** Format: int64 */
             statusTs?: null | number | string;
             errorCause?: components["schemas"]["DeviceErrorCause"];
+            /**
+             * Format: double
+             * @default 0
+             */
+            actualCycleMs: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            timeoutCount: number | string;
+            /**
+             * Format: int32
+             * @default 1
+             */
+            throttleFactor: number | string;
         };
         CommandApprovalInfo: {
             /** Format: uuid */
@@ -23904,6 +25605,18 @@ export interface components {
             manualCheckRequired: boolean;
             manualCheckMessage: null | string;
         };
+        ConfigBaseline: {
+            /** Format: int32 */
+            versionCount: number | string;
+            /** Format: int32 */
+            latestVersionId: null | number | string;
+            latestVersionSha: null | string;
+            /** Format: int64 */
+            latestVersionTs: null | number | string;
+            configSha: null | string;
+            /** Format: int64 */
+            lastSyncTs: number | string;
+        };
         /**
          * @default Skip
          * @enum {unknown}
@@ -23936,6 +25649,22 @@ export interface components {
             pageSize: number | string;
             items: components["schemas"]["ControlAuditItem"][];
         };
+        ControlBaseline: {
+            /** Format: int32 */
+            unfinishedCount: number | string;
+            unfinished: components["schemas"]["ControlCommandRef"][];
+            /** Format: int32 */
+            unknownCount: number | string;
+            unknown: components["schemas"]["ControlCommandRef"][];
+            /** Format: int32 */
+            runningSequences: number | string;
+            runningSequenceRuns: components["schemas"]["ControlSequenceRef"][];
+            /** Format: int32 */
+            interruptedSequences: number | string;
+            interruptedSequenceRuns: components["schemas"]["ControlSequenceRef"][];
+            /** Format: int32 */
+            unreleasedMomentary: number | string;
+        };
         ControlCheck: {
             /** Format: int32 */
             tagId: number | string;
@@ -23964,6 +25693,15 @@ export interface components {
             /** Format: double */
             value: number | string;
         };
+        ControlCommandRef: {
+            /** Format: uuid */
+            id: string;
+            state: string;
+            /** Format: int32 */
+            deviceId: number | string;
+            /** Format: int32 */
+            tagId: number | string;
+        };
         /** @enum {unknown} */
         ControlLockoutKind: "NoOperate" | "Maintenance";
         ControlPointRequest: {
@@ -23987,6 +25725,11 @@ export interface components {
         ControlRefusal: {
             code: string;
             message: string;
+        };
+        ControlSequenceRef: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
         };
         ControlSequenceStep: {
             id?: null | string;
@@ -24339,6 +26082,32 @@ export interface components {
             tagCount: number | string;
             blockers: components["schemas"]["DeviceDeleteBlocker"][];
         };
+        DeviceDependencyRequest: {
+            /** Format: int32 */
+            upstreamDeviceId: number | string;
+            /** Format: int32 */
+            downstreamDeviceId: number | string;
+            relation: null | string;
+            note: null | string;
+            /** @default true */
+            enabled: boolean;
+        };
+        DeviceDependencyView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            upstreamDeviceId: number | string;
+            upstreamDeviceName: string;
+            /** Format: int32 */
+            downstreamDeviceId: number | string;
+            downstreamDeviceName: string;
+            relation: string;
+            note: string;
+            enabled: boolean;
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
+        };
         DeviceDraftTestRequest: {
             /** Format: int32 */
             id: null | number | string;
@@ -24643,6 +26412,52 @@ export interface components {
             /** Format: int64 */
             expectedDisabledSinceTs?: null | number | string;
         };
+        GatewayBackfillProgress: {
+            state: string;
+            /** Format: int64 */
+            initialPendingBatches: number | string;
+            /** Format: int64 */
+            initialPendingBytes: number | string;
+            /** Format: int64 */
+            totalBatches: number | string;
+            /** Format: int64 */
+            totalBytes: number | string;
+            /** Format: int64 */
+            recoveredBatches: number | string;
+            /** Format: int64 */
+            recoveredBytes: number | string;
+            /** Format: int64 */
+            pendingBatches: number | string;
+            /** Format: int64 */
+            pendingBytes: number | string;
+            /** Format: double */
+            progressRatio: number | string;
+            /** Format: double */
+            throughputBytesPerSecond: number | string;
+            /** Format: double */
+            throughputBatchesPerSecond: number | string;
+            /** Format: int64 */
+            remainingSeconds: null | number | string;
+            /** Format: int64 */
+            estimatedCompletionTs: null | number | string;
+            throughputSource: string;
+            /** Format: int64 */
+            startedTs: null | number | string;
+            /** Format: int64 */
+            completedTs: null | number | string;
+            /** Format: int64 */
+            lastAckTs: null | number | string;
+        };
+        GatewayBaseline: {
+            /** Format: int32 */
+            gatewayCount: number | string;
+            gateways: components["schemas"]["GatewayRef"][];
+            streams: components["schemas"]["GatewayStreamRef"][];
+            /** Format: int64 */
+            inboxPending: number | string;
+            /** Format: int64 */
+            inboxDeadLettered: number | string;
+        };
         GatewayBatchTraceInfo: {
             /** Format: int32 */
             gatewayId: number | string;
@@ -24776,6 +26591,96 @@ export interface components {
             /** Format: int64 */
             pendingBatchesAtStart: number | string;
         };
+        GatewayQuarantineStatus: {
+            /** Format: int32 */
+            openCount: number | string;
+            /** Format: int32 */
+            totalCount: number | string;
+            /** Format: int64 */
+            oldestOpenTs: null | number | string;
+        };
+        GatewayRecoveryReport: {
+            /** Format: int32 */
+            gatewayId: number | string;
+            name: string;
+            enabled: boolean;
+            connected: boolean;
+            /** Format: uuid */
+            streamId: null | string;
+            state: string;
+            /** Format: int64 */
+            pendingBatches: number | string;
+            /** Format: int64 */
+            pendingBytes: number | string;
+            /** Format: int64 */
+            initialPendingBatches: number | string;
+            /** Format: int64 */
+            initialPendingBytes: number | string;
+            /** Format: int64 */
+            totalBatches: number | string;
+            /** Format: int64 */
+            totalBytes: number | string;
+            /** Format: int64 */
+            recoveredBatches: number | string;
+            /** Format: int64 */
+            recoveredBytes: number | string;
+            /** Format: double */
+            progressRatio: number | string;
+            /** Format: double */
+            throughputBytesPerSecond: number | string;
+            /** Format: double */
+            throughputBatchesPerSecond: number | string;
+            /** Format: int64 */
+            estimatedRecoverySeconds: null | number | string;
+            /** Format: int64 */
+            estimatedCompletionTs: null | number | string;
+            /** Format: int64 */
+            remainingQueueBytes: number | string;
+            /** Format: int64 */
+            remainingDiskBytes: number | string;
+            /** Format: int64 */
+            remainingCapacityBytes: number | string;
+            /** Format: int64 */
+            remainingCapacitySeconds: null | number | string;
+            capacityLimitSource: null | string;
+            storagePaused: boolean;
+            /** Format: int32 */
+            pauseCount: null | number | string;
+            /** Format: int64 */
+            pausedTotalMs: null | number | string;
+            /** Format: int32 */
+            gatewayQuarantineOpen: number | string;
+            /** Format: int32 */
+            gatewayQuarantineTotal: number | string;
+            /** Format: int64 */
+            oldestQuarantineTs: null | number | string;
+            /** Format: int32 */
+            centerPendingBatches: number | string;
+            /** Format: int64 */
+            centerPendingBytes: number | string;
+            /** Format: int32 */
+            centerDeadLetterBatches: number | string;
+            /** Format: int64 */
+            centerDeadLetterBytes: number | string;
+            /** Format: int64 */
+            recentReceivedBatches: number | string;
+            /** Format: int64 */
+            recentCompletedBatches: number | string;
+            /** Format: int64 */
+            recentDeadLetteredBatches: number | string;
+            uploadBudget: null | components["schemas"]["GatewayUploadBudgetStatus"];
+            uploadFlow: null | components["schemas"]["GatewayUploadLaneStats"];
+            backfill: null | components["schemas"]["GatewayBackfillProgress"];
+            storage: null | components["schemas"]["GatewayStorageReport"];
+            /** Format: int64 */
+            generatedTs: number | string;
+            notes: string[];
+        };
+        GatewayRef: {
+            /** Format: int32 */
+            id: number | string;
+            name: string;
+        };
         GatewayStorageReport: {
             level: string;
             /** Format: int64 */
@@ -24817,10 +26722,77 @@ export interface components {
             commandJournal: components["schemas"]["GatewayCommandJournalStatus"];
             /** Format: int64 */
             updatedTs: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            remainingQueueBytes: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            remainingDiskBytes: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            remainingCapacityBytes: number | string;
+            backfill?: null | components["schemas"]["GatewayBackfillProgress"];
+            uploadFlow?: null | components["schemas"]["GatewayUploadLaneStats"];
+            uploadBudget?: null | components["schemas"]["GatewayUploadBudgetStatus"];
+            quarantine?: null | components["schemas"]["GatewayQuarantineStatus"];
+        };
+        GatewayStreamRef: {
+            /** Format: int32 */
+            gatewayId: number | string;
+            /** Format: uuid */
+            streamId: string;
+            /** Format: int64 */
+            receivedThrough: number | string;
+            /** Format: int64 */
+            processedThrough: number | string;
         };
         GatewayUpdateRequest: {
             name: string;
             enabled: boolean;
+        };
+        GatewayUploadBudgetStatus: {
+            /** Format: int32 */
+            realtimeIntervalMs: number | string;
+            /** Format: int32 */
+            backfillIntervalMs: number | string;
+            /** Format: int64 */
+            backfillBytesPerSecond: number | string;
+            /** Format: int32 */
+            effectiveBackfillIntervalMs: number | string;
+            /** Format: int64 */
+            effectiveBackfillBytesPerSecond: number | string;
+            centerLoadLevel: string;
+            /** Format: double */
+            centerLoadScore: number | string;
+            /** Format: double */
+            backfillThrottleFactor: number | string;
+            backfillThrottled: boolean;
+            /** Format: int32 */
+            realtimeReservedSharePercent: number | string;
+            /** Format: int64 */
+            throttledWaitMs: number | string;
+            /** Format: int64 */
+            centerLoadUpdatedTs: number | string;
+        };
+        GatewayUploadLaneStats: {
+            /** Format: int64 */
+            windowSeconds: number | string;
+            /** Format: int64 */
+            realtimeBatches: number | string;
+            /** Format: int64 */
+            realtimeBytes: number | string;
+            /** Format: int64 */
+            backfillBatches: number | string;
+            /** Format: int64 */
+            backfillBytes: number | string;
+            /** Format: int64 */
+            firstBucketTs: null | number | string;
         };
         GeneratedWorkOrder: {
             /** Format: int32 */
@@ -24873,6 +26845,11 @@ export interface components {
             term: number | string;
             witnessAvailable: null | boolean;
             witnessError: null | string;
+        };
+        HaIntegrityReviewRequest: {
+            itemKey: null | string;
+            result: null | string;
+            note: null | string;
         };
         HaLease: {
             holder: string;
@@ -25280,6 +27257,43 @@ export interface components {
             gaps?: null | components["schemas"]["HistoryGap"][];
             holds?: null | components["schemas"]["HistoryHoldEvidence"][];
         };
+        HistoryBaseline: {
+            /** Format: int64 */
+            lastSyncTs: number | string;
+            /** Format: int64 */
+            rowsBehind: number | string;
+            /** Format: int64 */
+            gapFromTs: null | number | string;
+            cursors: {
+                [key: string]: number | string;
+            };
+            cursorChecks: components["schemas"]["HistoryCursorBaseline"][];
+            /** Format: int32 */
+            lossWindows: number | string;
+            /** Format: int64 */
+            lossOldestFrom: null | number | string;
+            lossItems: components["schemas"]["HistoryLossRef"][];
+            /** Format: int64 */
+            spoolApproxCount: number | string;
+            /** Format: int64 */
+            spoolBytes: number | string;
+            /** Format: int64 */
+            spoolFrom: null | number | string;
+            /** Format: int64 */
+            spoolTo: null | number | string;
+        };
+        HistoryCursorBaseline: {
+            file: string;
+            table: string;
+            /** Format: int64 */
+            cursor: number | string;
+            /** Format: int64 */
+            localMaxRowId: null | number | string;
+            tailHash: null | string;
+            /** Format: int32 */
+            tailRows: number | string;
+            error?: null | string;
+        };
         HistoryGap: {
             /** Format: int32 */
             tagId: null | number | string;
@@ -25289,9 +27303,32 @@ export interface components {
             to: number | string;
             kind: components["schemas"]["HistoryGapKind"];
             detail?: null | string;
+            /** Format: int32 */
+            deviceId?: null | number | string;
+            eventId?: null | string;
+            rangeConfidence?: components["schemas"]["HistoryGapRangeConfidence"];
+            recoveryStatus?: components["schemas"]["HistoryGapRecoveryStatus"];
+            /** Format: int64 */
+            lostSamples?: null | number | string;
+            /** Format: int64 */
+            diagnosticEvents?: null | number | string;
+            /** Format: int64 */
+            recoveredTs?: null | number | string;
+            rangeEstimated?: boolean;
+            recovered?: boolean;
         };
         /** @enum {unknown} */
-        HistoryGapKind: "BadQuality" | "Missing" | "Rejected" | "SpoolDropped" | "Simulated" | "Disconnected" | "Quarantined";
+        HistoryGapKind: "BadQuality" | "Missing" | "Rejected" | "SpoolDropped" | "Simulated" | "Disconnected" | "Quarantined" | "SampleRejected" | "GapMarkerRejected" | "DatabaseFailure" | "DeviceOffline" | "InvalidQuality" | "RecoveryPending" | "RecoveryCompleted";
+        /**
+         * @default Exact
+         * @enum {unknown}
+         */
+        HistoryGapRangeConfidence: "Exact" | "Estimated";
+        /**
+         * @default None
+         * @enum {unknown}
+         */
+        HistoryGapRecoveryStatus: "None" | "Pending" | "Completed";
         HistoryHoldEvidence: {
             /** Format: int32 */
             tagId: number | string;
@@ -25304,6 +27341,16 @@ export interface components {
             /** Format: int64 */
             sampleTs: number | string;
             archiveMode: string;
+        };
+        HistoryLossRef: {
+            kind: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            detail: null | string;
+            /** Format: int64 */
+            count: null | number | string;
         };
         HistoryPoint: {
             /** Format: int64 */
@@ -25937,14 +27984,42 @@ export interface components {
             schemaVersion?: number | string;
             minProductVersion?: string;
             source?: string;
+            industry?: string;
+            description?: string;
+            parameters?: components["schemas"]["IndustryPackParameter"][];
             dependencies?: components["schemas"]["IndustryPackDependency"][];
             attachments?: components["schemas"]["IndustryPackAttachment"][];
             checksum?: string;
             payload?: null | components["schemas"]["ProjectPackage"];
         };
+        IndustryPackParameter: {
+            key?: string;
+            label?: string;
+            type?: string;
+            default?: null | string;
+            required?: boolean;
+            pattern?: null | string;
+            /** Format: int32 */
+            maxLength?: null | number | string;
+            /** Format: double */
+            min?: null | number | string;
+            /** Format: double */
+            max?: null | number | string;
+            description?: null | string;
+        };
         IndustryPackRequest: {
             manifest: components["schemas"]["IndustryPackManifest"];
             baseSha: null | string;
+            previewToken?: null | string;
+            parameters?: null | {
+                [key: string]: string;
+            };
+        };
+        IndustryPackTemplateRequest: {
+            parameters: null | {
+                [key: string]: string;
+            };
+            baseSha?: null | string;
             previewToken?: null | string;
         };
         JsonElement: unknown;
@@ -26141,6 +28216,38 @@ export interface components {
         LoginRequest: {
             userName: string;
             password: string;
+        };
+        MaintenanceKnowledgeRequest: {
+            title: string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            keywords: null | string;
+            cause: null | string;
+            action: null | string;
+            reference: null | string;
+            /** @default true */
+            enabled: boolean;
+        };
+        MaintenanceKnowledgeView: {
+            /** Format: int32 */
+            id: number | string;
+            title: string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            /** Format: int32 */
+            ruleId: null | number | string;
+            ruleMessage: null | string;
+            keywords: string;
+            cause: string;
+            action: string;
+            reference: string;
+            enabled: boolean;
+            /** Format: int64 */
+            updatedTs: number | string;
+            updatedBy: string;
         };
         MaintenancePlan: {
             /** Format: int32 */
@@ -26381,8 +28488,468 @@ export interface components {
                 [key: string]: string;
             };
         };
+        OeeDataGap: {
+            /** Format: int32 */
+            lineId: null | number | string;
+            lineName: null | string;
+            metric: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            reason: string;
+        };
+        OeeLossBreakdownRow: {
+            /** Format: int32 */
+            rank: number | string;
+            key: string;
+            lossKind: components["schemas"]["OeeLossKind"];
+            /** Format: int32 */
+            reasonId: null | number | string;
+            reasonCode: null | string;
+            reasonName: null | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            minutes: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            lostUnitsPercent: number | string;
+            /** Format: int32 */
+            count: number | string;
+            isMicroStop: boolean;
+            stations: string[];
+            lineIds: (number | string)[];
+            eventIds: (number | string)[];
+            sourceKind?: null | components["schemas"]["OeeLossKind"];
+        };
         /** @enum {unknown} */
         OeeLossCategory: "Availability" | "Performance" | "Quality";
+        OeeLossComparison: {
+            baseline: components["schemas"]["OeeLossPeriodSummary"];
+            current: components["schemas"]["OeeLossPeriodSummary"];
+            /** Format: int64 */
+            lossMsDelta: number | string;
+            /** Format: double */
+            lostUnitsDelta: number | string;
+            /** Format: double */
+            lostUnitsChangePercent: null | number | string;
+            /** Format: double */
+            lostUnitsPerDayChangePercent: null | number | string;
+            /** Format: int32 */
+            microStopCountDelta: number | string;
+            /** Format: int64 */
+            microStopMsDelta: number | string;
+            /** Format: double */
+            oeeDelta: null | number | string;
+            improved: boolean;
+            rows: components["schemas"]["OeeLossComparisonRow"][];
+            byKind: components["schemas"]["OeeLossComparisonRow"][];
+        };
+        OeeLossComparisonRow: {
+            key: string;
+            lossKind: components["schemas"]["OeeLossKind"];
+            /** Format: int32 */
+            reasonId: null | number | string;
+            reasonCode: null | string;
+            reasonName: null | string;
+            /** Format: int64 */
+            baselineMs: number | string;
+            /** Format: int64 */
+            currentMs: number | string;
+            /** Format: int64 */
+            deltaMs: number | string;
+            /** Format: double */
+            baselineLostUnits: number | string;
+            /** Format: double */
+            currentLostUnits: number | string;
+            /** Format: double */
+            deltaLostUnits: number | string;
+            /** Format: double */
+            changePercent: null | number | string;
+            status: string;
+            improved: boolean;
+        };
+        OeeLossDailyBucket: {
+            day: string;
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            oee: null | number | string;
+            topLossKind: null | components["schemas"]["OeeLossKind"];
+            ranking: components["schemas"]["OeeLossDailyRankRow"][];
+        };
+        OeeLossDailyRankRow: {
+            /** Format: int32 */
+            rank: number | string;
+            lossKind: components["schemas"]["OeeLossKind"];
+            /** Format: int32 */
+            reasonId: null | number | string;
+            reasonCode: null | string;
+            reasonName: null | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            minutes: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            lostUnitsPercent: number | string;
+        };
+        OeeLossDeviceRow: {
+            /** Format: int32 */
+            rank: number | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: string;
+            lineIds: (number | string)[];
+            lineNames: string[];
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            minutes: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            lostUnitsPercent: number | string;
+            /** Format: int32 */
+            microStopCount: number | string;
+            /** Format: int64 */
+            microStopMs: number | string;
+            topLossKind: null | components["schemas"]["OeeLossKind"];
+            /** Format: double */
+            oee: null | number | string;
+            /** Format: int64 */
+            plannedMs: number | string;
+            /** Format: int64 */
+            runMs: number | string;
+            /** Format: int64 */
+            downMs: number | string;
+            /** Format: double */
+            good: number | string;
+            /** Format: double */
+            total: number | string;
+        };
+        /** @enum {unknown} */
+        OeeLossKind: "Fault" | "Starved" | "Blocked" | "Changeover" | "Waiting" | "MicroStop" | "SpeedLoss" | "Other";
+        OeeLossKindRow: {
+            lossKind: components["schemas"]["OeeLossKind"];
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            minutes: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            lostUnitsPercent: number | string;
+            /** Format: int32 */
+            count: number | string;
+            reasons: components["schemas"]["OeeLossBreakdownRow"][];
+        };
+        OeeLossKindSlice: {
+            lossKind: components["schemas"]["OeeLossKind"];
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: int32 */
+            count: number | string;
+        };
+        OeeLossMetrics: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int64 */
+            plannedMs: number | string;
+            /** Format: int64 */
+            runMs: number | string;
+            /** Format: int64 */
+            downMs: number | string;
+            /** Format: int64 */
+            plannedDownMs: number | string;
+            /** Format: int64 */
+            faultMs: number | string;
+            /** Format: int64 */
+            setupMs: number | string;
+            /** Format: int64 */
+            excludedMs: number | string;
+            /** Format: int64 */
+            outsideMs: number | string;
+            /** Format: double */
+            good: number | string;
+            /** Format: double */
+            reject: number | string;
+            /** Format: double */
+            scrap: number | string;
+            /** Format: double */
+            total: number | string;
+            /** Format: double */
+            availability: null | number | string;
+            /** Format: double */
+            performance: null | number | string;
+            /** Format: double */
+            performanceRaw: null | number | string;
+            /** Format: double */
+            quality: null | number | string;
+            /** Format: double */
+            oee: null | number | string;
+            /** Format: double */
+            idealCycleSec: null | number | string;
+            /** Format: double */
+            idealSeconds: number | string;
+            /** Format: double */
+            target: number | string;
+            performanceOver100: boolean;
+            performanceClamped: boolean;
+            /** Format: int64 */
+            lossMs: number | string;
+            /** Format: int64 */
+            downLossMs: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: int64 */
+            speedLossMs: number | string;
+            /** Format: double */
+            speedLostUnits: number | string;
+            /** Format: int32 */
+            microStopCount: number | string;
+            /** Format: int64 */
+            microStopMs: number | string;
+            /** Format: double */
+            lossTimePercentOfPlanned: number | string;
+        };
+        OeeLossMicroStopSummary: {
+            /** Format: int32 */
+            thresholdMs: number | string;
+            /** Format: int32 */
+            count: number | string;
+            /** Format: int64 */
+            totalMs: number | string;
+            /** Format: double */
+            avgMs: number | string;
+            /** Format: int64 */
+            maxMs: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percentOfLossTime: number | string;
+            reasons: components["schemas"]["OeeLossBreakdownRow"][];
+            recent: components["schemas"]["OeeLossSegment"][];
+        };
+        OeeLossPeriodSummary: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: double */
+            hours: number | string;
+            /** Format: int64 */
+            lossMs: number | string;
+            /** Format: double */
+            lostUnits: number | string;
+            /** Format: double */
+            lostUnitsPerDay: number | string;
+            /** Format: double */
+            oee: null | number | string;
+            /** Format: int32 */
+            microStopCount: number | string;
+            /** Format: int64 */
+            microStopMs: number | string;
+            /** Format: int64 */
+            speedLossMs: number | string;
+            /** Format: double */
+            speedLostUnits: number | string;
+            /** Format: int64 */
+            plannedMs: number | string;
+            /** Format: int64 */
+            runMs: number | string;
+            /** Format: double */
+            total: number | string;
+        };
+        OeeLossReport: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int64 */
+            asOf: number | string;
+            metrics: components["schemas"]["OeeLossMetrics"];
+            thresholds: components["schemas"]["OeeThresholds"];
+            byKind: components["schemas"]["OeeLossKindRow"][];
+            breakdown: components["schemas"]["OeeLossBreakdownRow"][];
+            top3: components["schemas"]["OeeLossBreakdownRow"][];
+            microStops: components["schemas"]["OeeLossMicroStopSummary"];
+            stations: components["schemas"]["OeeLossStationRow"][];
+            bottlenecks: components["schemas"]["OeeLossStationRow"][];
+            byDevice: components["schemas"]["OeeLossDeviceRow"][];
+            byShift: components["schemas"]["OeeLossShiftRow"][];
+            dailyRankings: components["schemas"]["OeeLossDailyBucket"][];
+            timeBuckets: components["schemas"]["OeeLossTimeBucketRow"][];
+            timeBucketGranularity: string;
+            segments: components["schemas"]["OeeLossSegment"][];
+            sourceEvents: components["schemas"]["OeeLossTraceEvent"][];
+            dataGaps: components["schemas"]["OeeDataGap"][];
+            comparison?: null | components["schemas"]["OeeLossComparison"];
+            /**
+             * Format: int64
+             * @default 0
+             */
+            detailFrom: number | string;
+            /** @default false */
+            usedRollups: boolean;
+        };
+        OeeLossSegment: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            lossKind: components["schemas"]["OeeLossKind"];
+            sourceKind: components["schemas"]["OeeLossKind"];
+            /** Format: int32 */
+            lineId: number | string;
+            lineName: string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            station: string;
+            stationAttributed: boolean;
+            /** Format: int32 */
+            shiftId: null | number | string;
+            shiftName: null | string;
+            day: null | string;
+            /** Format: int32 */
+            reasonId: null | number | string;
+            reasonCode: null | string;
+            reasonName: null | string;
+            state: null | string;
+            isPlanned: boolean;
+            isMicroStop: boolean;
+            /** Format: int64 */
+            primaryEventId: null | number | string;
+            eventIds: (number | string)[];
+            source: null | string;
+            note: null | string;
+            rawCode: null | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            idealCycleSec: number | string;
+        };
+        OeeLossShiftRow: {
+            /** Format: int32 */
+            shiftId: null | number | string;
+            shiftName: string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            lostUnitsPercent: number | string;
+            /** Format: int32 */
+            microStopCount: number | string;
+            /** Format: int64 */
+            microStopMs: number | string;
+            byKind: components["schemas"]["OeeLossKindSlice"][];
+        };
+        OeeLossStationRow: {
+            /** Format: int32 */
+            rank: number | string;
+            station: string;
+            /** Format: int32 */
+            lineId: null | number | string;
+            lineName: null | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            minutes: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: double */
+            lostUnitsPercent: number | string;
+            /** Format: int32 */
+            count: number | string;
+            /** Format: int32 */
+            microStopCount: number | string;
+            /** Format: int64 */
+            microStopMs: number | string;
+            stationAttributed: boolean;
+            topLossKind: null | components["schemas"]["OeeLossKind"];
+            topReason: null | string;
+            /** Format: int64 */
+            topReasonMs: number | string;
+            /** Format: double */
+            oee: null | number | string;
+            isBottleneck: boolean;
+            basis: string;
+        };
+        OeeLossTimeBucketRow: {
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            label: string;
+            /** Format: int64 */
+            durationMs: number | string;
+            /** Format: double */
+            estimatedLostUnits: number | string;
+            /** Format: double */
+            percent: number | string;
+            /** Format: int32 */
+            microStopCount: number | string;
+            topLossKind: null | components["schemas"]["OeeLossKind"];
+            byKind: components["schemas"]["OeeLossKindSlice"][];
+        };
+        OeeLossTraceEvent: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            lineId: number | string;
+            lineName: null | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            state: string;
+            source: string;
+            /** Format: int32 */
+            reasonId: null | number | string;
+            reasonCode: null | string;
+            reasonName: null | string;
+            isPlanned: boolean;
+            rawCode: null | string;
+            note: null | string;
+            confirmed: boolean;
+            createdBy: null | string;
+            /** Format: int64 */
+            durationMs: number | string;
+        };
         OeeRollupRebuildRequest: {
             /** Format: int32 */
             days: number | string;
@@ -26399,6 +28966,8 @@ export interface components {
             targetOee?: number | string;
             /** Format: int32 */
             topN?: number | string;
+            /** Format: int32 */
+            microStopMaxSec?: number | string;
         };
         OeeThresholdsRequest: {
             thresholds: components["schemas"]["OeeThresholds"];
@@ -26588,6 +29157,24 @@ export interface components {
              */
             revision: number | string;
         };
+        ProjectAcceptanceAuthorizationRequest: {
+            kind: string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            authorizedBy: string;
+            reason?: null | string;
+            /** Format: int32 */
+            validMinutes?: null | number | string;
+        };
+        ProjectAcceptanceBinding: {
+            softwareVersion: string;
+            configVersion: string;
+            configContentHash: string;
+            configHash: string;
+            snapshotHash: string;
+            dataHash: string;
+            resultHash: string;
+        };
         ProjectAcceptanceCategoryResult: {
             key: string;
             name: string;
@@ -26600,6 +29187,16 @@ export interface components {
             /** Format: int32 */
             failed: number | string;
             checks: components["schemas"]["ProjectAcceptanceCheckResult"][];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            notExecuted: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            notApplicable: number | string;
         };
         ProjectAcceptanceCheckComparison: {
             ruleKey: string;
@@ -26626,6 +29223,8 @@ export interface components {
             examined: number | string;
             readOnly: boolean;
             findings: components["schemas"]["ProjectAcceptanceFinding"][];
+            /** @default readonly */
+            execution: string;
         };
         ProjectAcceptanceComparison: {
             fromId: string;
@@ -26660,6 +29259,44 @@ export interface components {
             /** Format: int32 */
             resolvedFindings: number | string;
             verdict: string;
+        };
+        ProjectAcceptanceDeviceAction: {
+            planKey: string;
+            kind: string;
+            name: string;
+            targetType: string;
+            targetId: null | string;
+            targetName: null | string;
+            status: string;
+            detail: string;
+            recordId: null | string;
+            authorizationId: null | string;
+            authorizedBy: null | string;
+            siteConfirmedBy: null | string;
+            /** Format: int64 */
+            checkedTs: null | number | string;
+            checkedBy: null | string;
+            productVersion: null | string;
+            configVersion: null | string;
+        };
+        ProjectAcceptanceDeviceActionAuthorization: {
+            id: string;
+            kind: string;
+            targetType: string;
+            targetId: string;
+            targetName: string;
+            requestedBy: string;
+            authorizedBy: string;
+            reason: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            expiresTs: number | string;
+            status: string;
+            /** Format: int64 */
+            consumedTs?: null | number | string;
+            consumedBy?: null | string;
+            consumedByRecordId?: null | string;
         };
         ProjectAcceptanceFinding: {
             key: string;
@@ -26706,6 +29343,12 @@ export interface components {
             categories: components["schemas"]["ProjectAcceptanceCategoryResult"][];
             recheckedRuleKeys: string[];
             previousReportId: null | string;
+            /** @default fat */
+            phase: string;
+            /** @default  */
+            configContentHash: string;
+            binding?: null | components["schemas"]["ProjectAcceptanceBinding"];
+            deviceActions?: null | components["schemas"]["ProjectAcceptanceDeviceAction"][];
         };
         ProjectAcceptanceReportSummary: {
             id: string;
@@ -26734,6 +29377,30 @@ export interface components {
             warningFindings: number | string;
             previousReportId: null | string;
             recheckedRuleKeys: string[];
+            /** @default fat */
+            phase: string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            notExecuted: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            notApplicable: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            deviceActionsPending: number | string;
+        };
+        ProjectAcceptanceSiteConditions: {
+            fieldPersonnelPresent: boolean;
+            equipmentInSafeState: boolean;
+            siteConditionsChecked: boolean;
+            confirmedBy: string;
+            note?: null | string;
         };
         ProjectAcceptanceSummary: {
             status: string;
@@ -26752,6 +29419,41 @@ export interface components {
             errors: number | string;
             /** Format: int32 */
             warningFindings: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            notExecuted: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            notApplicable: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            deviceActions: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            deviceActionsPassed: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            deviceActionsFailed: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            deviceActionsNotExecuted: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            deviceActionsNotApplicable: number | string;
         };
         ProjectAcceptanceWriteTestReport: {
             id: string;
@@ -26775,6 +29477,16 @@ export interface components {
             /** Format: int64 */
             durationMs: number | string;
             source: string;
+            /** @default  */
+            configVersion: string;
+            /** @default  */
+            configContentHash: string;
+            authorizationId?: null | string;
+            authorizedBy?: null | string;
+            /** @default false */
+            siteConditionsConfirmed: boolean;
+            siteConfirmedBy?: null | string;
+            siteConditionNote?: null | string;
         };
         ProjectAcceptanceWriteTestRequest: {
             /** Format: int32 */
@@ -26782,6 +29494,8 @@ export interface components {
             /** Format: double */
             value: number | string;
             confirm: boolean;
+            authorizationId?: null | string;
+            siteConditions?: null | components["schemas"]["ProjectAcceptanceSiteConditions"];
         };
         ProjectGatewayApplyStatus: {
             /** Format: int32 */
@@ -26798,13 +29512,14 @@ export interface components {
             error: null | string;
         };
         ProjectImportRequest: {
-            package: null | components["schemas"]["ProjectPackage"];
+            package: null | components["schemas"]["JsonElement"];
             resolution?: components["schemas"]["ConflictResolution"];
             resolutions?: null | {
                 [key: string]: components["schemas"]["ConflictResolution"];
             };
             baseSha?: null | string;
             previewToken?: null | string;
+            reason?: null | string;
         };
         ProjectItem: {
             key?: string;
@@ -26840,9 +29555,11 @@ export interface components {
         ProjectRollbackRequest: {
             baseSha: null | string;
             previewToken?: null | string;
+            reason?: null | string;
         };
         ProjectSnapshotRequest: {
             note: null | string;
+            reason?: null | string;
         };
         /** @enum {unknown} */
         ProtocolType: "ModbusTcp" | "ModbusRtu" | "SiemensS7" | "OpcUa" | "Mqtt" | "SparkplugB" | "MitsubishiMc" | "OmronFins" | "Iec104" | "BacnetIp" | "OpcDa" | "Iec61850" | "ModbusAscii" | "ModbusRtuOverTcp" | "EtherNetIp" | "Inovance" | "Xinje" | "Delta" | "Dnp3" | "Keyence";
@@ -27504,6 +30221,24 @@ export interface components {
         ReasonRequest: {
             reason: null | string;
         };
+        RecipeBaseline: {
+            /** Format: int32 */
+            recipeCount: number | string;
+            /** Format: int32 */
+            publishedCount: number | string;
+            digest: string;
+            recipes: components["schemas"]["RecipeVersionRef"][];
+            pendingDownloads: components["schemas"]["RecipeDownloadRef"][];
+        };
+        RecipeDownloadRef: {
+            /** Format: int32 */
+            id: number | string;
+            recipeName: string;
+            /** Format: int32 */
+            version: number | string;
+            /** Format: int32 */
+            status: number | string;
+        };
         RecipeDownloadRequest: {
             /** Format: int32 */
             version: number | string;
@@ -27576,6 +30311,15 @@ export interface components {
         };
         /** @enum {unknown} */
         RecipeVerifyResult: "None" | "Matched" | "Adjusted" | "Unresolved" | "Pending";
+        RecipeVersionRef: {
+            /** Format: int32 */
+            recipeId: number | string;
+            name: string;
+            /** Format: int32 */
+            currentVersion: number | string;
+            /** Format: int32 */
+            publishedVersion: null | number | string;
+        };
         ReportColumn: {
             key?: string;
             title?: string;
@@ -27983,6 +30727,14 @@ export interface components {
             styleClass?: null | string;
             hideOn?: null | string[];
             bindings?: null | components["schemas"]["ScreenBinding"][];
+            params?: null | {
+                [key: string]: string;
+            };
+            /** Format: double */
+            anchorX?: null | number | string;
+            /** Format: double */
+            anchorY?: null | number | string;
+            scaleRule?: null | string;
             bind?: null | string;
             alarmBind?: null | string;
             texts?: null | {
@@ -29139,6 +31891,118 @@ export interface components {
             sourceGeneration?: null | number | string;
             isText?: boolean;
         };
+        TakeoverIntegrityBaseline: {
+            /** Format: int64 */
+            capturedTs?: number | string;
+            captureErrors?: null | {
+                [key: string]: string;
+            };
+            config?: null | components["schemas"]["ConfigBaseline"];
+            history?: null | components["schemas"]["HistoryBaseline"];
+            alarms?: null | components["schemas"]["AlarmBaseline"];
+            control?: null | components["schemas"]["ControlBaseline"];
+            recipes?: null | components["schemas"]["RecipeBaseline"];
+            batches?: null | components["schemas"]["BatchBaseline"];
+            gateways?: null | components["schemas"]["GatewayBaseline"];
+        };
+        TakeoverIntegrityDiff: {
+            key: string;
+            module: string;
+            title: string;
+            detail: string;
+            baseline: null | string;
+            current: null | string;
+            severity: string;
+            /** @default true */
+            needsReview: boolean;
+        };
+        TakeoverIntegrityFact: {
+            key: string;
+            label: string;
+            baseline: null | string;
+            current: null | string;
+            status: string;
+            detail?: null | string;
+        };
+        TakeoverIntegrityGap: {
+            /** Format: int64 */
+            from: null | number | string;
+            /** Format: int64 */
+            to: null | number | string;
+            /** Format: int64 */
+            lastHistorySyncTs: null | number | string;
+            /** Format: int64 */
+            lastRuntimeSyncTs: null | number | string;
+            open: boolean;
+            sources: string[];
+        };
+        TakeoverIntegrityModule: {
+            module: string;
+            status: string;
+            summary: string;
+            facts: components["schemas"]["TakeoverIntegrityFact"][];
+        };
+        TakeoverIntegrityReport: {
+            takeoverId?: string;
+            nodeId?: string;
+            /** Format: int64 */
+            takeoverTs?: number | string;
+            /** Format: int64 */
+            createdTs?: number | string;
+            /** Format: int64 */
+            startedTs?: null | number | string;
+            /** Format: int64 */
+            completedTs?: null | number | string;
+            status?: string;
+            error?: null | string;
+            /** Format: int32 */
+            runCount?: number | string;
+            baseline?: null | components["schemas"]["TakeoverIntegrityBaseline"];
+            gap?: null | components["schemas"]["TakeoverIntegrityGap"];
+            modules?: components["schemas"]["TakeoverIntegrityModule"][];
+            diffs?: components["schemas"]["TakeoverIntegrityDiff"][];
+            reviews?: components["schemas"]["TakeoverIntegrityReview"][];
+            summary?: null | string;
+        };
+        TakeoverIntegrityReview: {
+            itemKey: string;
+            result: string;
+            note: string;
+            reviewer: string;
+            /** Format: int64 */
+            ts: number | string;
+        };
+        TraceabilityAlarmView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int64 */
+            startTs: number | string;
+            /** Format: int64 */
+            endTs: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            tagName: null | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            message: string;
+            level: string;
+            category: string;
+            consequence: string;
+            state: string;
+            /** Format: double */
+            value: number | string;
+            ackUser: null | string;
+            /** Format: int64 */
+            ackTs: null | number | string;
+            acknowledged: boolean;
+            firstOut: boolean;
+            firstUp: boolean;
+            simulated: boolean;
+            /** Format: int64 */
+            relatedRecordId: null | number | string;
+            stationName: null | string;
+        };
         /**
          * @default Capture
          * @enum {unknown}
@@ -29204,6 +32068,105 @@ export interface components {
             /** @default  */
             reason: string;
         };
+        TraceabilityAttemptView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            sn: string;
+            rawSn: string;
+            cycleNo: string;
+            kind: string;
+            /** Format: int64 */
+            retryOfRecordId: null | number | string;
+            /** Format: int64 */
+            recordId: null | number | string;
+            /** Format: int32 */
+            retryCount: number | string;
+            reason: string;
+            /** Format: int64 */
+            startedTs: number | string;
+            /** Format: int64 */
+            closedTs: null | number | string;
+            /** Format: int32 */
+            reply: number | string;
+            acknowledged: boolean;
+            failureKind: string;
+            error: null | string;
+        };
+        TraceabilityBatchView: {
+            batchNumber: string;
+            productName: string;
+            unitName: string;
+            /** Format: int32 */
+            recipeId: number | string;
+            recipeName: string;
+            /** Format: int32 */
+            recipeVersion: number | string;
+            status: string;
+            recipeEffective: boolean;
+            /** Format: int64 */
+            recipeEffectiveTs: null | number | string;
+            /** Format: int64 */
+            startedTs: number | string;
+            /** Format: int64 */
+            endedTs: null | number | string;
+            startedBy: string;
+            /** Format: int32 */
+            recipeDownloadId: null | number | string;
+            /** Format: int32 */
+            goodCount: number | string;
+            /** Format: int32 */
+            scrapCount: number | string;
+            /** Format: int32 */
+            reworkCount: number | string;
+            /** Format: int32 */
+            pendingInspectionCount: number | string;
+            quantityReconciled: boolean;
+            message: null | string;
+        };
+        TraceabilityCurvePoint: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: double */
+            value: number | string;
+        };
+        TraceabilityCurveView: {
+            /** Format: int64 */
+            recordId: number | string;
+            stationName: string;
+            /** Format: int64 */
+            recordTs: number | string;
+            name: string;
+            /** Format: int32 */
+            tagId: number | string;
+            unit: null | string;
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            /** Format: double */
+            capturedValue: number | string;
+            /** Format: int64 */
+            capturedTs: number | string;
+            /** Format: double */
+            min: number | string;
+            /** Format: double */
+            max: number | string;
+            /** Format: double */
+            avg: number | string;
+            /** Format: int32 */
+            pointCount: number | string;
+            source: string;
+            points: components["schemas"]["TraceabilityCurvePoint"][];
+        };
         TraceabilityDiagnosis: {
             state: string;
             reason: string;
@@ -29227,6 +32190,45 @@ export interface components {
             title: null | string;
             detail: null | string;
             outcome: null | components["schemas"]["TraceabilityOutcome"];
+        };
+        TraceabilityDispositionEventView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            user: string;
+            action: string;
+            fromStatus: string;
+            toStatus: string;
+            basis: string;
+            note: string;
+        };
+        TraceabilityDispositionView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            inspectionId: number | string;
+            /** Format: int32 */
+            round: number | string;
+            status: string;
+            method: string;
+            owner: string;
+            basis: string;
+            /** Format: int64 */
+            openedTs: number | string;
+            openedBy: string;
+            /** Format: int64 */
+            dueTs: null | number | string;
+            /** Format: int64 */
+            decidedTs: null | number | string;
+            decidedBy: string;
+            /** Format: int64 */
+            closedTs: null | number | string;
+            closedBy: string;
+            closeNote: string;
+            /** Format: int32 */
+            recheckInspectionId: null | number | string;
+            events: components["schemas"]["TraceabilityDispositionEventView"][];
         };
         /** @enum {unknown} */
         TraceabilityFailureKind: "None" | "MissingSn" | "Duplicate" | "ReadFailed" | "AwaitingPlc" | "PersistenceFailed" | "Interrupted" | "Other";
@@ -29304,6 +32306,88 @@ export interface components {
             page: components["schemas"]["TraceabilityHistoryPage"];
             diagnosis: components["schemas"]["TraceabilityDiagnosis"];
         };
+        TraceabilityInspectionItemView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            standardItemId: null | number | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            /** Format: int32 */
+            seq: number | string;
+            name: string;
+            unit: string;
+            /** Format: double */
+            nominal: null | number | string;
+            /** Format: double */
+            lowerTolerance: null | number | string;
+            /** Format: double */
+            upperTolerance: null | number | string;
+            /** Format: double */
+            measuredValue: null | number | string;
+            passed: boolean;
+            note: string;
+            instrument: string;
+            /** Format: double */
+            rawReading: null | number | string;
+        };
+        TraceabilityInspectionView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            result: string;
+            rawResult: string;
+            sn: string;
+            batchNo: string;
+            product: string;
+            inspector: string;
+            instrument: string;
+            note: string;
+            /** Format: int32 */
+            defectCodeId: null | number | string;
+            defectCode: null | string;
+            defectName: null | string;
+            defectCategory: null | string;
+            /** Format: int32 */
+            productId: null | number | string;
+            /** Format: int32 */
+            standardId: null | number | string;
+            /** Format: int32 */
+            standardVersion: null | number | string;
+            standardName: null | string;
+            /** Format: int32 */
+            recheckOfId: null | number | string;
+            /** Format: int32 */
+            processUnitId: null | number | string;
+            processUnitName: null | string;
+            /** Format: int32 */
+            deviceId: null | number | string;
+            deviceName: null | string;
+            /** Format: int32 */
+            tagId: null | number | string;
+            tagName: null | string;
+            matchSource: string;
+            /** Format: int32 */
+            snBindingId: null | number | string;
+            /** Format: int64 */
+            version: number | string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            createdBy: string;
+            updatedBy: string;
+            amendmentReason: string;
+            /** Format: int64 */
+            deletedTs: null | number | string;
+            deletedBy: null | string;
+            deleteReason: null | string;
+            items: components["schemas"]["TraceabilityInspectionItemView"][];
+        };
         TraceabilityJobRequest: {
             name: string;
             enabled: boolean;
@@ -29375,6 +32459,55 @@ export interface components {
             createdBy: string;
             snapshot: components["schemas"]["JsonElement"];
         };
+        TraceabilityLotAffectedProductsView: {
+            lot: components["schemas"]["TraceabilityMaterialLotView"];
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+            items: components["schemas"]["TraceabilityLotAffectedProductView"][];
+        };
+        TraceabilityLotAffectedProductView: {
+            sn: string;
+            productModel: string;
+            productCode: string;
+            batchNumber: string;
+            /** Format: int32 */
+            bindingCount: number | string;
+            /** Format: int64 */
+            firstBoundTs: number | string;
+            /** Format: int64 */
+            lastBoundTs: number | string;
+            bindings: components["schemas"]["TraceabilityLotBindingSummaryView"][];
+            stationNames: string[];
+            /** Format: int32 */
+            recordCount: number | string;
+            /** Format: int32 */
+            failedRecordCount: number | string;
+            /** Format: int32 */
+            inspectionCount: number | string;
+            latestResult: string;
+            hasReworkRetest: boolean;
+            hasFailure: boolean;
+        };
+        TraceabilityLotBindingSummaryView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            /** Format: int32 */
+            jobId: null | number | string;
+            jobName: string;
+            /** Format: double */
+            quantity: null | number | string;
+            unit: string;
+            operator: string;
+            /** Format: int64 */
+            boundTs: number | string;
+        };
         TraceabilityManualRecordPageResponse: {
             /** Format: int32 */
             total: number | string;
@@ -29432,6 +32565,115 @@ export interface components {
             normalizedSn: string;
             cycleNo?: null | string;
         };
+        TraceabilityManualRecordView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            originalRecordId: null | number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            jobName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            sn: string;
+            cycleNo: null | string;
+            /** Format: int64 */
+            ts: number | string;
+            outcome: string;
+            source: string;
+            reason: string;
+            operator: string;
+            parameters: components["schemas"]["TraceabilityParameterView"][];
+        };
+        TraceabilityMaterialBindingView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            lotId: number | string;
+            lotNo: string;
+            materialCode: string;
+            materialName: string;
+            supplier: string;
+            sn: string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            /** Format: int32 */
+            jobId: null | number | string;
+            jobName: string;
+            /** Format: double */
+            quantity: null | number | string;
+            unit: string;
+            operator: string;
+            source: string;
+            note: string;
+            /** Format: int64 */
+            boundTs: number | string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+        };
+        TraceabilityMaterialLotBindRequest: {
+            lotNo: string;
+            sn: string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            materialCode?: null | string;
+            materialName?: null | string;
+            supplier?: null | string;
+            /** Format: int32 */
+            jobId?: null | number | string;
+            stationName?: null | string;
+            /** Format: double */
+            quantity?: null | number | string;
+            unit?: null | string;
+            note?: null | string;
+            /** Format: int64 */
+            boundTs?: null | number | string;
+        };
+        TraceabilityMaterialLotPage: {
+            items: components["schemas"]["TraceabilityMaterialLotView"][];
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            page: number | string;
+            /** Format: int32 */
+            pageSize: number | string;
+        };
+        TraceabilityMaterialLotView: {
+            /** Format: int32 */
+            id: number | string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            lotNo: string;
+            materialCode: string;
+            materialName: string;
+            supplier: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            /** Format: int32 */
+            bindingCount: number | string;
+            /** Format: int32 */
+            affectedProductCount: number | string;
+            /** Format: int64 */
+            lastBoundTs: null | number | string;
+        };
+        TraceabilityOperatorView: {
+            name: string;
+            roles: string[];
+            sources: string[];
+            /** Format: int32 */
+            eventCount: number | string;
+            /** Format: int64 */
+            firstTs: null | number | string;
+            /** Format: int64 */
+            lastTs: null | number | string;
+        };
         /** @enum {unknown} */
         TraceabilityOutcome: "NotEvaluated" | "Passed" | "Failed" | "Unknown";
         TraceabilityOutcomeMapping: {
@@ -29439,6 +32681,54 @@ export interface components {
             passValue: number | string;
             /** Format: double */
             failValue: number | string;
+        };
+        TraceabilityOverviewSummaryView: {
+            finalResult: string;
+            /** Format: int32 */
+            stationCount: number | string;
+            /** Format: int32 */
+            recordCount: number | string;
+            /** Format: int32 */
+            passedRecordCount: number | string;
+            /** Format: int32 */
+            failedRecordCount: number | string;
+            /** Format: int32 */
+            reworkCount: number | string;
+            /** Format: int32 */
+            retestCount: number | string;
+            /** Format: int32 */
+            materialLotCount: number | string;
+            /** Format: int32 */
+            inspectionCount: number | string;
+            /** Format: int32 */
+            recheckCount: number | string;
+            /** Format: int32 */
+            alarmCount: number | string;
+            /** Format: int32 */
+            operatorCount: number | string;
+            /** Format: int32 */
+            curveCount: number | string;
+            /** Format: int64 */
+            firstTs: null | number | string;
+            /** Format: int64 */
+            lastTs: null | number | string;
+            hasRework: boolean;
+            hasRetest: boolean;
+        };
+        TraceabilityParameterView: {
+            name: string;
+            /** Format: int32 */
+            tagId: number | string;
+            /** Format: double */
+            value: number | string;
+            unit: null | string;
+            outcome: null | string;
+            /** Format: int64 */
+            ts: null | number | string;
+            quality: null | string;
+            simulated: boolean;
+            /** Format: int64 */
+            sourceTs: null | number | string;
         };
         TraceabilityPendingScanResponse: {
             /** Format: int32 */
@@ -29456,6 +32746,58 @@ export interface components {
             cycleNo?: null | string;
             /** @default  */
             rawSn: string;
+        };
+        TraceabilityProductIdentityView: {
+            sn: string;
+            productModel: string;
+            productCode: string;
+            /** Format: int32 */
+            productId: null | number | string;
+            snSource: string;
+            bindingBatchNo: string;
+            batchStatus: string;
+        };
+        TraceabilityProductOverview: {
+            sn: string;
+            found: boolean;
+            product: components["schemas"]["TraceabilityProductIdentityView"];
+            batch: null | components["schemas"]["TraceabilityBatchView"];
+            summary: components["schemas"]["TraceabilityOverviewSummaryView"];
+            materialLots: components["schemas"]["TraceabilityMaterialBindingView"][];
+            stations: components["schemas"]["TraceabilityStationRecordView"][];
+            stationSummaries: components["schemas"]["TraceabilityStationSummaryView"][];
+            attempts: components["schemas"]["TraceabilityAttemptView"][];
+            inspections: components["schemas"]["TraceabilityInspectionView"][];
+            visionResults: components["schemas"]["TraceabilityVisionResultView"][];
+            testData: components["schemas"]["TraceabilityTestDataView"][];
+            operators: components["schemas"]["TraceabilityOperatorView"][];
+            recipes: components["schemas"]["TraceabilityRecipeView"][];
+            alarms: components["schemas"]["TraceabilityAlarmView"][];
+            reworkRetests: components["schemas"]["TraceabilityReworkRetestView"][];
+            manualRecords: components["schemas"]["TraceabilityManualRecordView"][];
+            dispositions: components["schemas"]["TraceabilityDispositionView"][];
+        };
+        TraceabilityRecipeView: {
+            /** Format: int32 */
+            downloadId: null | number | string;
+            /** Format: int32 */
+            recipeId: number | string;
+            recipeName: string;
+            /** Format: int32 */
+            version: number | string;
+            status: string;
+            requestedBy: string;
+            approvedBy: null | string;
+            /** Format: int64 */
+            createdTs: null | number | string;
+            /** Format: int64 */
+            startedTs: null | number | string;
+            /** Format: int64 */
+            endedTs: null | number | string;
+            /** Format: int32 */
+            written: number | string;
+            message: string;
+            source: string;
         };
         TraceabilityRecordPageResponse: {
             /** Format: int32 */
@@ -29508,6 +32850,25 @@ export interface components {
             /** @default  */
             snPath: string;
         };
+        TraceabilityReworkRetestView: {
+            type: string;
+            source: string;
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            stationName: string;
+            result: string;
+            /** Format: int64 */
+            originalRecordId: null | number | string;
+            originalResult: null | string;
+            originalStationName: null | string;
+            cycleNo: string;
+            /** Format: int32 */
+            round: number | string;
+            operator: null | string;
+            note: null | string;
+        };
         /**
          * @default Normal
          * @enum {unknown}
@@ -29548,6 +32909,53 @@ export interface components {
         TraceabilitySnFormat: "Numeric" | "AsciiLowByteFirst" | "AsciiHighByteFirst";
         /** @enum {unknown} */
         TraceabilitySnSource: "Plc" | "WebScan" | "Tcp" | "Serial";
+        TraceabilityStationRecordView: {
+            /** Format: int64 */
+            id: number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            stationName: string;
+            /** Format: int32 */
+            areaId: number | string;
+            areaName: string;
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int64 */
+            sampledTs: null | number | string;
+            outcome: string;
+            runKind: string;
+            cycleNo: string;
+            /** Format: int64 */
+            jobRevision: number | string;
+            acknowledged: boolean;
+            simulated: boolean;
+            /** Format: int64 */
+            originalRecordId: null | number | string;
+            originalStationName: null | string;
+            originalOutcome: null | string;
+            /** Format: int32 */
+            round: null | number | string;
+            operator: null | string;
+            deviceName: null | string;
+            parameters: components["schemas"]["TraceabilityParameterView"][];
+        };
+        TraceabilityStationSummaryView: {
+            /** Format: int32 */
+            jobId: number | string;
+            stationName: string;
+            /** Format: int32 */
+            visits: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int64 */
+            firstTs: number | string;
+            /** Format: int64 */
+            lastTs: number | string;
+            latestOutcome: string;
+            runKinds: string[];
+        };
         TraceabilityStatus: {
             /** Format: int32 */
             jobId: number | string;
@@ -29566,6 +32974,18 @@ export interface components {
         };
         /** @enum {unknown} */
         TraceabilityTcpMode: "Client" | "Server";
+        TraceabilityTestDataView: {
+            /** Format: int64 */
+            recordId: number | string;
+            /** Format: int32 */
+            jobId: number | string;
+            stationName: string;
+            /** Format: int64 */
+            ts: number | string;
+            outcome: string;
+            parameters: components["schemas"]["TraceabilityParameterView"][];
+            curves: components["schemas"]["TraceabilityCurveView"][];
+        };
         TraceabilityValue: {
             name: string;
             /** Format: int32 */
@@ -29580,6 +33000,21 @@ export interface components {
             sourceTs?: null | number | string;
             quality?: null | components["schemas"]["TagQuality"];
             simulated?: null | boolean;
+        };
+        TraceabilityVisionResultView: {
+            source: string;
+            /** Format: int64 */
+            sourceId: number | string;
+            /** Format: int64 */
+            ts: number | string;
+            stationName: string;
+            deviceName: null | string;
+            result: string;
+            inspector: null | string;
+            instrument: null | string;
+            note: null | string;
+            parameters: components["schemas"]["TraceabilityParameterView"][];
+            items: components["schemas"]["TraceabilityInspectionItemView"][];
         };
         TrendAdvisory: {
             /** Format: int32 */
@@ -30842,6 +34277,308 @@ export interface operations {
             };
         };
     };
+    GetTraceabilityProductOverview: {
+        parameters: {
+            query?: {
+                curveWindowSec?: number | string;
+            };
+            header?: never;
+            path: {
+                sn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceabilityProductOverview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ListTraceabilityMaterialLots: {
+        parameters: {
+            query?: {
+                search?: string;
+                page?: number | string;
+                pageSize?: number | string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceabilityMaterialLotPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetTraceabilityLotAffectedProducts: {
+        parameters: {
+            query?: {
+                page?: number | string;
+                pageSize?: number | string;
+            };
+            header?: never;
+            path: {
+                lotNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceabilityLotAffectedProductsView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ExportTraceabilitySnReport: {
+        parameters: {
+            query?: {
+                format?: string;
+            };
+            header?: never;
+            path: {
+                sn: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Gateway Timeout */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     ListAuditDeadLetters: {
         parameters: {
             query?: {
@@ -31004,6 +34741,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiSnNgAnswer"];
+                };
+            };
+        };
+    };
+    aiFaultDiagnoseAsk: {
+        parameters: {
+            query?: {
+                question?: string;
+                format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiFaultDiagnosisReport"];
+                };
+            };
+        };
+    };
+    aiFaultDiagnose: {
+        parameters: {
+            query?: {
+                question?: string;
+                lineId?: number | string;
+                areaId?: number | string;
+                line?: string;
+                from?: string;
+                to?: string;
+                date?: string;
+                shift?: string;
+                compareShift?: string;
+                shiftId?: number | string;
+                compareShiftId?: number | string;
+                compareFrom?: string;
+                compareTo?: string;
+                deviceId?: number | string;
+                tagIds?: string;
+                top?: number | string;
+                bucketMinutes?: number | string;
+                format?: string;
+            };
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiFaultDiagnosisReport"];
                 };
             };
         };

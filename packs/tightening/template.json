@@ -1,0 +1,81 @@
+{
+  "format": 1,
+  "packId": "tightening",
+  "name": "拧紧设备",
+  "industry": "装配工艺",
+  "version": "1.0.0",
+  "schemaVersion": 1,
+  "minProductVersion": "2026.12",
+  "source": "scada-samples/tightening@1.0.0",
+  "description": "拧紧工位模板：扭矩、角度、转速与拧紧时间实时监控，扭矩/角度曲线与判定结果，带拧紧追溯报表与工艺配方。",
+  "parameters": [
+    {
+      "key": "stationName",
+      "label": "工站名称",
+      "type": "string",
+      "default": "1#拧紧工位",
+      "required": true,
+      "maxLength": 40,
+      "description": "写入设备名称、画面名称、报表与配方名称；同一模板生成多个工站时须各不相同。"
+    },
+    {
+      "key": "productModel",
+      "label": "产品型号",
+      "type": "string",
+      "default": "M8-8.8",
+      "required": true,
+      "maxLength": 40,
+      "description": "显示在画面标题与验收记录中。"
+    },
+    {
+      "key": "tagPrefix",
+      "label": "测点前缀",
+      "type": "string",
+      "default": "TN1-",
+      "required": true,
+      "pattern": "^[A-Za-z0-9_\\-\\u4e00-\\u9fa5]{1,16}$",
+      "maxLength": 16,
+      "description": "测点名称前缀，用于区分同一设备下的不同产品/工位测点。"
+    },
+    {
+      "key": "deviceIp",
+      "label": "设备 IP",
+      "type": "string",
+      "default": "127.0.0.1",
+      "required": true,
+      "pattern": "^[A-Za-z0-9._:\\-]{1,64}$",
+      "maxLength": 64,
+      "description": "模拟设备默认使用本机回环地址；接入真实 PLC 时替换为现场 IP。"
+    },
+    {
+      "key": "plcAddress",
+      "label": "PLC 站号",
+      "type": "number",
+      "default": "1",
+      "required": true,
+      "min": 1,
+      "max": 247,
+      "description": "Modbus 从站地址，同一网关下多工站须分配不同站号。"
+    },
+    {
+      "key": "plcBaseAddress",
+      "label": "PLC 起始寄存器",
+      "type": "number",
+      "default": "0",
+      "required": true,
+      "min": 0,
+      "max": 65000,
+      "description": "测点寄存器基址，各测点按表中偏移自动相加；多工站可设置不同基址段。"
+    }
+  ],
+  "dependencies": [],
+  "sections": {
+    "devices": "devices/devices.json",
+    "tags": "tags/tags.json",
+    "alarmRules": "alarms/alarms.json",
+    "screens": "screens/screens.json",
+    "reportTemplates": "reports/report-templates.json",
+    "recipeTemplates": "recipes/recipe-templates.json"
+  },
+  "attachments": []
+}

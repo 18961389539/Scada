@@ -56,7 +56,12 @@ public sealed class ScadaSettings
     public int Agg5MinRetentionDays { get; set; } = 365;
     public int AggHourRetentionDays { get; set; }
     public double HistorySizeWarnGb { get; set; }
-    public double HistoryCapacityWarnDays { get; set; } = 7;
+    // 按近 7 天实测增长预测的剩余可运行天数：低于预警天数产生告警，低于严重告警天数产生严重报警。
+    public double HistoryCapacityWarnDays { get; set; } = 30;
+    public double HistoryCapacityCriticalDays { get; set; } = 7;
+    // 容量历史采样周期与保留天数（采样文件位于配置库同目录，不占用历史目录空间）。
+    public int CapacitySampleIntervalSeconds { get; set; } = 300;
+    public int CapacityHistoryRetentionDays { get; set; } = 45;
     public int BackupRetentionDays { get; set; } = 30;
     public int ArchiveFlushIntervalMs { get; set; } = 1000;
     public int ArchiveBatchSize { get; set; } = 2000;
@@ -89,6 +94,15 @@ public sealed class ScadaSettings
     // 配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回；
     // 时限内能补进历史队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。
     public int RealtimeBusHistoryWaitMs { get; set; }
+    // 实时总线主要队列容量。默认值与历史固定值一致；小型单机设备可整体调小，大型产线可调大。
+    // 普通订阅队列（界面严格/合并订阅与报警订阅各自一条）默认 20,000。
+    public int RealtimeBusSubscriberCapacity { get; set; } = 20_000;
+    public int RealtimeBusHistoryCapacity { get; set; } = 100_000;
+    public int RealtimeBusHistoryGapCapacity { get; set; } = 4_096;
+    // 报警关键边沿日志环形容量：越大可回放的拒收区间越长。
+    public int RealtimeBusEdgeJournalCapacity { get; set; } = 65_536;
+    // 历史队列满且 RealtimeBusHistoryWaitMs>0 时的延迟写入队列容量。
+    public int RealtimeBusHistoryDeferralCapacity { get; set; } = 4_096;
     // 统一运行健康中心：页面默认刷新间隔（秒）与单模块采集超时（毫秒）；任一模块超时不影响其他模块展示。
     public int SystemHealthRefreshSeconds { get; set; } = 5;
     public int SystemHealthModuleTimeoutMs { get; set; } = 2000;
@@ -231,8 +245,27 @@ public sealed class ScadaSettings
     // 采集线程池最小线程数下限（0 不调整）。阻塞式驱动事务按线程计价，
     // 设备数量大时抬高该值可避免线程注入延迟造成的采集抖动。
     public int CollectorMinWorkerThreads { get; set; }
+    // 连续失败重连退避：首次延迟 BaseMs，按 2 倍递增并封顶 MaxMs；连接稳定在线达到 StableMs 后才清零退避，
+    // 防止闪断设备在一次偶然成功后回到最小间隔反复重连。离线期间写命令/探针不会绕过退避期限。
+    public int CollectorReconnectBaseMs { get; set; } = 1000;
+    public int CollectorReconnectMaxMs { get; set; } = 30_000;
+    public int CollectorReconnectStableMs { get; set; } = 5000;
+    // 慢设备自适应隔离：实测通信耗时连续超过目标周期的 SlowCommRatio 后逐级拉长该设备采集周期，
+    // 低等级（L3～L5）档位用满 MaxSlowdownFactor，高等级（L1/L2）最多降速 2 倍；
+    // 连续 RecoverySamples 次快速成功后逐级恢复。关闭后保持固定周期（故障隔离仅依赖退避）。
+    public bool CollectorAdaptiveSchedulingEnabled { get; set; } = true;
+    public double CollectorSlowCommRatio { get; set; } = 0.8;
+    public int CollectorMaxSlowdownFactor { get; set; } = 4;
+    public int CollectorSlowRecoverySamples { get; set; } = 3;
+    // 采集负载预测：无实测耗时时的单块事务/整轮固定开销估算（毫秒），以及利用率预警与饱和阈值（百分比）。
+    public double CollectorLoadBlockEstimateMs { get; set; } = 5;
+    public double CollectorLoadPollOverheadMs { get; set; } = 2;
+    public double CollectorLoadWarnPercent { get; set; } = 75;
+    public double CollectorLoadSaturatedPercent { get; set; } = 100;
     // 未配置控制策略的测点是否也要求操作确认。默认要求；“确认”由服务端一次性凭据证明，不再信任客户端布尔。
     public bool ControlRequireConfirmByDefault { get; set; } = true;
+    // 独立反馈等待的轮询间隔（毫秒）。每个控制服务实例按本配置运行，不再使用进程级静态可变属性。
+    public int ControlFeedbackPollMs { get; set; } = 100;
     public int ConfigRefreshSeconds { get; set; } = 10;
     // 采集侧出站目标策略：默认只允许环回与内网地址，避免把公网 IP 误配成设备后对外发起连接。
     // 白名单支持精确 IP、CIDR（如 10.20.0.0/16）与 *.域 后缀；配置白名单后主机名也必须命中。

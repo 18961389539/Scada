@@ -75,12 +75,14 @@ public sealed class GatewayAgentStoreTests
     }
 
     [Fact]
-    public async Task CorruptedQueuedPayloadFailsClosedAndIsNeverAcknowledgedAutomatically()
+    public async Task CorruptedQueuedPayloadIsQuarantinedAndNeverAcknowledgedAutomatically()
     {
         using var temp = new StoreDirectory(); var store = temp.Open(); await store.AppendAsync(1, Revision, new[] { Point() });
         using (var db = new SqliteConnection($"Data Source={temp.Path};Pooling=False"))
         { db.Open(); using var command = db.CreateCommand(); command.CommandText = "UPDATE Outbox SET Sha256='corrupt'"; command.ExecuteNonQuery(); }
-        await Assert.ThrowsAsync<InvalidDataException>(() => store.PeekAsync()); Assert.Equal(1, (await store.StatusAsync()).PendingBatches);
+        Assert.Null(await store.PeekAsync());
+        var status = await store.StatusAsync(); Assert.Equal(0, status.PendingBatches); Assert.Equal(0, status.LastAcknowledged);
+        var item = Assert.Single(await store.ListQuarantineAsync()); Assert.Equal(1, item.Sequence); Assert.True(item.ResolvedTs is null);
     }
 
     [Fact]
@@ -158,7 +160,7 @@ public sealed class GatewayAgentStoreTests
     }
 
     [Theory]
-    [InlineData(3)] [InlineData(-1)]
+    [InlineData(4)] [InlineData(-1)]
     public void UnsupportedGatewaySchemaIsNotOverwritten(int version)
     {
         using var temp = new StoreDirectory(); temp.Open();

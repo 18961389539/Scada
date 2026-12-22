@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Scada.Core.Models;
 using Scada.Core.Options;
 
 namespace Scada.Core.Tests;
@@ -9,6 +11,54 @@ public class ScadaSettingsValidationTests
     {
         Assert.Empty(ScadaSettingsValidation.Validate(new ScadaSettings()));
     }
+
+    [Fact]
+    public void LegacyJsonWithoutRealtimeCapacityKeysUsesHistoricalQueueDefaults()
+    {
+        var settings = JsonSerializer.Deserialize<ScadaSettings>("""{"SiteName":"legacy-project"}""",
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+
+        Assert.Equal(20_000, settings.RealtimeBusSubscriberCapacity);
+        Assert.Equal(100_000, settings.RealtimeBusHistoryCapacity);
+        Assert.Equal(4_096, settings.RealtimeBusHistoryGapCapacity);
+        Assert.Equal(65_536, settings.RealtimeBusEdgeJournalCapacity);
+        Assert.Equal(4_096, settings.RealtimeBusHistoryDeferralCapacity);
+        Assert.Empty(ScadaSettingsValidation.Validate(settings));
+    }
+
+    [Fact]
+    public void NonPositiveRealtimeBusCapacitiesAreReportedTogether()
+    {
+        var settings = new ScadaSettings
+        {
+            RealtimeBusSubscriberCapacity = 0,
+            RealtimeBusHistoryCapacity = -1,
+            RealtimeBusHistoryGapCapacity = 0,
+            RealtimeBusEdgeJournalCapacity = 10_000_001,
+            RealtimeBusHistoryDeferralCapacity = 0
+        };
+
+        var codes = ScadaSettingsValidation.Validate(settings).Select(x => x.Code).ToArray();
+
+        Assert.Contains("settings.RealtimeBusSubscriberCapacity", codes);
+        Assert.Contains("settings.RealtimeBusHistoryCapacity", codes);
+        Assert.Contains("settings.RealtimeBusHistoryGapCapacity", codes);
+        Assert.Contains("settings.RealtimeBusEdgeJournalCapacity", codes);
+        Assert.Contains("settings.RealtimeBusHistoryDeferralCapacity", codes);
+    }
+
+    [Theory]
+    [InlineData(0.0, RealtimeCapacityLevel.Normal)]
+    [InlineData(0.5999, RealtimeCapacityLevel.Normal)]
+    [InlineData(0.60, RealtimeCapacityLevel.Attention)]
+    [InlineData(0.7999, RealtimeCapacityLevel.Attention)]
+    [InlineData(0.80, RealtimeCapacityLevel.Warning)]
+    [InlineData(0.9499, RealtimeCapacityLevel.Warning)]
+    [InlineData(0.95, RealtimeCapacityLevel.Critical)]
+    [InlineData(1.0, RealtimeCapacityLevel.Critical)]
+    [InlineData(double.NaN, RealtimeCapacityLevel.Normal)]
+    public void RealtimeCapacityLevelUsesSixtyEightyNinetyFiveThresholds(double usage, RealtimeCapacityLevel expected) =>
+        Assert.Equal(expected, RealtimeCapacityPolicy.Classify(usage));
 
     [Fact]
     public void ZeroConcurrencyAndNegativeRetentionAreReportedTogether()
@@ -27,6 +77,14 @@ public class ScadaSettingsValidationTests
         Assert.Contains("settings.HistoryRetentionMonths", codes);
         Assert.Contains("settings.PushIntervalMs", codes);
         Assert.Contains("settings.ConfigRefreshSeconds", codes);
+    }
+
+    [Fact]
+    public void ControlFeedbackPollIntervalMustBeInRange()
+    {
+        Assert.Contains(ScadaSettingsValidation.Validate(new ScadaSettings { ControlFeedbackPollMs = 0 }), x => x.Code == "settings.ControlFeedbackPollMs");
+        Assert.Contains(ScadaSettingsValidation.Validate(new ScadaSettings { ControlFeedbackPollMs = 60_001 }), x => x.Code == "settings.ControlFeedbackPollMs");
+        Assert.Empty(ScadaSettingsValidation.Validate(new ScadaSettings { ControlFeedbackPollMs = 20 }));
     }
 
     [Fact]

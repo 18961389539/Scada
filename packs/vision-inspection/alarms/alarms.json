@@ -1,0 +1,68 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}缺陷率|defectRateHigh",
+    "areas": [],
+    "data": {
+      "key": "defectRateHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率",
+      "type": "High",
+      "threshold": 5,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 0.2,
+      "enabled": true,
+      "message": "缺陷率高于 5%",
+      "messageEn": "缺陷率 高于 5%",
+      "cause": "缺陷率超出工艺允许范围",
+      "action": "检查缺陷率相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}检测耗时|inspectSlow",
+    "areas": [],
+    "data": {
+      "key": "inspectSlow",
+      "tagRef": "{{stationName}}/{{tagPrefix}}检测耗时",
+      "type": "High",
+      "threshold": 1500,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 50,
+      "enabled": true,
+      "message": "检测耗时高于 1500 ms",
+      "messageEn": "检测耗时 高于 1500 ms",
+      "cause": "检测耗时超出工艺允许范围",
+      "action": "检查检测耗时相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}光源在线|lightOffline",
+    "areas": [],
+    "data": {
+      "key": "lightOffline",
+      "tagRef": "{{stationName}}/{{tagPrefix}}光源在线",
+      "type": "Low",
+      "threshold": 0.5,
+      "level": "Critical",
+      "category": "Equipment",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "光源在线检测到离线",
+      "messageEn": "光源在线 检测到离线",
+      "cause": "光源在线超出工艺允许范围",
+      "action": "检查光源在线相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

@@ -1,0 +1,173 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}工站运行",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}工站运行",
+      "description": "工站运行",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+0}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}节拍",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}节拍",
+      "description": "节拍",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+2}}",
+      "dataType": "Float",
+      "unit": "ms",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 30.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 60000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}产量",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}产量",
+      "description": "产量",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+4}}",
+      "dataType": "Float",
+      "unit": "件",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 50.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}良品数",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}良品数",
+      "description": "良品数",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+6}}",
+      "dataType": "Float",
+      "unit": "件",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 50.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}不良数",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}不良数",
+      "description": "不良数",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+8}}",
+      "dataType": "Float",
+      "unit": "件",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 50.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}设备停机",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}设备停机",
+      "description": "设备停机",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+10}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}追溯产品数",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}追溯产品数",
+      "description": "追溯产品数",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+12}}",
+      "dataType": "Float",
+      "unit": "件",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 50.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}目标节拍设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}目标节拍设定",
+      "description": "目标节拍设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+14}}",
+      "dataType": "Float",
+      "unit": "ms",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 30.0,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 60000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}产品型号代码",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}产品型号代码",
+      "description": "产品型号代码",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+16}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 4.9995,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 9999
+    }
+  }
+]

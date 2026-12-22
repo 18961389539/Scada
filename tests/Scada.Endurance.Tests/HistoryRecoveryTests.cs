@@ -186,7 +186,9 @@ public sealed class HistoryRecoveryTests
             Assert.Equal(0, mismatches);
             Assert.Equal(0, duplicates);
             Assert.Equal(0, outOfOrder);
-            Assert.Equal(0, lossLog.Count);
+            // 重启前的数据库故障/恢复属于诊断事件（DatabaseFailure/RecoveryCompleted），不计入实际丢失样本。
+            var lossSummary = lossLog.Summary();
+            Assert.Equal(0, lossSummary.ActualLostSamples);
             Assert.Equal(expected.Count, actual.Count);
             Assert.Equal(expected.Count, recoveredTotal);
 

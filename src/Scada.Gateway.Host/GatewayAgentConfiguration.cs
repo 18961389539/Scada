@@ -23,6 +23,29 @@ public static class GatewayAgentConfiguration
         return value ?? false;
     }
 
+    // 本地异常隔离数据包的人工处理入口：--Quarantine=list 查看；--Quarantine=resolve --QuarantineId=<id> [--QuarantineResolution=说明] 标记已处理。
+    public static string? QuarantineAction(string[] args)
+    {
+        using var commandLine = new ConfigurationManager(); commandLine.AddCommandLine(args);
+        var value = commandLine["Quarantine"];
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
+    }
+
+    public static long QuarantineId(string[] args)
+    {
+        using var commandLine = new ConfigurationManager(); commandLine.AddCommandLine(args);
+        var value = commandLine["QuarantineId"];
+        if (!long.TryParse(value, out var id) || id < 1) throw new ArgumentException("请用 --QuarantineId 指定有效的隔离记录编号");
+        return id;
+    }
+
+    public static string QuarantineResolution(string[] args)
+    {
+        using var commandLine = new ConfigurationManager(); commandLine.AddCommandLine(args);
+        var value = commandLine["QuarantineResolution"];
+        return string.IsNullOrWhiteSpace(value) ? "人工确认已处理" : value.Trim();
+    }
+
     public static GatewayAgentOptions Read(IConfiguration configuration)
     {
         var path = configuration["GatewayConfig"];

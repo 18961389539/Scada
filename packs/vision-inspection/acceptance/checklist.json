@@ -1,0 +1,35 @@
+{
+  "packId": "vision-inspection",
+  "items": [
+    {
+      "id": 1,
+      "criterion": "新建项目直接选择行业模板",
+      "passed": false
+    },
+    {
+      "id": 2,
+      "criterion": "无无效测点绑定",
+      "passed": false
+    },
+    {
+      "id": 3,
+      "criterion": "模拟设备离线演示",
+      "passed": false
+    },
+    {
+      "id": 4,
+      "criterion": "导出并导入另一台电脑",
+      "passed": false
+    },
+    {
+      "id": 5,
+      "criterion": "同一模板多个独立工站",
+      "passed": false
+    },
+    {
+      "id": 6,
+      "criterion": "不覆盖已有工程配置",
+      "passed": false
+    }
+  ]
+}

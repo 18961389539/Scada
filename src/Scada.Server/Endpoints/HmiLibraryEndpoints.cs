@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Scada.Core.Configuration;
 using Scada.Core.Entities;
 using Scada.Core.Models;
 using Scada.Core.Security;
@@ -145,6 +146,57 @@ public static partial class HmiLibraryEndpoints
             await db.SaveChangesAsync(ct);
             var checksums = await PublishedChecksumsAsync(db, [row], ct);
             return Results.Ok(new { item = View(row, null, HasUnpublishedChanges(row, checksums)), restoredVersion = version });
+        }).Produces<object>(200).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
+        // 修改模板后可选同步已有画面草稿中的实例：按最新占位符与文字参数重建绑定/参数，保留同键已绑测点与已填值。
+        group.MapPost("/{id:int}/sync-instances", async (int id, HttpContext http, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var row = await db.HmiLibrary.SingleOrDefaultAsync(x => x.Id == id, ct);
+            if (row is null) return Results.NotFound();
+            if (row.Kind != "template") return EndpointHelpers.BadRequest("只有模板支持同步实例");
+            var template = TryParse(row.DocumentJson) ?? new ScreenDocument();
+            var textKeys = ScreenExpander.TextParamKeys(template.Nodes);
+            var placeholders = JsonSerializer.Deserialize<List<string>>(row.PlaceholdersJson, Json) ?? [];
+            var access = await http.GetAccessAsync();
+            var screens = await db.ProcessScreens.ToListAsync(ct);
+            var syncedScreens = new List<string>();
+            var instanceCount = 0;
+            foreach (var screen in screens)
+            {
+                if (!Screens.ScreenAreaRules.CanEdit(access, screen.AreaId)) continue;
+                var document = TryParse(screen.DraftJson);
+                if (document?.Nodes is not { Count: > 0 }) continue;
+                var touched = false;
+                foreach (var node in document.Nodes)
+                {
+                    if (node is null || node.Type != "template" || node.TemplateKey != row.Key) continue;
+                    var bound = (node.Bindings ?? []).Where(x => x?.Key is not null)
+                        .GroupBy(x => x!.Key).ToDictionary(g => g.Key, g => g.First()!.TagId);
+                    node.Bindings = placeholders.Select(key => new ScreenBinding { Key = key, TagId = bound.GetValueOrDefault(key) }).ToList();
+                    var parameters = new Dictionary<string, string>();
+                    foreach (var key in textKeys)
+                    {
+                        var value = node.Params?.GetValueOrDefault(key);
+                        if (!string.IsNullOrWhiteSpace(value)) parameters[key] = value!;
+                    }
+                    node.Params = parameters.Count > 0 ? parameters : null;
+                    node.TemplateVersion = null;
+                    touched = true; instanceCount++;
+                }
+                if (!touched) continue;
+                screen.DraftJson = JsonSerializer.Serialize(document, Json);
+                screen.Revision = (int)ConfigRevision.Next(screen.Revision);
+                screen.DraftDirty = true;
+                screen.UpdatedTs = ScadaTime.NowMs();
+                screen.UpdatedBy = http.User.GetUserName();
+                syncedScreens.Add(screen.Name);
+            }
+            if (syncedScreens.Count > 0)
+            {
+                Audit.Enqueue(db, http, $"同步模板 {row.Key} 实例到 {syncedScreens.Count} 个画面", "HmiLibrary", row.Id, null, new { screens = syncedScreens, instanceCount });
+                await db.SaveChangesAsync(ct);
+            }
+            return Results.Ok(new { screens = syncedScreens, instanceCount });
         }).Produces<object>(200).RequireAuthorization(AccessPolicies.GlobalConfigure).MarkConfigurationWrite();
     }
 

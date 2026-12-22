@@ -74,7 +74,10 @@ public static class HistoryGapFinder
                     foreach (var window in lossList)
                     {
                         if (window.TagId is int id && id != item.TagId) continue;
-                        if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Disconnected or HistoryGapKind.Quarantined)
+                        if (window.RecoveryStatus == HistoryGapRecoveryStatus.Completed) continue;
+                        if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SampleRejected or HistoryGapKind.SpoolDropped
+                            or HistoryGapKind.Disconnected or HistoryGapKind.DeviceOffline or HistoryGapKind.Quarantined
+                            or HistoryGapKind.DatabaseFailure or HistoryGapKind.GapMarkerRejected)
                             blockers.Add((Math.Max(window.From, from), Math.Min(window.To, to)));
                     }
                     var archiveLabelZero = semantics!.ArchiveMode.ToString();
@@ -83,14 +86,14 @@ public static class HistoryGapFinder
                             holds.Add(new HistoryHoldEvidence(item.TagId, segment.From, segment.To, prior.Value, prior.Ts, archiveLabelZero));
                 }
                 else if (to > from)
-                    gaps.Add(new HistoryGap(item.TagId, from, to, HistoryGapKind.Missing, "查询区间内没有采样"));
+                    gaps.Add(new HistoryGap(item.TagId, from, to, HistoryGapKind.Missing, "查询区间内没有采样", semantics?.DeviceId));
                 continue;
             }
 
             if (!holdMode)
             {
                 if (points[0].Ts - from > hole)
-                    gaps.Add(new HistoryGap(item.TagId, from, points[0].Ts, HistoryGapKind.Missing, null));
+                    gaps.Add(new HistoryGap(item.TagId, from, points[0].Ts, HistoryGapKind.Missing, null, semantics?.DeviceId));
             }
 
             HistoryQualityInterval? bad = null;
@@ -124,12 +127,12 @@ public static class HistoryGapFinder
                 }
 
                 if (!holdMode && i + 1 < points.Count && points[i + 1].Ts - point.Ts > hole)
-                    gaps.Add(new HistoryGap(item.TagId, point.Ts, points[i + 1].Ts, HistoryGapKind.Missing, null));
+                    gaps.Add(new HistoryGap(item.TagId, point.Ts, points[i + 1].Ts, HistoryGapKind.Missing, null, semantics?.DeviceId));
             }
             FlushBad();
             FlushSim();
             if (!holdMode && to - points[^1].Ts > hole)
-                gaps.Add(new HistoryGap(item.TagId, points[^1].Ts, to, HistoryGapKind.Missing, null));
+                gaps.Add(new HistoryGap(item.TagId, points[^1].Ts, to, HistoryGapKind.Missing, null, semantics?.DeviceId));
 
             // 失联窗口单独成段：即使值没有变化也不允许把断线画成连续保持。
             var offlineForTag = OfflineForTag(semantics, offline, from, to);
@@ -144,7 +147,10 @@ public static class HistoryGapFinder
                 foreach (var window in lossList)
                 {
                     if (window.TagId is int id && id != item.TagId) continue;
-                    if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SpoolDropped or HistoryGapKind.Disconnected or HistoryGapKind.Quarantined)
+                    if (window.RecoveryStatus == HistoryGapRecoveryStatus.Completed) continue;
+                    if (window.Kind is HistoryGapKind.Rejected or HistoryGapKind.SampleRejected or HistoryGapKind.SpoolDropped
+                        or HistoryGapKind.Disconnected or HistoryGapKind.DeviceOffline or HistoryGapKind.Quarantined
+                        or HistoryGapKind.DatabaseFailure or HistoryGapKind.GapMarkerRejected)
                         blockers.Add((Math.Max(window.From, from), Math.Min(window.To, to)));
                 }
                 if (semantics?.PriorSample is null && points[0].Ts > from)
@@ -175,7 +181,7 @@ public static class HistoryGapFinder
             void FlushBad()
             {
                 if (bad is null) return;
-                gaps.Add(new HistoryGap(item.TagId, bad.From, bad.To, HistoryGapKind.BadQuality, bad.Quality.ToString()));
+                gaps.Add(new HistoryGap(item.TagId, bad.From, bad.To, HistoryGapKind.InvalidQuality, bad.Quality.ToString(), semantics?.DeviceId));
                 badIntervals.Add((bad.From, bad.To));
                 bad = null;
             }
@@ -183,7 +189,7 @@ public static class HistoryGapFinder
             void FlushSim()
             {
                 if (sim is not { } s) return;
-                gaps.Add(new HistoryGap(item.TagId, s.From, s.To, HistoryGapKind.Simulated, "仿真采样"));
+                gaps.Add(new HistoryGap(item.TagId, s.From, s.To, HistoryGapKind.Simulated, "仿真采样", semantics?.DeviceId));
                 simIntervals.Add((s.From, s.To));
                 sim = null;
             }
@@ -232,8 +238,8 @@ public static class HistoryGapFinder
             var start = Math.Max(window.From, from);
             var end = Math.Min(window.To, to);
             if (end <= start) continue;
-            gaps.Add(new HistoryGap(tagId, start, end, HistoryGapKind.Disconnected,
-                window.Detail ?? "设备失联，期间没有采样"));
+            gaps.Add(new HistoryGap(tagId, start, end, HistoryGapKind.DeviceOffline,
+                window.Detail ?? "设备失联，期间没有采样", deviceId, $"offline:{deviceId}:{window.From}"));
         }
     }
 

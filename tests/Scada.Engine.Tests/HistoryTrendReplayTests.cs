@@ -46,7 +46,7 @@ public sealed class HistoryTrendReplayTests
 
         var result = HistoryGapFinder.Analyze([series], from, to, HistoryResolution.Raw, loss, archive, offline);
 
-        var disconnected = Assert.Single(result.Gaps, x => x.Kind == HistoryGapKind.Disconnected);
+        var disconnected = Assert.Single(result.Gaps, x => x.Kind == HistoryGapKind.DeviceOffline);
         Assert.Equal((T0 + 20 * Min, T0 + 35 * Min), (disconnected.From, disconnected.To));
         Assert.DoesNotContain(result.Gaps, x => x.TagId == 1 && x.Kind == HistoryGapKind.Missing);
         Assert.Contains(result.Gaps, x => x.Kind == HistoryGapKind.Rejected);
@@ -71,7 +71,7 @@ public sealed class HistoryTrendReplayTests
         var result = HistoryGapFinder.Analyze([new HistorySeries { TagId = 1 }], T0, T0 + Hour, HistoryResolution.Raw, null, archive, offline);
 
         Assert.DoesNotContain(result.Gaps, g => g.TagId == 1 && g.Kind == HistoryGapKind.Missing);
-        Assert.Contains(result.Gaps, g => g.TagId == 1 && g.Kind == HistoryGapKind.Disconnected);
+        Assert.Contains(result.Gaps, g => g.TagId == 1 && g.Kind == HistoryGapKind.DeviceOffline);
         Assert.Equal(2, result.Holds.Count(h => h.TagId == 1));
         Assert.Equal((T0, T0 + 20 * Min), (result.Holds[0].From, result.Holds[0].To));
         Assert.Equal((T0 + 35 * Min, T0 + Hour), (result.Holds[1].From, result.Holds[1].To));
@@ -217,7 +217,7 @@ public sealed class HistoryTrendReplayTests
 
         var switchSeries = Assert.Single(rawResult.Series, s => s.TagId == 1);
         Assert.Equal(2, switchSeries.Points.Count);
-        var disconnected = Assert.Single(rawResult.Gaps!, g => g.TagId == 1 && g.Kind == HistoryGapKind.Disconnected);
+        var disconnected = Assert.Single(rawResult.Gaps!, g => g.TagId == 1 && g.Kind == HistoryGapKind.DeviceOffline);
         Assert.Equal((T0 + 20 * Min, T0 + 35 * Min), (disconnected.From, disconnected.To));
         Assert.DoesNotContain(rawResult.Gaps!, g => g.TagId == 1 && g.Kind == HistoryGapKind.Missing);
         Assert.Contains(rawResult.Holds!, h => h.TagId == 1 && h.From == T0 && h.To == T0 + 20 * Min);

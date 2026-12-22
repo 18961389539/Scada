@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ControlRequest } from '../api/control'
 import {
   FAILOVER_MARKER_KEY,
+  RECOVERY_MARKER_KEY,
   consumeFailoverMarker,
-  recoverAfterFailover
+  consumeRecoveryMarker,
+  recoverAfterFailover,
+  recoverAfterPageRecovery
 } from './failoverRecovery'
 import {
   pendingApprovalCount,
@@ -107,5 +110,48 @@ describe('failoverRecovery', () => {
     expect(await recoverAfterFailover({ canQueryPending: () => false })).toBe(true)
     expect(controlApi.requests).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(FAILOVER_MARKER_KEY)).toBeNull()
+  })
+})
+
+describe('pageRecovery', () => {
+  it('consumes the desktop recovery marker only once', () => {
+    sessionStorage.setItem(RECOVERY_MARKER_KEY, JSON.stringify({ at: 1, reason: 'RenderProcessExited', attempt: 1, submitBlocked: true }))
+    expect(consumeRecoveryMarker()).toMatchObject({ attempt: 1, submitBlocked: true })
+    expect(consumeRecoveryMarker()).toBeNull()
+  })
+
+  it('only re-queries pending controls and warns that unfinished operations were not resubmitted', async () => {
+    const { controlApi } = await import('../api/control')
+    const { http } = await import('../api/http')
+    vi.mocked(controlApi.requests).mockResolvedValue([])
+    sessionStorage.setItem(RECOVERY_MARKER_KEY, JSON.stringify({ at: 1, attempt: 1, submitBlocked: true }))
+    const notify = vi.fn()
+
+    const handled = await recoverAfterPageRecovery({ notify, canQueryPending: () => true })
+
+    expect(handled).toBe(true)
+    expect(controlApi.requests).toHaveBeenCalledTimes(1)
+    expect(http.post).not.toHaveBeenCalled()
+    expect(http.put).not.toHaveBeenCalled()
+    expect(http.delete).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith('desktopRecovery.recovered')
+    expect(sessionStorage.getItem(RECOVERY_MARKER_KEY)).toBeNull()
+  })
+
+  it('does nothing on an ordinary page load', async () => {
+    const { controlApi } = await import('../api/control')
+    const notify = vi.fn()
+    expect(await recoverAfterPageRecovery({ notify })).toBe(false)
+    expect(controlApi.requests).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('notifies the operator without querying when controls are not allowed', async () => {
+    const { controlApi } = await import('../api/control')
+    sessionStorage.setItem(RECOVERY_MARKER_KEY, JSON.stringify({ at: 1, attempt: 1 }))
+    const notify = vi.fn()
+    expect(await recoverAfterPageRecovery({ notify, canQueryPending: () => false })).toBe(true)
+    expect(controlApi.requests).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith('desktopRecovery.recovered')
   })
 })

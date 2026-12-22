@@ -13,6 +13,7 @@ const numericArg = name => {
 }
 const serverPort = numericArg('server-port') ?? 18581
 const opcPort = numericArg('opc-port') ?? 18583
+const pushIntervalMs = numericArg('push-interval-ms')
 const server = resolve('../src/Scada.Server')
 const binaryRoot = resolve(process.env.PW_SERVER_DIR ?? join(server, 'bin/Release/net10.0'))
 const simulatorRoot = resolve(process.env.PW_OPC_DIR ?? '../tools/Scada.OpcSimulator/bin/Release/net10.0')
@@ -91,7 +92,9 @@ try {
       // E2E 用 admin/admin123 直接建数据；强制改密会挡住所有用例的准备工作（策略本身由 PasswordChangeTests 覆盖）。
       '--Scada:RequirePasswordChangeOnFirstLogin=false',
       '--Gateway:AllowLoopbackHttp=true', '--Gateway:CommandTimeoutMs=3000',
-      '--Scada:CSharpScripts:Enabled=true', `--webroot=${webroot}`
+      '--Scada:CSharpScripts:Enabled=true', `--webroot=${webroot}`,
+      // 仅浏览器延迟用例通过 fixtures 传入更小的推送窗口（默认保持服务端配置不变）。
+      ...(pushIntervalMs ? [`--Scada:PushIntervalMs=${pushIntervalMs}`] : [])
     ], { cwd: server, env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Development', SCADA_NO_BROWSER: '1', SCADA_NO_TRAY: '1' }, stdio: 'inherit' })
     while (!stopping) {
       try {

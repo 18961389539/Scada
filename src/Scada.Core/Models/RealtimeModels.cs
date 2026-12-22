@@ -69,7 +69,10 @@ public sealed record CollectorDeviceStatus(
     int ReconnectAttempts,
     long CommFailures,
     long? StatusTs = null,
-    DeviceErrorCause ErrorCause = DeviceErrorCause.None);
+    DeviceErrorCause ErrorCause = DeviceErrorCause.None,
+    double ActualCycleMs = 0,
+    long TimeoutCount = 0,
+    int ThrottleFactor = 1);
 
 public static class ScadaTime
 {

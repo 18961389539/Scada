@@ -7,7 +7,7 @@ import App from './App.vue'
 import router from './router'
 import { i18n } from './i18n'
 import { initAppearance } from './theme'
-import { hubDiagnostics } from './realtime/hub'
+import { hubDiagnostics, nudgeRealtimeReconnect } from './realtime/hub'
 
 initAppearance()
 
@@ -40,3 +40,5 @@ app.mount('#app')
 
 // 只读诊断入口：验收脚本用它测量页面切换/重连后的订阅数是否归零，不改变任何连接行为。
 ;(window as unknown as { __scadaHubDiagnostics?: typeof hubDiagnostics }).__scadaHubDiagnostics = hubDiagnostics
+// 桌面端网络恢复/页面恢复后调用：立即重建实时连接并重新订阅，不发送任何控制命令。
+;(window as unknown as { __scadaRealtimeNudge?: typeof nudgeRealtimeReconnect }).__scadaRealtimeNudge = nudgeRealtimeReconnect

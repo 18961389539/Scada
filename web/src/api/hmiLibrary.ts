@@ -46,5 +46,7 @@ export const hmiLibraryApi = {
   upgradeImpact: async (id: number, version?: number) =>
     (await http.get<LibraryUpgradeImpact>(`/hmi/library/${id}/upgrade-impact`, { params: version != null ? { version } : undefined })).data,
   upgradePreview: async (id: number, screenId: number, version?: number) =>
-    (await http.get<LibraryUpgradePreview>(`/hmi/library/${id}/upgrade-preview/${screenId}`, { params: version != null ? { version } : undefined })).data
+    (await http.get<LibraryUpgradePreview>(`/hmi/library/${id}/upgrade-preview/${screenId}`, { params: version != null ? { version } : undefined })).data,
+  syncInstances: async (id: number) =>
+    (await http.post<{ screens: string[]; instanceCount: number }>(`/hmi/library/${id}/sync-instances`, {})).data
 }

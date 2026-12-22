@@ -27,5 +27,6 @@
 
   <ItemGroup>
     <Compile Include="..\shared\TempCleanup.cs" Link="TempCleanup.cs" />
+    <Content Include="endurance-scenarios.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

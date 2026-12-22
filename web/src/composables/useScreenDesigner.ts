@@ -12,6 +12,8 @@ import { errorMessage } from '../api/http'
 import { arrangeNodes, clampNode, cleanNode, controlTypes, createNode, createSymbolNode, createTemplateNode, defaultFontSizes, EditHistory, emptyDocument, fontSizeTypes, palette, pipeGeometry, readableDocument, SEPARATOR, translateNodes } from '../screens/model'
 import type { ArrangeOperation, LibraryItem, NodeType, ScreenAnimation, ScreenDocument, ScreenIssue, ScreenNode, ScreenPort, ScreenSummary, ScreenValidationItem, ScreenValidationResponse } from '../screens/model'
 import type { DesignerPanelApi, PanelIssue } from '../screens/designerPanelApi'
+import { textParamKeys } from '../screens/templateParams'
+import { applyTagReplace } from '../screens/tagBatchReplace'
 import { hasFeature, typesWith } from '../screens/nodeSpecs'
 import { builtinSymbols, symbolCategories, type BuiltinSymbol } from '../screens/symbols'
 import { useLibraryStore } from '../stores/library'
@@ -200,7 +202,7 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   })
   const {
     guides, marquee, selectionBox, canvasPoint, beginWaypoint, beginDrag, beginSelection,
-    startTransform, snapAlignment, updateGuides, transformNodes, finishTransform,
+    startTransform, updateGuides, transformNodes, finishTransform,
     syncInteractionTargets, initializeInteractions, disposeInteractions
   } = useDesignerGestures({
     document, selectedIds, busy, zoom, snap, stage, canvasViewport, groupMembers, select, commit,
@@ -286,10 +288,16 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
       if (node.animation.source === 'value' && node.animation.tagId != null && !tagsById.value.has(node.animation.tagId)) add('animation', tr('screenDesignerView.issueTagMissing'))
     }
     if (node.type === 'template') {
-      if (library.items.length && !library.error && node.templateKey && !templates.value.some(item => item.key === node.templateKey)) add('bindings', tr('screenDesignerView.templateDoesNotExist'))
+      const template = templates.value.find(item => item.key === node.templateKey)
+      if (library.items.length && !library.error && node.templateKey && !template) add('bindings', tr('screenDesignerView.templateDoesNotExist'))
       for (const binding of node.bindings ?? []) {
         if (binding.tagId == null) add('bindings', tr('screenDesignerView.issuePlaceholder', [binding.key]))
         else if (!tagsById.value.has(binding.tagId)) add('bindings', tr('screenDesignerView.issueTagMissing'))
+        if (template && !(template.placeholders ?? []).includes(binding.key)) add('bindings', tr('designerEfficiency.issueUnknownPlaceholder', [binding.key]))
+      }
+      if (template) {
+        // 参数化模板的文字参数（如 DeviceId、MotorName）未填写时直接定位到绑定分区。
+        for (const key of textParamKeys(template.document)) if (!(node.params?.[key] ?? '').trim()) add('bindings', tr('designerEfficiency.issueMissingTextParam', [key]))
       }
     }
     if (multiTagTypes.includes(node.type)) {
@@ -544,6 +552,48 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
     guardError.value = ''
     const old = new Map((node.bindings ?? []).map(b => [b.key, b.tagId]))
     node.bindings = item.placeholders.map(key => ({ key, tagId: old.get(key) ?? null })); commit()
+  }
+  // 批量新增图元（参数映射生成多个实例 / 粘贴等）：一次提交，整批一步撤销；超出 1000 图元上限时截断并提示。
+  function addNodes(nodes: ScreenNode[]): boolean {
+    if (busy.value || !nodes.length) return false
+    const room = 1000 - document.value.nodes.length
+    if (room <= 0) { block(tr('screenDesignerView.atMost1000ElementsPerScreen')); return false }
+    guardError.value = ''
+    const accepted = nodes.slice(0, room).map(node => clampNode(node, document.value))
+    document.value.nodes.push(...accepted); selectedIds.value = accepted.map(node => node.id); commit()
+    if (accepted.length < nodes.length) block(tr('screenDesignerView.atMost1000ElementsPerScreen'))
+    return true
+  }
+  // 整体替换文档（分辨率适配、测点批量替换）：保持名称不变，作为一步撤销。
+  function applyDocumentPatch(next: ScreenDocument): boolean {
+    if (busy.value) return false
+    guardError.value = ''; document.value = next; selectedIds.value = []; commit()
+    return true
+  }
+  function replaceTags(mapping: Record<number, number>): boolean {
+    if (!Object.keys(mapping).length) return false
+    return applyDocumentPatch(applyTagReplace(document.value, mapping))
+  }
+  // 修改模板后同步实例：刷新同模板实例的占位符绑定（保留已绑测点）与文字参数（保留已填值），并切到最新模板版本。
+  function syncTemplateInstances(templateKey?: string): number {
+    if (busy.value) return 0
+    const key = templateKey ?? selected.value?.templateKey ?? ''
+    const item = templates.value.find(entry => entry.key === key)
+    if (!item) { block(tr('screenDesignerView.templateDoesNotExist')); return 0 }
+    const textKeys = textParamKeys(item.document)
+    let count = 0
+    for (const node of document.value.nodes) {
+      if (node.type !== 'template' || node.templateKey !== key) continue
+      const old = new Map((node.bindings ?? []).map(binding => [binding.key, binding.tagId]))
+      node.bindings = item.placeholders.map(placeholder => ({ key: placeholder, tagId: old.get(placeholder) ?? null }))
+      const params: Record<string, string> = {}
+      for (const paramKey of textKeys) { const value = node.params?.[paramKey]; if (value) params[paramKey] = value }
+      node.params = Object.keys(params).length ? params : null
+      node.templateVersion = null
+      count++
+    }
+    if (count) { guardError.value = ''; commit() }
+    return count
   }
   function startSymbolDrag(key: string, event: DragEvent): void { event.dataTransfer?.setData('application/scada-symbol', key); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copy' }
 
@@ -935,6 +985,6 @@ export function useScreenDesigner(props: { embedded: boolean; modelValue?: Scree
   watch(() => props.disabled, disabled => { if (props.embedded) busy.value = disabled })
   onBeforeUnmount(() => { unregisterShortcuts?.(); persistLocalDraft(); disposeDraftTimer(); disposed = true; disposeInteractions(); window.removeEventListener('keydown', keydown); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('pagehide', persistLocalDraft) })
   return {
-    route, router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, devices, screens, stage, propertiesPanel, recipeTemplates, recipes, sequences, calcJobs, previewVisible, issuesVisible, issues, warnings, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, versionsSubmitting, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, savedSnapshot, selected, selectedNodes, isControlSelected, dataBindingTypes, typeSettingTypes, labelTypes, hasDataSection, hasActionSection, hasTypeSection, showEnglishText, showFontSize, batchShowFontSize, textStyleNodeTypes, shapeStyleNodeTypes, showTextStyle, showShapeStyle, showStyleSection, setAlign, setStyleFlag, setStyleNumber, controlRangeTypes, stateLimit, multiTagTypes, applyNumber, applyAction, clearActionTargets, setActionType, setBatchActionType, batchActionType, batchShowsTarget, batchShowsCommand, pipeEnds, pipeEndUpdates, pipePortUpdates, setPipePort, setPipeEnd, addPipePoint, addCommonStates, addState, addPanelCommand, beginWaypoint, mobilePanel, guides, marquee, selectionBox, snapshot, dirty, savedNodes, nodeChanged, selectedNodeChanged, selectedChangedCount, recoverableDraft, draftError, localSavedAt, draftBaseChanged, findLocalDraft, clearLocalBackup, persistLocalDraft, restoreLocalDraft, discardLocalDraft, setLeavingDiscarded, disposeDraftTimer, notify, commit, commitField, fieldLabel, resetAppearance, resetData, resetAction, resetAnimation, setAnimType, restore, undo, redo, tagLabel, typeLabel, bindingChanged, setControlTag, setResetTag, syncControlTag, groupMembers, select, block, add, library, locale, userSymbols, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, matches, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, tagNames, tagsById, selectedIssues, fieldError, focusField, fieldForIssue, displayedTagIds, tagValues, tagValuesError, startTagValues, loadRecipeCatalog, loadSequenceCatalog, loadScriptCatalog, recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError, tagLiveText, tagLiveClass, tagLiveTitle, animationSummary, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, englishText, pushNode, nextPos, addSymbol, addTemplate, syncBindings, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, canvasPoint, beginSelection, startTransform, snapAlignment, updateGuides, transformNodes, finishTransform, syncInteractionTargets, initializeInteractions, detachConnections, remove, copy, paste, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, reorderLayer, arrangeOperations, arrange, resizeCanvas, closePanel, panelApi, failureIssues, issueOwner, issueLabel, issueDigest, showIssues, openConflict, conflictLabel, sameNode, conflictRowsFor, reloadServerDraft, overwriteServerDraft, mergeConflict, diffLabels, settlePublishDiff, confirmPublishDiff, settlePublishWarnings, confirmPublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, confirmPublishUsage, publish, focusIssue, keydown, beforeUnload, confirmLeave, requireDocument, ref, palette, formatTime, openShortcutHelp
+    route, router, id, returnToRuntime, runtimePath, document, name, areaId, screenAreas, canClearArea, revision, publishedRevision, loading, loadError, actionError, guardError, busy, zoom, snap, canvasViewport, selectedIds, tags, devices, screens, stage, propertiesPanel, recipeTemplates, recipes, sequences, calcJobs, previewVisible, issuesVisible, issues, warnings, issuesError, validationResults, validationDurationMs, validating, savedAt, publishDiffVisible, publishDiff, publishDiffExtra, conflictVisible, conflict, conflictRows, conflictNeedsChoice, versionsVisible, versionsSubmitting, rollbackSucceeded, rollbackWarning, setVersionsBusy, applyRollback, history, savedSnapshot, selected, selectedNodes, isControlSelected, dataBindingTypes, typeSettingTypes, labelTypes, hasDataSection, hasActionSection, hasTypeSection, showEnglishText, showFontSize, batchShowFontSize, textStyleNodeTypes, shapeStyleNodeTypes, showTextStyle, showShapeStyle, showStyleSection, setAlign, setStyleFlag, setStyleNumber, controlRangeTypes, stateLimit, multiTagTypes, applyNumber, applyAction, clearActionTargets, setActionType, setBatchActionType, batchActionType, batchShowsTarget, batchShowsCommand, pipeEnds, pipeEndUpdates, pipePortUpdates, setPipePort, setPipeEnd, addPipePoint, addCommonStates, addState, addPanelCommand, beginWaypoint, mobilePanel, guides, marquee, selectionBox, snapshot, dirty, savedNodes, nodeChanged, selectedNodeChanged, selectedChangedCount, recoverableDraft, draftError, localSavedAt, draftBaseChanged, findLocalDraft, clearLocalBackup, persistLocalDraft, restoreLocalDraft, discardLocalDraft, setLeavingDiscarded, disposeDraftTimer, notify, commit, commitField, fieldLabel, resetAppearance, resetData, resetAction, resetAnimation, setAnimType, restore, undo, redo, tagLabel, typeLabel, bindingChanged, setControlTag, setResetTag, syncControlTag, groupMembers, select, block, add, library, locale, userSymbols, templates, symbolName, symbolCategoryLabel, componentQuery, layerQuery, expandedGroups, paletteTab, collapsedGroups, renamingId, renameDraft, layerTitle, toggleGroup, startRename, commitRename, openCanvasSettings, matches, filteredPalette, filteredSymbols, filteredUserSymbols, filteredTemplates, componentTotal, componentCount, symbolGroups, tagNames, tagsById, selectedIssues, fieldError, focusField, fieldForIssue, displayedTagIds, tagValues, tagValuesError, startTagValues, loadRecipeCatalog, loadSequenceCatalog, loadScriptCatalog, recipeCatalogError, recipeTemplateCatalogError, sequenceCatalogError, scriptCatalogError, tagLiveText, tagLiveClass, tagLiveTitle, animationSummary, filteredLayers, layerLimit, visibleLayers, layerEntries, zoomOptions, fitCanvas, changeZoom, revealSelection, selectLayer, englishText, pushNode, nextPos, addSymbol, addTemplate, syncBindings, addNodes, applyDocumentPatch, replaceTags, syncTemplateInstances, startSymbolDrag, templateVisible, templateError, templateForm, openTemplateDialog, createTemplate, startPaletteDrag, drop, beginDrag, canvasPoint, beginSelection, startTransform, updateGuides, transformNodes, finishTransform, syncInteractionTargets, initializeInteractions, detachConnections, remove, copy, paste, duplicate, reorder, moveLayer, groupedSelection, groupSelection, ungroupSelection, toggleNodeFlag, toggleSelectionFlag, startLayerDrag, dropLayer, reorderLayer, arrangeOperations, arrange, resizeCanvas, closePanel, panelApi, failureIssues, issueOwner, issueLabel, issueDigest, showIssues, openConflict, conflictLabel, sameNode, conflictRowsFor, reloadServerDraft, overwriteServerDraft, mergeConflict, diffLabels, settlePublishDiff, confirmPublishDiff, settlePublishWarnings, confirmPublishWarnings, warningConfirmVisible, pendingWarnings, save, validate, confirmPublishUsage, publish, focusIssue, keydown, beforeUnload, confirmLeave, requireDocument, ref, palette, formatTime, openShortcutHelp
   }
 }

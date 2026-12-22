@@ -22,7 +22,7 @@
 | `web/` | 前端应用与 HMI 设计器 |
 | `tests/` | 8 个后端测试项目 + 共享夹具 |
 | `tools/` | 模拟器、备份工具、部署脚本、CI 与安全门禁 |
-| `packs/` | 行业资源包：`pump-station`（泵站示例）、`test-bench`（测试台非标设备模板，附模拟点表、演示画面、报警触发脚本说明与自检清单） |
+| `packs/` | 行业工程模板与资源包：7 个统一结构模板（`test-bench` 非标测试设备、`vacuum-cleaner-test` 吸尘器性能测试、`assembly-line` 自动装配线、`vision-inspection` 视觉检测设备、`tightening` 拧紧设备、`leak-test` 气密性测试、`burn-in-test` 老化测试设备，均含 `template.json`、`devices/`、`tags/`、`alarms/`、`screens/`、`reports/`、`recipes/`、`simulation/`、`acceptance/` 与 `README.md`，支持参数替换、仿真离线演示与 `.scadapack` 导出导入）、`pump-station` 泵站示例与 `builtin-index.json` 内置目录；详见 `packs/README.md` |
 | `docs/` | 架构、配置、主备、容量、质量与路线图文档 |
 
 ## 环境要求

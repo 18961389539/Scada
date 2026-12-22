@@ -1,0 +1,68 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}扭矩|torqueLow",
+    "areas": [],
+    "data": {
+      "key": "torqueLow",
+      "tagRef": "{{stationName}}/{{tagPrefix}}扭矩",
+      "type": "Low",
+      "threshold": 18,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 0.5,
+      "enabled": true,
+      "message": "扭矩低于工艺下限",
+      "messageEn": "扭矩 低于工艺下限",
+      "cause": "扭矩超出工艺允许范围",
+      "action": "检查扭矩相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}扭矩|torqueHigh",
+    "areas": [],
+    "data": {
+      "key": "torqueHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}扭矩",
+      "type": "High",
+      "threshold": 42,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 0.5,
+      "enabled": true,
+      "message": "扭矩高于工艺上限",
+      "messageEn": "扭矩 高于工艺上限",
+      "cause": "扭矩超出工艺允许范围",
+      "action": "检查扭矩相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}角度|angleHigh",
+    "areas": [],
+    "data": {
+      "key": "angleHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}角度",
+      "type": "High",
+      "threshold": 300,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 5,
+      "enabled": true,
+      "message": "角度超过 300° 上限",
+      "messageEn": "角度 超过 300° 上限",
+      "cause": "角度超出工艺允许范围",
+      "action": "检查角度相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

@@ -9,21 +9,43 @@ import {
   healthStatusLabel,
   healthStatusTagType
 } from './healthFormat'
+import { healthSnapshotTagType, isStaleHealthSnapshot, type HealthSnapshotState } from './healthFreshness'
+import { tr } from '../i18n'
 
-const props = defineProps<{ module: SystemHealthModule }>()
+const props = withDefaults(defineProps<{ module: SystemHealthModule; snapshotState?: HealthSnapshotState }>(), {
+  snapshotState: 'live'
+})
 defineEmits<{ (e: 'navigate', path: string): void }>()
 
 const errorCount = computed(() => props.module.issues.filter(x => x.severity === 'error').length)
 const warningCount = computed(() => props.module.issues.filter(x => x.severity === 'warning').length)
+const snapshotStale = computed(() => isStaleHealthSnapshot(props.snapshotState))
+const statusTagType = computed(() => snapshotStale.value
+  ? healthSnapshotTagType(props.snapshotState)
+  : healthStatusTagType(props.module.status))
+const statusTagLabel = computed(() => snapshotStale.value
+  ? tr(`healthCenter.snapshot.${props.snapshotState}`)
+  : healthStatusLabel(props.module.status))
 </script>
 
 <template>
-  <section class="health-card panel" :class="`is-${module.status}`" :data-test="`health-module-${module.module}`">
+  <section
+    class="health-card panel"
+    :class="[`is-${module.status}`, snapshotStale ? `is-snapshot-${snapshotState}` : '']"
+    :data-test="`health-module-${module.module}`"
+    :data-snapshot-state="snapshotState"
+  >
     <header class="card-head">
       <div class="card-title">
         <strong>{{ healthModuleLabel(module.module) }}</strong>
-        <el-tag :type="healthStatusTagType(module.status)" size="small" effect="light" :data-test="`health-module-status-${module.module}`">
-          {{ healthStatusLabel(module.status) }}
+        <el-tag
+          :type="statusTagType"
+          size="small"
+          effect="light"
+          :title="snapshotStale ? healthStatusLabel(module.status) : undefined"
+          :data-test="`health-module-status-${module.module}`"
+        >
+          {{ statusTagLabel }}
         </el-tag>
       </div>
       <el-button link type="primary" size="small" data-test="health-module-detail" @click="$emit('navigate', module.detailPath)">
@@ -70,6 +92,20 @@ const warningCount = computed(() => props.module.issues.filter(x => x.severity =
 .health-card.is-ok { border-top-color: var(--el-color-success); }
 .health-card.is-warning { border-top-color: var(--el-color-warning); }
 .health-card.is-error, .health-card.is-timeout { border-top-color: var(--el-color-danger); }
+.health-card.is-snapshot-delayed {
+  border-top-color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+.health-card.is-snapshot-expired {
+  border-top-color: var(--el-color-info);
+  background: var(--el-fill-color-light);
+  filter: grayscale(1);
+  opacity: .78;
+}
+.health-card.is-snapshot-disconnected {
+  border-top-color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .card-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .card-title strong { font-size: 15px; }

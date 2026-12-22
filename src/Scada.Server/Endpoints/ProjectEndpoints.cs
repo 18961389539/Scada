@@ -9,10 +9,10 @@ using static Scada.Server.Startup.ScadaResilience;
 
 namespace Scada.Server.Endpoints;
 
-public sealed record ProjectImportRequest(ProjectPackage? Package, ConflictResolution Resolution = ConflictResolution.Skip,
-    Dictionary<string, ConflictResolution>? Resolutions = null, string? BaseSha = null, string? PreviewToken = null);
-public sealed record ProjectSnapshotRequest(string? Note);
-public sealed record ProjectRollbackRequest(string? BaseSha, string? PreviewToken = null);
+public sealed record ProjectImportRequest(JsonElement? Package, ConflictResolution Resolution = ConflictResolution.Skip,
+    Dictionary<string, ConflictResolution>? Resolutions = null, string? BaseSha = null, string? PreviewToken = null, string? Reason = null);
+public sealed record ProjectSnapshotRequest(string? Note, string? Reason = null);
+public sealed record ProjectRollbackRequest(string? BaseSha, string? PreviewToken = null, string? Reason = null);
 
 // 工程管理接口：导出/导入（预览+应用）、配置版本快照、比较、回滚。全部需要配置权限；导出按调用者区域过滤，快照为全站导出（下载版本另需全局配置权限），变更写差分审计。
 public static class ProjectEndpoints
@@ -43,29 +43,17 @@ public static class ProjectEndpoints
         group.MapPost("/import", (ProjectImportRequest request, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
             ImportAsync(request, false, http, service, factory, runtimeFactory, ct)).MarkConfigurationWrite();
 
-        // 版本历史按需分页：支持版本号、说明、操作人与时间范围检索，值班人员不必在最近 500 条里翻找。
-        group.MapGet("/versions", async (int? page, int? pageSize, int? version, string? note, string? createdBy,
-            long? fromTs, long? toTs, string? kind, IDbContextFactory<ConfigDbContext> factory, CancellationToken ct) =>
+        // 版本历史按需分页：支持版本号、说明、操作人、变更原因与时间范围检索，值班人员不必在最近 500 条里翻找。
+        group.MapGet("/versions", async (int? page, int? pageSize, int? version, string? note, string? createdBy, string? reason,
+            long? fromTs, long? toTs, string? kind, ConfigVersionStore versions, CancellationToken ct) =>
         {
-            await using var db = await factory.CreateDbContextAsync(ct);
-            var query = db.ConfigVersions.AsNoTracking();
-            if (version is int id && id > 0) query = query.Where(x => x.Id == id);
-            if (!string.IsNullOrWhiteSpace(note)) { var keyword = note.Trim(); query = query.Where(x => x.Note.Contains(keyword)); }
-            if (!string.IsNullOrWhiteSpace(createdBy)) { var user = createdBy.Trim(); query = query.Where(x => x.CreatedBy.Contains(user)); }
-            if (fromTs is long from && from > 0) query = query.Where(x => x.CreatedTs >= from);
-            if (toTs is long to && to > 0) query = query.Where(x => x.CreatedTs <= to);
-            if (!string.IsNullOrWhiteSpace(kind)) { var value = kind.Trim(); query = query.Where(x => x.Kind == value); }
-            var total = await query.CountAsync(ct);
-            var size = Math.Clamp(pageSize ?? 50, 1, 200);
-            var current = Math.Max(page ?? 1, 1);
-            var list = await query.OrderByDescending(x => x.Id).Skip((current - 1) * size).Take(size)
-                .Select(x => new { x.Id, x.Kind, x.Note, x.CreatedTs, x.CreatedBy, x.ContentSha256, x.SummaryJson }).ToListAsync(ct);
+            var result = await versions.ListAsync(new ConfigVersionQuery(version, note, createdBy, reason, fromTs, toTs, kind), page, pageSize, ct);
             return Results.Ok(new
             {
-                total, page = current, pageSize = size,
-                items = list.Select(x => new
+                total = result.Total, page = result.Page, pageSize = result.PageSize,
+                items = result.Items.Select(x => new
                 {
-                    x.Id, x.Kind, x.Note, x.CreatedTs, x.CreatedBy, x.ContentSha256,
+                    x.Id, x.Kind, x.Note, x.ChangeReason, x.PreviousVersionId, x.CreatedTs, x.CreatedBy, x.ContentSha256,
                     summary = JsonDocument.Parse(x.SummaryJson).RootElement
                 })
             });
@@ -74,8 +62,12 @@ public static class ProjectEndpoints
         {
             var note = request.Note?.Trim();
             if (string.IsNullOrEmpty(note)) return EndpointHelpers.BadRequest("请填写快照说明");
-            var version = await service.SnapshotAsync("manual", note, http.User.GetUserId(), http.User.GetUserName(), ct);
-            return Results.Created($"/api/project/versions/{version.Id}", new { version.Id, version.Kind, version.Note, version.CreatedTs, version.CreatedBy, version.ContentSha256 });
+            var version = await service.SnapshotAsync("manual", note, http.User.GetUserId(), http.User.GetUserName(), ct, request.Reason);
+            return Results.Created($"/api/project/versions/{version.Id}", new
+            {
+                version.Id, version.Kind, version.Note, version.ChangeReason, version.PreviousVersionId,
+                version.CreatedTs, version.CreatedBy, version.ContentSha256
+            });
         }).MarkConfigurationWrite();
         group.MapGet("/versions/{id:int}/download", async (int id, ProjectService service, CancellationToken ct) =>
         {
@@ -95,9 +87,9 @@ public static class ProjectEndpoints
         });
 
         group.MapPost("/versions/{id:int}/rollback/preview", (int id, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RollbackAsync(id, null, null, true, http, service, factory, runtimeFactory, ct)).MarkReadOnlyQuery();
+            RollbackAsync(id, null, null, null, true, http, service, factory, runtimeFactory, ct)).MarkReadOnlyQuery();
         group.MapPost("/versions/{id:int}/rollback", (int id, ProjectRollbackRequest request, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
-            RollbackAsync(id, request.BaseSha, request.PreviewToken, false, http, service, factory, runtimeFactory, ct)).MarkConfigurationWrite();
+            RollbackAsync(id, request.BaseSha, request.PreviewToken, request.Reason, false, http, service, factory, runtimeFactory, ct)).MarkConfigurationWrite();
         // 配置已保存但运行时收尾失败时，仅重试生效步骤，不重新导入。
         group.MapPost("/versions/{id:int}/publish", async (int id, ProjectService service, CancellationToken ct) =>
         {
@@ -113,20 +105,22 @@ public static class ProjectEndpoints
 
     private static async Task<IResult> ImportAsync(ProjectImportRequest request, bool dryRun, HttpContext http, ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
     {
-        if (request.Package is null) return EndpointHelpers.BadRequest("缺少工程包");
+        if (request.Package is not { ValueKind: JsonValueKind.Object } rawPackage) return EndpointHelpers.BadRequest("缺少工程包");
         if (!dryRun && string.IsNullOrEmpty(request.BaseSha)) return EndpointHelpers.BadRequest("请先预览再导入（缺少 baseSha）");
         if (!dryRun && string.IsNullOrEmpty(request.PreviewToken)) return EndpointHelpers.BadRequest("请先预览再导入（缺少预览凭据）");
         try
         {
-            var package = ProjectFormat.Parse(JsonSerializer.Serialize(request.Package, ProjectFormat.Json));
+            // 保留原始 JSON 交给 ProjectFormat.Parse，才能识别旧版包（缺少 format / format=0 / 旧布局 document）并记录自动兼容项。
+            var package = ProjectFormat.Parse(rawPackage.GetRawText());
             var result = await service.RunAsync(package, false, request.Resolution, request.Resolutions, request.BaseSha,
-                request.PreviewToken, dryRun, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), "导入工程并发布", ct);
+                request.PreviewToken, dryRun, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), "导入工程并发布", ct,
+                changeReason: request.Reason);
             return await RespondAsync(result, dryRun, "导入工程", http, factory, runtimeFactory, ct);
         }
         catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
     }
 
-    private static async Task<IResult> RollbackAsync(int id, string? baseSha, string? previewToken, bool dryRun, HttpContext http,
+    private static async Task<IResult> RollbackAsync(int id, string? baseSha, string? previewToken, string? reason, bool dryRun, HttpContext http,
         ProjectService service, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct)
     {
         if (!dryRun && string.IsNullOrEmpty(baseSha)) return EndpointHelpers.BadRequest("请先预览影响再回滚（缺少 baseSha）");
@@ -135,9 +129,11 @@ public static class ProjectEndpoints
         {
             var version = await service.GetVersionAsync(id, ct);
             if (version is null) return Results.NotFound();
+            var integrityError = ProjectService.VersionIntegrityError(version);
             var package = ProjectFormat.Parse(version.PackageJson);
             var result = await service.RunAsync(package, true, ConflictResolution.Overwrite, null, baseSha, previewToken,
-                dryRun, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), $"回滚到配置版本 #{id}", ct);
+                dryRun, await http.GetAccessAsync(), http.User.GetUserId(), http.User.GetUserName(), $"回滚到配置版本 #{id}", ct,
+                changeReason: reason, versionIntegrityError: integrityError);
             return await RespondAsync(result, dryRun, $"回滚到配置版本 #{id}", http, factory, runtimeFactory, ct);
         }
         catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
@@ -175,7 +171,13 @@ public static class ProjectEndpoints
             status = result?.Publish?.Status,
             verification = result?.Verification,
             impact,
+            precheck = result?.Precheck,
+            changeReason = result?.ChangeReason,
+            operatorName = result?.Operator,
+            compatibilityUpgrades = result?.CompatibilityUpgrades ?? [],
+            deletedTagReferences = result?.DeletedTagReferences ?? [],
             counts = visible.GroupBy(x => x.Action).ToDictionary(g => g.Key, g => g.Count()),
+            changeRows = ProjectDiffRows.Build(visible),
             entries = visible.Where(x => x.Action != "unchanged").Select(x => new { x.Section, sectionLabel = ProjectFormat.SectionLabels[x.Section], x.Key, x.FinalKey, x.Action, x.Areas, x.Changes }),
             hidden = plan.Entries.Count - visible.Count,
             errors = result?.Errors ?? [], forbidden = result?.Forbidden ?? [], warnings = result?.Warnings ?? plan.Warnings

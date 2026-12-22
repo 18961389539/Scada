@@ -568,13 +568,14 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                 {
                     lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "feedback", $"等待反馈条件 {step.ConfirmExpression}，超时 {timeout.TotalMilliseconds:0} 毫秒",
                         expression: step.ConfirmExpression, timeoutMs: (int)timeout.TotalMilliseconds, tagId: step.TagId));
-                    var (ok, why) = await commands.WaitAsync(step.ConfirmExpression, timeout, wait, allowSimulated);
-                    lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), ok ? "feedback" : "timeout", ok ? "反馈条件成立" : why,
-                        expression: step.ConfirmExpression, timeoutMs: (int)timeout.TotalMilliseconds, tagId: step.TagId, needsReview: !ok));
-                    if (!ok)
+                    var waitResult = await commands.WaitAsync(step.ConfirmExpression, timeout, wait, allowSimulated);
+                    lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), waitResult.Ok ? "feedback" : "timeout", waitResult.Ok ? "反馈条件成立" : waitResult.Reason,
+                        expression: step.ConfirmExpression, timeoutMs: (int)timeout.TotalMilliseconds, tagId: step.TagId, needsReview: !waitResult.Ok));
+                    if (!waitResult.Ok)
                     {
-                        // 写命令已发出但反馈未确认：无论超时还是无法判定，都按结果未知转现场核对，绝不自动续跑/重发。
-                        var message = ctx.Interruption ?? (why.Contains("无法判定", StringComparison.Ordinal) ? $"完成条件无法判定：{why}" : $"完成条件未满足：{why}");
+                        if (waitResult.Status == ControlFeedbackStatus.Cancelled) wait.ThrowIfCancellationRequested();
+                        // 写命令已发出但反馈未确认：无论超时、质量异常、过期还是无法判定，都按结果未知转现场核对，绝不自动续跑/重发。
+                        var message = ctx.Interruption ?? (waitResult.Indeterminate ? $"完成条件无法判定：{waitResult.Reason}" : $"完成条件未满足：{waitResult.Reason}");
                         return StepOutcome.Uncertain(message);
                     }
                 }
@@ -584,12 +585,13 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             {
                 lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), "feedback", $"等待条件 {step.Expression}，超时 {timeout.TotalMilliseconds:0} 毫秒",
                     expression: step.Expression, timeoutMs: (int)timeout.TotalMilliseconds));
-                var (ok, why) = await commands.WaitAsync(step.Expression!, timeout, wait, allowSimulated);
-                lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), ok ? "feedback" : "timeout", ok ? "条件成立" : why,
-                    expression: step.Expression, timeoutMs: (int)timeout.TotalMilliseconds, needsReview: !ok));
-                if (ok) return StepOutcome.Pass("条件成立", Fallthrough(ctx, i), "next");
-                var late = why.Contains("无法判定", StringComparison.Ordinal) || why.Contains("通讯", StringComparison.Ordinal);
-                var text = ctx.Interruption ?? (late ? FeedbackLateMessage : why.Contains("无法判定", StringComparison.Ordinal) ? $"等待条件无法判定：{why}" : $"等待条件超时：{why}");
+                var waitResult = await commands.WaitAsync(step.Expression!, timeout, wait, allowSimulated);
+                lock (ctx.Results) ctx.Results[i].Events.Add(Event(ScadaTime.NowMs(), waitResult.Ok ? "feedback" : "timeout", waitResult.Ok ? "条件成立" : waitResult.Reason,
+                    expression: step.Expression, timeoutMs: (int)timeout.TotalMilliseconds, needsReview: !waitResult.Ok));
+                if (waitResult.Ok) return StepOutcome.Pass("条件成立", Fallthrough(ctx, i), "next");
+                if (waitResult.Status == ControlFeedbackStatus.Cancelled) wait.ThrowIfCancellationRequested();
+                var late = waitResult.Indeterminate || waitResult.Status == ControlFeedbackStatus.Cancelled;
+                var text = ctx.Interruption ?? (late ? FeedbackLateMessage : $"等待条件超时：{waitResult.Reason}");
                 return late || ctx.Interruption is not null ? StepOutcome.Uncertain(text) : StepOutcome.Stop(text);
             }
             case "condition":

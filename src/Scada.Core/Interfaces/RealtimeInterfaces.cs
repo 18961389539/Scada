@@ -30,6 +30,9 @@ public interface IRealtimeBus
     // 历史订阅在短暂反压后仍写不进去的条数。普通订阅的丢弃不计入这里。
     long HistoryRejected => 0;
     long HistoryGapRejected => 0;
+
+    // 按测点聚合的历史样本拒收明细（含真实样本时间范围与条数）；读取后清空。没有明细的替身返回空，由总数差额兜底。
+    IReadOnlyList<RealtimeHistoryRejection> DrainHistoryRejections() => [];
     void Publish(TagValue value);
     ChannelReader<TagValue> Subscribe();
 

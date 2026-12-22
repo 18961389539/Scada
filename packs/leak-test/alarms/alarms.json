@@ -1,0 +1,68 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}测试压力|pressureLow",
+    "areas": [],
+    "data": {
+      "key": "pressureLow",
+      "tagRef": "{{stationName}}/{{tagPrefix}}测试压力",
+      "type": "Low",
+      "threshold": 80,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 5,
+      "enabled": true,
+      "message": "测试压力低于 80 kPa",
+      "messageEn": "测试压力 低于 80 kPa",
+      "cause": "测试压力超出工艺允许范围",
+      "action": "检查测试压力相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}泄漏量|leakHigh",
+    "areas": [],
+    "data": {
+      "key": "leakHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}泄漏量",
+      "type": "High",
+      "threshold": 50,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 2,
+      "enabled": true,
+      "message": "泄漏量超过 50 mL/min 上限",
+      "messageEn": "泄漏量 超过 50 mL/min 上限",
+      "cause": "泄漏量超出工艺允许范围",
+      "action": "检查泄漏量相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}测试时间|testTimeout",
+    "areas": [],
+    "data": {
+      "key": "testTimeout",
+      "tagRef": "{{stationName}}/{{tagPrefix}}测试时间",
+      "type": "High",
+      "threshold": 100,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 2,
+      "enabled": true,
+      "message": "测试时间超过 100 秒",
+      "messageEn": "测试时间 超过 100 秒",
+      "cause": "测试时间超出工艺允许范围",
+      "action": "检查测试时间相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

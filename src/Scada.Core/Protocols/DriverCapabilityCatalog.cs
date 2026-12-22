@@ -17,7 +17,7 @@ public static class DriverCapabilityCatalog
         [ProtocolType.ModbusRtuOverTcp] = Modbus(),
         [ProtocolType.SiemensS7] = new()
         {
-            MaxReadRegisters = 0, MaxReadBits = 0, MaxReadBytes = 200,
+            MaxReadRegisters = 0, MaxReadBits = 0, MaxReadBytes = 200, SupportsBatchRead = true,
             SupportsText = true, SupportsImmediateRead = true, ReadBackDelayMs = 100
         },
         [ProtocolType.OpcUa] = new()
@@ -82,7 +82,7 @@ public static class DriverCapabilityCatalog
 
     private static DriverCapabilities Modbus() => new()
     {
-        MaxReadRegisters = 125, MaxReadBits = 2000, MaxReadBytes = 0,
+        MaxReadRegisters = 125, MaxReadBits = 2000, MaxReadBytes = 0, SupportsBatchRead = true,
         SupportsText = true, SupportsImmediateRead = true, ReadBackDelayMs = 100
     };
 

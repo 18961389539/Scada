@@ -385,17 +385,22 @@ export const realtimeApi = {
 }
 
 export const historyApi = {
-  query: async (tagIds: number[], from: number, to: number) =>
+  query: async (tagIds: number[], from: number, to: number, options?: { pixelWidth?: number; signal?: AbortSignal }) =>
     (
       await http.get<HistoryResult>('/history', {
-        params: { tagIds: tagIds.join(','), from, to }
+        params: {
+          tagIds: tagIds.join(','), from, to,
+          ...(options?.pixelWidth && options.pixelWidth > 0 ? { pixelWidth: Math.round(options.pixelWidth) } : {})
+        },
+        signal: options?.signal
       })
     ).data,
-  /** 局部查看原始记录：显式要求 Raw 分辨率，不经过自动聚合/抽稀。 */
-  queryRaw: async (tagIds: number[], from: number, to: number) =>
+  /** 局部查看原始记录：显式要求 Raw 分辨率，不经过自动聚合/抽稀。exact 用于原始数据分块导出，放宽安全读取上限到查询上限。 */
+  queryRaw: async (tagIds: number[], from: number, to: number, options?: { signal?: AbortSignal; exact?: boolean }) =>
     (
       await http.get<HistoryResult>('/history', {
-        params: { tagIds: tagIds.join(','), from, to, resolution: 'Raw' }
+        params: { tagIds: tagIds.join(','), from, to, resolution: 'Raw', ...(options?.exact ? { exact: true } : {}) },
+        signal: options?.signal
       })
     ).data,
   analyze: async (tagIds: number[], from: number, to: number) =>
@@ -552,12 +557,12 @@ export const maintenancePlanApi = {
 }
 
 export const spcApi = {
-  charts: async () => (await http.get<SpcChart[]>('/spc/charts')).data,
-  chart: async (id: number) => (await http.get<SpcChart>(`/spc/charts/${id}`)).data,
-  samples: async (id: number, params?: { from?: number; to?: number; take?: number }) =>
-    (await http.get<SpcSample[]>(`/spc/charts/${id}/samples`, { params })).data,
-  violations: async (id: number, params?: { from?: number; to?: number; activeOnly?: boolean; take?: number }) =>
-    (await http.get<SpcViolation[]>(`/spc/charts/${id}/violations`, { params })).data,
+  charts: async (signal?: AbortSignal) => (await http.get<SpcChart[]>('/spc/charts', { signal })).data,
+  chart: async (id: number, signal?: AbortSignal) => (await http.get<SpcChart>(`/spc/charts/${id}`, { signal })).data,
+  samples: async (id: number, params?: { from?: number; to?: number; take?: number }, signal?: AbortSignal) =>
+    (await http.get<SpcSample[]>(`/spc/charts/${id}/samples`, { params, signal })).data,
+  violations: async (id: number, params?: { from?: number; to?: number; activeOnly?: boolean; take?: number }, signal?: AbortSignal) =>
+    (await http.get<SpcViolation[]>(`/spc/charts/${id}/violations`, { params, signal })).data,
   create: async (input: SpcChartInput) => (await http.post<SpcChart>('/spc/charts', input)).data,
   update: async (id: number, input: SpcChartInput) => (await http.put<SpcChart>(`/spc/charts/${id}`, input)).data,
   resetLimits: async (id: number) => (await http.post<SpcChart>(`/spc/charts/${id}/reset-limits`, {})).data,

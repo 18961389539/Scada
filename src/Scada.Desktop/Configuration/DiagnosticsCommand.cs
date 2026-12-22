@@ -5,16 +5,22 @@ namespace Scada.Desktop.Configuration;
 /// <summary>
 /// --export-diagnostics [--output 文件或目录]：不打开任何窗口，直接从本机配置、安装清单和
 /// 运行状态快照生成诊断清单。Windows 标准用户可在故障现场或脚本里直接调用。
+/// --export-fault-package [--output 文件或目录]：生成包含诊断清单、运行状态、稳定性/资源摘要与最近日志的 zip 故障诊断包。
 /// </summary>
 internal static class DiagnosticsCommand
 {
     public static bool IsRequested(string[] args) =>
-        args.Any(arg => string.Equals(arg, "--export-diagnostics", StringComparison.OrdinalIgnoreCase));
+        args.Any(arg => string.Equals(arg, "--export-diagnostics", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(arg, "--export-fault-package", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsFaultPackageRequested(string[] args) =>
+        args.Any(arg => string.Equals(arg, "--export-fault-package", StringComparison.OrdinalIgnoreCase));
 
     public static int Run(string[] args, DesktopPaths paths)
     {
         try
         {
+            var faultPackage = IsFaultPackageRequested(args);
             var output = ValueOf(args, "--output");
             var store = new SettingsStore(paths.SettingsFile);
             var user = store.Load(out var userError);
@@ -24,22 +30,33 @@ internal static class DiagnosticsCommand
             var manifest = DesktopDiagnostics.Capture(paths, resolved?.Settings, resolved?.Error ?? userError ?? machineError);
 
             string path;
-            if (string.IsNullOrWhiteSpace(output))
+            var toDirectory = string.IsNullOrWhiteSpace(output)
+                || (Directory.Exists(Path.GetFullPath(output))
+                    || output.EndsWith(Path.DirectorySeparatorChar)
+                    || output.EndsWith('/'));
+            if (faultPackage)
             {
-                path = DesktopDiagnostics.Export(manifest, paths.DiagnosticsDirectory);
-            }
-            else
-            {
-                var full = Path.GetFullPath(output);
-                if (Directory.Exists(full) || output.EndsWith(Path.DirectorySeparatorChar) || output.EndsWith('/'))
+                if (toDirectory)
                 {
-                    path = DesktopDiagnostics.Export(manifest, full);
+                    path = DesktopFaultPackage.ExportToDirectory(
+                        string.IsNullOrWhiteSpace(output) ? paths.DiagnosticsDirectory : Path.GetFullPath(output), paths, manifest);
                 }
                 else
                 {
-                    DesktopDiagnostics.ExportToFile(manifest, full);
+                    var full = Path.GetFullPath(output!);
+                    DesktopFaultPackage.ExportToFile(full, paths, manifest);
                     path = full;
                 }
+            }
+            else if (!toDirectory)
+            {
+                var full = Path.GetFullPath(output!);
+                DesktopDiagnostics.ExportToFile(manifest, full);
+                path = full;
+            }
+            else
+            {
+                path = DesktopDiagnostics.Export(manifest, string.IsNullOrWhiteSpace(output) ? paths.DiagnosticsDirectory : Path.GetFullPath(output));
             }
             Console.WriteLine(path);
             Console.WriteLine(DesktopDiagnostics.FormatSummary(manifest));

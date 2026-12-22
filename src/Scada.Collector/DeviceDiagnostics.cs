@@ -1,4 +1,5 @@
 using Scada.Collector.Observability;
+using Scada.Core.Acquisition;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
@@ -29,6 +30,74 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     private string _operation = "Idle";
     private int? _operationTagId;
     private string? _error, _lastFailure;
+    // 每个采集档位独立的实测周期/耗时/超时统计。断线、失败与存储故障会切断相邻成功样本的周期计算。
+    private readonly Dictionary<int, LaneTracker> _lanes = new();
+    private int _throttleFactor = 1;
+    private string? _adaptiveReason;
+    private int _reconnectBackoffMs;
+    private long? _nextConnectTs;
+    private const int LaneWindow = 60;
+
+    private sealed class LaneTracker(int intervalMs)
+    {
+        public int IntervalMs { get; } = intervalMs;
+        public long Successes, Failures, Timeouts;
+        public readonly Queue<double> Durations = new();
+        public readonly Queue<double> Intervals = new();
+        private long? _lastSuccessTs;
+
+        public void Success(long ts, double durationMs)
+        {
+            Successes++;
+            if (_lastSuccessTs is { } previous)
+            {
+                var delta = ts - previous;
+                if (delta > 0)
+                {
+                    Intervals.Enqueue(delta);
+                    while (Intervals.Count > LaneWindow) Intervals.Dequeue();
+                }
+            }
+            _lastSuccessTs = ts;
+            Durations.Enqueue(double.IsFinite(durationMs) && durationMs >= 0 ? durationMs : 0);
+            while (Durations.Count > LaneWindow) Durations.Dequeue();
+        }
+
+        public void Failed(CollectorErrorKind kind)
+        {
+            Failures++;
+            if (kind == CollectorErrorKind.Timeout) Timeouts++;
+            _lastSuccessTs = null;
+        }
+
+        public void BreakCycle() => _lastSuccessTs = null;
+
+        public double ActualIntervalAvgMs()
+        {
+            var intervals = Intervals.ToArray();
+            return intervals.Length == 0 ? 0 : intervals.Average();
+        }
+
+        public CollectorScanLaneStats Snapshot(int throttleFactor)
+        {
+            var intervals = Intervals.Order().ToArray();
+            var durations = Durations.Order().ToArray();
+            var level = AcquisitionLevelPolicy.Classify(IntervalMs);
+            var factor = Math.Max(1, throttleFactor);
+            var applied = Math.Min(factor, AcquisitionLevelPolicy.ThrottleCeiling(level, factor));
+            return new CollectorScanLaneStats(
+                IntervalMs,
+                level,
+                intervals.Length == 0 ? 0 : intervals.Average(),
+                intervals.Length == 0 ? 0 : intervals[(int)Math.Ceiling(intervals.Length * .95) - 1],
+                durations.Length == 0 ? 0 : durations.Average(),
+                durations.Length == 0 ? 0 : durations[(int)Math.Ceiling(durations.Length * .95) - 1],
+                Successes, Timeouts, Failures, IntervalMs * applied, applied);
+        }
+    }
+
+    private LaneTracker Lane(int intervalMs) =>
+        _lanes.TryGetValue(intervalMs, out var lane) ? lane : _lanes[intervalMs] = new LaneTracker(intervalMs);
 
     public void Connecting()
     {
@@ -40,7 +109,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     }
     public void ConnectionFailed(string error, CollectorErrorKind kind, int retryMs)
     {
-        lock (_gate) { _connectFailures++; Failure(error, kind, retryMs); Event("Error", "ConnectFailed", error); }
+        lock (_gate) { _connectFailures++; BreakLaneCycles(); Failure(error, kind, retryMs); Event("Error", "ConnectFailed", error); }
     }
     public void Polling()
     {
@@ -59,7 +128,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
                 Event("Info", "QualityRecovered", "测点质量已恢复", value.TagId);
         }
     }
-    public void Polled(double durationMs, string? error, int intervalMs = 0)
+    public void Polled(double durationMs, string? error, int intervalMs = 0, int effectiveIntervalMs = 0, int throttleFactor = 1)
     {
         lock (_gate)
         {
@@ -69,12 +138,58 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
             if (_state != nextState) Event(bad == 0 ? "Info" : "Warning", "StateChanged", bad == 0 ? "采集已恢复正常" : $"连接正常，{bad} 个测点质量异常");
             _state = nextState; _operation = "Idle"; _error = Trim(error); _consecutiveFailures = 0; _nextRetryTs = null; _lastSuccessTs = ts;
             if (bad > 0) _degradedPolls++;
+            if (intervalMs > 0) Lane(intervalMs).Success(ts, durationMs);
             Sample(new(ts, durationMs, true, good, bad, Trim(error), IntervalMs: intervalMs));
         }
     }
     public void PollFailed(double durationMs, string error, CollectorErrorKind kind, int retryMs, int intervalMs = 0)
     {
-        lock (_gate) { _pollFailures++; Failure(error, kind, retryMs); Sample(new(ScadaTime.NowMs(), durationMs, false, 0, tags.Count, Trim(error), kind, intervalMs)); Event("Error", "ReadFailed", error); }
+        lock (_gate)
+        {
+            _pollFailures++;
+            if (intervalMs > 0) Lane(intervalMs).Failed(kind);
+            else BreakLaneCycles();
+            Failure(error, kind, retryMs);
+            Sample(new(ScadaTime.NowMs(), durationMs, false, 0, tags.Count, Trim(error), kind, intervalMs));
+            Event("Error", "ReadFailed", error);
+        }
+    }
+
+    /// <summary>记录采集循环当前的自适应状态：退避期限、降速倍数与慢设备隔离原因。</summary>
+    public void Adaptive(int throttleFactor, bool isolated, string? reason, int reconnectBackoffMs, long? nextConnectTs)
+    {
+        lock (_gate)
+        {
+            _throttleFactor = Math.Max(1, throttleFactor);
+            _adaptiveReason = isolated ? reason : null;
+            _reconnectBackoffMs = Math.Max(0, reconnectBackoffMs);
+            _nextConnectTs = nextConnectTs;
+        }
+    }
+
+    private void BreakLaneCycles()
+    {
+        foreach (var lane in _lanes.Values) lane.BreakCycle();
+    }
+
+    /// <summary>各档位实测周期/耗时/超时统计快照（供通道负载预测等轻量读取，不构造全量测点诊断）。</summary>
+    public IReadOnlyList<CollectorScanLaneStats> LaneStats()
+    {
+        lock (_gate)
+            return _lanes.Values.OrderBy(x => x.IntervalMs).Select(x => x.Snapshot(Math.Max(1, _throttleFactor))).ToList();
+    }
+
+    /// <summary>状态上报用的轻量汇总：最快已测档位的实际采集周期均值，以及设备累计超时次数。</summary>
+    public (double ActualCycleMs, long TimeoutCount) CycleSummary()
+    {
+        lock (_gate)
+        {
+            var lane = _lanes.Values
+                .Where(x => x.Intervals.Count > 0)
+                .OrderBy(x => x.IntervalMs)
+                .FirstOrDefault();
+            return (lane?.ActualIntervalAvgMs() ?? 0, _errorCounts[(int)CollectorErrorKind.Timeout]);
+        }
     }
 
     /// <summary>记录一次阶段耗时样本（毫秒），供快照计算各阶段 P95。</summary>
@@ -108,7 +223,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     }
     public void Reconnecting()
     {
-        lock (_gate) { _state = "Waiting"; _error = null; _nextRetryTs = null; Event("Info", "Reconnecting", "执行手动重连"); }
+        lock (_gate) { BreakLaneCycles(); _state = "Waiting"; _error = null; _nextRetryTs = null; Event("Info", "Reconnecting", "执行手动重连"); }
     }
     public void CommandStarted(int tagId)
     {
@@ -138,7 +253,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     }
     public void Stopped(string? error = null)
     {
-        lock (_gate) { _state = error is null ? "Stopped" : "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event(error is null ? "Info" : "Error", "WorkerStopped", error ?? "采集任务已停止"); }
+        lock (_gate) { BreakLaneCycles(); _state = error is null ? "Stopped" : "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event(error is null ? "Info" : "Error", "WorkerStopped", error ?? "采集任务已停止"); }
     }
 
     /// <summary>
@@ -147,7 +262,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     /// </summary>
     public void StorageFaulted(string error)
     {
-        lock (_gate) { _state = "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event("Error", "StorageFaulted", error); }
+        lock (_gate) { BreakLaneCycles(); _state = "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event("Error", "StorageFaulted", error); }
     }
 
     public void StorageRecovered()
@@ -160,8 +275,9 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
         lock (_gate)
         {
             var now = ScadaTime.NowMs();
-            // 多档位：按最慢的有效周期判定陈旧，否则慢档测点会被持续误标超时。
-            var slowestMs = Scada.Core.Entities.ScanCadence.SlowestEffective(device, tags);
+            // 多档位：按最慢的有效周期判定陈旧，否则慢档测点会被持续误标超时；
+            // 慢设备被自适应降速（隔离）时同步放宽陈旧阈值，避免隔离本身被误判成测点失联。
+            var slowestMs = Scada.Core.Entities.ScanCadence.SlowestEffective(device, tags) * Math.Max(1, _throttleFactor);
             var staleAfter = Math.Max(3000L, Math.Max(slowestMs * 3L, slowestMs + (long)device.TimeoutMs));
             var points = tags.Select(tag =>
             {
@@ -193,10 +309,15 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
                 ? plan.Tags.Chunk(100).Select((batch, i) => new CollectorReadGroup(i + 1, device.Protocol == ProtocolType.OpcUa ? "OpcNode" : "Address", null, null, batch.Length, "节点", batch.Select(x => x.Id).ToArray())).ToArray()
                 : plan.Blocks.Select((block, i) => new CollectorReadGroup(i + 1, block.Area.ToString(), device.Protocol == ProtocolType.SiemensS7 && block.Area == TagArea.DataBlock ? block.DbNumber : null,
                     block.StartAddress, block.Length, device.Protocol == ProtocolType.SiemensS7 ? "字节" : block.Area is TagArea.Coil or TagArea.DiscreteInput ? "位" : "寄存器", block.Tags.Select(x => x.TagId).ToArray())).ToArray();
+            var laneStats = _lanes.Values.OrderBy(x => x.IntervalMs)
+                .Select(x => x.Snapshot(Math.Max(1, _throttleFactor))).ToList();
+            var adaptive = new CollectorAdaptiveState(
+                Math.Max(1, _throttleFactor), Math.Max(1, _throttleFactor) > 1, _adaptiveReason, _reconnectBackoffMs, _nextConnectTs);
             return new(device.Id, device.Name, device.Protocol.ToString(), Connection(device), _state, _operation, _operationTagId, _error,
                 device.Enabled, configurationPending, configVersion, now, _startedTs, device.PollIntervalMs, device.TimeoutMs, staleAfter, pendingCommands,
                 tags.Count, quality, metrics, groups, points, _events.Reverse().ToArray(), _samples.Reverse().ToArray(),
-                CurrentErrorCause: _error is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_error));
+                CurrentErrorCause: _error is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_error),
+                ScanLanes: laneStats, Adaptive: adaptive);
         }
     }
     private void Failure(string error, CollectorErrorKind kind, int retryMs)

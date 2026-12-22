@@ -17,7 +17,8 @@ namespace Scada.Endurance.Tests;
 
 /// <summary>
 /// 长时间持续采集：按档位驱动多设备/多测点仿真采集、实时总线多客户端订阅与历史归档，
-/// 验证持续运行期间数据流不断、无丢失、无异常退出/死锁，并采集 CPU、内存稳态与页面实时链路延迟 P95。
+/// 验证持续运行期间数据流不断、无丢失、无异常退出/死锁，并采集 CPU、内存稳态与
+/// 采集延迟/总线延迟（Publish→订阅端消费，不含 SignalR/浏览器/渲染）。
 /// </summary>
 public sealed class LongRunningAcquisitionTests
 {
@@ -48,6 +49,8 @@ public sealed class LongRunningAcquisitionTests
         var devices = new List<Device>(profile.Devices);
         for (var d = 1; d <= profile.Devices; d++)
         {
+            // 固定采集周期分布：设备按档位分布（如小型 30%×500ms / 50%×1000ms / 20%×2000ms）确定性分配。
+            var pollIntervalMs = profile.PollIntervalForDevice(d);
             devices.Add(new Device
             {
                 Id = d,
@@ -55,8 +58,8 @@ public sealed class LongRunningAcquisitionTests
                 Enabled = true,
                 SimulationEnabled = true,
                 Protocol = ProtocolType.ModbusTcp,
-                PollIntervalMs = profile.PollIntervalMs,
-                TimeoutMs = Math.Max(1_000, profile.PollIntervalMs * 2),
+                PollIntervalMs = pollIntervalMs,
+                TimeoutMs = Math.Max(1_000, pollIntervalMs * 2),
                 AreaId = Area.DefaultId
             });
         }
@@ -83,23 +86,31 @@ public sealed class LongRunningAcquisitionTests
         var snapshot = new EnduranceConfigSnapshot(devices, tags);
         var runtime = new SimulationRuntime();
         var bus = new RealtimeBus();
+        var probeBus = new LatencyProbeBus(bus);
         var cache = new RealtimeCache();
         var alarmSink = new RecordingAlarmSink();
         var historyStore = new CountingHistoryStore();
         var lossLog = new HistoryLossLog();
         var spool = new HistorySpool(settings.HistoryRoot, lossLog: lossLog);
 
+        // 固定负载：仿真驱动 → 固定网络延迟 → 固定变化率 → 采集耗时统计。
+        var driverFactory = new TimingDriverFactory(
+            new WorkloadDriverFactory(
+                new SimulationDriverFactory(runtime),
+                profile.ChangeRatePercent,
+                profile.NetworkLatencyMs),
+            milliseconds => monitor.RecordLatency(EnduranceLatencyMetric.Acquisition, milliseconds));
         var collector = new CollectorEngine(
             snapshot,
-            new SimulationDriverFactory(runtime),
+            driverFactory,
             new ReadPlanBuilder(),
             cache,
-            bus,
+            probeBus,
             alarmSink,
             options,
             NullLogger<CollectorEngine>.Instance);
         var writer = new HistoryWriterService(
-            bus, cache, snapshot, historyStore, options, spool,
+            probeBus, cache, snapshot, historyStore, options, spool,
             NullLogger<HistoryWriterService>.Instance, lossLog: lossLog);
 
         // 模拟 Web 客户端：订阅同一条 RealtimeBus UI 通道（Server 的 RealtimeHub 也从这里取数推送页面）。
@@ -109,7 +120,7 @@ public sealed class LongRunningAcquisitionTests
         for (var c = 0; c < profile.WebClients; c++)
         {
             var clientIndex = c;
-            var reader = bus.Subscribe($"endurance-web-{clientIndex}", out var channel);
+            var reader = probeBus.Subscribe($"endurance-web-{clientIndex}", out var channel);
             var lastSequence = new Dictionary<int, long>();
             clientTasks.Add(Task.Run(async () =>
             {
@@ -124,8 +135,10 @@ public sealed class LongRunningAcquisitionTests
                                 monitor.TrackException(new InvalidOperationException($"测点 {value.TagId} 序列回退：{last} -> {seq}"), "realtime-subscriber");
                             lastSequence[value.TagId] = seq;
                         }
-                        if (clientIndex == 0 && (count & 31) == 0)
-                            monitor.RecordLatency(Math.Max(0, ScadaTime.NowMs() - value.Ts));
+                        // 首位客户端消费到的每条样本都记录“发布→订阅消费”耗时（总线延迟）；采集耗时单独由驱动
+// 计时装饰器统计为采集延迟，不再把二者相加后误标为“页面实时数据延迟”。
+                        if (clientIndex == 0 && probeBus.ConsumeLatencyMs(value) is { } busLatencyMs)
+                            monitor.RecordLatency(EnduranceLatencyMetric.Bus, busLatencyMs);
                     }
                 }
                 catch (OperationCanceledException)
@@ -167,7 +180,9 @@ public sealed class LongRunningAcquisitionTests
 
             var elapsedSeconds = deadline.Elapsed.TotalSeconds;
             Assert.True(firstProgressAt >= 0, "采集在运行窗口内未建立在线数据流");
-            Assert.True(elapsedSeconds >= profile.Duration.TotalSeconds * 0.9, "连续运行窗口未达到档位时长");
+            // 连续运行窗口必须完整跑满档位时长（不能以 90% 之类的缩短窗口冒充正式验收）。
+            Assert.True(elapsedSeconds >= profile.Duration.TotalSeconds - 0.001,
+                $"连续运行窗口未达到档位时长：实际 {elapsedSeconds:F1}s，要求 {profile.Duration.TotalSeconds:F1}s（{profile.AcceptanceLabel}）");
 
             // 停采时采集器会按设计把测点标成 CommFailure 并触发设备离线报警，因此在线业务值与稳态无报警在停采前核对。
             Assert.Equal(0, alarmSink.Raised);
@@ -208,7 +223,12 @@ public sealed class LongRunningAcquisitionTests
             monitor.Counter("测点数", profile.EffectiveTagCount);
             monitor.Counter("Web 客户端数", profile.WebClients);
             monitor.Counter("归档测点数", Math.Min(profile.HistoryTags, profile.EffectiveTagCount));
-            monitor.Counter("采集周期 ms", profile.PollIntervalMs);
+            monitor.Counter("历史存储比例 %", profile.HistoryStoragePercent);
+            monitor.Counter("测点变化率 %", profile.ChangeRatePercent);
+            monitor.Counter("初始历史库行数", profile.HistoryDatabaseInitialRows);
+            monitor.Counter("模拟网络延迟 ms", profile.NetworkLatencyMs);
+            monitor.Counter("理论归档行速率 行/秒", Math.Round(profile.Baseline.HistoryRowsPerSecond, 1));
+            monitor.Counter("采集周期分布", profile.PollIntervalSummary);
             monitor.Counter("各客户端接收总数", string.Join("/", clientCounts));
             monitor.Counter("历史接收/落盘/丢失", $"{diagnostics.Accepted}/{stored}/{lost}");
             monitor.Counter("总线上限积压", bus.Backlog);

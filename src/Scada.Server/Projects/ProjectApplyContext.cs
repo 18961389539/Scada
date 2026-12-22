@@ -57,6 +57,8 @@ public sealed class ProjectApplyContext(
     public List<string> WarningList { get; } = [];
     public IReadOnlyList<string> Warnings => WarningList;
     public List<(int TagId, string Reason)> PendingAlarmCloses { get; } = [];
+    // 因仍被其他模块引用而不能删除的测点及其全部引用位置（发布/回滚预检查展示）。
+    public List<ProjectDeletedTagReference> DeletedTagReferences { get; } = [];
 
     internal Dictionary<string, int> AreaIdsByName { get; set; } = [];
     internal Dictionary<string, int> DeviceIdsByName { get; set; } = [];

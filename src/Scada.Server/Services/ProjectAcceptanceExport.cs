@@ -12,7 +12,18 @@ public static class ProjectAcceptanceExport
     {
         ProjectAcceptanceStatus.Fail => "不通过",
         ProjectAcceptanceStatus.Warning => "警告",
+        ProjectAcceptanceStatus.NotExecuted => "未执行",
+        ProjectAcceptanceStatus.NotApplicable => "不适用",
         _ => "通过"
+    };
+
+    private static string StatusFill(string status) => status switch
+    {
+        ProjectAcceptanceStatus.Fail => "#FDE8E8",
+        ProjectAcceptanceStatus.Warning => "#FFF4DB",
+        ProjectAcceptanceStatus.NotExecuted => "#FDEBD3",
+        ProjectAcceptanceStatus.NotApplicable => "#EEF1F5",
+        _ => "#E8F7EE"
     };
 
     private static string KindText(string kind) => kind switch
@@ -36,7 +47,7 @@ public static class ProjectAcceptanceExport
         using var workbook = new XLWorkbook();
         var summaryName = "验收报告";
         var sheet = workbook.Worksheets.Add(summaryName);
-        sheet.Cell(1, 1).Value = "项目交付前自动验收报告";
+        sheet.Cell(1, 1).Value = "项目交付自动验收报告";
         sheet.Range(1, 1, 1, 6).Merge();
         sheet.Cell(1, 1).Style.Font.Bold = true;
         sheet.Cell(1, 1).Style.Font.FontSize = 16;
@@ -44,17 +55,20 @@ public static class ProjectAcceptanceExport
         var meta = new (string Label, string Value)[]
         {
             ("项目名称", report.ProjectName),
-            ("产品版本", report.ProductVersion),
+            ("验收阶段", ProjectAcceptanceService.PhaseLabel(report.Phase)),
+            ("软件版本", report.ProductVersion),
             ("配置版本", report.ConfigVersion),
+            ("配置内容指纹", string.IsNullOrWhiteSpace(report.ConfigContentHash) ? (report.Binding?.ConfigContentHash ?? "") : report.ConfigContentHash),
             ("检查时间", TimeText(report.CheckedTs)),
             ("检查人", report.CheckedBy),
             ("检查类型", KindText(report.Kind)),
-            ("总体结论", $"{report.Summary.ResultText}（{StatusText(report.Summary.Status)}）"),
-            ("检查统计", $"检查 {report.Summary.Checks} 项：通过 {report.Summary.Passed}，警告 {report.Summary.Warnings}，失败 {report.Summary.Failed}"),
+            ("总体结论", report.Summary.ResultText),
+            ("检查统计", $"检查 {report.Summary.Checks} 项：通过 {report.Summary.Passed}，警告 {report.Summary.Warnings}，失败 {report.Summary.Failed}，未执行 {report.Summary.NotExecuted}，不适用 {report.Summary.NotApplicable}"),
+            ("设备动作", $"共 {report.Summary.DeviceActions} 项：通过 {report.Summary.DeviceActionsPassed}，失败 {report.Summary.DeviceActionsFailed}，未执行 {report.Summary.DeviceActionsNotExecuted}，不适用 {report.Summary.DeviceActionsNotApplicable}"),
             ("异常统计", $"异常 {report.Summary.Errors} 项，警告 {report.Summary.WarningFindings} 项"),
             ("快照指纹", report.SnapshotHash),
             ("结果指纹", report.ResultHash),
-            ("检查模式", "只读检查（设备写入测试独立执行，不属于本报告）")
+            ("检查模式", "只读检查一键执行；设备动作测试需独立授权与现场条件确认，未执行项不能判为通过")
         };
         var row = 2;
         foreach (var (label, value) in meta)
@@ -95,9 +109,7 @@ public static class ProjectAcceptanceExport
                 sheet.Cell(row, 4).Value = check.Summary;
                 sheet.Cell(row, 5).Value = check.Examined;
                 sheet.Cell(row, 6).Value = check.Findings.Count;
-                var color = check.Status == ProjectAcceptanceStatus.Fail ? "#FDE8E8"
-                    : check.Status == ProjectAcceptanceStatus.Warning ? "#FFF4DB" : "#E8F7EE";
-                sheet.Row(row).Style.Fill.BackgroundColor = XLColor.FromHtml(color);
+                sheet.Row(row).Style.Fill.BackgroundColor = XLColor.FromHtml(StatusFill(check.Status));
                 row++;
             }
         }
@@ -105,6 +117,36 @@ public static class ProjectAcceptanceExport
         sheet.Columns().AdjustToContents();
         sheet.Column(4).Width = Math.Min(Math.Max(sheet.Column(4).Width, 50), 80);
         sheet.Protect();
+
+        var actions = report.DeviceActions ?? [];
+        if (actions.Count > 0)
+        {
+            var actionSheet = workbook.Worksheets.Add("设备动作测试");
+            string[] actionHeaders = ["测试项", "对象", "状态", "说明", "授权编号", "授权人", "现场确认人", "检查人", "检查时间", "记录编号"];
+            for (var i = 0; i < actionHeaders.Length; i++) actionSheet.Cell(1, i + 1).Value = actionHeaders[i];
+            actionSheet.Row(1).Style.Font.Bold = true;
+            actionSheet.Row(1).Style.Fill.BackgroundColor = XLColor.FromHtml("#E8EEF7");
+            var actionRow = 2;
+            foreach (var action in actions)
+            {
+                actionSheet.Cell(actionRow, 1).Value = action.Name;
+                actionSheet.Cell(actionRow, 2).Value = $"{action.TargetType} {action.TargetId} {action.TargetName}".Trim();
+                actionSheet.Cell(actionRow, 3).Value = StatusText(action.Status);
+                actionSheet.Cell(actionRow, 4).Value = action.Detail;
+                actionSheet.Cell(actionRow, 5).Value = action.AuthorizationId ?? "";
+                actionSheet.Cell(actionRow, 6).Value = action.AuthorizedBy ?? "";
+                actionSheet.Cell(actionRow, 7).Value = action.SiteConfirmedBy ?? "";
+                actionSheet.Cell(actionRow, 8).Value = action.CheckedBy ?? "";
+                actionSheet.Cell(actionRow, 9).Value = action.CheckedTs is long ts ? TimeText(ts) : "";
+                actionSheet.Cell(actionRow, 10).Value = action.RecordId ?? "";
+                actionSheet.Row(actionRow).Style.Fill.BackgroundColor = XLColor.FromHtml(StatusFill(action.Status));
+                actionRow++;
+            }
+            actionSheet.SheetView.FreezeRows(1);
+            actionSheet.Columns().AdjustToContents();
+            actionSheet.Column(4).Width = 60;
+            actionSheet.Protect();
+        }
 
         var detailName = "异常明细";
         var details = workbook.Worksheets.Add(detailName);
@@ -161,7 +203,7 @@ public static class ProjectAcceptanceExport
         using var stream = new MemoryStream();
         var metadata = new SKDocumentPdfMetadata
         {
-            Title = $"项目交付前自动验收报告 - {report.ProjectName}",
+            Title = $"项目交付自动验收报告 - {report.ProjectName}",
             Creator = "Scada", Producer = "Scada / SkiaSharp", Creation = DateTime.UtcNow
         };
         using (var document = SKDocument.CreatePdf(stream, metadata))
@@ -177,6 +219,12 @@ public static class ProjectAcceptanceExport
             using var headerFill = new SKPaint { Color = new SKColor(0xE8, 0xEE, 0xF7), Style = SKPaintStyle.Fill };
             using var failFill = new SKPaint { Color = new SKColor(0xFD, 0xE8, 0xE8), Style = SKPaintStyle.Fill };
             using var warnFill = new SKPaint { Color = new SKColor(0xFF, 0xF4, 0xDB), Style = SKPaintStyle.Fill };
+            using var pendingFill = new SKPaint { Color = new SKColor(0xFD, 0xEB, 0xD3), Style = SKPaintStyle.Fill };
+            using var naFill = new SKPaint { Color = new SKColor(0xEE, 0xF1, 0xF5), Style = SKPaintStyle.Fill };
+            SKPaint? FillFor(string status) => status == ProjectAcceptanceStatus.Fail ? failFill
+                : status == ProjectAcceptanceStatus.Warning ? warnFill
+                : status == ProjectAcceptanceStatus.NotExecuted ? pendingFill
+                : status == ProjectAcceptanceStatus.NotApplicable ? naFill : null;
 
             var pageNo = 0;
             SKCanvas? canvas = null;
@@ -248,13 +296,15 @@ public static class ProjectAcceptanceExport
             }
 
             // ---- 第 1 页概览 ----
-            BeginPage("项目交付前自动验收报告");
-            canvas!.DrawText($"项目名称：{report.ProjectName}", margin, y + 6, SKTextAlign.Left, subFont, ink);
-            canvas.DrawText($"产品版本：{report.ProductVersion}    配置版本：{report.ConfigVersion}    检查类型：{KindText(report.Kind)}    检查人：{report.CheckedBy}",
+            BeginPage("项目交付自动验收报告");
+            canvas!.DrawText($"项目名称：{report.ProjectName}    验收阶段：{ProjectAcceptanceService.PhaseLabel(report.Phase)}", margin, y + 6, SKTextAlign.Left, subFont, ink);
+            canvas.DrawText($"软件版本：{report.ProductVersion}    配置版本：{report.ConfigVersion}    检查类型：{KindText(report.Kind)}    检查人：{report.CheckedBy}",
                 margin, y + 22, SKTextAlign.Left, subFont, ink);
-            canvas.DrawText($"检查时间：{TimeText(report.CheckedTs)}    总体结论：{report.Summary.ResultText}    检查 {report.Summary.Checks} 项（通过 {report.Summary.Passed}，警告 {report.Summary.Warnings}，失败 {report.Summary.Failed}），异常 {report.Summary.Errors} 项，警告 {report.Summary.WarningFindings} 项",
+            canvas.DrawText($"检查时间：{TimeText(report.CheckedTs)}    总体结论：{report.Summary.ResultText}    检查 {report.Summary.Checks} 项（通过 {report.Summary.Passed}，警告 {report.Summary.Warnings}，失败 {report.Summary.Failed}，未执行 {report.Summary.NotExecuted}，不适用 {report.Summary.NotApplicable}）",
                 margin, y + 38, SKTextAlign.Left, subFont, ink);
-            y += 54;
+            canvas.DrawText($"设备动作 {report.Summary.DeviceActions} 项（通过 {report.Summary.DeviceActionsPassed}，失败 {report.Summary.DeviceActionsFailed}，未执行 {report.Summary.DeviceActionsNotExecuted}）  异常 {report.Summary.Errors} 项，警告 {report.Summary.WarningFindings} 项",
+                margin, y + 52, SKTextAlign.Left, subFont, ink);
+            y += 68;
 
             var checkXs = new[] { margin, margin + 76, margin + 186, margin + 230, margin + 640 };
             var checkWidths = new[] { 76f, 110f, 44f, 410f, width - margin - checkXs[4] };
@@ -264,13 +314,32 @@ public static class ProjectAcceptanceExport
             {
                 foreach (var check in category.Checks)
                 {
-                    var fill = check.Status == ProjectAcceptanceStatus.Fail ? failFill
-                        : check.Status == ProjectAcceptanceStatus.Warning ? warnFill : null;
+                    var fill = FillFor(check.Status);
                     var estimated = 13 + 6 + (Wrap(check.Summary, textFont, 405).Count - 1) * 12;
-                    EnsureSpace(estimated + 2, "项目交付前自动验收报告（续）");
+                    EnsureSpace(estimated + 2, "项目交付自动验收报告（续）");
                     DrawWrappedRow(checkXs, checkWidths,
                         [category.Name, check.Name, StatusText(check.Status), check.Summary, check.Findings.Count.ToString(CultureInfo.InvariantCulture)],
                         13, 3, textFont, fill);
+                }
+            }
+
+            // ---- 设备动作测试 ----
+            var deviceActions = report.DeviceActions ?? [];
+            if (deviceActions.Count > 0)
+            {
+                EndPage();
+                BeginPage($"设备动作测试（共 {deviceActions.Count} 项）");
+                var actionXs = new[] { margin, margin + 170, margin + 300, margin + 360 };
+                var actionWidths = new[] { 170f, 130f, 60f, width - margin - actionXs[3] };
+                DrawWrappedRow(actionXs, actionWidths, ["测试项 / 对象", "授权 / 现场确认", "状态", "说明"],
+                    13, 3, boldFont, headerFill, bold: true);
+                foreach (var action in deviceActions)
+                {
+                    EnsureSpace(30, $"设备动作测试（共 {deviceActions.Count} 项，续）");
+                    var evidence = $"授权 {action.AuthorizationId ?? "无"}（{action.AuthorizedBy ?? "无"}）· 现场确认 {action.SiteConfirmedBy ?? "无"}";
+                    DrawWrappedRow(actionXs, actionWidths,
+                        [$"{action.Name}（{action.TargetType} {action.TargetId ?? ""} {action.TargetName ?? ""}）", evidence, StatusText(action.Status), action.Detail],
+                        13, 3, textFont, FillFor(action.Status));
                 }
             }
 

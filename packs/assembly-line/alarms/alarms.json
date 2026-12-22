@@ -1,0 +1,68 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}节拍|cycleHigh",
+    "areas": [],
+    "data": {
+      "key": "cycleHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}节拍",
+      "type": "High",
+      "threshold": 30000,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 100,
+      "enabled": true,
+      "message": "节拍超过 30 秒上限",
+      "messageEn": "节拍 超过 30 秒上限",
+      "cause": "节拍超出工艺允许范围",
+      "action": "检查节拍相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}不良数|defectHigh",
+    "areas": [],
+    "data": {
+      "key": "defectHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}不良数",
+      "type": "High",
+      "threshold": 5,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 0.1,
+      "enabled": true,
+      "message": "不良数超过 5 件",
+      "messageEn": "不良数 超过 5 件",
+      "cause": "不良数超出工艺允许范围",
+      "action": "检查不良数相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}设备停机|equipmentDown",
+    "areas": [],
+    "data": {
+      "key": "equipmentDown",
+      "tagRef": "{{stationName}}/{{tagPrefix}}设备停机",
+      "type": "High",
+      "threshold": 0.5,
+      "level": "Critical",
+      "category": "Equipment",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "设备停机触发停机报警",
+      "messageEn": "设备停机 触发停机报警",
+      "cause": "设备停机超出工艺允许范围",
+      "action": "检查设备停机相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

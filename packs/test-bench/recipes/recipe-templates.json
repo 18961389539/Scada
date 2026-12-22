@@ -1,0 +1,61 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "vacuumSetpoint",
+          "name": "真空度设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}真空度设定",
+          "unit": "kPa",
+          "min": 0,
+          "max": 100,
+          "defaultValue": 55
+        },
+        {
+          "key": "flowSetpoint",
+          "name": "流量设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}流量设定",
+          "unit": "L/min",
+          "min": 0,
+          "max": 120,
+          "defaultValue": 42
+        }
+      ],
+      "recipes": [
+        {
+          "name": "标准测试",
+          "description": "常规产品出厂测试参数",
+          "values": [
+            {
+              "key": "vacuumSetpoint",
+              "value": 55
+            },
+            {
+              "key": "flowSetpoint",
+              "value": 42
+            }
+          ]
+        },
+        {
+          "name": "高强度测试",
+          "description": "满负荷工况验证参数",
+          "values": [
+            {
+              "key": "vacuumSetpoint",
+              "value": 80
+            },
+            {
+              "key": "flowSetpoint",
+              "value": 75
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

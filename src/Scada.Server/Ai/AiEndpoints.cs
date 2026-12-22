@@ -477,6 +477,8 @@ public static class AiEndpoints
 
         // 现场诊断：本班最久停机 / 报警发生前后 N 分钟 / 这个 SN 为什么判 NG（同样只注册 GET）。
         AiFieldDiagnosisEndpoints.Map(group);
+        // 评审项 23：设备故障诊断助手（七类诊断 + 固定六段结构 + 自然语言入口，同样只注册 GET）。
+        AiFaultDiagnosisEndpoints.Map(group);
     }
 
     // 按 ID / 名称 / 设备解析测点。名称匹配大小写不敏感，取精确匹配优先，再退回包含匹配。

@@ -326,6 +326,28 @@ public static class OeeEndpoints
             var th = (await oee.GetThresholdsAsync(ct)).Thresholds;
             return Results.Ok(await oee.AnalyzeAsync(filter.From, filter.To, filter.LineIds, productId, shiftId, ScadaTime.NowMs(), th, ct));
         }).WithQueryBudget(QueryBudgetLane.Mes);
+        group.MapGet("/loss-analysis", async (string? from, string? to, int? areaId, int? lineId, int? productId, int? shiftId,
+            string? compareFrom, string? compareTo,
+            HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            OeeService oee, OeeLossService loss, CancellationToken ct) =>
+        {
+            var filter = await FilterAsync(http, f, runtimeFactory, from, to, areaId, lineId, ct);
+            if (filter.Error is not null) return filter.Error;
+            var hasCf = !string.IsNullOrWhiteSpace(compareFrom);
+            var hasCt = !string.IsNullOrWhiteSpace(compareTo);
+            if (hasCf != hasCt) return EndpointHelpers.BadRequest("对比区间须同时提供开始和结束时间");
+            long? cf = null, cto = null;
+            if (hasCf)
+            {
+                cf = EndpointHelpers.ParseTime(compareFrom, 0);
+                cto = EndpointHelpers.ParseTime(compareTo, 0);
+                if (cf <= 0 || cto <= 0 || cto <= cf || cto - cf > MaxRangeMs)
+                    return EndpointHelpers.BadRequest("对比区间须有效且不超过 366 天");
+            }
+            var th = (await oee.GetThresholdsAsync(ct)).Thresholds;
+            var report = await loss.AnalyzeAsync(filter.From, filter.To, filter.LineIds, productId, shiftId, ScadaTime.NowMs(), th, ct, cf, cto);
+            return Results.Ok(report);
+        }).WithQueryBudget(QueryBudgetLane.Mes).Produces<OeeLossReport>();
         group.MapGet("/export", async (string? format, string? from, string? to, int? areaId, int? lineId, int? productId, int? shiftId,
             HttpContext http, IDbContextFactory<ConfigDbContext> f, IDbContextFactory<RuntimeDbContext> runtimeFactory, OeeService oee, Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> options, CancellationToken ct) =>
         {

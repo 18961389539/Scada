@@ -9,7 +9,7 @@ using Scada.Core.Models;
 namespace Scada.Gateway;
 
 public sealed record GatewaySpoolStatus(Guid StreamId, long PendingBatches, long PendingBytes, long? OldestTs, long LastAcknowledged, long NextSequence);
-public sealed record GatewayPendingTelemetry(long Sequence, string Json, string Sha256, GatewayTelemetry Packet);
+public sealed record GatewayPendingTelemetry(long Sequence, string Json, string Sha256, GatewayTelemetry Packet, IReadOnlyList<long>? SkippedSequences = null);
 public sealed record GatewayStoredCommand(GatewayCommand Command, string State, string? ProtectedExecutionToken, GatewayCommandResult? Result, bool Reported);
 public sealed class GatewaySpoolFullException(string message) : IOException(message);
 
@@ -17,25 +17,34 @@ public sealed class GatewaySpoolFullException(string message) : IOException(mess
 public sealed class GatewayAgentStore
 {
     private const int ApplicationId = 0x53434757;
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
     private const int WriteAttempts = 8;
     private const int WriteRetryDelayMs = 20;
+    private const string UploadLaneRealtime = "realtime";
+    private const string UploadLaneBackfill = "backfill";
     private static readonly TimeSpan WriteLockTimeout = TimeSpan.FromSeconds(30);
     // One gate per database file: several store instances in one process must not race for the SQLite write lock.
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> WriteGates = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _path, _connectionString;
     private readonly long _maxPendingBytes;
     private readonly int _maxCommands;
+    private readonly GatewayUploadBudgetOptions _uploadBudget;
     private readonly SemaphoreSlim _writeGate;
     private readonly object _diskLock = new();
     private long _lastFlowBucket, _diskCheckedTick = long.MinValue, _diskFree, _diskTotal;
     public Guid StreamId { get; }
 
-    public GatewayAgentStore(string path, long maxPendingBytes = 256L * 1024 * 1024, int maxCommands = 100_000)
+    private sealed record RecoveryRunRow(long Id, long StartedTs, long? CompletedTs, long InitialBatches, long InitialBytes,
+        long TotalBatches, long TotalBytes, long RecoveredBatches, long RecoveredBytes, long? LastAckTs);
+
+    public GatewayAgentStore(string path, long maxPendingBytes = 256L * 1024 * 1024, int maxCommands = 100_000,
+        GatewayUploadBudgetOptions? uploadBudget = null)
     {
         if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("网关存储路径不能为空", nameof(path));
         ArgumentOutOfRangeException.ThrowIfLessThan(maxPendingBytes, 1024);
         if (maxCommands is < 1 or > 1_000_000) throw new ArgumentOutOfRangeException(nameof(maxCommands));
+        _uploadBudget = uploadBudget ?? new GatewayUploadBudgetOptions();
+        _uploadBudget.Validate();
         _path = Path.GetFullPath(path); _maxPendingBytes = maxPendingBytes; _maxCommands = maxCommands;
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false, DefaultTimeout = 5 }.ToString();
@@ -71,19 +80,33 @@ public sealed class GatewayAgentStore
                         AddedBatches INTEGER NOT NULL, AckedBatches INTEGER NOT NULL);
                     CREATE TABLE PauseIntervals (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartTs INTEGER NOT NULL, ResumedFirstSampleTs INTEGER NULL,
                         Reason TEXT NOT NULL, PendingBytesAtStart INTEGER NOT NULL, PendingBatchesAtStart INTEGER NOT NULL);
+                    CREATE TABLE RecoveryRuns (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartedTs INTEGER NOT NULL, CompletedTs INTEGER NULL,
+                        InitialBatches INTEGER NOT NULL, InitialBytes INTEGER NOT NULL, TotalBatches INTEGER NOT NULL, TotalBytes INTEGER NOT NULL,
+                        RecoveredBatches INTEGER NOT NULL DEFAULT 0, RecoveredBytes INTEGER NOT NULL DEFAULT 0, LastAckTs INTEGER NULL);
+                    CREATE TABLE Quarantine (Id INTEGER PRIMARY KEY AUTOINCREMENT, Sequence INTEGER NOT NULL, Payload TEXT NOT NULL, Sha256 TEXT NOT NULL,
+                        Error TEXT NOT NULL, QuarantinedTs INTEGER NOT NULL, ResolvedTs INTEGER NULL, Resolution TEXT NULL);
+                    CREATE TABLE LaneFlow (BucketTs INTEGER NOT NULL, Lane TEXT NOT NULL, Batches INTEGER NOT NULL, Bytes INTEGER NOT NULL,
+                        PRIMARY KEY(BucketTs, Lane));
                     """);
                 Execute(db, tx, $"PRAGMA application_id={ApplicationId}; PRAGMA user_version={SchemaVersion}");
                 SetMeta(db, tx, "StreamId", Guid.NewGuid().ToString("D")); SetMeta(db, tx, "NextSequence", "1");
                 SetMeta(db, tx, "PendingBytes", "0"); SetMeta(db, tx, "LastAcknowledged", "0");
             }
-            else if (version == 1)
+            else if (version < SchemaVersion)
             {
-                // v1 → v2：只增流量桶与暂停区间表，既有 Outbox 与命令日志原样保留。
+                // v1/v2 → v3：只新增补传恢复进度、本地异常隔离与实时/补传分流统计表，既有 Outbox 与命令日志原样保留。
                 Execute(db, tx, """
                     CREATE TABLE IF NOT EXISTS SpoolFlow (BucketTs INTEGER PRIMARY KEY, AddedBytes INTEGER NOT NULL, AckedBytes INTEGER NOT NULL,
                         AddedBatches INTEGER NOT NULL, AckedBatches INTEGER NOT NULL);
                     CREATE TABLE IF NOT EXISTS PauseIntervals (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartTs INTEGER NOT NULL, ResumedFirstSampleTs INTEGER NULL,
                         Reason TEXT NOT NULL, PendingBytesAtStart INTEGER NOT NULL, PendingBatchesAtStart INTEGER NOT NULL);
+                    CREATE TABLE IF NOT EXISTS RecoveryRuns (Id INTEGER PRIMARY KEY AUTOINCREMENT, StartedTs INTEGER NOT NULL, CompletedTs INTEGER NULL,
+                        InitialBatches INTEGER NOT NULL, InitialBytes INTEGER NOT NULL, TotalBatches INTEGER NOT NULL, TotalBytes INTEGER NOT NULL,
+                        RecoveredBatches INTEGER NOT NULL DEFAULT 0, RecoveredBytes INTEGER NOT NULL DEFAULT 0, LastAckTs INTEGER NULL);
+                    CREATE TABLE IF NOT EXISTS Quarantine (Id INTEGER PRIMARY KEY AUTOINCREMENT, Sequence INTEGER NOT NULL, Payload TEXT NOT NULL, Sha256 TEXT NOT NULL,
+                        Error TEXT NOT NULL, QuarantinedTs INTEGER NOT NULL, ResolvedTs INTEGER NULL, Resolution TEXT NULL);
+                    CREATE TABLE IF NOT EXISTS LaneFlow (BucketTs INTEGER NOT NULL, Lane TEXT NOT NULL, Batches INTEGER NOT NULL, Bytes INTEGER NOT NULL,
+                        PRIMARY KEY(BucketTs, Lane));
                     """);
                 Execute(db, tx, $"PRAGMA user_version={SchemaVersion}");
             }
@@ -112,6 +135,8 @@ public sealed class GatewayAgentStore
                 SetMeta(db, tx, "NextSequence", checked(sequence + 1).ToString(CultureInfo.InvariantCulture));
                 SetMeta(db, tx, "PendingBytes", checked(pending + bytes).ToString(CultureInfo.InvariantCulture));
                 AddFlow(db, tx, now, bytes, 0);
+                // 恢复进行期间继续落盘的新批次也计入本轮补传目标，剩余量 = 目标 − 已确认。
+                Execute(db, tx, "UPDATE RecoveryRuns SET TotalBatches=TotalBatches+1, TotalBytes=TotalBytes+$bytes WHERE CompletedTs IS NULL", ("$bytes", bytes));
                 // 恢复后首条成功落盘样本关闭存储暂停区间：区间终点明确取该样本的采样/提交时间。
                 Execute(db, tx, "UPDATE PauseIntervals SET ResumedFirstSampleTs=MAX(StartTs,$ts) WHERE ResumedFirstSampleTs IS NULL", ("$ts", now));
                 PruneFlow(db, tx, now);
@@ -124,13 +149,80 @@ public sealed class GatewayAgentStore
 
     public Task<GatewayPendingTelemetry?> PeekAsync(CancellationToken ct = default)
     {
-        ct.ThrowIfCancellationRequested(); using var db = Open(); using var command = Command(db, null, "SELECT Sequence,Payload,Sha256 FROM Outbox ORDER BY Sequence LIMIT 1");
-        using var reader = command.ExecuteReader();
-        if (!reader.Read()) return Task.FromResult<GatewayPendingTelemetry?>(null);
-        var json = reader.GetString(1); var packet = JsonSerializer.Deserialize<GatewayTelemetry>(json, GatewayProtocol.Json) ?? throw new InvalidDataException("网关队列包为空");
-        if (Hash(json) != reader.GetString(2) || packet.StreamId != StreamId || packet.Sequence != reader.GetInt64(0)) throw new InvalidDataException("网关队列包校验失败，未删除数据");
-        return Task.FromResult<GatewayPendingTelemetry?>(new(reader.GetInt64(0), json, reader.GetString(2), packet));
+        ct.ThrowIfCancellationRequested();
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            long sequence; string json, sha256;
+            using (var db = Open())
+            using (var command = Command(db, null, "SELECT Sequence,Payload,Sha256 FROM Outbox ORDER BY Sequence LIMIT 1"))
+            using (var reader = command.ExecuteReader())
+            {
+                if (!reader.Read()) return Task.FromResult<GatewayPendingTelemetry?>(null);
+                sequence = reader.GetInt64(0); json = reader.GetString(1); sha256 = reader.GetString(2);
+            }
+            string? error = null; GatewayTelemetry? packet = null;
+            try
+            {
+                if (Hash(json) != sha256) error = "数据校验失败：内容摘要不匹配";
+                else
+                {
+                    packet = JsonSerializer.Deserialize<GatewayTelemetry>(json, GatewayProtocol.Json);
+                    if (packet is null) error = "数据包为空";
+                    else if (packet.StreamId != StreamId) error = "数据流标识不匹配";
+                    else if (packet.Sequence != sequence) error = "数据序号与队列位置不一致";
+                }
+            }
+            catch (JsonException) { error = "数据包无法解析"; }
+            if (error is not null)
+            {
+                // 队首异常包隔离到 Quarantine，不再让整条队列永久卡死；序号以跳过清单随下一个正常包显式上报中心。
+                QuarantineHead(sequence, json, sha256, error, ct);
+                continue;
+            }
+            return Task.FromResult<GatewayPendingTelemetry?>(new(sequence, json, sha256, packet!, ReadSkippedSequences()));
+        }
+        throw new InvalidDataException("网关队列中异常数据包过多，已隔离首批后停止继续读取");
     }
+
+    private void QuarantineHead(long sequence, string payload, string sha256, string error, CancellationToken ct)
+    {
+        InWriteTransaction<object?>((db, tx) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var head = Scalar(db, tx, "SELECT Sequence FROM Outbox ORDER BY Sequence LIMIT 1");
+            if (head is null || AsLong(head) != sequence) return null; // 另一写入者已处理队首，重新读取即可
+            var bytes = AsLong(Scalar(db, tx, "SELECT Bytes FROM Outbox WHERE Sequence=$seq", ("$seq", sequence)));
+            Execute(db, tx, "DELETE FROM Outbox WHERE Sequence=$seq", ("$seq", sequence));
+            SetMeta(db, tx, "PendingBytes", Math.Max(0, Number(db, tx, "PendingBytes") - bytes).ToString(CultureInfo.InvariantCulture));
+            var now = ScadaTime.NowMs();
+            Execute(db, tx, "INSERT INTO Quarantine (Sequence,Payload,Sha256,Error,QuarantinedTs) VALUES ($seq,$payload,$hash,$error,$ts)",
+                ("$seq", sequence), ("$payload", payload), ("$hash", sha256), ("$error", error), ("$ts", now));
+            var skipped = ParseSkipped(ReadMetaOrNull(db, tx, "SkippedSequences"));
+            if (!skipped.Contains(sequence)) skipped.Add(sequence);
+            SetMeta(db, tx, "SkippedSequences", JsonSerializer.Serialize(skipped));
+            Execute(db, tx, "UPDATE RecoveryRuns SET TotalBatches=MAX(0,TotalBatches-1), TotalBytes=MAX(0,TotalBytes-$bytes) WHERE CompletedTs IS NULL", ("$bytes", bytes));
+            if (AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox")) == 0)
+                Execute(db, tx, "UPDATE RecoveryRuns SET CompletedTs=$now WHERE CompletedTs IS NULL", ("$now", now));
+            ct.ThrowIfCancellationRequested();
+            return null;
+        });
+    }
+
+    private List<long> ReadSkippedSequences()
+    {
+        using var db = Open();
+        return ParseSkipped(ReadMetaOrNull(db, null, "SkippedSequences"));
+    }
+
+    private static List<long> ParseSkipped(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return [];
+        try { return (JsonSerializer.Deserialize<List<long>>(raw) ?? []).Where(x => x > 0).Distinct().OrderBy(x => x).ToList(); }
+        catch (JsonException) { return []; }
+    }
+
+    private static string? ReadMetaOrNull(SqliteConnection db, SqliteTransaction? tx, string key) =>
+        Scalar(db, tx, "SELECT Value FROM Meta WHERE Key=$key", ("$key", key)) as string;
 
     public Task AcknowledgeAsync(GatewayAcknowledgement acknowledgement, CancellationToken ct = default)
     {
@@ -150,7 +242,20 @@ public sealed class GatewayAgentStore
             Execute(db, tx, "DELETE FROM Outbox WHERE Sequence=$seq", ("$seq", sequence));
             SetMeta(db, tx, "PendingBytes", checked(Number(db, tx, "PendingBytes") - bytes).ToString(CultureInfo.InvariantCulture));
             SetMeta(db, tx, "LastAcknowledged", sequence.ToString(CultureInfo.InvariantCulture));
-            var now = ScadaTime.NowMs(); AddFlow(db, tx, now, 0, bytes); PruneFlow(db, tx, now);
+            // 只有确认了正常数据包才清除跳过清单；错误确认/失败重试都会保留隔离序号供下次请求重发。
+            Execute(db, tx, "DELETE FROM Meta WHERE Key='SkippedSequences'");
+            var now = ScadaTime.NowMs(); AddFlow(db, tx, now, 0, bytes);
+            var activeRun = Scalar(db, tx, "SELECT Id FROM RecoveryRuns WHERE CompletedTs IS NULL ORDER BY Id DESC LIMIT 1");
+            AddLaneFlow(db, tx, now, activeRun is null ? UploadLaneRealtime : UploadLaneBackfill, bytes);
+            if (activeRun is not null)
+            {
+                var runId = AsLong(activeRun);
+                Execute(db, tx, "UPDATE RecoveryRuns SET RecoveredBatches=RecoveredBatches+1, RecoveredBytes=RecoveredBytes+$bytes, LastAckTs=$now WHERE Id=$id",
+                    ("$id", runId), ("$bytes", bytes), ("$now", now));
+                if (AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox")) == 0)
+                    Execute(db, tx, "UPDATE RecoveryRuns SET CompletedTs=$now WHERE Id=$id", ("$id", runId), ("$now", now));
+            }
+            PruneFlow(db, tx, now);
             ct.ThrowIfCancellationRequested(); return null;
         });
         return Task.CompletedTask;
@@ -161,6 +266,183 @@ public sealed class GatewayAgentStore
         ct.ThrowIfCancellationRequested(); using var db = Open(); using var tx = db.BeginTransaction(deferred: true);
         var count = AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox")); var oldest = Scalar(db, tx, "SELECT MIN(CreatedTs) FROM Outbox");
         return Task.FromResult(new GatewaySpoolStatus(StreamId, count, Number(db, tx, "PendingBytes"), oldest is DBNull ? null : AsLong(oldest), Number(db, tx, "LastAcknowledged"), Number(db, tx, "NextSequence")));
+    }
+
+    public Task<long?> EnsureRecoveryRunAsync(long? nowMs = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var now = nowMs ?? ScadaTime.NowMs();
+        return Task.FromResult(InWriteTransaction<long?>((db, tx) =>
+        {
+            var active = Scalar(db, tx, "SELECT Id FROM RecoveryRuns WHERE CompletedTs IS NULL ORDER BY Id DESC LIMIT 1");
+            if (active is not null) return AsLong(active);
+            var count = AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox"));
+            if (count == 0) return null;
+            var bytes = Number(db, tx, "PendingBytes");
+            Execute(db, tx, "INSERT INTO RecoveryRuns (StartedTs,InitialBatches,InitialBytes,TotalBatches,TotalBytes) VALUES ($ts,$b,$by,$b,$by)",
+                ("$ts", now), ("$b", count), ("$by", bytes));
+            return AsLong(Scalar(db, tx, "SELECT last_insert_rowid()"));
+        }));
+    }
+
+    public Task<bool> HasActiveRecoveryRunAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested(); using var db = Open();
+        return Task.FromResult(AsLong(Scalar(db, null, "SELECT COUNT(*) FROM RecoveryRuns WHERE CompletedTs IS NULL")) > 0);
+    }
+
+    public Task<GatewayBackfillProgress> GetBackfillProgressAsync(long? nowMs = null, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var now = nowMs ?? ScadaTime.NowMs();
+        using var db = Open(); using var tx = db.BeginTransaction(deferred: true);
+        var pendingBatches = AsLong(Scalar(db, tx, "SELECT COUNT(*) FROM Outbox"));
+        var pendingBytes = Number(db, tx, "PendingBytes");
+        var active = ReadRecoveryRun(db, tx, activeOnly: true);
+        var latest = active ?? ReadRecoveryRun(db, tx, activeOnly: false);
+        var lane = ReadLaneStats(db, tx, now, 60);
+        var budget = GatewayUploadBudgetPolicy.Status(_uploadBudget, null);
+
+        string state; long initialBatches = 0, initialBytes = 0, totalBatches = 0, totalBytes = 0, recoveredBatches = 0, recoveredBytes = 0;
+        long? startedTs = null, completedTs = null, lastAckTs = null;
+        if (active is not null)
+        {
+            state = GatewayRecoveryStates.Recovering;
+            initialBatches = active.InitialBatches; initialBytes = active.InitialBytes;
+            totalBatches = Math.Max(active.TotalBatches, active.RecoveredBatches + pendingBatches);
+            totalBytes = Math.Max(active.TotalBytes, active.RecoveredBytes + pendingBytes);
+            recoveredBatches = active.RecoveredBatches; recoveredBytes = active.RecoveredBytes;
+            startedTs = active.StartedTs; lastAckTs = active.LastAckTs;
+        }
+        else if (pendingBatches > 0)
+        {
+            state = GatewayRecoveryStates.Waiting;
+            totalBatches = pendingBatches; totalBytes = pendingBytes;
+        }
+        else if (latest is not null && latest.CompletedTs is long done)
+        {
+            state = GatewayRecoveryStates.Completed;
+            initialBatches = latest.InitialBatches; initialBytes = latest.InitialBytes;
+            totalBatches = latest.TotalBatches; totalBytes = latest.TotalBytes;
+            recoveredBatches = latest.RecoveredBatches; recoveredBytes = latest.RecoveredBytes;
+            startedTs = latest.StartedTs; completedTs = done; lastAckTs = latest.LastAckTs;
+        }
+        else state = GatewayRecoveryStates.Idle;
+
+        var progress = totalBatches > 0 ? Math.Round(Math.Clamp((double)recoveredBatches / totalBatches, 0, 1), 4)
+            : state == GatewayRecoveryStates.Completed ? 1 : 0;
+        double bytesRate = 0, batchesRate = 0; var source = "none";
+        if (state is GatewayRecoveryStates.Recovering or GatewayRecoveryStates.Waiting)
+        {
+            if (lane.BackfillBytes > 0 && lane.WindowSeconds > 0)
+            {
+                bytesRate = Math.Round((double)lane.BackfillBytes / lane.WindowSeconds, 4);
+                batchesRate = Math.Round((double)lane.BackfillBatches / lane.WindowSeconds, 4);
+                source = "measured";
+            }
+            else
+            {
+                // 尚无实测确认吞吐时按补传预算估算 ETA，页面仍能给出预计恢复时间。
+                var avgBatchBytes = pendingBatches > 0 ? (double)pendingBytes / pendingBatches : 1;
+                if (budget.EffectiveBackfillBytesPerSecond > 0)
+                {
+                    bytesRate = budget.EffectiveBackfillBytesPerSecond;
+                    batchesRate = bytesRate / Math.Max(1, avgBatchBytes);
+                    source = "budget";
+                }
+                else if (budget.EffectiveBackfillIntervalMs > 0)
+                {
+                    bytesRate = avgBatchBytes * 1000d / budget.EffectiveBackfillIntervalMs;
+                    batchesRate = 1000d / budget.EffectiveBackfillIntervalMs;
+                    source = "budget";
+                }
+                else if (pendingBatches > 0)
+                {
+                    bytesRate = Math.Max(1, pendingBytes); batchesRate = pendingBatches; source = "budget";
+                }
+            }
+        }
+        long? remainingSeconds = null, completionTs = null;
+        if ((state is GatewayRecoveryStates.Recovering or GatewayRecoveryStates.Waiting) && pendingBytes > 0 && bytesRate > 0)
+        {
+            var seconds = pendingBytes / bytesRate;
+            remainingSeconds = seconds >= 3_153_600_000d ? 3_153_600_000L : Math.Max(1, (long)Math.Ceiling(seconds));
+            completionTs = remainingSeconds.Value >= (long.MaxValue - now) / 1000L ? long.MaxValue : now + remainingSeconds.Value * 1000L;
+        }
+        return Task.FromResult(new GatewayBackfillProgress(state, initialBatches, initialBytes, totalBatches, totalBytes,
+            recoveredBatches, recoveredBytes, pendingBatches, pendingBytes, progress, bytesRate, batchesRate,
+            remainingSeconds, completionTs, source, startedTs, completedTs, lastAckTs));
+    }
+
+    public Task<GatewayUploadLaneStats> GetUploadLaneStatsAsync(int windowSeconds = 60, long? nowMs = null, CancellationToken ct = default)
+    {
+        if (windowSeconds is < 1 or > 3600) throw new ArgumentOutOfRangeException(nameof(windowSeconds));
+        ct.ThrowIfCancellationRequested();
+        using var db = Open(); using var tx = db.BeginTransaction(deferred: true);
+        return Task.FromResult(ReadLaneStats(db, tx, nowMs ?? ScadaTime.NowMs(), windowSeconds));
+    }
+
+    public Task<GatewayQuarantineStatus> GetQuarantineStatusAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested(); using var db = Open();
+        using var command = Command(db, null, "SELECT COUNT(*), COALESCE(SUM(CASE WHEN ResolvedTs IS NULL THEN 1 ELSE 0 END),0), MIN(CASE WHEN ResolvedTs IS NULL THEN QuarantinedTs END) FROM Quarantine");
+        using var reader = command.ExecuteReader(); reader.Read();
+        var total = AsInt(reader.GetInt64(0)); var open = AsInt(reader.GetInt64(1)); long? oldest = reader.IsDBNull(2) ? null : reader.GetInt64(2);
+        return Task.FromResult(new GatewayQuarantineStatus(open, total, oldest));
+    }
+
+    public Task<IReadOnlyList<GatewayQuarantineItem>> ListQuarantineAsync(int limit = 100, CancellationToken ct = default)
+    {
+        if (limit is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(limit));
+        ct.ThrowIfCancellationRequested(); using var db = Open();
+        using var command = Command(db, null, "SELECT Id,Sequence,Payload,Sha256,Error,QuarantinedTs,ResolvedTs,Resolution FROM Quarantine ORDER BY Id DESC LIMIT $limit", ("$limit", limit));
+        using var reader = command.ExecuteReader(); var list = new List<GatewayQuarantineItem>();
+        while (reader.Read())
+            list.Add(new(reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
+                reader.GetInt64(5), reader.IsDBNull(6) ? null : reader.GetInt64(6), reader.IsDBNull(7) ? null : reader.GetString(7)));
+        return Task.FromResult<IReadOnlyList<GatewayQuarantineItem>>(list);
+    }
+
+    public Task<bool> ResolveQuarantineAsync(long id, string resolution, long? nowMs = null, CancellationToken ct = default)
+    {
+        if (id < 1) throw new ArgumentOutOfRangeException(nameof(id));
+        if (string.IsNullOrWhiteSpace(resolution) || resolution.Length > 200) throw new ArgumentException("隔离数据包处理说明须为 1～200 个字符", nameof(resolution));
+        ct.ThrowIfCancellationRequested();
+        var now = nowMs ?? ScadaTime.NowMs();
+        var changed = InWriteTransaction((db, tx) => Execute(db, tx, "UPDATE Quarantine SET ResolvedTs=$now,Resolution=$resolution WHERE Id=$id AND ResolvedTs IS NULL",
+            ("$id", id), ("$now", now), ("$resolution", resolution.Trim())));
+        return Task.FromResult(changed > 0);
+    }
+
+    private static RecoveryRunRow? ReadRecoveryRun(SqliteConnection db, SqliteTransaction tx, bool activeOnly)
+    {
+        var where = activeOnly ? "WHERE CompletedTs IS NULL " : "";
+        using var command = Command(db, tx, $"SELECT Id,StartedTs,CompletedTs,InitialBatches,InitialBytes,TotalBatches,TotalBytes,RecoveredBatches,RecoveredBytes,LastAckTs FROM RecoveryRuns {where}ORDER BY Id DESC LIMIT 1");
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) return null;
+        return new(reader.GetInt64(0), reader.GetInt64(1), reader.IsDBNull(2) ? null : reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4),
+            reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7), reader.GetInt64(8), reader.IsDBNull(9) ? null : reader.GetInt64(9));
+    }
+
+    private static GatewayUploadLaneStats ReadLaneStats(SqliteConnection db, SqliteTransaction tx, long now, int windowSeconds)
+    {
+        var windowStart = now - windowSeconds * 1000L;
+        using var command = Command(db, tx,
+            "SELECT BucketTs,Lane,SUM(Batches),SUM(Bytes) FROM LaneFlow WHERE BucketTs >= $cutoff GROUP BY BucketTs,Lane ORDER BY BucketTs",
+            ("$cutoff", windowStart - 1000));
+        using var reader = command.ExecuteReader();
+        long realtimeBatches = 0, realtimeBytes = 0, backfillBatches = 0, backfillBytes = 0; long? first = null;
+        while (reader.Read())
+        {
+            var bucket = reader.GetInt64(0); if (bucket + 1000 <= windowStart) continue;
+            first ??= bucket;
+            var batches = reader.GetInt64(2); var bytes = reader.GetInt64(3);
+            if (reader.GetString(1) == UploadLaneBackfill) { backfillBatches += batches; backfillBytes += bytes; }
+            else { realtimeBatches += batches; realtimeBytes += bytes; }
+        }
+        if (first is null) return new GatewayUploadLaneStats(windowSeconds, 0, 0, 0, 0, null);
+        var span = Math.Clamp((now - Math.Max(windowStart, first.Value)) / 1000L, 1L, windowSeconds);
+        return new GatewayUploadLaneStats(span, realtimeBatches, realtimeBytes, backfillBatches, backfillBytes, first);
     }
 
     public Task<GatewayFlowSummary> GetFlowSummaryAsync(int windowMinutes = GatewaySpoolHealthEvaluator.RateWindowMinutes, long? nowMs = null, CancellationToken ct = default)
@@ -226,7 +508,7 @@ public sealed class GatewayAgentStore
         }
     }
 
-    public async Task<GatewayStorageReport> GetStorageReportAsync(GatewayCapacityThresholds? limits = null, long? nowMs = null, CancellationToken ct = default)
+    public async Task<GatewayStorageReport> GetStorageReportAsync(GatewayCapacityThresholds? limits = null, long? nowMs = null, CancellationToken ct = default, GatewayUploadBudgetStatus? uploadBudget = null)
     {
         limits ??= new GatewayCapacityThresholds();
         var now = nowMs ?? ScadaTime.NowMs();
@@ -234,7 +516,12 @@ public sealed class GatewayAgentStore
         var flow = await GetFlowSummaryAsync(GatewaySpoolHealthEvaluator.RateWindowMinutes, now, ct).ConfigureAwait(false);
         var pauses = await ListPauseIntervalsAsync(100, ct).ConfigureAwait(false);
         var commands = await GetCommandJournalStatusAsync(ct).ConfigureAwait(false);
-        return GatewaySpoolHealthEvaluator.Evaluate(status, _maxPendingBytes, flow, commands, pauses, GetDiskSpace(), limits, now);
+        var backfill = await GetBackfillProgressAsync(now, ct).ConfigureAwait(false);
+        var lanes = await GetUploadLaneStatsAsync(60, now, ct).ConfigureAwait(false);
+        var quarantine = await GetQuarantineStatusAsync(ct).ConfigureAwait(false);
+        uploadBudget ??= GatewayUploadBudgetPolicy.Status(_uploadBudget, null);
+        return GatewaySpoolHealthEvaluator.Evaluate(status, _maxPendingBytes, flow, commands, pauses, GetDiskSpace(), limits, now,
+            backfill, lanes, uploadBudget, quarantine);
     }
 
     public Task SaveProtectedConfigurationAsync(string protectedConfiguration, CancellationToken ct = default)
@@ -393,12 +680,23 @@ public sealed class GatewayAgentStore
             ("$addedBatch", addedBytes > 0 ? 1 : 0), ("$ackedBatch", ackedBytes > 0 ? 1 : 0));
     }
 
+    private static void AddLaneFlow(SqliteConnection db, SqliteTransaction tx, long ts, string lane, long bytes)
+    {
+        var bucket = ts - ts % 1000;
+        Execute(db, tx, """
+            INSERT INTO LaneFlow (BucketTs,Lane,Batches,Bytes) VALUES ($bucket,$lane,1,$bytes)
+            ON CONFLICT(BucketTs,Lane) DO UPDATE SET Batches=Batches+1, Bytes=Bytes+excluded.Bytes
+            """, ("$bucket", bucket), ("$lane", lane), ("$bytes", bytes));
+    }
+
     private void PruneFlow(SqliteConnection db, SqliteTransaction tx, long now)
     {
         var bucket = now - now % 60_000;
         if (bucket == Interlocked.Exchange(ref _lastFlowBucket, bucket)) return;
         Execute(db, tx, "DELETE FROM SpoolFlow WHERE BucketTs < $cutoff", ("$cutoff", now - 2 * 3_600_000L));
+        Execute(db, tx, "DELETE FROM LaneFlow WHERE BucketTs < $cutoff", ("$cutoff", now - 2 * 3_600_000L));
         Execute(db, tx, "DELETE FROM PauseIntervals WHERE ResumedFirstSampleTs IS NOT NULL AND Id NOT IN (SELECT Id FROM PauseIntervals ORDER BY Id DESC LIMIT 100)");
+        Execute(db, tx, "DELETE FROM RecoveryRuns WHERE CompletedTs IS NOT NULL AND Id NOT IN (SELECT Id FROM RecoveryRuns ORDER BY Id DESC LIMIT 20)");
     }
 
     // Writes are serialized per database file inside this process and retried across processes:

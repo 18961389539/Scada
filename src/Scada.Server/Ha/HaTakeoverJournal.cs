@@ -113,6 +113,11 @@ public sealed class HaTakeoverJournal(string stateDir, ILogger? logger = null)
         get { lock (_gate) return _records.ToArray(); }
     }
 
+    public HaTakeoverRecord? Find(string id)
+    {
+        lock (_gate) return _records.Find(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+    }
+
     public HaTakeoverRecord? PendingFirstWrite
     {
         get { lock (_gate) return _records.Count > 0 && _records[^1].FirstWriteTs is null ? _records[^1] : null; }

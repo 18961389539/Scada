@@ -38,7 +38,8 @@ public sealed partial class GatewayCenterService
             if (stream is null) { stream = new GatewayDataStream { GatewayId = caller.Id, StreamId = hello.StreamId }; runtime.GatewayStreams.Add(stream); }
             await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway);
             await runtime.SaveChangesAsync(ct);
-            return new(GatewayProtocol.Version, gateway.SessionId!.Value, now, gateway.LeaseUntilTs, stream.ReceivedThrough, [GatewayProtocol.EngineeringCapability]);
+            return new(GatewayProtocol.Version, gateway.SessionId!.Value, now, gateway.LeaseUntilTs, stream.ReceivedThrough,
+                [GatewayProtocol.EngineeringCapability], await ServerLoadAsync(ct));
         }
         finally { _mutations.Release(); }
     }
@@ -106,7 +107,8 @@ public sealed partial class GatewayCenterService
             // 五态随心跳一起上报：属于当前会话才记入展示，旧会话残留的五态在下次握手/断开时清除。
             if (heartbeat.Health is not null) RememberHostHealth(caller.Id, sessionId, heartbeat.Health); else ForgetHostHealth(caller.Id);
             foreach (var status in heartbeat.Devices ?? []) _deviceStatuses[status.DeviceId] = status with { Name = owned[status.DeviceId].Name };
-            return new(GatewayProtocol.Version, sessionId, Now, gateway.LeaseUntilTs, stream!.ReceivedThrough, [GatewayProtocol.EngineeringCapability]);
+            return new(GatewayProtocol.Version, sessionId, Now, gateway.LeaseUntilTs, stream!.ReceivedThrough,
+                [GatewayProtocol.EngineeringCapability], await ServerLoadAsync(ct));
         }
         finally { _mutations.Release(); }
     }
@@ -124,12 +126,13 @@ public sealed partial class GatewayCenterService
         finally { _mutations.Release(); }
     }
 
-    public async Task<GatewayAcknowledgement> AcceptAsync(GatewayCaller caller, Guid sessionId, string payload, string expectedHash, CancellationToken ct)
+    public async Task<GatewayAcknowledgement> AcceptAsync(GatewayCaller caller, Guid sessionId, string payload, string expectedHash, CancellationToken ct, string? skippedSequences = null)
     {
         if (Encoding.UTF8.GetByteCount(payload) > GatewaySettings.MaxPacketBytes) throw new GatewayRequestException(413, "网关数据包过大");
         var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
         if (!GatewayProtocol.IsRevision(expectedHash) || !string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase)) throw new GatewayRequestException(400, "网关数据摘要不匹配");
         var packet = JsonSerializer.Deserialize<GatewayTelemetry>(payload, GatewayProtocol.Json) ?? throw new GatewayRequestException(400, "网关数据为空"); ValidatePacket(packet, Now);
+        var skipped = ParseSkippedSequences(skippedSequences);
         await _mutations.WaitAsync(ct);
         try
         {
@@ -142,13 +145,15 @@ public sealed partial class GatewayCenterService
                 if (packet.Sequence == stream.ReceivedThrough && stream.LastPayloadHash != actualHash) throw new GatewayRequestException(409, "相同数据序号的内容已变化");
                 return new(packet.StreamId, packet.Sequence);
             }
-            if (packet.Sequence > stream.ReceivedThrough + 1 && _role?.ConsumeFailoverGap(caller.Id, packet.StreamId) == true)
+            var expectedSequence = stream.ReceivedThrough + 1;
+            if (packet.Sequence != expectedSequence)
             {
-                // 主备切换后本机复制的接收序号可能落后于网关已确认的序号：缺口内的数据已在原主机入库并经历史复制同步，这里记审计后接续。
-                _logger.LogWarning("主备切换后网关 {Gateway} 数据流序号跳跃：{From} → {To}", caller.Id, stream.ReceivedThrough + 1, packet.Sequence);
-                runtime.OperationLogs.Add(new() { UserName = "system", Ts = Now, Result = "成功", Action = $"主备切换后网关 #{caller.Id} 数据序号接续：{stream.ReceivedThrough + 1}～{packet.Sequence - 1} 由原主机接收" });
+                if (packet.Sequence > expectedSequence && skipped.Length > 0 && SkippedMatchesRange(skipped, expectedSequence, packet.Sequence - 1))
+                    RecordQuarantineSkipAudit(runtime, caller.Id, expectedSequence, packet.Sequence - 1);
+                else if (packet.Sequence > expectedSequence && _role?.ConsumeFailoverGap(caller.Id, packet.StreamId) == true)
+                    RecordFailoverGapAudit(runtime, caller.Id, expectedSequence, packet.Sequence - 1);
+                else throw new GatewayRequestException(409, $"数据包乱序，期望序号 {expectedSequence}");
             }
-            else if (packet.Sequence != stream.ReceivedThrough + 1) throw new GatewayRequestException(409, $"数据包乱序，期望序号 {stream.ReceivedThrough + 1}");
             var revision = await db.GatewayConfigurations.AsNoTracking().SingleOrDefaultAsync(x => x.GatewayId == caller.Id && x.Revision == packet.ConfigurationRevision, ct)
                 ?? throw new GatewayRequestException(409, "此网关未取得该配置版本");
             var configuration = JsonSerializer.Deserialize<GatewayConfiguration>(revision.SnapshotJson, GatewayProtocol.Json)!;

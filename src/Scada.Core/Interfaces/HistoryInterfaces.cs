@@ -67,6 +67,20 @@ public interface IHistoryBackend : IHistoryStore, IHistoryStreamReader, IGateway
 {
     Task CleanupRetentionAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// 保留策略预演：不删除任何数据，按与实际清理相同的截止规则统计预计删除文件/字节/行数，
+    /// 并列出因待聚合窗口被保留的文件。未实现的后端返回 null。
+    /// </summary>
+    Task<HistoryRetentionPreview?> PreviewRetentionAsync(CancellationToken cancellationToken)
+        => Task.FromResult<HistoryRetentionPreview?>(null);
+
+    /// <summary>执行保留清理并返回实际删除量；未实现的后端退回 CleanupRetentionAsync 并返回 null。</summary>
+    async Task<HistoryRetentionCleanupResult?> CleanupRetentionWithReportAsync(CancellationToken cancellationToken)
+    {
+        await CleanupRetentionAsync(cancellationToken);
+        return null;
+    }
+
     HistoryStoreUsage MeasureUsage();
 
     /// <summary>

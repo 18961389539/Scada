@@ -1,0 +1,1091 @@
+{
+  "format": 1,
+  "packId": "vision-inspection",
+  "name": "视觉检测设备",
+  "version": "1.0.0",
+  "schemaVersion": 1,
+  "minProductVersion": "2026.12",
+  "source": "scada-samples/vision-inspection@1.0.0",
+  "industry": "机器视觉",
+  "description": "机器视觉检测工位模板：检测结果、缺陷图片区、缺陷率与耗时统计、光源/曝光配方参数，内置仿真设备。",
+  "parameters": [
+    {
+      "key": "stationName",
+      "label": "工站名称",
+      "type": "string",
+      "default": "1#视觉检测工位",
+      "required": true,
+      "maxLength": 40,
+      "description": "写入设备名称、画面名称、报表与配方名称；同一模板生成多个工站时须各不相同。"
+    },
+    {
+      "key": "productModel",
+      "label": "产品型号",
+      "type": "string",
+      "default": "VIS-500",
+      "required": true,
+      "maxLength": 40,
+      "description": "显示在画面标题与验收记录中。"
+    },
+    {
+      "key": "tagPrefix",
+      "label": "测点前缀",
+      "type": "string",
+      "default": "VI1-",
+      "required": true,
+      "pattern": "^[A-Za-z0-9_\\-\\u4e00-\\u9fa5]{1,16}$",
+      "maxLength": 16,
+      "description": "测点名称前缀，用于区分同一设备下的不同产品/工位测点。"
+    },
+    {
+      "key": "deviceIp",
+      "label": "设备 IP",
+      "type": "string",
+      "default": "127.0.0.1",
+      "required": true,
+      "pattern": "^[A-Za-z0-9._:\\-]{1,64}$",
+      "maxLength": 64,
+      "description": "模拟设备默认使用本机回环地址；接入真实 PLC 时替换为现场 IP。"
+    },
+    {
+      "key": "plcAddress",
+      "label": "PLC 站号",
+      "type": "number",
+      "default": "1",
+      "required": true,
+      "min": 1,
+      "max": 247,
+      "description": "Modbus 从站地址，同一网关下多工站须分配不同站号。"
+    },
+    {
+      "key": "plcBaseAddress",
+      "label": "PLC 起始寄存器",
+      "type": "number",
+      "default": "0",
+      "required": true,
+      "min": 0,
+      "max": 65000,
+      "description": "测点寄存器基址，各测点按表中偏移自动相加；多工站可设置不同基址段。"
+    }
+  ],
+  "dependencies": [],
+  "attachments": [],
+  "checksum": "36426B6ADA330000035131BCEF53D9FE97D12DB4525B0B4A0B9A534C930CDB34",
+  "payload": {
+    "format": 1,
+    "product": "Scada",
+    "exportedTs": 0,
+    "exportedBy": "",
+    "partial": false,
+    "sections": {
+      "devices": [
+        {
+          "key": "{{stationName}}",
+          "areas": [],
+          "data": {
+            "name": "{{stationName}}",
+            "protocol": "ModbusTcp",
+            "host": "{{deviceIp}}",
+            "port": 502,
+            "stationNumber": "{{plcAddress}}",
+            "byteOrder": "ABCD",
+            "pollIntervalMs": 1000,
+            "timeoutMs": 3000,
+            "enabled": true,
+            "simulationEnabled": true,
+            "simulationOptions": "{\"waveform\":\"Sine\",\"periodSec\":120,\"noisePercent\":1.0,\"seed\":41}"
+          }
+        }
+      ],
+      "tags": [
+        {
+          "key": "{{stationName}}/{{tagPrefix}}检测总数",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}检测总数",
+            "description": "检测总数",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+0}}",
+            "dataType": "Float",
+            "unit": "件",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 50.0,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 100000
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}良品数",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}良品数",
+            "description": "良品数",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+2}}",
+            "dataType": "Float",
+            "unit": "件",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 50.0,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 100000
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}不良数",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}不良数",
+            "description": "不良数",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+4}}",
+            "dataType": "Float",
+            "unit": "件",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 50.0,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 100000
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}缺陷率",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}缺陷率",
+            "description": "缺陷率",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+6}}",
+            "dataType": "Float",
+            "unit": "%",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 0.05,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 100
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}检测耗时",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}检测耗时",
+            "description": "检测耗时",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+8}}",
+            "dataType": "Float",
+            "unit": "ms",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 2.5,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 5000
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}光源在线",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}光源在线",
+            "description": "光源在线",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+10}}",
+            "dataType": "Float",
+            "unit": "",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 0.0005,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 1
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}判定结果",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}判定结果",
+            "description": "判定结果",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+12}}",
+            "dataType": "Float",
+            "unit": "",
+            "writable": false,
+            "archiveMode": "OnChange",
+            "deadband": 0.0005,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 1
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}光源亮度设定",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}光源亮度设定",
+            "description": "光源亮度设定",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+14}}",
+            "dataType": "Float",
+            "unit": "%",
+            "writable": true,
+            "archiveMode": "OnChange",
+            "deadband": 0.05,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 100
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}曝光时间设定",
+          "areas": [],
+          "data": {
+            "deviceRef": "{{stationName}}",
+            "name": "{{tagPrefix}}曝光时间设定",
+            "description": "曝光时间设定",
+            "area": "HoldingRegister",
+            "address": "{{plcBaseAddress+16}}",
+            "dataType": "Float",
+            "unit": "ms",
+            "writable": true,
+            "archiveMode": "OnChange",
+            "deadband": 0.025,
+            "archivePeriodSec": 60,
+            "minValue": 0,
+            "maxValue": 50
+          }
+        }
+      ],
+      "alarmRules": [
+        {
+          "key": "{{stationName}}/{{tagPrefix}}缺陷率|defectRateHigh",
+          "areas": [],
+          "data": {
+            "key": "defectRateHigh",
+            "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率",
+            "type": "High",
+            "threshold": 5,
+            "level": "Warning",
+            "category": "Process",
+            "consequence": "Major",
+            "responseTimeSec": 600,
+            "autoPriority": false,
+            "delaySec": 1,
+            "recoverDeadband": 0.2,
+            "enabled": true,
+            "message": "缺陷率高于 5%",
+            "messageEn": "缺陷率 高于 5%",
+            "cause": "缺陷率超出工艺允许范围",
+            "action": "检查缺陷率相关工艺参数与设备状态，必要时停机确认"
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}检测耗时|inspectSlow",
+          "areas": [],
+          "data": {
+            "key": "inspectSlow",
+            "tagRef": "{{stationName}}/{{tagPrefix}}检测耗时",
+            "type": "High",
+            "threshold": 1500,
+            "level": "Warning",
+            "category": "Process",
+            "consequence": "Major",
+            "responseTimeSec": 600,
+            "autoPriority": false,
+            "delaySec": 1,
+            "recoverDeadband": 50,
+            "enabled": true,
+            "message": "检测耗时高于 1500 ms",
+            "messageEn": "检测耗时 高于 1500 ms",
+            "cause": "检测耗时超出工艺允许范围",
+            "action": "检查检测耗时相关工艺参数与设备状态，必要时停机确认"
+          }
+        },
+        {
+          "key": "{{stationName}}/{{tagPrefix}}光源在线|lightOffline",
+          "areas": [],
+          "data": {
+            "key": "lightOffline",
+            "tagRef": "{{stationName}}/{{tagPrefix}}光源在线",
+            "type": "Low",
+            "threshold": 0.5,
+            "level": "Critical",
+            "category": "Equipment",
+            "consequence": "Major",
+            "responseTimeSec": 600,
+            "autoPriority": false,
+            "delaySec": 1,
+            "recoverDeadband": 1.0,
+            "enabled": true,
+            "message": "光源在线检测到离线",
+            "messageEn": "光源在线 检测到离线",
+            "cause": "光源在线超出工艺允许范围",
+            "action": "检查光源在线相关工艺参数与设备状态，必要时停机确认"
+          }
+        }
+      ],
+      "screens": [
+        {
+          "key": "{{stationName}}主画面",
+          "areas": [],
+          "data": {
+            "name": "{{stationName}}主画面",
+            "areaRef": null,
+            "folderRef": null,
+            "draft": {
+              "schemaVersion": 1,
+              "width": 1000,
+              "height": 690,
+              "background": "#101b2d",
+              "nodes": [
+                {
+                  "id": "title",
+                  "type": "text",
+                  "x": 32,
+                  "y": 18,
+                  "width": 936,
+                  "height": 44,
+                  "rotation": 0,
+                  "text": "{{stationName}} · {{productModel}} 检测画面",
+                  "color": "#e6eefc",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 24,
+                  "bold": true
+                },
+                {
+                  "id": "subtitle",
+                  "type": "text",
+                  "x": 32,
+                  "y": 62,
+                  "width": 936,
+                  "height": 26,
+                  "rotation": 0,
+                  "text": "机器视觉检测 · 检测结果 / 缺陷图片区 / 缺陷统计",
+                  "color": "#8fa6c4",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 14
+                },
+                {
+                  "id": "kpi-1",
+                  "type": "value",
+                  "x": 32,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "检测总数",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "件",
+                  "decimals": 0,
+                  "min": 0,
+                  "max": 100000,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}检测总数",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "kpi-2",
+                  "type": "value",
+                  "x": 270,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "良品数",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "件",
+                  "decimals": 0,
+                  "min": 0,
+                  "max": 100000,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}良品数",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "kpi-3",
+                  "type": "value",
+                  "x": 508,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "不良数",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "件",
+                  "decimals": 0,
+                  "min": 0,
+                  "max": 100000,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}不良数",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "kpi-4",
+                  "type": "value",
+                  "x": 746,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "缺陷率",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "%",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "gauge-main",
+                  "type": "gauge",
+                  "x": 32,
+                  "y": 210,
+                  "width": 300,
+                  "height": 230,
+                  "rotation": 0,
+                  "text": "缺陷率",
+                  "color": "#7394b8",
+                  "activeColor": "#34d399",
+                  "unit": "%",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率",
+                  "fontSize": 16
+                },
+                {
+                  "id": "chart-trend",
+                  "type": "chart-line",
+                  "x": 356,
+                  "y": 210,
+                  "width": 612,
+                  "height": 230,
+                  "rotation": 0,
+                  "text": "缺陷率 / 检测耗时趋势",
+                  "color": "#7394b8",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRefs": [
+                    "{{stationName}}/{{tagPrefix}}缺陷率",
+                    "{{stationName}}/{{tagPrefix}}检测耗时"
+                  ],
+                  "windowSec": 300,
+                  "chartOptions": {
+                    "legend": true,
+                    "grid": true,
+                    "yUnit": "%"
+                  }
+                },
+                {
+                  "id": "defect-image",
+                  "type": "image",
+                  "x": 32,
+                  "y": 462,
+                  "width": 320,
+                  "height": 180,
+                  "rotation": 0,
+                  "text": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAo0lEQVR42u3RAQ0AAAjDsAtBASLwLwsf0GQK1lSPDhcLAAuwAAuwAAuwAAMWYAEWYAEWYAEGLMACLMACLMACLMCABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAbsAWIAFWIAFWIAFGLAAC7AAC7AACzBgARZgARZgARZgAQYswAIswAIswAL8qwV2JAK0ifmf0AAAAABJRU5ErkJggg==",
+                  "color": "#3b5b80",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  }
+                },
+                {
+                  "id": "defect-image-caption",
+                  "type": "text",
+                  "x": 372,
+                  "y": 462,
+                  "width": 596,
+                  "height": 180,
+                  "rotation": 0,
+                  "text": "缺陷图片区：此处为模板内置占位图，接入相机/视觉上位机后替换为最新缺陷图或 NG 图片链接，并可与判定结果联动高亮。",
+                  "color": "#9fb6d4",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 15,
+                  "wrap": true
+                },
+                {
+                  "id": "footer",
+                  "type": "text",
+                  "x": 32,
+                  "y": 646,
+                  "width": 936,
+                  "height": 26,
+                  "rotation": 0,
+                  "text": "由模拟设备驱动 · 无需现场 PLC 即可离线演示",
+                  "color": "#6f86a6",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 13
+                }
+              ]
+            },
+            "published": {
+              "schemaVersion": 1,
+              "width": 1000,
+              "height": 690,
+              "background": "#101b2d",
+              "nodes": [
+                {
+                  "id": "title",
+                  "type": "text",
+                  "x": 32,
+                  "y": 18,
+                  "width": 936,
+                  "height": 44,
+                  "rotation": 0,
+                  "text": "{{stationName}} · {{productModel}} 检测画面",
+                  "color": "#e6eefc",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 24,
+                  "bold": true
+                },
+                {
+                  "id": "subtitle",
+                  "type": "text",
+                  "x": 32,
+                  "y": 62,
+                  "width": 936,
+                  "height": 26,
+                  "rotation": 0,
+                  "text": "机器视觉检测 · 检测结果 / 缺陷图片区 / 缺陷统计",
+                  "color": "#8fa6c4",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 14
+                },
+                {
+                  "id": "kpi-1",
+                  "type": "value",
+                  "x": 32,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "检测总数",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "件",
+                  "decimals": 0,
+                  "min": 0,
+                  "max": 100000,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}检测总数",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "kpi-2",
+                  "type": "value",
+                  "x": 270,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "良品数",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "件",
+                  "decimals": 0,
+                  "min": 0,
+                  "max": 100000,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}良品数",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "kpi-3",
+                  "type": "value",
+                  "x": 508,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "不良数",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "件",
+                  "decimals": 0,
+                  "min": 0,
+                  "max": 100000,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}不良数",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "kpi-4",
+                  "type": "value",
+                  "x": 746,
+                  "y": 98,
+                  "width": 220,
+                  "height": 96,
+                  "rotation": 0,
+                  "text": "缺陷率",
+                  "color": "#9fb6d4",
+                  "activeColor": "#ffffff",
+                  "unit": "%",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率",
+                  "fontSize": 26,
+                  "bold": true
+                },
+                {
+                  "id": "gauge-main",
+                  "type": "gauge",
+                  "x": 32,
+                  "y": 210,
+                  "width": 300,
+                  "height": 230,
+                  "rotation": 0,
+                  "text": "缺陷率",
+                  "color": "#7394b8",
+                  "activeColor": "#34d399",
+                  "unit": "%",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率",
+                  "fontSize": 16
+                },
+                {
+                  "id": "chart-trend",
+                  "type": "chart-line",
+                  "x": 356,
+                  "y": 210,
+                  "width": 612,
+                  "height": 230,
+                  "rotation": 0,
+                  "text": "缺陷率 / 检测耗时趋势",
+                  "color": "#7394b8",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "tagRefs": [
+                    "{{stationName}}/{{tagPrefix}}缺陷率",
+                    "{{stationName}}/{{tagPrefix}}检测耗时"
+                  ],
+                  "windowSec": 300,
+                  "chartOptions": {
+                    "legend": true,
+                    "grid": true,
+                    "yUnit": "%"
+                  }
+                },
+                {
+                  "id": "defect-image",
+                  "type": "image",
+                  "x": 32,
+                  "y": 462,
+                  "width": 320,
+                  "height": 180,
+                  "rotation": 0,
+                  "text": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAAAo0lEQVR42u3RAQ0AAAjDsAtBASLwLwsf0GQK1lSPDhcLAAuwAAuwAAuwAAMWYAEWYAEWYAEGLMACLMACLMACLMCABViABViABViAAQuwAAuwAAuwAAMWYAEWYAEWYAEWYMACLMACLMACLMCABViABViABViAAbsAWIAFWIAFWIAFGLAAC7AAC7AACzBgARZgARZgARZgAQYswAIswAIswAL8qwV2JAK0ifmf0AAAAABJRU5ErkJggg==",
+                  "color": "#3b5b80",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  }
+                },
+                {
+                  "id": "defect-image-caption",
+                  "type": "text",
+                  "x": 372,
+                  "y": 462,
+                  "width": 596,
+                  "height": 180,
+                  "rotation": 0,
+                  "text": "缺陷图片区：此处为模板内置占位图，接入相机/视觉上位机后替换为最新缺陷图或 NG 图片链接，并可与判定结果联动高亮。",
+                  "color": "#9fb6d4",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 15,
+                  "wrap": true
+                },
+                {
+                  "id": "footer",
+                  "type": "text",
+                  "x": 32,
+                  "y": 646,
+                  "width": 936,
+                  "height": 26,
+                  "rotation": 0,
+                  "text": "由模拟设备驱动 · 无需现场 PLC 即可离线演示",
+                  "color": "#6f86a6",
+                  "activeColor": "#34d399",
+                  "unit": "",
+                  "decimals": 1,
+                  "min": 0,
+                  "max": 100,
+                  "activeThreshold": 0.5,
+                  "action": {
+                    "type": "none",
+                    "screenId": null,
+                    "tagId": null,
+                    "value": 0
+                  },
+                  "fontSize": 13
+                }
+              ]
+            },
+            "publishedName": "{{stationName}}主画面"
+          }
+        }
+      ],
+      "reportTemplates": [
+        {
+          "key": "{{stationName}}测试报表",
+          "areas": [],
+          "data": {
+            "name": "{{stationName}}测试报表",
+            "period": "Day",
+            "shiftStarts": "08:00,20:00",
+            "columns": [
+              {
+                "key": "total_diff",
+                "title": "检测总数",
+                "kind": "TagDiff",
+                "factor": 1,
+                "decimals": 0,
+                "unit": "件",
+                "tagRef": "{{stationName}}/{{tagPrefix}}检测总数"
+              },
+              {
+                "key": "good_diff",
+                "title": "良品数",
+                "kind": "TagDiff",
+                "factor": 1,
+                "decimals": 0,
+                "unit": "件",
+                "tagRef": "{{stationName}}/{{tagPrefix}}良品数"
+              },
+              {
+                "key": "ng_diff",
+                "title": "不良数",
+                "kind": "TagDiff",
+                "factor": 1,
+                "decimals": 0,
+                "unit": "件",
+                "tagRef": "{{stationName}}/{{tagPrefix}}不良数"
+              },
+              {
+                "key": "defect_avg",
+                "title": "缺陷率均值",
+                "kind": "TagAvg",
+                "factor": 1,
+                "decimals": 2,
+                "unit": "%",
+                "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率"
+              },
+              {
+                "key": "defect_max",
+                "title": "缺陷率峰值",
+                "kind": "TagMax",
+                "factor": 1,
+                "decimals": 2,
+                "unit": "%",
+                "tagRef": "{{stationName}}/{{tagPrefix}}缺陷率"
+              },
+              {
+                "key": "time_avg",
+                "title": "平均检测耗时",
+                "kind": "TagAvg",
+                "factor": 1,
+                "decimals": 1,
+                "unit": "ms",
+                "tagRef": "{{stationName}}/{{tagPrefix}}检测耗时"
+              },
+              {
+                "key": "alarm_count",
+                "title": "报警次数",
+                "kind": "AlarmCount",
+                "factor": 1,
+                "decimals": 0,
+                "unit": "次",
+                "minLevel": 1
+              }
+            ],
+            "scheduleEnabled": false,
+            "scheduleDelayMin": 10,
+            "emailRecipients": ""
+          }
+        }
+      ],
+      "recipeTemplates": [
+        {
+          "key": "{{stationName}}测试配方",
+          "areas": [],
+          "data": {
+            "name": "{{stationName}}测试配方",
+            "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+            "dualApproval": false,
+            "parameters": [
+              {
+                "key": "lightLevel",
+                "name": "光源亮度设定",
+                "tagRef": "{{stationName}}/{{tagPrefix}}光源亮度设定",
+                "unit": "%",
+                "min": 0,
+                "max": 100,
+                "defaultValue": 60
+              },
+              {
+                "key": "exposureMs",
+                "name": "曝光时间设定",
+                "tagRef": "{{stationName}}/{{tagPrefix}}曝光时间设定",
+                "unit": "ms",
+                "min": 0,
+                "max": 50,
+                "defaultValue": 8
+              }
+            ],
+            "recipes": [
+              {
+                "name": "标准产品",
+                "description": "常规表面检测",
+                "values": [
+                  {
+                    "key": "lightLevel",
+                    "value": 60
+                  },
+                  {
+                    "key": "exposureMs",
+                    "value": 8
+                  }
+                ]
+              },
+              {
+                "name": "高反光产品",
+                "description": "降低曝光避免过曝",
+                "values": [
+                  {
+                    "key": "lightLevel",
+                    "value": 45
+                  },
+                  {
+                    "key": "exposureMs",
+                    "value": 4
+                  }
+                ]
+              },
+              {
+                "name": "深色产品",
+                "description": "提高亮度与曝光",
+                "values": [
+                  {
+                    "key": "lightLevel",
+                    "value": 85
+                  },
+                  {
+                    "key": "exposureMs",
+                    "value": 15
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

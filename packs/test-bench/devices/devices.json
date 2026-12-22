@@ -1,0 +1,19 @@
+[
+  {
+    "key": "{{stationName}}",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}",
+      "protocol": "ModbusTcp",
+      "host": "{{deviceIp}}",
+      "port": 502,
+      "stationNumber": "{{plcAddress}}",
+      "byteOrder": "ABCD",
+      "pollIntervalMs": 1000,
+      "timeoutMs": 3000,
+      "enabled": true,
+      "simulationEnabled": true,
+      "simulationOptions": "{\"waveform\":\"Sine\",\"periodSec\":120,\"noisePercent\":1.5,\"seed\":7}"
+    }
+  }
+]

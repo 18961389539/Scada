@@ -12,7 +12,7 @@ using Scada.Engine.History;
 
 namespace Scada.Engine.Maintenance;
 
-public sealed record SystemWarning(string Code, string Message);
+public sealed record SystemWarning(string Code, string Message, string Severity = "warning");
 public sealed record DiskCapacity(string Root, long? TotalBytes, long? FreeBytes);
 public sealed record HistoryCapacity(
     DateTimeOffset CheckedAt, long TotalBytes, long RawBytes, long AggregateBytes, long JournalBytes,
@@ -39,7 +39,8 @@ public sealed class SystemWatch(
     IDbContextFactory<RuntimeDbContext>? runtime = null,
     IConfigSnapshot? config = null,
     IDeviceAcquisitionPaths? paths = null,
-    HistoryWriterService? historyWriter = null) : BackgroundService
+    HistoryWriterService? historyWriter = null,
+    CapacityMonitorService? capacityMonitor = null) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     private const double BytesPerGb = 1024d * 1024 * 1024;
@@ -119,12 +120,27 @@ public sealed class SystemWatch(
         if (!history.ScanComplete) warnings.Add(new("history_capacity_unavailable", "历史目录容量扫描不完整，请检查目录权限和磁盘状态"));
         if (options.HistorySizeWarnGb > 0 && history.TotalBytes / BytesPerGb >= options.HistorySizeWarnGb)
             warnings.Add(new("history_size_high", $"历史目录占用 {history.TotalBytes / BytesPerGb:F2} GB，达到阈值 {options.HistorySizeWarnGb} GB"));
-        if (options.HistoryCapacityWarnDays > 0 && history.DaysUntilDiskWarn is { } days && days <= options.HistoryCapacityWarnDays)
+        // 优先使用容量监控基于近 7 天实测样本的预测；采样尚未就绪时退回进程内 24 小时净增长估算。
+        var predicted = capacityMonitor?.CurrentForecast;
+        var forecastDays = predicted?.DaysRemaining ?? history.DaysUntilDiskWarn;
+        if (forecastDays is { } capacityDays)
         {
-            var reserve = history.TempSpaceOnHistoryDiskBytes / BytesPerGb;
-            warnings.Add(new("history_capacity_forecast", reserve > 0
-                ? $"按近期历史净增长估算，约 {days:F1} 天后达到磁盘告警阈值（已为同盘备份暂存/恢复临时空间预留 {reserve:F1} GB）"
-                : $"按近期历史净增长估算，约 {days:F1} 天后达到磁盘告警阈值"));
+            var reserve = predicted is null ? history.TempSpaceOnHistoryDiskBytes / BytesPerGb : 0d;
+            if (options.HistoryCapacityWarnDays > 0 && capacityDays <= options.HistoryCapacityWarnDays)
+            {
+                warnings.Add(new("history_capacity_forecast", reserve > 0
+                    ? $"按近期历史净增长估算，约 {capacityDays:F1} 天后达到磁盘告警阈值（已为同盘备份暂存/恢复临时空间预留 {reserve:F1} GB）"
+                    : $"按近期历史净增长估算，约 {capacityDays:F1} 天后达到磁盘告警阈值"));
+            }
+            if (options.HistoryCapacityCriticalDays > 0 && capacityDays <= options.HistoryCapacityCriticalDays)
+            {
+                var method = predicted?.Method == CapacityForecaster.MethodSevenDayRegression
+                    ? "（按近 7 天实测增长预测）"
+                    : predicted is not null ? "（按近期实测增长预测）" : "（按近期净增长估算）";
+                warnings.Add(new("history_capacity_critical",
+                    $"严重告警：预计剩余可用空间仅约 {capacityDays:F1} 天（阈值 {options.HistoryCapacityCriticalDays:F0} 天）{method}，请立即清理历史数据或扩容磁盘",
+                    "critical"));
+            }
         }
         if (history.TempSpaceOnHistoryDiskBytes > 0 && history.Disk.FreeBytes is { } historyFree && historyFree < history.TempSpaceOnHistoryDiskBytes)
             warnings.Add(new("history_temp_space_low", $"历史磁盘可用 {historyFree / BytesPerGb:F1} GB，不足同盘备份暂存/恢复临时空间预留 {history.TempSpaceOnHistoryDiskBytes / BytesPerGb:F1} GB"));

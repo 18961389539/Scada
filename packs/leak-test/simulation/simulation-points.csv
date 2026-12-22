@@ -1,0 +1,10 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}测试压力,0,kPa,0,300,false,主压力值
+{{tagPrefix}}泄漏量,2,mL/min,0,500,false,核心判定指标
+{{tagPrefix}}测试时间,4,s,0,120,false,单次测试耗时
+{{tagPrefix}}保压时间,6,s,0,60,false,保压阶段耗时
+{{tagPrefix}}温度,8,℃,0,60,false,环境温度补偿
+{{tagPrefix}}测试状态,10,,0,4,false,流程步序号
+{{tagPrefix}}判定结果,12,,0,1,false,1=合格
+{{tagPrefix}}目标压力设定,14,kPa,0,250,true,配方可写
+{{tagPrefix}}泄漏上限设定,16,mL/min,0,200,true,配方可写

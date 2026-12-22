@@ -122,27 +122,36 @@ public sealed class McpCallerIdentity
 {
     public const string ItemKey = "scada.mcp.caller";
 
-    private McpCallerIdentity(string name, int? keyId, string address, McpAuthorizationItem scopes)
+    private McpCallerIdentity(string name, int? keyId, string address, McpAuthorizationItem scopes,
+        ExternalApiScope externalScopes, int[]? areaIds)
     {
         Name = name;
         KeyId = keyId;
         Address = address;
         Scopes = scopes;
+        ExternalScopes = externalScopes;
+        AreaIds = areaIds;
     }
 
     public string Name { get; }
     public int? KeyId { get; }
     public string Address { get; }
     public McpAuthorizationItem Scopes { get; }
+    // 外部 API 密钥的读取范围与区域限制（用于故障诊断工具沿用与 HTTP 相同的用户/密钥权限，不得绕过）。
+    // AreaIds 三态：null=未限定区域（全厂）；非空=仅这些区域；空数组=密钥区域配置损坏（无任何区域授权）。
+    public ExternalApiScope ExternalScopes { get; }
+    public int[]? AreaIds { get; }
     public bool Authenticated => KeyId is not null;
 
     public string ExternalCaller => Authenticated ? $"apikey:{Name}#{KeyId}" : "anonymous";
     public string StableId => Authenticated ? $"key:{KeyId}:{Name}" : $"anonymous:{Address}";
     public string SourceLabel => Authenticated ? ExternalCaller : $"anonymous:{Address}";
 
-    public static McpCallerIdentity Anonymous(string address, McpAuthorizationItem scopes) =>
-        new("anonymous", null, address, scopes);
+    public static McpCallerIdentity Anonymous(string address, McpAuthorizationItem scopes,
+        ExternalApiScope externalScopes = ExternalApiScope.All, int[]? areaIds = null) =>
+        new("anonymous", null, address, scopes, externalScopes, areaIds);
 
     public static McpCallerIdentity ForKey(ExternalApiKey key, string address) =>
-        new(key.Name, key.Id, address, McpAuthorization.FromExternalScopes(key.Scopes));
+        new(key.Name, key.Id, address, McpAuthorization.FromExternalScopes(key.Scopes), key.Scopes,
+            ExternalApiKeyService.ParseAreas(key.AreaIdsJson));
 }

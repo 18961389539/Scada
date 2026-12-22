@@ -1,0 +1,268 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道1温度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道1温度",
+      "description": "通道1温度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+0}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道2温度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道2温度",
+      "description": "通道2温度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+2}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道3温度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道3温度",
+      "description": "通道3温度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+4}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道4温度",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道4温度",
+      "description": "通道4温度",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+6}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.06,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 120
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道1电流",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道1电流",
+      "description": "通道1电流",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+8}}",
+      "dataType": "Float",
+      "unit": "A",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道2电流",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道2电流",
+      "description": "通道2电流",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+10}}",
+      "dataType": "Float",
+      "unit": "A",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道3电流",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道3电流",
+      "description": "通道3电流",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+12}}",
+      "dataType": "Float",
+      "unit": "A",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}通道4电流",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}通道4电流",
+      "description": "通道4电流",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+14}}",
+      "dataType": "Float",
+      "unit": "A",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 10
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}电源电压",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}电源电压",
+      "description": "电源电压",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+16}}",
+      "dataType": "Float",
+      "unit": "V",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.15,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 300
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}老化时间",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}老化时间",
+      "description": "老化时间",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+18}}",
+      "dataType": "Float",
+      "unit": "h",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.5,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1000
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}异常通道数",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}异常通道数",
+      "description": "异常通道数",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+20}}",
+      "dataType": "Float",
+      "unit": "个",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.004,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 8
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}判定结果",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}判定结果",
+      "description": "判定结果",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+22}}",
+      "dataType": "Float",
+      "unit": "",
+      "writable": false,
+      "archiveMode": "OnChange",
+      "deadband": 0.0005,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 1
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}目标温度设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}目标温度设定",
+      "description": "目标温度设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+24}}",
+      "dataType": "Float",
+      "unit": "℃",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.05,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 100
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}目标电压设定",
+    "areas": [],
+    "data": {
+      "deviceRef": "{{stationName}}",
+      "name": "{{tagPrefix}}目标电压设定",
+      "description": "目标电压设定",
+      "area": "HoldingRegister",
+      "address": "{{plcBaseAddress+26}}",
+      "dataType": "Float",
+      "unit": "V",
+      "writable": true,
+      "archiveMode": "OnChange",
+      "deadband": 0.125,
+      "archivePeriodSec": 60,
+      "minValue": 0,
+      "maxValue": 250
+    }
+  }
+]

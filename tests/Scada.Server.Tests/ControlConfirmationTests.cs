@@ -16,7 +16,11 @@ public sealed class ControlConfirmationTests : IClassFixture<ControlConfirmation
 {
     public sealed class ConfirmationSite : ControlTests.ControlSite
     {
-        protected override void ConfigureSettings(IWebHostBuilder b) => b.UseSetting("Scada:ControlRequireConfirmByDefault", "true");
+        protected override void ConfigureSettings(IWebHostBuilder b)
+        {
+            base.ConfigureSettings(b);
+            b.UseSetting("Scada:ControlRequireConfirmByDefault", "true");
+        }
     }
 
     private readonly ConfirmationSite _site;

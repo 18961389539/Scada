@@ -39,10 +39,11 @@
           popper-class="trend-date-popper"
           @change="onRangeChange"
         />
-        <el-button type="primary" :icon="Search" :loading="loading" @click="query()">{{ $t('trendsView.query') }}</el-button>
+        <el-button type="primary" :icon="Search" :loading="loading" @click="startQuery">{{ $t('trendsView.query') }}</el-button>
         <span class="spacer" />
         <el-switch v-model="autoRefresh" :active-text="$t('trendsView.autoRefresh')" data-test="auto-refresh" />
-        <el-button :icon="Download" :disabled="!hasData || pendingConditions || loading" data-test="trend-export" @click="exportData">{{ $t('trendsView.exportCsv') }}</el-button>
+        <el-button :icon="Download" :loading="exporting" :disabled="!hasData || pendingConditions || loading || exporting" data-test="trend-export" @click="exportData">{{ $t('trendsView.exportCsv') }}</el-button>
+        <el-button :disabled="diffTraces.length < 2" data-test="trend-diff-open" @click="diffOpen = true">{{ $t('trendDiff.title') }}</el-button>
         <el-button :disabled="!selectedTags.length" data-test="trend-drift-open" @click="driftOpen = true">{{ $t('trendDrift.title') }}</el-button>
       </div>
       <PageStatusBar :issues="pageIssues" @action="onStatusAction" />
@@ -56,18 +57,37 @@
         <span v-if="isAggregated && hasData" data-test="trend-granularity">{{ granularityNote }}</span>
       </p>
       <p v-if="displayedQuery" id="trend-result-context" class="trend-result-context muted tiny" role="status" data-test="trend-result-context">{{ $t('trendsView.resultContext', [formatTime(displayedQuery.from), formatTime(displayedQuery.to), displayedQuery.tagIds.length]) }}</p>
+      <p v-if="zoomRange" class="tiny zoom-banner" role="status" data-test="trend-zoom-banner">
+        <span data-test="trend-zoom-state">{{ $t('trendsView.zoomDrilled', [formatTime(zoomRange.from), formatTime(zoomRange.to), resolutionLabel]) }}</span>
+        <el-button link type="primary" data-test="trend-zoom-reset" @click="resetZoom">{{ $t('trendsView.zoomReset') }}</el-button>
+      </p>
       <p v-if="hasData" class="tiny muted" data-test="trend-axis-hint">{{ $t('trendsView.axisGroupingHint') }}</p>
       <p v-if="hasData" class="tiny muted" data-test="trend-line-style-note">{{ $t('trendsView.lineStyleNote') }}</p>
+      <p v-if="hasData" class="tiny muted quality-legend" data-test="trend-quality-legend">
+        <span>{{ $t('trendsView.qualityLegendTitle') }}</span>
+        <span class="quality-legend-item"><i class="quality-swatch bad-swatch" />{{ $t('trendsView.qualityLegendBad') }}</span>
+        <span class="quality-legend-item"><i class="quality-swatch sim-swatch" />{{ $t('trendsView.qualityLegendSim') }}</span>
+        <span class="quality-legend-item"><i class="quality-swatch gap-swatch" />{{ $t('trendsView.qualityLegendGap') }}</span>
+      </p>
       <p v-if="alarmMarks.length" class="tiny muted" data-test="trend-alarm-marks">{{ $t('trendsUx.alarmMarks') }}</p>
 
       <div class="chart-wrap" :data-presence="pagePresence">
         <div ref="chartRef" class="chart-box" :style="{ height: `${chartModel.height}px` }" role="img" :aria-describedby="displayedQuery ? 'trend-result-context' : undefined" :aria-label="chartDescription" data-test="trend-chart" />
         <div v-if="emptyHint" class="chart-empty" data-test="chart-empty">
           <el-empty :description="emptyHint" :image-size="80">
-            <el-button v-if="queryError && totalPoints === 0" data-test="trend-empty-retry" @click="query()">{{ $t('common.retry') }}</el-button>
+            <el-button v-if="queryError && totalPoints === 0" data-test="trend-empty-retry" @click="startQuery()">{{ $t('common.retry') }}</el-button>
             <el-button v-if="queried && totalPoints === 0 && unarchivedSelected.length" data-test="trend-empty-archive" @click="router.push('/config/tags')">{{ $t('trendsView.viewArchiveStatus') }}</el-button>
           </el-empty>
         </div>
+      </div>
+
+      <div v-if="historyGaps.length" class="gap-layer" data-test="trend-gap-layer">
+        <span class="tiny muted">{{ $t('trendsView.gapLayerTitle') }}:</span>
+        <span v-for="item in gapLegend" :key="item.kind" class="gap-legend-item tiny" :data-test="`gap-legend-${item.kind}`">
+          <i class="gap-swatch" :style="{ background: item.color }" />{{ gapKindLabel(item.kind) }} × {{ item.count }}
+        </span>
+        <span v-if="hasEstimatedGap" class="tiny muted" data-test="gap-layer-estimated">{{ $t('trendsView.gapLegendEstimated') }}</span>
+        <span v-if="hasRecoveredGap" class="tiny muted" data-test="gap-layer-recovered">{{ $t('trendsView.gapLegendRecovered') }}</span>
       </div>
 
       <div v-if="isAggregated && hasData" class="raw-tools" data-test="raw-segment-tools">
@@ -179,6 +199,14 @@
         :from="displayedQuery?.from ?? Date.now() - 24 * 3600_000"
         :to="displayedQuery?.to ?? Date.now()"
       />
+      <TrendDiffPanel
+        v-model="diffOpen"
+        :traces="diffTraces"
+        :from="displayFrom"
+        :to="displayTo"
+        :gaps="historyGaps"
+        :resolution-label="resolutionLabel"
+      />
     </div>
   </div>
 </template>
@@ -205,6 +233,7 @@ import { createQuerySync } from '../composables/routeQuery'
 import TrendPlaybackBar from '../components/TrendPlaybackBar.vue'
 import TrendAnalysisPanel from '../components/TrendAnalysisPanel.vue'
 import TrendDriftPanel from '../components/TrendDriftPanel.vue'
+import TrendDiffPanel from '../components/TrendDiffPanel.vue'
 import PageStatusBar, { type PageIssue } from '../components/PageStatusBar.vue'
 import { buildTrendChart, formatTrendValue, type TrendAlarmMark, type TrendChartLabels, type TrendTrace } from '../components/trendChart'
 import { compareTrendReadings, pointAtOrBefore, readTrendCursor, type TrendCompareReason, type TrendCompareValue, type TrendCursorReading, type TrendCursorValue } from '../components/trendCursor'
@@ -220,6 +249,11 @@ const rememberedPreset = readLastNumber('trends-preset')
 const initialPreset = rememberedPreset != null && PRESET_HOURS.includes(rememberedPreset) ? rememberedPreset : 1
 const customRange = ref<[Date, Date] | null>(null)
 const driftOpen = ref(false)
+const diffOpen = ref(false)
+const exporting = ref(false)
+const exportError = ref('')
+// 局部放大后重新查询的高分辨率区间；null 表示当前显示用户选择的完整范围。
+const zoomRange = ref<{ from: number; to: number } | null>(null)
 const from = ref(Date.now() - initialPreset * 3600_000)
 const to = ref(Date.now())
 const loading = ref(false)
@@ -259,6 +293,29 @@ const displayFrom = computed(() => displayedQuery.value?.from ?? from.value)
 const displayTo = computed(() => displayedQuery.value?.to ?? to.value)
 
 const analysis = ref<HistoryAnalysisResult | null>(null)
+const gapLegendColors: Record<HistoryGap['kind'], string> = {
+  BadQuality: 'rgba(200, 80, 80, 0.55)',
+  InvalidQuality: 'rgba(200, 80, 80, 0.55)',
+  Rejected: 'rgba(180, 120, 0, 0.65)',
+  SampleRejected: 'rgba(180, 120, 0, 0.65)',
+  GapMarkerRejected: 'rgba(120, 110, 90, 0.55)',
+  SpoolDropped: 'rgba(160, 60, 160, 0.6)',
+  Quarantined: 'rgba(200, 110, 30, 0.65)',
+  Disconnected: 'rgba(170, 60, 30, 0.65)',
+  DeviceOffline: 'rgba(170, 60, 30, 0.65)',
+  DatabaseFailure: 'rgba(200, 40, 120, 0.55)',
+  RecoveryPending: 'rgba(200, 40, 120, 0.4)',
+  RecoveryCompleted: 'rgba(30, 150, 90, 0.5)',
+  Simulated: 'rgba(30, 120, 180, 0.55)',
+  Missing: 'rgba(120, 120, 120, 0.45)'
+}
+const gapLegend = computed(() => {
+  const counts = new Map<HistoryGap['kind'], number>()
+  for (const gap of historyGaps.value) counts.set(gap.kind, (counts.get(gap.kind) ?? 0) + 1)
+  return [...counts.entries()].map(([kind, count]) => ({ kind, count, color: gapLegendColors[kind] }))
+})
+const hasEstimatedGap = computed(() => historyGaps.value.some(gap => gap.rangeConfidence === 'Estimated'))
+const hasRecoveredGap = computed(() => historyGaps.value.some(gap => gap.recoveryStatus === 'Completed' || gap.kind === 'RecoveryCompleted'))
 const analysisGaps = computed(() => analysis.value?.gaps ?? historyGaps.value)
 const analysisHolds = computed(() => analysis.value?.holds ?? [])
 const analysisLoading = ref(false)
@@ -271,20 +328,43 @@ const speed = ref(60)
 let playTimer: number | undefined
 let querySeq = 0
 let disposed = false, catalogLoaded = false
+// 过期请求取消：新查询发出时中止旧请求，避免旧响应晚到覆盖新数据或长期占用服务端查询槽位。
+let activeQuery: AbortController | null = null
+let activeRaw: AbortController | null = null
+let activeExport: AbortController | null = null
+let zoomTimer: number | undefined
+let suppressZoomUntil = 0
+function abortActiveQuery(): void {
+  if (activeQuery) { activeQuery.abort(); activeQuery = null }
+}
+function isCancelError(error: unknown): boolean {
+  const err = error as { code?: string; name?: string } | null
+  return err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError'
+}
 
 const seriesColors = ['#1668dc', '#1e9e6a', '#d48806', '#d4380d', '#722ed1', '#13c2c2', '#eb2f96', '#fa8c16']
+const BAD_QUALITY_COLOR = '#cf1322'
+const SIMULATED_COLOR = '#722ed1'
+// 原始采样查询上限与后端一致：≤6h 自动返回原始分辨率；放大到 ≤6h 即重新查询原始数据。
+const RAW_LIMIT_MS = 6 * 3600_000
+const FIVE_MINUTE_LIMIT_MS = 7 * 24 * 3600_000
+const RAW_EXPORT_CHUNK_MS = 6 * 3600_000
 const qualities: TagQuality[] = ['Good', 'Uncertain', 'Bad', 'CommFailure']
 const valueLabels: TrendChartLabels = {
   unitless: tr('trendsView.unitlessAxis'), boolean: tr('trendsView.booleanAxis'),
   aggregateBoolean: tr('trendsView.aggregateBooleanAxis'),
   zero: tr('realtimeMonitor.bitZero'), one: tr('realtimeMonitor.bitOne'),
   formatNumber: value => formatValue(value, 3),
-  badQualityStyle: tr('trendsView.badQualityLine'), simulatedStyle: tr('trendsView.simulatedLine')
+  badQualityStyle: tr('trendsView.badQualityLine'), simulatedStyle: tr('trendsView.simulatedLine'),
+  badQualityColor: BAD_QUALITY_COLOR, simulatedColor: SIMULATED_COLOR
 }
 const chartTraces = computed<TrendTrace[]>(() => series.value.map(item => {
   const tag = tags.value.find(tag => tag.id === item.tagId)
   return { ...item, name: tagName(item.tagId), unit: tag?.unit?.trim() ?? '', isBoolean: tag?.dataType === 'Bool', color: colorFor(item.tagId) }
 }))
+const diffTraces = computed(() => chartTraces.value.map(trace => ({
+  tagId: trace.tagId, name: trace.name, unit: trace.unit, isBoolean: trace.isBoolean, points: trace.points
+})))
 const auth = useAuthStore()
 const alarmMarkLimit = 500
 const alarmMarks = ref<TrendAlarmMark[]>([])
@@ -336,6 +416,7 @@ const pageIssues = computed<PageIssue[]>(() => {
   if (unarchivedSelected.value.length) issues.push({ id: 'unarchived', test: 'trend-unarchived', level: 'warning', message: tr('trendsView.unarchivedSelected', [unarchivedSelected.value.map(tag => tag.name).join('、')]), action: tr('trendsView.viewArchiveStatus'), actionTest: 'trend-unarchived-action' })
   if (alarmMarksCapped.value) issues.push({ id: 'marks-capped', test: 'trend-alarm-marks-capped', level: 'warning', message: tr('trendsUx.alarmMarksCapped', [alarmMarkLimit]) })
   if (alarmMarksError.value) issues.push({ id: 'marks-error', test: 'trend-alarm-marks-error', level: 'warning', message: alarmMarksError.value })
+  if (exportError.value) issues.push({ id: 'export', test: 'trend-export-error', level: 'error', message: exportError.value })
   return issues
 })
 function onStatusAction(id: string): void {
@@ -551,8 +632,23 @@ function compactTime(ts: number, base: number): string {
 }
 
 function gapKindLabel(kind: HistoryGap['kind']): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Quarantined: 'trendsView.gapQuarantined', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as const)[kind]
-  return key ? tr(key) : kind
+  const key = ({
+    BadQuality: 'trendsView.gapBadQuality',
+    InvalidQuality: 'trendsView.gapInvalidQuality',
+    Missing: 'trendsView.gapMissing',
+    Rejected: 'trendsView.gapRejected',
+    SampleRejected: 'trendsView.gapSampleRejected',
+    GapMarkerRejected: 'trendsView.gapGapMarkerRejected',
+    SpoolDropped: 'trendsView.gapSpoolDropped',
+    DatabaseFailure: 'trendsView.gapDatabaseFailure',
+    DeviceOffline: 'trendsView.gapDeviceOffline',
+    RecoveryPending: 'trendsView.gapRecoveryPending',
+    RecoveryCompleted: 'trendsView.gapRecoveryCompleted',
+    Quarantined: 'trendsView.gapQuarantined',
+    Simulated: 'trendsGap.simulated',
+    Disconnected: 'trendsView.gapDisconnected'
+  } as const satisfies Record<HistoryGap['kind'], string>)[kind]
+  return tr(key)
 }
 
 const compareEnabled = ref(false)
@@ -690,6 +786,8 @@ function onBrushEnd(params: unknown): void {
 
 function clearRawSelection(): void {
   rawSeq++
+  activeRaw?.abort()
+  activeRaw = null
   selectedRawRange.value = null
   rawPanelOpen.value = false
   rawLoading.value = false
@@ -704,6 +802,9 @@ async function loadRawSegment(): Promise<void> {
   const range = selectedRawRange.value
   if (!range || rawLoading.value) return
   const seq = ++rawSeq
+  activeRaw?.abort()
+  const controller = new AbortController()
+  activeRaw = controller
   rawPanelOpen.value = true
   rawLoading.value = true
   rawError.value = ''
@@ -711,21 +812,26 @@ async function loadRawSegment(): Promise<void> {
   rawQueryRange.value = range
   rawResultSeries.value = []
   try {
-    if (range.to - range.from > 6 * 3600_000) {
+    if (range.to - range.from > RAW_LIMIT_MS) {
       rawError.value = tr('trendsView.rawSegmentTooLong')
       return
     }
-    const result = await historyApi.queryRaw(displayedQuery.value?.tagIds ?? selectedTags.value, range.from, range.to)
-    if (seq !== rawSeq) return
+    const result = await historyApi.queryRaw(displayedQuery.value?.tagIds ?? selectedTags.value, range.from, range.to, { signal: controller.signal })
+    if (seq !== rawSeq || controller.signal.aborted) return
     if (result.resolution !== 'Raw' || result.downsampled) {
       rawUnavailable.value = tr('trendsView.rawSegmentAggregateOnly')
       return
     }
     rawResultSeries.value = result.series ?? []
   } catch (error) {
-    if (seq === rawSeq) rawError.value = errorMessage(error, tr('trendsView.rawSegmentFailed'))
+    if (seq === rawSeq && !controller.signal.aborted && !isCancelError(error)) {
+      rawError.value = errorMessage(error, tr('trendsView.rawSegmentFailed'))
+    }
   } finally {
-    if (seq === rawSeq) rawLoading.value = false
+    if (seq === rawSeq) {
+      rawLoading.value = false
+      if (activeRaw === controller) activeRaw = null
+    }
   }
 }
 
@@ -751,6 +857,7 @@ function colorFor(tagId: number): string {
 }
 
 function applyPreset(hours: number): void {
+  zoomRange.value = null
   activePreset.value = hours
   customRange.value = null
   rememberNumber('trends-preset', hours)
@@ -761,10 +868,23 @@ function applyPreset(hours: number): void {
 
 // 手动改日期后脱离预置；与预置按钮保持一致：选完即查
 function onRangeChange(): void {
+  zoomRange.value = null
   if (!customRange.value) { applyPreset(1); return }
   activePreset.value = null
   // 自定义区间不记忆具体时间戳（隔天再打开会变成陈旧区间），只清除预置偏好
   rememberNumber('trends-preset', null)
+  void query()
+}
+
+// 工具栏/重试按钮显式查询：退出局部放大，回到用户选择的完整范围。
+function startQuery(): void {
+  zoomRange.value = null
+  void query()
+}
+
+function resetZoom(): void {
+  if (!zoomRange.value) return
+  zoomRange.value = null
   void query()
 }
 
@@ -774,6 +894,7 @@ function invalidateQuery(): void {
   backgroundRefreshing.value = false
   analysisLoading.value = false
   playing.value = false
+  if (zoomTimer !== undefined) { window.clearTimeout(zoomTimer); zoomTimer = undefined }
 }
 
 function clearResults(): void {
@@ -788,10 +909,15 @@ function clearResults(): void {
   resolution.value = ''
   downsampled.value = false
   displayedQuery.value = null
+  zoomRange.value = null
   queried.value = false
   queryError.value = ''
   queryErrorForbidden.value = false
   backgroundError.value = ''
+  exportError.value = ''
+  activeExport?.abort()
+  activeExport = null
+  exporting.value = false
   compareEnabled.value = false
   compareA.value = null
   clearRawSelection()
@@ -807,6 +933,7 @@ function clearTags(): void {
 }
 
 watch(selectedTags, () => {
+  zoomRange.value = null
   contextError.value = ''
   if (!selectedTags.value.length) clearResults()
   else invalidateQuery()
@@ -816,16 +943,24 @@ async function query(resetPlayback = true, background = false): Promise<void> {
   if (disposed || selectedTags.value.length === 0) return
   if (background && pendingConditions.value) return
 
-  if (customRange.value) {
-    from.value = customRange.value[0].getTime()
-    to.value = customRange.value[1].getTime()
-  } else if (activePreset.value !== null) {
-    to.value = Date.now()
-    from.value = to.value - activePreset.value * 3600_000
+  let requestFrom: number
+  let requestTo: number
+  if (zoomRange.value) {
+    // 局部放大期间不修改用户的时间控件与地址栏，只查询放大后的高分辨率区间。
+    requestFrom = zoomRange.value.from
+    requestTo = zoomRange.value.to
+  } else {
+    if (customRange.value) {
+      from.value = customRange.value[0].getTime()
+      to.value = customRange.value[1].getTime()
+    } else if (activePreset.value !== null) {
+      to.value = Date.now()
+      from.value = to.value - activePreset.value * 3600_000
+    }
+    requestFrom = from.value
+    requestTo = to.value
   }
 
-  const requestFrom = from.value
-  const requestTo = to.value
   const requestTags = [...selectedTags.value]
   if (!Number.isFinite(requestFrom) || !Number.isFinite(requestTo) || requestFrom >= requestTo) {
     invalidateQuery()
@@ -834,6 +969,10 @@ async function query(resetPlayback = true, background = false): Promise<void> {
   }
   const requestKey = conditionKey.value
   const seq = ++querySeq
+  // 新查询开始前取消仍在上一个查询请求（快速切换时间范围/测点时旧请求立即中止）。
+  abortActiveQuery()
+  const controller = new AbortController()
+  activeQuery = controller
   // 后台自动刷新不点亮全页 loading、不清空已有曲线；失败进入「过期」提示而不是把图变成错误页。
   if (background) {
     backgroundRefreshing.value = true
@@ -845,9 +984,14 @@ async function query(resetPlayback = true, background = false): Promise<void> {
   analysisLoading.value = false
   if (resetPlayback) playing.value = false
   if (!background) queryError.value = ''
+  // 返回点数由时间跨度和图表绘图区像素宽度决定（服务端每像素最多 2 点、单曲线上限 5000 点）。
+  const plotPixelWidth = Math.max(0, Math.floor(chartWidth.value) - 88)
   try {
-    const result = await historyApi.query(requestTags, requestFrom, requestTo)
-    if (seq !== querySeq) return
+    const result = await historyApi.query(requestTags, requestFrom, requestTo, {
+      pixelWidth: plotPixelWidth > 0 ? plotPixelWidth : undefined,
+      signal: controller.signal
+    })
+    if (seq !== querySeq || controller.signal.aborted) return
     queryError.value = ''
     queryErrorForbidden.value = false
     backgroundError.value = ''
@@ -875,21 +1019,64 @@ async function query(resetPlayback = true, background = false): Promise<void> {
     void loadAlarmMarks(seq, requestTags, requestFrom, requestTo)
     if (requestTags.length <= 20 && requestTo - requestFrom <= 24 * 3600_000) void loadAnalysis(seq, requestTags, requestFrom, requestTo)
   } catch (error) {
-    if (seq === querySeq) {
-      const message = errorMessage(error, tr('trendsView.queryFailed'))
-      if (background && hasData.value) {
-        backgroundError.value = message
-      } else {
-        queryError.value = message
-        queryErrorForbidden.value = isForbiddenError(error)
-      }
+    if (seq !== querySeq || controller.signal.aborted || isCancelError(error)) return
+    const message = errorMessage(error, tr('trendsView.queryFailed'))
+    if (background && hasData.value) {
+      backgroundError.value = message
+    } else {
+      queryError.value = message
+      queryErrorForbidden.value = isForbiddenError(error)
     }
   } finally {
+    if (activeQuery === controller) activeQuery = null
     if (seq === querySeq) {
       loading.value = false
       backgroundRefreshing.value = false
     }
   }
+}
+
+/** 放大局部区域时重新查询：若当前为聚合/抽稀数据，则对可见区间发起更高分辨率查询（≤6h 自动为原始采样）。 */
+function onDataZoom(params: unknown): void {
+  if (disposed || loading.value || selectingRaw.value || !displayedQuery.value) return
+  if (performance.now() < suppressZoomUntil) return
+  const payload = params as { start?: number; end?: number; batch?: { start?: number; end?: number }[] } | undefined
+  const part = payload?.batch?.[0] ?? payload
+  let start = Number(part?.start)
+  let end = Number(part?.end)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    const option = chart?.getOption() as { dataZoom?: { start?: number; end?: number }[] } | undefined
+    start = Number(option?.dataZoom?.[0]?.start ?? 0)
+    end = Number(option?.dataZoom?.[0]?.end ?? 100)
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return
+  if (start <= 0.01 && end >= 99.99) return
+  const baseFrom = displayedQuery.value.from
+  const baseTo = displayedQuery.value.to
+  const span = baseTo - baseFrom
+  if (span <= 0) return
+  const clampedStart = Math.max(0, Math.min(100, start))
+  const clampedEnd = Math.max(0, Math.min(100, end))
+  const visibleFrom = Math.round(baseFrom + span * clampedStart / 100)
+  const visibleTo = Math.round(baseFrom + span * clampedEnd / 100)
+  const visibleSpan = visibleTo - visibleFrom
+  if (visibleSpan <= 0 || visibleSpan >= span * 0.85) return
+  // 只有存在更高分辨率可查询（聚合→5 分钟/原始、抽稀→未抽稀）时才重新查询。
+  const canRaiseResolution = (visibleSpan <= RAW_LIMIT_MS && resolution.value !== 'Raw')
+    || (visibleSpan <= FIVE_MINUTE_LIMIT_MS && resolution.value === 'Hour')
+    || ((resolution.value === 'Raw' || resolution.value === 'FiveMinute') && downsampled.value)
+  if (!canRaiseResolution) return
+  if (Math.abs(baseFrom - visibleFrom) <= Math.max(1000, span * 0.01) && Math.abs(baseTo - visibleTo) <= Math.max(1000, span * 0.01)) return
+  if (zoomTimer !== undefined) window.clearTimeout(zoomTimer)
+  zoomTimer = window.setTimeout(() => {
+    zoomTimer = undefined
+    if (disposed || loading.value || !displayedQuery.value) return
+    if (visibleFrom < displayedQuery.value.from || visibleTo > displayedQuery.value.to) return
+    if (Math.abs(displayedQuery.value.from - visibleFrom) <= Math.max(1000, span * 0.01)
+      && Math.abs(displayedQuery.value.to - visibleTo) <= Math.max(1000, span * 0.01)) return
+    zoomRange.value = { from: visibleFrom, to: visibleTo }
+    void query(true, false)
+  }, 260)
 }
 
 function exactSampleValue(points: HistoryPoint[], ts: number): number | undefined {
@@ -1023,6 +1210,8 @@ function render(): void {
     chart.clear()
     return
   }
+  // 程序化重绘期间忽略 dataZoom 事件，避免把重置缩放误判为用户放大而循环重查。
+  suppressZoomUntil = performance.now() + 300
   chart.resize({ height: chartModel.value.height })
   chart.setOption(chartModel.value.option, true)
   drawCursor()
@@ -1113,28 +1302,69 @@ function onChartClick(event: { offsetX: number; target?: unknown }): void {
   seek(ts)
 }
 
-function exportData(): void {
-  if (!hasData.value || pendingConditions.value || loading.value) return
-  const rows: (string | number)[][] = []
-  for (const item of series.value) {
-    for (const point of item.points) {
-      rows.push([formatTime(point.ts), tagName(item.tagId), point.value, point.quality, point.simulated ? tr('trendsView.sourceSimulation') : tr('trendsView.sourceField')])
+// 导出原始采样：不受页面聚合/抽稀限制。按 ≤6h 分块向服务端精确读取 Raw 分辨率，
+// 任一分块未返回未抽稀的原始数据就取消导出，绝不悄悄用页面上的降采样数据冒充原始数据。
+async function fetchRawByTag(tagIds: number[], rangeFrom: number, rangeTo: number, signal: AbortSignal): Promise<Map<number, HistoryPoint[]>> {
+  const byTag = new Map<number, HistoryPoint[]>()
+  for (const tagId of tagIds) byTag.set(tagId, [])
+  for (let chunkFrom = rangeFrom; chunkFrom <= rangeTo;) {
+    signal.throwIfAborted()
+    const chunkTo = Math.min(rangeTo, chunkFrom + RAW_EXPORT_CHUNK_MS)
+    const chunk = await historyApi.queryRaw(tagIds, chunkFrom, chunkTo, { signal, exact: true })
+    if (chunk.resolution !== 'Raw' || chunk.downsampled) throw new Error('raw-unavailable')
+    for (const item of chunk.series ?? []) {
+      const list = byTag.get(item.tagId)
+      if (!list) continue
+      for (const point of item.points) list.push(point)
     }
+    if (chunkTo >= rangeTo) break
+    chunkFrom = chunkTo + 1
   }
-  const exactRaw = resolution.value === 'Raw' && !downsampled.value
-  const range = displayedQuery.value
-    ? `${formatTime(displayedQuery.value.from)} ~ ${formatTime(displayedQuery.value.to)}`
-    : ''
-  const preamble = [
-    tr('trendsView.exportSource', [resolutionLabel.value, range, String(series.value.length)]),
-    exactRaw ? tr('trendsView.exportExactRaw') : tr('trendsView.exportNotExactRaw')
-  ]
-  exportCsv(
-    `trend_${new Date().toISOString().slice(0, 10)}.csv`,
-    [tr('trendsView.time'), tr('trendsView.tags'), tr('trendsView.value'), tr('trendsView.quality'), tr('trendsView.sourceColumn')],
-    rows,
-    preamble
-  )
+  return byTag
+}
+
+async function exportData(): Promise<void> {
+  if (!hasData.value || pendingConditions.value || loading.value || exporting.value) return
+  const info = displayedQuery.value
+  if (!info) return
+  exportError.value = ''
+  exporting.value = true
+  activeExport?.abort()
+  const controller = new AbortController()
+  activeExport = controller
+  try {
+    const byTag = await fetchRawByTag(info.tagIds, info.from, info.to, controller.signal)
+    if (disposed || controller.signal.aborted) return
+    const rows: (string | number)[][] = []
+    const exportedTags = info.tagIds.filter(tagId => byTag.has(tagId))
+    for (const tagId of exportedTags) {
+      for (const point of byTag.get(tagId) ?? []) {
+        rows.push([formatTime(point.ts), tagName(tagId), point.value, point.quality, point.simulated ? tr('trendsView.sourceSimulation') : tr('trendsView.sourceField')])
+      }
+    }
+    const range = `${formatTime(info.from)} ~ ${formatTime(info.to)}`
+    const preamble = [
+      tr('trendsView.exportSource', [tr('trendsView.rawData'), range, String(exportedTags.length)]),
+      tr('trendsView.exportRawPreamble'),
+      tr('trendsView.exportExactRaw')
+    ]
+    exportCsv(
+      `trend_${new Date().toISOString().slice(0, 10)}.csv`,
+      [tr('trendsView.time'), tr('trendsView.tags'), tr('trendsView.value'), tr('trendsView.quality'), tr('trendsView.sourceColumn')],
+      rows,
+      preamble
+    )
+  } catch (error) {
+    if (disposed || controller.signal.aborted || isCancelError(error)) return
+    if (error instanceof Error && error.message === 'raw-unavailable') {
+      exportError.value = tr('trendsView.exportRawUnavailable')
+    } else {
+      exportError.value = `${tr('trendsView.exportRawFailed')}: ${errorMessage(error, tr('trendsView.queryFailed'))}`
+    }
+  } finally {
+    if (activeExport === controller) activeExport = null
+    if (!disposed) exporting.value = false
+  }
 }
 
 let chartWidthObserver: ResizeObserver | undefined
@@ -1253,6 +1483,7 @@ onMounted(async () => {
     chart = echarts.init(chartRef.value)
     chart.on('click', onMarkClick)
     chart.on('brushEnd', onBrushEnd)
+    chart.on('dataZoom', onDataZoom)
     chart.getZr().on('click', onChartClick)
     window.addEventListener('resize', resize)
     chartWidth.value = chartRef.value.clientWidth
@@ -1273,12 +1504,17 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   disposeTheme?.()
+  abortActiveQuery()
+  activeRaw?.abort()
+  activeExport?.abort()
+  if (zoomTimer !== undefined) window.clearTimeout(zoomTimer)
   invalidateQuery()
   window.removeEventListener('resize', resize)
   chartWidthObserver?.disconnect()
   if (playTimer !== undefined) window.clearInterval(playTimer)
   chart?.off('click', onMarkClick)
   chart?.off('brushEnd', onBrushEnd)
+  chart?.off('dataZoom', onDataZoom)
   chart?.getZr().off('click', onChartClick)
   chart?.dispose()
 })
@@ -1301,6 +1537,16 @@ onBeforeUnmount(() => {
 }
 .trend-result-context { margin: 10px 0; }
 .trend-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; }
+.zoom-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; color: var(--scada-text-secondary); }
+.quality-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 4px 0 0; }
+.quality-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.quality-swatch { display: inline-block; width: 18px; height: 0; border-top: 2px solid transparent; vertical-align: middle; }
+.bad-swatch { border-top: 2px dashed #cf1322; }
+.sim-swatch { border-top: 2px dotted #722ed1; }
+.gap-swatch { height: 10px; border: 1px solid #8c8c8c; background: rgba(120, 120, 120, 0.22); border-radius: 2px; }
+.gap-layer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 8px 0 0; }
+.gap-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.gap-layer .gap-swatch { width: 14px; border: 0; }
 
 /* 查询前 / 无数据时覆盖图表区，避免只看到空白 */
 .chart-wrap {

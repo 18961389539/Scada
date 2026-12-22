@@ -7,7 +7,10 @@ namespace Scada.Engine.Oee;
 
 public enum OeeStateKind { Running, Stopped, Fault, Setup, PlannedDown, OutsideShift, Unknown }
 
-public sealed record OeeInterval(long StartTs, long EndTs, OeeStateKind Kind, int? ReasonId = null, string? ReasonCode = null, string? ReasonName = null, bool IsPlanned = false, string? RawCode = null);
+// EventId/Source/Note/EventIds 记录区间来源的原始停机事件，供损失分析追溯到原始事件；
+// 重叠区间经 ResolveOverlaps 归一化后，EventIds 保留全部贡献事件，PrimaryEventId 是赢得该段时间的事件。
+public sealed record OeeInterval(long StartTs, long EndTs, OeeStateKind Kind, int? ReasonId = null, string? ReasonCode = null, string? ReasonName = null, bool IsPlanned = false, string? RawCode = null,
+    long? EventId = null, string? Source = null, string? Note = null, IReadOnlyList<long>? EventIds = null);
 public sealed record OeeCountSlice(long StartTs, long EndTs, double Good, double Reject, double Scrap, double IdealCycleSec, double TargetPerHour, int? ProductId = null, string? ProductName = null);
 public sealed record OeeShiftWindow(long StartTs, long EndTs, int ShiftId, string ShiftName);
 
@@ -62,6 +65,8 @@ public sealed class OeeThresholds
     public double TargetQuality { get; set; } = 0.99;
     public double TargetOee { get; set; } = 0.85;
     public int TopN { get; set; } = 10;
+    // 微停判定阈值：不超过该时长的非计划、非换型停机计为微停（默认 2 分钟）。
+    public int MicroStopMaxSec { get; set; } = 120;
 
     public OeeThresholds Clone() => (OeeThresholds)MemberwiseClone();
 
@@ -70,6 +75,7 @@ public sealed class OeeThresholds
         if (TargetAvailability is < 0 or > 1 || TargetPerformance is < 0 or > 1 || TargetQuality is < 0 or > 1 || TargetOee is < 0 or > 1)
             return "OEE 目标须为 0～1";
         if (TopN is < 1 or > 100) return "Top N 须为 1～100";
+        if (MicroStopMaxSec is < 1 or > 3600) return "微停阈值须为 1～3600 秒";
         return null;
     }
 }
@@ -111,6 +117,80 @@ public static class OeeMath
         }
         return result;
     }
+
+    // 状态优先级：排除/未知 > 计划停机 > 故障 > 换型 > 停机 > 运行。
+    private static int KindPriority(OeeStateKind kind) => kind switch
+    {
+        OeeStateKind.Unknown => 100,
+        OeeStateKind.PlannedDown => 80,
+        OeeStateKind.Fault => 70,
+        OeeStateKind.Setup => 60,
+        OeeStateKind.Stopped => 50,
+        OeeStateKind.Running => 0,
+        _ => -1
+    };
+
+    // 重叠停机归一化：按所有边界切段，每段由优先级最高（同级取更早开始、更长、再按事件号）的区间胜出，
+    // 相邻同来源段合并并汇总 EventIds。用于保证重叠停机不重复累计，同时保留原始事件追溯链。
+    public static List<OeeInterval> ResolveOverlaps(long from, long to, IEnumerable<OeeInterval> intervals)
+    {
+        var clipped = ClipIntervals(intervals as IReadOnlyList<OeeInterval> ?? intervals.ToList(), from, to);
+        if (clipped.Count == 0) return [];
+        var points = new SortedSet<long> { from, to };
+        foreach (var iv in clipped) { points.Add(iv.StartTs); points.Add(iv.EndTs); }
+        var cuts = points.ToList();
+        var sorted = clipped.OrderBy(i => i.StartTs).ThenBy(i => i.EndTs).ThenBy(i => i.EventId ?? long.MaxValue).ToList();
+        var active = new List<OeeInterval>();
+        var result = new List<OeeInterval>();
+        var next = 0;
+        for (var i = 0; i < cuts.Count - 1; i++)
+        {
+            var a = cuts[i]; var b = cuts[i + 1];
+            if (b <= a) continue;
+            while (next < sorted.Count && sorted[next].StartTs <= a) active.Add(sorted[next++]);
+            active.RemoveAll(iv => iv.EndTs <= a);
+            if (active.Count == 0) continue;
+            OeeInterval? winner = null;
+            var winPrio = int.MinValue;
+            foreach (var iv in active)
+            {
+                var p = KindPriority(iv.Kind);
+                if (winner is null || p > winPrio || (p == winPrio && BetterInterval(iv, winner)))
+                {
+                    winner = iv; winPrio = p;
+                }
+            }
+            if (winner is null) continue;
+            var ids = active.Where(iv => iv.EventId is not null).SelectMany(iv => iv.EventIds is { Count: > 0 } ? iv.EventIds : [iv.EventId!.Value])
+                .Distinct().OrderBy(x => x).ToList();
+            IReadOnlyList<long>? eventIds = ids.Count > 0 ? ids : null;
+            if (result.Count > 0)
+            {
+                var last = result[^1];
+                if (last.EndTs == a && SameAttribution(last, winner))
+                {
+                    var mergedIds = (last.EventIds ?? []).Concat(eventIds ?? []).Distinct().OrderBy(x => x).ToList();
+                    result[^1] = last with { EndTs = b, EventIds = mergedIds.Count > 0 ? mergedIds : null };
+                    continue;
+                }
+            }
+            result.Add(winner with { StartTs = a, EndTs = b, EventIds = eventIds });
+        }
+        return result;
+    }
+
+    private static bool BetterInterval(OeeInterval x, OeeInterval y)
+    {
+        if (x.StartTs != y.StartTs) return x.StartTs < y.StartTs;
+        if (x.EndTs != y.EndTs) return x.EndTs > y.EndTs;
+        var xe = x.EventId ?? long.MaxValue; var ye = y.EventId ?? long.MaxValue;
+        if (xe != ye) return xe < ye;
+        return (x.ReasonId ?? int.MaxValue) < (y.ReasonId ?? int.MaxValue);
+    }
+
+    private static bool SameAttribution(OeeInterval x, OeeInterval y) =>
+        x.Kind == y.Kind && x.ReasonId == y.ReasonId && x.ReasonCode == y.ReasonCode && x.ReasonName == y.ReasonName
+        && x.IsPlanned == y.IsPlanned && x.RawCode == y.RawCode && x.EventId == y.EventId && x.Source == y.Source && x.Note == y.Note;
 
     // 班次窗口内覆盖的毫秒数。planned 已是互不重叠的分区，只累加 InShift 段。
     private static long InShiftCoverage(long from, long to, IReadOnlyList<(long Start, long End, bool InShift, int? ShiftId, string? ShiftName)> planned)
@@ -273,6 +353,8 @@ public static class OeeMath
         bool fullPareto = false)
     {
         var th = thresholds ?? new OeeThresholds();
+        // 入口归一化重叠区间：即使调用方直接传入原始重叠停机，也不会重复累计。
+        intervals = ResolveOverlaps(from, to, intervals);
         var planned = PlannedSegments(from, to, shifts);
         var overall = ComputeBucket(from, to, "total", intervals, counts, planned, th, lineId, lineName);
 

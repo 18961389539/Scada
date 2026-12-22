@@ -41,7 +41,7 @@ export interface DesignerPanelApi {
   commonAction: <T>(get: (action: ScreenAction) => T) => T | undefined
   mixedAction: <T>(get: (action: ScreenAction) => T) => boolean
   applyAll: <K extends keyof ScreenNode>(key: K, value: ScreenNode[K]) => void
-  applyNumber: (key: 'rotation' | 'decimals', value: number | undefined) => void
+  applyNumber: (key: 'rotation' | 'decimals' | 'width' | 'height' | 'fontSize' | 'opacity' | 'borderWidth' | 'radius' | 'min' | 'max', value: number | undefined) => void
   applyAction: (patch: Partial<ScreenAction>) => void
   setBatchActionType: (type: ScreenAction['type']) => void
   setActionType: (type: ScreenAction['type']) => void

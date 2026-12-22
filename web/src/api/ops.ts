@@ -32,6 +32,22 @@ export interface HaPreflightReport { enabled: boolean; ready: boolean; productio
 export interface HaVerifyCommandResponse {
   commandId: string; result: string; note: string; verifiedTs: number; verifiedBy: string; pendingUnknownCommands: number; verifiedCommands: number
 }
+// 评审项 15：接管后完整性核对（7 个业务模块的差异报告与人工核实工作台）
+export interface TakeoverIntegrityFact { key: string; label: string; baseline: string | null; current: string | null; status: string; detail: string | null }
+export interface TakeoverIntegrityModule { module: string; status: string; summary: string; facts: TakeoverIntegrityFact[] }
+export interface TakeoverIntegrityDiff {
+  key: string; module: string; title: string; detail: string; baseline: string | null; current: string | null; severity: string; needsReview: boolean
+}
+export interface TakeoverIntegrityReview { itemKey: string; result: string; note: string; reviewer: string; ts: number }
+export interface TakeoverIntegrityGap {
+  from: number | null; to: number | null; lastHistorySyncTs: number | null; lastRuntimeSyncTs: number | null; open: boolean; sources: string[]
+}
+export interface TakeoverIntegrityReport {
+  takeoverId: string; nodeId: string; takeoverTs: number; createdTs: number; startedTs: number | null; completedTs: number | null
+  status: string; error: string | null; runCount: number
+  baseline: unknown | null; gap: TakeoverIntegrityGap | null; modules: TakeoverIntegrityModule[]; diffs: TakeoverIntegrityDiff[]
+  reviews: TakeoverIntegrityReview[]; summary: string | null
+}
 export interface HaStatus {
   enabled: boolean; nodeId: string; role: 'Primary' | 'Standby' | 'Standalone'; term: number; generation: number; selfUrl: string | null; peerUrl: string | null
   peer: HaPeer | null; peerSeenTs: number; witness: string | null; lease: HaLease | null; witnessError: string | null; autoFailover: boolean; promotedTs: number
@@ -70,12 +86,74 @@ export interface DesktopClientList {
   clients: DesktopClient[]
 }
 
+export interface CapacitySample {
+  ts: number; historyDbBytes: number; systemDbBytes: number; walBytes: number; spoolBytes: number
+  reportBytes: number; otherBytes: number; totalBytes: number; diskFreeBytes: number; diskTotalBytes: number; scanComplete: boolean
+}
+export interface CapacityForecast {
+  checkedAt: string; dailyGrowthBytes: number | null; weeklyGrowthBytes: number | null; method: string; reliable: boolean
+  sampleCount: number; sampleSpanDays: number; firstSampleAt: string | null; lastSampleAt: string | null
+  diskFreeBytes: number; diskTotalBytes: number; reserveBytes: number; daysRemaining: number | null
+  severity: string; warnDays: number; criticalDays: number; reason: string | null
+}
+export interface MaintenanceLoadInfo {
+  activeHistoryQueries: number; maxConcurrentQueries: number; busBacklog: number; spoolBytes: number; spoolWarnBytes: number
+  writerDegraded: boolean; writerSummary: string | null; maintenanceBusy: boolean; processMemoryBytes: number; processorCount: number
+}
+export interface MaintenancePrecheckItem { code: string; category: string; ok: boolean; blocking: boolean; severity: string; message: string }
+export interface MaintenancePrecheckReport { checkedAt: string; ok: boolean; canRunHeavy: boolean; items: MaintenancePrecheckItem[] }
+export interface MaintenanceBackupInfo { at: string | null; fileName: string | null; ok: boolean | null; ageSeconds: number | null; source: string | null; restoreDrillOk: boolean | null }
+export interface IntegrityDatabaseResult { name: string; path: string; ok: boolean; bytes: number; durationMs: number; problems: string[] }
+export interface DatabaseIntegrityReport { checkedAt: string; ok: boolean; durationMs: number; databases: IntegrityDatabaseResult[] }
+export interface HistoryRetentionCleanupResult {
+  startedAt: string; finishedAt: string; rawCutoffMonth: string
+  rawFilesDeleted: number; rawBytesDeleted: number; rawSamplesDeleted: number
+  agg5MinRowsDeleted: number; aggHourRowsDeleted: number
+  rawFilesDeferred: string[]; failedFiles: string[]; scanComplete: boolean
+}
+export interface MaintenanceRetentionInfo {
+  rawRetentionMonths: number; fiveMinuteRetentionDays: number; hourRetentionDays: number
+  lastCleanup: HistoryRetentionCleanupResult | null; lastCleanupAt: string | null
+}
+export interface MaintenanceCapacityAlert { code: string; severity: string; message: string; daysRemaining: number | null }
+export interface MaintenanceExceptionRecord {
+  id: string; ts: string; operation: string; stage: string; errorType: string; message: string; context: string | null
+  recoveryPath: string[]; acknowledged: boolean; acknowledgedAt: string | null; acknowledgedBy: string | null
+}
+export interface MaintenanceOperationRecord {
+  id: string; kind: string; startedAt: string; finishedAt: string; ok: boolean; summary: string; error: string | null
+  exceptionId: string | null; recoveryPath: string[]; precheckIssues: string[]; details: string | null
+}
+export interface MaintenanceCenterOverview {
+  generatedAt: string; capacity: CapacitySample; forecast: CapacityForecast; load: MaintenanceLoadInfo
+  precheck: MaintenancePrecheckReport; lastBackup: MaintenanceBackupInfo
+  lastIntegrityCheck: DatabaseIntegrityReport | null; retention: MaintenanceRetentionInfo
+  recentOperations: MaintenanceOperationRecord[]; openExceptions: MaintenanceExceptionRecord[]; alerts: MaintenanceCapacityAlert[]
+}
+export interface HistoryRetentionPreview {
+  checkedAt: string; rawRetentionMonths: number; fiveMinuteRetentionDays: number; hourRetentionDays: number; rawCutoffMonth: string
+  rawFiles: string[]; rawFilesToDelete: number; rawBytesToDelete: number; rawSamplesToDelete: number
+  rawDeferredFiles: string[]; rawDeferredPendingWindows: number
+  agg5MinRowsToDelete: number; aggHourRowsToDelete: number; aggregateFilesScanned: number
+  scanComplete: boolean; totalRowsToDelete: number; totalFilesToDelete: number
+}
+export interface MaintenanceOperationOutcome {
+  operationId: string; kind: string; ok: boolean; blocked: boolean; summary: string; error: string | null
+  exceptionId: string | null; recoveryPath: string[]; precheck: MaintenancePrecheckReport; precheckIssues: string[]
+  result: unknown; startedAt: string; finishedAt: string
+}
+
 export const opsApi = {
   role: async () => (await http.get<{ enabled: boolean; node: string | null; role: string; primaryUrl: string | null }>('/ha/role')).data,
   status: async () => (await http.get<HaStatus>('/ha/status')).data,
   preflight: async () => (await http.get<HaPreflightReport>('/ha/preflight')).data,
   verifyUnknownCommand: async (id: string, result: string, note: string) =>
     (await http.post<HaVerifyCommandResponse>(`/ha/takeover-review/commands/${encodeURIComponent(id)}/verify`, { result, note })).data,
+  takeoverIntegrityList: async () => (await http.get<TakeoverIntegrityReport[]>('/ha/takeover-integrity')).data,
+  takeoverIntegrity: async (id: string) => (await http.get<TakeoverIntegrityReport>(`/ha/takeover-integrity/${encodeURIComponent(id)}`)).data,
+  rerunTakeoverIntegrity: async (id: string) => (await http.post<TakeoverIntegrityReport>(`/ha/takeover-integrity/${encodeURIComponent(id)}/run`, null)).data,
+  reviewTakeoverIntegrity: async (id: string, payload: { itemKey: string; result: string; note: string }) =>
+    (await http.post<TakeoverIntegrityReport>(`/ha/takeover-integrity/${encodeURIComponent(id)}/review`, payload)).data,
   switchover: async (reason: string) => (await http.post('/ha/switchover', { reason })).data,
   promote: async (reason: string, force: boolean) => (await http.post('/ha/promote', { reason, force })).data,
   trustSessions: async (reason: string) => (await http.post('/ha/trust-sessions', { reason })).data,
@@ -89,5 +167,13 @@ export const opsApi = {
   run: async () => (await http.post<BackupRun>('/maintenance/backups/run', null, { timeout: 600000 })).data,
   drill: async (fileName: string) => (await http.post<BackupDrill>(`/maintenance/backups/${encodeURIComponent(fileName)}/drill`, null, { timeout: 600000 })).data,
   rebuildAggregates: async (from: number, to: number) => (await http.post<{ fiveMinuteWindows: number; hourWindows: number }>('/maintenance/aggregates/rebuild', { from, to }, { timeout: 600000 })).data,
+  maintenanceOverview: async () => (await http.get<MaintenanceCenterOverview>('/maintenance/center')).data,
+  capacityHistory: async (days = 14) => (await http.get<CapacitySample[]>(`/maintenance/capacity/history?days=${days}`)).data,
+  retentionPreview: async () => (await http.get<HistoryRetentionPreview>('/maintenance/retention/preview')).data,
+  retentionCleanup: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/retention/cleanup', null, { timeout: 600000 })).data,
+  integrityCheck: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/integrity-check', null, { timeout: 600000 })).data,
+  runMaintenance: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/center/run', null, { timeout: 600000 })).data,
+  maintenanceExceptions: async (limit = 50) => (await http.get<MaintenanceExceptionRecord[]>(`/maintenance/exceptions?limit=${limit}`)).data,
+  ackMaintenanceException: async (id: string, note?: string) => (await http.post<MaintenanceExceptionRecord>(`/maintenance/exceptions/${encodeURIComponent(id)}/ack`, { note })).data,
   desktopClients: async () => (await http.get<DesktopClientList>('/desktop/clients')).data
 }

@@ -223,7 +223,7 @@ public class ModbusTcpDriverTests
         DataType = TagDataType.Bool
     };
 
-    private sealed class FakeModbusServer : IAsyncDisposable
+    internal sealed class FakeModbusServer : IAsyncDisposable
     {
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();
@@ -275,6 +275,8 @@ public class ModbusTcpDriverTests
 
             return BitConverter.ToSingle(bytes);
         }
+
+        public void WriteRegister(int address, ushort value) => _registers[address] = value;
 
         public void SetCoil(int address, bool value) => _coils[address] = value;
 

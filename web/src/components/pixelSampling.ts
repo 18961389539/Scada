@@ -21,8 +21,14 @@ export interface PixelSamplingResult {
   buckets: number
 }
 
+const confirmedGapKinds = new Set<HistoryGap['kind']>([
+  'Rejected', 'SampleRejected', 'GapMarkerRejected', 'SpoolDropped', 'Disconnected', 'DeviceOffline',
+  'Quarantined', 'DatabaseFailure', 'RecoveryPending'
+])
+
 function isConfirmedGap(gap: HistoryGap): boolean {
-  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected' || gap.kind === 'Quarantined'
+  if (gap.recoveryStatus === 'Completed' || gap.kind === 'RecoveryCompleted') return false
+  return confirmedGapKinds.has(gap.kind)
 }
 
 function isSpecialPoint(point: HistoryPoint): boolean {

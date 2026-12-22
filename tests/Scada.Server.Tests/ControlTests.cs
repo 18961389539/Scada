@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -72,7 +73,11 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
 
     public class ControlSite : AuthorizationTests.Site
     {
-        protected override void ConfigureSettings(IWebHostBuilder b) => b.UseSetting("Scada:ControlRequireConfirmByDefault", "false");
+        protected override void ConfigureSettings(IWebHostBuilder b)
+        {
+            b.UseSetting("Scada:ControlRequireConfirmByDefault", "false");
+            b.UseSetting("Scada:ControlFeedbackPollMs", "20");
+        }
 
         protected override void ConfigureServices(IServiceCollection services)
         {
@@ -89,7 +94,6 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
             var device = await admin.GetFromJsonAsync<JsonElement>($"/api/devices/{DeviceA}");
             var body = JsonSerializer.SerializeToNode(DeviceBody(device, AreaA))!.AsObject(); body["enabled"] = true;
             var r = await admin.PutAsJsonAsync($"/api/devices/{DeviceA}", body); r.EnsureSuccessStatusCode();
-            ControlCommandService.FeedbackPollMs = 20;
         }
     }
 
@@ -248,6 +252,48 @@ public sealed class ControlTests : IClassFixture<ControlTests.ControlSite>
         Assert.Equal(GatewayCommandOutcome.Unknown, result.Outcome);
         Assert.Contains("取消", result.Message);
         Assert.NotNull(await _site.LastLogAsync(x => x.TagId == valve && x.Action.StartsWith("控制写入") && x.Result!.Contains("取消")));
+    }
+
+    [Fact]
+    public async Task FeedbackOutcomesAreClassifiedAndUnknownNeverRetriesWrite()
+    {
+        var admin = await _site.ClientAsync("admin");
+        var valve = await TagAsync(admin, "分类阀"); var position = await TagAsync(admin, "分类反馈");
+        Set(valve, 0); Set(position, 0);
+        await Ok(await admin.PutAsJsonAsync($"/api/control/points/{valve}", Point(feedback: $"#{position} >= 90", feedbackMs: 5000)));
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+
+        // 数据质量异常：立即失败并给出明确原因，命令结果未知，写入只发生一次。
+        cache.Set(new TagValue(position, 0, TagQuality.Bad, ScadaTime.NowMs(), Error: "反馈通道故障"));
+        var sw = Stopwatch.StartNew();
+        var bad = await WriteAsync(admin, valve, 1);
+        sw.Stop();
+        Assert.False(bad.GetProperty("success").GetBoolean());
+        Assert.Equal("Unknown", bad.GetProperty("outcome").GetString());
+        var badMessage = bad.GetProperty("message").GetString()!;
+        Assert.Contains("数据质量异常", badMessage);
+        Assert.Contains("反馈通道故障", badMessage);
+        Assert.True(sw.ElapsedMilliseconds < 2000);
+        Assert.Equal(1, Collector.Count(valve));
+
+        // 数据过期：立即按 Stale 判定，不空等到 5 秒超时，也不自动重发。
+        cache.Set(new TagValue(position, 0, TagQuality.Good, ScadaTime.NowMs() - 60_000));
+        sw.Restart();
+        var stale = await WriteAsync(admin, valve, 0.5);
+        sw.Stop();
+        Assert.False(stale.GetProperty("success").GetBoolean());
+        Assert.Equal("Unknown", stale.GetProperty("outcome").GetString());
+        Assert.Contains("数据过期", stale.GetProperty("message").GetString());
+        Assert.True(sw.ElapsedMilliseconds < 2000);
+        Assert.Equal(2, Collector.Count(valve));
+
+        // 仿真输入属于无法判定：返回明确原因，结果未知，仍不自动重发。
+        cache.Set(new TagValue(position, 0, TagQuality.Good, ScadaTime.NowMs(), Simulated: true));
+        var simulated = await WriteAsync(admin, valve, 0.25);
+        Assert.False(simulated.GetProperty("success").GetBoolean());
+        Assert.Equal("Unknown", simulated.GetProperty("outcome").GetString());
+        Assert.Contains("无法判定", simulated.GetProperty("message").GetString());
+        Assert.Equal(3, Collector.Count(valve));
     }
 
     [Fact]

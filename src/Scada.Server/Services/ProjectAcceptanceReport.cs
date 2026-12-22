@@ -1,3 +1,5 @@
+using Scada.Core.Models;
+
 namespace Scada.Server.Services;
 
 // ---------------------------------------------------------------------------
@@ -24,7 +26,8 @@ public sealed record ProjectAcceptanceCheckResult(
     string Summary,
     int Examined,
     bool ReadOnly,
-    IReadOnlyList<ProjectAcceptanceFinding> Findings);
+    IReadOnlyList<ProjectAcceptanceFinding> Findings,
+    string Execution = "readonly");
 
 public sealed record ProjectAcceptanceCategoryResult(
     string Key,
@@ -34,7 +37,9 @@ public sealed record ProjectAcceptanceCategoryResult(
     int Passed,
     int Warnings,
     int Failed,
-    IReadOnlyList<ProjectAcceptanceCheckResult> Checks);
+    IReadOnlyList<ProjectAcceptanceCheckResult> Checks,
+    int NotExecuted = 0,
+    int NotApplicable = 0);
 
 public sealed record ProjectAcceptanceSummary(
     string Status,
@@ -45,7 +50,43 @@ public sealed record ProjectAcceptanceSummary(
     int Warnings,
     int Failed,
     int Errors,
-    int WarningFindings);
+    int WarningFindings,
+    int NotExecuted = 0,
+    int NotApplicable = 0,
+    int DeviceActions = 0,
+    int DeviceActionsPassed = 0,
+    int DeviceActionsFailed = 0,
+    int DeviceActionsNotExecuted = 0,
+    int DeviceActionsNotApplicable = 0);
+
+/// <summary>验收结果与软件版本、配置版本及指纹绑定，供客户交付材料核对。</summary>
+public sealed record ProjectAcceptanceBinding(
+    string SoftwareVersion,
+    string ConfigVersion,
+    string ConfigContentHash,
+    string ConfigHash,
+    string SnapshotHash,
+    string DataHash,
+    string ResultHash);
+
+/// <summary>设备动作测试项（写入测试等）：独立授权、现场条件确认后记录，未执行不得判为通过。</summary>
+public sealed record ProjectAcceptanceDeviceAction(
+    string PlanKey,
+    string Kind,
+    string Name,
+    string TargetType,
+    string? TargetId,
+    string? TargetName,
+    string Status,
+    string Detail,
+    string? RecordId,
+    string? AuthorizationId,
+    string? AuthorizedBy,
+    string? SiteConfirmedBy,
+    long? CheckedTs,
+    string? CheckedBy,
+    string? ProductVersion,
+    string? ConfigVersion);
 
 public sealed record ProjectAcceptanceReport(
     string Id,
@@ -65,7 +106,11 @@ public sealed record ProjectAcceptanceReport(
     ProjectAcceptanceSummary Summary,
     IReadOnlyList<ProjectAcceptanceCategoryResult> Categories,
     IReadOnlyList<string> RecheckedRuleKeys,
-    string? PreviousReportId);
+    string? PreviousReportId,
+    string Phase = "fat",
+    string ConfigContentHash = "",
+    ProjectAcceptanceBinding? Binding = null,
+    IReadOnlyList<ProjectAcceptanceDeviceAction>? DeviceActions = null);
 
 public sealed record ProjectAcceptanceReportSummary(
     string Id,
@@ -86,7 +131,11 @@ public sealed record ProjectAcceptanceReportSummary(
     int Errors,
     int WarningFindings,
     string? PreviousReportId,
-    IReadOnlyList<string> RecheckedRuleKeys);
+    IReadOnlyList<string> RecheckedRuleKeys,
+    string Phase = "fat",
+    int NotExecuted = 0,
+    int NotApplicable = 0,
+    int DeviceActionsPending = 0);
 
 public sealed record ProjectAcceptanceFindingDelta(
     string Key,
@@ -149,7 +198,46 @@ public sealed record ProjectAcceptanceWriteTestReport(
     double? ReadBack,
     string Message,
     long DurationMs,
-    string Source);
+    string Source,
+    string ConfigVersion = "",
+    string ConfigContentHash = "",
+    string? AuthorizationId = null,
+    string? AuthorizedBy = null,
+    bool SiteConditionsConfirmed = false,
+    string? SiteConfirmedBy = null,
+    string? SiteConditionNote = null);
+
+/// <summary>设备动作（如写入测试）的独立授权记录：一次授权仅供一次执行，过期或已使用即失效。</summary>
+public sealed record ProjectAcceptanceDeviceActionAuthorization(
+    string Id,
+    string Kind,
+    string TargetType,
+    string TargetId,
+    string TargetName,
+    string RequestedBy,
+    string AuthorizedBy,
+    string Reason,
+    long CreatedTs,
+    long ExpiresTs,
+    string Status,
+    long? ConsumedTs = null,
+    string? ConsumedBy = null,
+    string? ConsumedByRecordId = null);
+
+/// <summary>设备动作执行前必须由现场人员确认的条件清单。</summary>
+public sealed record ProjectAcceptanceSiteConditions(
+    bool FieldPersonnelPresent,
+    bool EquipmentInSafeState,
+    bool SiteConditionsChecked,
+    string ConfirmedBy,
+    string? Note = null);
+
+public sealed class ProjectAcceptanceDeviceActionAuthorizationStored
+{
+    public int Schema { get; set; } = 1;
+    public ProjectAcceptanceDeviceActionAuthorization Authorization { get; set; } = new(
+        "", "", "", "", "", "", "", "", 0, 0, "active");
+}
 
 // 归档文件外壳：快照只随归档保存，不下发到界面列表。
 public sealed class ProjectAcceptanceStoredReport
@@ -174,13 +262,124 @@ public sealed class ProjectAcceptanceSnapshot
     public string ProjectName { get; set; } = "";
     public string ServerVersion { get; set; } = "";
     public string ConfigVersion { get; set; } = "";
+    public string ConfigContentHash { get; set; } = "";
     public ProjectAcceptanceConfigSnapshot Config { get; set; } = new();
     public ProjectAcceptanceRuntimeSnapshot Runtime { get; set; } = new();
+    public ProjectAcceptanceRealtimeSnapshot Realtime { get; set; } = new();
+    public ProjectAcceptanceAlarmSnapshot Alarms { get; set; } = new();
     public ProjectAcceptanceHistorySnapshot History { get; set; } = new();
     public ProjectAcceptanceBackupSnapshot Backup { get; set; } = new();
     public ProjectAcceptanceGatewaySnapshot Gateways { get; set; } = new();
+    public ProjectAcceptanceHaSnapshot Ha { get; set; } = new();
+    public ProjectAcceptanceDatabaseSnapshot Database { get; set; } = new();
+    public ProjectAcceptanceAuditSnapshot Audit { get; set; } = new();
     public ProjectAcceptanceSystemSnapshot System { get; set; } = new();
     public ProjectAcceptanceVersionSnapshot Versions { get; set; } = new();
+}
+
+public sealed class ProjectAcceptanceRealtimeSnapshot
+{
+    public List<AcceptanceTagSample> Tags { get; set; } = [];
+}
+
+public sealed class AcceptanceTagSample
+{
+    public int TagId { get; set; }
+    public bool HasValue { get; set; }
+    public string Quality { get; set; } = "";
+    public double Value { get; set; }
+    public long Ts { get; set; }
+    public bool Simulated { get; set; }
+    public bool Stale { get; set; }
+    public long StaleAfterMs { get; set; }
+}
+
+public sealed class ProjectAcceptanceAlarmSnapshot
+{
+    public int TotalRules { get; set; }
+    public int EnabledRules { get; set; }
+    public int EventsTotal { get; set; }
+    public int EventsActive { get; set; }
+    public int EventsUnacked { get; set; }
+    public int EventsAcked { get; set; }
+    public int EventsRecovered { get; set; }
+    public List<AcceptanceAlarmEvent> RecentEvents { get; set; } = [];
+}
+
+public sealed class AcceptanceAlarmEvent
+{
+    public int Id { get; set; }
+    public int? RuleId { get; set; }
+    public int? TagId { get; set; }
+    public string? TagName { get; set; }
+    public string Level { get; set; } = "";
+    public string Message { get; set; } = "";
+    public long StartTs { get; set; }
+    public long? EndTs { get; set; }
+    public long? AckTs { get; set; }
+    public string? AckUser { get; set; }
+    public int ResponseTimeSec { get; set; }
+    public bool Simulated { get; set; }
+    public bool Shelved { get; set; }
+    public bool Suppressed { get; set; }
+}
+
+public sealed class ProjectAcceptanceHaSnapshot
+{
+    public bool Enabled { get; set; }
+    public string NodeId { get; set; } = "standalone";
+    public string Role { get; set; } = "Standalone";
+    public long Term { get; set; }
+    public long Generation { get; set; }
+    public string? Witness { get; set; }
+    public string? WitnessError { get; set; }
+    public bool AutoFailover { get; set; }
+    public string? ReplicationError { get; set; }
+    public long HistoryRowsBehind { get; set; }
+    public long RuntimeRowsBehind { get; set; }
+    public long? ConfigAgeMs { get; set; }
+    public long? HistoryAgeMs { get; set; }
+    public long? RuntimeAgeMs { get; set; }
+    public long Switchovers { get; set; }
+    public bool Qualified { get; set; }
+    public string QualificationState { get; set; } = "";
+    public string QualificationReason { get; set; } = "";
+    public bool ControlAllowed { get; set; } = true;
+    public bool Primary { get; set; } = true;
+    public bool RuntimeSessionsTrusted { get; set; } = true;
+    public string ControlReason { get; set; } = "";
+    public int TakeoverCount { get; set; }
+    public long? LastTakeoverTs { get; set; }
+    public string? LastTakeoverReason { get; set; }
+}
+
+public sealed class ProjectAcceptanceDatabaseSnapshot
+{
+    public long ConfigDbBytes { get; set; }
+    public long RuntimeDbBytes { get; set; }
+    public long HistoryDbBytes { get; set; }
+    public long TotalBytes { get; set; }
+    public string DataDiskRoot { get; set; } = "";
+    public long DataDiskTotalBytes { get; set; }
+    public long DataDiskFreeBytes { get; set; }
+    public string HistoryDiskRoot { get; set; } = "";
+    public long HistoryDiskTotalBytes { get; set; }
+    public long HistoryDiskFreeBytes { get; set; }
+    public double DiskFreeWarnGb { get; set; }
+    public double HistorySizeWarnGb { get; set; }
+}
+
+public sealed class ProjectAcceptanceAuditSnapshot
+{
+    public bool Available { get; set; }
+    public int ConsecutiveFailures { get; set; }
+    public string? LastError { get; set; }
+    public long LastSuccessTs { get; set; }
+    public long LastFailureTs { get; set; }
+    public int PendingCount { get; set; }
+    public long OldestPendingTs { get; set; }
+    public int DeadLetterCount { get; set; }
+    public int RecentControlLogs { get; set; }
 }
 
 public sealed class ProjectAcceptanceConfigSnapshot
@@ -494,6 +693,11 @@ public sealed class ProjectAcceptanceHistorySnapshot
     public long PendingSpoolRecords { get; set; }
     public long PendingSpoolBytes { get; set; }
     public long LostRecords { get; set; }
+    public long ActualLostSamples { get; set; }
+    public long DiagnosticEvents { get; set; }
+    public int EstimatedRangeWindows { get; set; }
+    public int RecoveryPendingWindows { get; set; }
+    public int RecoveryCompletedWindows { get; set; }
     public long DbWriteFailures { get; set; }
     public long SpoolWriteFailures { get; set; }
     public long SpoolDroppedBatches { get; set; }
@@ -508,6 +712,13 @@ public sealed class ProjectAcceptanceHistorySnapshot
     public int QuarantineRecords { get; set; }
     public int QuarantinePending { get; set; }
     public List<AcceptanceHistoryLossWindow> LossWindows { get; set; } = [];
+    public bool QueryProbePerformed { get; set; }
+    public bool QueryProbeOk { get; set; }
+    public long QueryProbeMs { get; set; }
+    public int QueryProbeTagId { get; set; }
+    public int QueryProbePoints { get; set; }
+    public string? QueryProbeError { get; set; }
+    public double QueryTimeoutSeconds { get; set; }
 }
 
 public sealed class AcceptanceHistoryLossWindow
@@ -518,6 +729,12 @@ public sealed class AcceptanceHistoryLossWindow
     public long To { get; set; }
     public string? Detail { get; set; }
     public long? Count { get; set; }
+    public int? DeviceId { get; set; }
+    public string? EventId { get; set; }
+    public string RangeConfidence { get; set; } = nameof(HistoryGapRangeConfidence.Exact);
+    public string RecoveryStatus { get; set; } = nameof(HistoryGapRecoveryStatus.None);
+    public long? EventCount { get; set; }
+    public long? RecoveredTs { get; set; }
 }
 
 public sealed class ProjectAcceptanceBackupSnapshot

@@ -65,6 +65,12 @@ public sealed class ScreenNode
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? StyleClass { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? HideOn { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<ScreenBinding>? Bindings { get; set; }
+    // template：实例文字参数（模板内 ${Key} 的替换值，如 DeviceId、MotorName）。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? Params { get; set; }
+    // 分辨率适配：锚点（0 左/上、0.5 中、1 右/下）与缩放规则（stretch/proportional/fixed）。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? AnchorX { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? AnchorY { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ScaleRule { get; set; }
     // 仅模板内部图元：输入测点占位符（实例化时由 Bindings 解析为 TagId）。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Bind { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? AlarmBind { get; set; }
@@ -168,6 +174,37 @@ public static class ScreenExpander
 {
     public const string Separator = "--";
     private static readonly JsonSerializerOptions CloneOptions = new(JsonSerializerDefaults.Web);
+    private static readonly Regex TextParamPattern = new(@"\$\{([A-Za-z][A-Za-z0-9_-]{0,63})\}", RegexOptions.Compiled);
+    private static readonly HashSet<string> BuiltinTextVars = new(StringComparer.Ordinal) { "date", "time" };
+
+    // 模板文字参数：节点文字与多语言文字里的 ${Key}（内置 date/time 除外）。
+    public static List<string> TextParamKeys(IEnumerable<ScreenNode>? nodes)
+    {
+        var keys = new List<string>();
+        if (nodes is null) return keys;
+        void Scan(string? text)
+        {
+            if (string.IsNullOrEmpty(text) || !text.Contains("${", StringComparison.Ordinal)) return;
+            foreach (Match match in TextParamPattern.Matches(text))
+            {
+                var key = match.Groups[1].Value;
+                if (!BuiltinTextVars.Contains(key) && !keys.Contains(key)) keys.Add(key);
+            }
+        }
+        foreach (var node in nodes)
+        {
+            if (node is null) continue;
+            Scan(node.Text);
+            if (node.Texts is not null) foreach (var value in node.Texts.Values) Scan(value);
+        }
+        return keys;
+    }
+
+    public static string SubstituteTextParams(string? text, IReadOnlyDictionary<string, string>? parameters)
+    {
+        if (string.IsNullOrEmpty(text) || parameters is null || parameters.Count == 0 || !text.Contains("${", StringComparison.Ordinal)) return text ?? "";
+        return TextParamPattern.Replace(text, match => parameters.TryGetValue(match.Groups[1].Value, out var value) && !string.IsNullOrEmpty(value) ? value : match.Value);
+    }
 
     // 模板内部图元只携带运行时字段；JSON 往返保证集合与嵌套对象深拷贝，新增字段默认跟随，不再逐项手抄。
     private static ScreenNode CloneRuntimeFields(ScreenNode inner) =>
@@ -206,6 +243,14 @@ public static class ScreenExpander
                 copy.AlarmBind = null;
                 copy.TagBinds = null;
                 copy.AnimationBind = null;
+                // 实例文字参数替换模板内 ${Key}；未提供的参数与画面变量/内置变量保持原样。
+                if (node.Params is { Count: > 0 } textParams)
+                {
+                    copy.Text = SubstituteTextParams(copy.Text, textParams);
+                    if (copy.Texts is not null)
+                        foreach (var key in copy.Texts.Keys.ToList()) copy.Texts[key] = SubstituteTextParams(copy.Texts[key], textParams);
+                }
+                copy.Params = null;
                 // 占位符按实例绑定解析成具体测点。
                 copy.TagId = inner.Bind is not null ? Resolve(inner.Bind) : null;
                 copy.AlarmTagId = inner.AlarmBind is not null ? Resolve(inner.AlarmBind) : null;
@@ -242,6 +287,8 @@ public static class ScreenExpander
             var bound = (node.Bindings ?? []).Where(x => x.TagId is not null).Select(x => x.Key).ToHashSet();
             var missing = template.Placeholders.Where(p => !bound.Contains(p)).ToList();
             if (missing.Count > 0) yield return new(node.Id, $"模板占位符未绑定：{string.Join("、", missing)}") { Category = ScreenIssueCategories.MissingBinding };
+            var missingText = TextParamKeys(template.Nodes).Where(p => string.IsNullOrWhiteSpace(node.Params?.GetValueOrDefault(p))).ToList();
+            if (missingText.Count > 0) yield return new(node.Id, $"模板文字参数未填写：{string.Join("、", missingText)}") { Category = ScreenIssueCategories.MissingBinding };
         }
     }
 }
@@ -480,7 +527,11 @@ public static partial class ScreenValidator
                 if (node.Bindings is { Count: > 100 } || node.Bindings?.Any(b => b is null || !KeyPattern().IsMatch(b.Key ?? "")) == true
                     || node.Bindings is { } bindings && bindings.Select(b => b?.Key).Distinct().Count() != bindings.Count) Add(id, "模板绑定无效或占位符重复");
                 foreach (var b in node.Bindings ?? []) if (b?.TagId is int bt && (bt <= 0 || tags is not null && !tags.ContainsKey(bt))) Add(id, $"占位符 {b.Key} 绑定的测点不存在", ScreenIssueCategories.MissingBinding);
+                if (node.Params is { } prms && (prms.Count > 32 || prms.Any(x => !KeyPattern().IsMatch(x.Key) || x.Value is null || x.Value.Length > 200))) Add(id, "模板文字参数无效");
             }
+            if (node.AnchorX is double anchorX && anchorX is not (0 or 0.5 or 1)) Add(id, "横向锚点必须为 0、0.5 或 1");
+            if (node.AnchorY is double anchorY && anchorY is not (0 or 0.5 or 1)) Add(id, "纵向锚点必须为 0、0.5 或 1");
+            if (node.ScaleRule is { } scaleRule && scaleRule is not ("stretch" or "proportional" or "fixed")) Add(id, "缩放规则不支持");
             if (node.Texts is { } texts && (texts.Count > 10 || texts.Any(x => x.Key.Length is 0 or > 10 || x.Value is null || x.Value.Length > 500))) Add(id, "多语言文字无效");
             if (!templateDocument && (node.Bind is not null || node.AlarmBind is not null || node.Action?.Bind is not null)) Add(id, "占位符只能用于图库模板");
             if (templateDocument && (node.TagId is not null || node.AlarmTagId is not null || node.Action?.TagId is not null)) Add(id, "模板内请使用占位符而不是具体测点");

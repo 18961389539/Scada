@@ -9,6 +9,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Data;
+using Scada.Engine.Acquisition;
 using Scada.Server.Auth;
 using Scada.Server.Services;
 
@@ -58,6 +59,12 @@ public static class CollectorDiagnosticEndpoints
                 ? Results.Accepted(value: new { message = "已请求重连，将在当前采集及排队命令结束后执行" })
                 : ApiProblem.Conflict(reconnect.Message);
         })).RequireControlSession();
+
+        // 采集负载预测：站点总览与单设备预测。只读配置与最近诊断，不主动触碰现场设备。
+        var forecast = app.MapGroup("/api/acquisition/load-forecast").RequireAuthorization(AccessPolicies.View);
+        forecast.MapGet("", (AcquisitionLoadForecastService service) => Results.Ok(service.GetOverview()));
+        forecast.MapGet("/{deviceId:int}", (int deviceId, AcquisitionLoadForecastService service) =>
+            service.GetDevice(deviceId) is { } result ? Results.Ok(result) : Results.NotFound());
     }
     private static int? ActiveGatewayId(HttpContext http, Device device) =>
         (http.RequestServices.GetService<IDeviceAcquisitionPaths>() ?? PrimaryDeviceAcquisitionPaths.Instance).Resolve(device).GatewayId;

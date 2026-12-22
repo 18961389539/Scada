@@ -107,8 +107,9 @@ export type NullableNodeField =
   | 'source' | 'target' | 'commands' | 'releaseValue' | 'pulseMs' | 'maxHoldMs' | 'resetMode'
   | 'silenceMinutes' | 'recipeTemplateId' | 'fontSize' | 'align' | 'opacity' | 'borderWidth' | 'radius'
   | 'groupId' | 'gaugeBands' | 'setpoint' | 'tableColumns' | 'chartOptions'
+  | 'params' | 'anchorX' | 'anchorY' | 'scaleRule'
 export type EmptyCollectionField = 'bindings' | 'tags' | 'tagBinds' | 'gaugeBands' | 'tableColumns' | 'hideOn'
-export type EmptyObjectField = 'texts' | 'chartOptions'
+export type EmptyObjectField = 'texts' | 'chartOptions' | 'params'
 export type FalseyNodeFlag = 'wrap' | 'autoFit' | 'bold' | 'locked' | 'hidden'
 
 export const NULLABLE_NODE_FIELDS: readonly NullableNodeField[] = [
@@ -116,8 +117,8 @@ export const NULLABLE_NODE_FIELDS: readonly NullableNodeField[] = [
   'animationBind', 'windowSec', 'lineId', 'animation', 'ownerId', 'points', 'states', 'source', 'target',
   'commands', 'releaseValue', 'pulseMs', 'maxHoldMs', 'resetMode', 'silenceMinutes', 'recipeTemplateId',
   'fontSize', 'align', 'opacity', 'borderWidth', 'radius', 'groupId', 'gaugeBands', 'setpoint',
-  'tableColumns', 'chartOptions'
+  'tableColumns', 'chartOptions', 'params', 'anchorX', 'anchorY', 'scaleRule'
 ]
 export const EMPTY_COLLECTION_FIELDS: readonly EmptyCollectionField[] = ['bindings', 'tags', 'tagBinds', 'gaugeBands', 'tableColumns', 'hideOn']
-export const EMPTY_OBJECT_FIELDS: readonly EmptyObjectField[] = ['texts', 'chartOptions']
+export const EMPTY_OBJECT_FIELDS: readonly EmptyObjectField[] = ['texts', 'chartOptions', 'params']
 export const FALSEY_NODE_FLAGS: readonly FalseyNodeFlag[] = ['wrap', 'autoFit', 'bold', 'locked', 'hidden']

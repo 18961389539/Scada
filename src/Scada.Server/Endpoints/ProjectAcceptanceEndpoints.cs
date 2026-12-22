@@ -14,9 +14,21 @@ namespace Scada.Server.Endpoints;
 
 public sealed record ProjectAcceptanceRecheckRequest(IReadOnlyList<string>? RuleKeys);
 
-public sealed record ProjectAcceptanceWriteTestRequest(int TagId, double Value, bool Confirm);
+public sealed record ProjectAcceptanceWriteTestRequest(
+    int TagId,
+    double Value,
+    bool Confirm,
+    string? AuthorizationId = null,
+    ProjectAcceptanceSiteConditions? SiteConditions = null);
 
-/// <summary>项目交付前自动验收：全部只读检查，写入测试独立入口。</summary>
+public sealed record ProjectAcceptanceAuthorizationRequest(
+    string Kind,
+    int? TagId,
+    string AuthorizedBy,
+    string? Reason = null,
+    int? ValidMinutes = null);
+
+/// <summary>项目交付验收中心：只读检查一键执行，设备动作测试经独立授权与现场条件确认，支持客户交付材料导出。</summary>
 public static class ProjectAcceptanceEndpoints
 {
     public static void MapProjectAcceptanceEndpoints(this IEndpointRouteBuilder app)
@@ -24,13 +36,18 @@ public static class ProjectAcceptanceEndpoints
         var group = app.MapGroup("/api/project-acceptance").AddEndpointFilter<AuditFailuresFilter>()
             .RequireAuthorization(AccessPolicies.View);
 
-        group.MapPost("/runs", async (HttpContext http, ProjectAcceptanceService service,
+        group.MapPost("/runs", async (string? phase, HttpContext http, ProjectAcceptanceService service,
             IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
             var user = http.User.GetUserName();
-            var report = await service.RunAsync(user, ct);
-            await RecordAsync(runtimeFactory, http, "执行项目验收", new { report.Id, report.Summary.Status, report.Summary.Failed, report.SnapshotHash }, ct);
-            return Results.Ok(report);
+            try
+            {
+                var report = await service.RunAsync(user, ct, phase);
+                await RecordAsync(runtimeFactory, http, "执行项目验收",
+                    new { report.Id, report.Phase, report.Summary.Status, report.Summary.Failed, report.Summary.NotExecuted, report.SnapshotHash }, ct);
+                return Results.Ok(report);
+            }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
         }).MarkConfigurationWrite().Produces<ProjectAcceptanceReport>();
 
         group.MapPost("/reports/{id}/recheck", async (string id, ProjectAcceptanceRecheckRequest? request, HttpContext http,
@@ -86,9 +103,63 @@ public static class ProjectAcceptanceEndpoints
             Results.Ok(await service.ListWriteTestsAsync(limit ?? 20)))
             .Produces<List<ProjectAcceptanceWriteTestReport>>();
 
-        // 独立设备写入测试：需要控制权限 + 控制会话；默认只读验收不会调用这里。
+        group.MapGet("/device-action-authorizations", async (int? limit, ProjectAcceptanceService service) =>
+            Results.Ok(await service.ListAuthorizationsAsync(limit ?? 50)))
+            .Produces<List<ProjectAcceptanceDeviceActionAuthorization>>();
+
+        // 面向客户的交付材料：FAT/SAT 报告、测点检查清单、报警测试记录、设备通信报告、系统性能报告、未解决问题清单。
+        group.MapGet("/reports/{id}/delivery", async (string id, string? format, string? doc, HttpContext http,
+            ProjectAcceptanceService service, IOptions<ScadaSettings> options,
+            IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
+        {
+            var pdf = string.Equals(format, "pdf", StringComparison.OrdinalIgnoreCase);
+            if (!pdf && !string.Equals(format ?? "xlsx", "xlsx", StringComparison.OrdinalIgnoreCase))
+                return EndpointHelpers.BadRequest("导出格式须为 xlsx 或 pdf");
+            string normalizedDoc;
+            try { normalizedDoc = ProjectAcceptanceDelivery.NormalizeDocument(doc); }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
+            var stored = await service.GetStoredAsync(id, ct);
+            if (stored is null) return Results.NotFound();
+            var package = ProjectAcceptanceDelivery.Build(stored.Report, stored.Snapshot);
+            var bytes = pdf
+                ? ProjectAcceptanceDeliveryExport.Pdf(package, normalizedDoc, options.Value.ReportFontPath)
+                : ProjectAcceptanceDeliveryExport.Xlsx(package, normalizedDoc);
+            await RecordAsync(runtimeFactory, http, "导出项目验收交付材料",
+                new { reportId = stored.Report.Id, doc = normalizedDoc, format = pdf ? "pdf" : "xlsx" }, ct);
+            var name = $"project-acceptance-{stored.Report.Id}-{normalizedDoc}";
+            return pdf
+                ? Results.File(bytes, "application/pdf", name + ".pdf")
+                : Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name + ".xlsx");
+        }).Produces<byte[]>(StatusCodes.Status200OK, "application/pdf",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+
+        // 涉及设备动作的测试：需要控制权限 + 控制会话；默认只读验收不会调用这里。
         var controlGroup = app.MapGroup("/api/project-acceptance").AddEndpointFilter<AuditFailuresFilter>()
             .RequireAuthorization(AccessPolicies.Control);
+
+        controlGroup.MapPost("/device-action-authorizations", async (ProjectAcceptanceAuthorizationRequest request,
+            HttpContext http, ProjectAcceptanceService service, IDbContextFactory<RuntimeDbContext> runtimeFactory,
+            CancellationToken ct) =>
+        {
+            if (request.TagId is not int tagId)
+                return EndpointHelpers.BadRequest("写入测试授权必须指定测点编号");
+            if (!(await http.GetAccessAsync()).CanTag(Permission.Control, tagId))
+            {
+                var action = $"项目验收设备动作授权：测点 #{tagId}";
+                return await Audit.ForbidAsync(http, action, "无该测点区域的控制权限", "Tag", tagId);
+            }
+            try
+            {
+                var authorization = await service.IssueAuthorizationAsync(request.Kind, tagId,
+                    http.User.GetUserName(), request.AuthorizedBy, request.Reason, request.ValidMinutes, ct);
+                await RecordAsync(runtimeFactory, http, "签发设备动作测试授权",
+                    new { authorization.Id, authorization.Kind, authorization.TargetId, authorization.AuthorizedBy, authorization.ExpiresTs }, ct);
+                return Results.Ok(authorization);
+            }
+            catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
+        }).RequireControlSession().Produces<ProjectAcceptanceDeviceActionAuthorization>();
+
         controlGroup.MapPost("/write-tests", async (ProjectAcceptanceWriteTestRequest request, HttpContext http,
             ProjectAcceptanceService service, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -101,8 +172,10 @@ public static class ProjectAcceptanceEndpoints
             try
             {
                 var actor = new ControlActor(http.User.GetUserId(), http.User.GetUserName());
-                var report = await service.RunWriteTestAsync(request.TagId, request.Value, request.Confirm, actor, ct);
-                await RecordAsync(runtimeFactory, http, "执行验收写入测试", new { report.Id, report.TagId, report.Success, report.Message }, ct);
+                var report = await service.RunWriteTestAsync(request.TagId, request.Value, request.Confirm, actor,
+                    request.AuthorizationId, request.SiteConditions, ct);
+                await RecordAsync(runtimeFactory, http, "执行验收写入测试",
+                    new { report.Id, report.TagId, report.Success, report.Message, report.AuthorizationId, report.AuthorizedBy, report.ConfigVersion }, ct);
                 return Results.Ok(report);
             }
             catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }

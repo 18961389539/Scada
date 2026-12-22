@@ -48,6 +48,8 @@ public class RuntimeDbContext : DbContext
     public DbSet<TraceabilityPendingScan> TraceabilityPendingScans => Set<TraceabilityPendingScan>();
     public DbSet<TraceabilityScanEvent> TraceabilityScanEvents => Set<TraceabilityScanEvent>();
     public DbSet<TraceabilityManualRecord> TraceabilityManualRecords => Set<TraceabilityManualRecord>();
+    public DbSet<TraceabilityMaterialLot> TraceabilityMaterialLots => Set<TraceabilityMaterialLot>();
+    public DbSet<TraceabilityMaterialBinding> TraceabilityMaterialBindings => Set<TraceabilityMaterialBinding>();
     public DbSet<RecipeDownload> RecipeDownloads => Set<RecipeDownload>();
     public DbSet<RecipeDownloadVerification> RecipeDownloadVerifications => Set<RecipeDownloadVerification>();
     public DbSet<ReportRun> ReportRuns => Set<ReportRun>();

@@ -64,8 +64,120 @@ public partial class SqliteHistoryBackend
 
     public async Task CleanupRetentionAsync(CancellationToken cancellationToken)
     {
-        CleanupRawHistory();
-        await CleanupAggregatesAsync(cancellationToken);
+        await CleanupRetentionWithReportAsync(cancellationToken);
+    }
+
+    public async Task<HistoryRetentionCleanupResult?> CleanupRetentionWithReportAsync(CancellationToken cancellationToken)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var complete = true;
+        var failed = new List<string>();
+        var deferred = new List<string>();
+        var rawFiles = 0;
+        long rawBytes = 0, rawSamples = 0;
+
+        CleanupRawHistory(started, deferred, failed, ref complete, ref rawFiles, ref rawBytes, ref rawSamples);
+        var (agg5, aggHour) = await CleanupAggregatesAsync(started, failed, cancellationToken, () => complete = false);
+        return new HistoryRetentionCleanupResult(
+            started,
+            DateTimeOffset.UtcNow,
+            CutoffMonthLabel(started),
+            rawFiles,
+            rawBytes,
+            rawSamples,
+            agg5,
+            aggHour,
+            deferred,
+            failed,
+            complete);
+    }
+
+    public async Task<HistoryRetentionPreview?> PreviewRetentionAsync(CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var complete = true;
+        var rawFiles = new List<string>();
+        long rawBytes = 0, rawSamples = 0;
+        var deferred = new List<string>();
+        var pendingWindows = 0;
+        var rawCutoff = RawRetentionCutoff(now);
+
+        if (Directory.Exists(HistoryRoot))
+        {
+            foreach (var file in Directory.EnumerateFiles(HistoryRoot, "raw_*.db").Order(StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TryParseRawShard(file, out var year, out var month)) continue;
+                if (!IsBeforeCutoff(year, month, rawCutoff)) continue;
+                if (_settings.AggregationEnabled && Role.IsActive)
+                {
+                    try
+                    {
+                        using var db = _factory.CreateRaw(year, month);
+                        var pending = db.PendingAggregations.Count(x => x.WindowMs == PendingAggregation.FiveMinuteMs);
+                        if (pending > 0)
+                        {
+                            deferred.Add(Path.GetFileName(file));
+                            pendingWindows += pending;
+                            continue;
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(ex, "预演读取原始历史库 {File} 待聚合窗口失败", file);
+                        complete = false;
+                    }
+                }
+                var name = Path.GetFileName(file);
+                rawFiles.Add(name);
+                rawBytes += FileBytesWithJournal(file);
+                var count = CountRawSamples(file);
+                if (count is null) complete = false;
+                else rawSamples += count.Value;
+            }
+        }
+
+        long agg5 = 0, aggHour = 0;
+        var scanned = 0;
+        if (Directory.Exists(HistoryRoot))
+        {
+            var (cutoff5, hourCutoff) = AggregateCutoffsFor(now);
+            var guard = _settings.AggregationEnabled && Role.IsActive ? 1 : 0;
+            foreach (var file in Directory.EnumerateFiles(HistoryRoot, "agg_*.db").Order(StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!TryParseAggregateShard(file, out var year)) continue;
+                scanned++;
+                try
+                {
+                    await using var db = _factory.CreateAggregate(year);
+                    agg5 += await CountAgg5ToDeleteAsync(db, cutoff5, guard, cancellationToken);
+                    if (hourCutoff is { } hour) aggHour += await CountAggHourToDeleteAsync(db, hour, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "预演统计聚合库 {File} 删除量失败", file);
+                    complete = false;
+                }
+            }
+        }
+
+        return new HistoryRetentionPreview(
+            now,
+            Math.Max(1, _settings.HistoryRetentionMonths),
+            Math.Max(1, _settings.Agg5MinRetentionDays),
+            Math.Max(0, _settings.AggHourRetentionDays),
+            $"{rawCutoff.Year:0000}-{rawCutoff.Month:00}",
+            rawFiles,
+            rawFiles.Count,
+            rawBytes,
+            rawSamples,
+            deferred,
+            pendingWindows,
+            agg5,
+            aggHour,
+            scanned,
+            complete);
     }
 
     public async Task<IReadOnlyList<string>> PackBackupAsync(string stagingHistoryDirectory, CancellationToken cancellationToken)
@@ -205,62 +317,115 @@ public partial class SqliteHistoryBackend
         return false;
     }
 
-    private void CleanupRawHistory()
+    private (int Year, int Month) RawRetentionCutoff(DateTimeOffset now) =>
+        RawRetentionCutoff(now, _settings.HistoryRetentionMonths);
+
+    private static (int Year, int Month) RawRetentionCutoff(DateTimeOffset now, int retentionMonths)
+    {
+        var cutoff = now.UtcDateTime.AddMonths(-Math.Max(retentionMonths, 1));
+        return (cutoff.Year, cutoff.Month);
+    }
+
+    private static bool IsBeforeCutoff(int year, int month, (int Year, int Month) cutoff) =>
+        year < cutoff.Year || (year == cutoff.Year && month < cutoff.Month);
+
+    private static bool TryParseRawShard(string file, out int year, out int month)
+    {
+        year = 0; month = 0;
+        var name = Path.GetFileNameWithoutExtension(file);
+        var parts = name.Split('_');
+        return parts.Length == 2 && parts[1].Length == 6 &&
+               int.TryParse(parts[1][..4], out year) &&
+               int.TryParse(parts[1][4..], out month) &&
+               month is >= 1 and <= 12;
+    }
+
+    private static bool TryParseAggregateShard(string file, out int year)
+    {
+        year = 0;
+        var name = Path.GetFileNameWithoutExtension(file);
+        var parts = name.Split('_');
+        return parts.Length == 2 && int.TryParse(parts[1], out year);
+    }
+
+    private (long Cutoff5, long? HourCutoff) AggregateCutoffsFor(DateTimeOffset now)
+    {
+        var cutoff = now.AddDays(-Math.Max(_settings.Agg5MinRetentionDays, 1)).ToUnixTimeMilliseconds();
+        cutoff -= cutoff % PendingAggregation.HourMs;
+        var hourCutoff = _settings.AggHourRetentionDays > 0
+            ? now.AddDays(-_settings.AggHourRetentionDays).ToUnixTimeMilliseconds() : (long?)null;
+        return (cutoff, hourCutoff);
+    }
+
+    private string CutoffMonthLabel(DateTimeOffset now)
+    {
+        var cutoff = RawRetentionCutoff(now);
+        return $"{cutoff.Year:0000}-{cutoff.Month:00}";
+    }
+
+    private void CleanupRawHistory(DateTimeOffset now, List<string> deferred, List<string> failed, ref bool complete,
+        ref int filesDeleted, ref long bytesDeleted, ref long samplesDeleted)
     {
         if (!Directory.Exists(HistoryRoot)) return;
-        var cutoff = DateTime.UtcNow.AddMonths(-Math.Max(_settings.HistoryRetentionMonths, 1));
+        var cutoff = RawRetentionCutoff(now);
         foreach (var file in Directory.EnumerateFiles(HistoryRoot, "raw_*.db"))
         {
-            var name = Path.GetFileNameWithoutExtension(file);
-            var parts = name.Split('_');
-            if (parts.Length != 2 || parts[1].Length != 6 ||
-                !int.TryParse(parts[1][..4], out var year) ||
-                !int.TryParse(parts[1][4..], out var month))
+            if (!TryParseRawShard(file, out var year, out var month)) continue;
+            if (!IsBeforeCutoff(year, month, cutoff)) continue;
+            var name = Path.GetFileName(file);
+            if (_settings.AggregationEnabled && Role.IsActive)
             {
-                continue;
-            }
-
-            if (year < cutoff.Year || (year == cutoff.Year && month < cutoff.Month))
-            {
-                if (_settings.AggregationEnabled && Role.IsActive)
+                try
                 {
                     using var db = _factory.CreateRaw(year, month);
                     if (db.PendingAggregations.Any(x => x.WindowMs == PendingAggregation.FiveMinuteMs))
                     {
                         _logger.LogWarning("原始历史库 {File} 尚有待聚合窗口，暂缓保留清理", file);
+                        deferred.Add(name);
                         continue;
                     }
                 }
-                _factory.ReleaseFile(file);
-                if (TryDelete(file))
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    TryDelete(file + "-wal");
-                    TryDelete(file + "-shm");
+                    _logger.LogWarning(ex, "保留清理检查原始历史库 {File} 待聚合窗口失败，本轮跳过", file);
+                    failed.Add(name);
+                    complete = false;
+                    continue;
                 }
+            }
+            var bytes = FileBytesWithJournal(file);
+            var samples = CountRawSamples(file);
+            if (samples is null) complete = false;
+            _factory.ReleaseFile(file);
+            if (TryDelete(file))
+            {
+                TryDelete(file + "-wal");
+                TryDelete(file + "-shm");
+                filesDeleted++;
+                bytesDeleted += bytes;
+                samplesDeleted += samples ?? 0;
+            }
+            else
+            {
+                failed.Add(name);
+                complete = false;
             }
         }
     }
 
-    private async Task CleanupAggregatesAsync(CancellationToken cancellationToken)
+    private async Task<(long Agg5, long AggHour)> CleanupAggregatesAsync(
+        DateTimeOffset now, List<string> failed, CancellationToken cancellationToken, Action markIncomplete)
     {
-        if (!Directory.Exists(HistoryRoot)) return;
-        var cutoff = DateTimeOffset.UtcNow.AddDays(-Math.Max(_settings.Agg5MinRetentionDays, 1)).ToUnixTimeMilliseconds();
-        cutoff -= cutoff % PendingAggregation.HourMs;
-        var hourCutoff = _settings.AggHourRetentionDays > 0
-            ? DateTimeOffset.UtcNow.AddDays(-_settings.AggHourRetentionDays).ToUnixTimeMilliseconds() : (long?)null;
+        long agg5 = 0, aggHour = 0;
+        if (!Directory.Exists(HistoryRoot)) return (0, 0);
+        var (cutoff, hourCutoff) = AggregateCutoffsFor(now);
         foreach (var file in Directory.EnumerateFiles(HistoryRoot, "agg_*.db"))
         {
-            var name = Path.GetFileNameWithoutExtension(file);
-            var parts = name.Split('_');
-            if (parts.Length != 2 || !int.TryParse(parts[1], out var year))
-            {
-                continue;
-            }
-
+            if (!TryParseAggregateShard(file, out var year)) continue;
             try
             {
                 await using var db = _factory.CreateAggregate(year);
-                await db.Database.ExecuteSqlRawAsync(
+                agg5 += await db.Database.ExecuteSqlRawAsync(
                     """
                     DELETE FROM Agg5Min WHERE Ts < {0} AND
                     ({1} = 0 OR NOT EXISTS (
@@ -270,13 +435,88 @@ public partial class SqliteHistoryBackend
                     new object[] { cutoff, _settings.AggregationEnabled && Role.IsActive ? 1 : 0 },
                     cancellationToken);
                 if (hourCutoff is { } hour)
-                    await db.Database.ExecuteSqlRawAsync("DELETE FROM AggHour WHERE Ts < {0}", new object[] { hour }, cancellationToken);
+                    aggHour += await db.Database.ExecuteSqlRawAsync("DELETE FROM AggHour WHERE Ts < {0}", new object[] { hour }, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(ex, "清理聚合数据 {File} 失败", file);
+                failed.Add(Path.GetFileName(file));
+                markIncomplete();
             }
         }
+        return (agg5, aggHour);
+    }
+
+    private static async Task<long> CountAgg5ToDeleteAsync(HistoryDbContext db, long cutoff, int guard, CancellationToken cancellationToken)
+    {
+        var connection = db.Database.GetDbConnection();
+        var wasClosed = connection.State != System.Data.ConnectionState.Open;
+        if (wasClosed) await connection.OpenAsync(cancellationToken);
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                SELECT COUNT(*) FROM Agg5Min WHERE Ts < @cutoff AND
+                (@guard = 0 OR NOT EXISTS (
+                    SELECT 1 FROM PendingAggregation p
+                    WHERE p.WindowMs = 3600000 AND p.Ts = Agg5Min.Ts - (((Agg5Min.Ts - IFNULL((SELECT OffsetMs FROM AggregationOffset WHERE Id = 1), 0)) % 3600000 + 3600000) % 3600000)))
+                """;
+            var p1 = command.CreateParameter(); p1.ParameterName = "@cutoff"; p1.Value = cutoff; command.Parameters.Add(p1);
+            var p2 = command.CreateParameter(); p2.ParameterName = "@guard"; p2.Value = guard; command.Parameters.Add(p2);
+            return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken) ?? 0L);
+        }
+        finally
+        {
+            if (wasClosed) await connection.CloseAsync();
+        }
+    }
+
+    private static async Task<long> CountAggHourToDeleteAsync(HistoryDbContext db, long hourCutoff, CancellationToken cancellationToken)
+    {
+        var connection = db.Database.GetDbConnection();
+        var wasClosed = connection.State != System.Data.ConnectionState.Open;
+        if (wasClosed) await connection.OpenAsync(cancellationToken);
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM AggHour WHERE Ts < @cutoff";
+            var p = command.CreateParameter(); p.ParameterName = "@cutoff"; p.Value = hourCutoff; command.Parameters.Add(p);
+            return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken) ?? 0L);
+        }
+        finally
+        {
+            if (wasClosed) await connection.CloseAsync();
+        }
+    }
+
+    private static long FileBytesWithJournal(string path)
+    {
+        long total = 0;
+        foreach (var candidate in new[] { path, path + "-wal", path + "-shm" })
+        {
+            try
+            {
+                var info = new FileInfo(candidate);
+                if (info.Exists) total += info.Length;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return total;
+    }
+
+    private static long? CountRawSamples(string path)
+    {
+        try
+        {
+            using var connection = new SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM HistoryValue";
+            return Convert.ToInt64(command.ExecuteScalar() ?? 0L);
+        }
+        catch (SqliteException) { return null; }
+        catch (IOException) { return null; }
     }
 
     private HistoryDbContext? OpenRawShard(string file)

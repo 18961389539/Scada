@@ -70,6 +70,8 @@ internal static class ScadaWiring
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.HaKeyRingHealth>());
         services.AddSingleton<Scada.Server.Ha.TakeoverReviewService>();
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.TakeoverReviewService>());
+        // 评审项 15：接管完整性核对差异/待核实项健康告警。
+        services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.TakeoverIntegrityService>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Server.Ha.HaCoordinator>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<AlarmNotificationDispatcher>());
         services.AddSingleton<IHealthContributor>(sp => sp.GetRequiredService<Scada.Engine.Alarms.AlarmEngine>());

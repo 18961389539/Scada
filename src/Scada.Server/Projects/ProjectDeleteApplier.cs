@@ -197,6 +197,39 @@ internal sealed class ProjectDeleteApplier(ProjectApplyContext context) : Projec
             pending.Add((entry, tag));
         }
 
+        // 删除测点前扫描全部配置模块（画面、报警、报表、计算、控制策略、产线、声光、SPC、追溯、检验标准等）；
+// 仍被引用的测点不删除并列出全部引用位置，让整次发布/回滚因错误而回滚，而不是留下悬空引用。
+        if (pending.Count > 0)
+        {
+            var pendingTagIds = pending.Select(item => item.Tag.Id).ToHashSet();
+            var scan = await new TagUsageService().ScanManyDetailedAsync(Db, pendingTagIds.ToList(), ct);
+            if (scan.Unreadable)
+            {
+                foreach (var (entry, _) in pending)
+                    Error(entry, "存在无法解析的画面或模板，无法确认测点引用，不能删除");
+                pending.Clear();
+            }
+            else
+            {
+                // 同一次删除中的计算测点也会被删除，其表达式对输入测点的引用不算残留引用。
+                var grouped = scan.References
+                    .Where(item => !(item.Reference.Category == "calculatedTag" && pendingTagIds.Contains(item.Reference.Id) && item.Reference.Id != item.TagId))
+                    .GroupBy(item => item.TagId)
+                    .ToDictionary(group => group.Key, group => (IReadOnlyList<TagUsageRef>)group.Select(item => item.Reference)
+                        .OrderBy(reference => TagUsageService.CategoryLabel(reference.Category)).ThenBy(reference => reference.Name).ToList());
+                var blocked = new HashSet<int>();
+                foreach (var (entry, tag) in pending)
+                {
+                    if (!grouped.TryGetValue(tag.Id, out var refs) || refs.Count == 0) continue;
+                    Error(entry, $"测点仍被 {refs.Count} 处配置引用，不能删除：{TagUsageService.DescribeAll(refs)}");
+                    Ctx.DeletedTagReferences.Add(new ProjectDeletedTagReference(entry.FinalKey, tag.Name, refs.Select(reference =>
+                        new ProjectTagReferenceLocation(reference.Category, TagUsageService.CategoryLabel(reference.Category), reference.Id, reference.Name, reference.Detail)).ToList()));
+                    blocked.Add(tag.Id);
+                }
+                pending = pending.Where(item => !blocked.Contains(item.Tag.Id)).ToList();
+            }
+        }
+
         if (Ctx.Momentary is { } momentary && pending.Count > 0 && !Ctx.DryRun)
         {
             var release = await momentary.ReleaseBeforeDeleteAsync(pending.Select(item => item.Tag.Id), ct);

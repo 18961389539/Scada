@@ -38,7 +38,8 @@ public sealed record ChannelStatistics(
     long CapturedTs,
     IReadOnlyList<ChannelMemberStatistics> Members,
     ChannelTimeoutContributor? TopTimeoutContributor = null,
-    IReadOnlyList<ChannelScanCycleLatency>? ScanCycles = null);
+    IReadOnlyList<ChannelScanCycleLatency>? ScanCycles = null,
+    ChannelLoadForecast? LoadForecast = null);
 
 /// <summary>通道上单个成员设备对总线的占用。</summary>
 /// <param name="BusySharePercent">该成员占用时间占整条总线事务时间的比例，用来定位「谁把总线吃满了」。</param>

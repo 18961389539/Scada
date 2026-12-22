@@ -54,7 +54,9 @@ for (const outcome of ['success', 'failure'] as const) {
       const params = new URL(route.request().url()).searchParams
       if (params.get('tagIds') === '8401') {
         await pending
-        return route.fulfill(outcome === 'failure' ? { status: 500, json: { message: '旧趋势读取失败' } } : { json: { resolution: 'Raw', series: [{ tagId: 8401, points: [{ ts: Number(params.get('from')) + 1000, value: 111, quality: 'Good' }] }] } })
+        try {
+          return await route.fulfill(outcome === 'failure' ? { status: 500, json: { message: '旧趋势读取失败' } } : { json: { resolution: 'Raw', series: [{ tagId: 8401, points: [{ ts: Number(params.get('from')) + 1000, value: 111, quality: 'Good' }] }] } })
+        } catch { /* the page aborted the stale request before release */ return }
       }
       return route.fulfill({ json: { resolution: 'Raw', series: [{ tagId: 8402, points: [{ ts: Number(params.get('from')) + 1000, value: 222, quality: 'Good' }] }] } })
     })
@@ -66,10 +68,13 @@ for (const outcome of ['success', 'failure'] as const) {
       await page.locator('[data-test="tag-picker"]').click()
       await page.getByRole('option', { name: '趋势测试设备 / 入口温度', exact: true }).click()
       await page.keyboard.press('Escape')
+      const aborted = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === '/api/history' && new URL(request.url()).searchParams.get('tagIds') === '8401')
       await page.getByRole('button', { name: '查询', exact: true }).click()
       await expect(page.locator('[data-test="trend-export"]')).toBeEnabled()
-      const done = page.waitForResponse(response => new URL(response.url()).pathname === '/api/history' && new URL(response.url()).searchParams.get('tagIds') === '8401')
-      release(); await (await done).finished()
+      // 查询切换时取消过期请求：旧请求被浏览器中止，不会再晚到覆盖新数据。
+      const failedRequest = await aborted
+      expect(failedRequest.failure()?.errorText ?? '').toContain('ERR_ABORTED')
+      release(); await page.waitForTimeout(100)
       await page.evaluate(() => new Promise(requestAnimationFrame))
       await expect(page.locator('[data-test="trend-query-error"]')).toHaveCount(0)
       const download = page.waitForEvent('download')

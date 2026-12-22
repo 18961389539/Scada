@@ -113,14 +113,34 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         // 按设备索引取测点：诊断会被 UI 与网关逐设备轮询，不能每次都全表扫描。
         var tags = _config.TagsOfDevice(deviceId);
         var pending = _reloadRequested || _config.CollectionVersion != _loadedCollectionVersion;
-        if (device.Enabled && tags.Count > 0 && _workers.TryGetValue(deviceId, out var worker)) return worker.Diagnostics(pending);
-        var idle = new DeviceDiagnostics(device, tags, _planBuilder.Build(device, tags), _config.CollectionVersion).Snapshot(0, pending);
+        if (device.Enabled && tags.Count > 0 && _workers.TryGetValue(deviceId, out var worker))
+        {
+            var snapshot = worker.Diagnostics(pending);
+            return snapshot with { LoadForecast = ForecastFor(device, tags, snapshot.ScanLanes) };
+        }
+        var idle = new DeviceDiagnostics(device, tags, _planBuilder.Build(device, tags), _config.CollectionVersion).Snapshot(0, pending)
+            with { LoadForecast = ForecastFor(device, tags, null) };
         // 启动失败要显式暴露，否则面板会一直显示"等待连接"，运维看不到真正的原因。
         if (!_settings.Value.LocalCollectionEnabled && _paths.Apply(device).GatewayId is null)
             return idle with { State = "Disabled", CurrentError = LocalCollection.DisabledMessage };
         if (_startFailures.TryGetValue(deviceId, out var startError))
             return idle with { State = "Faulted", CurrentError = startError };
         return !IsDeviceQuiescent(deviceId) ? idle with { State = "Stopping", CurrentError = "旧采集 I/O 尚未退出，暂不启动新任务" } : idle;
+    }
+
+    // 负载预测按当前生效采集路径计算：切到网关/备路径后通道归属与驱动能力随之变化。
+    private AcquisitionLoadForecast ForecastFor(Device device, IReadOnlyList<Tag> tags, IReadOnlyList<CollectorScanLaneStats>? lanes)
+    {
+        var route = _paths.Resolve(device);
+        var effective = DeviceAcquisitionRules.Apply(device, route);
+        return AcquisitionLoadForecaster.Forecast(
+            effective,
+            tags,
+            route,
+            _driverFactory.GetCapabilities(effective),
+            _settings.Value,
+            (d, laneTags) => _planBuilder.Build(d, laneTags).Blocks.Count,
+            lanes);
     }
 
     public CollectorReconnectResult RequestReconnect(int deviceId)
@@ -148,7 +168,21 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         foreach (var member in statistics.Members)
             if (_workers.TryGetValue(member.DeviceId, out var worker)) lanes.AddRange(worker.LaneLatencies());
         var scanCycles = lanes.Count == 0 ? null : ChannelScanCycleLatencyBuilder.Build(lanes);
-        return statistics with { Connections = buses.Count, ScanCycles = scanCycles };
+        return statistics with { Connections = buses.Count, ScanCycles = scanCycles, LoadForecast = ChannelForecastFor(channelId, statistics.Members) };
+    }
+
+    // 共享通道负载预测：把同通道成员设备的预测占用相加，标明哪些成员已饱和。
+    private ChannelLoadForecast ChannelForecastFor(int channelId, IReadOnlyList<ChannelMemberStatistics> members)
+    {
+        var forecasts = new List<AcquisitionLoadForecast>();
+        foreach (var member in members)
+        {
+            if (!_config.TryGetDevice(member.DeviceId, out var device)) continue;
+            var tags = _config.TagsOfDevice(device.Id);
+            var lanes = _workers.TryGetValue(device.Id, out var worker) ? worker.LaneStats() : null;
+            forecasts.Add(ForecastFor(device, tags, lanes));
+        }
+        return AcquisitionLoadForecaster.ForecastChannel(channelId, forecasts, _settings.Value);
     }
 
     private (string Name, int Station) DescribeDevice(int deviceId) =>

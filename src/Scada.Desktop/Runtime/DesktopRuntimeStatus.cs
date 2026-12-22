@@ -10,6 +10,8 @@ internal static class FailureCodes
     public const string WebViewMissing = "webview_missing";
     public const string WebViewInitFailed = "webview_init_failed";
     public const string WebViewProcessFailed = "webview_process_failed";
+    public const string PageHeartbeatTimeout = "page_heartbeat_timeout";
+    public const string PageRecoveryFailed = "page_recovery_failed";
     public const string Offline = "offline";
     public const string HeartbeatFailed = "heartbeat_failed";
     public const string HaFailoverFailed = "ha_failover_failed";
@@ -37,11 +39,15 @@ internal static class DesktopRemediation
     public const string ConfigInvalidAdvice = "在托盘菜单打开“设置”，检查服务器地址、显示目标与显示配置后保存。";
     public const string NavigationFailedAdvice = "检查服务器是否已启动、地址和端口是否正确；客户端 10 秒后自动重载，也可在托盘菜单选择“重新加载画面”。";
     public const string HeartbeatFailedAdvice = "心跳暂时失败不影响已打开的画面；若同时无法刷新数据，请按断网处理：检查网络和服务器状态，恢复后客户端会自动继续心跳。";
+    public const string PageHeartbeatTimeoutAdvice = "画面心跳连续无响应，客户端已优先自动重载或重建页面；页面恢复后不会自动提交未完成的设备操作，请核对现场后重新操作。若反复超时，请检查终端内存/CPU 与 WebView2 Runtime 版本，并在托盘导出故障诊断包。";
+    public const string PageRecoveryFailedAdvice = "画面多次自动恢复失败，已暂停自动恢复并将在冷却期结束后自动重试。请检查服务器与网络状态；也可在托盘选择“重新加载画面”或重启客户端，仍失败请在托盘导出故障诊断包。";
 
     public static string Advise(string? failureCode) => (failureCode ?? string.Empty).Trim().ToLowerInvariant() switch
     {
         FailureCodes.WebViewMissing => $"{WebViewMissingAdvice}\n下载地址：{WebViewRuntimeCheck.DownloadUrl}",
         FailureCodes.WebViewInitFailed or FailureCodes.WebViewProcessFailed => WebViewBrokenAdvice,
+        FailureCodes.PageHeartbeatTimeout => PageHeartbeatTimeoutAdvice,
+        FailureCodes.PageRecoveryFailed => PageRecoveryFailedAdvice,
         FailureCodes.Offline or FailureCodes.HeartbeatFailed => NetworkAdvice,
         FailureCodes.HaFailoverFailed => FailoverAdvice,
         FailureCodes.NavigationFailed => NavigationFailedAdvice,
@@ -100,6 +106,10 @@ internal sealed class DesktopRuntimeStatus
     public FailoverRecord? LastFailover { get; set; }
     public string? FailureCode { get; set; }
     public string? FailureReason { get; set; }
+    /// <summary>长时间运行稳定性账本：恢复/降级、页面心跳、网络中断、画面切换统计。</summary>
+    public StabilitySnapshot? Stability { get; set; }
+    /// <summary>最近资源采样（客户端内存/句柄、GPU 进程）与内存趋势判断。</summary>
+    public ResourceMetricsSnapshot? Resources { get; set; }
     public DateTime? UpdatedUtc { get; set; }
 }
 

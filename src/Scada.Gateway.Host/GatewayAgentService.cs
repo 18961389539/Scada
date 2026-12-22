@@ -228,7 +228,8 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
             return;
         }
         var duration = session.LeaseUntilTs - session.ServerTs;
-        if (session.Version != GatewayProtocol.Version || session.SessionId == Guid.Empty || duration is < 1000 or > 120000 || session.ReceivedThrough < 0)
+        if (session.Version != GatewayProtocol.Version || session.SessionId == Guid.Empty || duration is < 1000 or > 120000 || session.ReceivedThrough < 0
+            || session.ServerLoad is not null && !GatewayServerLoad.IsValid(session.ServerLoad, session.ServerTs))
             throw new InvalidDataException("中心会话响应无效");
         long epoch;
         lock (_gate) epoch = ++_sessionEpoch;
@@ -236,7 +237,8 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
         try
         {
             scope.Uploader = new GatewayTelemetryUploader(store, options.CurrentServer, options.GatewayId, options.Token, session.SessionId,
-                options.AllowLoopbackHttp, options.HttpTimeoutMs, options.TelemetryUploadIntervalMs, () => IsScopeCurrent(scope));
+                options.AllowLoopbackHttp, options.HttpTimeoutMs, options.TelemetryUploadIntervalMs, () => IsScopeCurrent(scope),
+                options.UploadBudget(), session.ServerLoad);
         }
         catch { scope.Dispose(); throw; }
         commands.TakeIdentityRejection();
@@ -271,7 +273,8 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private async Task SendHeartbeatAsync(SessionScope scope, CancellationToken ct)
     {
         var spool = await store.StatusAsync(scope.Cts.Token);
-        var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: scope.Cts.Token);
+        var uploadBudget = scope.Uploader?.GetBudgetStatus();
+        var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: scope.Cts.Token, uploadBudget: uploadBudget);
         GatewayHeartbeat heartbeat; string? revision;
         lock (_gate)
         {
@@ -310,9 +313,11 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     {
         var duration = reply.LeaseUntilTs - reply.ServerTs;
         if (reply.Version != GatewayProtocol.Version || reply.SessionId != scope.SessionId || reply.SessionId == Guid.Empty
-            || duration is < 1000 or > 120000 || reply.ReceivedThrough < 0) throw new InvalidDataException("中心会话响应无效");
+            || duration is < 1000 or > 120000 || reply.ReceivedThrough < 0
+            || reply.ServerLoad is not null && !GatewayServerLoad.IsValid(reply.ServerLoad, reply.ServerTs)) throw new InvalidDataException("中心会话响应无效");
         _leaseDeadline = Tick + duration;
         _session = reply;
+        scope.Uploader?.SetServerLoad(reply.ServerLoad);
     }
 
     private async Task TryConfirmAppliedRevisionAsync(SessionScope scope, string revision)
@@ -1056,7 +1061,9 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private async Task WriteStatusAsync(GatewaySpoolStatus spool, CancellationToken ct)
     {
         if (Tick < _statusDue) return; _statusDue = Tick + 1000;
-        var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: ct);
+        GatewayUploadBudgetStatus? uploadBudget = null;
+        lock (_gate) { var scope = _scope; if (scope is not null && IsCurrentScopeLocked(scope)) uploadBudget = scope.Uploader?.GetBudgetStatus(); }
+        var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: ct, uploadBudget: uploadBudget);
         var storagePaused = storage.ActivePause is not null;
         object status;
         lock (_gate)

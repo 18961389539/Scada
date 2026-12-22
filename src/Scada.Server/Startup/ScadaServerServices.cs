@@ -46,6 +46,34 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<INodeRole>(sp => sp.GetRequiredService<Scada.Server.Ha.HaCoordinator>());
         builder.Services.AddSingleton<IRuntimeReplicationStatus>(sp => sp.GetRequiredService<Scada.Server.Ha.HaCoordinator>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Ha.HaCoordinator>());
+        // 评审项 15：接管完整性核对。接管日志与核对报告日志共用状态目录；HaCoordinator 注入同一个日志/核对服务单例，
+        // 在置主前采集基线并生成核对任务，由后台循环在接管后自动执行并产出差异报告。
+        builder.Services.AddSingleton(sp =>
+        {
+            var haOptions = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Server.Ha.HaOptions>>().Value;
+            var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ScadaSettings>>().Value;
+            var dir = Scada.Server.Ha.HaPaths.ResolveStateDir(haOptions, settings);
+            return new Scada.Server.Ha.HaTakeoverJournal(dir, sp.GetService<ILogger<Scada.Server.Ha.HaTakeoverJournal>>()).Load();
+        });
+        builder.Services.AddSingleton(sp =>
+        {
+            var haOptions = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Server.Ha.HaOptions>>().Value;
+            var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ScadaSettings>>().Value;
+            var dir = Scada.Server.Ha.HaPaths.ResolveStateDir(haOptions, settings);
+            return new Scada.Server.Ha.TakeoverIntegrityJournal(dir, sp.GetService<ILogger<Scada.Server.Ha.TakeoverIntegrityJournal>>()).Load();
+        });
+        builder.Services.AddSingleton(sp => new Scada.Server.Ha.TakeoverIntegrityService(
+            sp.GetRequiredService<IDbContextFactory<ConfigDbContext>>(),
+            sp.GetRequiredService<IDbContextFactory<RuntimeDbContext>>(),
+            sp.GetRequiredService<Scada.Server.Ha.TakeoverIntegrityJournal>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<Scada.Server.Ha.HaOptions>>(),
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ScadaSettings>>(),
+            sp.GetRequiredService<Scada.Server.Ha.HaReplication>(),
+            sp.GetRequiredService<Scada.Server.Ha.HaTakeoverJournal>(),
+            sp.GetService<Scada.Engine.History.HistoryLossLog>(),
+            sp.GetService<Scada.Engine.History.HistorySpool>(),
+            sp.GetService<ILogger<Scada.Server.Ha.TakeoverIntegrityService>>()));
+        builder.Services.AddHostedService<Scada.Server.Ha.TakeoverIntegrityWorker>();
         builder.Services.AddScadaCollector(builder.Configuration);
         builder.Services.AddSingleton<OpcCatalogService>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<OpcCatalogService>());

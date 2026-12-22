@@ -1,0 +1,15 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}通道1温度,0,℃,0,120,false,CH1 温度
+{{tagPrefix}}通道2温度,2,℃,0,120,false,CH2 温度
+{{tagPrefix}}通道3温度,4,℃,0,120,false,CH3 温度
+{{tagPrefix}}通道4温度,6,℃,0,120,false,CH4 温度
+{{tagPrefix}}通道1电流,8,A,0,10,false,CH1 电流
+{{tagPrefix}}通道2电流,10,A,0,10,false,CH2 电流
+{{tagPrefix}}通道3电流,12,A,0,10,false,CH3 电流
+{{tagPrefix}}通道4电流,14,A,0,10,false,CH4 电流
+{{tagPrefix}}电源电压,16,V,0,300,false,老化电源电压
+{{tagPrefix}}老化时间,18,h,0,1000,false,累计老化时长
+{{tagPrefix}}异常通道数,20,个,0,8,false,异常通道计数
+{{tagPrefix}}判定结果,22,,0,1,false,1=合格
+{{tagPrefix}}目标温度设定,24,℃,0,100,true,配方可写
+{{tagPrefix}}目标电压设定,26,V,0,250,true,配方可写

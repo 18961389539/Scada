@@ -51,8 +51,27 @@ if (enduranceProjects.length > 0) {
     const nightly = readFileSync(nightlyPath, 'utf8')
     if (!/^\s*schedule:/m.test(nightly)) problems.push('endurance.yml 缺少 schedule 定时触发（夜间长测）')
     if (!nightly.includes('run-endurance.ps1')) problems.push('endurance.yml 未调用 tools/ci/run-endurance.ps1')
+    if (!nightly.includes('verify-endurance-report.ps1')) problems.push('endurance.yml 缺少验收报告完整性校验步骤（verify-endurance-report.ps1），缺少报告时无法判定验收失败')
+    if (/if-no-files-found:\s*ignore/.test(nightly)) problems.push('endurance.yml 上传报告不得使用 if-no-files-found: ignore（正式验收缺少报告必须判失败）')
     for (const name of enduranceProjects)
       if (!nightly.includes(name)) problems.push(`endurance.yml 未登记长时测试项目：${name}`)
+  }
+  const verifierPath = resolve(root, 'tools', 'ci', 'verify-endurance-report.ps1')
+  if (!existsSync(verifierPath)) problems.push('缺少验收报告完整性校验脚本：tools/ci/verify-endurance-report.ps1')
+  const scenariosPath = resolve(root, 'tests', 'Scada.Endurance.Tests', 'endurance-scenarios.json')
+  if (!existsSync(scenariosPath)) problems.push('缺少长时测试必需场景清单：tests/Scada.Endurance.Tests/endurance-scenarios.json')
+  else {
+    try {
+      const catalog = JSON.parse(readFileSync(scenariosPath, 'utf8'))
+      if (!Array.isArray(catalog.scenarios) || catalog.scenarios.length === 0) problems.push('endurance-scenarios.json 的 scenarios 必须为非空数组')
+    } catch (error) {
+      problems.push(`endurance-scenarios.json 无法解析：${error.message}`)
+    }
+  }
+  if (existsSync(runnerPath)) {
+    const runner = readFileSync(runnerPath, 'utf8')
+    if (!runner.includes('verify-endurance-report.ps1')) problems.push('run-endurance.ps1 未调用验收报告完整性校验脚本 verify-endurance-report.ps1')
+    if (!runner.includes('Reset-EnduranceReportDirectory')) problems.push('run-endurance.ps1 未在运行前清理旧报告清单与场景报告')
   }
 }
 

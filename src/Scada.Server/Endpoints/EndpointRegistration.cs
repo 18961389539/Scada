@@ -47,6 +47,7 @@ public static class EndpointRegistration
         root.MapHandoverEndpoints();
         root.MapProjectAcceptanceEndpoints();
         root.MapAlarmAnalyticsEndpoints();
+        root.MapAlarmFloodEndpoints();
         root.MapAnnunciatorEndpoints();
         root.MapOeeEndpoints();
         root.MapAlarmShelveEndpoints();

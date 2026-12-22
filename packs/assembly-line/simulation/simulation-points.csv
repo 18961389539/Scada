@@ -1,0 +1,10 @@
+tag,address_offset,unit,min,max,writable,purpose
+{{tagPrefix}}工站运行,0,,0,1,false,1=运行
+{{tagPrefix}}节拍,2,ms,0,60000,false,单件节拍时间
+{{tagPrefix}}产量,4,件,0,100000,false,累计产量
+{{tagPrefix}}良品数,6,件,0,100000,false,累计良品
+{{tagPrefix}}不良数,8,件,0,100000,false,累计不良
+{{tagPrefix}}设备停机,10,,0,1,false,1=停机报警
+{{tagPrefix}}追溯产品数,12,件,0,100000,false,可追溯产品累计
+{{tagPrefix}}目标节拍设定,14,ms,0,60000,true,配方可写
+{{tagPrefix}}产品型号代码,16,,0,9999,true,配方可写

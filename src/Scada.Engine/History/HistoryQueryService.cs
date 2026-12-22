@@ -62,6 +62,8 @@ public sealed class HistoryQueryService : IDisposable
     }
 
     public int MaxConcurrent { get; }
+    /// <summary>单次历史查询允许扫描的最大源采样点数（原始数据分块导出沿用同一安全上限）。</summary>
+    public int QueryMaxReadPoints => Math.Max(1, _settings.HistoryQueryMaxReadPoints);
     public int ActiveQueries => MaxConcurrent - _slots.CurrentCount;
     public long RejectedQueries => Interlocked.Read(ref _rejected);
     public long TimedOutQueries => Interlocked.Read(ref _timedOut);
@@ -72,39 +74,51 @@ public sealed class HistoryQueryService : IDisposable
         long from,
         long to,
         CancellationToken cancellationToken = default,
-        int maxPoints = 0)
-        => ExecuteAsync(token => QueryCoreAsync(tagIds, from, to, token, maxPoints), cancellationToken);
+        int maxPoints = 0,
+        int pixelWidth = 0)
+        => ExecuteAsync(token => QueryCoreAsync(tagIds, from, to, token, maxPoints, pixelWidth), cancellationToken);
 
     public Task<IReadOnlyList<HistorySeries>> QueryRawExactAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
         => ExecuteAsync(token => QueryRawExactCoreAsync(tagIds, from, to, token), cancellationToken);
 
     /// <summary>原始数据局部核查：按原始分辨率读取，并附带缺口标注（不经过自动降采样/聚合）。</summary>
+    /// <param name="maxReadPoints">可选覆盖精确读取上限（原始数据导出分块时使用）；0 表示沿用 HistoryAnalysisMaxPoints。</param>
     public Task<HistoryQueryResult> QueryRawExactResultAsync(
-        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default)
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken = default, int maxReadPoints = 0)
         => ExecuteAsync(async token =>
         {
-            var series = await QueryRawExactCoreAsync(tagIds, from, to, token);
+            var limit = maxReadPoints > 0 ? maxReadPoints : Math.Max(1, _settings.HistoryAnalysisMaxPoints);
+            var series = await QueryRawExactCoreAsync(tagIds, from, to, token, limit);
             return await FinalizeAsync(new HistoryQueryResult(HistoryResolution.Raw, series), tagIds, from, to, token);
         }, cancellationToken);
 
     private async Task<IReadOnlyList<HistorySeries>> QueryRawExactCoreAsync(
-        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken token)
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken token, int? readLimit = null)
     {
+        var limit = readLimit ?? Math.Max(1, _settings.HistoryAnalysisMaxPoints);
         if (_store is IHistoryStreamReader reader)
-            return await CollectAsync(ReadLimitedAsync(reader.ReadAsync(tagIds, from, to, HistoryResolution.Raw, token),
-                Math.Max(1, _settings.HistoryAnalysisMaxPoints), token), token);
+            return await CollectAsync(ReadLimitedAsync(reader.ReadAsync(tagIds, from, to, HistoryResolution.Raw, token), limit, token), token);
         var series = await _store.QueryRawAsync(tagIds, from, to, token);
-        if (series.Sum(x => (long)x.Points.Count) > Math.Max(1, _settings.HistoryAnalysisMaxPoints)) throw ReadLimitExceeded();
+        if (series.Sum(x => (long)x.Points.Count) > limit) throw ReadLimitExceeded();
         return series;
     }
 
     private async Task<HistoryQueryResult> QueryCoreAsync(
-        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken, int maxPoints)
+        IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken, int maxPoints, int pixelWidth = 0)
     {
         var span = TimeSpan.FromMilliseconds(Math.Max(to - from, 0));
+        // 多分辨率：按时间跨度选择最细且可承受的数据源（≤6h 原始采样、≤7d 5 分钟聚合、更长小时聚合）；
+        // 返回点数由时间跨度和绘图区像素宽度共同决定，单曲线默认不超过 5000 点。
         var resolution = span <= RawLimit ? HistoryResolution.Raw
             : span <= FiveMinuteLimit ? HistoryResolution.FiveMinute : HistoryResolution.Hour;
+        var distinctCount = tagIds.Distinct().Count();
+        var budget = HistoryDownsampler.ResolvePointBudget(distinctCount, maxPoints, pixelWidth);
+        // 原始分辨率下先加载归档语义，数字量按状态变化点抽稀；上下文读取失败时按模拟量处理，不阻断查询。
+        var context = await LoadContextAsync(tagIds, from, to, cancellationToken);
+        var digitalTags = resolution == HistoryResolution.Raw && context.Archive is not null
+            ? context.Archive.Values.Where(x => x.DataType == TagDataType.Bool).Select(x => x.TagId).ToHashSet()
+            : null;
         if (_store is IHistoryAggregateStreamReader aggregateReader &&
             resolution is HistoryResolution.FiveMinute or HistoryResolution.Hour)
         {
@@ -112,31 +126,31 @@ public sealed class HistoryQueryService : IDisposable
             var rows = ReadLimitedAggregatesAsync(
                 aggregateReader.ReadAggregatePointsAsync(tagIds, from, to, resolution, cancellationToken),
                 Math.Max(1, _settings.HistoryQueryMaxReadPoints), simulated, cancellationToken);
-            if (maxPoints <= 0)
+            if (budget <= 0)
             {
                 var series = await CollectAsync(ToHistoryValuesAsync(rows, cancellationToken), cancellationToken);
-                return await FinalizeAsync(new HistoryQueryResult(resolution, series), tagIds, from, to, cancellationToken, simulated);
+                return await FinalizeAsync(new HistoryQueryResult(resolution, series), tagIds, from, to, cancellationToken, simulated, context);
             }
             var (streamed, downsampled) = await HistoryDownsampler.ApplyStreamingAsync(
-                ToHistoryValuesAsync(rows, cancellationToken), tagIds, from, to, maxPoints, cancellationToken);
-            return await FinalizeAsync(new HistoryQueryResult(resolution, streamed, downsampled, maxPoints),
-                tagIds, from, to, cancellationToken, simulated);
+                ToHistoryValuesAsync(rows, cancellationToken), tagIds, from, to, budget, cancellationToken);
+            return await FinalizeAsync(new HistoryQueryResult(resolution, streamed, downsampled, budget),
+                tagIds, from, to, cancellationToken, simulated, context);
         }
         if (_store is IHistoryStreamReader reader)
         {
             var values = ReadLimitedAsync(reader.ReadAsync(tagIds, from, to, resolution, cancellationToken),
                 Math.Max(1, _settings.HistoryQueryMaxReadPoints), cancellationToken);
-            if (maxPoints <= 0)
-                return await FinalizeAsync(new HistoryQueryResult(resolution, await CollectAsync(values, cancellationToken)), tagIds, from, to, cancellationToken);
+            if (budget <= 0)
+                return await FinalizeAsync(new HistoryQueryResult(resolution, await CollectAsync(values, cancellationToken)), tagIds, from, to, cancellationToken, null, context);
             var (series, downsampled) = await HistoryDownsampler.ApplyStreamingAsync(
-                values, tagIds, from, to, maxPoints, cancellationToken);
-            return await FinalizeAsync(new HistoryQueryResult(resolution, series, downsampled, maxPoints), tagIds, from, to, cancellationToken);
+                values, tagIds, from, to, budget, cancellationToken, digitalTags);
+            return await FinalizeAsync(new HistoryQueryResult(resolution, series, downsampled, budget), tagIds, from, to, cancellationToken, null, context);
         }
         if (span <= RawLimit)
-            return await FinalizeAsync(Limit(HistoryResolution.Raw, await _store.QueryRawAsync(tagIds, from, to, cancellationToken), maxPoints), tagIds, from, to, cancellationToken);
+            return await FinalizeAsync(Limit(HistoryResolution.Raw, await _store.QueryRawAsync(tagIds, from, to, cancellationToken), budget, digitalTags), tagIds, from, to, cancellationToken, null, context);
         if (span <= FiveMinuteLimit)
-            return await FinalizeAsync(Limit(HistoryResolution.FiveMinute, await _store.QueryAggregate5MinAsync(tagIds, from, to, cancellationToken), maxPoints), tagIds, from, to, cancellationToken);
-        return await FinalizeAsync(Limit(HistoryResolution.Hour, await _store.QueryAggregateHourAsync(tagIds, from, to, cancellationToken), maxPoints), tagIds, from, to, cancellationToken);
+            return await FinalizeAsync(Limit(HistoryResolution.FiveMinute, await _store.QueryAggregate5MinAsync(tagIds, from, to, cancellationToken), budget), tagIds, from, to, cancellationToken, null, context);
+        return await FinalizeAsync(Limit(HistoryResolution.Hour, await _store.QueryAggregateHourAsync(tagIds, from, to, cancellationToken), budget), tagIds, from, to, cancellationToken, null, context);
     }
 
     /// <summary>
@@ -296,11 +310,11 @@ public sealed class HistoryQueryService : IDisposable
 
     private async Task<HistoryQueryResult> FinalizeAsync(
         HistoryQueryResult result, IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken,
-        IReadOnlyList<AggregatePoint>? aggregates = null)
+        IReadOnlyList<AggregatePoint>? aggregates = null, HistoryQueryContext? context = null)
     {
         if (result.Resolution is HistoryResolution.FiveMinute or HistoryResolution.Hour && aggregates is null)
             aggregates = await _store.QueryAggregatePointsAsync(tagIds, from, to, result.Resolution, cancellationToken);
-        var context = await LoadContextAsync(tagIds, from, to, cancellationToken);
+        context ??= await LoadContextAsync(tagIds, from, to, cancellationToken);
         return WithGaps(EnsureSimulatedSeries(result, aggregates), tagIds, from, to, aggregates, context);
     }
 
@@ -400,14 +414,15 @@ public sealed class HistoryQueryService : IDisposable
     }
 
 
-    private static HistoryQueryResult Limit(HistoryResolution resolution, IReadOnlyList<HistorySeries> series, int maxPoints)
+    private static HistoryQueryResult Limit(HistoryResolution resolution, IReadOnlyList<HistorySeries> series, int maxPoints,
+        IReadOnlySet<int>? digitalTagIds = null)
     {
         if (maxPoints <= 0)
         {
             return new HistoryQueryResult(resolution, series);
         }
 
-        var (limited, downsampled) = HistoryDownsampler.Apply(series, maxPoints);
+        var (limited, downsampled) = HistoryDownsampler.Apply(series, maxPoints, digitalTagIds);
         return new HistoryQueryResult(resolution, limited, downsampled, maxPoints);
     }
 }

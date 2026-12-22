@@ -102,6 +102,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'layouts', path: '/config/layouts', titleKey: 'workbench.configurationTitle', keywordsKey: 'nav.kw.layouts', icon: Crop, group: 'config', policy: 'global-configure' },
   { id: 'kiosk-playlists', path: '/config/kiosk-playlists', titleKey: 'kioskPlaylists.title', keywordsKey: 'nav.kw.kioskPlaylists', icon: Monitor, group: 'config', policy: 'global-configure' },
   { id: 'object-templates', path: '/config/object-templates', titleKey: 'navMenu.deviceObjectsTemplates', keywordsKey: 'nav.kw.objectTemplates', icon: CopyDocument, group: 'config', policy: 'global-configure' },
+  { id: 'industry-templates', path: '/config/industry-templates', titleKey: 'industryTemplates.title', keywordsKey: 'industryTemplates.keywords', icon: Files, group: 'config', policy: 'global-configure' },
   { id: 'tags', path: '/config/tags', titleKey: 'navMenu.tagConfiguration', keywordsKey: 'nav.kw.tags', icon: PriceTag, group: 'config', policy: 'any-configure', quick: true },
   { id: 'project', path: '/config/project', titleKey: 'navMenu.projectManagement', keywordsKey: 'nav.kw.project', icon: FolderOpened, group: 'config', policy: 'any-configure' },
   { id: 'calculations', path: '/config/calculations', titleKey: 'navMenu.calculatedTags', keywordsKey: 'nav.kw.calculations', icon: SetUp, group: 'config', policy: 'any-configure' },
@@ -112,6 +113,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'external-api', path: '/config/external-api', titleKey: 'navMenu.externalApi', keywordsKey: 'nav.kw.externalApi', icon: Link, group: 'system', policy: 'global-system' },
 
   { id: 'ops', path: '/ops', titleKey: 'navMenu.operationsHa', keywordsKey: 'nav.kw.ops', icon: Compass, group: 'system', policy: 'global-system' },
+  { id: 'ha-takeover-integrity', path: '/ops/takeover-integrity', titleKey: 'haIntegrity.title', keywordsKey: 'haIntegrity.keywords', icon: Document, group: 'system', policy: 'global-system' },
   { id: 'license', path: '/license', titleKey: 'license.title', keywordsKey: 'license.keywords', icon: Key, group: 'system', policy: 'system-admin' },
   {
     id: 'system',

@@ -46,6 +46,7 @@ internal sealed class SupervisorContext : ApplicationContext
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("打开日志目录", null, (_, _) => OpenLogsDirectory());
         _menu.Items.Add("导出诊断清单…", null, (_, _) => ExportDiagnostics());
+        _menu.Items.Add("导出故障诊断包…", null, (_, _) => ExportFaultPackage());
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add("退出", null, (_, _) => ConfirmExit());
 
@@ -383,6 +384,31 @@ internal sealed class SupervisorContext : ApplicationContext
         {
             DesktopLogger.Error("导出诊断清单失败", exception);
             MessageBox.Show("导出诊断清单失败：" + exception.Message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void ExportFaultPackage()
+    {
+        try
+        {
+            var loaded = _store.Load(out var userError);
+            var machine = new MachineSettingsStore(_paths.MachineSettingsFile).Load(out var machineError);
+            var managedAutostart = InstallManifestStore.IsManagedAutostart(_paths);
+            var resolved = DesktopConfigResolver.Resolve(loaded, machine, managedAutostart);
+            var manifest = DesktopDiagnostics.Capture(_paths, resolved?.Settings ?? _settings, resolved?.Error ?? userError ?? machineError);
+            var path = DesktopFaultPackage.Export(_paths, manifest);
+            DesktopLogger.Info("故障诊断包已导出：" + path);
+            var result = MessageBox.Show(
+                "故障诊断包已导出（含诊断清单、运行状态、稳定性/资源摘要和最近日志）：\n" + path + "\n\n" + DesktopDiagnostics.FormatSummary(manifest) + "\n\n是否打开所在文件夹？",
+                "SCADA 桌面客户端",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (result == DialogResult.Yes) OpenDirectory(_paths.DiagnosticsDirectory);
+        }
+        catch (Exception exception)
+        {
+            DesktopLogger.Error("导出故障诊断包失败", exception);
+            MessageBox.Show("导出故障诊断包失败：" + exception.Message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 

@@ -27,6 +27,13 @@ public sealed record DriverCapabilities
     /// <summary>单次读取计划最大读块数；0 表示不限制。</summary>
     public int MaxReadBlocks { get; init; }
 
+    /// <summary>
+    /// 是否支持按地址块批量读取（一次事务读取连续/近邻寄存器、位或字节）。
+    /// 只有真正消费 <see cref="ReadPlan.Blocks"/> 的驱动才能声明为 true；未声明的协议保持逐点读取逻辑，
+    /// 读取计划也不会做跨地址空洞的合并优化，避免把“驱动不认读块”的协议误合并成一次读不到全部测点。
+    /// </summary>
+    public bool SupportsBatchRead { get; init; }
+
     /// <summary>单次读取（含即时读取）最大测点数。</summary>
     public int MaxReadTags { get; init; } = 256;
 

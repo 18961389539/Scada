@@ -5,6 +5,25 @@ export interface GatewayPauseInterval {
   pendingBytesAtStart: number; pendingBatchesAtStart: number
 }
 export interface GatewayCommandJournalStatus { total: number; unreported: number; limit: number }
+export interface GatewayUploadBudgetStatus {
+  realtimeIntervalMs: number; backfillIntervalMs: number; backfillBytesPerSecond: number
+  effectiveBackfillIntervalMs: number; effectiveBackfillBytesPerSecond: number
+  centerLoadLevel: 'Normal' | 'Busy' | 'Overloaded'; centerLoadScore: number; backfillThrottleFactor: number
+  backfillThrottled: boolean; realtimeReservedSharePercent: number; throttledWaitMs: number; centerLoadUpdatedTs: number
+}
+export interface GatewayUploadLaneStats {
+  windowSeconds: number; realtimeBatches: number; realtimeBytes: number
+  backfillBatches: number; backfillBytes: number; firstBucketTs: number | null
+}
+export interface GatewayBackfillProgress {
+  state: 'Idle' | 'Waiting' | 'Recovering' | 'Completed'
+  initialPendingBatches: number; initialPendingBytes: number; totalBatches: number; totalBytes: number
+  recoveredBatches: number; recoveredBytes: number; pendingBatches: number; pendingBytes: number
+  progressRatio: number; throughputBytesPerSecond: number; throughputBatchesPerSecond: number
+  remainingSeconds: number | null; estimatedCompletionTs: number | null; throughputSource: 'measured' | 'budget' | 'none'
+  startedTs: number | null; completedTs: number | null; lastAckTs: number | null
+}
+export interface GatewayQuarantineStatus { openCount: number; totalCount: number; oldestOpenTs: number | null }
 export interface GatewayStorageReport {
   level: 'Normal' | 'Warning' | 'Full'
   pendingBatches: number; pendingBytes: number; maxPendingBytes: number; queueUsageRatio: number
@@ -15,6 +34,26 @@ export interface GatewayStorageReport {
   reasons: string[]; activePause: GatewayPauseInterval | null; recentPauses: GatewayPauseInterval[]
   pauseCount: number; pausedTotalMs: number
   commandJournal: GatewayCommandJournalStatus; updatedTs: number
+  remainingQueueBytes?: number; remainingDiskBytes?: number; remainingCapacityBytes?: number
+  backfill?: GatewayBackfillProgress | null; uploadFlow?: GatewayUploadLaneStats | null
+  uploadBudget?: GatewayUploadBudgetStatus | null; quarantine?: GatewayQuarantineStatus | null
+}
+export interface GatewayRecoveryReport {
+  gatewayId: number; name: string; enabled: boolean; connected: boolean; streamId: string | null
+  state: 'Idle' | 'Waiting' | 'Recovering' | 'Completed'
+  pendingBatches: number; pendingBytes: number; initialPendingBatches: number; initialPendingBytes: number
+  totalBatches: number; totalBytes: number; recoveredBatches: number; recoveredBytes: number; progressRatio: number
+  throughputBytesPerSecond: number; throughputBatchesPerSecond: number
+  estimatedRecoverySeconds: number | null; estimatedCompletionTs: number | null
+  remainingQueueBytes: number; remainingDiskBytes: number; remainingCapacityBytes: number
+  remainingCapacitySeconds: number | null; capacityLimitSource: 'queue' | 'disk' | null
+  storagePaused: boolean; pauseCount: number | null; pausedTotalMs: number | null
+  gatewayQuarantineOpen: number; gatewayQuarantineTotal: number; oldestQuarantineTs: number | null
+  centerPendingBatches: number; centerPendingBytes: number; centerDeadLetterBatches: number; centerDeadLetterBytes: number
+  recentReceivedBatches: number; recentCompletedBatches: number; recentDeadLetteredBatches: number
+  uploadBudget: GatewayUploadBudgetStatus | null; uploadFlow: GatewayUploadLaneStats | null
+  backfill: GatewayBackfillProgress | null; storage: GatewayStorageReport | null
+  generatedTs: number; notes: string[]
 }
 export interface GatewayBatchTrace {
   gatewayId: number; streamId: string; sequence: number; deviceId: number; payloadBytes: number
@@ -70,6 +109,7 @@ export const gatewayApi = {
   list: async (signal?: AbortSignal) => (await http.get<GatewayInfo[]>('/gateways', { signal })).data,
   devices: async (id: number, signal?: AbortSignal) => (await http.get<GatewayDevice[]>(`/gateways/${id}/devices`, { signal })).data,
   batches: async (id: number, take = 50, signal?: AbortSignal) => (await http.get<GatewayBatchTrace[]>(`/gateways/${id}/batches`, { params: { take }, signal })).data,
+  recoveryReport: async (id: number, signal?: AbortSignal) => (await http.get<GatewayRecoveryReport>(`/gateways/${id}/recovery-report`, { signal })).data,
   impact: async (id: number, signal?: AbortSignal) => (await http.get<GatewayImpactInfo>(`/gateways/${id}/impact`, { signal })).data,
   deadLetters: async (id: number, before?: { failedTs: number; sequence: number; streamId: string }): Promise<ItemPage<GatewayDeadLetter>> =>
     readPage(await http.get<GatewayDeadLetter[]>(`/gateways/${id}/dead-letters`, { params: before ? { beforeTs: before.failedTs, beforeSequence: before.sequence, beforeStream: before.streamId } : {} })),

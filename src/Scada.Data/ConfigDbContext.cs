@@ -26,6 +26,8 @@ public class ConfigDbContext : DbContext
     public DbSet<AlarmRule> AlarmRules => Set<AlarmRule>();
     public DbSet<AlarmShelve> AlarmShelves => Set<AlarmShelve>();
     public DbSet<AlarmAnalyticsConfig> AlarmAnalyticsConfigs => Set<AlarmAnalyticsConfig>();
+    public DbSet<DeviceDependency> DeviceDependencies => Set<DeviceDependency>();
+    public DbSet<MaintenanceKnowledge> MaintenanceKnowledge => Set<MaintenanceKnowledge>();
     public DbSet<NotificationChannel> NotificationChannels => Set<NotificationChannel>();
     public DbSet<NotificationRoute> NotificationRoutes => Set<NotificationRoute>();
     public DbSet<DutyShift> DutyShifts => Set<DutyShift>();
@@ -146,6 +148,7 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.Checksum).IsRequired().HasMaxLength(64);
             entity.Property(x => x.InstalledBy).IsRequired().HasMaxLength(100);
         });
+        // 报警洪水分析：DeviceDependency 与 MaintenanceKnowledge 的映射见 Configurations/Config 下独立配置类。
         // 审计隔离区与发件箱同库：隔离写入和删除原发件箱行在同一事务提交，隔离失败时原始记录一条不丢。
         modelBuilder.Entity<AuditDeadLetter>(entity =>
         {

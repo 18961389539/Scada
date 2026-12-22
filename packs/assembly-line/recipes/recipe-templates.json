@@ -1,0 +1,75 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "targetCycle",
+          "name": "目标节拍设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标节拍设定",
+          "unit": "ms",
+          "min": 1000,
+          "max": 60000,
+          "defaultValue": 10000
+        },
+        {
+          "key": "productCode",
+          "name": "产品型号代码",
+          "tagRef": "{{stationName}}/{{tagPrefix}}产品型号代码",
+          "unit": "",
+          "min": 0,
+          "max": 9999,
+          "defaultValue": 101
+        }
+      ],
+      "recipes": [
+        {
+          "name": "标准节拍",
+          "description": "常规量产节拍",
+          "values": [
+            {
+              "key": "targetCycle",
+              "value": 10000
+            },
+            {
+              "key": "productCode",
+              "value": 101
+            }
+          ]
+        },
+        {
+          "name": "高速节拍",
+          "description": "冲产模式",
+          "values": [
+            {
+              "key": "targetCycle",
+              "value": 8000
+            },
+            {
+              "key": "productCode",
+              "value": 102
+            }
+          ]
+        },
+        {
+          "name": "换型节拍",
+          "description": "新产品换型",
+          "values": [
+            {
+              "key": "targetCycle",
+              "value": 12000
+            },
+            {
+              "key": "productCode",
+              "value": 201
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

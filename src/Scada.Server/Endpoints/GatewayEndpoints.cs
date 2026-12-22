@@ -25,6 +25,8 @@ public static class GatewayEndpoints
         admin.MapGet("/{id:int}/devices", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.ManagedDevicesAsync(id, ct))));
         admin.MapGet("/{id:int}/batches", (int id, int? take, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
             Results.Ok(await service.ListBatchTracesAsync(id, take ?? 50, ct)))).Produces<IReadOnlyList<GatewayBatchTraceInfo>>();
+        admin.MapGet("/{id:int}/recovery-report", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
+            Results.Ok(await service.GetRecoveryReportAsync(id, ct)))).Produces<GatewayRecoveryReport>();
         admin.MapGet("/{id:int}/impact", (int id, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () => Results.Ok(await service.ImpactAsync(id, ct)))).Produces<GatewayImpactInfo>();
         admin.MapGet("/{id:int}/dead-letters", (int id, long? beforeTs, long? beforeSequence, Guid? beforeStream, GatewayCenterService service, HttpContext http, CancellationToken ct) => Run(http, async () =>
         {
@@ -104,7 +106,8 @@ public static class GatewayEndpoints
             while ((count = await http.Request.Body.ReadAsync(buffer, ct)) > 0)
             { if (memory.Length + count > GatewaySettings.MaxPacketBytes) throw new GatewayRequestException(413, "网关数据包过大"); await memory.WriteAsync(buffer.AsMemory(0, count), ct); }
             var payload = new UTF8Encoding(false, true).GetString(memory.GetBuffer(), 0, (int)memory.Length);
-            return Results.Ok(await service.AcceptAsync(Caller(http), session, payload, http.Request.Headers["X-Scada-Payload-Sha256"].ToString(), ct));
+            return Results.Ok(await service.AcceptAsync(Caller(http), session, payload, http.Request.Headers["X-Scada-Payload-Sha256"].ToString(), ct,
+                http.Request.Headers["X-Scada-Skipped-Sequences"].ToString()));
         })).MarkConfigurationWrite();
     }
     private static GatewayCaller Caller(HttpContext http) => new(int.Parse(http.User.FindFirstValue("gateway-id")!), http.User.FindFirstValue("gateway-key-stamp")!);

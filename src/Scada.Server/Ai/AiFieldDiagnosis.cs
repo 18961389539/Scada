@@ -455,20 +455,28 @@ public static class AiFieldDiagnosis
             var kind = g.Kind switch
             {
                 HistoryGapKind.Missing => "missing_history",
-                HistoryGapKind.BadQuality => "bad_quality",
-                HistoryGapKind.Rejected => "history_rejected",
+                HistoryGapKind.BadQuality or HistoryGapKind.InvalidQuality => "bad_quality",
+                HistoryGapKind.Rejected or HistoryGapKind.SampleRejected => "history_rejected",
+                HistoryGapKind.GapMarkerRejected => "history_gap_marker_rejected",
                 HistoryGapKind.SpoolDropped => "history_spool_dropped",
+                HistoryGapKind.DatabaseFailure or HistoryGapKind.RecoveryPending or HistoryGapKind.RecoveryCompleted => "history_database_failure",
                 HistoryGapKind.Quarantined => "history_quarantined",
+                HistoryGapKind.Disconnected or HistoryGapKind.DeviceOffline => "device_offline",
                 HistoryGapKind.Simulated => "simulated_data",
                 _ => "history_gap"
             };
             var kindText = g.Kind switch
             {
                 HistoryGapKind.Missing => "区间内无采样数据",
-                HistoryGapKind.BadQuality => "采样质量为非 Good",
-                HistoryGapKind.Rejected => "历史写入被拒绝",
+                HistoryGapKind.BadQuality or HistoryGapKind.InvalidQuality => "采样质量为非 Good",
+                HistoryGapKind.Rejected or HistoryGapKind.SampleRejected => "历史写入被拒绝",
+                HistoryGapKind.GapMarkerRejected => "缺口标记队列溢出（诊断事件）",
                 HistoryGapKind.SpoolDropped => "历史暂存被丢弃",
+                HistoryGapKind.DatabaseFailure => g.RecoveryStatus == HistoryGapRecoveryStatus.Completed ? "数据库异常（已补传恢复）" : "数据库异常（等待补传恢复）",
+                HistoryGapKind.RecoveryPending => "等待补传恢复",
+                HistoryGapKind.RecoveryCompleted => "补传完成",
                 HistoryGapKind.Quarantined => "历史损坏数据已隔离",
+                HistoryGapKind.Disconnected or HistoryGapKind.DeviceOffline => "设备离线",
                 HistoryGapKind.Simulated => "仿真数据区间",
                 _ => "历史缺口"
             };

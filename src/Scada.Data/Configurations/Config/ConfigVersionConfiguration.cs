@@ -14,6 +14,7 @@ public sealed class ConfigVersionConfiguration : IEntityTypeConfiguration<Config
     {
         entity.HasKey(x => x.Id);
         entity.Property(x => x.Kind).HasMaxLength(32).IsRequired(); entity.Property(x => x.Note).HasMaxLength(500);
+        entity.Property(x => x.ChangeReason).HasMaxLength(500).IsRequired();
         entity.Property(x => x.CreatedBy).HasMaxLength(100); entity.Property(x => x.ContentSha256).HasMaxLength(64);
         entity.HasIndex(x => x.CreatedTs);
     }

@@ -78,7 +78,11 @@
 | `DriverPluginRoot` | `（无）` | — | 外部驱动插件目录。为空时（默认）不加载任何外部程序集。 配置目录后仍须把 DLL 的 SHA-256 写入 DriverPluginAllowSha256；插件自带的托管/非托管依赖 也要逐一并入允许列表，未列入的程序集一律拒绝（只校验主文件等于给替换依赖留后门）。 覆盖已有内置协议还须写入 DriverPluginOverrideProtocols；IEC 61850 无内置实现，只需通过允许列表。 |
 | `RuntimeDbPath` | `""` | — | 空字符串表示与配置库同目录的 runtime.db。报警、命令账本、网关收件箱和 OEE 采样写在这里。 |
 | `OpcPkiRoot` | `（无）` | — | — |
+| `CapacitySampleIntervalSeconds` | `300` | ✓ | 容量历史采样周期与保留天数（采样文件位于配置库同目录，不占用历史目录空间）。 |
+| `CapacityHistoryRetentionDays` | `45` | ✓ | — |
 | `DiskFreeWarnGb` | `5` | ✓ | 运维告警阈值：低于/高于这些值时 /health 转为 degraded 并写日志。 |
+| `SystemHealthRefreshSeconds` | `5` | ✓ | 统一运行健康中心：页面默认刷新间隔（秒）与单模块采集超时（毫秒）；任一模块超时不影响其他模块展示。 |
+| `SystemHealthModuleTimeoutMs` | `2000` | ✓ | — |
 | `FullBackupIntervalHours` | `168` | ✓ | 定时全量备份间隔（小时）；0 表示关闭，默认每周一次。 |
 | `SpaceReclaimVacuumTimeoutSeconds` | `60` | — | 一次性 VACUUM 的命令超时（秒）。维护任务在历史查询空闲时对尚未 incremental 的老库执行；超时或锁冲突则跳过。 |
 | `OperationLogRetentionDays` | `365` | — | 操作/审计日志保留天数。到期删除不可恢复；0 表示不自动清理。 |
@@ -89,6 +93,17 @@
 | `CollectorStuckIoGraceSeconds` | `60` | — | 旧采集 I/O 被判定卡死的时长：超过后强制关闭驱动与共享链路、放弃该任务并允许重启采集。 0 表示永不放弃（保持旧行为，只提示不重启）。 |
 | `CollectorBusDisposeGraceMs` | `5000` | — | 共享总线释放的最长等待：驱动卡在读操作里会一直占着总线，超时后强制拆链，避免停机被拖死。 |
 | `CollectorMinWorkerThreads` | `（无）` | — | 采集线程池最小线程数下限（0 不调整）。阻塞式驱动事务按线程计价， 设备数量大时抬高该值可避免线程注入延迟造成的采集抖动。 |
+| `CollectorReconnectBaseMs` | `1000` | — | 连续失败重连退避：首次延迟 BaseMs，按 2 倍递增并封顶 MaxMs；连接稳定在线达到 StableMs 后才清零退避， 防止闪断设备在一次偶然成功后回到最小间隔反复重连。离线期间写命令/探针不会绕过退避期限。 |
+| `CollectorReconnectMaxMs` | `30_000` | — | — |
+| `CollectorReconnectStableMs` | `5000` | — | — |
+| `CollectorAdaptiveSchedulingEnabled` | `true` | — | 慢设备自适应隔离：实测通信耗时连续超过目标周期的 SlowCommRatio 后逐级拉长该设备采集周期， 低等级（L3～L5）档位用满 MaxSlowdownFactor，高等级（L1/L2）最多降速 2 倍； 连续 RecoverySamples 次快速成功后逐级恢复。关闭后保持固定周期（故障隔离仅依赖退避）。 |
+| `CollectorSlowCommRatio` | `0.8` | — | — |
+| `CollectorMaxSlowdownFactor` | `4` | — | — |
+| `CollectorSlowRecoverySamples` | `3` | — | — |
+| `CollectorLoadBlockEstimateMs` | `5` | — | 采集负载预测：无实测耗时时的单块事务/整轮固定开销估算（毫秒），以及利用率预警与饱和阈值（百分比）。 |
+| `CollectorLoadPollOverheadMs` | `2` | — | — |
+| `CollectorLoadWarnPercent` | `75` | — | — |
+| `CollectorLoadSaturatedPercent` | `100` | — | — |
 | `ConfigRefreshSeconds` | `10` | ✓ | — |
 | `AllowPublicCollectorTargets` | `（无）` | — | — |
 | `LocalCollectionEnabled` | `true` | — | 本机进程内采集。默认开启，保持一体化部署。 设为 false 后 Server 不再连接现场设备；启用且未分配网关的设备会在保存、浏览与控制时被拒绝， 采集改走已登记的 Gateway.Host（可与中心同机回环）。这不是驱动插件进程隔离。 更改后需重启中心。回环 HTTP 还须同时打开 Gateway:AllowLoopbackHttp 与网关的 AllowLoopbackHttp。 |
@@ -106,7 +121,8 @@
 | `Agg5MinRetentionDays` | `365` | ✓ | — |
 | `AggHourRetentionDays` | `（无）` | ✓ | — |
 | `HistorySizeWarnGb` | `（无）` | ✓ | — |
-| `HistoryCapacityWarnDays` | `7` | ✓ | — |
+| `HistoryCapacityWarnDays` | `30` | ✓ | 按近 7 天实测增长预测的剩余可运行天数：低于预警天数产生告警，低于严重告警天数产生严重报警。 |
+| `HistoryCapacityCriticalDays` | `7` | ✓ | — |
 | `ArchiveFlushIntervalMs` | `1000` | ✓ | — |
 | `ArchiveBatchSize` | `2000` | ✓ | — |
 | `HistoryMemoryMaxRecords` | `100_000` | — | 历史写入内存缓冲上限：记录数与估算字节数同时生效。数据库与暂存同时不可写时， 缓冲达到上限会按点位重要性执行溢出策略（关键点优先保留）并记录明确丢失窗口。 |
@@ -121,7 +137,7 @@
 | `HistorySpoolWarnBytes` | `64L * 1024 * 1024` | — | — |
 | `HistorySpoolMaxBytes` | `256L * 1024 * 1024` | — | 历史暂存总容量与单段大小；满盘默认拒收，DropOldestOnFull=true 时删最旧完整段再写。 |
 | `HistorySpoolSegmentBytes` | `16L * 1024 * 1024` | — | — |
-| `HistorySpoolMaxBatchBytes` | `8 * 1024 * 1024` | — | 流式补传单批（单行）上限；超长行不整行载入内存，转入隔离目录并保留有界预览。 |
+| `HistorySpoolMaxBatchBytes` | `8 * 1024 * 1024` | — | 流式补传时单批（单行）最大字节数：超长行不整行载入内存，转入隔离目录并保留有界预览。 |
 | `HistorySpoolDropOldestOnFull` | `（无）` | — | — |
 | `HistorySpoolMinFreeMb` | `512` | — | 暂存拒收门槛（MB）：可用空间低于此值才拒绝落盘；DiskFreeWarnGb 只负责告警。0 表示不检查。 |
 | `AggregationEnabled` | `true` | ✓ | — |
@@ -159,7 +175,7 @@
 | 配置键 | 默认值 | 配置文件 | 说明 |
 |---|---|---|---|
 | `NotificationOutboxRetentionDays` | `30` | — | 发件箱中已发送/最终失败记录的保留天数。 |
-| `NotificationMaxAttempts` | `20` | — | 通知发件箱：最多尝试次数（默认 20 次、退避封顶 1800 秒，可覆盖约 7 小时离线）、首次重试间隔（之后指数退避）与上限。 |
+| `NotificationMaxAttempts` | `20` | — | 通知发件箱：最多尝试次数、首次重试间隔（之后指数退避）与上限。 默认 20 次、退避封顶 1800s，可覆盖约 7 小时的邮件/第三方通道离线窗口后再恢复投递。 |
 | `NotificationRetryBaseSec` | `30` | — | — |
 | `NotificationRetryMaxSec` | `1800` | — | — |
 
@@ -224,16 +240,14 @@
 |---|---|---|---|
 | `BusBacklogWarn` | `10_000` | — | — |
 | `RealtimeBusHistoryWaitMs` | `（无）` | — | 历史队列满之后，历史侧再等多久（毫秒）才拒收。0 = 发布方立即拒收并计入 HistoryRejected。 配成正数时等待发生在历史侧的单独线程上，采集与计算线程仍然立即返回； 时限内能补进历史队列的点会保留，时限到了或补进队列也满了才记 HistoryRejected。 |
+| `RealtimeBusSubscriberCapacity` | `20_000` | ✓ | 实时总线主要队列容量。默认值与历史固定值一致；小型单机设备可整体调小，大型产线可调大。 普通订阅队列（界面严格/合并订阅与报警订阅各自一条）默认 20,000。 |
+| `RealtimeBusHistoryCapacity` | `100_000` | ✓ | — |
+| `RealtimeBusHistoryGapCapacity` | `4_096` | ✓ | — |
+| `RealtimeBusEdgeJournalCapacity` | `65_536` | ✓ | 报警关键边沿日志环形容量：越大可回放的拒收区间越长。 |
+| `RealtimeBusHistoryDeferralCapacity` | `4_096` | ✓ | 历史队列满且 RealtimeBusHistoryWaitMs>0 时的延迟写入队列容量。 |
 | `RealtimeHeartbeatMs` | `5000` | ✓ | 常值点周期校准（轻量心跳）间隔毫秒：采集在数值/质量不变时不推总线，缓存时间戳仍随采样推进； 推送侧按此周期把时间戳已推进的常值点补发给界面，刷新新鲜度。0 关闭。 |
-| `RealtimeMaxSubscribeBatchSize` | `500` | ✓ | 单次 `Subscribe`/`Unsubscribe` 请求允许的最大测点数，超限返回包含 `realtime_subscribe_batch_too_large` / `realtime_unsubscribe_batch_too_large` 的明确错误；客户端默认按同值分批并逐批确认。 |
-| `RealtimeMaxSnapshotBatchSize` | `500` | ✓ | 单次 `Snapshot` 请求允许的最大测点数，超限返回包含 `realtime_snapshot_batch_too_large` 的明确错误；客户端默认按同值分批，最多 2 批并行、单批 5 秒超时、失败最多重试 3 次。 |
-
-### SystemHealth
-
-| 配置键 | 默认值 | 配置文件 | 说明 |
-|---|---|---|---|
-| `SystemHealthRefreshSeconds` | `5` | ✓ | 统一运行健康中心页面默认刷新间隔（秒），1–300；页面可临时调整，首次访问未保存偏好时采用该值。 |
-| `SystemHealthModuleTimeoutMs` | `2000` | ✓ | 统一运行健康中心单个模块采集超时（毫秒），50–30000；超时的模块标记为 timeout，其他模块仍正常展示。 |
+| `RealtimeMaxSubscribeBatchSize` | `500` | ✓ | 实时订阅单次请求规模上限：客户端按批发送 Subscribe/Unsubscribe 与 Snapshot，超限时服务端返回明确错误。 |
+| `RealtimeMaxSnapshotBatchSize` | `500` | ✓ | — |
 
 ### Control
 
@@ -241,6 +255,7 @@
 |---|---|---|---|
 | `CommandTimeoutMs` | `5000` | ✓ | — |
 | `ControlRequireConfirmByDefault` | `true` | ✓ | 未配置控制策略的测点是否也要求操作确认。默认要求；“确认”由服务端一次性凭据证明，不再信任客户端布尔。 |
+| `ControlFeedbackPollMs` | `100` | ✓ | 独立反馈等待的轮询间隔（毫秒）。每个控制服务实例按本配置运行，不再使用进程级静态可变属性。 |
 
 ### Log
 

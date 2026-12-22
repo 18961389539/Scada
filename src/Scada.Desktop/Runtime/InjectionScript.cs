@@ -12,11 +12,18 @@ namespace Scada.Desktop.Runtime;
 /// </summary>
 internal static class InjectionScript
 {
-    public static string Build(DesktopSettings settings, SessionData? session, string bootId, bool force = false, string? serverUrl = null, string? failoverFrom = null)
+    public static string Build(DesktopSettings settings, SessionData? session, string bootId, bool force = false, string? serverUrl = null, string? failoverFrom = null, RecoveryMarker? recovery = null)
     {
         var origin = new Uri(serverUrl ?? settings.ServerUrl).GetLeftPart(UriPartial.Authority);
         var builder = new StringBuilder("(function(){try{if(window.top!==window.self)return;");
         builder.Append("if(location.origin!==").Append(Js(origin)).Append(")return;");
+        if (recovery is not null)
+        {
+            // 页面自动恢复标记必须先于“本进程已注入过”的提前返回写入，否则重载后前端看不到恢复提示；
+            // 后面的守卫脚本据此短时禁止无用户手势的控制写请求，确保恢复过程不会自动提交未完成的设备操作。
+            builder.Append("sessionStorage.setItem(").Append(Js(RecoveryGuard.MarkerKey)).Append(',').Append(Js(recovery.ToSessionJson())).Append(");");
+            builder.Append(RecoveryGuard.BuildInlineScript());
+        }
         if (!force)
         {
             builder.Append("if(sessionStorage.getItem(").Append(Js(FrontendContract.DesktopBootKey)).Append(")===")

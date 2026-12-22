@@ -176,6 +176,253 @@
                   </el-table-column>
                 </el-table>
               </el-tab-pane>
+              <el-tab-pane :label="$t('oee.tabLoss')" name="loss">
+                <div v-loading="lossLoading" class="loss-pane" data-test="oee-loss-pane">
+                  <el-alert v-if="lossError" :title="lossError" type="error" :closable="false" show-icon class="note" data-test="oee-loss-error" />
+                  <div class="loss-toolbar">
+                    <el-switch v-model="comparePrev" :active-text="$t('oeeLoss.comparePrev')" data-test="oee-loss-compare-prev" />
+                    <span class="tiny muted">{{ $t('oeeLoss.comparePrevHint') }}</span>
+                  </div>
+                  <template v-if="loss">
+                    <el-alert v-if="loss.usedRollups" type="info" :closable="false" show-icon class="note" data-test="oee-loss-rollup-note" :title="$t('oeeLoss.rollupNote', [formatTime(loss.detailFrom)])" />
+                    <el-alert v-if="loss.dataGaps.length" type="warning" :closable="false" show-icon class="note" data-test="oee-loss-data-gaps" :title="$t('oee.dataGapsTitle', [loss.dataGaps.length])">
+                      <ul class="gap-list">
+                        <li v-for="(gap, index) in loss.dataGaps" :key="index">{{ lossGapText(gap) }}</li>
+                      </ul>
+                    </el-alert>
+                    <div class="loss-metrics" data-test="oee-loss-metrics">
+                      <div class="loss-metric">
+                        <span>{{ $t('oeeLoss.totalLossTime') }}</span>
+                        <strong data-test="oee-loss-total-time">{{ fmtDuration(loss.metrics.lossMs) }}</strong>
+                        <small>{{ $t('oeeLoss.ofPlanned', [lossPct(loss.metrics.lossTimePercentOfPlanned)]) }}</small>
+                      </div>
+                      <div class="loss-metric">
+                        <span>{{ $t('oeeLoss.estimatedLostUnits') }}</span>
+                        <strong data-test="oee-loss-total-units">{{ fmtQty(loss.metrics.estimatedLostUnits) }}</strong>
+                        <small>{{ $t('oeeLoss.units') }}</small>
+                      </div>
+                      <div class="loss-metric">
+                        <span>OEE</span>
+                        <strong data-test="oee-loss-oee">{{ pctPlain(loss.metrics.oee) }}</strong>
+                        <small>{{ $t('oeeLoss.oeeBasis', [lossPct((loss.metrics.availability ?? 0) * 100), lossPct((loss.metrics.performance ?? 0) * 100), lossPct((loss.metrics.quality ?? 0) * 100)]) }}</small>
+                      </div>
+                      <div class="loss-metric">
+                        <span>{{ $t('oeeLoss.microStops') }}</span>
+                        <strong data-test="oee-loss-micro-total">{{ loss.metrics.microStopCount }} · {{ fmtDuration(loss.metrics.microStopMs) }}</strong>
+                        <small>{{ $t('oeeLoss.microThreshold', [Math.round(loss.microStops.thresholdMs / 1000)]) }}</small>
+                      </div>
+                      <div class="loss-metric">
+                        <span>{{ $t('oeeLoss.speedLoss') }}</span>
+                        <strong data-test="oee-loss-speed">{{ fmtDuration(loss.metrics.speedLossMs) }} · {{ fmtQty(loss.metrics.speedLostUnits) }}</strong>
+                        <small>{{ $t('oeeLoss.units') }}</small>
+                      </div>
+                    </div>
+
+                    <section class="loss-section" data-test="oee-loss-top3">
+                      <h4>{{ $t('oeeLoss.top3Title') }}</h4>
+                      <p v-if="!loss.top3.length" class="tiny muted">{{ $t('oeeLoss.empty') }}</p>
+                      <div v-else class="loss-top3">
+                        <article v-for="row in loss.top3" :key="row.key" class="loss-top-card">
+                          <div class="loss-top-rank">#{{ row.rank }}</div>
+                          <div class="loss-top-name">{{ lossRowLabel(row) }}</div>
+                          <div class="loss-top-nums">{{ fmtDuration(row.durationMs) }} · {{ fmtQty(row.estimatedLostUnits) }} {{ $t('oeeLoss.units') }}</div>
+                          <div class="loss-top-pct">{{ lossPct(row.percent) }}</div>
+                        </article>
+                      </div>
+                    </section>
+
+                    <section class="loss-section">
+                      <h4>{{ $t('oeeLoss.mainTableTitle') }}</h4>
+                      <el-table :data="loss.byKind" size="small" data-test="oee-loss-main-table">
+                        <el-table-column :label="$t('oeeLoss.colReason')" min-width="180">
+                          <template #default="{ row }">{{ lossKindLabel(row.lossKind) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="120">
+                          <template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="140">
+                          <template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="150">
+                          <template #default="{ row }">{{ lossPct(row.percent) }}<span class="muted"> ({{ lossPct(row.lostUnitsPercent) }})</span></template>
+                        </el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section class="loss-section">
+                      <h4>{{ $t('oeeLoss.breakdownTitle') }}</h4>
+                      <el-table :data="loss.breakdown" size="small" max-height="360" data-test="oee-loss-breakdown-table">
+                        <el-table-column :label="$t('oeeLoss.colReason')" min-width="200" show-overflow-tooltip>
+                          <template #default="{ row }">{{ lossRowLabel(row) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colType')" width="110">
+                          <template #default="{ row }">{{ lossKindLabel(row.lossKind) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colStation')" min-width="120" show-overflow-tooltip>
+                          <template #default="{ row }">{{ row.stations?.join('、') || '—' }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="100">
+                          <template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="110">
+                          <template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="90">
+                          <template #default="{ row }">{{ lossPct(row.percent) }}</template>
+                        </el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTrace')" width="150">
+                          <template #default="{ row }">
+                            <el-button v-if="row.eventIds?.length" link type="primary" size="small" :disabled="!row.eventIds.length" data-test="oee-loss-trace-btn" @click="openTrace(row)">{{ $t('oeeLoss.viewEvents', [row.eventIds.length]) }}</el-button>
+                            <span v-else class="muted">—</span>
+                          </template>
+                        </el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section class="loss-section" data-test="oee-loss-micro">
+                      <h4>{{ $t('oeeLoss.microTitle') }}</h4>
+                      <div class="loss-micro-grid">
+                        <div><span>{{ $t('oeeLoss.microCount') }}</span><strong>{{ loss.microStops.count }}</strong></div>
+                        <div><span>{{ $t('oeeLoss.microTotal') }}</span><strong>{{ fmtDuration(loss.microStops.totalMs) }}</strong></div>
+                        <div><span>{{ $t('oeeLoss.microAvg') }}</span><strong>{{ fmtDuration(loss.microStops.avgMs) }}</strong></div>
+                        <div><span>{{ $t('oeeLoss.microMax') }}</span><strong>{{ fmtDuration(loss.microStops.maxMs) }}</strong></div>
+                        <div><span>{{ $t('oeeLoss.microLostUnits') }}</span><strong>{{ fmtQty(loss.microStops.estimatedLostUnits) }}</strong></div>
+                        <div><span>{{ $t('oeeLoss.microShare') }}</span><strong>{{ lossPct(loss.microStops.percentOfLossTime) }}</strong></div>
+                      </div>
+                      <p v-if="!loss.microStops.recent.length" class="tiny muted">{{ $t('oeeLoss.empty') }}</p>
+                      <el-table v-else :data="loss.microStops.recent" size="small" data-test="oee-loss-micro-table">
+                        <el-table-column :label="$t('oeeLoss.colFrom')" width="150"><template #default="{ row }">{{ formatTime(row.from) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTo')" width="150"><template #default="{ row }">{{ formatTime(row.to) }}</template></el-table-column>
+                        <el-table-column prop="lineName" :label="$t('oee.line')" min-width="110" show-overflow-tooltip />
+                        <el-table-column prop="station" :label="$t('oeeLoss.colStation')" min-width="110" show-overflow-tooltip />
+                        <el-table-column :label="$t('oeeLoss.colReason')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ lossRowLabel(row) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="90"><template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="100"><template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template></el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section class="loss-section" data-test="oee-loss-bottlenecks">
+                      <h4>{{ $t('oeeLoss.bottleneckTitle') }}</h4>
+                      <p v-if="!loss.bottlenecks.length" class="tiny muted">{{ $t('oeeLoss.empty') }}</p>
+                      <el-table v-else :data="loss.bottlenecks" size="small">
+                        <el-table-column prop="rank" :label="$t('oeeLoss.colRank')" width="60" />
+                        <el-table-column :label="$t('oeeLoss.colStation')" min-width="150" show-overflow-tooltip>
+                          <template #default="{ row }">{{ row.station }}<span v-if="!row.stationAttributed" class="muted"> ({{ $t('oeeLoss.wholeLine') }})</span></template>
+                        </el-table-column>
+                        <el-table-column prop="lineName" :label="$t('oee.line')" min-width="110" show-overflow-tooltip />
+                        <el-table-column :label="$t('oeeLoss.topLossKind')" width="110"><template #default="{ row }">{{ row.topLossKind ? lossKindLabel(row.topLossKind) : '—' }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.topReason')" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.topReason || '—' }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="100"><template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="110"><template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="90"><template #default="{ row }">{{ lossPct(row.percent) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colMicro')" width="90"><template #default="{ row }">{{ row.microStopCount }}</template></el-table-column>
+                        <el-table-column label="OEE" width="90"><template #default="{ row }">{{ pctPlain(row.oee) }}</template></el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section class="loss-section" data-test="oee-loss-devices">
+                      <h4>{{ $t('oeeLoss.deviceTitle') }}</h4>
+                      <p v-if="!loss.byDevice.length" class="tiny muted">{{ $t('oeeLoss.empty') }}</p>
+                      <el-table v-else :data="loss.byDevice" size="small">
+                        <el-table-column prop="rank" :label="$t('oeeLoss.colRank')" width="60" />
+                        <el-table-column prop="deviceName" :label="$t('oeeLoss.colDevice')" min-width="150" show-overflow-tooltip />
+                        <el-table-column :label="$t('oee.line')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.lineNames?.join('、') }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.topLossKind')" width="110"><template #default="{ row }">{{ row.topLossKind ? lossKindLabel(row.topLossKind) : '—' }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="100"><template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="110"><template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="90"><template #default="{ row }">{{ lossPct(row.percent) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colMicro')" width="90"><template #default="{ row }">{{ row.microStopCount }}</template></el-table-column>
+                        <el-table-column label="OEE" width="90"><template #default="{ row }">{{ pctPlain(row.oee) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colGoodTotal')" width="140"><template #default="{ row }">{{ fmtQty(row.good) }} / {{ fmtQty(row.total) }}</template></el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section class="loss-section" data-test="oee-loss-daily">
+                      <h4>{{ $t('oeeLoss.dailyTitle') }}</h4>
+                      <p v-if="!lossDailyRows.length" class="tiny muted">{{ $t('oeeLoss.empty') }}</p>
+                      <el-table v-else :data="lossDailyRows" size="small" max-height="360">
+                        <el-table-column prop="day" :label="$t('oeeLoss.colDay')" width="110" />
+                        <el-table-column prop="rank" :label="$t('oeeLoss.colRank')" width="60" />
+                        <el-table-column :label="$t('oeeLoss.colReason')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ lossRowLabel(row) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="100"><template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="110"><template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="90"><template #default="{ row }">{{ lossPct(row.percent) }}</template></el-table-column>
+                        <el-table-column label="OEE" width="90"><template #default="{ row }">{{ pctPlain(row.dayOee) }}</template></el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section class="loss-section" data-test="oee-loss-time-buckets">
+                      <h4>{{ $t('oeeLoss.timeBucketTitle') }}</h4>
+                      <el-table :data="loss.timeBuckets" size="small" max-height="300">
+                        <el-table-column prop="label" :label="$t('oeeLoss.colBucket')" min-width="120" />
+                        <el-table-column :label="$t('oeeLoss.topLossKind')" width="110"><template #default="{ row }">{{ row.topLossKind ? lossKindLabel(row.topLossKind) : '—' }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="100"><template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="100"><template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="80"><template #default="{ row }">{{ lossPct(row.percent) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colMicro')" width="80"><template #default="{ row }">{{ row.microStopCount }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colComposition')" min-width="200" show-overflow-tooltip>
+                          <template #default="{ row }">{{ bucketComposition(row) }}</template>
+                        </el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section v-if="loss.byShift.length" class="loss-section" data-test="oee-loss-shifts">
+                      <h4>{{ $t('oeeLoss.shiftTitle') }}</h4>
+                      <el-table :data="loss.byShift" size="small">
+                        <el-table-column prop="shiftName" :label="$t('oee.shift')" min-width="120" />
+                        <el-table-column :label="$t('oeeLoss.colTime')" width="110"><template #default="{ row }">{{ fmtDuration(row.durationMs) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colLostUnits')" width="120"><template #default="{ row }">{{ fmtQty(row.estimatedLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colPercent')" width="90"><template #default="{ row }">{{ lossPct(row.percent) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colMicro')" width="90"><template #default="{ row }">{{ row.microStopCount }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colComposition')" min-width="220" show-overflow-tooltip>
+                          <template #default="{ row }">{{ shiftComposition(row) }}</template>
+                        </el-table-column>
+                      </el-table>
+                    </section>
+
+                    <section v-if="loss.comparison" class="loss-section" data-test="oee-loss-comparison">
+                      <h4>{{ $t('oeeLoss.compareTitle') }}</h4>
+                      <el-alert :type="loss.comparison.improved ? 'success' : 'warning'" :closable="false" show-icon class="note"
+                        :title="loss.comparison.improved ? $t('oeeLoss.improved') : $t('oeeLoss.worsened')" data-test="oee-loss-compare-banner" />
+                      <el-table :data="comparisonSummaryRows" size="small" class="loss-compare-summary">
+                        <el-table-column prop="label" :label="$t('oeeLoss.colMetric')" min-width="130" />
+                        <el-table-column prop="baseline" :label="$t('oeeLoss.colBaseline')" min-width="130" />
+                        <el-table-column prop="current" :label="$t('oeeLoss.colCurrent')" min-width="130" />
+                        <el-table-column prop="delta" :label="$t('oeeLoss.colDelta')" min-width="120" />
+                      </el-table>
+                      <el-table :data="loss.comparison.rows" size="small" max-height="320" data-test="oee-loss-compare-rows">
+                        <el-table-column :label="$t('oeeLoss.colReason')" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ lossRowLabel(row) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colBaseline')" width="100"><template #default="{ row }">{{ fmtQty(row.baselineLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colCurrent')" width="100"><template #default="{ row }">{{ fmtQty(row.currentLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colDelta')" width="100"><template #default="{ row }">{{ signedQty(row.deltaLostUnits) }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colChangePct')" width="100"><template #default="{ row }">{{ row.changePercent == null ? '—' : `${row.changePercent > 0 ? '+' : ''}${Number(row.changePercent.toFixed(1))}%` }}</template></el-table-column>
+                        <el-table-column :label="$t('oeeLoss.colStatus')" width="110"><template #default="{ row }">{{ comparisonStatusLabel(row.status) }}</template></el-table-column>
+                      </el-table>
+                    </section>
+                  </template>
+                  <div v-else-if="!lossLoading && !lossError" class="tiny muted" data-test="oee-loss-empty">{{ $t('oeeLoss.empty') }}</div>
+                </div>
+                <el-dialog v-model="traceDlg" :title="$t('oeeLoss.traceTitle')" width="900px" data-test="oee-loss-trace-dialog">
+                  <p class="tiny muted">{{ $t('oeeLoss.traceHint', [traceRows.length]) }}</p>
+                  <el-table :data="traceRows" size="small" max-height="420" data-test="oee-loss-trace-table">
+                    <el-table-column prop="id" :label="$t('oeeLoss.traceId')" width="80" />
+                    <el-table-column prop="lineName" :label="$t('oee.line')" min-width="100" show-overflow-tooltip />
+                    <el-table-column :label="$t('oeeLoss.colFrom')" width="150"><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
+                    <el-table-column :label="$t('oeeLoss.colTo')" width="150"><template #default="{ row }">{{ formatTime(row.endTs ?? loss?.to ?? 0) }}</template></el-table-column>
+                    <el-table-column prop="state" :label="$t('oeeLoss.traceState')" width="90" />
+                    <el-table-column prop="source" :label="$t('oeeLoss.traceSource')" width="80" />
+                    <el-table-column :label="$t('oeeLoss.colReason')" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.reasonName || row.reasonCode || '—' }}</template></el-table-column>
+                    <el-table-column prop="note" :label="$t('oeeLoss.traceNote')" min-width="140" show-overflow-tooltip />
+                    <el-table-column :label="$t('oeeLoss.traceConfirmed')" width="80"><template #default="{ row }">{{ row.confirmed ? $t('oee.yes') : $t('oee.no') }}</template></el-table-column>
+                    <el-table-column prop="createdBy" :label="$t('oeeLoss.traceCreatedBy')" min-width="90" show-overflow-tooltip />
+                  </el-table>
+                  <template #footer>
+                    <router-link v-if="can(auth.user, 'Control')" :to="{ path: '/production/events', query: { from: loss?.from, to: loss?.to, lineId: lastFilter?.lineId } }">
+                      <el-button data-test="oee-loss-trace-open-events">{{ $t('oeeLoss.openEventPage') }}</el-button>
+                    </router-link>
+                  </template>
+                </el-dialog>
+              </el-tab-pane>
             </el-tabs>
           </template>
     </div>
@@ -188,7 +435,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Download } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
-import { oeeApi, type OeeCounterEventRow, type OeeDataGap, type OeeReport, type OeeUnmappedCode, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
+import { oeeApi, type LossKindKey, type LossKindSlice, type LossReport, type LossTraceEvent, type OeeCounterEventRow, type OeeDataGap, type OeeReport, type OeeUnmappedCode, type ProductionLine, type ProductionProduct, type ProductionShift } from '../api/oee'
 import { areaApi } from '../api'
 import { useAuthStore } from '../stores/auth'
 import { errorMessage } from '../api/http'
@@ -257,7 +504,108 @@ function counterEventText(event: OeeCounterEventRow): string {
   return t('oee.counterEventItem', [formatTime(event.ts), event.lineName ?? '', event.counter, labelOf(counterKindLabels, event.kind),
     numPlain(event.prevValue), numPlain(event.curValue), numPlain(event.delta)])
 }
-const th = computed(() => report.value?.thresholds ?? { targetOee: 0.85, targetAvailability: 0.9, targetPerformance: 0.95, targetQuality: 0.99, clampPerformance: true, topN: 10 })
+const th = computed(() => report.value?.thresholds ?? { targetOee: 0.85, targetAvailability: 0.9, targetPerformance: 0.95, targetQuality: 0.99, clampPerformance: true, topN: 10, microStopMaxSec: 120 })
+// 设备损失分析：独立懒加载，不阻塞 analytics；只拦截 /api/oee/analytics 的旧 e2e mock 切到损失页签时才会请求。
+const loss = ref<LossReport | null>(null)
+const lossError = ref(''), lossLoading = ref(false), lossKey = ref(''), comparePrev = ref(true)
+const traceDlg = ref(false), traceIds = ref<number[]>([])
+let lossSeq = 0
+const lossKindLabel = (kind?: LossKindKey | null): string => kind ? t(`oeeLoss.kind${kind}`) : '—'
+function lossRowLabel(row: { lossKind: LossKindKey; reasonName?: string | null; reasonCode?: string | null }): string {
+  return row.reasonName || row.reasonCode || lossKindLabel(row.lossKind)
+}
+const fmtDuration = (ms: number) => {
+  if (!Number.isFinite(ms) || ms <= 0) return '0min'
+  const min = ms / 60000
+  if (min < 60) return `${Number(min.toFixed(1))}min`
+  const h = Math.floor(min / 60), rem = Math.round(min % 60)
+  return rem ? `${h}h ${rem}min` : `${h}h`
+}
+const lossPct = (v: number) => `${Number((v ?? 0).toFixed(1))}%`
+function bucketComposition(row: { byKind?: LossKindSlice[] }): string {
+  return (row.byKind ?? []).map(x => `${lossKindLabel(x.lossKind)} ${lossPct(x.percent)}`).join(' · ')
+}
+function shiftComposition(row: { byKind?: LossKindSlice[] }): string {
+  return (row.byKind ?? []).map(x => `${lossKindLabel(x.lossKind)} ${fmtDuration(x.durationMs)}`).join(' · ')
+}
+const signedQty = (v: number) => `${v > 0 ? '+' : ''}${fmtQty(v)}`
+function lossGapText(gap: OeeDataGap): string {
+  const map: Record<string, string> = {
+    station_unattributed: 'oeeLoss.gapStationUnattributed',
+    missing_ideal_cycle: 'oeeLoss.gapMissingIdealCycle',
+    no_shift_configured: 'oee.dataGapNoShiftConfigured'
+  }
+  if (!map[gap.reason]) return gapText(gap)
+  const reason = t(map[gap.reason])
+  return gap.lineName ? `${gap.lineName}：${reason}` : reason
+}
+const comparisonStatusLabel = (status: string) => {
+  const map: Record<string, string> = {
+    new: 'oeeLoss.statusNew', removed: 'oeeLoss.statusRemoved', improved: 'oeeLoss.statusImproved',
+    worsened: 'oeeLoss.statusWorsened', unchanged: 'oeeLoss.statusUnchanged'
+  }
+  return map[status] ? t(map[status]) : status
+}
+const lossDailyRows = computed(() => (loss.value?.dailyRankings ?? []).flatMap(day => day.ranking.map(row => ({ ...row, day: day.day, dayOee: day.oee ?? null }))))
+const comparisonSummaryRows = computed(() => {
+  const c = loss.value?.comparison
+  if (!c) return []
+  const b = c.baseline, cur = c.current
+  return [
+    { label: t('oeeLoss.colTime'), baseline: fmtDuration(b.lossMs), current: fmtDuration(cur.lossMs), delta: `${c.lossMsDelta > 0 ? '+' : c.lossMsDelta < 0 ? '-' : ''}${fmtDuration(Math.abs(c.lossMsDelta))}` },
+    { label: t('oeeLoss.estimatedLostUnits'), baseline: fmtQty(b.lostUnits), current: fmtQty(cur.lostUnits), delta: signedQty(c.lostUnitsDelta) },
+    { label: t('oeeLoss.perDay'), baseline: fmtQty(b.lostUnitsPerDay), current: fmtQty(cur.lostUnitsPerDay), delta: c.lostUnitsPerDayChangePercent == null ? '—' : `${c.lostUnitsPerDayChangePercent > 0 ? '+' : ''}${Number(c.lostUnitsPerDayChangePercent.toFixed(1))}%` },
+    { label: 'OEE', baseline: pctPlain(b.oee), current: pctPlain(cur.oee), delta: c.oeeDelta == null ? '—' : `${c.oeeDelta > 0 ? '+' : ''}${(c.oeeDelta * 100).toFixed(2)}pp` },
+    { label: t('oeeLoss.microStops'), baseline: `${b.microStopCount} · ${fmtDuration(b.microStopMs)}`, current: `${cur.microStopCount} · ${fmtDuration(cur.microStopMs)}`, delta: `${c.microStopCountDelta > 0 ? '+' : ''}${c.microStopCountDelta}` },
+    { label: t('oeeLoss.speedLoss'), baseline: `${fmtDuration(b.speedLossMs)} · ${fmtQty(b.speedLostUnits)}`, current: `${fmtDuration(cur.speedLossMs)} · ${fmtQty(cur.speedLostUnits)}`, delta: signedQty(cur.speedLostUnits - b.speedLostUnits) }
+  ]
+})
+const traceRows = computed(() => {
+  const map = new Map((loss.value?.sourceEvents ?? []).map(event => [event.id, event]))
+  const rows: LossTraceEvent[] = []
+  for (const id of traceIds.value) { const event = map.get(id); if (event) rows.push(event) }
+  return rows
+})
+function openTrace(row: { eventIds?: number[] | null }) {
+  traceIds.value = row.eventIds ?? []
+  traceDlg.value = true
+}
+const canComparePrev = computed(() => {
+  const p = filter()
+  return !!p && p.from - (p.to - p.from) > 0
+})
+async function loadLoss() {
+  if (disposed) return
+  const params = filter()
+  if (!params || !Number.isFinite(params.from) || !Number.isFinite(params.to) || params.from >= params.to) {
+    lossError.value = t('trendsView.invalidRange')
+    return
+  }
+  const key = `${conditionKey.value}|${comparePrev.value ? 'cmp' : 'nocmp'}`
+  if (loss.value && lossKey.value === key && !lossError.value) return
+  const seq = ++lossSeq
+  const req: Record<string, unknown> = { ...params }
+  if (comparePrev.value && canComparePrev.value) {
+    req.compareFrom = params.from - (params.to - params.from)
+    req.compareTo = params.from
+  }
+  loss.value = null; lossKey.value = ''
+  lossLoading.value = true
+  lossError.value = ''
+  try {
+    const result = await oeeApi.lossAnalysis(req)
+    if (disposed || seq !== lossSeq) return
+    loss.value = result; lossKey.value = key
+  } catch (error) {
+    if (!disposed && seq === lossSeq) lossError.value = errorMessage(error, t('oee.loadFailed'))
+  } finally {
+    if (!disposed && seq === lossSeq) lossLoading.value = false
+  }
+}
+watch(tab, value => {
+  if (value === 'loss' && report.value && !pendingConditions.value) void loadLoss()
+})
+watch(comparePrev, () => { if (tab.value === 'loss' && report.value && !pendingConditions.value) void loadLoss() })
 const filteredLines = computed(() => areaId.value ? lines.value.filter(l => l.areaId === areaId.value) : lines.value)
 watch(filteredLines, available => { if (lineId.value != null && !available.some(line => line.id === lineId.value)) lineId.value = undefined }, { flush: 'sync' })
 const trendRef = ref<HTMLDivElement>(), paretoRef = ref<HTMLDivElement>()
@@ -271,7 +619,10 @@ const lastFilter = ref<ReturnType<typeof filter>>(null), displayedKey = ref(''),
 const conditionKey = computed(() => JSON.stringify(filter()))
 const pendingConditions = computed(() => !!lastFilter.value && displayedKey.value !== conditionKey.value)
 const canExport = computed(() => !!report.value && !!lastFilter.value && !pendingConditions.value && !loading.value && !exporting.value && !queryError.value)
-watch(conditionKey, () => { querySeq++; loading.value = false; queryError.value = '' }, { flush: 'sync' })
+watch(conditionKey, () => {
+  querySeq++; lossSeq++; loading.value = false; lossLoading.value = false
+  queryError.value = ''; loss.value = null; lossKey.value = ''; lossError.value = ''
+}, { flush: 'sync' })
 
 function filter() {
   if (!range.value) return null
@@ -343,6 +694,7 @@ async function load() {
     querySync.note(route.query, patch)
     replaceQuery(router, route.query, patch)
     await nextTick(); if (!disposed) renderCharts()
+    if (tab.value === 'loss') void loadLoss()
     queryError.value = ''
   } catch (error) {
     if (!disposed && seq === querySeq) queryError.value = errorMessage(error, t('oee.loadFailed'))
@@ -515,6 +867,34 @@ onBeforeUnmount(() => { disposed = true; querySeq++; window.removeEventListener(
 .gap-list > li { font-size: 13px; line-height: 1.6; }
 .note { margin-bottom: 8px; }
 .mt { margin-top: 8px; }
+.loss-pane { min-height: 120px; }
+.loss-toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.loss-section { margin: 16px 0 20px; }
+.loss-section h4 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.loss-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.loss-metric { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px; background: var(--scada-panel-muted); border: 1px solid var(--scada-border); border-radius: var(--scada-radius); }
+.loss-metric span { font-size: 12px; color: var(--scada-text-secondary); }
+.loss-metric strong { font-family: var(--scada-font-mono); font-variant-numeric: tabular-nums; font-size: 18px; overflow-wrap: anywhere; }
+.loss-metric small { font-size: 11px; color: var(--scada-text-muted); }
+.loss-top3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.loss-top-card { position: relative; padding: 14px; background: var(--scada-panel); border: 1px solid var(--scada-border); border-left: 3px solid var(--scada-primary); border-radius: var(--scada-radius); }
+.loss-top-rank { font-size: 12px; color: var(--scada-text-muted); }
+.loss-top-name { margin: 4px 0; font-weight: 600; overflow-wrap: anywhere; }
+.loss-top-nums { font-size: 13px; color: var(--scada-text-secondary); }
+.loss-top-pct { margin-top: 4px; font-family: var(--scada-font-mono); font-size: 20px; font-weight: 600; }
+.loss-micro-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.loss-micro-grid > div { display: flex; flex-direction: column; gap: 4px; padding: 10px; background: var(--scada-panel-muted); border-radius: var(--scada-radius-sm); }
+.loss-micro-grid span { font-size: 12px; color: var(--scada-text-secondary); }
+.loss-micro-grid strong { font-family: var(--scada-font-mono); font-variant-numeric: tabular-nums; font-size: 15px; overflow-wrap: anywhere; }
+.loss-compare-summary { margin-bottom: 10px; }
+
+@media (max-width: 1100px) {
+  .loss-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .loss-micro-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .loss-metrics, .loss-top3, .loss-micro-grid { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 1100px) {
   .core-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -57,9 +57,9 @@ public sealed class ModelConfigurationTests
             .Where(t => t.IsClass && !t.IsAbstract && t.GetInterfaces().Any(i =>
                 i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEntityTypeConfiguration<>)))
             .ToArray();
-        Assert.Equal(111, types.Length);
+        Assert.Equal(116, types.Length);
         Assert.All(types, t => Assert.True(t.IsPublic));
-        Assert.Equal(62, types.Count(t => t.Namespace == "Scada.Data.Configurations.Config"));
-        Assert.Equal(49, types.Count(t => t.Namespace == "Scada.Data.Configurations.Runtime"));
+        Assert.Equal(65, types.Count(t => t.Namespace == "Scada.Data.Configurations.Config"));
+        Assert.Equal(51, types.Count(t => t.Namespace == "Scada.Data.Configurations.Runtime"));
     }
 }

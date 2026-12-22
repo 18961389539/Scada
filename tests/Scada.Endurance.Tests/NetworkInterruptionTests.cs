@@ -53,6 +53,7 @@ public sealed class NetworkInterruptionTests
         };
         var snapshot = new EnduranceConfigSnapshot([device], tags);
         var bus = new RealtimeBus();
+        var probeBus = new LatencyProbeBus(bus);
         var cache = new RealtimeCache();
         var alarmSink = new RecordingAlarmSink();
         var settings = new ScadaSettings { LocalCollectionEnabled = true, CollectorWorkerStopGraceMs = 2_000 };
@@ -61,13 +62,13 @@ public sealed class NetworkInterruptionTests
             new TcpDriverFactory(),
             new ReadPlanBuilder(),
             cache,
-            bus,
+            probeBus,
             alarmSink,
             Options.Create(settings),
             NullLogger<CollectorEngine>.Instance);
 
         var stopClient = new CancellationTokenSource();
-        var clientLease = bus.Subscribe("network-test-client", out var reader);
+        var clientLease = probeBus.Subscribe("network-test-client", out var reader);
         var goodReceived = 0L;
         var consumer = Task.Run(async () =>
         {
@@ -76,9 +77,10 @@ public sealed class NetworkInterruptionTests
                 await foreach (var value in reader.ReadAllAsync(stopClient.Token))
                 {
                     if (value.Quality != TagQuality.Good) continue;
-                    var count = Interlocked.Increment(ref goodReceived);
-                    if ((count & 3) == 0)
-                        monitor.RecordLatency(Math.Max(0, ScadaTime.NowMs() - value.Ts));
+                    Interlocked.Increment(ref goodReceived);
+                    // 网络中断用例只记录总线延迟口径：发布→订阅端消费，不含采集读写耗时。
+                    if (probeBus.ConsumeLatencyMs(value) is { } busLatencyMs)
+                        monitor.RecordLatency(EnduranceLatencyMetric.Bus, busLatencyMs);
                 }
             }
             catch (OperationCanceledException) { }

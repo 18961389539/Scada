@@ -24,10 +24,11 @@ public sealed class HistoryWriterBusDropTests
         writer.ReportBusDrops();
 
         var gap = Assert.Single(log.Snapshot());
-        Assert.Equal(HistoryGapKind.Rejected, gap.Kind);
+        Assert.Equal(HistoryGapKind.SampleRejected, gap.Kind);
         Assert.Equal(1_700_000_000_000, gap.From);
         Assert.Equal(1_700_000_000_250, gap.To);
         Assert.Contains("总线拒收 3 条历史样本", gap.Detail);
+        Assert.Equal(3, gap.LostSamples);
 
         bus.DroppedTotal = 99;
         writer.ReportBusDrops();
@@ -48,10 +49,15 @@ public sealed class HistoryWriterBusDropTests
         var after = ScadaTime.NowMs();
 
         var gap = Assert.Single(log.Snapshot());
-        Assert.Equal(HistoryGapKind.Rejected, gap.Kind);
+        Assert.Equal(HistoryGapKind.GapMarkerRejected, gap.Kind);
         Assert.InRange(gap.From, before - 1_000, after);
         Assert.InRange(gap.To, before, after + 1_000);
         Assert.Contains("缺口标记队列溢出 2 条", gap.Detail);
+        Assert.Null(gap.LostSamples);
+        Assert.Equal(2, gap.DiagnosticEvents);
+        Assert.True(gap.RangeEstimated);
+        Assert.Equal(0, log.Summary().ActualLostSamples);
+        Assert.Equal(2, log.Summary().DiagnosticEvents);
     }
 
     private static HistoryWriterService Writer(IRealtimeBus bus, string root, HistoryLossLog log) =>

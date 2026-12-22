@@ -1,0 +1,68 @@
+[
+  {
+    "key": "{{stationName}}/{{tagPrefix}}真空度|vacuumLow",
+    "areas": [],
+    "data": {
+      "key": "vacuumLow",
+      "tagRef": "{{stationName}}/{{tagPrefix}}真空度",
+      "type": "Low",
+      "threshold": 30,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "真空度低于工艺下限",
+      "messageEn": "真空度 低于工艺下限",
+      "cause": "真空度超出工艺允许范围",
+      "action": "检查真空度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}温度|tempHigh",
+    "areas": [],
+    "data": {
+      "key": "tempHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}温度",
+      "type": "High",
+      "threshold": 85,
+      "level": "Warning",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "温度高于工艺上限",
+      "messageEn": "温度 高于工艺上限",
+      "cause": "温度超出工艺允许范围",
+      "action": "检查温度相关工艺参数与设备状态，必要时停机确认"
+    }
+  },
+  {
+    "key": "{{stationName}}/{{tagPrefix}}电流|currentHigh",
+    "areas": [],
+    "data": {
+      "key": "currentHigh",
+      "tagRef": "{{stationName}}/{{tagPrefix}}电流",
+      "type": "High",
+      "threshold": 8,
+      "level": "Critical",
+      "category": "Process",
+      "consequence": "Major",
+      "responseTimeSec": 600,
+      "autoPriority": false,
+      "delaySec": 1,
+      "recoverDeadband": 1.0,
+      "enabled": true,
+      "message": "电流高于设备额定值",
+      "messageEn": "电流 高于设备额定值",
+      "cause": "电流超出工艺允许范围",
+      "action": "检查电流相关工艺参数与设备状态，必要时停机确认"
+    }
+  }
+]

@@ -5,20 +5,45 @@ public static class ProjectAcceptanceStatus
 {
     public const string Pass = "pass";
     public const string Warning = "warning";
+    public const string NotExecuted = "not-executed";
+    public const string NotApplicable = "not-applicable";
     public const string Fail = "fail";
 
+    /// <summary>严重度排序：不适用 &lt; 通过 &lt; 警告 &lt; 未执行 &lt; 失败。未执行与失败都不能自动判为通过。</summary>
     public static int Rank(string? status) => status switch
     {
-        Fail => 3,
+        Fail => 4,
+        NotExecuted => 3,
         Warning => 2,
         Pass => 1,
+        NotApplicable => 0,
         _ => 0
     };
 
     public static string Worst(string? left, string? right) => Rank(left) >= Rank(right) ? left ?? Pass : right ?? Pass;
 
-    /// <summary>0 通过，1 有条件通过（仅警告），2 不通过（存在失败项）。</summary>
-    public static int ExitCode(string? status) => status == Fail ? 2 : status == Warning ? 1 : 0;
+    public static bool IsPass(string? status) => status == Pass || status == NotApplicable;
+
+    public static string ResultText(string? status) => status switch
+    {
+        Fail => "不通过",
+        NotExecuted => "未完成",
+        Warning => "有条件通过",
+        NotApplicable => "不适用",
+        _ => "通过"
+    };
+
+    public static string Label(string? status) => status switch
+    {
+        Fail => "不通过",
+        NotExecuted => "未执行",
+        NotApplicable => "不适用",
+        Warning => "警告",
+        _ => "通过"
+    };
+
+    /// <summary>0 通过，1 有条件通过（仅警告），2 不通过或存在未执行项（未执行不能判为通过）。</summary>
+    public static int ExitCode(string? status) => status == Pass ? 0 : status == Warning ? 1 : 2;
 }
 
 public static class ProjectAcceptanceSeverity
@@ -43,52 +68,60 @@ public sealed record ProjectAcceptanceCategoryDefinition(
     IReadOnlyList<ProjectAcceptanceRuleDefinition> Rules);
 
 /// <summary>
-/// 交付前验收规则目录：11 个验收大类、29 条检查项。顺序即界面与导出报告中的展示顺序。
-/// 每条规则都是只读检查；实际设备写入测试不在此目录内（见 ProjectAcceptanceService.RunWriteTestAsync）。
+/// 面向客户交付的统一验收规则目录：11 个验收大类、35 条只读检查项，覆盖
+/// 设备通信、测点、报警、历史、HMI、控制、网关、主备、数据库、性能与配置。
+/// 顺序即界面与导出报告中的展示顺序。每条规则都只读取快照；涉及设备动作的测试
+/// 不在此目录内，必须经独立授权与现场条件确认后单独执行（见 ProjectAcceptanceService.RunWriteTestAsync）。
 /// </summary>
 public static class ProjectAcceptanceRuleCatalog
 {
     public const string DeviceCommunication = "device-communication";
-    public const string TagConfig = "tag-config";
-    public const string AlarmConfig = "alarm-config";
-    public const string HistoryData = "history-data";
-    public const string Screens = "screens";
-    public const string UserPermissions = "user-permissions";
+    public const string Tags = "tags";
+    public const string Alarms = "alarms";
+    public const string History = "history";
+    public const string Hmi = "hmi";
     public const string Control = "control";
-    public const string Backup = "backup";
     public const string Gateway = "gateway";
-    public const string SystemResources = "system-resources";
-    public const string SoftwareVersions = "software-versions";
+    public const string HighAvailability = "ha";
+    public const string Database = "database";
+    public const string Performance = "performance";
+    public const string Config = "config";
 
     public const string DeviceOnlineRate = "device-online-rate";
     public const string DeviceCommTimeout = "device-comm-timeout";
-    public const string DeviceAddress = "device-address";
-    public const string TagDuplicateAddress = "tag-duplicate-address";
-    public const string TagDanglingReference = "tag-dangling-reference";
-    public const string TagTypeConflict = "tag-type-conflict";
-    public const string AlarmLimits = "alarm-limits";
-    public const string AlarmDeadband = "alarm-deadband";
-    public const string AlarmInvalidRules = "alarm-invalid-rules";
-    public const string HistoryArchive = "history-archive";
+    public const string DeviceCommLatency = "device-comm-latency";
+    public const string TagAddress = "tag-address";
+    public const string TagDataType = "tag-data-type";
+    public const string TagQuality = "tag-quality";
+    public const string TagValidity = "tag-validity";
+    public const string AlarmTrigger = "alarm-trigger";
+    public const string AlarmRecovery = "alarm-recovery";
+    public const string AlarmAck = "alarm-ack";
+    public const string AlarmDelay = "alarm-delay";
+    public const string HistoryStorage = "history-storage";
+    public const string HistoryQuery = "history-query";
     public const string HistoryGaps = "history-gaps";
-    public const string HistoryBacklog = "history-backlog";
-    public const string ScreenInvalidElements = "screen-invalid-elements";
-    public const string ScreenMissingBindings = "screen-missing-bindings";
-    public const string ScreenNavigation = "screen-navigation";
-    public const string RoleConfig = "role-config";
-    public const string PermissionAnomalies = "permission-anomalies";
-    public const string ControlUnfinished = "control-unfinished";
-    public const string ControlLeases = "control-leases";
-    public const string BackupRecent = "backup-recent";
-    public const string BackupRestoreVerification = "backup-restore-verification";
-    public const string GatewayConfigVersion = "gateway-config-version";
-    public const string GatewayCache = "gateway-cache";
-    public const string SystemCpu = "system-cpu";
-    public const string SystemMemory = "system-memory";
-    public const string SystemDisk = "system-disk";
-    public const string VersionServer = "version-server";
-    public const string VersionClient = "version-client";
-    public const string VersionDatabase = "version-database";
+    public const string HmiInvalidBindings = "hmi-invalid-bindings";
+    public const string HmiPageLoad = "hmi-page-load";
+    public const string HmiControlAnomalies = "hmi-control-anomalies";
+    public const string ControlPermission = "control-permission";
+    public const string ControlInterlock = "control-interlock";
+    public const string ControlFeedback = "control-feedback";
+    public const string ControlAudit = "control-audit";
+    public const string GatewayOfflineCache = "gateway-offline-cache";
+    public const string GatewayReconnect = "gateway-reconnect";
+    public const string HaSync = "ha-sync";
+    public const string HaTakeover = "ha-takeover";
+    public const string HaWriteIsolation = "ha-write-isolation";
+    public const string DatabaseCapacity = "database-capacity";
+    public const string DatabaseBackup = "database-backup";
+    public const string DatabaseRestore = "database-restore";
+    public const string PerformanceCpu = "perf-cpu";
+    public const string PerformanceMemory = "perf-memory";
+    public const string PerformanceLatency = "perf-latency";
+    public const string ConfigVersion = "config-version";
+    public const string ConfigDependencies = "config-dependencies";
+    public const string ConfigCompatibility = "config-compatibility";
 
     public static readonly IReadOnlyList<ProjectAcceptanceCategoryDefinition> Categories = BuildCategories();
 
@@ -109,57 +142,63 @@ public static class ProjectAcceptanceRuleCatalog
         static ProjectAcceptanceRuleDefinition Rule(string categoryKey, string categoryName, string key, string name,
             string description, int order) => new(key, categoryKey, categoryName, name, description, order);
 
-        var device = Category(DeviceCommunication, "设备通信", "在线率、通信超时与设备地址配置", 1,
-            Rule(DeviceCommunication, "设备通信", DeviceOnlineRate, "设备在线率", "检查已启用设备是否在线，离线设备定位到具体设备", 1),
-            Rule(DeviceCommunication, "设备通信", DeviceCommTimeout, "通信超时", "检查设备状态是否出现通信超时或连续失败", 2),
-            Rule(DeviceCommunication, "设备通信", DeviceAddress, "地址异常", "检查设备端点、通道/网关归属与协议参数是否有效", 3));
+        var device = Category(DeviceCommunication, "设备通信", "在线率、超时与通信耗时", 1,
+            Rule(DeviceCommunication, "设备通信", DeviceOnlineRate, "在线率", "检查已启用设备是否在线，离线设备定位到具体设备", 1),
+            Rule(DeviceCommunication, "设备通信", DeviceCommTimeout, "超时", "检查设备是否出现通信超时、连续失败或周期超过超时阈值", 2),
+            Rule(DeviceCommunication, "设备通信", DeviceCommLatency, "通信耗时", "统计已在线设备的最近采集周期耗时并检查是否超过轮询周期或超时阈值", 3));
 
-        var tag = Category(TagConfig, "测点配置", "重复地址、失效引用与类型冲突", 2,
-            Rule(TagConfig, "测点配置", TagDuplicateAddress, "重复地址", "检查同设备同区域/DB 内测点地址是否重叠", 1),
-            Rule(TagConfig, "测点配置", TagDanglingReference, "失效引用", "检查测点、计算依赖、报警规则、控制点与顺控的引用是否仍然存在", 2),
-            Rule(TagConfig, "测点配置", TagTypeConflict, "类型冲突", "检查同地址测点类型冲突、字符串长度及物理/计算测点配置", 3));
+        var tags = Category(Tags, "测点", "地址、数据类型、质量与有效期", 2,
+            Rule(Tags, "测点", TagAddress, "地址", "检查同设备同区域/DB 内测点地址是否重叠", 1),
+            Rule(Tags, "测点", TagDataType, "数据类型", "检查同地址测点类型冲突、字符串长度、量程与物理/计算测点配置", 2),
+            Rule(Tags, "测点", TagQuality, "质量", "检查已启用设备测点的当前实时质量（坏值、可疑值、无采样）", 3),
+            Rule(Tags, "测点", TagValidity, "有效期", "检查测点实时值是否超过有效期（陈旧）或缺失采样", 4));
 
-        var alarm = Category(AlarmConfig, "报警配置", "上下限、死区与无效规则", 3,
-            Rule(AlarmConfig, "报警配置", AlarmLimits, "上下限", "检查阈值是否落在测点量程内、上下限是否交叉", 1),
-            Rule(AlarmConfig, "报警配置", AlarmDeadband, "死区", "检查恢复死区、触发/恢复延时与位索引是否合法", 2),
-            Rule(AlarmConfig, "报警配置", AlarmInvalidRules, "无效规则", "检查报警规则的目标测点、表达式、抑制测点与重复键", 3));
+        var alarms = Category(Alarms, "报警", "触发、恢复、确认与延时", 3,
+            Rule(Alarms, "报警", AlarmTrigger, "触发", "检查报警规则目标、阈值/量程/顺序、表达式、位索引与规则键是否有效", 1),
+            Rule(Alarms, "报警", AlarmRecovery, "恢复", "检查恢复死区、恢复延时及恢复死区与高低限是否交叉", 2),
+            Rule(Alarms, "报警", AlarmAck, "确认", "检查允许响应时间配置，以及活动报警是否超时未确认", 3),
+            Rule(Alarms, "报警", AlarmDelay, "延时", "检查触发延时与响应时间配置是否在合理范围", 4));
 
-        var history = Category(HistoryData, "历史数据", "归档状态、数据缺口与积压量", 4,
-            Rule(HistoryData, "历史数据", HistoryArchive, "归档状态", "检查历史归档目录、库文件与写入器健康状态", 1),
-            Rule(HistoryData, "历史数据", HistoryGaps, "数据缺口", "检查历史丢失窗口、损坏行与隔离记录", 2),
-            Rule(HistoryData, "历史数据", HistoryBacklog, "积压量", "检查历史写入待处理记录与暂存积压", 3));
+        var history = Category(History, "历史", "存储、查询与数据缺口", 4,
+            Rule(History, "历史", HistoryStorage, "存储", "检查历史归档目录、库文件、写入器健康、写入失败与内存/暂存积压", 1),
+            Rule(History, "历史", HistoryQuery, "查询", "执行一次只读历史查询探针，验证历史查询链路可用且耗时在超时阈值内", 2),
+            Rule(History, "历史", HistoryGaps, "数据缺口", "检查历史丢失窗口、损坏行与隔离记录", 3));
 
-        var screens = Category(Screens, "组态画面", "无效图元、失效绑定与跳转异常", 5,
-            Rule(Screens, "组态画面", ScreenInvalidElements, "无效图元", "检查画面 JSON、图元定义、图库引用与发布状态", 1),
-            Rule(Screens, "组态画面", ScreenMissingBindings, "失效绑定", "检查图元绑定的测点是否仍然存在", 2),
-            Rule(Screens, "组态画面", ScreenNavigation, "跳转异常", "检查画面跳转/弹窗目标是否存在且已发布", 3));
+        var hmi = Category(Hmi, "HMI", "无效绑定、页面加载与控件异常", 5,
+            Rule(Hmi, "HMI", HmiInvalidBindings, "无效绑定", "检查图元绑定的测点、设备或对象是否仍然存在", 1),
+            Rule(Hmi, "HMI", HmiPageLoad, "页面加载", "检查画面 JSON 解析、发布状态、草稿未发布修改与页面结构问题", 2),
+            Rule(Hmi, "HMI", HmiControlAnomalies, "控件异常", "检查控件不可写、单位不一致、隐藏动作、区域跳转受限与跳转目标异常", 3));
 
-        var users = Category(UserPermissions, "用户权限", "角色配置与异常权限分配", 6,
-            Rule(UserPermissions, "用户权限", RoleConfig, "角色配置", "检查角色权限、角色分配引用与管理员账号可用性", 1),
-            Rule(UserPermissions, "用户权限", PermissionAnomalies, "异常权限分配", "检查停用账号仍持有权限、区域作用域越权与口令未改等异常", 2));
+        var control = Category(Control, "控制", "权限、联锁、反馈与审计", 6,
+            Rule(Control, "控制", ControlPermission, "权限", "检查角色配置、异常权限分配与管理员账号可用性", 1),
+            Rule(Control, "控制", ControlInterlock, "联锁", "检查操作挂牌、就地控制状态与联锁/许可配置", 2),
+            Rule(Control, "控制", ControlFeedback, "反馈", "检查控制反馈配置，以及未完成控制请求、命令、顺控、配方下发与残留点动租约", 3),
+            Rule(Control, "控制", ControlAudit, "审计", "检查审计发件箱投递状态、损坏隔离记录与最近控制审计记录", 4));
 
-        var control = Category(Control, "控制功能", "未完成控制与异常租约", 7,
-            Rule(Control, "控制功能", ControlUnfinished, "未完成控制", "检查待复核、执行中、运行中的控制请求、命令与顺控", 1),
-            Rule(Control, "控制功能", ControlLeases, "异常租约", "检查点动租约是否残留或过期未释放，以及挂牌与就地状态", 2));
+        var gateway = Category(Gateway, "网关", "离线缓存与断线恢复", 7,
+            Rule(Gateway, "网关", GatewayOfflineCache, "离线缓存", "检查已启用网关待传批次、死信、存储水位、暂停区间与健康五态", 1),
+            Rule(Gateway, "网关", GatewayReconnect, "断线恢复", "检查已启用网关在线状态、心跳租约、配置确认与配置版本一致性", 2));
 
-        var backup = Category(Backup, "数据备份", "最近备份与恢复验证记录", 8,
-            Rule(Backup, "数据备份", BackupRecent, "最近备份", "检查是否已有完整备份、最近备份时间与最近一次备份结果", 1),
-            Rule(Backup, "数据备份", BackupRestoreVerification, "恢复验证记录", "检查恢复演练是否开启、最近备份是否通过恢复验证", 2));
+        var ha = Category(HighAvailability, "主备", "同步、接管与写入隔离", 8,
+            Rule(HighAvailability, "主备", HaSync, "同步", "启用主备时检查配置/运行库/历史复制延迟与复制错误", 1),
+            Rule(HighAvailability, "主备", HaTakeover, "接管", "启用主备时检查主机资格、仲裁状态与接管记录验证", 2),
+            Rule(HighAvailability, "主备", HaWriteIsolation, "写入隔离", "启用主备时检查备机只读、主机控制许可与会话可信状态", 3));
 
-        var gateway = Category(Gateway, "网关", "配置版本与缓存状态", 9,
-            Rule(Gateway, "网关", GatewayConfigVersion, "配置版本", "检查已启用网关的在线状态、配置确认与配置版本一致性", 1),
-            Rule(Gateway, "网关", GatewayCache, "缓存状态", "检查网关待传批次、死信、存储水位与健康五态", 2));
+        var database = Category(Database, "数据库", "容量、备份与恢复", 9,
+            Rule(Database, "数据库", DatabaseCapacity, "容量", "检查配置库/运行库/历史库文件大小与磁盘剩余空间", 1),
+            Rule(Database, "数据库", DatabaseBackup, "备份", "检查是否已有完整备份、最近备份时间与最近一次备份结果", 2),
+            Rule(Database, "数据库", DatabaseRestore, "恢复", "检查恢复演练是否开启、最近备份是否通过恢复验证", 3));
 
-        var system = Category(SystemResources, "系统资源", "CPU、内存与磁盘余量", 10,
-            Rule(SystemResources, "系统资源", SystemCpu, "CPU", "检查服务进程 CPU 占用是否过高", 1),
-            Rule(SystemResources, "系统资源", SystemMemory, "内存", "检查系统内存占用是否过高", 2),
-            Rule(SystemResources, "系统资源", SystemDisk, "磁盘余量", "检查数据目录所在磁盘剩余空间", 3));
+        var performance = Category(Performance, "性能", "CPU、内存与延迟", 10,
+            Rule(Performance, "性能", PerformanceCpu, "CPU", "检查服务进程 CPU 占用是否过高", 1),
+            Rule(Performance, "性能", PerformanceMemory, "内存", "检查系统内存占用是否过高", 2),
+            Rule(Performance, "性能", PerformanceLatency, "延迟", "统计设备采集周期延迟，检查最大耗时是否超过轮询周期或超时阈值", 3));
 
-        var versions = Category(SoftwareVersions, "软件版本", "服务端、客户端与数据库版本", 11,
-            Rule(SoftwareVersions, "软件版本", VersionServer, "服务端", "记录服务端版本并检查版本信息是否完整", 1),
-            Rule(SoftwareVersions, "软件版本", VersionClient, "客户端", "检查在线桌面客户端版本是否落后或不合规", 2),
-            Rule(SoftwareVersions, "软件版本", VersionDatabase, "数据库", "检查配置库、运行库与历史库的迁移/文件状态", 3));
+        var config = Category(Config, "配置", "版本、依赖关系与兼容性", 11,
+            Rule(Config, "配置", ConfigVersion, "版本", "记录软件与配置版本并检查版本信息是否完整、配置版本是否已建立", 1),
+            Rule(Config, "配置", ConfigDependencies, "依赖关系", "检查设备通道/网关、测点、计算依赖、报警、控制点与顺控之间的引用完整性", 2),
+            Rule(Config, "配置", ConfigCompatibility, "兼容性", "检查数据库迁移/文件状态与在线桌面客户端版本兼容性", 3));
 
-        return [device, tag, alarm, history, screens, users, control, backup, gateway, system, versions];
+        return [device, tags, alarms, history, hmi, control, gateway, ha, database, performance, config];
     }
 }

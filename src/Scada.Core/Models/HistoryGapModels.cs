@@ -4,23 +4,95 @@ namespace Scada.Core.Models;
 
 public enum HistoryGapKind
 {
-    BadQuality,
-    Missing,
-    Rejected,
-    SpoolDropped,
-    Simulated,
-    Disconnected,
-    /// <summary>
-    /// 历史暂存中的损坏行/截断尾部已隔离保存。缺口范围取自损坏内容中可识别的时间戳与测点
-    /// （估算）；丢失样本数未知，不能把隔离记录里的损坏行数当成丢失样本数。
-    /// </summary>
-    Quarantined
+    // 旧值序号保持不变：历史缺口日志按数值持久化，追加新分类只能往后排。
+    BadQuality = 0,
+    Missing = 1,
+    /// <summary>旧版把样本拒收与缺口标记拒收合并记在这一类；新记录不再写入，读取旧数据时保留。</summary>
+    Rejected = 2,
+    SpoolDropped = 3,
+    Simulated = 4,
+    /// <summary>旧版设备失联分类；新记录使用 DeviceOffline，读取旧数据时保留。</summary>
+    Disconnected = 5,
+    Quarantined = 6,
+    /// <summary>实际历史样本被总线队列拒收（实际丢失，按样本条数统计）。</summary>
+    SampleRejected = 7,
+    /// <summary>用于描述数据丢失的缺口标记本身被拒收（诊断事件，不计入实际丢失样本数）。</summary>
+    GapMarkerRejected = 8,
+    /// <summary>数据库写入/暂存异常（诊断与待恢复事件，不计入实际丢失样本数）。</summary>
+    DatabaseFailure = 9,
+    /// <summary>设备离线期间没有采样（设备级缺口）。</summary>
+    DeviceOffline = 10,
+    /// <summary>采样质量非 Good（质量异常区间）。</summary>
+    InvalidQuality = 11,
+    /// <summary>等待恢复/补传的状态事件。</summary>
+    RecoveryPending = 12,
+    /// <summary>补传完成、缺口已恢复的状态事件；缺口发生记录仍保留。</summary>
+    RecoveryCompleted = 13
+}
+
+/// <summary>缺口时间范围可信度：精确来自真实样本/标记时间戳，估算来自冲洗周期等近似窗口。</summary>
+public enum HistoryGapRangeConfidence
+{
+    Exact = 0,
+    Estimated = 1
+}
+
+/// <summary>缺口恢复状态：无（不可恢复/不适用）、等待恢复补传、补传完成。</summary>
+public enum HistoryGapRecoveryStatus
+{
+    None = 0,
+    Pending = 1,
+    Completed = 2
 }
 
 /// <summary>
 /// 趋势或分析上需要画出的缺口。TagId 为空表示整库/总线级事件（拒收、暂存丢弃）。
+/// DeviceId / EventId 用于定位设备与一次具体的丢失/恢复事件；RangeConfidence 标明时间范围为精确值还是估算值。
 /// </summary>
-public sealed record HistoryGap(int? TagId, long From, long To, HistoryGapKind Kind, string? Detail = null);
+public sealed record HistoryGap(
+    int? TagId,
+    long From,
+    long To,
+    HistoryGapKind Kind,
+    string? Detail = null,
+    int? DeviceId = null,
+    string? EventId = null,
+    HistoryGapRangeConfidence RangeConfidence = HistoryGapRangeConfidence.Exact,
+    HistoryGapRecoveryStatus RecoveryStatus = HistoryGapRecoveryStatus.None,
+    long? LostSamples = null,
+    long? DiagnosticEvents = null,
+    long? RecoveredTs = null)
+{
+    public bool RangeEstimated => RangeConfidence == HistoryGapRangeConfidence.Estimated;
+    public bool Recovered => RecoveryStatus == HistoryGapRecoveryStatus.Completed;
+}
+
+/// <summary>总线历史样本拒收的按测点聚合明细：供缺口日志记录精确的测点与时间范围。</summary>
+public sealed record RealtimeHistoryRejection(int TagId, long From, long To, long Count);
+
+/// <summary>单类缺口的统计口径：实际丢失样本数（仅真实丢失类）与诊断事件数分开累计。</summary>
+public sealed record HistoryLossKindSummary(
+    HistoryGapKind Kind,
+    int Windows,
+    long ActualLostSamples,
+    long DiagnosticEvents,
+    int EstimatedRangeWindows,
+    int RecoveryPendingWindows,
+    int RecoveryCompletedWindows);
+
+/// <summary>
+/// 历史缺口汇总：ActualLostSamples 只汇总真实丢失样本（样本拒收/暂存丢弃），
+/// DiagnosticEvents 汇总缺口标记拒收、数据库异常等诊断事件，两者不能相加成“实际丢失”。
+/// </summary>
+public sealed record HistoryLossSummary(
+    long ActualLostSamples,
+    long DiagnosticEvents,
+    int Windows,
+    int EstimatedRangeWindows,
+    int RecoveryPendingWindows,
+    int RecoveryCompletedWindows,
+    int UnknownLossWindows,
+    IReadOnlyList<HistoryLossKindSummary> ByKind);
 
 /// <summary>
 /// 恒定保持证据：仅变化归档（含开关量）的测点在一段时间内没有新采样，但设备在线、

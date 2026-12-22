@@ -12,16 +12,23 @@ public static partial class EngineServiceCollectionExtensions
     {
         services.AddSingleton<ControlConfirmationStore>();
         services.AddSingleton<BatchConfirmationStore>();
+        services.AddSingleton<ControlConditionValidator>();
+        services.AddSingleton<ControlAuditOutbox>();
+        services.AddSingleton<ControlAuditService>();
+        services.AddSingleton<ControlAuditRecoveryService>();
         services.AddSingleton<ControlCommandService>();
         services.AddSingleton<MomentaryControlService>();
         services.AddSingleton<RecipeService>();
         services.AddSingleton<TraceabilityService>();
         services.AddSingleton<TraceabilityHistoryService>();
+        services.AddSingleton<TraceabilityProductOverviewService>();
         services.AddSingleton<TraceabilityScannerHost>();
         services.AddSingleton<ControlWorkflowService>();
         services.AddSingleton<ProductionBatchService>();
         services.AddSingleton<DeviceAcquisitionPathService>();
         services.AddSingleton<IDeviceAcquisitionPaths>(sp => sp.GetRequiredService<DeviceAcquisitionPathService>());
+        // 采集负载预测按当前生效采集路径聚合，供诊断面板与运行健康检查查询。
+        services.AddSingleton<AcquisitionLoadForecastService>();
         return services;
     }
 }

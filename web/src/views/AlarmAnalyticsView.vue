@@ -202,6 +202,9 @@
               </el-table-column>
             </el-table>
           </el-tab-pane>
+          <el-tab-pane :label="$t('alarmAnalytics.tabFloodRootCause')" name="flood" lazy>
+            <AlarmFloodPanel v-if="tab === 'flood'" />
+          </el-tab-pane>
         </el-tabs>
       </template>
       <!-- 查询前 / 无数据时给出提示：此前除工具栏外整页空白 -->
@@ -273,6 +276,7 @@ import { ElMessage } from 'element-plus'
 import { Download, Search } from '@element-plus/icons-vue'
 import * as echarts from '../charts'
 import { areaApi, ruleApi } from '../api'
+import AlarmFloodPanel from '../components/AlarmFloodPanel.vue'
 import {
   alarmAnalyticsApi, type AlarmActiveItem, type AlarmAnalyticsFilter, type AlarmAnalyticsReport, type AlarmBadActor,
   type AlarmChatterItem, type AlarmDeviceTrendBucket, type AlarmDrillEvent, type AlarmFleetingItem, type AlarmFloodPeriod, type AlarmReviewResult, type AlarmSourceCount,

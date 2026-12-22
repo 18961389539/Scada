@@ -78,6 +78,10 @@ internal sealed class DesktopDiagnosticsManifest
     public DiagnosticsServer Server { get; set; } = new();
     public DiagnosticsHeartbeat Heartbeat { get; set; } = new();
     public DiagnosticsFailure Failure { get; set; } = new();
+    /// <summary>长时间运行稳定性统计（恢复/降级、页面心跳、网络中断、画面切换）；旧版本快照没有该字段。</summary>
+    public StabilitySnapshot? Stability { get; set; }
+    /// <summary>最近资源采样（客户端内存/句柄、GPU 进程）与内存趋势判断。</summary>
+    public ResourceMetricsSnapshot? Resources { get; set; }
     public List<string> Advice { get; set; } = [];
 }
 
@@ -183,7 +187,9 @@ internal static class DesktopDiagnostics
                 Error = status.LastHeartbeatError,
                 Policy = status.Policy,
                 Recent = status.RecentHeartbeats.ToList()
-            }
+            },
+            Stability = status.Stability,
+            Resources = status.Resources
         };
 
         var failureCode = status.FailureCode;
@@ -229,6 +235,7 @@ internal static class DesktopDiagnostics
         AddUnique(manifest.Failure.Advice);
         if (!info.Available) AddUnique(DesktopRemediation.WebViewMissingAdvice + "\n下载地址：" + WebViewRuntimeCheck.DownloadUrl);
         if (!string.IsNullOrWhiteSpace(status.LastHeartbeatError)) AddUnique(DesktopRemediation.HeartbeatFailedAdvice);
+        if (status.Stability?.IsDegraded == true) AddUnique(DesktopRemediation.PageRecoveryFailedAdvice);
         if (status.Policy?.UpdateRequired == true || status.Policy?.UpdateAvailable == true) AddUnique(DesktopRemediation.VersionBlockedAdvice);
         manifest.Advice = advice;
         return manifest;
@@ -265,8 +272,31 @@ internal static class DesktopDiagnostics
             $"失败原因：{(string.IsNullOrWhiteSpace(manifest.Failure.Reason) ? "无" : manifest.Failure.Reason)}"
         };
         if (!string.IsNullOrWhiteSpace(manifest.Failure.Advice)) lines.Add("处理建议：" + manifest.Failure.Advice);
+        if (manifest.Stability is { } stability) lines.Add(FormatStability(stability));
+        if (manifest.Resources?.Latest is { } latest) lines.Add(FormatResources(manifest.Resources, latest));
         return string.Join("\n", lines);
     }
+
+    private static string FormatStability(StabilitySnapshot stability)
+    {
+        var uptime = TimeSpan.FromSeconds(Math.Max(0, stability.UptimeSeconds));
+        var state = stability.IsDegraded ? "已降级（暂停自动恢复，冷却后重试）" : "正常";
+        return $"稳定性：已运行 {(int)uptime.TotalHours} 小时 {uptime.Minutes} 分，未处理异常 {stability.UnhandledExceptionCount} 次，"
+            + $"WebView2 进程异常 {stability.PageProcessFailures} 次（渲染 {stability.RendererFailures}、GPU {stability.GpuProcessFailures}、浏览器 {stability.BrowserProcessFailures}、辅助 {stability.SoftProcessFailures}），"
+            + $"页面恢复 成功 {stability.RecoverySucceeded}/尝试 {stability.RecoveryAttempts}（当前 {state}，降级 {stability.DegradedCount} 次），"
+            + $"页面心跳超时 {stability.PageHeartbeatTimeouts} 次，画面切换 {stability.PageSwitches} 次，"
+            + $"网络中断 {stability.NetworkOutages} 次（当前{(stability.IsNetworkOnline ? "在线" : "离线")}{(stability.LastNetworkOutageSeconds is { } seconds ? "，最近中断 " + seconds + " 秒" : string.Empty)}），"
+            + $"恢复期间拦截自动控制提交 {stability.RecoveryBlockedSubmissions} 次";
+    }
+
+    private static string FormatResources(ResourceMetricsSnapshot resources, ResourceSample latest)
+    {
+        var trend = resources.TrendMessage ?? "趋势评估中";
+        return $"资源：客户端工作集 {Megabytes(latest.ClientWorkingSetBytes)}、私有 {Megabytes(latest.ClientPrivateBytes)}、句柄 {latest.ClientHandleCount}、线程 {latest.ClientThreadCount}；"
+            + $"WebView2 进程 {latest.WebViewProcessCount} 个（渲染 {latest.RendererProcessCount}、GPU {latest.GpuProcessCount} 个 / {Megabytes(latest.GpuWorkingSetBytes)} / 句柄 {latest.GpuHandleCount}）；{trend}";
+    }
+
+    private static string Megabytes(long bytes) => (bytes / 1024d / 1024d).ToString("0.0") + " MB";
 
     private static string FormatTime(DateTime? utc) =>
         utc is { } value ? value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "无";

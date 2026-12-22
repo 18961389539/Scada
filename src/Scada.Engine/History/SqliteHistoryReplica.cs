@@ -1,8 +1,13 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Scada.Core.Models;
 
 namespace Scada.Engine.History;
+
+/// <summary>历史库某张复制表在指定游标处的落盘位置：全表最大 rowid、游标内最后若干行数与 SHA-256 摘要。</summary>
+public sealed record HistoryReplicaPosition(long MaxRowId, long TailRows, string TailHash);
 
 /// <summary>
 /// 历史主备复制按表的实际列传输。新增列只要两边库里都有，就会被复制，不再靠手写列清单。
@@ -65,6 +70,72 @@ public static class SqliteHistoryReplica
             rows.Add(row);
         }
         return new HistoryReplicaRows(file, table, rows, columns);
+    }
+
+    /// <summary>
+    /// 只读核对一张复制表在游标 through 处的落盘位置：返回全表最大 rowid、游标内最后 tailLimit 行的行数与 SHA-256 摘要。
+    /// 接管完整性核对在接管前（最后同步游标处）与接管后各取一次：游标覆盖不足或尾部摘要变化说明已同步数据存在缺口或被改写。
+    /// 摘要按 rowid/改写序号正序、使用与复制相同的列顺序和文本化规则计算，不修改任何数据。
+    /// </summary>
+    public static HistoryReplicaPosition Position(SqliteConnection connection, string file, string table, long through, int tailLimit = 200)
+    {
+        var rewrite = table == RewriteTable;
+        var baseTable = rewrite ? "HistoryValue" : table;
+        var columns = Columns(connection, baseTable);
+        var limit = Math.Clamp(tailLimit, 1, 1000);
+
+        long maxRowId;
+        using (var max = connection.CreateCommand())
+        {
+            max.CommandText = rewrite
+                ? $"SELECT COALESCE(MAX(r.Id), 0) FROM {Quote(RewriteTable)} r JOIN {Quote(baseTable)} v ON v.TagId = r.TagId AND v.Ts = r.Ts"
+                : $"SELECT COALESCE(MAX(rowid), 0) FROM {Quote(table)}";
+            maxRowId = Convert.ToInt64(max.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
+
+        using var cmd = connection.CreateCommand();
+        if (rewrite)
+        {
+            var list = string.Join(", ", columns.Select(c => "v." + Quote(c)));
+            cmd.CommandText = $"SELECT r.Id, {list} FROM {Quote(RewriteTable)} r JOIN {Quote(baseTable)} v " +
+                              $"ON v.TagId = r.TagId AND v.Ts = r.Ts WHERE r.Id <= $through ORDER BY r.Id DESC LIMIT $limit";
+        }
+        else
+        {
+            cmd.CommandText = $"SELECT rowid, {string.Join(", ", columns.Select(Quote))} FROM {Quote(table)} WHERE rowid <= $through ORDER BY rowid DESC LIMIT $limit";
+        }
+        cmd.Parameters.AddWithValue("$through", through);
+        cmd.Parameters.AddWithValue("$limit", limit);
+        var rows = new List<string?[]>();
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                var row = new string?[reader.FieldCount];
+                for (var i = 0; i < row.Length; i++)
+                    row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i) switch
+                    {
+                        double number => number.ToString("R", CultureInfo.InvariantCulture),
+                        string text => text,
+                        var value => Convert.ToString(value, CultureInfo.InvariantCulture)
+                    };
+                rows.Add(row);
+            }
+        }
+        rows.Reverse();
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var row in rows)
+        {
+            foreach (var value in row)
+            {
+                if (value is null) { hash.AppendData([0]); continue; }
+                hash.AppendData(Encoding.UTF8.GetBytes(value));
+                hash.AppendData([0x1f]);
+            }
+            hash.AppendData([0x1e]);
+        }
+        var digest = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+        return new HistoryReplicaPosition(maxRowId, rows.Count, digest);
     }
 
     public static void Apply(SqliteConnection connection, string table, HistoryReplicaRows batch)

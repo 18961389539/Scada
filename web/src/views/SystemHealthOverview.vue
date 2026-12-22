@@ -5,7 +5,16 @@ import { ElMessage } from 'element-plus'
 import { systemHealthApi, type SystemHealthOverview } from '../api/systemHealth'
 import HealthMetricCard from '../components/HealthMetricCard.vue'
 import HealthIssueTable from '../components/HealthIssueTable.vue'
-import { healthStatusLabel, healthStatusTagType } from '../components/healthFormat'
+import { formatHealthDuration, healthStatusLabel, healthStatusTagType } from '../components/healthFormat'
+import {
+  deriveHealthSnapshotState,
+  healthRetryDelayMs,
+  healthSnapshotAgeSeconds,
+  healthSnapshotTagType,
+  isStaleHealthSnapshot,
+  type HealthSnapshotState
+} from '../components/healthFreshness'
+import { useNowTicker } from '../composables/useNowTicker'
 import { downloadBlob, formatTime } from '../utils'
 import { errorMessage } from '../api/http'
 import { tr } from '../i18n'
@@ -16,23 +25,81 @@ const MIN_INTERVAL_SECONDS = 1
 const MAX_INTERVAL_SECONDS = 300
 
 const router = useRouter()
+const { now } = useNowTicker()
 const overview = ref<SystemHealthOverview | null>(null)
 const loading = ref(false)
+const inFlight = ref(false)
 const exporting = ref(false)
 const error = ref('')
 const refreshSeconds = ref(readStoredInterval() ?? 5)
+const lastSuccessAt = ref<number | null>(null)
+const failureStreak = ref(0)
+const nextRetryAt = ref(0)
 let serverDefault: number | null = null
 let timer: number | undefined
-let inflight = false
 let disposed = false
-let lastLoadedAt = 0
 let applyingServerDefault = false
+let abortController: AbortController | null = null
 
 const refreshOptions = computed(() => [...new Set([...PRESET_OPTIONS, refreshSeconds.value])].sort((a, b) => a - b))
 const modules = computed(() => overview.value?.modules ?? [])
 const issues = computed(() => overview.value?.issues ?? [])
 const errorCount = computed(() => issues.value.filter(x => x.severity === 'error').length)
 const warningCount = computed(() => issues.value.filter(x => x.severity === 'warning').length)
+
+const refreshIntervalMs = computed(() => refreshSeconds.value * 1000)
+const snapshotState = computed<HealthSnapshotState>(() => deriveHealthSnapshotState({
+  lastSuccessAt: lastSuccessAt.value,
+  now: now.value,
+  intervalMs: refreshIntervalMs.value,
+  failureStreak: failureStreak.value
+}))
+const snapshotStale = computed(() => isStaleHealthSnapshot(snapshotState.value))
+const snapshotAgeSeconds = computed(() => healthSnapshotAgeSeconds(lastSuccessAt.value, now.value))
+const snapshotAgeText = computed(() => snapshotAgeSeconds.value == null ? '—' : formatHealthDuration(snapshotAgeSeconds.value))
+const snapshotLabel = computed(() => tr(`healthCenter.snapshot.${snapshotState.value}`))
+const overallStatus = computed(() => {
+  if (snapshotState.value === 'live' || snapshotState.value === 'unknown') {
+    return {
+      label: healthStatusLabel(overview.value?.status),
+      type: healthStatusTagType(overview.value?.status)
+    }
+  }
+  return { label: snapshotLabel.value, type: healthSnapshotTagType(snapshotState.value) }
+})
+const staleTitle = computed(() => {
+  switch (snapshotState.value) {
+    case 'delayed':
+      return tr('healthCenter.stale.delayedTitle')
+    case 'expired':
+      return tr('healthCenter.stale.expiredTitle')
+    case 'disconnected':
+      return tr('healthCenter.stale.disconnectedTitle', [failureStreak.value])
+    default:
+      return ''
+  }
+})
+const staleDescription = computed(() => {
+  const last = lastSuccessAt.value == null ? '—' : formatTime(lastSuccessAt.value)
+  const age = snapshotAgeText.value
+  switch (snapshotState.value) {
+    case 'delayed':
+      return tr('healthCenter.stale.delayedDesc', [last, age])
+    case 'expired':
+      return tr('healthCenter.stale.expiredDesc', [last, age])
+    case 'disconnected':
+      return tr('healthCenter.stale.disconnectedDesc', [last, age])
+    default:
+      return ''
+  }
+})
+const retryDelayText = computed(() => {
+  if (failureStreak.value <= 0) return ''
+  if (inFlight.value) return tr('healthCenter.stale.retrying')
+  if (!nextRetryAt.value) return ''
+  const seconds = Math.max(0, Math.ceil((nextRetryAt.value - now.value) / 1000))
+  return tr('healthCenter.stale.retryIn', [seconds])
+})
 
 function clampInterval(value: number): number {
   if (!Number.isFinite(value)) return 5
@@ -51,16 +118,55 @@ function readStoredInterval(): number | null {
   }
 }
 
+function clearTimer(): void {
+  if (timer !== undefined) {
+    window.clearTimeout(timer)
+    timer = undefined
+  }
+  nextRetryAt.value = 0
+}
+
+function schedule(delayMs: number): void {
+  clearTimer()
+  if (disposed || document.hidden) return
+  const delay = Math.max(0, delayMs)
+  nextRetryAt.value = Date.now() + delay
+  timer = window.setTimeout(() => {
+    timer = undefined
+    nextRetryAt.value = 0
+    void load(false)
+  }, delay)
+}
+
+function scheduleNext(): void {
+  if (disposed || document.hidden) {
+    clearTimer()
+    return
+  }
+  const base = refreshSeconds.value * 1000
+  if (failureStreak.value > 0) {
+    schedule(healthRetryDelayMs(failureStreak.value, base))
+    return
+  }
+  const last = lastSuccessAt.value
+  const elapsed = last == null ? base : Math.max(0, Date.now() - last)
+  schedule(Math.max(0, base - elapsed))
+}
+
 async function load(showLoading = true): Promise<void> {
-  if (inflight) return
-  inflight = true
+  if (disposed || inFlight.value) return
+  inFlight.value = true
   if (showLoading) loading.value = true
+  clearTimer()
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  abortController = controller
   try {
-    const data = await systemHealthApi.overview()
+    const data = await systemHealthApi.overview(controller?.signal)
     if (disposed) return
     overview.value = data
     error.value = ''
-    lastLoadedAt = Date.now()
+    lastSuccessAt.value = Date.now()
+    failureStreak.value = 0
     if (serverDefault === null) {
       serverDefault = clampInterval(data.refreshIntervalSeconds)
       if (readStoredInterval() === null && serverDefault !== refreshSeconds.value) {
@@ -69,23 +175,54 @@ async function load(showLoading = true): Promise<void> {
       }
     }
   } catch (e) {
-    if (!disposed) error.value = errorMessage(e, tr('healthCenter.loadFailed'))
+    if (!disposed) {
+      failureStreak.value += 1
+      error.value = errorMessage(e, tr('healthCenter.loadFailed'))
+    }
   } finally {
-    inflight = false
-    if (!disposed) loading.value = false
+    inFlight.value = false
+    abortController = null
+    if (!disposed) {
+      loading.value = false
+      scheduleNext()
+    }
   }
 }
 
-function schedule(): void {
-  if (timer !== undefined) window.clearInterval(timer)
-  timer = window.setInterval(() => {
-    if (!document.hidden) void load(false)
-  }, refreshSeconds.value * 1000)
+function rescheduleForIntervalChange(): void {
+  if (disposed || inFlight.value) return
+  const base = refreshSeconds.value * 1000
+  if (failureStreak.value > 0) {
+    scheduleNext()
+    return
+  }
+  const last = lastSuccessAt.value
+  if (last != null && Date.now() - last >= base) {
+    void load(false)
+    return
+  }
+  scheduleNext()
 }
 
 function onVisibilityChange(): void {
-  if (document.hidden) return
-  if (Date.now() - lastLoadedAt >= refreshSeconds.value * 1000) void load(false)
+  if (disposed) return
+  if (document.hidden) {
+    clearTimer()
+    return
+  }
+  if (inFlight.value) return
+  const base = refreshSeconds.value * 1000
+  const last = lastSuccessAt.value
+  if (failureStreak.value > 0 || last == null || Date.now() - last >= base) {
+    void load(false)
+  } else {
+    scheduleNext()
+  }
+}
+
+function onOnline(): void {
+  if (disposed || document.hidden || inFlight.value) return
+  if (failureStreak.value > 0 || lastSuccessAt.value == null) void load(false)
 }
 
 async function exportReport(): Promise<void> {
@@ -115,29 +252,30 @@ watch(refreshSeconds, value => {
   }
   if (applyingServerDefault) {
     applyingServerDefault = false
-    schedule()
     return
   }
   try { localStorage.setItem(REFRESH_KEY, String(next)) } catch { /* storage may be unavailable in private mode */ }
-  schedule()
+  rescheduleForIntervalChange()
 })
 
-onMounted(async () => {
-  await load()
-  if (disposed) return
-  schedule()
+onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('online', onOnline)
+  void load()
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  if (timer !== undefined) window.clearInterval(timer)
+  clearTimer()
+  abortController?.abort()
+  abortController = null
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('online', onOnline)
 })
 </script>
 
 <template>
-  <div class="page health-page">
+  <div class="page health-page" :class="`snapshot-${snapshotState}`" :data-snapshot-state="snapshotState">
     <div class="toolbar health-toolbar">
       <div class="health-heading">
         <h2>{{ $t('healthCenter.title') }}</h2>
@@ -146,12 +284,26 @@ onBeforeUnmount(() => {
       <span class="spacer" />
       <div class="health-actions">
         <el-tag
-          :type="healthStatusTagType(overview?.status)"
+          :type="overallStatus.type"
           effect="dark"
           data-test="health-overall"
-        >{{ healthStatusLabel(overview?.status) }}</el-tag>
+          :data-snapshot-state="snapshotState"
+        >{{ overallStatus.label }}</el-tag>
+        <el-tag
+          size="small"
+          effect="plain"
+          :type="healthSnapshotTagType(snapshotState)"
+          data-test="health-snapshot-state"
+          :data-state="snapshotState"
+        >{{ snapshotLabel }}</el-tag>
         <span class="tiny muted" data-test="health-generated-at">
           {{ $t('healthCenter.lastUpdated') }}: {{ overview ? formatTime(overview.generatedAt) : '—' }}
+        </span>
+        <span class="tiny muted" data-test="health-last-success">
+          {{ $t('healthCenter.lastSuccessAt') }}: {{ lastSuccessAt ? formatTime(lastSuccessAt) : '—' }}
+        </span>
+        <span class="tiny health-age" :class="`age-${snapshotState}`" data-test="health-data-age" :data-state="snapshotState">
+          {{ $t('healthCenter.dataAge', [snapshotAgeText]) }}
         </span>
         <el-select v-model="refreshSeconds" size="small" class="refresh-select" data-test="health-refresh-interval">
           <el-option
@@ -161,7 +313,7 @@ onBeforeUnmount(() => {
             :value="option"
           />
         </el-select>
-        <el-button size="small" :loading="loading" data-test="health-refresh-now" @click="load()">
+        <el-button size="small" :loading="loading" :disabled="inFlight" data-test="health-refresh-now" @click="load()">
           {{ $t('healthCenter.refreshNow') }}
         </el-button>
         <el-button size="small" type="primary" :loading="exporting" data-test="health-export" @click="exportReport">
@@ -170,6 +322,19 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <el-alert
+      v-if="overview && snapshotStale"
+      :type="snapshotState === 'disconnected' ? 'error' : 'warning'"
+      :title="staleTitle"
+      :description="staleDescription"
+      :closable="false"
+      show-icon
+      data-test="health-stale-banner"
+      :data-state="snapshotState"
+    />
+    <div v-if="overview && failureStreak > 0 && retryDelayText" class="tiny stale-retry" data-test="health-retry-countdown">
+      {{ retryDelayText }}
+    </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon data-test="health-load-error" />
     <el-alert
       v-if="overview?.redacted"
@@ -203,6 +368,7 @@ onBeforeUnmount(() => {
           v-for="module in modules"
           :key="module.module"
           :module="module"
+          :snapshot-state="snapshotState"
           @navigate="go"
         />
       </div>
@@ -227,6 +393,13 @@ onBeforeUnmount(() => {
   align-items: start;
 }
 .health-loading { padding: 18px; text-align: center; }
+.health-age.age-delayed { color: var(--el-color-warning-dark-2); font-weight: 600; }
+.health-age.age-expired { color: var(--el-color-info-dark-2, var(--el-text-color-secondary)); font-weight: 600; }
+.health-age.age-disconnected { color: var(--el-color-danger); font-weight: 600; }
+.stale-retry { color: var(--el-color-danger); }
+.health-page.snapshot-expired .issues-panel { filter: grayscale(1); opacity: .78; }
+.health-page.snapshot-delayed .issues-panel { border-color: var(--el-color-warning-light-5); }
+.health-page.snapshot-disconnected .issues-panel { border-color: var(--el-color-danger-light-5); }
 @media (max-width: 720px) {
   .health-grid { grid-template-columns: 1fr; }
 }

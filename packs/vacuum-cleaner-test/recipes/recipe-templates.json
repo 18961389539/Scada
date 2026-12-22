@@ -1,0 +1,75 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "targetVacuum",
+          "name": "目标真空度设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标真空度设定",
+          "unit": "kPa",
+          "min": 0,
+          "max": 60,
+          "defaultValue": 40
+        },
+        {
+          "key": "targetFlow",
+          "name": "目标流量设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标流量设定",
+          "unit": "L/s",
+          "min": 0,
+          "max": 5,
+          "defaultValue": 3.2
+        }
+      ],
+      "recipes": [
+        {
+          "name": "标准模式",
+          "description": "常规吸力档位测试",
+          "values": [
+            {
+              "key": "targetVacuum",
+              "value": 40
+            },
+            {
+              "key": "targetFlow",
+              "value": 3.2
+            }
+          ]
+        },
+        {
+          "name": "强力模式",
+          "description": "最大吸力档位测试",
+          "values": [
+            {
+              "key": "targetVacuum",
+              "value": 52
+            },
+            {
+              "key": "targetFlow",
+              "value": 2.6
+            }
+          ]
+        },
+        {
+          "name": "节能模式",
+          "description": "低功耗档位测试",
+          "values": [
+            {
+              "key": "targetVacuum",
+              "value": 28
+            },
+            {
+              "key": "targetFlow",
+              "value": 2.0
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -69,8 +69,17 @@ public static class ScadaSettingsValidation
         Int(nameof(settings.Agg5MinRetentionDays), settings.Agg5MinRetentionDays, 0, 36_500, "5 分钟聚合保留天数须在 0～36500 之间");
         Int(nameof(settings.AggHourRetentionDays), settings.AggHourRetentionDays, 0, 36_500, "小时聚合保留天数须在 0～36500 之间");
         Double(nameof(settings.HistoryCapacityWarnDays), settings.HistoryCapacityWarnDays, 0, 3650, "容量预警天数须在 0～3650 之间");
+        Double(nameof(settings.HistoryCapacityCriticalDays), settings.HistoryCapacityCriticalDays, 0, 3650, "容量严重告警天数须在 0～3650 之间");
+        Int(nameof(settings.CapacitySampleIntervalSeconds), settings.CapacitySampleIntervalSeconds, 10, 86_400, "容量采样周期须在 10～86400 秒之间");
+        Int(nameof(settings.CapacityHistoryRetentionDays), settings.CapacityHistoryRetentionDays, 2, 365, "容量历史保留天数须在 2～365 之间");
         Double(nameof(settings.DiskFreeWarnGb), settings.DiskFreeWarnGb, 0, 1_000_000, "磁盘余量预警不能为负");
         Int(nameof(settings.BusBacklogWarn), settings.BusBacklogWarn, 1, int.MaxValue, "总线积压告警必须大于 0");
+        // 实时总线背压治理：五个队列容量均为正整数，防止 0/负容量导致通道构造失败或静默丢弃全部样本。
+        Int(nameof(settings.RealtimeBusSubscriberCapacity), settings.RealtimeBusSubscriberCapacity, 1, 10_000_000, "实时总线普通订阅队列容量须在 1～10000000 之间");
+        Int(nameof(settings.RealtimeBusHistoryCapacity), settings.RealtimeBusHistoryCapacity, 1, 10_000_000, "实时总线历史队列容量须在 1～10000000 之间");
+        Int(nameof(settings.RealtimeBusHistoryGapCapacity), settings.RealtimeBusHistoryGapCapacity, 1, 10_000_000, "实时总线历史缺口队列容量须在 1～10000000 之间");
+        Int(nameof(settings.RealtimeBusEdgeJournalCapacity), settings.RealtimeBusEdgeJournalCapacity, 1, 10_000_000, "实时总线报警边沿日志容量须在 1～10000000 之间");
+        Int(nameof(settings.RealtimeBusHistoryDeferralCapacity), settings.RealtimeBusHistoryDeferralCapacity, 1, 10_000_000, "实时总线历史延迟写入队列容量须在 1～10000000 之间");
 
         // 备份：保留份数为 0 会在下一次定时备份后立刻删掉刚生成的包。
         Int(nameof(settings.BackupRetentionDays), settings.BackupRetentionDays, 0, 36_500, "备份保留天数不能为负");
@@ -141,7 +150,21 @@ public static class ScadaSettingsValidation
         Int(nameof(settings.RealtimeMaxSubscribeBatchSize), settings.RealtimeMaxSubscribeBatchSize, 1, 100_000, "实时单批订阅测点数须在 1～100000 之间");
         Int(nameof(settings.RealtimeMaxSnapshotBatchSize), settings.RealtimeMaxSnapshotBatchSize, 1, 100_000, "实时单批快照测点数须在 1～100000 之间");
         Int(nameof(settings.CommandTimeoutMs), settings.CommandTimeoutMs, 1, 600_000, "命令超时须在 1～600000ms 之间");
+        Int(nameof(settings.ControlFeedbackPollMs), settings.ControlFeedbackPollMs, 1, 60_000, "控制反馈轮询间隔须在 1～60000ms 之间");
         Int(nameof(settings.ConfigRefreshSeconds), settings.ConfigRefreshSeconds, 1, 3600, "配置刷新周期须在 1～3600 秒之间");
+        // 采集自适应调度/故障隔离：退避上下限颠倒会让重连频率失控，降速倍数为 0 会除零或越界。
+        Int(nameof(settings.CollectorReconnectBaseMs), settings.CollectorReconnectBaseMs, 50, 600_000, "采集重连基础退避须在 50～600000ms 之间");
+        Int(nameof(settings.CollectorReconnectMaxMs), settings.CollectorReconnectMaxMs, settings.CollectorReconnectBaseMs, 3_600_000, "采集重连最大退避须不小于基础退避且不超过 3600000ms");
+        Int(nameof(settings.CollectorReconnectStableMs), settings.CollectorReconnectStableMs, 0, 600_000, "采集重连退避清零所需的稳定在线时长须在 0～600000ms 之间");
+        Double(nameof(settings.CollectorSlowCommRatio), settings.CollectorSlowCommRatio, 0.1, 1.0, "慢设备判定通信耗时占比须在 0.1～1.0 之间");
+        Int(nameof(settings.CollectorMaxSlowdownFactor), settings.CollectorMaxSlowdownFactor, 1, 16, "慢设备最大降速倍数须在 1～16 之间");
+        Int(nameof(settings.CollectorSlowRecoverySamples), settings.CollectorSlowRecoverySamples, 1, 100, "慢设备恢复所需连续快样本数须在 1～100 之间");
+        Double(nameof(settings.CollectorLoadBlockEstimateMs), settings.CollectorLoadBlockEstimateMs, 0.1, 60_000, "采集负载预测单块耗时估算须在 0.1～60000ms 之间");
+        Double(nameof(settings.CollectorLoadPollOverheadMs), settings.CollectorLoadPollOverheadMs, 0, 60_000, "采集负载预测轮询固定开销须在 0～60000ms 之间");
+        Double(nameof(settings.CollectorLoadWarnPercent), settings.CollectorLoadWarnPercent, 1, 10_000, "采集负载预警阈值须在 1～10000% 之间");
+        Double(nameof(settings.CollectorLoadSaturatedPercent), settings.CollectorLoadSaturatedPercent, 1, 10_000, "采集负载饱和阈值须在 1～10000% 之间");
+        if (settings.CollectorLoadSaturatedPercent < settings.CollectorLoadWarnPercent)
+            Fail("settings.CollectorLoadSaturatedPercent", nameof(settings.CollectorLoadSaturatedPercent), "采集负载饱和阈值不能小于预警阈值");
         Int(nameof(settings.LogRetainedFiles), settings.LogRetainedFiles, 1, 10_000, "日志保留文件数须在 1～10000 之间");
         Int(nameof(settings.LogFileSizeLimitMb), settings.LogFileSizeLimitMb, 1, 10_240, "单日志文件上限须在 1～10240MB 之间");
         Int(nameof(settings.WatchdogStallSeconds), settings.WatchdogStallSeconds, 0, 86_400, "看门狗停滞阈值须在 0～86400 秒之间");

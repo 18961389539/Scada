@@ -1,0 +1,41 @@
+{
+  "packId": "delivery-acceptance",
+  "phase": "sat",
+  "title": "SAT 现场验收签认清单",
+  "purpose": "在客户现场安装完成后执行只读验收、经独立授权与现场条件确认的设备动作测试，形成 SAT 报告并完成客户签认。",
+  "entry": "POST /api/project-acceptance/runs?phase=sat",
+  "deliveryDocuments": [
+    "sat",
+    "points",
+    "alarms",
+    "communication",
+    "performance",
+    "issues"
+  ],
+  "preconditions": [
+    "现场设备、网络与电源已具备测试条件，现场人员在场并确认设备处于安全状态",
+    "已在系统记录当前软件版本、配置版本与配置内容指纹",
+    "设备动作测试已由具备控制权限的用户签发一次性独立授权，并在执行时填写现场确认人"
+  ],
+  "siteConditionConfirmation": {
+    "required": ["fieldPersonnelPresent", "equipmentInSafeState", "siteConditionsChecked", "confirmedBy"],
+    "note": "四项缺一不可；条件不全时服务端拒绝写入测试。"
+  },
+  "items": [
+    { "id": "sat-01", "category": "现场基线", "criterion": "记录项目名称、软件版本、配置版本与配置内容指纹；验收结果与这些版本绑定", "required": true },
+    { "id": "sat-02", "category": "设备通信", "criterion": "现场设备在线率、超时与通信耗时满足验收指标，通信报告可导出", "required": true },
+    { "id": "sat-03", "category": "测点", "criterion": "地址、数据类型、质量与有效期检查通过，测点检查清单与现场点表一致", "required": true },
+    { "id": "sat-04", "category": "报警", "criterion": "报警触发、恢复、确认、延时检查通过，报警测试记录与实际测试一致", "required": true },
+    { "id": "sat-05", "category": "历史", "criterion": "历史存储、查询与数据缺口检查通过", "required": true },
+    { "id": "sat-06", "category": "HMI", "criterion": "无效绑定、页面加载与控件异常检查通过", "required": true },
+    { "id": "sat-07", "category": "控制", "criterion": "权限、联锁、反馈与审计检查通过", "required": true },
+    { "id": "sat-08", "category": "网关", "criterion": "离线缓存与断线恢复检查通过；未部署网关时标记为不适用", "required": false },
+    { "id": "sat-09", "category": "主备", "criterion": "同步、接管与写入隔离检查通过；未启用主备时标记为不适用", "required": false },
+    { "id": "sat-10", "category": "数据库", "criterion": "容量、备份与恢复检查通过", "required": true },
+    { "id": "sat-11", "category": "性能", "criterion": "CPU、内存与延迟满足验收指标，系统性能报告可导出", "required": true },
+    { "id": "sat-12", "category": "设备动作", "criterion": "每项写入测试均有授权编号、授权人、现场确认人及配置版本绑定记录；失败项可定位并可重检", "required": true },
+    { "id": "sat-13", "category": "未执行项", "criterion": "没有未说明原因的未执行项；未执行项不得自动判为通过，须列入未解决问题清单", "required": true },
+    { "id": "sat-14", "category": "交付材料", "criterion": "SAT 现场验收报告、测点检查清单、报警测试记录、设备通信报告、系统性能报告、未解决问题清单均已导出 PDF 与 Excel", "required": true },
+    { "id": "sat-15", "category": "签认", "criterion": "客户代表、现场负责人与制造商代表完成签认，未解决问题清单明确关闭计划", "required": true }
+  ]
+}

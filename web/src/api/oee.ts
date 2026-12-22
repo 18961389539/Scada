@@ -44,6 +44,100 @@ export interface CountCorrectionRow {
 }
 export interface OeeThresholds {
   clampPerformance: boolean; targetAvailability: number; targetPerformance: number; targetQuality: number; targetOee: number; topN: number
+  microStopMaxSec: number
+}
+// 设备损失分析（/api/oee/loss-analysis）：手写视图类型与 OpenAPI schema 不同名，避免绕过漂移门禁。
+export type LossKindKey = 'Fault' | 'Starved' | 'Blocked' | 'Changeover' | 'Waiting' | 'MicroStop' | 'SpeedLoss' | 'Other'
+export interface LossTraceEvent {
+  id: number; lineId: number; lineName?: string | null; startTs: number; endTs?: number | null
+  state: string; source: string; reasonId?: number | null; reasonCode?: string | null; reasonName?: string | null
+  isPlanned: boolean; rawCode?: string | null; note?: string | null; confirmed: boolean; createdBy?: string | null; durationMs: number
+}
+export interface LossSegment {
+  from: number; to: number; durationMs: number; lossKind: LossKindKey; sourceKind: LossKindKey
+  lineId: number; lineName: string; deviceId?: number | null; deviceName?: string | null
+  station: string; stationAttributed: boolean; shiftId?: number | null; shiftName?: string | null; day?: string | null
+  reasonId?: number | null; reasonCode?: string | null; reasonName?: string | null; state?: string | null
+  isPlanned: boolean; isMicroStop: boolean; primaryEventId?: number | null; eventIds: number[]
+  source?: string | null; note?: string | null; rawCode?: string | null; estimatedLostUnits: number; idealCycleSec: number
+}
+export interface LossKindSlice {
+  lossKind: LossKindKey; durationMs: number; estimatedLostUnits: number; percent: number; count: number
+}
+export interface LossBreakdownRow {
+  rank: number; key: string; lossKind: LossKindKey; reasonId?: number | null; reasonCode?: string | null; reasonName?: string | null
+  durationMs: number; minutes: number; estimatedLostUnits: number; percent: number; lostUnitsPercent: number; count: number
+  isMicroStop: boolean; stations: string[]; lineIds: number[]; eventIds: number[]; sourceKind?: LossKindKey | null
+}
+export interface LossKindRow {
+  lossKind: LossKindKey; durationMs: number; minutes: number; estimatedLostUnits: number; percent: number
+  lostUnitsPercent: number; count: number; reasons: LossBreakdownRow[]
+}
+export interface LossMicroStopSummary {
+  thresholdMs: number; count: number; totalMs: number; avgMs: number; maxMs: number; estimatedLostUnits: number
+  percentOfLossTime: number; reasons: LossBreakdownRow[]; recent: LossSegment[]
+}
+export interface LossStationRow {
+  rank: number; station: string; lineId?: number | null; lineName?: string | null; deviceId?: number | null; deviceName?: string | null
+  durationMs: number; minutes: number; estimatedLostUnits: number; percent: number; lostUnitsPercent: number; count: number
+  microStopCount: number; microStopMs: number; stationAttributed: boolean; topLossKind?: LossKindKey | null
+  topReason?: string | null; topReasonMs: number; oee?: number | null; isBottleneck: boolean; basis: string
+}
+export interface LossDeviceRow {
+  rank: number; deviceId?: number | null; deviceName: string; lineIds: number[]; lineNames: string[]
+  durationMs: number; minutes: number; estimatedLostUnits: number; percent: number; lostUnitsPercent: number
+  microStopCount: number; microStopMs: number; topLossKind?: LossKindKey | null; oee?: number | null
+  plannedMs: number; runMs: number; downMs: number; good: number; total: number
+}
+export interface LossDailyRankRow {
+  rank: number; lossKind: LossKindKey; reasonId?: number | null; reasonCode?: string | null; reasonName?: string | null
+  durationMs: number; minutes: number; estimatedLostUnits: number; percent: number; lostUnitsPercent: number
+}
+export interface LossDailyBucket {
+  day: string; from: number; to: number; durationMs: number; estimatedLostUnits: number; oee?: number | null
+  topLossKind?: LossKindKey | null; ranking: LossDailyRankRow[]
+}
+export interface LossShiftRow {
+  shiftId?: number | null; shiftName: string; durationMs: number; estimatedLostUnits: number; percent: number
+  lostUnitsPercent: number; microStopCount: number; microStopMs: number; byKind: LossKindSlice[]
+}
+export interface LossTimeBucketRow {
+  from: number; to: number; label: string; durationMs: number; estimatedLostUnits: number; percent: number
+  microStopCount: number; topLossKind?: LossKindKey | null; byKind: LossKindSlice[]
+}
+export interface LossComparisonRow {
+  key: string; lossKind: LossKindKey; reasonId?: number | null; reasonCode?: string | null; reasonName?: string | null
+  baselineMs: number; currentMs: number; deltaMs: number; baselineLostUnits: number; currentLostUnits: number
+  deltaLostUnits: number; changePercent?: number | null; status: string; improved: boolean
+}
+export interface LossPeriodSummary {
+  from: number; to: number; hours: number; lossMs: number; lostUnits: number; lostUnitsPerDay: number; oee?: number | null
+  microStopCount: number; microStopMs: number; speedLossMs: number; speedLostUnits: number
+  plannedMs: number; runMs: number; total: number
+}
+export interface LossComparison {
+  baseline: LossPeriodSummary; current: LossPeriodSummary; lossMsDelta: number; lostUnitsDelta: number
+  lostUnitsChangePercent?: number | null; lostUnitsPerDayChangePercent?: number | null
+  microStopCountDelta: number; microStopMsDelta: number; oeeDelta?: number | null; improved: boolean
+  rows: LossComparisonRow[]; byKind: LossComparisonRow[]
+}
+export interface LossMetrics {
+  from: number; to: number; plannedMs: number; runMs: number; downMs: number; plannedDownMs: number
+  faultMs: number; setupMs: number; excludedMs: number; outsideMs: number
+  good: number; reject: number; scrap: number; total: number
+  availability?: number | null; performance?: number | null; performanceRaw?: number | null; quality?: number | null; oee?: number | null
+  idealCycleSec?: number | null; idealSeconds: number; target: number; performanceOver100: boolean; performanceClamped: boolean
+  lossMs: number; downLossMs: number; estimatedLostUnits: number; speedLossMs: number; speedLostUnits: number
+  microStopCount: number; microStopMs: number; lossTimePercentOfPlanned: number
+}
+export interface LossReport {
+  from: number; to: number; asOf: number; metrics: LossMetrics; thresholds: OeeThresholds
+  byKind: LossKindRow[]; breakdown: LossBreakdownRow[]; top3: LossBreakdownRow[]
+  microStops: LossMicroStopSummary; stations: LossStationRow[]; bottlenecks: LossStationRow[]
+  byDevice: LossDeviceRow[]; byShift: LossShiftRow[]; dailyRankings: LossDailyBucket[]
+  timeBuckets: LossTimeBucketRow[]; timeBucketGranularity: string
+  segments: LossSegment[]; sourceEvents: LossTraceEvent[]; dataGaps: OeeDataGap[]
+  comparison?: LossComparison | null; detailFrom: number; usedRollups: boolean
 }
 // 停机排行行：downtimePareto 默认只含影响 OEE 的损失，downtimeParetoAll 含计划停机的完整排行。
 export interface OeeDowntimeItem {
@@ -123,6 +217,7 @@ export const oeeApi = {
   declareCounterReset: async (body: { lineId: number; note?: string; ts?: number }) => (await http.post<OeeCounterResetView>('/oee/counters/reset', body)).data,
   counterEvents: async (params: { from: number; to: number; lineId?: number }) => (await http.get<OeeCounterEventRow[]>('/oee/counters/events', { params })).data,
   analytics: async (params: Record<string, unknown>) => (await http.get<OeeReport>('/oee/analytics', { params })).data,
+  lossAnalysis: async (params: Record<string, unknown>) => (await http.get<LossReport>('/oee/loss-analysis', { params })).data,
   exportUrl: (params: Record<string, unknown>) => {
     const q = new URLSearchParams()
     Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') q.set(k, String(v)) })

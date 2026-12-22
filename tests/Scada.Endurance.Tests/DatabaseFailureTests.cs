@@ -174,7 +174,10 @@ public sealed class DatabaseFailureTests
             var lost = expected.Count - actual.Count + mismatches;
 
             Assert.True(File.Exists(realFactory.GetRawPath(2026, 12)), "真实 SQLite 历史库文件未生成");
-            Assert.Equal(0, lossLog.Count);
+            // 数据库不可用/恢复属于诊断事件（DatabaseFailure/RecoveryCompleted），不计入实际丢失样本。
+            var lossSummary = lossLog.Summary();
+            Assert.Equal(0, lossSummary.ActualLostSamples);
+            Assert.True(lossSummary.DiagnosticEvents > 0, "数据库故障/恢复诊断事件未写入缺口日志");
             Assert.Equal(0, finalDiag.Lost);
             Assert.True(finalDiag.Balanced, $"结束账目不平：{finalDiag}");
             Assert.True(finalDiag.Recoveries >= cycles, $"自动恢复次数不足：{finalDiag.Recoveries}/{cycles}");

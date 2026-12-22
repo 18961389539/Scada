@@ -55,15 +55,25 @@
       </el-table>
 
       <div v-if="gaps.length" class="analysis-gaps" data-test="analysis-gaps">
-        <div class="tiny muted">{{ $t('trendsView.analysisGaps') }}</div>
+        <div class="tiny muted">{{ $t('trendsView.gapLayerTitle') }} · {{ gapLayerSummary }}</div>
         <ul>
-          <li v-for="(gap, index) in gaps" :key="index">
+          <li v-for="(gap, index) in gaps" :key="index" :data-test="`analysis-gap-${gap.kind}`">
             {{ gapKindLabel(gap.kind) }}
             <span class="mono">{{ formatTime(gap.from) }} ~ {{ formatTime(gap.to) }}</span>
+            <el-tag v-if="gap.rangeConfidence === 'Estimated'" size="small" type="warning" data-test="gap-estimated">{{ $t('trendsView.gapRangeEstimatedShort') }}</el-tag>
+            <el-tag v-if="gap.recoveryStatus === 'Completed'" size="small" type="success" data-test="gap-recovered">{{ $t('trendsView.gapRecovered') }}</el-tag>
+            <el-tag v-else-if="gap.recoveryStatus === 'Pending'" size="small" type="danger" data-test="gap-recovery-pending">{{ $t('trendsView.gapRecoveryPendingShort') }}</el-tag>
+            <span v-if="gap.lostSamples != null" class="tiny muted">{{ $t('trendsView.gapLostSamples', [gap.lostSamples]) }}</span>
+            <span v-if="gap.diagnosticEvents" class="tiny muted">{{ $t('trendsView.gapDiagnosticEvents', [gap.diagnosticEvents]) }}</span>
+            <span v-if="gap.tagId != null" class="tiny muted">#{{ gap.tagId }}</span>
+            <span v-if="gap.deviceId != null" class="tiny muted">{{ $t('trendsView.tag') }} D{{ gap.deviceId }}</span>
+            <span v-if="gap.rangeConfidence === 'Estimated'" class="tiny muted" data-test="gap-estimated-hint">（{{ $t('trendsView.gapRangeEstimated') }}）</span>
             <span v-if="gap.detail" class="tiny muted">{{ gap.detail }}</span>
+            <span v-if="gap.eventId" class="tiny muted">{{ gap.eventId }}</span>
           </li>
         </ul>
         <p class="tiny muted">{{ $t('trendsView.lossGapsHint') }}</p>
+        <p class="tiny muted">{{ $t('trendsView.gapLegendEstimated') }} · {{ $t('trendsView.gapLegendRecovered') }}</p>
       </div>
 
       <div v-if="holds.length" class="analysis-holds" data-test="analysis-holds">
@@ -144,9 +154,30 @@ const props = defineProps<{
 
 const gaps = computed(() => props.gaps ?? [])
 const holds = computed(() => props.holds ?? [])
+const gapLayerSummary = computed(() => tr('trendsView.gapLayerSummary', [
+  gaps.value.length,
+  gaps.value.reduce((sum, gap) => sum + (gap.lostSamples ?? 0), 0),
+  gaps.value.reduce((sum, gap) => sum + (gap.diagnosticEvents ?? 0), 0),
+  gaps.value.filter(gap => gap.rangeConfidence === 'Estimated').length
+]))
 function gapKindLabel(kind: HistoryGap['kind']): string {
-  const key = ({ BadQuality: 'trendsView.gapBadQuality', Missing: 'trendsView.gapMissing', Rejected: 'trendsView.gapRejected', SpoolDropped: 'trendsView.gapSpoolDropped', Quarantined: 'trendsView.gapQuarantined', Simulated: 'trendsGap.simulated', Disconnected: 'trendsView.gapDisconnected' } as const)[kind]
-  return key ? tr(key) : kind
+  const key = ({
+    BadQuality: 'trendsView.gapBadQuality',
+    InvalidQuality: 'trendsView.gapInvalidQuality',
+    Missing: 'trendsView.gapMissing',
+    Rejected: 'trendsView.gapRejected',
+    SampleRejected: 'trendsView.gapSampleRejected',
+    GapMarkerRejected: 'trendsView.gapGapMarkerRejected',
+    SpoolDropped: 'trendsView.gapSpoolDropped',
+    DatabaseFailure: 'trendsView.gapDatabaseFailure',
+    DeviceOffline: 'trendsView.gapDeviceOffline',
+    RecoveryPending: 'trendsView.gapRecoveryPending',
+    RecoveryCompleted: 'trendsView.gapRecoveryCompleted',
+    Quarantined: 'trendsView.gapQuarantined',
+    Simulated: 'trendsGap.simulated',
+    Disconnected: 'trendsView.gapDisconnected'
+  } as const satisfies Record<HistoryGap['kind'], string>)[kind]
+  return tr(key)
 }
 function holdEvidenceLabel(hold: HistoryHoldEvidence): string {
   return tr('trendsView.holdEvidenceItem', [hold.tagId, formatValue(hold.value, 3), formatTime(hold.from), formatTime(hold.to), formatTime(hold.sampleTs), hold.archiveMode])

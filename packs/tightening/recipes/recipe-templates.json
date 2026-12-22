@@ -1,0 +1,75 @@
+[
+  {
+    "key": "{{stationName}}测试配方",
+    "areas": [],
+    "data": {
+      "name": "{{stationName}}测试配方",
+      "description": "模板内置工艺配方，可在配方管理中发布并下发。",
+      "dualApproval": false,
+      "parameters": [
+        {
+          "key": "targetTorque",
+          "name": "目标扭矩设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标扭矩设定",
+          "unit": "N·m",
+          "min": 0,
+          "max": 80,
+          "defaultValue": 35
+        },
+        {
+          "key": "targetAngle",
+          "name": "目标角度设定",
+          "tagRef": "{{stationName}}/{{tagPrefix}}目标角度设定",
+          "unit": "°",
+          "min": 0,
+          "max": 360,
+          "defaultValue": 180
+        }
+      ],
+      "recipes": [
+        {
+          "name": "M8 标准",
+          "description": "M8 螺栓标准工艺",
+          "values": [
+            {
+              "key": "targetTorque",
+              "value": 35
+            },
+            {
+              "key": "targetAngle",
+              "value": 180
+            }
+          ]
+        },
+        {
+          "name": "M10 标准",
+          "description": "M10 螺栓标准工艺",
+          "values": [
+            {
+              "key": "targetTorque",
+              "value": 55
+            },
+            {
+              "key": "targetAngle",
+              "value": 240
+            }
+          ]
+        },
+        {
+          "name": "软连接",
+          "description": "塑料件/软连接低扭矩",
+          "values": [
+            {
+              "key": "targetTorque",
+              "value": 28
+            },
+            {
+              "key": "targetAngle",
+              "value": 150
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

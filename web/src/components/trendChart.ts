@@ -35,6 +35,10 @@ export interface TrendChartLabels {
   badQualityStyle?: string
   /** Legend suffix for recorded simulated segments; defaults to an empty suffix. */
   simulatedStyle?: string
+  /** Color used for bad-quality overlay segments; defaults to a warning red. */
+  badQualityColor?: string
+  /** Color used for simulated overlay segments; defaults to purple. */
+  simulatedColor?: string
 }
 
 export function formatTrendValue(value: number, trace: Pick<TrendTrace, 'unit' | 'isBoolean'>, aggregated: boolean, labels: TrendChartLabels): string {
@@ -48,14 +52,29 @@ export function formatTrendValue(value: number, trace: Pick<TrendTrace, 'unit' |
 type TracePointClass = 'good' | 'bad' | 'sim'
 type DataItem = [number, number | null]
 
-/** Only recorded acquisition/archive loss windows are confirmed gaps; heuristic Missing gaps must not break the line. */
+const confirmedGapKinds = new Set<HistoryGap['kind']>([
+  'Rejected', 'SampleRejected', 'GapMarkerRejected', 'SpoolDropped', 'Disconnected', 'DeviceOffline',
+  'Quarantined', 'DatabaseFailure', 'RecoveryPending'
+])
+
+/** Only recorded acquisition/archive loss windows are confirmed gaps; heuristic Missing gaps must not break the line. Recovered gaps may connect again. */
 export function isConfirmedGap(gap: HistoryGap): boolean {
-  return gap.kind === 'Rejected' || gap.kind === 'SpoolDropped' || gap.kind === 'Disconnected' || gap.kind === 'Quarantined'
+  if (gap.recoveryStatus === 'Completed' || gap.kind === 'RecoveryCompleted') return false
+  return confirmedGapKinds.has(gap.kind)
 }
 
-function confirmedGapsFor(tagId: number, gaps: HistoryGap[]): HistoryGap[] {
+// 坏质量/仿真点会被拆到单独图层，不需要再用底色缺口断线；其余缺口（含数据缺失）都不允许插值连线。
+const nonBreakingGapKinds = new Set<HistoryGap['kind']>(['BadQuality', 'InvalidQuality', 'Simulated'])
+
+/** 会阻断连线的缺口：已恢复的缺口可以重新连接，坏质量/仿真由专用图层处理，其余（含 Missing）直接断线。 */
+export function isLineBreakGap(gap: HistoryGap): boolean {
+  if (gap.recoveryStatus === 'Completed' || gap.kind === 'RecoveryCompleted') return false
+  return !nonBreakingGapKinds.has(gap.kind)
+}
+
+function lineBreakGapsFor(tagId: number, gaps: HistoryGap[]): HistoryGap[] {
   return gaps
-    .filter(gap => (gap.tagId == null || gap.tagId === tagId) && isConfirmedGap(gap))
+    .filter(gap => (gap.tagId == null || gap.tagId === tagId) && isLineBreakGap(gap))
     .sort((a, b) => a.from - b.from)
 }
 
@@ -102,7 +121,7 @@ function buildTraceLines(trace: TrendTrace, gaps: HistoryGap[], pixel?: PixelSam
   let originalCount = points.length
   let keptCount = points.length
   if (pixel && pixel.width >= 4) {
-    // 只对「显示」做按像素保峰抽稀：导出仍使用 series 原始点，tooltip 仍取邻近原始点。
+    // 只对「显示」做按像素保峰抽稀：导出会重新按原始采样读取，不依赖这里抽稀后的点。
     const reduced = downsamplePointsByPixel(points, {
       widthPx: pixel.width, from: pixel.from, to: pixel.to, tagId: trace.tagId, gaps
     })
@@ -111,7 +130,8 @@ function buildTraceLines(trace: TrendTrace, gaps: HistoryGap[], pixel?: PixelSam
     originalCount = reduced.originalCount
     keptCount = reduced.keptCount
   }
-  const confirmed = confirmedGapsFor(trace.tagId, gaps)
+  // 数据缺失（Missing）与各类写入/采集缺口一样直接断线，不能把缺失区间画成连续的正常曲线。
+  const confirmed = lineBreakGapsFor(trace.tagId, gaps)
   const runs: { cls: TracePointClass; points: HistoryPoint[] }[] = []
   for (let index = 0; index < points.length; index++) {
     const point = points[index]
@@ -244,7 +264,8 @@ export function buildTrendChart(traces: TrendTrace[], options: {
       pixelKept += lines.keptCount
       if (lines.sampled) pixelSampled = true
       const step = trace.isBoolean && !aggregated ? 'end' as const : false
-      const hasConfirmed = gaps.some(gap => (gap.tagId == null || gap.tagId === trace.tagId) && isConfirmedGap(gap))
+      const hasBreaks = lines.main.some(item => item[1] === null)
+      const hasConfirmed = gaps.some(gap => (gap.tagId == null || gap.tagId === trace.tagId) && isLineBreakGap(gap))
       const tooltip = { valueFormatter: (value: unknown) => formatTrendValue(Number(Array.isArray(value) ? value[1] : value), trace, aggregated, labels) }
       const mainId = String(trace.tagId)
       series.push({
@@ -254,8 +275,8 @@ export function buildTrendChart(traces: TrendTrace[], options: {
         step,
         connectNulls: false,
         showSymbol: lines.main.length === 1 && trace.points.length === 1, symbolSize: 6,
-        // 已按像素保留极值/坏质量/尖峰后不再交给 LTTB 二次抽稀，避免单点尖峰在采样阶段被抹掉。
-        sampling: trace.isBoolean || hasConfirmed || lines.hasSpecial || lines.sampled ? undefined : 'lttb',
+        // 已按像素保留极值/坏质量/尖峰，并包含缺口断线标记后不再交给 LTTB 二次抽稀，避免单点尖峰或断线被抹掉。
+        sampling: trace.isBoolean || hasConfirmed || hasBreaks || lines.hasSpecial || lines.sampled ? undefined : 'lttb',
         lineStyle: { width: 1.6 }, itemStyle: { color: trace.color },
         tooltip,
         data: lines.main,
@@ -263,9 +284,12 @@ export function buildTrendChart(traces: TrendTrace[], options: {
         markLine: eventMarkLines(trace.tagId, options.marks ?? []),
         markArea: gapAreas(trace.tagId, gaps)
       })
+      const badColor = labels.badQualityColor ?? '#d4380d'
+      const simColor = labels.simulatedColor ?? '#722ed1'
       const addOverlay = (kind: 'bad' | 'sim', data: DataItem[], suffix: string | undefined) => {
         if (!data.length) return
         const suffixText = suffix ? ` · ${suffix}` : ''
+        const color = kind === 'bad' ? badColor : simColor
         series.push({
           id: `${mainId}:${kind}`,
           name: `${baseName}${suffixText}`,
@@ -274,8 +298,8 @@ export function buildTrendChart(traces: TrendTrace[], options: {
           connectNulls: false,
           showSymbol: data.filter(item => item[1] !== null).length === 1, symbolSize: 5,
           sampling: undefined,
-          lineStyle: { width: 1.6, type: kind === 'bad' ? 'dashed' : 'dotted' },
-          itemStyle: { color: trace.color },
+          lineStyle: { width: 1.6, type: kind === 'bad' ? 'dashed' : 'dotted', color },
+          itemStyle: { color },
           tooltip,
           data
         })
@@ -312,17 +336,29 @@ export function buildTrendChart(traces: TrendTrace[], options: {
 function gapAreas(tagId: number, gaps: HistoryGap[]): LineSeriesOption['markArea'] {
   const items = gaps.filter(gap => gap.tagId == null || gap.tagId === tagId)
   if (!items.length) return undefined
-  const color = (kind: HistoryGap['kind']) => kind === 'BadQuality' ? 'rgba(200, 80, 80, 0.18)'
-    : kind === 'Rejected' ? 'rgba(180, 120, 0, 0.22)'
+  const color = (kind: HistoryGap['kind']) => kind === 'BadQuality' || kind === 'InvalidQuality' ? 'rgba(200, 80, 80, 0.18)'
+    : kind === 'Rejected' || kind === 'SampleRejected' ? 'rgba(180, 120, 0, 0.22)'
+    : kind === 'GapMarkerRejected' ? 'rgba(120, 110, 90, 0.16)'
     : kind === 'SpoolDropped' ? 'rgba(160, 60, 160, 0.18)'
     : kind === 'Quarantined' ? 'rgba(200, 110, 30, 0.22)'
-    : kind === 'Disconnected' ? 'rgba(170, 60, 30, 0.22)'
+    : kind === 'Disconnected' || kind === 'DeviceOffline' ? 'rgba(170, 60, 30, 0.22)'
+    : kind === 'DatabaseFailure' || kind === 'RecoveryPending' ? 'rgba(200, 40, 120, 0.18)'
+    : kind === 'RecoveryCompleted' ? 'rgba(30, 150, 90, 0.14)'
     : kind === 'Simulated' ? 'rgba(30, 120, 180, 0.18)'
     : 'rgba(120, 120, 120, 0.16)'
   return {
     silent: true,
     data: items.map(gap => [
-      { xAxis: gap.from, itemStyle: { color: color(gap.kind) }, name: gap.kind },
+      {
+        xAxis: gap.from,
+        itemStyle: {
+          color: gap.recoveryStatus === 'Completed' ? 'rgba(30, 150, 90, 0.12)' : color(gap.kind),
+          borderType: gap.rangeConfidence === 'Estimated' ? 'dashed' : 'solid',
+          borderColor: gap.rangeConfidence === 'Estimated' ? 'rgba(180, 120, 0, 0.6)' : 'transparent',
+          borderWidth: gap.rangeConfidence === 'Estimated' ? 1 : 0
+        },
+        name: gap.kind
+      },
       { xAxis: gap.to }
     ])
   }
