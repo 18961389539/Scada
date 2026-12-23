@@ -12,11 +12,21 @@ public sealed record LineTaktAnalyzeRequest(
     long? To = null,
     long? GeneratedTs = null);
 
+public sealed record LineTaktPeriodRequest(
+    IReadOnlyList<StationDefinition>? Definitions,
+    IReadOnlyList<StationCycleSample>? Samples,
+    long? From = null,
+    long? To = null,
+    string? Granularity = null,
+    IReadOnlyList<LineTaktShiftDefinition>? Shifts = null,
+    string? TimeZoneId = null,
+    long? GeneratedTs = null);
+
 public sealed record LineTaktSampleImportRequest(IReadOnlyList<StationCycleSample> Samples);
 
 /// <summary>
-/// 生产节拍瓶颈分析 API。分析、试算、示例全部只读，样本导入与工站拓扑写入只落服务端内存/JSON，
-/// 不触碰 PLC 或控制链路；所有产能收益均标注为仿真估算而非实际收益。
+/// 生产节拍瓶颈分析 API。分析、周期分析、试算、示例全部只读，样本导入持久化到 JSONL 历史并写入内存，
+/// 工站拓扑写入 JSON，不触碰 PLC 或控制链路；所有产能收益均标注为仿真估算而非实际收益。
 /// </summary>
 public static class LineTaktEndpoints
 {
@@ -27,13 +37,30 @@ public static class LineTaktEndpoints
 
         group.MapGet("", async (HttpContext http, long? from, long? to, LineTaktService service, CancellationToken ct) =>
         {
-            var report = service.Analyze(from, to);
+            if (RangeError(from, to) is { } error) return EndpointHelpers.BadRequest(error);
+            LineTaktReport report;
+            try { report = service.Analyze(from, to); }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
             var allowed = await AllowedStationIdsAsync(http, report.Stations);
             return Results.Ok(FilterReport(report, allowed));
         }).Produces<LineTaktReport>(StatusCodes.Status200OK)
-            .ProducesProblems(StatusCodes.Status403Forbidden)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden)
             .MarkReadOnlyQuery()
             .WithSummary("Read the station takt bottleneck analysis report (read-only)");
+
+        group.MapGet("/periods", async (HttpContext http, long? from, long? to, string? granularity,
+            string? timeZoneId, LineTaktService service, CancellationToken ct) =>
+        {
+            if (RangeError(from, to) is { } error) return EndpointHelpers.BadRequest(error);
+            LineTaktPeriodReport report;
+            try { report = service.AnalyzeByPeriod(from, to, granularity, null, timeZoneId); }
+            catch (ArgumentException ex) { return EndpointHelpers.BadRequest(ex.Message); }
+            var allowed = await AllowedStationIdsAsync(http, report.Overall.Stations);
+            return Results.Ok(FilterPeriodReport(report, allowed));
+        }).Produces<LineTaktPeriodReport>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden)
+            .MarkReadOnlyQuery()
+            .WithSummary("Read cross-shift/day/month takt period analysis (read-only)");
 
         group.MapGet("/definitions", async (HttpContext http, LineTaktService service) =>
         {
@@ -93,15 +120,26 @@ public static class LineTaktEndpoints
             var access = await http.GetAccessAsync();
             var defs = service.Definitions;
             var allowed = await AllowedStationIdsAsync(http, defs);
-            var imported = service.ObserveRange(request.Samples.Where(s =>
+            var result = service.ObserveRange(request.Samples.Where(s =>
                 string.IsNullOrWhiteSpace(s.StationId) || allowed.Contains(s.StationId)));
-            return Results.Ok(new { Imported = imported, TotalSampleCount = service.SampleCount, ReadOnly = true });
+            return Results.Ok(new
+            {
+                Received = result.Received,
+                Imported = result.Imported,
+                Replaced = result.Replaced,
+                Duplicates = result.Duplicates,
+                Ignored = result.Ignored,
+                Persisted = result.Persisted,
+                Evicted = result.Evicted,
+                TotalSampleCount = result.TotalSampleCount,
+                ReadOnly = true
+            });
         }).ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden)
             .RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Read))
             .MarkConfigurationWrite()
-            .WithSummary("Import station takt samples into the in-memory analysis buffer (never writes to PLC)");
+            .WithSummary("Import station takt samples into the persisted history and analysis buffer (never writes to PLC)");
 
-        // 纯内存试算：给定工站拓扑与样本直接产出只读报告，不落配置、不改内存缓冲、不触现场。
+        // 纯内存试算：给定工站拓扑与样本直接产出只读报告，不改内存缓冲、不触现场；时间范围过滤与在线分析一致。
         app.MapPost("/api/line-takt/analyze", async (
             LineTaktAnalyzeRequest request, HttpContext http, LineTaktOptions options, CancellationToken ct) =>
         {
@@ -111,16 +149,58 @@ public static class LineTaktEndpoints
             if (error is not null && error.Length > 0) return EndpointHelpers.BadRequest(error);
             if (request.Samples is null || request.Samples.Count == 0)
                 return EndpointHelpers.BadRequest("节拍样本不能为空");
+            if (RangeError(request.From, request.To) is { } rangeError) return EndpointHelpers.BadRequest(rangeError);
             var allowed = await AllowedStationIdsAsync(http, request.Definitions);
-            var report = LineTaktService.AnalyzeOffline(request.Definitions, request.Samples,
-                request.From, request.To, request.GeneratedTs, options);
+            LineTaktReport report;
+            try
+            {
+                report = LineTaktService.AnalyzeOffline(request.Definitions, request.Samples,
+                    request.From, request.To, request.GeneratedTs, options);
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointHelpers.BadRequest(ex.Message);
+            }
             return Results.Ok(FilterReport(report, allowed));
         }).Produces<LineTaktReport>(StatusCodes.Status200OK)
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden)
             .RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Read))
             .MarkReadOnlyQuery()
             .WithSummary("Run a pure in-memory bottleneck analysis without touching the field (read-only)");
+
+        // 离线周期分析：跨班次/跨日/跨月分桶，纯内存试算，不落库、不改在线缓冲。
+        app.MapPost("/api/line-takt/periods", async (
+            LineTaktPeriodRequest request, HttpContext http, LineTaktOptions options, CancellationToken ct) =>
+        {
+            if (request?.Definitions is null || request.Definitions.Count == 0)
+                return EndpointHelpers.BadRequest("工站配置不能为空");
+            var error = request.Definitions.Select(x => x.Validate()).FirstOrDefault(x => x.Length > 0);
+            if (error is not null && error.Length > 0) return EndpointHelpers.BadRequest(error);
+            if (request.Samples is null || request.Samples.Count == 0)
+                return EndpointHelpers.BadRequest("节拍样本不能为空");
+            if (RangeError(request.From, request.To) is { } rangeError) return EndpointHelpers.BadRequest(rangeError);
+            var allowed = await AllowedStationIdsAsync(http, request.Definitions);
+            LineTaktPeriodReport report;
+            try
+            {
+                report = LineTaktService.AnalyzeOfflineByPeriod(request.Definitions, request.Samples,
+                    request.From, request.To, request.Granularity, request.Shifts, request.TimeZoneId,
+                    request.GeneratedTs, options);
+            }
+            catch (ArgumentException ex)
+            {
+                return EndpointHelpers.BadRequest(ex.Message);
+            }
+            return Results.Ok(FilterPeriodReport(report, allowed));
+        }).Produces<LineTaktPeriodReport>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status403Forbidden)
+            .RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Read))
+            .MarkReadOnlyQuery()
+            .WithSummary("Run a pure in-memory cross-shift/day/month takt analysis (read-only)");
     }
+
+    private static string? RangeError(long? from, long? to) =>
+        from is long f && to is long t && f > t ? "开始时间不能晚于结束时间" : null;
 
     private static async Task<HashSet<string>> AllowedStationIdsAsync(
         HttpContext http, IReadOnlyList<StationDefinition> definitions)
@@ -164,7 +244,31 @@ public static class LineTaktEndpoints
             Stats = stats,
             Bottleneck = bottleneck,
             Recommendations = report.Recommendations.Where(r => allowedIds.Contains(r.StationId)).ToArray(),
+            DuplicateGroups = report.DuplicateGroups.Where(g => allowed.Contains(g.StationId)).ToArray(),
             DataGaps = report.DataGaps.Where(g => !stats.Any(s => g.StartsWith(s.Name + "：", StringComparison.Ordinal))).ToArray()
+        };
+    }
+
+    private static LineTaktPeriodReport FilterPeriodReport(LineTaktPeriodReport report, HashSet<string> allowed) =>
+        report with
+        {
+            Overall = FilterReport(report.Overall, allowed),
+            Periods = report.Periods.Select(p => FilterPeriodSlice(p, allowed)).ToArray()
+        };
+
+    private static LineTaktPeriodSlice FilterPeriodSlice(LineTaktPeriodSlice slice, HashSet<string> allowed)
+    {
+        var stations = slice.Stations.Where(s => allowed.Contains(s.StationId)).ToArray();
+        var withData = stations.Where(s => s.SampleCount > 0).ToArray();
+        var bottleneckAllowed = slice.BottleneckStationId is not null && allowed.Contains(slice.BottleneckStationId);
+        return slice with
+        {
+            Stations = stations,
+            LineCycleMs = withData.Length > 0 ? withData.Max(s => s.MeanCycleMs) : null,
+            LineP95CycleMs = withData.Length > 0 ? withData.Max(s => s.P95CycleMs) : null,
+            LineOccupiedCycleMs = withData.Length > 0 ? withData.Max(s => s.MeanOccupiedCycleMs) : null,
+            BottleneckStationId = bottleneckAllowed ? slice.BottleneckStationId : null,
+            BottleneckStationName = bottleneckAllowed ? slice.BottleneckStationName : null
         };
     }
 }

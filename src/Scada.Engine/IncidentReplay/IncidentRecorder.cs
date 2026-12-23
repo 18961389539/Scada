@@ -13,31 +13,49 @@ public sealed record IncidentCaptureData(
     long WindowToTs,
     IReadOnlyList<IncidentSample> Samples,
     IReadOnlyList<IncidentGap> Gaps,
-    IncidentPrecision Precision);
+    IncidentPrecision Precision,
+    string CaptureId = "")
+{
+    /// <summary>逐测点采样画像（配置周期/实际周期/最大间隔/抖动/缺口/过期状态/可信度）。</summary>
+    public IReadOnlyList<IncidentTagProfile> TagProfiles { get; init; } = [];
+    /// <summary>冷却窗口内被并入本次捕获的其他触发，作为合并记录随故障包保留。</summary>
+    public IReadOnlyList<IncidentTrigger> MergedTriggers { get; init; } = [];
+}
 
 /// <summary>进行中的捕获会话。线程安全由录制器锁保护，外部只读 <see cref="Trigger"/> 与窗口。</summary>
 public sealed class IncidentCapture
 {
-    internal IncidentCapture(IncidentTrigger trigger, long windowFromTs, long windowToTs)
+    internal IncidentCapture(IncidentTrigger trigger, long windowFromTs, long windowToTs, string? captureId = null)
     {
+        CaptureId = string.IsNullOrWhiteSpace(captureId) ? NewCaptureId(trigger.TriggerTs) : captureId;
         Trigger = trigger;
         WindowFromTs = windowFromTs;
         WindowToTs = windowToTs;
     }
 
+    public string CaptureId { get; }
     public IncidentTrigger Trigger { get; }
     public long WindowFromTs { get; }
     public long WindowToTs { get; }
     internal List<IncidentSample> PreSamples { get; } = [];
     internal List<IncidentSample> PostSamples { get; } = [];
     internal List<IncidentGap> Gaps { get; } = [];
+    internal List<IncidentTrigger> MergedTriggers { get; } = [];
+    internal IReadOnlyDictionary<int, int> ConfiguredPeriods { get; set; } = new Dictionary<int, int>();
+    /// <summary>在冷却窗口内被并入本次捕获的其他触发（只读视图，由录制器锁保护写入）。</summary>
+    public IReadOnlyList<IncidentTrigger> Merged => MergedTriggers;
     public bool Sealed { get; internal set; }
+
+    public static string NewCaptureId(long triggerTs) => $"cap-{triggerTs}-{Guid.NewGuid():N}";
 }
 
 /// <summary>
 /// 故障行车记录仪：常驻环形缓冲保存故障前 60 秒原始采样，触发后继续录 120 秒。
 /// - 只消费 <see cref="IRealtimeBus.SubscribeHistory"/> 的只读通道，不持有任何写控制依赖。
+/// - 只负责采样与缓冲维护（裁剪、缺口登记），不封存也不保存故障包；封存与保存唯一由
+///   <see cref="IncidentTriggerService"/> 负责，避免两个后台循环竞争同一捕获导致故障包丢失。
 /// - 环形缓冲淘汰、相邻样本间隔异常、样本超限均写入显式 <see cref="IncidentGap"/>，永不插值或补齐。
+/// - 每个测点独立按自己的配置采集周期（缺失时退回实际中位间隔）判定缺口、过期与可信度，不用全局间隔一刀切。
 /// - 时间戳直接沿用 <see cref="TagValue.Ts"/>（原始采样时间），不生成更高精度的时间网格。
 /// </summary>
 public sealed class IncidentRecorder : BackgroundService
@@ -46,6 +64,8 @@ public sealed class IncidentRecorder : BackgroundService
     private readonly IncidentOptions _options;
     private readonly Func<long> _clock;
     private readonly ILogger<IncidentRecorder>? _logger;
+    private readonly IIncidentTagPeriodSource? _periodSource;
+    private readonly IReadOnlyDictionary<int, int>? _fixedPeriods;
     private readonly object _gate = new();
     private readonly IncidentSample?[] _ring;
     private readonly List<IncidentCapture> _active = [];
@@ -54,23 +74,44 @@ public sealed class IncidentRecorder : BackgroundService
     private long _lastBusRejected;
     private long _ringEvictions;
 
-    public IncidentRecorder(IRealtimeBus bus, IOptions<IncidentOptions> options, ILogger<IncidentRecorder>? logger = null)
-        : this(bus, options, logger, ScadaTime.NowMs)
+    public IncidentRecorder(IRealtimeBus bus, IOptions<IncidentOptions> options, ILogger<IncidentRecorder>? logger = null,
+        IIncidentTagPeriodSource? periodSource = null)
+        : this(bus, options, logger, ScadaTime.NowMs, periodSource)
     {
     }
 
-    internal IncidentRecorder(IRealtimeBus bus, IOptions<IncidentOptions> options, ILogger<IncidentRecorder>? logger, Func<long> clock)
+    internal IncidentRecorder(IRealtimeBus bus, IOptions<IncidentOptions> options, ILogger<IncidentRecorder>? logger, Func<long> clock,
+        IIncidentTagPeriodSource? periodSource = null, IReadOnlyDictionary<int, int>? configuredPeriods = null)
     {
         _bus = bus;
         _options = options.Value;
         _logger = logger;
         _clock = clock;
+        _periodSource = periodSource;
+        _fixedPeriods = configuredPeriods;
         _ring = new IncidentSample?[Math.Max(16, _options.MaxSamples)];
     }
 
     public int BufferedSamples { get { lock (_gate) return _count; } }
     public int ActiveCaptures { get { lock (_gate) return _active.Count; } }
     public long RingEvictions => Interlocked.Read(ref _ringEvictions);
+
+    /// <summary>当前进行中的捕获快照（只读副本），供诊断与测试核对合并记录。</summary>
+    public IReadOnlyList<IncidentCapture> SnapshotActiveCaptures()
+    {
+        lock (_gate) return _active.ToArray();
+    }
+
+    /// <summary>把冷却窗口内被合并的触发写入进行中的捕获，保留合并记录。</summary>
+    public bool AddMergedTrigger(IncidentCapture capture, IncidentTrigger trigger)
+    {
+        lock (_gate)
+        {
+            if (capture.Sealed) return false;
+            capture.MergedTriggers.Add(trigger);
+            return true;
+        }
+    }
 
     /// <summary>写入一条原始采样。真实路径由总线消费循环调用，测试可直接注入。</summary>
     public void Publish(TagValue value)
@@ -104,9 +145,11 @@ public sealed class IncidentRecorder : BackgroundService
         var postMs = Math.Max(1, _options.PostRollSeconds) * 1000L;
         var from = trigger.TriggerTs - preMs;
         var to = trigger.TriggerTs + postMs;
+        // 在触发瞬间冻结各测点的配置采集周期快照，与工程版本口径一致，后续改配置不影响已开始的捕获。
+        var configuredPeriods = SnapshotConfiguredPeriods();
         lock (_gate)
         {
-            var capture = new IncidentCapture(trigger, from, to);
+            var capture = new IncidentCapture(trigger, from, to) { ConfiguredPeriods = configuredPeriods };
             // _head 始终指向最旧样本；未回绕与已回绕两种状态均按 (_head + i) % capacity 顺序遍历。
             for (var i = 0; i < _count; i++)
             {
@@ -130,16 +173,15 @@ public sealed class IncidentRecorder : BackgroundService
             capture.Sealed = true;
             _active.Remove(capture);
         }
-        var samples = MergeSamples(capture.PreSamples, capture.PostSamples);
-        var gaps = MergeGaps(capture.Gaps, DetectIntervalGaps(samples, capture.WindowFromTs, capture.WindowToTs));
-        return new IncidentCaptureData(capture.Trigger, capture.WindowFromTs, capture.WindowToTs,
-            samples, gaps, IncidentPrecisionCalculator.Compute(samples, _options.GapIntervalFactor));
+        return BuildSealedData(capture);
     }
 
-    /// <summary>推进时钟：裁剪过旧缓冲、观测总线拒收缺口并封存已到期的捕获。由后台循环与测试调用。</summary>
-    public IReadOnlyList<IncidentCaptureData> Advance(long now)
+    /// <summary>
+    /// 只做缓冲维护：裁剪过旧样本、登记总线拒收缺口。录制器自己的后台循环只调用本方法，
+    /// 不封存任何捕获；封存是 <see cref="IncidentTriggerService"/> 的唯一职责。
+    /// </summary>
+    public void Maintain(long now)
     {
-        var sealedResults = new List<IncidentCaptureData>();
         lock (_gate)
         {
             var keepFrom = now - Math.Max(1, _options.PreRollSeconds) * 1000L - 5_000L;
@@ -176,26 +218,42 @@ public sealed class IncidentRecorder : BackgroundService
                             $"实时总线历史通道新增拒收 {delta} 条，原始采样可能缺失"));
             }
             _lastBusRejected = rejected;
+        }
+    }
 
+    /// <summary>
+    /// 封存所有到期捕获并返回冻结的原始数据。唯一调用方是 <see cref="IncidentTriggerService"/>；
+    /// 录制器后台循环不得调用，避免抢先把捕获移出活动列表导致另一服务拿不到待保存数据。
+    /// </summary>
+    public IReadOnlyList<IncidentCaptureData> SealDue(long now)
+    {
+        var sealedResults = new List<IncidentCaptureData>();
+        lock (_gate)
+        {
             foreach (var capture in _active.ToArray())
             {
                 if (capture.Sealed || now < capture.WindowToTs) continue;
                 capture.Sealed = true;
                 _active.Remove(capture);
-                var samples = MergeSamples(capture.PreSamples, capture.PostSamples);
-                var gaps = MergeGaps(capture.Gaps, DetectIntervalGaps(samples, capture.WindowFromTs, capture.WindowToTs, _options.GapIntervalFactor));
-                sealedResults.Add(new IncidentCaptureData(capture.Trigger, capture.WindowFromTs, capture.WindowToTs,
-                    samples, gaps, IncidentPrecisionCalculator.Compute(samples, _options.GapIntervalFactor)));
+                sealedResults.Add(BuildSealedDataLocked(capture));
             }
         }
         return sealedResults;
+    }
+
+    /// <summary>兼容入口：维护缓冲并封存到期捕获。后台循环不再使用；仅测试或显式调用。</summary>
+    public IReadOnlyList<IncidentCaptureData> Advance(long now)
+    {
+        Maintain(now);
+        return SealDue(now);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var reader = _bus.SubscribeHistory();
         _lastBusRejected = _bus.HistoryRejected + _bus.HistoryGapRejected;
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        var maintenanceMs = Math.Max(20, _options.RecorderMaintenanceMs);
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(maintenanceMs));
         var pump = Task.Run(async () =>
         {
             try
@@ -211,18 +269,53 @@ public sealed class IncidentRecorder : BackgroundService
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                var sealedCaptures = Advance(_clock());
-                foreach (var capture in sealedCaptures)
-                {
-                    _logger?.LogInformation("故障捕获窗口结束：{Kind} {From}–{To}，样本 {Count} 条，缺口 {Gaps} 段",
-                        capture.Trigger.Kind, capture.WindowFromTs, capture.WindowToTs, capture.Samples.Count, capture.Gaps.Count);
-                }
+                // 录制器只维护缓冲与缺口，绝不封存或丢弃捕获；封存和保存由 IncidentTriggerService 独占。
+                Maintain(_clock());
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         finally
         {
             try { await pump; } catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        }
+    }
+
+    private IncidentCaptureData BuildSealedData(IncidentCapture capture)
+    {
+        lock (_gate)
+        {
+            // 冻结时仍在锁内复制，避免与 Publish 的并发写入交错。
+            return BuildSealedDataLocked(capture);
+        }
+    }
+
+    private IncidentCaptureData BuildSealedDataLocked(IncidentCapture capture)
+    {
+        var samples = MergeSamples(capture.PreSamples, capture.PostSamples);
+        // 逐测点独立统计周期、抖动、缺口与可信度；缺口阈值取各测点自己的配置周期（缺失时退回实际中位间隔）。
+        var analysis = IncidentTagMetrics.Analyze(
+            samples, capture.WindowFromTs, capture.WindowToTs, capture.ConfiguredPeriods, _options.GapIntervalFactor);
+        var gaps = MergeGaps(capture.Gaps, analysis.Gaps);
+        return new IncidentCaptureData(capture.Trigger, capture.WindowFromTs, capture.WindowToTs,
+            samples, gaps, IncidentPrecisionCalculator.Compute(samples, _options.GapIntervalFactor), capture.CaptureId)
+        {
+            TagProfiles = analysis.Profiles,
+            MergedTriggers = [.. capture.MergedTriggers]
+        };
+    }
+
+    private IReadOnlyDictionary<int, int> SnapshotConfiguredPeriods()
+    {
+        if (_fixedPeriods is not null) return new Dictionary<int, int>(_fixedPeriods);
+        if (_periodSource is null) return new Dictionary<int, int>();
+        try
+        {
+            return new Dictionary<int, int>(_periodSource.GetConfiguredPeriods());
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "读取测点配置采集周期失败，本次捕获按各测点实际中位间隔推断缺口阈值");
+            return new Dictionary<int, int>();
         }
     }
 
@@ -257,27 +350,9 @@ public sealed class IncidentRecorder : BackgroundService
     }
 
     internal static IReadOnlyList<IncidentGap> DetectIntervalGaps(
-        IReadOnlyList<IncidentSample> samples, long windowFromTs, long windowToTs, int gapFactor = 3)
-    {
-        if (samples.Count == 0) return [];
-        var nominal = IncidentPrecisionCalculator.Compute(samples, gapFactor).NominalSampleIntervalMs;
-        if (nominal is null || nominal <= 0) return [];
-        var threshold = Math.Max(1, nominal.Value * Math.Max(1, gapFactor));
-        // 按全部样本时间点检测：多测点交错时任意相邻采样超过阈值都作为明确缺口，绝不补中间点。
-        var gaps = new List<IncidentGap>();
-        for (var i = 1; i < samples.Count; i++)
-        {
-            var delta = samples[i].Ts - samples[i - 1].Ts;
-            if (delta > threshold)
-                gaps.Add(new IncidentGap(samples[i - 1].Ts, samples[i].Ts, "sampling-interval-gap",
-                    $"相邻原始采样间隔 {delta}ms 超过标称间隔 {nominal}ms 的 {gapFactor} 倍"));
-        }
-        if (samples[0].Ts - windowFromTs > threshold)
-            gaps.Add(new IncidentGap(windowFromTs, samples[0].Ts, "window-start-gap", "窗口起点之后才有首条采样"));
-        if (windowToTs - samples[^1].Ts > threshold)
-            gaps.Add(new IncidentGap(samples[^1].Ts, windowToTs, "window-end-gap", "窗口结束前最后一条采样之后无数据"));
-        return gaps;
-    }
+        IReadOnlyList<IncidentSample> samples, long windowFromTs, long windowToTs,
+        IReadOnlyDictionary<int, int>? configuredPeriods = null, int gapFactor = 3)
+        => IncidentTagMetrics.Analyze(samples, windowFromTs, windowToTs, configuredPeriods, gapFactor).Gaps;
 
     private static IReadOnlyList<IncidentGap> MergeGaps(
         IReadOnlyList<IncidentGap> explicitGaps, IReadOnlyList<IncidentGap> detectedGaps)
@@ -288,8 +363,10 @@ public sealed class IncidentRecorder : BackgroundService
         var merged = new List<IncidentGap>();
         foreach (var gap in all)
         {
+            // 只有同一测点（或同为全局缺口）且原因相同、时间相邻的缺口才合并，绝不把不同测点的缺口混在一起。
             if (merged.Count > 0 && gap.FromTs <= merged[^1].ToTs + 1 &&
-                string.Equals(gap.Reason, merged[^1].Reason, StringComparison.Ordinal))
+                string.Equals(gap.Reason, merged[^1].Reason, StringComparison.Ordinal) &&
+                gap.TagId == merged[^1].TagId)
             {
                 var prev = merged[^1];
                 merged[^1] = prev with { ToTs = Math.Max(prev.ToTs, gap.ToTs) };
@@ -308,19 +385,24 @@ public static class IncidentPrecisionCalculator
         if (samples.Count < 2) return new IncidentPrecision();
         var ordered = samples.Select(x => x.Ts).Distinct().Order().ToArray();
         if (ordered.Length < 2) return new IncidentPrecision();
-        var deltas = new List<long>(ordered.Length - 1);
+        var allDeltas = new List<long>(ordered.Length - 1);
         for (var i = 1; i < ordered.Length; i++)
         {
             var d = ordered[i] - ordered[i - 1];
-            if (d > 0 && d < Math.Max(1, gapFactor) * 1000L) deltas.Add(d);
+            if (d > 0) allDeltas.Add(d);
         }
+        if (allDeltas.Count == 0) return new IncidentPrecision();
+        allDeltas.Sort();
+        // 以中位间隔为基准过滤明显缺口离群值；不再用固定 1000ms 上限，否则纯 5000ms 慢测点会被误判为无精度。
+        var roughMedian = allDeltas[allDeltas.Count / 2];
+        var cap = Math.Max(1000L, roughMedian * 2) * Math.Max(1, gapFactor);
+        var deltas = allDeltas.Where(d => d <= cap).ToList();
         if (deltas.Count == 0) return new IncidentPrecision();
-        deltas.Sort();
         var min = deltas[0];
         var max = deltas[^1];
         var median = deltas[deltas.Count / 2];
         return new IncidentPrecision(median, min, max, median,
             "original-sample-timestamp", false,
-            "时间戳全部来自原始采样；索引单位为原始采样时刻，缺失区间明确标记，不插值、不重采样、不补齐。");
+            "时间戳全部来自原始采样；全局精度仅描述合并时间轴，逐测点的配置/实际周期、抖动、缺口、过期状态与可信度见 TagProfiles；缺失区间明确标记，不插值、不重采样、不补齐。");
     }
 }

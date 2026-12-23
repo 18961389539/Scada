@@ -26,6 +26,12 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
 
+    <!-- Microsoft.EntityFrameworkCore.Design 传递引入 System.CodeDom 6.0.0，它的 buildTransitive targets 在 net10.0 上
+         会直接 <Error>。必须写在仓库级属性里而不能只在命令行传 -p：dotnet ef（含 has-pending-model-changes）会
+         自行做一次 MSBuild 求值且不带命令行属性，求值失败后回退去找 bin/Debug 下的 deps.json，让模型漂移检查
+         报出与真实原因无关的“缺少 Debug 目录下的 deps.json”。 -->
+    <SuppressTfmSupportBuildWarnings>true</SuppressTfmSupportBuildWarnings>
+
     <!-- 分析器保持 SDK 默认集合（不抬到 Recommended），避免一次性引入上百条存量告警。 -->
     <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>

@@ -248,8 +248,8 @@ public sealed class HistoryTrendReplayTests
         Assert.Equal(1, analogBucket.RawBadCount);
         Assert.Equal(359, analogBucket.AggregateCount);
 
-        // 小时汇总查询使用半开区间 [from, to)：不把下一个小时的桶算进本小时。
-        var hourly = await store.QueryAggregatePointsAsync([2], T0, T0 + Hour, HistoryResolution.Hour, default);
+        // 趋势读取统一为闭区间 [from, to]：要只取 T0 这一个小时桶，右端点取 T0+Hour-1，不把下一个小时的桶算进本小时。
+        var hourly = await store.QueryAggregatePointsAsync([2], T0, T0 + Hour - 1, HistoryResolution.Hour, default);
         Assert.Single(hourly);
         Assert.Equal(T0, hourly[0].Ts);
 

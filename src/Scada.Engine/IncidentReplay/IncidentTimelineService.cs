@@ -34,8 +34,13 @@ public sealed class IncidentTimelineService
         _siteName = siteName;
     }
 
-    public async Task<IncidentTimelineBuild> BuildAsync(
+    public Task<IncidentTimelineBuild> BuildAsync(
         long fromTs, long toTs, IncidentTrigger trigger, CancellationToken cancellationToken = default)
+        => BuildAsync(fromTs, toTs, trigger, null, cancellationToken);
+
+    public async Task<IncidentTimelineBuild> BuildAsync(
+        long fromTs, long toTs, IncidentTrigger trigger, IReadOnlyList<IncidentTrigger>? mergedTriggers,
+        CancellationToken cancellationToken = default)
     {
         var events = new List<IncidentTimelineEvent>
         {
@@ -44,6 +49,15 @@ public sealed class IncidentTimelineService
                 $"来源 {trigger.Kind}" + (trigger.Operator is null ? "" : $"，操作人 {trigger.Operator}"),
                 trigger.TagId, trigger.DeviceId, trigger.AlarmEventId?.ToString() ?? trigger.DowntimeEventId?.ToString())
         };
+        // 冷却窗口内被合并的其他触发（如同毫秒的多条报警）保留显式合并记录，不静默丢弃。
+        foreach (var merged in mergedTriggers ?? [])
+        {
+            var eventId = merged.AlarmEventId?.ToString() ?? merged.DowntimeEventId?.ToString() ?? "—";
+            events.Add(new IncidentTimelineEvent(merged.TriggerTs, "trigger-merged", "incident-trigger",
+                $"触发合并：{merged.Reason}",
+                $"来源 {merged.Kind}，事件 #{eventId}，在冷却窗口内并入本次捕获，未单独生成故障包",
+                merged.TagId, merged.DeviceId, eventId == "—" ? null : eventId));
+        }
         var sources = new List<IncidentSourceStatus>();
         var recipes = new List<IncidentRecipeSnapshot>();
         var screens = new List<IncidentScreenSnapshot>();

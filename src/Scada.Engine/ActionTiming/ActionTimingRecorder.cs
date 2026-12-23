@@ -14,6 +14,7 @@ public sealed class ActionTimingRecorder
     private readonly object _gate = new();
     private readonly ActionTimingOptions _options;
     private readonly Dictionary<string, ActionDefinition> _definitions = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, ActionDefinition[]> _definitionsByTag = new();
     private readonly Dictionary<string, ActiveAction> _active = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<ActionTimingRecord>> _history = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CompletedMark> _lastEnd = new(StringComparer.Ordinal);
@@ -21,6 +22,9 @@ public sealed class ActionTimingRecorder
     private readonly LinkedList<ActionAnomaly> _anomalies = new();
     private long _definitionsRevision;
     private long _droppedBusSamples;
+    private long _filteredSamples;
+
+    private static readonly IReadOnlyList<ActionTimingRecord> EmptyRecords = Array.Empty<ActionTimingRecord>();
 
     public ActionTimingRecorder(ActionTimingOptions? options = null) => _options = options ?? new ActionTimingOptions();
 
@@ -53,13 +57,32 @@ public sealed class ActionTimingRecorder
             if (revision == _definitionsRevision) return;
             _definitionsRevision = revision;
             _definitions.Clear();
+            var byTag = new Dictionary<int, List<ActionDefinition>>();
             foreach (var def in definitions)
+            {
                 _definitions[def.Id] = def;
+                AddDefinitionForTag(byTag, def.StartCondition.TagId, def);
+                if (def.EndCondition.TagId != def.StartCondition.TagId)
+                    AddDefinitionForTag(byTag, def.EndCondition.TagId, def);
+            }
+            _definitionsByTag.Clear();
+            foreach (var (tagId, list) in byTag)
+                _definitionsByTag[tagId] = list.ToArray();
             _active.Clear();
             _lastEnd.Clear();
+            // 只保留当前配置仍涉及的测点上一拍：仍在用的测点边沿判定连续，已移除的测点不再占用字典。
+            foreach (var tagId in _lastByTag.Keys.Where(id => !_definitionsByTag.ContainsKey(id)).ToArray())
+                _lastByTag.Remove(tagId);
             foreach (var id in _history.Keys.Where(id => !_definitions.ContainsKey(id)).ToArray())
                 _history.Remove(id);
         }
+    }
+
+    private static void AddDefinitionForTag(Dictionary<int, List<ActionDefinition>> byTag, int tagId, ActionDefinition def)
+    {
+        if (!byTag.TryGetValue(tagId, out var list))
+            byTag[tagId] = list = new List<ActionDefinition>(2);
+        list.Add(def);
     }
 
     public IReadOnlyList<ActionDefinition> Definitions
@@ -69,43 +92,48 @@ public sealed class ActionTimingRecorder
 
     public long DroppedBusSamples => Interlocked.Read(ref _droppedBusSamples);
 
+    /// <summary>不参与任何动作定义、在入口处直接过滤掉的样本数。</summary>
+    public long FilteredSamples => Interlocked.Read(ref _filteredSamples);
+
+    public int DefinitionCount { get { lock (_gate) return _definitions.Count; } }
+
+    /// <summary>当前配置实际涉及的测点数（开始/结束条件测点去重）。</summary>
+    public int TrackedTagCount { get { lock (_gate) return _definitionsByTag.Count; } }
+
     public void ReportBusDrop(long count) => Interlocked.Add(ref _droppedBusSamples, Math.Max(0, count));
 
     /// <summary>喂入一条实时样本，返回本次产生的动作结果（通常 0 或 1 条）。</summary>
     public IReadOnlyList<ActionTimingRecord> Observe(TagValue value)
     {
+        List<ActionTimingRecord>? produced = null;
         lock (_gate)
         {
-            var produced = new List<ActionTimingRecord>();
-            if (_definitions.Count == 0)
+            // 高频路径优先过滤：不参与动作分析的测点不分配、不记上一拍、不做超时巡检。
+            if (!_definitionsByTag.TryGetValue(value.TagId, out var related))
             {
-                _lastByTag[value.TagId] = value;
-                return produced;
+                Interlocked.Increment(ref _filteredSamples);
+                return EmptyRecords;
             }
             var previous = _lastByTag.TryGetValue(value.TagId, out var prev) ? prev : null;
             _lastByTag[value.TagId] = value;
 
             // 先按当前样本时间判超时，再处理这条样本，避免跨越超时的结束条件被误算成正常完成。
-            ExpireTimeoutsLocked(value.Ts, produced);
-            foreach (var def in _definitions.Values)
+            ExpireTimeoutsLocked(value.Ts, ref produced);
+            foreach (var def in related)
             {
                 if (!def.Enabled) continue;
-                if (def.StartCondition.TagId != value.TagId && def.EndCondition.TagId != value.TagId) continue;
-                ProcessLocked(def, value, previous, produced);
+                ProcessLocked(def, value, previous, ref produced);
             }
-            return produced;
         }
+        return produced is null ? EmptyRecords : produced;
     }
 
     /// <summary>没有新样本时的超时巡检，用墙钟推进超时判定。</summary>
     public IReadOnlyList<ActionTimingRecord> ScanTimeouts(long nowTs)
     {
-        lock (_gate)
-        {
-            var produced = new List<ActionTimingRecord>();
-            ExpireTimeoutsLocked(nowTs, produced);
-            return produced;
-        }
+        List<ActionTimingRecord>? produced = null;
+        lock (_gate) ExpireTimeoutsLocked(nowTs, ref produced);
+        return produced is null ? EmptyRecords : produced;
     }
 
     /// <summary>生成完整分析快照：统计画像、当前异常、最近记录。</summary>
@@ -138,13 +166,25 @@ public sealed class ActionTimingRecorder
         }
     }
 
+    /// <summary>返回某动作当前保留的历史记录（按完成顺序）。用于劣化预测等跨动作统计，不修改录制状态。</summary>
+    public IReadOnlyList<ActionTimingRecord> GetHistory(string actionId)
+    {
+        if (string.IsNullOrWhiteSpace(actionId)) return EmptyRecords;
+        lock (_gate)
+        {
+            return _history.TryGetValue(actionId.Trim(), out var list) && list.Count > 0
+                ? list.ToArray()
+                : EmptyRecords;
+        }
+    }
+
     public IReadOnlyList<ActionAnomaly> RecentAnomalies
     {
         get { lock (_gate) return _anomalies.ToArray(); }
     }
 
     private void ProcessLocked(
-        ActionDefinition def, TagValue value, TagValue? previousOfTag, List<ActionTimingRecord> produced)
+        ActionDefinition def, TagValue value, TagValue? previousOfTag, ref List<ActionTimingRecord>? produced)
     {
         if (!_active.TryGetValue(def.Id, out var state))
         {
@@ -166,7 +206,7 @@ public sealed class ActionTimingRecorder
                 if (badQuality)
                 {
                     // 通信中断/仿真值不能当作动作完成：显式废弃，不混入耗时分布。
-                    EmitLocked(def, state, value.Ts, null, ActionOutcome.Aborted, produced,
+                    EmitLocked(def, state, value.Ts, null, ActionOutcome.Aborted, ref produced,
                         maxError: def.TimeSource == ActionTimeSource.SourceTs ? 0 : def.NominalPollIntervalMs,
                         fallback: false,
                         detail: "动作期间测点质量无效或为仿真值，样本已废弃");
@@ -175,7 +215,7 @@ public sealed class ActionTimingRecorder
                 }
                 else if (endHit)
                 {
-                    EmitLocked(def, state, value.Ts, value, ActionOutcome.Normal, produced,
+                    EmitLocked(def, state, value.Ts, value, ActionOutcome.Normal, ref produced,
                         maxError: def.TimeSource == ActionTimeSource.SourceTs ? 0 : def.NominalPollIntervalMs,
                         fallback: false, detail: null);
                     state.State = ActionState.WaitingReset;
@@ -218,13 +258,15 @@ public sealed class ActionTimingRecorder
         return (gap, best.ActionId);
     }
 
-    private void ExpireTimeoutsLocked(long nowTs, List<ActionTimingRecord> produced)
+    private void ExpireTimeoutsLocked(long nowTs, ref List<ActionTimingRecord>? produced)
     {
-        foreach (var state in _active.Values.Where(x => x.State == ActionState.Running).ToArray())
+        // 不复制活动列表：EmitLocked 只修改状态对象，不会增删 _active 字典条目。
+        foreach (var state in _active.Values)
         {
+            if (state.State != ActionState.Running) continue;
             if (!_definitions.TryGetValue(state.Id, out var def)) continue;
             if (nowTs - state.StartWallTs < def.TimeoutMs) continue;
-            EmitLocked(def, state, state.StartWallTs + (long)def.TimeoutMs, null, ActionOutcome.Timeout, produced,
+            EmitLocked(def, state, state.StartWallTs + (long)def.TimeoutMs, null, ActionOutcome.Timeout, ref produced,
                 maxError: def.TimeSource == ActionTimeSource.SourceTs ? 0 : def.NominalPollIntervalMs,
                 fallback: false,
                 detail: "超时未收到结束条件；耗时记为超时阈值，不计入完成耗时分布");
@@ -235,7 +277,7 @@ public sealed class ActionTimingRecorder
 
     private void EmitLocked(
         ActionDefinition def, ActiveAction state, long endWallTs, TagValue? endSample,
-        ActionOutcome outcome, List<ActionTimingRecord> produced, double maxError, bool fallback, string? detail)
+        ActionOutcome outcome, ref List<ActionTimingRecord>? produced, double maxError, bool fallback, string? detail)
     {
         var start = state.StartSample;
         var wallDuration = endWallTs - state.StartWallTs;
@@ -301,6 +343,6 @@ public sealed class ActionTimingRecorder
         if (outcome is not ActionOutcome.Aborted)
             _lastEnd[def.Id] = new CompletedMark(def.Sequence, endWallTs, def.Id);
 
-        produced.Add(record);
+        (produced ??= new List<ActionTimingRecord>(1)).Add(record);
     }
 }

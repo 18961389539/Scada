@@ -32,35 +32,76 @@ public sealed class IncidentSnapshotStore
     public static string NewId(long nowMs) =>
         $"inc-{DateTimeOffset.FromUnixTimeMilliseconds(nowMs):yyyyMMddTHHmmssZ}-{Guid.NewGuid():N}"[..32];
 
-    /// <summary>原子落盘一份故障包，并返回带校验和的清单。已存在的 ID 拒绝覆盖（不可变）。</summary>
+    /// <summary>按录制任务编号生成确定性故障包编号：同一捕获重试或崩溃恢复永远落到同一个包，保证只生成一个故障包。</summary>
+    public static string NewIdForCapture(long nowMs, string captureId)
+    {
+        if (string.IsNullOrWhiteSpace(captureId)) throw new ArgumentException("capture id is required", nameof(captureId));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(captureId))).ToLowerInvariant();
+        return $"inc-{DateTimeOffset.FromUnixTimeMilliseconds(nowMs):yyyyMMddTHHmmssZ}-{hash[..8]}";
+    }
+
+    /// <summary>读取已存在故障包的清单；不存在时返回 null。用于保存前幂等判定。</summary>
+    public async Task<IncidentManifest?> FindManifestAsync(string incidentId, CancellationToken cancellationToken = default)
+    {
+        var dir = PackageDirectory(incidentId);
+        var manifestPath = Path.Combine(dir, "manifest.json");
+        if (!File.Exists(manifestPath)) return null;
+        var json = await File.ReadAllTextAsync(manifestPath, cancellationToken);
+        try
+        {
+            var manifest = JsonSerializer.Deserialize<IncidentManifest>(json, JsonOptions);
+            return manifest is null ? null : manifest with { ManifestSha256 = Sha256Hex(json) };
+        }
+        catch (JsonException ex)
+        {
+            throw new IncidentIntegrityException($"Incident package {incidentId} manifest is corrupt: {ex.Message}");
+        }
+    }
+
+    /// <summary>原子落盘一份故障包，并返回带校验和的清单。已存在的完整 ID 拒绝覆盖（不可变）；写入先在暂存目录完成再整体改名。</summary>
     public async Task<IncidentManifest> SaveAsync(
         IncidentPackageData package, CancellationToken cancellationToken = default)
     {
         var dir = PackageDirectory(package.Manifest.Id);
         if (Directory.Exists(dir))
-            throw new InvalidOperationException($"故障包 {package.Manifest.Id} 已存在，故障包不可覆盖");
-        Directory.CreateDirectory(dir);
-
-        var samplesJson = JsonSerializer.Serialize(package.Samples, JsonOptions);
-        var timelineJson = JsonSerializer.Serialize(package.Timeline, JsonOptions);
-        var contextJson = JsonSerializer.Serialize(package.Engineering, JsonOptions);
-        var report = IncidentReportBuilder.Build(package);
-
-        await WriteAtomicAsync(Path.Combine(dir, package.Manifest.SamplesPath), samplesJson, cancellationToken);
-        await WriteAtomicAsync(Path.Combine(dir, package.Manifest.TimelinePath), timelineJson, cancellationToken);
-        await WriteAtomicAsync(Path.Combine(dir, package.Manifest.ContextPath), contextJson, cancellationToken);
-        await WriteAtomicAsync(Path.Combine(dir, package.Manifest.ReportPath), report, cancellationToken);
-
-        var manifest = package.Manifest with
         {
-            SampleCount = package.Samples.Count,
-            TagCount = package.Samples.Select(x => x.TagId).Distinct().Count(),
-            TimelineEventCount = package.Timeline.Count,
-            SamplesSha256 = Sha256Hex(samplesJson)
-        };
-        var manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
-        await WriteAtomicAsync(Path.Combine(dir, "manifest.json"), manifestJson, cancellationToken);
-        return manifest with { ManifestSha256 = Sha256Hex(manifestJson) };
+            if (File.Exists(Path.Combine(dir, "manifest.json")))
+                throw new InvalidOperationException($"故障包 {package.Manifest.Id} 已存在，故障包不可覆盖");
+            // 清理旧版本或异常中断留下的不完整目录，避免永久卡在“目录已存在”。
+            Directory.Delete(dir, recursive: true);
+        }
+        var stagingRoot = Path.Combine(_root, ".staging");
+        var staging = Path.Combine(stagingRoot, $"{package.Manifest.Id}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(staging);
+        try
+        {
+            var samplesJson = JsonSerializer.Serialize(package.Samples, JsonOptions);
+            var timelineJson = JsonSerializer.Serialize(package.Timeline, JsonOptions);
+            var contextJson = JsonSerializer.Serialize(package.Engineering, JsonOptions);
+            var report = IncidentReportBuilder.Build(package);
+
+            await WriteAtomicAsync(Path.Combine(staging, package.Manifest.SamplesPath), samplesJson, cancellationToken);
+            await WriteAtomicAsync(Path.Combine(staging, package.Manifest.TimelinePath), timelineJson, cancellationToken);
+            await WriteAtomicAsync(Path.Combine(staging, package.Manifest.ContextPath), contextJson, cancellationToken);
+            await WriteAtomicAsync(Path.Combine(staging, package.Manifest.ReportPath), report, cancellationToken);
+
+            var manifest = package.Manifest with
+            {
+                SampleCount = package.Samples.Count,
+                TagCount = package.Samples.Select(x => x.TagId).Distinct().Count(),
+                TimelineEventCount = package.Timeline.Count,
+                SamplesSha256 = Sha256Hex(samplesJson)
+            };
+            var manifestJson = JsonSerializer.Serialize(manifest, JsonOptions);
+            await WriteAtomicAsync(Path.Combine(staging, "manifest.json"), manifestJson, cancellationToken);
+            Directory.Move(staging, dir);
+            return manifest with { ManifestSha256 = Sha256Hex(manifestJson) };
+        }
+        catch
+        {
+            try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); } catch { /* 暂存目录清理失败不覆盖原始异常 */ }
+            throw;
+        }
     }
 
     public async Task<IReadOnlyList<IncidentManifest>> ListAsync(CancellationToken cancellationToken = default)

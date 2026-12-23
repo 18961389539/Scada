@@ -2,13 +2,15 @@ import { http } from './http'
 import type { AlarmCategory, AlarmLevel } from '../types'
 
 export interface AlarmAnalyticsFilter { from: number; to: number; areaId?: number | null; levels?: number[]; rules?: number[]; categories?: number[]; top?: number }
-export interface AlarmRef { id: number; source: string; ruleId: number | null; tagId: number | null; deviceId: number | null; message: string; level: AlarmLevel; startTs: number }
+// 洪水时段的首出报警视图（服务端匿名投影）。名字避开服务端 OpenAPI 里同名的 AlarmRef（id/acked/startTs），
+// 两者形状不同，不能混作漂移比对。
+export interface AlarmFloodFirstOut { id: number; source: string; ruleId: number | null; tagId: number | null; deviceId: number | null; message: string; level: AlarmLevel; startTs: number }
 export interface AlarmSourceCount { source: string; ruleId: number | null; message: string; level: AlarmLevel; count: number }
 export interface AlarmBadActor { source: string; ruleId: number | null; tagId: number | null; deviceId: number | null; message: string; level: AlarmLevel; count: number; annunciated: number; chatterEpisodes: number; fleeting: number; percent: number; cumulativePercent: number }
 export interface AlarmChatterItem { source: string; ruleId: number | null; message: string; level: AlarmLevel; activations: number; episodes: number; maxInWindow: number }
 export interface AlarmFleetingItem { source: string; ruleId: number | null; message: string; level: AlarmLevel; count: number; total: number; ratio: number; p90DurationSec: number }
 export interface AlarmConsequentialPair { sourceA: string; messageA: string; ruleA: number | null; countA: number; sourceB: string; messageB: string; ruleB: number | null; countB: number; together: number; ratio: number }
-export interface AlarmFloodPeriod { startTs: number; endTs: number; count: number; peak10Min: number; firstOut: AlarmRef | null; contributors: AlarmSourceCount[]; eventIds: number[] }
+export interface AlarmFloodPeriod { startTs: number; endTs: number; count: number; peak10Min: number; firstOut: AlarmFloodFirstOut | null; contributors: AlarmSourceCount[]; eventIds: number[] }
 export interface AlarmPriorityItem { level: AlarmLevel; band: 'low' | 'medium' | 'high'; count: number; percent: number; targetPercent: number }
 export interface AlarmActiveItem { id: number; source: string; ruleId: number | null; tagId: number | null; message: string; level: AlarmLevel; startTs: number; hours: number; acked: boolean }
 export interface AlarmShelveStat { ruleId: number; count: number; hours: number }

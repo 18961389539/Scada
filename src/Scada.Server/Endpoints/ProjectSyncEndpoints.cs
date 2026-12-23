@@ -5,8 +5,9 @@ using Scada.Server.Projects;
 
 namespace Scada.Server.Endpoints;
 
-// 跨站同步（07）：同型号母版基线、目标站注册/快照/锁定、三方比较预览、逐站发布与回执下载。
-// 全部要求全局配置权限；预览只生成计划不改变站点状态，发布才推进基线并写回执与审计。
+// 跨站同步（07）：同型号母版基线、目标站注册/快照/锁定、三方比较预览、生成离线升级包、现场应用回执确认与回执下载。
+// 全部要求全局配置权限；预览只生成计划不改变站点状态，生成升级包只写待应用回执，
+// 只有现场回传应用回执并校验成功才推进已应用基线与现场快照；锁定字段变化会使旧计划失效。
 public static class ProjectSyncEndpoints
 {
     public static void MapProjectSyncEndpoints(this IEndpointRouteBuilder app)
@@ -73,6 +74,20 @@ public static class ProjectSyncEndpoints
             try { return Results.Ok(await service.PublishAsync(planId, request?.Note, http.User.GetUserName(), ct)); }
             catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
         }).Produces<ProjectSyncPublishResult>(200).MarkConfigurationWrite();
+
+        group.MapPost("/receipts/{receiptId}/apply", async (string receiptId, ProjectSyncApplyReceiptRequest request, HttpContext http, ProjectSyncService service, CancellationToken ct) =>
+        {
+            try { return Results.Ok(await service.ConfirmApplyAsync(receiptId, request, http.User.GetUserName(), ct)); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+        }).Produces<ProjectSyncApplyResult>(200).MarkConfigurationWrite();
+
+        // 也支持直接上传现场导出的应用回执 JSON（回执号在请求体中）。
+        group.MapPost("/receipts/apply", async (ProjectSyncApplyReceiptRequest request, HttpContext http, ProjectSyncService service, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.ReceiptId)) return ApiProblem.FromStatus(400, "缺少回执编号");
+            try { return Results.Ok(await service.ConfirmApplyAsync(request.ReceiptId, request, http.User.GetUserName(), ct)); }
+            catch (ProjectException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+        }).Produces<ProjectSyncApplyResult>(200).MarkConfigurationWrite();
 
         group.MapGet("/sites/{siteId}/receipts", async (string siteId, ProjectSyncService service, CancellationToken ct) =>
             Results.Ok(await service.ListReceiptsAsync(siteId, ct))).Produces<IReadOnlyList<ProjectSyncReceiptView>>(200).MarkReadOnlyQuery();

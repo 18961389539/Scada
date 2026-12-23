@@ -27,6 +27,10 @@ export interface ProjectSyncSite {
   lastReceiptId: string | null
   updatedBy: string
   updatedTs: number
+  publishState: string
+  pendingReceiptId: string | null
+  pendingBaselineVersion: number | null
+  pendingTargetSha256: string
 }
 
 export interface ProjectSyncChangeRow {
@@ -97,6 +101,9 @@ export interface ProjectSyncPlan {
   publishedBy: string | null
   publishedTs: number | null
   receiptId: string | null
+  lockedFields: string[]
+  appliedBy: string | null
+  appliedTs: number | null
 }
 
 export interface ProjectSyncReceipt {
@@ -116,11 +123,31 @@ export interface ProjectSyncReceipt {
   baselineAdvanced: boolean
   publishedBy: string
   publishedTs: number
+  appliedSha256: string
+  appliedBy: string | null
+  appliedTs: number | null
+  applyAttempts: number
 }
 
 export interface ProjectSyncPublishResult {
   receipt: ProjectSyncReceipt
   site: ProjectSyncSite
+}
+
+export interface ProjectSyncApplyReceiptRequest {
+  receiptId?: string
+  siteId?: string
+  baselineVersion?: number
+  targetSha256?: string
+  success: boolean
+  error?: string
+  appliedBy?: string
+}
+
+export interface ProjectSyncApplyResult {
+  receipt: ProjectSyncReceipt
+  site: ProjectSyncSite
+  duplicate: boolean
 }
 
 export const projectSyncApi = {
@@ -150,6 +177,8 @@ export const projectSyncApi = {
     (await http.post<ProjectSyncPublishResult>(`/project-sync/plans/${planId}/publish`, { note })).data,
   receipts: async (siteId: string): Promise<ProjectSyncReceipt[]> =>
     (await http.get<ProjectSyncReceipt[]>(`/project-sync/sites/${siteId}/receipts`)).data,
+  applyReceipt: async (receiptId: string, body: ProjectSyncApplyReceiptRequest): Promise<ProjectSyncApplyResult> =>
+    (await http.post<ProjectSyncApplyResult>(`/project-sync/receipts/${receiptId}/apply`, body)).data,
   downloadReceiptPackage: async (receiptId: string): Promise<Blob> =>
     (await http.get<Blob>(`/project-sync/receipts/${receiptId}/package`, { responseType: 'blob' })).data
 }

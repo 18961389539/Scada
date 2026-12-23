@@ -14,27 +14,44 @@ public static class LineTaktMath
 {
     private const double MsPerHour = 3_600_000.0;
 
+    /// <summary>
+    /// 在线与离线分析共用的唯一入口：先按闭区间 [from, to] 过滤（缺省端点按窗口内样本最小/最大时间戳补齐），
+    /// 再识别并去除重复样本（同一工站同一时间戳只保留最后出现的一条），最后做无效样本剔除与统计。
+    /// </summary>
     public static LineTaktReport Analyze(
         IReadOnlyList<StationDefinition> definitions,
         IReadOnlyList<StationCycleSample> samples,
-        long from,
-        long to,
+        long? from,
+        long? to,
         long generatedTs,
         LineTaktOptions options)
     {
+        ValidateRange(from, to);
+        var window = FilterByRange(samples, from, to);
+        var fallbackFrom = to is long givenTo && givenTo < generatedTs ? givenTo : generatedTs;
+        var effFrom = from ?? (window.Length > 0 ? window.Min(s => s.Ts) : fallbackFrom);
+        var effTo = to ?? (window.Length > 0 ? window.Max(s => s.Ts) : Math.Max(effFrom, generatedTs));
+        // 补齐缺省端点后再按闭区间过滤一次，保证 from/to 明确时窗口外样本绝不参与统计。
+        window = FilterByRange(window, effFrom, effTo);
+
+        var normalized = NormalizeDuplicates(window, options);
+        var usable = normalized.Samples.Where(s => s.IsUsable).ToArray();
+        var rejected = normalized.Samples.Length - usable.Length;
+
         var stations = definitions.Where(d => d.Enabled).OrderBy(d => d.Sequence).ToArray();
-        var usable = samples.Where(s => s.IsUsable).ToArray();
-        var rejected = samples.Count - usable.Length;
         var byStation = usable.GroupBy(s => s.StationId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key,
                 g => g.OrderBy(s => s.Ts).TakeLast(Math.Max(1, options.MaxSamplesPerStation)).ToArray(),
                 StringComparer.Ordinal);
 
-        var stats = stations.Select(s => ComputeStats(s, byStation.GetValueOrDefault(s.Id) ?? [], options)).ToArray();
+        var stats = stations.Select(s => ComputeStats(s,
+            byStation.GetValueOrDefault(s.Id) ?? [],
+            normalized.DuplicatesByStation.GetValueOrDefault(s.Id),
+            options)).ToArray();
         var bottleneck = AssessBottleneck(stats, options);
         var capacity = SimulateCapacity(stats, bottleneck, options);
         var recommendations = BuildRecommendations(stats, bottleneck, capacity, options);
-        var dataGaps = BuildDataGaps(stats, rejected);
+        var dataGaps = BuildDataGaps(stats, rejected, normalized);
         var withData = stats.Where(s => s.SampleCount > 0).ToArray();
         if (withData.Length > 0)
         {
@@ -46,13 +63,106 @@ public static class LineTaktMath
         }
 
         return new LineTaktReport(
-            from, to, generatedTs, true, stations, stats, bottleneck, capacity, recommendations, dataGaps,
-            "节拍与分解耗时全部沿用原始样本时间戳差值；不插值、不补齐、不重采样。未采集的分量标记为 null 并列入缺口，不假定为 0；所有产能收益均为仿真估算，不是现场实际收益。",
-            usable.Length, rejected);
+            effFrom, effTo, generatedTs, true, stations, stats, bottleneck, capacity, recommendations, dataGaps,
+            "节拍与分解耗时全部沿用原始样本时间戳差值；不插值、不补齐、不重采样。时间范围按闭区间 [from, to] 过滤，在线与离线共用同一过滤与去重口径；同一工站同一时间戳的重复样本只保留最后一条并计入重复样本数。未采集的分量标记为 null 并列入缺口，不假定为 0；所有产能收益均为仿真估算，不是现场实际收益。",
+            usable.Length, rejected,
+            normalized.DuplicateSamples, normalized.ConflictingGroups, normalized.Groups);
+    }
+
+    /// <summary>时间范围校验：from 晚于 to 直接拒绝，避免在线/离线一方静默返回空结果。</summary>
+    public static void ValidateRange(long? from, long? to)
+    {
+        if (from is long f && to is long t && f > t)
+            throw new ArgumentException("开始时间不能晚于结束时间", nameof(from));
+    }
+
+    /// <summary>共享时间范围过滤：闭区间 [from, to]，端点缺省表示该侧不限。</summary>
+    public static StationCycleSample[] FilterByRange(IReadOnlyList<StationCycleSample> samples, long? from, long? to)
+    {
+        if (from is null && to is null) return samples.ToArray();
+        return samples.Where(s =>
+            (from is null || s.Ts >= from.Value) &&
+            (to is null || s.Ts <= to.Value)).ToArray();
+    }
+
+    private sealed record DuplicateNormalization(
+        StationCycleSample[] Samples,
+        int DuplicateSamples,
+        int ConflictingGroups,
+        int GroupCount,
+        IReadOnlyList<LineTaktDuplicateGroup> Groups,
+        Dictionary<string, int> DuplicatesByStation);
+
+    /// <summary>
+    /// 重复节拍样本识别：同一 (StationId, Ts) 视为同一样本；完全相同的多余记录按重复跳过，
+    /// 内容不一致时按“后出现覆盖先出现”保留最后一条并标记冲突。不依赖输入顺序以外的任何状态，保证在线/离线一致。
+    /// </summary>
+    private static DuplicateNormalization NormalizeDuplicates(IReadOnlyList<StationCycleSample> window, LineTaktOptions options)
+    {
+        var order = new List<(string StationId, long Ts)>();
+        var latest = new Dictionary<(string StationId, long Ts), StationCycleSample>();
+        var counts = new Dictionary<(string StationId, long Ts), int>();
+        var conflicting = new HashSet<(string StationId, long Ts)>();
+        var conflictCycles = new Dictionary<(string StationId, long Ts), List<double>>();
+
+        foreach (var s in window)
+        {
+            var key = (s.StationId ?? "", s.Ts);
+            if (latest.TryGetValue(key, out var prev))
+            {
+                counts[key]++;
+                if (!Equals(prev, s))
+                {
+                    if (conflicting.Add(key))
+                        conflictCycles[key] = [prev.CycleMs, s.CycleMs];
+                    else
+                    {
+                        var list = conflictCycles[key];
+                        if (!list.Any(c => c.Equals(s.CycleMs))) list.Add(s.CycleMs);
+                    }
+                }
+                latest[key] = s;
+            }
+            else
+            {
+                order.Add(key);
+                latest[key] = s;
+                counts[key] = 1;
+            }
+        }
+
+        var unique = new StationCycleSample[order.Count];
+        var dupByStation = new Dictionary<string, int>(StringComparer.Ordinal);
+        var groups = new List<LineTaktDuplicateGroup>();
+        var duplicateSamples = 0;
+        var conflictingGroups = 0;
+        var groupCount = 0;
+        var maxGroups = Math.Max(0, options.MaxDuplicateGroups);
+
+        for (var i = 0; i < order.Count; i++)
+        {
+            var key = order[i];
+            var sample = latest[key];
+            unique[i] = sample;
+            var count = counts[key];
+            if (count <= 1) continue;
+
+            var extra = count - 1;
+            duplicateSamples += extra;
+            dupByStation[key.StationId] = dupByStation.GetValueOrDefault(key.StationId) + extra;
+            var isConflict = conflicting.Contains(key);
+            if (isConflict) conflictingGroups++;
+            groupCount++;
+            if (groups.Count < maxGroups)
+                groups.Add(new LineTaktDuplicateGroup(key.StationId, key.Ts, count, sample.CycleMs,
+                    isConflict, isConflict ? conflictCycles[key] : []));
+        }
+
+        return new DuplicateNormalization(unique, duplicateSamples, conflictingGroups, groupCount, groups, dupByStation);
     }
 
     private static StationCycleStats ComputeStats(
-        StationDefinition def, IReadOnlyList<StationCycleSample> window, LineTaktOptions options)
+        StationDefinition def, IReadOnlyList<StationCycleSample> window, int duplicateSamples, LineTaktOptions options)
     {
         var n = window.Count;
         var cycles = window.Select(x => x.CycleMs).OrderBy(x => x).ToArray();
@@ -117,7 +227,7 @@ public static class LineTaktMath
             meanCycle, p50, p95, p99, n > 0 ? cycles[0] : 0, n > 0 ? cycles[^1] : 0, stdDev,
             meanOccupied, machine, starved, blocked, manual, repeatMs, unattributed,
             repeatRate, passiveRatio, manualRatio, utilization, p95Excess, trend,
-            judgement, basis, gaps, evidences);
+            judgement, basis, gaps, evidences, duplicateSamples);
     }
 
     private static string Classify(
@@ -404,10 +514,19 @@ public static class LineTaktMath
         return result.Take(Math.Max(1, options.MaxRecommendations)).ToArray();
     }
 
-    private static IReadOnlyList<string> BuildDataGaps(IReadOnlyList<StationCycleStats> stats, int rejected)
+    private static IReadOnlyList<string> BuildDataGaps(
+        IReadOnlyList<StationCycleStats> stats, int rejected, DuplicateNormalization normalization)
     {
         var gaps = new List<string>();
         if (rejected > 0) gaps.Add($"剔除无效样本 {rejected} 条（坏质量、仿真值或非正节拍）");
+        if (normalization.DuplicateSamples > 0)
+        {
+            gaps.Add($"识别并去重重复节拍样本 {normalization.DuplicateSamples} 条（同一工站同一时间戳，保留最后一条）");
+            if (normalization.ConflictingGroups > 0)
+                gaps.Add($"其中 {normalization.ConflictingGroups} 组重复样本内容不一致，已保留最后一条，请核对数据来源");
+            if (normalization.Groups.Count < normalization.GroupCount)
+                gaps.Add($"重复样本明细仅返回前 {normalization.Groups.Count} 组（共 {normalization.GroupCount} 组）");
+        }
         foreach (var s in stats)
         {
             if (s.SampleCount == 0) gaps.Add($"{s.Name} 无可用节拍样本");

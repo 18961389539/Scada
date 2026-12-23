@@ -245,6 +245,7 @@
           <template #default="{ row }">
             <div class="alarm-row-actions">
             <el-button v-if="!row.ackTs && canAckAlarm(row)" link type="primary" :disabled="batchRunning" data-test="ack" @click="openAck(row)">{{ $t('alarmsView.confirm') }}</el-button>
+            <el-button link type="primary" data-test="alarm-fault-analysis" @click="openFaultAnalysis(row)">{{ $t('alarmsView.faultAnalysis') }}</el-button>
             <el-button v-if="row.tagId && can(auth.user, 'View')" link data-test="alarm-open-screen" @click="openAlarmScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
             <el-button link data-test="alarm-row-more" :aria-expanded="rowMenuId === row.id" @click.stop="rowMenuId = rowMenuId === row.id ? null : row.id">{{ $t('alarmUx.rowMore') }}</el-button>
             <div v-if="rowMenuId === row.id" class="alarm-row-menu">
@@ -289,11 +290,13 @@
           </div>
           <div class="alarm-card-actions">
             <el-button v-if="!row.ackTs && canAckAlarm(row)" size="small" type="primary" :disabled="batchRunning" :data-test="`alarm-card-ack-${row.id}`" @click="openAck(row)">{{ $t('alarmsView.confirm') }}</el-button>
+            <el-button size="small" type="primary" plain data-test="alarm-card-fault-analysis" @click="openFaultAnalysis(row)">{{ $t('alarmsView.faultAnalysis') }}</el-button>
             <el-button v-if="row.tagId && can(auth.user, 'View')" size="small" data-test="alarm-open-screen" @click="openAlarmScreen(row)">{{ $t('alarmUx.openScreen') }}</el-button>
             <el-dropdown trigger="click">
               <el-button size="small" data-test="alarm-card-more">{{ $t('alarmUx.rowMore') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
+                  <el-dropdown-item data-test="alarm-card-menu-fault-analysis" @click="openFaultAnalysis(row)">{{ $t('alarmsView.faultAnalysis') }}</el-dropdown-item>
                   <el-dropdown-item v-if="canAckAlarm(row)" :disabled="batchRunning" @click="openNote(row)">{{ $t('alarmsView.notes') }}</el-dropdown-item>
                   <el-dropdown-item v-if="canAckAlarm(row) && row.ruleId && !row.endTs && !row.shelved" :disabled="batchRunning" @click="openShelve(row)">{{ $t('alarmsView.shelve') }}</el-dropdown-item>
                   <el-dropdown-item @click="openTimeline(row)">{{ $t('alarmsView.records') }}</el-dropdown-item>
@@ -432,6 +435,12 @@ function clearWorkspaceFallback(): void {
   const query = { ...route.query }
   delete query.workspaceFallback
   void router.replace({ query })
+}
+// 从报警直达统一故障分析工作台：带 alarmId（必要时带 deviceId），工作台自动选中并展开分析。
+function openFaultAnalysis(row: { id: number; deviceId?: number | null }): void {
+  const query: Record<string, string> = { alarmId: String(row.id) }
+  if (row.deviceId != null) query.deviceId = String(row.deviceId)
+  void router.push({ path: '/fault-analysis', query })
 }
 </script>
 

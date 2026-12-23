@@ -85,9 +85,12 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Server.Services.HandoverChecklistService>();
         builder.Services.AddSingleton<Scada.Server.Services.IProjectAcceptanceSystemProbe, Scada.Server.Services.ProjectAcceptanceSystemProbe>();
         builder.Services.AddSingleton<Scada.Server.Services.ProjectAcceptanceService>();
+        builder.Services.AddSingleton<Scada.Server.Commissioning.CommissioningService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Commissioning.CommissioningService>());
         builder.Services.AddSingleton<Scada.Server.Manual.ManualService>();
         builder.Services.AddSingleton<Scada.Server.Services.AcceptanceCaseService>();
         builder.Services.AddSingleton<Scada.Server.Ai.AiDiagnosisCaseService>();
+        builder.Services.AddHostedService<Scada.Server.Ai.AiRepairEffectVerificationWorker>();
         builder.Services.AddSingleton<Scada.Server.Services.BusinessScenarioRunner>();
         builder.Services.AddSingleton<Scada.Server.Services.BusinessScenarioService>();
         builder.Services.AddSingleton<Scada.Server.Generation.ProjectGenerationService>();

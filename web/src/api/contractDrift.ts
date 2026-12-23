@@ -41,6 +41,31 @@ import type {
 import type {
   SystemHealthIssue, SystemHealthMetric, SystemHealthModule, SystemHealthOverview, SystemHealthReport
 } from './systemHealth'
+import type {
+  ActionBaselineMatchLevel, ActionBaselineProfile, ActionChangePoint, ActionDegradationDetail, ActionDegradationForecast,
+  ActionDegradationItem, ActionDegradationReport, ActionDegradationSignals, ActionFactorCorrelation, ActionFactorSample,
+  ActionFactorSeries, ActionHealthPenalty, ActionHealthStatus, ActionOperatingContext, ActionPredictionSummary
+} from './actionDegradation'
+import type {
+  ActionCondition, ActionConditionOperator, ActionDefinition, ActionHistogramBucket, ActionOutcome, ActionTimingCategory,
+  ActionTimingPrecision, ActionTimingRecord, ActionTimingSnapshot, ActionTimingStats, ActionTimeSource, ActionTrend, ActionAnomaly
+} from './actionTiming'
+import type {
+  AiAlarmContextAnswer, AiAlarmContextItem, AiAlarmContextSignal, AiDiagnosisCheckCandidate, AiDiagnosisDevice, AiDiagnosisEvent,
+  AiDiagnosisGap, AiDiagnosisHistoricalCase, AiDiagnosisLinks, AiDiagnosisQuality, AiDiagnosisRawLink, AiDiagnosisReportLink,
+  AiDiagnosisTimeRange, AiFaultDiagnosisCause, AiFaultDiagnosisCheckStep, AiFaultDiagnosisConfirmation, AiFaultDiagnosisEvidence,
+  AiFaultDiagnosisFinding, AiFaultDiagnosisRecordRef, AiFaultDiagnosisReport, AiFaultDiagnosisSource
+} from './aiDiagnosis'
+import type {
+  IncidentDeviceSnapshot, IncidentEngineeringSnapshot, IncidentFrameItem, IncidentGap, IncidentManifest, IncidentPackageResponse,
+  IncidentPrecision, IncidentRecipeSnapshot, IncidentRecordingTask, IncidentReplayFrameResponse, IncidentSample, IncidentScreenSnapshot,
+  IncidentSourceStatus, IncidentTagProfile, IncidentTaskOverview, IncidentTimelineEvent, IncidentTimelineResponse, IncidentTrendResult,
+  IncidentTrendSeries, IncidentTrigger, IncidentTriggerAccepted
+} from './incidentReplay'
+import type {
+  BottleneckAssessment, CapacityScenario, CapacitySimulation, ImprovementRecommendation, LineTaktReport, StationCycleSample,
+  StationCycleStats, StationDefinition, WaitAttribution
+} from './lineTakt'
 import type { ScreenSearchTermRow, ScreenTagIndexRow } from './screens'
 import type {
   ScreenAction, ScreenAnimation, ScreenBinding, ScreenChartOptions, ScreenDocument, ScreenGaugeBand,
@@ -60,16 +85,27 @@ import type { CommandApprovalInfo, CommandFeedbackEntry, CommandTrackingStatus }
 import type { ControlCheck } from './control'
 import type {
   HaControlPermissionFacet, HaEvent, HaHostQualification, HaLease, HaPendingFacet, HaPreflightCheck,
-  HaPreflightReport, HaReplicationLagFacet, HaStatus, HaTakeoverRecord, HaUnreplayedHistoryFacet, HaVerifyCommandResponse
+  HaPreflightReport, HaReplicationLagFacet, HaStatus, HaTakeoverRecord, HaUnreplayedHistoryFacet, HaVerifyCommandResponse,
+  TakeoverIntegrityDiff, TakeoverIntegrityFact, TakeoverIntegrityGap, TakeoverIntegrityModule, TakeoverIntegrityReport,
+  TakeoverIntegrityReview
 } from './ops'
-import type { OeeThresholds } from './oee'
+import type { OeeDataGap, OeeThresholds } from './oee'
 import type {
-  DeviceErrorCause, HistoryAnalysisResult, HistoryGap, HistoryGapKind, HistoryHoldEvidence, HistoryQualityInterval, HistorySnapshotItem,
-  HistoryTagAnalysis, NotificationShiftSwitch, ReportPoint, ReportResult, ReportSeries, TagValue
+  DeviceErrorCause, HistoryAnalysisResult, HistoryGap, HistoryGapKind, HistoryGapRangeConfidence, HistoryGapRecoveryStatus,
+  HistoryHoldEvidence, HistoryQualityInterval, HistorySnapshotItem, HistoryTagAnalysis, NotificationShiftSwitch, ReportPoint,
+  ReportResult, ReportSeries, TagValue
 } from '../types'
-import type { ProjectPackage } from './project'
+import type { FieldChange, PlanEntry, ProjectPackage, ProjectPrecheck } from './project'
 import type {
-  ProjectSyncChangeRow, ProjectSyncDependency, ProjectSyncPublishResult, ProjectSyncRisk, ProjectSyncSummary
+  IndustryPackAttachment, IndustryPackAttachmentStatus, IndustryPackManifest, IndustryPackParameter, IndustryPackVerification
+} from './industryPacks'
+import type {
+  ProjectCloneCommitResult, ProjectCloneExcluded, ProjectCloneExternalConnection, ProjectCloneMapping,
+  ProjectClonePendingBinding, ProjectClonePreview, ProjectCloneSafety, ProjectCloneSummary
+} from './projectClone'
+import type {
+  ProjectSyncApplyReceiptRequest, ProjectSyncApplyResult, ProjectSyncChangeRow, ProjectSyncDependency,
+  ProjectSyncPublishResult, ProjectSyncRisk, ProjectSyncSummary
 } from './projectSync'
 import type {
   ProjectLocalizationImportPreview, ProjectLocalizationImportRow, ProjectLocalizationRuntimeEntry
@@ -159,6 +195,8 @@ export type ContractDrift = [
   NoDrift<Drift<ProjectSyncDependency, Schema['ProjectSyncDependency']>>,
   NoDrift<Drift<ProjectSyncSummary, Schema['ProjectSyncSummary']>>,
   NoDrift<Drift<ProjectSyncPublishResult, Schema['ProjectSyncPublishResult']>>,
+  NoDrift<Drift<ProjectSyncApplyReceiptRequest, Schema['ProjectSyncApplyReceiptRequest']>>,
+  NoDrift<Drift<ProjectSyncApplyResult, Schema['ProjectSyncApplyResult']>>,
   NoDrift<Drift<ProjectLocalizationImportRow, Schema['ProjectLocalizationImportRow']>>,
   NoDrift<Drift<ProjectLocalizationImportPreview, Schema['ProjectLocalizationImportPreview']>>,
   NoDrift<Drift<ProjectLocalizationRuntimeEntry, Schema['ProjectLocalizationRuntimeEntry']>>,
@@ -402,4 +440,113 @@ export type ContractDrift = [
   NoDrift<Drift<ProjectAcceptanceDeviceActionAuthorization, Schema['ProjectAcceptanceDeviceActionAuthorization']>>,
   NoDrift<Drift<ProjectAcceptanceSiteConditions, Schema['ProjectAcceptanceSiteConditions']>>,
   NoDrift<Drift<ProjectAcceptanceWriteTestRequest, Schema['ProjectAcceptanceWriteTestRequest']>>,
+  NoDrift<Drift<ActionHealthStatus, Schema['ActionHealthStatus']>>,
+  NoDrift<Drift<ActionBaselineMatchLevel, Schema['ActionBaselineMatchLevel']>>,
+  NoDrift<Drift<ActionFactorSample, Schema['ActionFactorSample']>>,
+  NoDrift<Drift<ActionFactorSeries, Schema['ActionFactorSeries']>>,
+  NoDrift<Drift<ActionOperatingContext, Schema['ActionOperatingContext']>>,
+  NoDrift<Drift<ActionBaselineProfile, Schema['ActionBaselineProfile']>>,
+  NoDrift<Drift<ActionDegradationSignals, Schema['ActionDegradationSignals']>>,
+  NoDrift<Drift<ActionHealthPenalty, Schema['ActionHealthPenalty']>>,
+  NoDrift<Drift<ActionChangePoint, Schema['ActionChangePoint']>>,
+  NoDrift<Drift<ActionFactorCorrelation, Schema['ActionFactorCorrelation']>>,
+  NoDrift<Drift<ActionDegradationForecast, Schema['ActionDegradationForecast']>>,
+  NoDrift<Drift<ActionDegradationItem, Schema['ActionDegradationItem']>>,
+  NoDrift<Drift<ActionPredictionSummary, Schema['ActionPredictionSummary']>>,
+  NoDrift<Drift<ActionDegradationReport, Schema['ActionDegradationReport']>>,
+  NoDrift<Drift<ActionDegradationDetail, Schema['ActionDegradationDetail']>>,
+
+  // 同名手写 DTO 补登记：此前与 OpenAPI schema 同名却未进入漂移检查，字段改名/类型变化不会被编译期拦住。
+  NoDrift<Drift<HistoryGapRangeConfidence, Schema['HistoryGapRangeConfidence']>>,
+  NoDrift<Drift<HistoryGapRecoveryStatus, Schema['HistoryGapRecoveryStatus']>>,
+  NoDrift<Drift<IndustryPackParameter, Schema['IndustryPackParameter']>>,
+  NoDrift<Drift<IndustryPackAttachment, Schema['IndustryPackAttachment']>>,
+  NoDrift<Drift<IndustryPackManifest, Schema['IndustryPackManifest']>>,
+  NoDrift<Drift<IndustryPackAttachmentStatus, Schema['IndustryPackAttachmentStatus']>>,
+  NoDrift<Drift<IndustryPackVerification, Schema['IndustryPackVerification']>>,
+  NoDrift<Drift<OeeDataGap, Schema['OeeDataGap']>>,
+  NoDrift<Drift<TakeoverIntegrityFact, Schema['TakeoverIntegrityFact']>>,
+  NoDrift<Drift<TakeoverIntegrityModule, Schema['TakeoverIntegrityModule']>>,
+  NoDrift<Drift<TakeoverIntegrityDiff, Schema['TakeoverIntegrityDiff']>>,
+  NoDrift<Drift<TakeoverIntegrityReview, Schema['TakeoverIntegrityReview']>>,
+  NoDrift<Drift<TakeoverIntegrityGap, Schema['TakeoverIntegrityGap']>>,
+  NoDrift<Drift<TakeoverIntegrityReport, Schema['TakeoverIntegrityReport']>>,
+  NoDrift<Drift<FieldChange, Schema['FieldChange']>>,
+  // 计划接口在匿名投影里额外带了 sectionLabel（给表格直接展示）；实体本身的字段与 PlanEntry schema 比对。
+  NoDrift<Drift<Omit<PlanEntry, 'sectionLabel'>, Schema['PlanEntry']>>,
+  NoDrift<Drift<ProjectPrecheck, Schema['ProjectPrecheck']>>,
+  NoDrift<Drift<ProjectCloneMapping, Schema['ProjectCloneMapping']>>,
+  NoDrift<Drift<ProjectClonePendingBinding, Schema['ProjectClonePendingBinding']>>,
+  NoDrift<Drift<ProjectCloneExternalConnection, Schema['ProjectCloneExternalConnection']>>,
+  NoDrift<Drift<ProjectCloneExcluded, Schema['ProjectCloneExcluded']>>,
+  NoDrift<Drift<ProjectCloneSafety, Schema['ProjectCloneSafety']>>,
+  NoDrift<Drift<ProjectCloneSummary, Schema['ProjectCloneSummary']>>,
+  NoDrift<Drift<ProjectClonePreview, Schema['ProjectClonePreview']>>,
+  NoDrift<Drift<ProjectCloneCommitResult, Schema['ProjectCloneCommitResult']>>,
+
+  // 动作节拍、AI 诊断、事件回放、产线节拍模块的同名手写 DTO。
+  NoDrift<Drift<ActionCondition, Schema['ActionCondition']>>,
+  NoDrift<Drift<ActionConditionOperator, Schema['ActionConditionOperator']>>,
+  NoDrift<Drift<ActionDefinition, Schema['ActionDefinition']>>,
+  NoDrift<Drift<ActionHistogramBucket, Schema['ActionHistogramBucket']>>,
+  NoDrift<Drift<ActionOutcome, Schema['ActionOutcome']>>,
+  NoDrift<Drift<ActionTimingCategory, Schema['ActionTimingCategory']>>,
+  NoDrift<Drift<ActionTimingPrecision, Schema['ActionTimingPrecision']>>,
+  NoDrift<Drift<ActionTimingRecord, Schema['ActionTimingRecord']>>,
+  NoDrift<Drift<ActionTimingSnapshot, Schema['ActionTimingSnapshot']>>,
+  NoDrift<Drift<ActionTimingStats, Schema['ActionTimingStats']>>,
+  NoDrift<Drift<ActionTimeSource, Schema['ActionTimeSource']>>,
+  NoDrift<Drift<ActionTrend, Schema['ActionTrend']>>,
+  NoDrift<Drift<ActionAnomaly, Schema['ActionAnomaly']>>,
+  NoDrift<Drift<AiAlarmContextAnswer, Schema['AiAlarmContextAnswer']>>,
+  NoDrift<Drift<AiAlarmContextItem, Schema['AiAlarmContextItem']>>,
+  NoDrift<Drift<AiAlarmContextSignal, Schema['AiAlarmContextSignal']>>,
+  NoDrift<Drift<AiDiagnosisCheckCandidate, Schema['AiDiagnosisCheckCandidate']>>,
+  NoDrift<Drift<AiDiagnosisDevice, Schema['AiDiagnosisDevice']>>,
+  NoDrift<Drift<AiDiagnosisEvent, Schema['AiDiagnosisEvent']>>,
+  NoDrift<Drift<AiDiagnosisGap, Schema['AiDiagnosisGap']>>,
+  NoDrift<Drift<AiDiagnosisHistoricalCase, Schema['AiDiagnosisHistoricalCase']>>,
+  NoDrift<Drift<AiDiagnosisLinks, Schema['AiDiagnosisLinks']>>,
+  NoDrift<Drift<AiDiagnosisQuality, Schema['AiDiagnosisQuality']>>,
+  NoDrift<Drift<AiDiagnosisRawLink, Schema['AiDiagnosisRawLink']>>,
+  NoDrift<Drift<AiDiagnosisReportLink, Schema['AiDiagnosisReportLink']>>,
+  NoDrift<Drift<AiDiagnosisTimeRange, Schema['AiDiagnosisTimeRange']>>,
+  NoDrift<Drift<AiFaultDiagnosisCause, Schema['AiFaultDiagnosisCause']>>,
+  NoDrift<Drift<AiFaultDiagnosisCheckStep, Schema['AiFaultDiagnosisCheckStep']>>,
+  NoDrift<Drift<AiFaultDiagnosisConfirmation, Schema['AiFaultDiagnosisConfirmation']>>,
+  NoDrift<Drift<AiFaultDiagnosisEvidence, Schema['AiFaultDiagnosisEvidence']>>,
+  NoDrift<Drift<AiFaultDiagnosisFinding, Schema['AiFaultDiagnosisFinding']>>,
+  NoDrift<Drift<AiFaultDiagnosisRecordRef, Schema['AiFaultDiagnosisRecordRef']>>,
+  NoDrift<Drift<AiFaultDiagnosisReport, Schema['AiFaultDiagnosisReport']>>,
+  NoDrift<Drift<AiFaultDiagnosisSource, Schema['AiFaultDiagnosisSource']>>,
+  NoDrift<Drift<IncidentDeviceSnapshot, Schema['IncidentDeviceSnapshot']>>,
+  NoDrift<Drift<IncidentEngineeringSnapshot, Schema['IncidentEngineeringSnapshot']>>,
+  NoDrift<Drift<IncidentFrameItem, Schema['IncidentFrameItem']>>,
+  NoDrift<Drift<IncidentGap, Schema['IncidentGap']>>,
+  NoDrift<Drift<IncidentManifest, Schema['IncidentManifest']>>,
+  NoDrift<Drift<IncidentPackageResponse, Schema['IncidentPackageResponse']>>,
+  NoDrift<Drift<IncidentPrecision, Schema['IncidentPrecision']>>,
+  NoDrift<Drift<IncidentRecipeSnapshot, Schema['IncidentRecipeSnapshot']>>,
+  NoDrift<Drift<IncidentRecordingTask, Schema['IncidentRecordingTask']>>,
+  NoDrift<Drift<IncidentReplayFrameResponse, Schema['IncidentReplayFrameResponse']>>,
+  NoDrift<Drift<IncidentSample, Schema['IncidentSample']>>,
+  NoDrift<Drift<IncidentScreenSnapshot, Schema['IncidentScreenSnapshot']>>,
+  NoDrift<Drift<IncidentSourceStatus, Schema['IncidentSourceStatus']>>,
+  NoDrift<Drift<IncidentTagProfile, Schema['IncidentTagProfile']>>,
+  NoDrift<Drift<IncidentTaskOverview, Schema['IncidentTaskOverview']>>,
+  NoDrift<Drift<IncidentTimelineEvent, Schema['IncidentTimelineEvent']>>,
+  NoDrift<Drift<IncidentTimelineResponse, Schema['IncidentTimelineResponse']>>,
+  NoDrift<Drift<IncidentTrigger, Schema['IncidentTrigger']>>,
+  NoDrift<Drift<IncidentTriggerAccepted, Schema['IncidentTriggerAccepted']>>,
+  NoDrift<Drift<IncidentTrendResult, Schema['IncidentTrendResult']>>,
+  NoDrift<Drift<IncidentTrendSeries, Schema['IncidentTrendSeries']>>,
+  NoDrift<Drift<BottleneckAssessment, Schema['BottleneckAssessment']>>,
+  NoDrift<Drift<CapacityScenario, Schema['CapacityScenario']>>,
+  NoDrift<Drift<CapacitySimulation, Schema['CapacitySimulation']>>,
+  NoDrift<Drift<ImprovementRecommendation, Schema['ImprovementRecommendation']>>,
+  NoDrift<Drift<LineTaktReport, Schema['LineTaktReport']>>,
+  NoDrift<Drift<StationCycleSample, Schema['StationCycleSample']>>,
+  NoDrift<Drift<StationCycleStats, Schema['StationCycleStats']>>,
+  NoDrift<Drift<StationDefinition, Schema['StationDefinition']>>,
+  NoDrift<Drift<WaitAttribution, Schema['WaitAttribution']>>,
 ]

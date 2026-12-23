@@ -8,7 +8,8 @@ public sealed record IncidentTriggerRequest(string Reason, string? Operator = nu
 public sealed record IncidentReplayFrameResponse(
     long Ts, bool ReadOnly, double Speed, IReadOnlyList<double> SupportedSpeeds,
     IReadOnlyList<IncidentFrameItem> Items, IReadOnlyList<IncidentGap> ActiveGaps,
-    IReadOnlyList<IncidentTimelineEvent> AlarmsSoFar, IncidentPrecision Precision);
+    IReadOnlyList<IncidentTimelineEvent> AlarmsSoFar, IncidentPrecision Precision,
+    IReadOnlyList<IncidentTagProfile>? TagProfiles = null);
 public sealed record IncidentTimelineResponse(
     IReadOnlyList<IncidentTimelineEvent> Events, IReadOnlyList<IncidentSourceStatus> SourceStatus,
     IncidentEngineeringSnapshot Engineering, bool ReadOnly = true);
@@ -33,6 +34,23 @@ public static class IncidentReplayEndpoints
             return Results.Ok(list);
         }).Produces<IReadOnlyList<IncidentManifest>>(StatusCodes.Status200OK)
             .WithSummary("List frozen incident packages (read-only)");
+
+        group.MapGet("/tasks", async (
+            string? status, int? limit, IncidentTriggerService trigger, CancellationToken cancellationToken) =>
+        {
+            var overview = await trigger.QueryTasksAsync(status, limit ?? 100, cancellationToken);
+            return Results.Ok(overview);
+        }).Produces<IncidentTaskOverview>(StatusCodes.Status200OK)
+            .WithSummary("Query incident recording task status (recording / pending-save / saved / interrupted)");
+
+        group.MapGet("/tasks/{captureId}", async (
+            string captureId, IncidentTriggerService trigger, CancellationToken cancellationToken) =>
+        {
+            var task = await trigger.GetTaskAsync(captureId, cancellationToken);
+            return task is null ? Results.NotFound() : Results.Ok(task);
+        }).Produces<IncidentRecordingTask>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status404NotFound)
+            .WithSummary("Query one incident recording task status by capture id");
 
         group.MapGet("/{id}", async (
             string id, IncidentReplayService replay, CancellationToken cancellationToken) =>
@@ -63,7 +81,7 @@ public static class IncidentReplayEndpoints
                 return Results.Ok(new IncidentReplayFrameResponse(
                     frame.Ts, true, playbackSpeed, replay.SupportedSpeeds,
                     frame.Items.Where(x => allowed.Contains(x.TagId)).ToList(),
-                    frame.ActiveGaps, frame.AlarmsSoFar, frame.Precision));
+                    frame.ActiveGaps, frame.AlarmsSoFar, frame.Precision, frame.TagProfiles));
             }
             catch (Exception ex) when (ex is IncidentIntegrityException or FileNotFoundException or ArgumentException) { return IncidentError(ex); }
         }).Produces<IncidentReplayFrameResponse>(StatusCodes.Status200OK)

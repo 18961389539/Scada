@@ -90,7 +90,8 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             await using var db = _factory.CreateAggregate(year);
             if (resolution == HistoryResolution.FiveMinute)
             {
-                var rows = await db.Agg5Min.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                // 趋势读取统一闭区间 [from, to]：端点上的原始样本与聚合桶都返回，与原始路径、抽稀和导出分块保持一致。
+                var rows = await db.Agg5Min.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new { x.TagId, x.Ts, x.Avg, x.Count, x.BadCount, x.SimulatedCount })
                     .ToListAsync(cancellationToken);
@@ -100,7 +101,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             }
             else
             {
-                var rows = await db.AggHour.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                var rows = await db.AggHour.AsNoTracking().Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new { x.TagId, x.Ts, x.Avg, x.Count, x.BadCount, x.SimulatedCount })
                     .ToListAsync(cancellationToken);
@@ -125,12 +126,12 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             await using var db = _factory.CreateAggregate(year);
             var rows = resolution == HistoryResolution.FiveMinute
                 ? db.Agg5Min.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .AsAsyncEnumerable()
                 : db.AggHour.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .AsAsyncEnumerable();
@@ -435,7 +436,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
 
             await using var db = _factory.CreateAggregate(year);
             var rows = await db.Agg5Min.AsNoTracking()
-                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                 .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                 .ToListAsync(cancellationToken);
 
@@ -459,7 +460,7 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
 
             await using var db = _factory.CreateAggregate(year);
             var rows = await db.AggHour.AsNoTracking()
-                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                 .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                 .ToListAsync(cancellationToken);
 
@@ -549,12 +550,12 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
             await using var db = _factory.CreateAggregate(year);
             var rows = resolution == HistoryResolution.FiveMinute
                 ? await db.Agg5Min.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .ToListAsync(cancellationToken)
                 : await db.AggHour.AsNoTracking()
-                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts < to)
+                    .Where(x => tagIds.Contains(x.TagId) && x.Ts >= from && x.Ts <= to)
                     .OrderBy(x => x.TagId).ThenBy(x => x.Ts)
                     .Select(x => new AggregatePoint(x.TagId, x.Ts, x.Avg, x.Min, x.Max, x.Count, x.SimulatedCount, x.BadCount))
                     .ToListAsync(cancellationToken);

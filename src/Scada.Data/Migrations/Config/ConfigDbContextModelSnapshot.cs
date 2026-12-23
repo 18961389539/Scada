@@ -3712,6 +3712,13 @@ namespace Scada.Data.Migrations.Config
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AppliedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("AppliedTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("BaselineId")
                         .HasColumnType("INTEGER");
 
@@ -3746,6 +3753,10 @@ namespace Scada.Data.Migrations.Config
                     b.Property<string>("LiveSha256")
                         .IsRequired()
                         .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LockedFieldsJson")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
                     b.Property<string>("MergedPackageJson")
@@ -4529,6 +4540,36 @@ namespace Scada.Data.Migrations.Config
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("PendingBaselineId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PendingBaselineSha256")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PendingBaselineVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PendingReceiptId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PendingSinceTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PendingTargetSha256")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PublishState")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("idle");
+
                     b.Property<string>("SiteId")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -4880,6 +4921,21 @@ namespace Scada.Data.Migrations.Config
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AppliedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AppliedSha256")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("AppliedTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ApplyAttempts")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("BaselineAdvanced")

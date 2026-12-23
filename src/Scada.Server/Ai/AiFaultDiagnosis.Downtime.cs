@@ -220,7 +220,7 @@ public static partial class AiFaultDiagnosis
             var pct = primaryDuration > 0 ? g.TotalMs * 100.0 / primaryDuration : 0;
             b.Cause($"停机原因「{g.Name}」", $"已确认停机事件按记录原因归类：{g.Count} 次，累计 {Num(Math.Round(g.TotalMs / 60000.0, 3))} 分钟，按时长占 {Pct(pct)}；排序依据：次数降序、累计时长降序。",
                 g.Count >= 3 ? "medium" : "low", [groupEvidence[g.ReasonId]],
-                "原因来自现场停机事件记录（人工/报警导入），不等同于已验证的根本原因。");
+                "原因来自现场停机事件记录（人工/报警导入），不等同于已验证的根本原因。", g.Code);
         }
 
         if (groups.Count == 0)

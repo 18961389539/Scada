@@ -153,7 +153,7 @@ public sealed class OeeLossService(
                     r.IdealCycleSec, r.TargetCount > 0 ? r.TargetCount : 0, r.ProductId));
             var (deviceId, deviceName) = ResolveDevice(line);
             inputs.Add(new OeeLossLineInput(line.Id, line.Name, line.AreaId, deviceId, deviceName, intervals, counts, windows,
-                OeeMath.EffectiveIdealCycleSec(line.RatedUnitsPerHour, line.IdealCycleSec)));
+                OeeMath.EffectiveIdealCycleSec(line.RatedUnitsPerHour, line.IdealCycleSec), line.ProductId));
         }
 
         var trace = new Dictionary<long, OeeLossTraceEvent>();

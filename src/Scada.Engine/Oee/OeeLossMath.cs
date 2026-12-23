@@ -26,7 +26,7 @@ public static partial class OeeLossMath
         var text = $"{iv.ReasonCode} {iv.ReasonName} {iv.Note}".ToLowerInvariant();
         if (HasAny(text, "微停", "microstop", "micro stop", "micro-stop")) return OeeLossKind.MicroStop;
         if (HasAny(text, "降速", "减速", "速度损失", "speed loss", "slow", "slowdown")) return OeeLossKind.SpeedLoss;
-        if (HasAny(text, "缺料", "断料", "待料", "无料", "缺瓶", "缺盒", "缺件", "缺盖", "供料不足", "缺货", "starve", "starving", "shortage", "out of material", "no material")) return OeeLossKind.Starved;
+        if (HasAny(text, "缺料", "断料", "待料", "等料", "等待上料", "待上料", "上料不及时", "无料", "缺瓶", "缺盒", "缺件", "缺盖", "供料不足", "缺货", "starve", "starving", "shortage", "out of material", "no material")) return OeeLossKind.Starved;
         if (HasAny(text, "堵料", "堵包", "堵瓶", "堵盖", "卡料", "阻塞", "满料", "积压", "排料不畅", "block", "blocked", "jam", "congest", "backup")) return OeeLossKind.Blocked;
         if (HasAny(text, "换型", "换线", "换模", "换刀", "换产", "首件", "调机", "切换产品", "setup", "changeover", "change-over", "model change")) return OeeLossKind.Changeover;
         if (HasAny(text, "等待", "待机", "待命", "空转", "闲置", "wait", "waiting", "idle", "standby")) return OeeLossKind.Waiting;
@@ -297,8 +297,22 @@ public static partial class OeeLossMath
             ? new List<OeeLossTraceEvent>()
             : referenced.Where(traceEvents.ContainsKey).Select(id => traceEvents[id]).OrderBy(e => e.StartTs).ThenBy(e => e.Id).ToList();
 
+        var lineSummaries = calcs.Select(c =>
+        {
+            var b = c.Bucket;
+            return new OeeLossLineSummary(c.Input.LineId, c.Input.LineName, c.Input.AreaId, c.Input.DeviceId,
+                c.Input.DeviceName ?? c.Input.LineName, c.Input.ProductId, b.PlannedMs, b.RunMs, b.DownMs,
+                b.Good, b.Reject, b.Scrap, b.Good + b.Reject + b.Scrap, b.Oee, c.IdealCycleSec,
+                c.LossMs, Math.Round(c.LostUnits, 6), c.SpeedLossMs, Math.Round(c.SpeedLostUnits, 6),
+                Math.Round(c.LostUnits + c.SpeedLostUnits, 6));
+        }).ToList();
+
         return new OeeLossReport(from, to, asOf, metrics, th, byKind, breakdown, top3, micro, stations, bottlenecks, devices,
-            byShift, daily, timeBuckets, timeBucketGranularity, downtimeSegments, sourceEvents, gaps, null, from, false);
+            byShift, daily, timeBuckets, timeBucketGranularity, downtimeSegments, sourceEvents, gaps, null, from, false)
+        {
+            SpeedSegments = speedSegments,
+            Lines = lineSummaries
+        };
     }
 
     private static List<OeeLossBreakdownRow> BuildBreakdown(IEnumerable<OeeLossSegment> segments, long totalLossMs, double totalUnits)

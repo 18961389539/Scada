@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Scada.Core.Options;
 using Scada.Data;
@@ -18,6 +19,9 @@ public static partial class EngineServiceCollectionExtensions
             var settings = sp.GetRequiredService<IOptions<ScadaSettings>>().Value;
             return new IncidentSnapshotStore(settings.HistoryRoot);
         });
+        services.AddSingleton<IIncidentTagPeriodSource>(sp => new IncidentTagPeriodCatalog(
+            sp.GetService<IDbContextFactory<ConfigDbContext>>(),
+            sp.GetService<ILogger<IncidentTagPeriodCatalog>>()));
         services.AddSingleton<IncidentRecorder>();
         services.AddSingleton(sp =>
         {

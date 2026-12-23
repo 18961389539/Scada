@@ -22,7 +22,11 @@ public static class ScanCadence
 
     /// <summary>与运行时分组同一规则：未填或非正数的采集周期跟随设备默认周期，并夹在允许范围内。</summary>
     public static int EffectiveRate(Device device, int? scanRateMs)
-        => Math.Clamp(scanRateMs is int rate && rate > 0 ? rate : device.PollIntervalMs, MinMs, MaxMs);
+        => EffectiveRate(device.PollIntervalMs, scanRateMs);
+
+    /// <summary>按设备默认周期与测点覆盖周期计算有效采集周期（不需要构造完整 Device 实体）。</summary>
+    public static int EffectiveRate(int devicePollIntervalMs, int? scanRateMs)
+        => Math.Clamp(scanRateMs is int rate && rate > 0 ? rate : devicePollIntervalMs, MinMs, MaxMs);
 
     /// <summary>设备上所有测点里最慢的有效周期，用于陈旧判定，避免慢档测点被误标超时。</summary>
     public static int SlowestEffective(Device device, IEnumerable<Tag> tags)

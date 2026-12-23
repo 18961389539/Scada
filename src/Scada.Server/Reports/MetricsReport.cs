@@ -8,6 +8,7 @@ using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Data.Auditing;
+using Scada.Engine.ActionTiming;
 using Scada.Engine.Alarms;
 using Scada.Engine.Health;
 using Scada.Engine.History;
@@ -42,7 +43,8 @@ public sealed class MetricsReport(
     MigrationTelemetry? migrations = null,
     AlarmEngine? alarms = null,
     AuditOutboxHealthState? auditOutbox = null,
-    HistoryWriterService? historyWriter = null)
+    HistoryWriterService? historyWriter = null,
+    ActionTimingService? actionTiming = null)
 {
     public async Task<string> RenderAsync(ScadaSettings settings, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct)
     {
@@ -154,6 +156,23 @@ public sealed class MetricsReport(
             w.Gauge("scada_alarm_engine_edge_lag", "尚未消费的关键边沿数", d.EdgeLag);
             w.Gauge("scada_alarm_engine_gap_open", "是否存在未闭合报警监控缺口（1/0）", d.OpenGap ? 1 : 0);
             w.Counter("scada_alarm_engine_gaps_total", "已记录的报警监控缺口次数", d.GapsRecorded);
+        }
+        // 动作时序分析：丢包直接读订阅租约计数；处理延迟、分配速率与快照分析耗时由服务按诊断周期汇总。
+        if (actionTiming is { } timing)
+        {
+            var d = timing.Diagnostics();
+            w.Counter("scada_action_timing_samples_processed_total", "动作时序分析已消费的采样数", d.SamplesProcessed);
+            w.Counter("scada_action_timing_samples_filtered_total", "动作时序分析入口提前过滤的非相关测点采样数", d.SamplesFiltered);
+            w.Counter("scada_action_timing_bus_drops_total", "动作时序订阅被拒收并计入丢包统计的采样数", d.ReportedBusDrops);
+            w.Gauge("scada_action_timing_subscription_dropped_total", "动作时序订阅自身当前拒收累计（直接读订阅计数）", d.SubscriptionDropped);
+            w.Gauge("scada_action_timing_subscription_backlog", "动作时序订阅队列当前积压", d.SubscriptionBacklog);
+            w.Gauge("scada_action_timing_observe_avg_ms", "动作时序单样本处理平均延迟（毫秒）", d.AverageObserveMs);
+            w.Gauge("scada_action_timing_observe_max_ms", "动作时序单样本处理最大延迟（毫秒，进程内峰值）", d.MaxObserveMs);
+            w.Gauge("scada_action_timing_analyze_last_ms", "动作时序最近一次运行快照分析耗时（毫秒）", d.LastAnalyzeMs);
+            w.Gauge("scada_action_timing_analyze_max_ms", "动作时序运行快照分析最大耗时（毫秒，进程内峰值）", d.MaxAnalyzeMs);
+            w.Gauge("scada_action_timing_allocation_bytes_per_second", "动作时序读循环与快照分析最近一个诊断周期的内存分配速率（字节/秒）", d.AllocationBytesPerSecond);
+            w.Gauge("scada_action_timing_allocation_peak_bytes_per_second", "动作时序内存分配速率峰值（字节/秒）", d.PeakAllocationBytesPerSecond);
+            w.Gauge("scada_action_timing_tracked_tags", "动作时序当前参与分析的测点数", d.TrackedTagCount);
         }
 
         var configPath = Path.GetFullPath(settings.ConfigDbPath);

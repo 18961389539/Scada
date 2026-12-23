@@ -356,8 +356,9 @@ public static partial class AiFaultDiagnosis
             return id;
         }
 
-        public void Cause(string cause, string basis, string confidence, string[] evidenceIds, string? caveat = null) =>
-            _causes.Add(new AiFaultDiagnosisCause(_causes.Count + 1, cause, basis, confidence, IdsOf(evidenceIds), caveat));
+        public void Cause(string cause, string basis, string confidence, string[] evidenceIds, string? caveat = null, string? code = null) =>
+            _causes.Add(new AiFaultDiagnosisCause(_causes.Count + 1, cause, basis, confidence, IdsOf(evidenceIds), caveat,
+                string.IsNullOrWhiteSpace(code) ? null : code.Trim()));
 
         public void Confirm(string item, string reason, string[] evidenceIds, string? uiPath = null) =>
             _confirmations.Add(new AiFaultDiagnosisConfirmation(item, reason, IdsOf(evidenceIds), uiPath));

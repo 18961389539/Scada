@@ -21,7 +21,6 @@ export interface IndustryPackAttachment {
   file?: string | null
   content?: string | null
   sha256?: string
-  bytes?: number
 }
 
 export interface IndustryPackManifest {

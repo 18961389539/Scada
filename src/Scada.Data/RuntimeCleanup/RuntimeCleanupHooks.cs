@@ -27,12 +27,16 @@ public static class RuntimeCleanupHooks
             await db.OeeRollups.Where(x => ids.Contains(x.LineId)).ExecuteDeleteAsync(ct);
             await db.DowntimeEvents.Where(x => ids.Contains(x.LineId)).ExecuteDeleteAsync(ct);
             await db.ProductionCountCorrections.Where(x => ids.Contains(x.LineId)).ExecuteDeleteAsync(ct);
+            await db.OeeCounterEvents.Where(x => ids.Contains(x.LineId)).ExecuteDeleteAsync(ct);
+            await db.OeeCounterResets.Where(x => ids.Contains(x.LineId)).ExecuteDeleteAsync(ct);
+            await db.OeeExcludedIntervals.Where(x => ids.Contains(x.LineId)).ExecuteDeleteAsync(ct);
         });
 
         RuntimeCleanupCatalog.Register("SpcChartDelete", async (db, ids, ct) =>
         {
             await db.SpcViolations.Where(x => ids.Contains(x.ChartId)).ExecuteDeleteAsync(ct);
             await db.SpcSamples.Where(x => ids.Contains(x.ChartId)).ExecuteDeleteAsync(ct);
+            await db.SpcBaselines.Where(x => ids.Contains(x.ChartId)).ExecuteDeleteAsync(ct);
         });
 
         RuntimeCleanupCatalog.Register("CalcJobConfiguration.Delete", async (db, ids, ct) =>
@@ -40,6 +44,7 @@ public static class RuntimeCleanupHooks
             await db.CalcJobStates.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
             await db.CalcJobSnapshots.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
             await db.CalcJobExecutions.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
+            await db.ShiftSettlements.Where(x => ids.Contains(x.JobId)).ExecuteDeleteAsync(ct);
         });
 
         RuntimeCleanupCatalog.Register("ControlLockoutOnDelete:Tag", (db, ids, ct) =>

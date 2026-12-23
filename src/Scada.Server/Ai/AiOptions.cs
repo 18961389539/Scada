@@ -23,4 +23,10 @@ public sealed class AiOptions
 
     /// <summary>是否在响应里附带只读工具清单（/api/ai/tools）。</summary>
     public bool ExposeToolManifest { get; set; } = true;
+
+    /// <summary>维修结果回填后自动效果验证的观察窗口（分钟），到期后后台任务只读重跑维修后诊断。</summary>
+    public int RepairVerifyWindowMinutes { get; set; } = 30;
+
+    /// <summary>维修效果自动验证后台轮询间隔（秒）。</summary>
+    public int RepairVerifyPollSeconds { get; set; } = 15;
 }

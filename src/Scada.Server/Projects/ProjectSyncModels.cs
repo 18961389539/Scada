@@ -25,10 +25,29 @@ public sealed record ProjectSyncEnabledRequest(bool Enabled);
 public sealed record ProjectSyncPreviewRequest(string? SiteId, int? BaselineId);
 public sealed record ProjectSyncPublishRequest(string? Note);
 
+/// <summary>现场应用回执：目标站导入离线升级包并校验后回传，只有 Success=true 且摘要与版本一致才推进已应用基线。</summary>
+public sealed record ProjectSyncApplyReceiptRequest(
+    string? ReceiptId = null, string? SiteId = null, int? BaselineVersion = null, string? TargetSha256 = null,
+    bool? Success = null, string? Error = null, string? AppliedBy = null, long? AppliedTs = null);
+
+public static class ProjectSyncStatus
+{
+    public const string Previewed = "previewed";
+    public const string Invalidated = "invalidated";
+    public const string Failed = "failed";
+    public const string AwaitingApply = "awaiting-apply";
+    public const string Applied = "applied";
+    public const string ApplyFailed = "apply-failed";
+    public const string Superseded = "superseded";
+    public const string SiteIdle = "idle";
+    public const string SiteApplyFailed = "apply-failed";
+}
+
 public sealed record ProjectSyncSiteView(
     int Id, string SiteId, string Name, string BaselineKey, bool Enabled,
     int? AppliedBaselineId, int? AppliedBaselineVersion, string AppliedBaselineSha256,
-    string LiveSha256, IReadOnlyList<string> LockedFields, string? LastReceiptId, string UpdatedBy, long UpdatedTs);
+    string LiveSha256, IReadOnlyList<string> LockedFields, string? LastReceiptId, string UpdatedBy, long UpdatedTs,
+    string PublishState, string? PendingReceiptId, int? PendingBaselineVersion, string PendingTargetSha256);
 
 /// <summary>字段级三方比较行：同时保留 B（上次母版）、N（新母版）、L（现场）三值与最终结果。</summary>
 public sealed record ProjectSyncChangeRow(
@@ -47,14 +66,19 @@ public sealed record ProjectSyncPlanView(
     string Status, bool Ready, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings,
     IReadOnlyList<ProjectSyncChangeRow> Changes, IReadOnlyList<ProjectSyncRisk> Risks,
     IReadOnlyList<ProjectSyncDependency> Dependencies, ProjectSyncSummary Summary,
-    string CreatedBy, long CreatedTs, string? PublishedBy, long? PublishedTs, string? ReceiptId);
+    string CreatedBy, long CreatedTs, string? PublishedBy, long? PublishedTs, string? ReceiptId,
+    IReadOnlyList<string> LockedFields, string? AppliedBy, long? AppliedTs);
 
 public sealed record ProjectSyncReceiptView(
     string ReceiptId, string PlanId, string SiteId, int BaselineId, int BaselineVersion, string BaselineSha256,
     string TargetSha256, string SnapshotSha256, int? RollbackBaselineId, int? RollbackBaselineVersion,
-    string RollbackSha256, string Status, string? Error, bool BaselineAdvanced, string PublishedBy, long PublishedTs);
+    string RollbackSha256, string Status, string? Error, bool BaselineAdvanced, string PublishedBy, long PublishedTs,
+    string AppliedSha256, string? AppliedBy, long? AppliedTs, int ApplyAttempts);
 
 public sealed record ProjectSyncPublishResult(ProjectSyncReceiptView Receipt, ProjectSyncSiteView? Site);
+
+/// <summary>应用回执确认结果；Duplicate=true 表示同一回执重复导入，未重复更新任何状态。</summary>
+public sealed record ProjectSyncApplyResult(ProjectSyncReceiptView Receipt, ProjectSyncSiteView? Site, bool Duplicate);
 
 public sealed class ProjectSyncMergeResult
 {

@@ -113,7 +113,8 @@ public static class ScreenNodeRegistry
         nameof(ScreenNode.Points), nameof(ScreenNode.States), nameof(ScreenNode.ReleaseValue), nameof(ScreenNode.PulseMs),
         nameof(ScreenNode.MaxHoldMs), nameof(ScreenNode.ResetMode), nameof(ScreenNode.SilenceMinutes),
         nameof(ScreenNode.RecipeTemplateId), nameof(ScreenNode.GaugeBands), nameof(ScreenNode.Setpoint),
-        nameof(ScreenNode.TableColumns), nameof(ScreenNode.ChartOptions), nameof(ScreenNode.StyleClass), nameof(ScreenNode.HideOn)
+        nameof(ScreenNode.TableColumns), nameof(ScreenNode.ChartOptions), nameof(ScreenNode.StyleClass), nameof(ScreenNode.HideOn),
+        nameof(ScreenNode.AnchorX), nameof(ScreenNode.AnchorY), nameof(ScreenNode.ScaleRule)
     }.ToFrozenSet(StringComparer.Ordinal);
 
     public static readonly FrozenSet<string> TransformedFields = new[]
@@ -126,6 +127,7 @@ public static class ScreenNodeRegistry
     public static readonly FrozenSet<string> ClearedFields = new[]
     {
         nameof(ScreenNode.Locked), nameof(ScreenNode.GroupId), nameof(ScreenNode.TemplateKey), nameof(ScreenNode.TemplateVersion), nameof(ScreenNode.Bindings),
-        nameof(ScreenNode.Bind), nameof(ScreenNode.AlarmBind), nameof(ScreenNode.TagBinds), nameof(ScreenNode.AnimationBind)
+        nameof(ScreenNode.Bind), nameof(ScreenNode.AlarmBind), nameof(ScreenNode.TagBinds), nameof(ScreenNode.AnimationBind),
+        nameof(ScreenNode.Params)
     }.ToFrozenSet(StringComparer.Ordinal);
 }

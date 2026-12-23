@@ -247,6 +247,10 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.LiveSha256).IsRequired().HasMaxLength(128);
             entity.Property(x => x.LockedFieldsJson).IsRequired();
             entity.Property(x => x.LastReceiptId).HasMaxLength(64);
+            entity.Property(x => x.PendingReceiptId).HasMaxLength(64);
+            entity.Property(x => x.PendingBaselineSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.PendingTargetSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.PublishState).IsRequired().HasMaxLength(32).HasDefaultValue("idle");
             entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
             entity.HasIndex(x => x.SiteId).IsUnique();
             entity.HasIndex(x => x.BaselineKey);
@@ -259,6 +263,7 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.BaselineSha256).IsRequired().HasMaxLength(128);
             entity.Property(x => x.PreviousBaselineSha256).IsRequired().HasMaxLength(128);
             entity.Property(x => x.LiveSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.LockedFieldsJson).IsRequired();
             entity.Property(x => x.MergedPackageJson).IsRequired();
             entity.Property(x => x.MergedSha256).IsRequired().HasMaxLength(128);
             entity.Property(x => x.ChangesJson).IsRequired();
@@ -273,6 +278,7 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
             entity.Property(x => x.PublishedBy).HasMaxLength(100);
             entity.Property(x => x.ReceiptId).HasMaxLength(64);
+            entity.Property(x => x.AppliedBy).HasMaxLength(100);
             entity.HasIndex(x => x.PlanId).IsUnique();
             entity.HasIndex(x => new { x.SiteId, x.CreatedTs });
             entity.HasIndex(x => x.BaselineId);
@@ -292,6 +298,8 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.Status).IsRequired().HasMaxLength(32);
             entity.Property(x => x.Error).HasMaxLength(1000);
             entity.Property(x => x.PublishedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.AppliedSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.AppliedBy).HasMaxLength(100);
             entity.HasIndex(x => x.ReceiptId).IsUnique();
             entity.HasIndex(x => new { x.SiteId, x.PublishedTs });
             entity.HasIndex(x => x.PlanId);

@@ -24,6 +24,8 @@
   <ItemGroup>
     <PackageReference Include="ClosedXML" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- 显式引用以覆盖 IdentityModel 传递来的 Microsoft.Bcl.Cryptography 10.0.2（GHSA-jhxf-6qff-p2jg）。 -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" />

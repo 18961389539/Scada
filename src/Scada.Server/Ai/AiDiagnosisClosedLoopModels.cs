@@ -14,6 +14,17 @@ public static class AiDiagnosisCaseSplits
     public static bool IsKnown(string? split) => split is Training or Evaluation;
 }
 
+/// <summary>评测接口可选分集：默认 evaluation（独立评测集），training 只看经验集，all 才汇总全部。</summary>
+public static class AiDiagnosisEvaluationSplits
+{
+    public const string All = "all";
+
+    public static string Normalize(string? split) =>
+        string.IsNullOrWhiteSpace(split) ? AiDiagnosisCaseSplits.Evaluation : split.Trim().ToLowerInvariant();
+
+    public static bool IsKnown(string? split) => split is AiDiagnosisCaseSplits.Training or AiDiagnosisCaseSplits.Evaluation or All;
+}
+
 public static class AiDiagnosisCaseTargets
 {
     public const double Top1Rate = 0.65;
@@ -34,7 +45,18 @@ public sealed record AiDiagnosisCase(
     AiFaultDiagnosisRequest Request,
     AiFaultDiagnosisReport Report,
     AiDiagnosisCitationCheck CitationCheck,
-    string ReportSha256);
+    string ReportSha256,
+    AiDiagnosisCaseFeatures? Features = null);
+
+/// <summary>
+/// 案例创建时从配置库快照的结构化检索特征：设备类型/型号来自资产台账（无台账时设备类型回退为协议名），
+/// 故障码来自诊断引擎给出的原因编码（如报警规则 Key / 停机原因编码），动作特征来自建议检查步骤。
+/// </summary>
+public sealed record AiDiagnosisCaseFeatures(
+    IReadOnlyList<string> DeviceTypes,
+    IReadOnlyList<string> DeviceModels,
+    IReadOnlyList<string> FaultCodes,
+    IReadOnlyList<string> ActionFeatures);
 
 public sealed record AiDiagnosisCitationViolation(string Code, string Detail, string? EvidenceId = null, string? Owner = null);
 
@@ -60,9 +82,43 @@ public sealed record AiDiagnosisOutcome(
     string? WorkOrderNumber,
     string? Notes,
     string RecordedBy,
-    long RecordedTs);
+    long RecordedTs,
+    string? DeviceModel = null);
 
-public sealed record AiDiagnosisCaseView(AiDiagnosisCase Case, AiDiagnosisOutcome? Outcome);
+public sealed record AiDiagnosisCaseView(
+    AiDiagnosisCase Case,
+    AiDiagnosisOutcome? Outcome,
+    AiDiagnosisRepairVerification? Verification = null);
+
+/// <summary>维修后自动效果验证状态：scheduled 待观察期满；effective 未再观察到故障；not-effective 故障仍在；inconclusive 数据不足；failed 重跑失败。</summary>
+public static class AiDiagnosisRepairVerificationStatuses
+{
+    public const string Scheduled = "scheduled";
+    public const string Effective = "effective";
+    public const string NotEffective = "not-effective";
+    public const string Inconclusive = "inconclusive";
+    public const string Failed = "failed";
+
+    public static bool IsSettled(string? status) => status is Effective or NotEffective or Inconclusive or Failed;
+}
+
+/// <summary>
+/// 维修结果回填后的自动效果验证：回填时登记观察窗口 [WindowFrom, WindowTo]，到期后由后台任务
+/// 用同一诊断类型/范围只读重跑维修后窗口，对比原报告与重跑报告的征兆是否消失；只写验证记录，不触发任何控制。
+/// </summary>
+public sealed record AiDiagnosisRepairVerification(
+    string CaseId,
+    string Status,
+    bool? Effective,
+    long ScheduledTs,
+    long WindowFrom,
+    long WindowTo,
+    long? VerifiedTs,
+    string? PostVerdict = null,
+    string? Summary = null,
+    IReadOnlyList<string>? OriginalSymptomCodes = null,
+    IReadOnlyList<string>? PersistedSymptomCodes = null,
+    string? EngineVersion = null);
 
 /// <summary>诊断报告里附带的历史相似故障（只列人工确认、且不在独立评测集里的案例）。</summary>
 public sealed record AiDiagnosisHistoricalCase(
@@ -73,7 +129,10 @@ public sealed record AiDiagnosisHistoricalCase(
     string Solution,
     int RepairMinutes,
     int RecurrenceCount,
-    long RecordedTs);
+    long RecordedTs,
+    int SimilarityScore = 0,
+    IReadOnlyList<string>? MatchedFeatures = null,
+    string? DeviceModel = null);
 
 public sealed record AiDiagnosisKindMetrics(int Cases, int Top1Hits, int Top3Hits, double? Top1Rate, double? Top3Rate);
 
@@ -96,7 +155,11 @@ public sealed record AiDiagnosisEvaluation(
     bool MeetsSampleTarget,
     string EngineVersion,
     long DataAsOf,
-    IReadOnlyDictionary<string, AiDiagnosisKindMetrics> ByKind);
+    IReadOnlyDictionary<string, AiDiagnosisKindMetrics> ByKind,
+    string Split = AiDiagnosisCaseSplits.Evaluation,
+    int EvaluationLeakCount = 0,
+    IReadOnlyDictionary<string, AiDiagnosisKindMetrics>? ByDeviceType = null,
+    IReadOnlyDictionary<string, AiDiagnosisKindMetrics>? ByEngineVersion = null);
 
 public sealed record AiDiagnosisCaseCreateRequest(
     string Kind,
@@ -116,7 +179,8 @@ public sealed record AiDiagnosisCaseCreateRequest(
     int? DeviceId = null,
     int[]? TagIds = null,
     int? Top = null,
-    int? BucketMinutes = null);
+    int? BucketMinutes = null,
+    string? DeviceModel = null);
 
 public sealed record AiDiagnosisOutcomeRequest(
     string? ActualRootCauseCode,
@@ -127,7 +191,8 @@ public sealed record AiDiagnosisOutcomeRequest(
     bool Confirmed,
     string? Split = null,
     string? WorkOrderNumber = null,
-    string? Notes = null);
+    string? Notes = null,
+    string? DeviceModel = null);
 
 /// <summary>引用合规校验：只读纯函数，供落库前门禁与测试直接调用。</summary>
 public static class AiDiagnosisCitationValidator

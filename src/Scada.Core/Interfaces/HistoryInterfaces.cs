@@ -19,6 +19,7 @@ public interface IHistoryBatchWriter
 
 public interface IHistoryStreamReader
 {
+    /// <summary>按时间区间读取样本：闭区间 [from, to]，两个端点上的样本都返回（原始与聚合分辨率一致）。</summary>
     IAsyncEnumerable<HistoryValue> ReadAsync(IReadOnlyCollection<int> tagIds, long from, long to,
         HistoryResolution resolution, CancellationToken cancellationToken);
 
@@ -33,6 +34,7 @@ public interface IHistoryStreamReader
 /// </summary>
 public interface IHistoryAggregateStreamReader
 {
+    /// <summary>按时间区间读取聚合桶：闭区间 [from, to]，桶时间戳（桶起点）落在区间内的桶都返回。</summary>
     IAsyncEnumerable<AggregatePoint> ReadAggregatePointsAsync(
         IReadOnlyCollection<int> tagIds, long from, long to,
         HistoryResolution resolution, CancellationToken cancellationToken);
@@ -41,15 +43,18 @@ public interface IHistoryAggregateStreamReader
 public interface IHistoryStore
 {
     Task WriteRawAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken);
+    // 以下 Query* 系列是趋势/序列读取：时间区间统一为闭区间 [from, to]，端点样本或桶都返回。
     Task<IReadOnlyList<HistorySeries>> QueryRawAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken);
     Task WriteAggregate5MinAsync(IReadOnlyCollection<AggregateValue> values, CancellationToken cancellationToken);
     Task WriteAggregateHourAsync(IReadOnlyCollection<AggregateValue> values, CancellationToken cancellationToken);
     Task<IReadOnlyList<HistorySeries>> QueryAggregate5MinAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken);
     Task<IReadOnlyList<HistorySeries>> QueryAggregateHourAsync(IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken);
+    // 聚合计算的源窗口：左闭右开 [from, to)，保证相邻窗口在边界样本上不重不漏（与趋势读取的闭区间约定区分）。
     Task<IReadOnlyList<AggregateValue>> QueryRawAggregatesAsync(long from, long to, CancellationToken cancellationToken);
     Task<IReadOnlyList<AggregateValue>> Query5MinAggregatesAsync(long from, long to, CancellationToken cancellationToken);
     Task<IReadOnlyList<AggregatePoint>> QueryHourAggregatePointsAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, CancellationToken cancellationToken);
+    /// <summary>读取聚合桶序列：闭区间 [from, to]，与 <see cref="IHistoryAggregateStreamReader.ReadAggregatePointsAsync"/> 口径一致。</summary>
     Task<IReadOnlyList<AggregatePoint>> QueryAggregatePointsAsync(
         IReadOnlyCollection<int> tagIds, long from, long to, HistoryResolution resolution, CancellationToken cancellationToken);
 

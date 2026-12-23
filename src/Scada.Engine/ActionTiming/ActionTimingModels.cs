@@ -65,6 +65,8 @@ public sealed record ActionTimingOptions
     public string? ConfigPath { get; init; }
     /// <summary>后台消费实时总线的节奏提示（毫秒）；实际为事件驱动，此值用于超时巡检周期。</summary>
     public int TimeoutScanMs { get; init; } = 50;
+    /// <summary>丢包统计、处理延迟/分配速率汇总与运行快照的刷新周期（毫秒）；不在逐样本循环内做统计。</summary>
+    public int DiagnosticsIntervalMs { get; init; } = 1000;
     /// <summary>全局默认统计窗口（最近 N 次动作）。</summary>
     public int DefaultWindowSize { get; init; } = 1000;
     /// <summary>内存最多保留的单动作记录数（每个动作独立上限）。</summary>
@@ -154,7 +156,8 @@ public sealed record ActionDefinition(
     int IdleGapThresholdMs = 1000,
     bool Enabled = true,
     long Revision = 1,
-    long? UpdatedTs = null)
+    long? UpdatedTs = null,
+    string? DeviceModel = null)
 {
     public string Validate()
     {
@@ -167,6 +170,8 @@ public sealed record ActionDefinition(
         if (NominalPollIntervalMs < 0 || NominalPollIntervalMs > 60_000) return "标称轮询间隔非法";
         if (IdleGapThresholdMs < 0) return "空闲阈值不得为负数";
         if (StartCondition.TagId <= 0 || EndCondition.TagId <= 0) return "开始/结束条件必须指定测点";
+        if (DeviceModel is { Length: > 64 }) return "设备型号不能超过 64 个字符";
+        if (DeviceModel is not null && DeviceModel.Any(char.IsControl)) return "设备型号不能包含控制字符";
         return "";
     }
 }
@@ -277,3 +282,25 @@ public sealed record ActionTimingSnapshot(
     IReadOnlyList<ActionAnomaly> Anomalies,
     IReadOnlyList<ActionTimingRecord> RecentRecords,
     long DroppedBusSamples);
+
+/// <summary>
+/// 动作时序服务运行诊断：订阅计数直接读租约自身，处理延迟与分配速率按诊断周期汇总。
+/// 读循环内不为统计创建订阅列表或快照对象。
+/// </summary>
+public sealed record ActionTimingDiagnostics(
+    bool Running,
+    string SubscriptionName,
+    int SubscriptionBacklog,
+    int SubscriptionCapacity,
+    long SubscriptionDropped,
+    long ReportedBusDrops,
+    long SamplesProcessed,
+    long SamplesFiltered,
+    double AverageObserveMs,
+    double MaxObserveMs,
+    long AllocationBytesPerSecond,
+    long PeakAllocationBytesPerSecond,
+    double LastAnalyzeMs,
+    double MaxAnalyzeMs,
+    int DefinitionCount,
+    int TrackedTagCount);

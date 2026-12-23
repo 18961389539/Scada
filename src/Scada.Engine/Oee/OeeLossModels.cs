@@ -10,7 +10,12 @@ public sealed record OeeLossTimeWindow(long StartTs, long EndTs, string Label);
 public sealed record OeeLossLineInput(
     int LineId, string LineName, int? AreaId, int? DeviceId, string? DeviceName,
     IReadOnlyList<OeeInterval> Intervals, IReadOnlyList<OeeCountSlice> Counts,
-    IReadOnlyList<OeeShiftWindow> Shifts, double DefaultIdealCycleSec);
+    IReadOnlyList<OeeShiftWindow> Shifts, double DefaultIdealCycleSec, int? ProductId = null);
+
+// 单条产线的损失汇总（供损失金额分析按产线条目核算单位贡献利润与质量损失，不改变原有跨产线汇总口径）。
+public sealed record OeeLossLineSummary(int LineId, string LineName, int? AreaId, int? DeviceId, string? DeviceName, int? ProductId,
+    long PlannedMs, long RunMs, long DownMs, double Good, double Reject, double Scrap, double Total, double? Oee,
+    double IdealCycleSec, long LossMs, double DownLostUnits, long SpeedLossMs, double SpeedLostUnits, double LostUnits);
 
 // 原始停机事件追溯信息：由服务层从 DowntimeEvent 投影，回答「损失来自哪条原始事件」。
 public sealed record OeeLossTraceEvent(long Id, int LineId, string? LineName, long StartTs, long? EndTs,
@@ -99,4 +104,9 @@ public sealed record OeeLossReport(long From, long To, long AsOf,
     IReadOnlyList<OeeDataGap> DataGaps,
     OeeLossComparison? Comparison = null,
     long DetailFrom = 0,
-    bool UsedRollups = false);
+    bool UsedRollups = false)
+{
+    // 速度损失段（每条产线一段，LineId/DeviceId 可追溯）与逐产线汇总；用于损失金额与恢复分析，不参与原有 JSON 字段顺序。
+    public IReadOnlyList<OeeLossSegment> SpeedSegments { get; init; } = [];
+    public IReadOnlyList<OeeLossLineSummary> Lines { get; init; } = [];
+}

@@ -19,6 +19,10 @@ public sealed record IncidentOptions
     public int GapIntervalFactor { get; init; } = 3;
     /// <summary>自动触发的事件轮询周期（毫秒）。</summary>
     public int TriggerPollMs { get; init; } = 1000;
+    /// <summary>录制器环形缓冲维护周期（毫秒）。只做缓冲裁剪与缺口登记，不负责封存。</summary>
+    public int RecorderMaintenanceMs { get; init; } = 500;
+    /// <summary>待保存故障包保存失败后的自动重试间隔（毫秒）。</summary>
+    public int PendingRetryIntervalMs { get; init; } = 2000;
     /// <summary>回放允许的倍速档位。排序稳定，前端直接按此渲染。</summary>
     public IReadOnlyList<double> PlaybackSpeeds { get; init; } = [0.1, 0.5, 1, 5];
 }
@@ -52,12 +56,52 @@ public sealed record IncidentSample(
     string? Source = null,
     long? SourceTs = null);
 
-/// <summary>显式数据缺口。缺失区间永不填补、永不插值，回放时按此标记。</summary>
+/// <summary>显式数据缺口。缺失区间永不填补、永不插值，回放时按此标记。TagId 为空表示全局缺口（总线拒收/缓冲淘汰等）。</summary>
 public sealed record IncidentGap(
     long FromTs,
     long ToTs,
     string Reason,
-    string? Detail = null);
+    string? Detail = null,
+    int? TagId = null);
+
+/// <summary>
+/// 逐测点采样画像：不同测点的采集周期差异很大（20ms～5000ms），
+/// 配置周期、实际周期、最大间隔、抖动、缺口、过期状态与可信度必须按测点独立统计，
+/// 不能用一个全局采样间隔判断所有测点。
+/// </summary>
+public sealed record IncidentTagProfile(
+    int TagId,
+    long? ConfiguredPeriodMs,
+    long? ActualPeriodMs,
+    long? ActualMinIntervalMs,
+    long? ActualMaxIntervalMs,
+    long? SamplingJitterMs,
+    double? SamplingJitterRatio,
+    int SampleCount,
+    int GapCount,
+    int EstimatedMissingSamples,
+    long? StaleAfterMs,
+    long? LastSampleTs,
+    long? LastSampleAgeMs,
+    string StaleState,
+    double CredibilityScore,
+    string CredibilityGrade,
+    IReadOnlyList<string>? CredibilityReasons = null)
+{
+    public const string Fresh = "fresh";
+    public const string Stale = "stale";
+    public const string Missing = "missing";
+    public const string Unknown = "unknown";
+}
+
+/// <summary>数据可信度等级：与分数一起给出，便于界面直接分档着色。</summary>
+public static class IncidentCredibilityGrades
+{
+    public const string High = "high";
+    public const string Medium = "medium";
+    public const string Low = "low";
+    public const string Untrusted = "untrusted";
+}
 
 /// <summary>时间线事件：报警发生顺序、操作员操作、通信质量、配方与设备运行状态合并后的统一条目。</summary>
 public sealed record IncidentTimelineEvent(
@@ -133,6 +177,11 @@ public sealed record IncidentManifest(
     public string SamplesPath => "samples.json";
     public string TimelinePath => "timeline.json";
     public string ContextPath => "context.json";
+
+    /// <summary>逐测点采样画像（配置周期/实际周期/最大间隔/抖动/缺口/过期状态/可信度）。旧故障包为空时回放按样本现算。</summary>
+    public IReadOnlyList<IncidentTagProfile> TagProfiles { get; init; } = [];
+    /// <summary>冷却窗口内被并入本次捕获的其他触发（同一毫秒多条报警等），保留合并记录不静默丢弃。</summary>
+    public IReadOnlyList<IncidentTrigger> MergedTriggers { get; init; } = [];
 }
 
 /// <summary>完整的不可变故障包数据（落盘与在线回放共用）。</summary>
@@ -149,7 +198,10 @@ public sealed record IncidentReplayFrame(
     IReadOnlyList<IncidentFrameItem> Items,
     IReadOnlyList<IncidentGap> ActiveGaps,
     IReadOnlyList<IncidentTimelineEvent> AlarmsSoFar,
-    IncidentPrecision Precision);
+    IncidentPrecision Precision)
+{
+    public IReadOnlyList<IncidentTagProfile> TagProfiles { get; init; } = [];
+}
 
 public sealed record IncidentFrameItem(
     int TagId,
@@ -159,7 +211,13 @@ public sealed record IncidentFrameItem(
     long? SampleTs,
     bool Simulated,
     string State,
-    string? Source = null)
+    string? Source = null,
+    long? ConfiguredPeriodMs = null,
+    long? ActualPeriodMs = null,
+    long? StaleAfterMs = null,
+    long? AgeMs = null,
+    double? CredibilityScore = null,
+    string? CredibilityGrade = null)
 {
     public const string Observed = "observed";
     public const string Missing = "missing";
@@ -173,6 +231,13 @@ public sealed record IncidentTrendResult(
     bool ReadOnly,
     IReadOnlyList<IncidentTrendSeries> Series,
     IReadOnlyList<IncidentGap> Gaps,
-    IncidentPrecision Precision);
+    IncidentPrecision Precision)
+{
+    public IReadOnlyList<IncidentTagProfile> TagProfiles { get; init; } = [];
+}
 
-public sealed record IncidentTrendSeries(int TagId, IReadOnlyList<IncidentSample> Samples);
+public sealed record IncidentTrendSeries(int TagId, IReadOnlyList<IncidentSample> Samples)
+{
+    /// <summary>该测点独立的采样画像（周期/抖动/缺口/过期/可信度）。</summary>
+    public IncidentTagProfile? Profile { get; init; }
+}

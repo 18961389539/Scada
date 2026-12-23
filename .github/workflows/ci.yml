@@ -148,10 +148,13 @@ jobs:
         run: |
           dotnet tool install --global dotnet-ef --version 10.0.13
           export PATH="$HOME/.dotnet/tools:$PATH"
+          # 构建与检查必须同一配置：dotnet ef 的 -c 是 --context 的短选项，配置只能用 --configuration；
+          # 写错会退回去找 bin/Debug 下的 deps.json，而这里只构建 Release。仓库级 SuppressTfmSupportBuildWarnings
+          # 已在 Directory.Build.props 设置，保证 dotnet ef 内部求值不会因 System.CodeDom 失败。
           dotnet build src/Scada.Data/Scada.Data.csproj -c Release --nologo
           failed=0
           for context in ConfigDbContext RuntimeDbContext HistoryDbContext; do
-            dotnet ef migrations has-pending-model-changes --project src/Scada.Data --startup-project src/Scada.Data --context "$context" -c Release --no-build || failed=1
+            dotnet ef migrations has-pending-model-changes --project src/Scada.Data --startup-project src/Scada.Data --context "$context" --configuration Release --no-build || failed=1
           done
           exit $failed
       - name: 汇总独立检查结果

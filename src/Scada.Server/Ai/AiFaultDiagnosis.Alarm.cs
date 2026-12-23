@@ -194,7 +194,7 @@ public static partial class AiFaultDiagnosis
                         (string.IsNullOrWhiteSpace(g.Action) ? "规则未配置参考动作。" : $"规则配置参考动作：{g.Action!.Trim()}。") +
                         "排序依据：出现次数降序。";
             b.Cause(cause, causeBasis, "low", [groupEv[g.Key]],
-                "未验证：原因文本与处置建议来自报警规则配置，不是经过现场验证的根本原因。");
+                "未验证：原因文本与处置建议来自报警规则配置，不是经过现场验证的根本原因。", g.Rule?.Key);
         }
 
         if (nonAnnunciated > 0)

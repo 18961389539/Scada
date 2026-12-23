@@ -87,6 +87,13 @@ public interface IRealtimeBus
         return EmptySubscription.Instance;
     }
 
+    // 具名订阅：诊断与丢包统计按名字区分各消费者；测试替身未实现时退化为匿名订阅。
+    IDisposable Subscribe(string name, out ChannelReader<TagValue> reader)
+    {
+        reader = Subscribe();
+        return EmptySubscription.Instance;
+    }
+
     IDisposable SubscribeHistory(out ChannelReader<TagValue> reader)
     {
         reader = SubscribeHistory();

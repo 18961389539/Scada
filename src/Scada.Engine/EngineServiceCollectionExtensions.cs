@@ -24,6 +24,7 @@ using Scada.Engine.Traceability;
 using Scada.Engine.Acquisition;
 using Scada.Engine.ActionTiming;
 using Scada.Engine.LineTakt;
+using Scada.Engine.OeeCost;
 
 namespace Scada.Engine;
 
@@ -47,6 +48,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddScadaIncidentReplay();
         services.AddScadaActionTiming();
         services.AddScadaLineTakt();
+        services.AddScadaOeeLossCost();
         services.AddScadaEngineHostedServices();
         return services;
     }
@@ -122,6 +124,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<IncidentRecorder>());
         services.AddHostedService(sp => sp.GetRequiredService<IncidentTriggerService>());
         services.AddHostedService(sp => sp.GetRequiredService<ActionTimingService>());
+        services.AddHostedService(sp => sp.GetRequiredService<OeeImprovementReportWorker>());
         return services;
     }
 }

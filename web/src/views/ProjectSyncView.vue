@@ -44,6 +44,7 @@
         <el-table-column prop="baselineKey" :label="$t('projectSync.baselineKey')" min-width="130" show-overflow-tooltip />
         <el-table-column :label="$t('projectSync.enabled')" width="90"><template #default="{ row }"><el-tag size="small" :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? $t('projectSync.enabledYes') : $t('projectSync.enabledNo') }}</el-tag></template></el-table-column>
         <el-table-column :label="$t('projectSync.appliedBaseline')" width="120"><template #default="{ row }">{{ row.appliedBaselineVersion ? `v${row.appliedBaselineVersion}` : '—' }}</template></el-table-column>
+        <el-table-column :label="$t('projectSync.publishState')" width="160"><template #default="{ row }"><el-tag size="small" :type="sitePublishTone(row.publishState)" data-test="sync-site-publish-state">{{ sitePublishText(row) }}</el-tag></template></el-table-column>
         <el-table-column :label="$t('projectSync.liveDigest')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="mono tiny">{{ shortSha(row.liveSha256) }}</span></template></el-table-column>
         <el-table-column :label="$t('projectSync.lockedFields')" min-width="160" show-overflow-tooltip><template #default="{ row }"><span class="tiny">{{ row.lockedFields.join(', ') || '—' }}</span></template></el-table-column>
         <el-table-column :label="$t('projectSync.actions')" width="210">
@@ -60,16 +61,17 @@
           <el-option v-for="s in sites" :key="s.siteId" :value="s.siteId" :label="`${s.siteId} · ${s.name}`" />
         </el-select>
         <el-button type="primary" :loading="busy" :disabled="!selectedSiteId" data-test="sync-plan-preview" @click="previewPlan">{{ $t('projectSync.preview') }}</el-button>
-        <el-button :loading="busy" :disabled="!plan" data-test="sync-plan-publish" @click="publishPlan">{{ $t('projectSync.publish') }}</el-button>
+        <el-button :loading="busy" :disabled="!canPublish" data-test="sync-plan-publish" @click="publishPlan">{{ $t('projectSync.publish') }}</el-button>
       </div>
-      <el-alert v-if="publishResult" :title="publishResult.receipt.status === 'published' ? $t('projectSync.publishDone', [publishResult.receipt.receiptId, publishResult.receipt.baselineVersion]) : $t('projectSync.publishFailed', [publishResult.receipt.receiptId])" :type="publishResult.receipt.status === 'published' ? 'success' : 'error'" :closable="false" show-icon class="block-gap" data-test="sync-publish-result">
+      <el-alert v-if="publishResult" :title="publishResultTitle()" :type="publishResultTone()" :closable="false" show-icon class="block-gap" data-test="sync-publish-result">
         <template #default><span v-if="publishResult.receipt.error" class="tiny">{{ publishResult.receipt.error }}</span></template>
       </el-alert>
       <template v-if="plan">
         <el-alert :title="plan.ready ? $t('projectSync.planReady') : $t('projectSync.planNotReady')" :type="plan.ready ? 'success' : 'error'" :closable="false" show-icon data-test="sync-plan-ready" />
         <div class="plan-meta">
           <el-tag size="small" type="info">{{ $t('projectSync.planBaseline', [plan.baselineVersion, shortSha(plan.baselineSha256)]) }}</el-tag>
-          <el-tag size="small" :type="plan.status === 'published' ? 'success' : plan.status === 'failed' ? 'danger' : 'warning'">{{ plan.status }}</el-tag>
+          <el-tag size="small" :type="planTone(plan.status)">{{ plan.status }}</el-tag>
+          <el-tag v-if="plan.lockedFields.length" size="small" type="info">{{ $t('projectSync.planLocks', [plan.lockedFields.join(', ')]) }}</el-tag>
           <el-tag v-if="plan.rollbackBaselineVersion" size="small" type="warning">{{ $t('projectSync.rollbackVersion', [plan.rollbackBaselineVersion]) }}</el-tag>
           <span v-else class="tiny muted">{{ $t('projectSync.rollbackSnapshot', [shortSha(plan.rollbackSnapshotSha256)]) }}</span>
           <span class="tiny muted" data-test="sync-plan-summary">{{ $t('projectSync.planSummary', [plan.summary.totalRows, plan.summary.masterUpdated, plan.summary.added, plan.summary.locked, plan.summary.conflicts, plan.summary.siteKept]) }}</span>
@@ -114,12 +116,16 @@
       <el-table :data="receipts" size="small" max-height="260" :empty-text="$t('projectSync.emptyReceipts')" data-test="sync-receipts">
         <el-table-column prop="receiptId" :label="$t('projectSync.receiptId')" width="110" />
         <el-table-column :label="$t('projectSync.baseline')" width="80"><template #default="{ row }">v{{ row.baselineVersion }}</template></el-table-column>
-        <el-table-column :label="$t('projectSync.status')" width="100"><template #default="{ row }"><el-tag size="small" :type="row.status === 'published' ? 'success' : 'danger'">{{ row.status }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('projectSync.status')" width="120"><template #default="{ row }"><el-tag size="small" :type="receiptTone(row.status)">{{ row.status }}</el-tag></template></el-table-column>
         <el-table-column :label="$t('projectSync.baselineAdvanced')" width="110"><template #default="{ row }">{{ row.baselineAdvanced ? $t('projectSync.yes') : $t('projectSync.no') }}</template></el-table-column>
         <el-table-column :label="$t('projectSync.targetDigest')" min-width="150" show-overflow-tooltip><template #default="{ row }"><span class="mono tiny">{{ shortSha(row.targetSha256) }}</span></template></el-table-column>
         <el-table-column prop="error" :label="$t('projectSync.error')" min-width="180" show-overflow-tooltip />
         <el-table-column :label="$t('projectSync.publishedAt')" min-width="160"><template #default="{ row }"><span class="tiny">{{ formatTime(row.publishedTs) }} · {{ row.publishedBy }}</span></template></el-table-column>
-        <el-table-column :label="$t('projectSync.actions')" width="110"><template #default="{ row }"><el-button link type="primary" size="small" data-test="sync-receipt-download" @click="downloadReceipt(row)">{{ $t('projectSync.downloadPackage') }}</el-button></template></el-table-column>
+        <el-table-column :label="$t('projectSync.appliedAt')" min-width="160"><template #default="{ row }"><span class="tiny" data-test="sync-receipt-applied">{{ row.appliedTs ? `${formatTime(row.appliedTs)} · ${row.appliedBy ?? '—'}` : '—' }}</span></template></el-table-column>
+        <el-table-column :label="$t('projectSync.actions')" width="200"><template #default="{ row }">
+          <el-button link type="primary" size="small" data-test="sync-receipt-download" @click="downloadReceipt(row)">{{ $t('projectSync.downloadPackage') }}</el-button>
+          <el-button v-if="canConfirmReceipt(row)" link type="success" size="small" data-test="sync-receipt-apply" @click="openApplyDialog(row)">{{ $t('projectSync.confirmApply') }}</el-button>
+        </template></el-table-column>
       </el-table>
     </div>
 
@@ -136,6 +142,21 @@
       <template #footer>
         <el-button @click="siteDialog = false">{{ $t('projectSync.cancel') }}</el-button>
         <el-button type="primary" :loading="busy" data-test="sync-edit-save" @click="saveSiteSettings">{{ $t('projectSync.save') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="applyDialog" :title="$t('projectSync.applyDialogTitle', [applyReceipt?.receiptId ?? ''])" width="560px">
+      <el-form label-width="130px">
+        <el-form-item :label="$t('projectSync.receiptId')"><span class="mono">{{ applyReceipt?.receiptId }}</span></el-form-item>
+        <el-form-item :label="$t('projectSync.baseline')"><span>v{{ applyReceipt?.baselineVersion }}</span></el-form-item>
+        <el-form-item :label="$t('projectSync.targetDigest')"><span class="mono tiny">{{ applyReceipt?.targetSha256 }}</span></el-form-item>
+        <el-form-item :label="$t('projectSync.applySuccess')"><el-switch v-model="applySuccess" data-test="sync-apply-success" /></el-form-item>
+        <el-form-item v-if="!applySuccess" :label="$t('projectSync.error')"><el-input v-model="applyError" type="textarea" :rows="2" maxlength="500" data-test="sync-apply-error" /></el-form-item>
+        <el-form-item :label="$t('projectSync.appliedBy')"><el-input v-model="applyBy" maxlength="100" data-test="sync-apply-by" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="applyDialog = false">{{ $t('projectSync.cancel') }}</el-button>
+        <el-button type="primary" :loading="busy" data-test="sync-apply-submit" @click="submitApplyReceipt">{{ $t('projectSync.submitApply') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -170,8 +191,14 @@ const editSite = ref<ProjectSyncSite | null>(null)
 const editEnabled = ref(true)
 const editLocks = ref('')
 const editSnapshot = ref<unknown>(null)
+const applyDialog = ref(false)
+const applyReceipt = ref<ProjectSyncReceipt | null>(null)
+const applySuccess = ref(true)
+const applyError = ref('')
+const applyBy = ref('')
 
 const baselineKeys = computed(() => [...new Set(baselines.value.map(x => x.baselineKey))])
+const canPublish = computed(() => !!plan.value && !['awaiting-apply', 'applied', 'superseded'].includes(plan.value.status))
 const shortSha = (sha: string): string => (sha ? `${sha.slice(0, 12)}…` : '—')
 const outcomeKeys: Record<string, string> = {
   'master-updated': 'projectSync.outcomeMasterUpdated',
@@ -193,6 +220,23 @@ const outcomeText = (row: ProjectSyncChangeRow): string => {
 }
 const outcomeTone = (outcome: string): string => outcomeTones[outcome] ?? 'info'
 const riskTone = (level: string): string => (level === 'high' ? 'danger' : level === 'medium' ? 'warning' : level === 'low' ? 'info' : 'success')
+const planTone = (status: string): string => status === 'applied' ? 'success' : ['failed', 'invalidated', 'apply-failed'].includes(status) ? 'danger' : ['awaiting-apply', 'previewed'].includes(status) ? 'warning' : 'info'
+const receiptTone = (status: string): string => status === 'applied' ? 'success' : status === 'awaiting-apply' ? 'warning' : ['failed', 'apply-failed'].includes(status) ? 'danger' : 'info'
+const sitePublishTone = (state: string): string => state === 'awaiting-apply' ? 'warning' : state === 'apply-failed' ? 'danger' : 'info'
+const sitePublishText = (row: ProjectSyncSite): string => {
+  if (row.publishState === 'awaiting-apply') return tr('projectSync.publishAwaiting', [row.pendingBaselineVersion ?? ''])
+  if (row.publishState === 'apply-failed') return tr('projectSync.publishApplyFailed')
+  return tr('projectSync.publishIdle')
+}
+const canConfirmReceipt = (row: ProjectSyncReceipt): boolean => row.status === 'awaiting-apply' || row.status === 'apply-failed'
+const publishResultTone = (): string => ['awaiting-apply', 'applied'].includes(publishResult.value?.receipt.status ?? '') ? 'success' : 'error'
+const publishResultTitle = (): string => {
+  const receipt = publishResult.value?.receipt
+  if (!receipt) return ''
+  if (receipt.status === 'awaiting-apply') return tr('projectSync.packageReady', [receipt.receiptId, receipt.baselineVersion])
+  if (receipt.status === 'failed') return tr('projectSync.publishFailed', [receipt.receiptId])
+  return receipt.status
+}
 
 function message(err: unknown, fallbackKey: string): string {
   return errorMessage(err, tr(fallbackKey))
@@ -307,6 +351,9 @@ async function saveSiteSettings(): Promise<void> {
     ElMessage.success(tr('projectSync.siteSaved'))
     siteDialog.value = false
     await refreshAll()
+    if (plan.value) {
+      try { plan.value = await projectSyncApi.getPlan(plan.value.planId) } catch { plan.value = null }
+    }
   } catch (err) {
     ElMessage.error(message(err, 'projectSync.siteSaveFailed'))
   } finally {
@@ -338,10 +385,47 @@ async function publishPlan(): Promise<void> {
     const updated = await projectSyncApi.getPlan(plan.value.planId)
     plan.value = updated
     await refreshAll()
-    if (publishResult.value.receipt.status === 'published') ElMessage.success(tr('projectSync.publishSuccess'))
+    if (publishResult.value.receipt.status === 'awaiting-apply') ElMessage.success(tr('projectSync.packageReadyToast', [publishResult.value.receipt.receiptId]))
     else ElMessage.warning(tr('projectSync.publishRejected'))
   } catch (err) {
     ElMessage.error(message(err, 'projectSync.publishFailedMessage'))
+  } finally {
+    busy.value = false
+  }
+}
+
+function openApplyDialog(row: ProjectSyncReceipt): void {
+  applyReceipt.value = row
+  applySuccess.value = true
+  applyError.value = ''
+  applyBy.value = ''
+  applyDialog.value = true
+}
+
+async function submitApplyReceipt(): Promise<void> {
+  const row = applyReceipt.value
+  if (!row || busy.value) return
+  busy.value = true
+  try {
+    const result = await projectSyncApi.applyReceipt(row.receiptId, {
+      receiptId: row.receiptId,
+      siteId: row.siteId,
+      baselineVersion: row.baselineVersion,
+      targetSha256: applySuccess.value ? row.targetSha256 : undefined,
+      success: applySuccess.value,
+      error: applySuccess.value ? undefined : (applyError.value.trim() || undefined),
+      appliedBy: applyBy.value.trim() || undefined
+    })
+    applyDialog.value = false
+    if (result.duplicate) ElMessage.info(tr('projectSync.applyDuplicate'))
+    else if (result.receipt.status === 'applied') ElMessage.success(tr('projectSync.applyConfirmed', [row.baselineVersion]))
+    else ElMessage.warning(tr('projectSync.applyFailedToast'))
+    if (plan.value && plan.value.planId === row.planId) {
+      try { plan.value = await projectSyncApi.getPlan(plan.value.planId) } catch { plan.value = null }
+    }
+    await refreshAll()
+  } catch (err) {
+    ElMessage.error(message(err, 'projectSync.applySubmitFailed'))
   } finally {
     busy.value = false
   }

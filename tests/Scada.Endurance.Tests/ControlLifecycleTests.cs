@@ -72,7 +72,8 @@ public sealed class ControlLifecycleTests
 
             await EnduranceWait.UntilAsync(
                 () => fx.Momentary.ListOpen().Count == 0 && fx.Momentary.GetReleaseDiagnostics().PendingTags == 0
-                    && fx.Momentary.GetReleaseDiagnostics().RunningNormal == 0,
+                    && fx.Momentary.GetReleaseDiagnostics().RunningNormal == 0
+                    && fx.CountLeaseRowsAsync().GetAwaiter().GetResult() == 0,
                 TimeSpan.FromSeconds(10), "等待全部租约收口", monitor);
             await EnduranceWait.UntilAsync(
                 () => fx.Momentary.GetReleaseDiagnostics().Metrics.Succeeded >= total,
@@ -260,6 +261,9 @@ public sealed class ControlLifecycleTests
                 () => fx.Collector.ReleaseWritesForTag(tag.Id).Any(x => x.CompletedTs > 0 && x.Success),
                 TimeSpan.FromSeconds(5), "重启恢复租约在通信恢复后未释放成功", monitor);
             await EnduranceWait.UntilAsync(() => fx.Momentary.ListOpen().Count == 0, TimeSpan.FromSeconds(4), "重启恢复租约未收口", monitor);
+            // 活动租约先移出内存、随后异步删除数据库行（删除失败会转后台重试），收口要以持久化记录真正清零为准。
+            await EnduranceWait.UntilAsync(() => fx.CountLeaseRowsAsync().GetAwaiter().GetResult() == 0,
+                TimeSpan.FromSeconds(4), "重启恢复租约的持久化记录未清理", monitor);
             var rows = await fx.CountLeaseRowsAsync();
 
             var releaseWrites = fx.Collector.ReleaseWritesForTag(tag.Id).Where(x => x.CompletedTs > 0).ToArray();

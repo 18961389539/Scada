@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -36,12 +37,26 @@ public static class IncidentReportBuilder
         sb.AppendLine("## 2. 时间精度与缺失数据声明");
         sb.AppendLine();
         sb.AppendLine($"- 时间戳来源：`{m.Precision.TimestampSource}`；是否插值：`{m.Precision.Interpolated}`。");
-        sb.AppendLine($"- 实际相邻采样间隔：最小 {m.Precision.ActualMinIntervalMs?.ToString() ?? "未知"} ms，中位 {m.Precision.ActualMedianIntervalMs?.ToString() ?? "未知"} ms，最大 {m.Precision.ActualMaxIntervalMs?.ToString() ?? "未知"} ms；标称间隔 {m.Precision.NominalSampleIntervalMs?.ToString() ?? "未知"} ms。");
+        sb.AppendLine($"- 全局合并时间轴精度：最小 {m.Precision.ActualMinIntervalMs?.ToString() ?? "未知"} ms，中位 {m.Precision.ActualMedianIntervalMs?.ToString() ?? "未知"} ms，最大 {m.Precision.ActualMaxIntervalMs?.ToString() ?? "未知"} ms；标称间隔 {m.Precision.NominalSampleIntervalMs?.ToString() ?? "未知"} ms。");
         sb.AppendLine($"- {m.Precision.Note}");
+        sb.AppendLine();
+        sb.AppendLine("### 逐测点采样周期、缺口与可信度");
+        if (m.TagProfiles.Count == 0)
+            sb.AppendLine("- 本故障包未记录逐测点采样画像（旧版本故障包），回放时按各测点实际采样间隔现算。");
+        else
+        {
+            sb.AppendLine("| 测点 | 配置周期(ms) | 实际周期(ms) | 最大间隔(ms) | 抖动(ms) | 缺口(段) | 估算缺失(点) | 过期状态 | 可信度 | 说明 |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|");
+            foreach (var p in m.TagProfiles)
+            {
+                var reasons = p.CredibilityReasons is { Count: > 0 } ? string.Join("；", p.CredibilityReasons) : "—";
+                sb.AppendLine($"| #{p.TagId} | {p.ConfiguredPeriodMs?.ToString() ?? "未记录"} | {p.ActualPeriodMs?.ToString() ?? "未知"} | {p.ActualMaxIntervalMs?.ToString() ?? "未知"} | {p.SamplingJitterMs?.ToString() ?? "未知"} | {p.GapCount} | {p.EstimatedMissingSamples} | {p.StaleState} | {p.CredibilityScore.ToString("0.000", CultureInfo.InvariantCulture)}（{p.CredibilityGrade}） | {Escape(reasons)} |");
+            }
+        }
         sb.AppendLine($"- 显式缺口 {m.Gaps.Count} 段：");
         if (m.Gaps.Count == 0) sb.AppendLine("  - 无已识别缺口（不代表采样必然无丢失，请结合数据源状态核对）。");
         foreach (var g in m.Gaps.Take(50))
-            sb.AppendLine($"  - `{Utc(g.FromTs)}` ～ `{Utc(g.ToTs)}` · `{g.Reason}` · {g.Detail ?? ""}");
+            sb.AppendLine($"  - `{Utc(g.FromTs)}` ～ `{Utc(g.ToTs)}` · `{g.Reason}` · {(g.TagId is int gapTag ? $"测点 #{gapTag} · " : "全局 · ")}{g.Detail ?? ""}");
         foreach (var s in m.SourceStatus.Where(x => !x.Available))
             sb.AppendLine($"- 数据源不可用：`{s.Source}` — {s.Error}");
         sb.AppendLine();
@@ -54,6 +69,16 @@ public static class IncidentReportBuilder
         {
             var a = alarms[i];
             sb.AppendLine($"{i + 1}. `{Utc(a.Ts)}` — {a.Title} {a.Detail}");
+        }
+        if (m.MergedTriggers.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("### 触发合并记录（冷却窗口内并入本次故障包）");
+            foreach (var merged in m.MergedTriggers)
+            {
+                var eventId = merged.AlarmEventId?.ToString() ?? merged.DowntimeEventId?.ToString() ?? "—";
+                sb.AppendLine($"- `{Utc(merged.TriggerTs)}` [{merged.Kind}] {merged.Reason} — 事件 #{eventId}，未单独生成故障包");
+            }
         }
         sb.AppendLine();
 
@@ -212,7 +237,7 @@ svg{width:100%;height:220px;background:#101822;border:1px solid var(--line);bord
 <div id="tab-frame">
 <h2 id="frameTime"></h2><div id="precision" style="color:var(--dim);margin-bottom:8px"></div>
 <div id="gaps"></div>
-<table><thead><tr><th>测点</th><th>值</th><th>质量</th><th>采样时间</th><th>状态</th></tr></thead><tbody id="frameRows"></tbody></table>
+<table><thead><tr><th>测点</th><th>值</th><th>质量</th><th>采样时间</th><th>采样周期</th><th>过期阈值</th><th>可信度</th><th>状态</th></tr></thead><tbody id="frameRows"></tbody></table>
 </div>
 <div id="tab-trend" style="display:none"><h2>多测点同步趋势（原始采样，未插值）</h2><div id="trendControls"></div><svg id="trendSvg" viewBox="0 0 900 220"></svg><div id="trendNote" style="color:var(--dim)"></div></div>
 <div id="tab-report" style="display:none"><pre id="reportText"></pre></div>
@@ -230,7 +255,7 @@ svg{width:100%;height:220px;background:#101822;border:1px solid var(--line);bord
 <script id="incident-data" type="application/json">__INCIDENT_PAYLOAD__</script>
 <script>
 const D=JSON.parse(document.getElementById('incident-data').textContent);
-const M=D.manifest,S=D.samples,T=D.timeline,E=D.engineering;
+const M=D.manifest,S=D.samples,T=D.timeline,E=D.engineering,P=Object.fromEntries((M.TagProfiles||[]).map(p=>[p.TagId,p]));
 const times=[...new Set(S.map(s=>s.Ts))].sort((a,b)=>a-b);
 const tagIds=[...new Set(S.map(s=>s.TagId))].sort((a,b)=>a-b);
 let cur=M.Trigger.TriggerTs, playing=false, timer=null, lastTick=0, speed=1;
@@ -239,19 +264,22 @@ const qName=q=>({0:'Good',1:'Bad',2:'CommFailure',3:'Uncertain'}[q]??String(q));
 document.getElementById('title').textContent='故障现场回放 · '+M.Id;
 document.getElementById('meta').textContent='窗口 '+fmt(M.WindowFromTs)+' ~ '+fmt(M.WindowToTs)+' · 样本 '+M.SampleCount+' 条 · 缺口 '+M.Gaps.length+' 段';
 const seek=document.getElementById('seek');seek.min=M.WindowFromTs;seek.max=M.WindowToTs;seek.value=cur;
-document.getElementById('precision').textContent='时间精度：'+M.Precision.TimestampSource+'｜插值：'+M.Precision.Interpolated+'｜实际间隔(中位) '+(M.Precision.ActualMedianIntervalMs??'未知')+'ms｜'+M.Precision.Note;
+document.getElementById('precision').textContent='时间精度：'+M.Precision.TimestampSource+'｜插值：'+M.Precision.Interpolated+'｜全局合并时间轴间隔(中位) '+(M.Precision.ActualMedianIntervalMs??'未知')+'ms｜逐测点周期/缺口/过期阈值/可信度见下表｜'+M.Precision.Note;
 const eng=document.getElementById('engineering');
 eng.innerHTML='';for(const [k,v] of [['产品版本',E.ProductVersion],['站点',E.SiteName],['配置版本',E.ConfigVersionId??'—'],['配置哈希',E.ConfigContentSha256??'—'],['配置时间',E.ConfigVersionTs?fmt(E.ConfigVersionTs):'—'],['画面版本',(E.Screens||[]).map(x=>x.Name+' r'+x.Revision).join(', ')||'—'],['配方',(E.Recipes||[]).map(x=>x.Name+' v'+x.Version+': '+Object.entries(x.Parameters||{}).map(([k,v])=>k+'='+v).join(', ')).join('；')||'—'],['样本SHA-256',M.SamplesSha256]]){const a=document.createElement('span');a.textContent=k;const b=document.createElement('span');b.textContent=v;eng.append(a,b);}
 function render(){
   seek.value=cur;
   document.getElementById('frameTime').textContent='回放时刻（原始采样时间） '+fmt(cur);
   document.getElementById('pos').textContent=fmt(cur)+' · '+(tagIds.length)+' 测点';
-  const stale=Math.max(1,M.Precision.ActualMedianIntervalMs||1000)*3;
   const rows=tagIds.map(id=>{
+    const prof=P[id]||{};
     const arr=S.filter(s=>s.TagId===id&&s.Ts<=cur);
     const s=arr.length?arr[arr.length-1]:null;
+    const stale=prof.StaleAfterMs??Math.max(1,(prof.ConfiguredPeriodMs||prof.ActualPeriodMs||M.Precision.ActualMedianIntervalMs||1000)*3);
     const state=!s?'missing':(cur-s.Ts>stale?'stale':'observed');
-    return `<tr><td>#${id}</td><td>${s?(s.Text??s.Value):'—'}</td><td>${s?qName(s.Quality):'—'}</td><td>${s?fmt(s.Ts):'—'}</td><td class="tag-${state}">${state}</td></tr>`;
+    const period=(prof.ConfiguredPeriodMs??'—')+' / '+(prof.ActualPeriodMs??'—')+'ms';
+    const cred=prof.CredibilityScore!==undefined?(prof.CredibilityScore+' ('+(prof.CredibilityGrade||'—')+')'):'—';
+    return `<tr><td>#${id}</td><td>${s?(s.Text??s.Value):'—'}</td><td>${s?qName(s.Quality):'—'}</td><td>${s?fmt(s.Ts):'—'}</td><td>${period}</td><td>${stale}ms</td><td>${cred}</td><td class="tag-${state}">${state}</td></tr>`;
   }).join('');
   document.getElementById('frameRows').innerHTML=rows;
   const active=M.Gaps.filter(g=>g.FromTs<=cur&&g.ToTs>=cur);
