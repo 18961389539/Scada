@@ -67,6 +67,7 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/configuration-planes.md](docs/configuration-planes.md) | 部署平面 / 厂级组态 / 运行时三层配置 |
 | [docs/high-availability.md](docs/high-availability.md) | 主备高可用：密钥、报警、在途控制与历史对齐 |
 | [docs/history-capacity.md](docs/history-capacity.md) | 历史库容量规划与保留策略 |
+| [docs/production-loss-cost.md](docs/production-loss-cost.md) | 生产损失金额自动分析：成本口径、收益对比、维修恢复与月度改善报告 |
 | [docs/quality/migration-baseline.md](docs/quality/migration-baseline.md) | 迁移链基线与 squash 操作说明 |
 | [docs/quality/operator-diagnostics.md](docs/quality/operator-diagnostics.md) | 运维诊断手册 |
 | [docs/quality/baseline-2026-12.md](docs/quality/baseline-2026-12.md) | 2026-12 构建/测试基线快照 |

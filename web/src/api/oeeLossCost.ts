@@ -309,7 +309,7 @@ export interface ImprovementReportRecord {
   projects: ImprovementEvaluation[]
   mostValuableProject?: ImprovementEvaluation | null
   repairRecoveries: RepairRecoveryRow[]
-  recommendations: ImprovementRecommendation[]
+  recommendations: LossCostRecommendation[]
   gaps: LossCostGap[]
   markdown: string
 }
