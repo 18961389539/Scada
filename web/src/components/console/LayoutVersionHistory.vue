@@ -113,7 +113,13 @@
               </el-select>
             </WorkbenchTooltip>
           </div>
-          <p class="help" data-test="layout-comparison-summary">{{ mode === 'history' && compareTarget === 'draft' ? $t('layoutLifecycle.diffDraftToVersion', [selectedRevision]) : $t('layoutLifecycle.diffPublishedToCandidate', [draft.publishedRevision ?? '—', mode === 'publish' ? $t('layoutLifecycle.draft') : `V${selectedRevision}`]) }}</p>
+          <p class="help" data-test="layout-comparison-summary">
+            {{
+              mode === 'history' && compareTarget === 'draft'
+                ? $t('layoutLifecycle.diffDraftToVersion', [selectedRevision])
+                : $t('layoutLifecycle.diffPublishedToCandidate', [draft.publishedRevision ?? '—', mode === 'publish' ? $t('layoutLifecycle.draft') : `V${selectedRevision}`])
+            }}
+          </p>
           <p v-if="!differences.length" class="help" data-test="layout-no-differences">{{ $t('layoutLifecycle.noDifferences') }}</p>
           <ul v-if="comparison.summary.length" class="diff-summary" data-test="layout-diff-summary"><li v-for="item in comparison.summary" :key="item">{{ item }}</li></ul>
           <div v-if="differences.length" class="diff-scroll">

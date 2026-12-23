@@ -467,7 +467,9 @@
     <el-table :data="settlementRows" size="small" :empty-text="$t('shiftSettlement.empty')" data-test="calc-job-settlement-table">
       <el-table-column prop="shiftKey" :label="$t('shiftSettlement.shiftKey')" width="150" />
       <el-table-column :label="$t('shiftSettlement.window')" width="190"><template #default="{ row }">{{ formatTime(row.fromTs) }}<br>{{ formatTime(row.toTs) }}</template></el-table-column>
-      <el-table-column :label="$t('shiftSettlement.pinned')" min-width="190" show-overflow-tooltip><template #default="{ row }">{{ row.timeZoneId }} · {{ $t('shiftSettlement.calendar') }} v{{ row.calendarVersion }} · {{ $t('shiftSettlement.formulaVersion') }} v{{ row.formulaVersion }}</template></el-table-column>
+      <el-table-column :label="$t('shiftSettlement.pinned')" min-width="190" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.timeZoneId }} · {{ $t('shiftSettlement.calendar') }} v{{ row.calendarVersion }} · {{ $t('shiftSettlement.formulaVersion') }} v{{ row.formulaVersion }}</template>
+      </el-table-column>
       <el-table-column :label="$t('shiftSettlement.values')" min-width="170" show-overflow-tooltip><template #default="{ row }"><span v-for="(v, k) in parseValues(row.valuesJson)" :key="k"><code>{{ k }}</code>={{ formatValue(v) }} </span></template></el-table-column>
       <el-table-column :label="$t('shiftSettlement.settledAt')" width="160"><template #default="{ row }">{{ formatTime(row.settledAtTs) }}</template></el-table-column>
       <el-table-column width="210"><template #default="{ row }">
@@ -476,7 +478,10 @@
       </template></el-table-column>
     </el-table>
     <template v-if="settlementRecompute">
-      <div class="compare-title">{{ $t('shiftSettlement.differenceTitle') }} · <el-tag :type="settlementRecompute.consistent ? 'success' : 'danger'" size="small" data-test="calc-job-recompute-state">{{ settlementRecompute.consistent ? $t('shiftSettlement.consistent') : $t('shiftSettlement.inconsistent') }}</el-tag></div>
+      <div class="compare-title">
+        {{ $t('shiftSettlement.differenceTitle') }} ·
+        <el-tag :type="settlementRecompute.consistent ? 'success' : 'danger'" size="small" data-test="calc-job-recompute-state">{{ settlementRecompute.consistent ? $t('shiftSettlement.consistent') : $t('shiftSettlement.inconsistent') }}</el-tag>
+      </div>
       <p class="tiny" data-test="calc-job-recompute-summary">{{ settlementRecompute.summary }}</p>
       <p class="tiny muted">
         {{ $t('shiftSettlement.windowMatches') }}: {{ settlementRecompute.windowMatches ? '✓' : '✗' }} ·

@@ -161,7 +161,9 @@
           <dt>{{ $t('hmiVersioning.stationVersion') }}</dt>
           <dd>
             <el-tag size="small" :type="stationVersionType(row)" :title="stationVersionTitle(row)" :data-test="`station-version-${row.name}`">{{ stationVersionLabel(row) }}</el-tag>
-            <span v-if="row.expectedLayoutRevision != null || row.loadedLayoutRevision != null" class="tiny"> · {{ $t('hmiVersioning.expectedLoadedShort', [row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—', row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—']) }}</span>
+            <span v-if="row.expectedLayoutRevision != null || row.loadedLayoutRevision != null" class="tiny">
+              · {{ $t('hmiVersioning.expectedLoadedShort', [row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—', row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—']) }}
+            </span>
           </dd>
           <dt>{{ $t('layoutsView.control') }}</dt>
           <dd>
@@ -179,7 +181,8 @@
     </div>
     <el-table v-else :data="stations" size="small" data-test="stations" :empty-text="(stationsError || loadError) && !stations.length ? (stationsError || loadError) : $t('layoutsView.noWorkstationsRegisteredYet')">
       <el-table-column :label="$t('layoutsView.name')" min-width="140" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.name }} <el-tag v-if="isLocalWorkstation(row)" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag> <el-tag size="small" :type="row.online ? 'success' : 'info'" data-test="station-online">{{ $t(row.online ? 'layoutCatalog.online' : 'layoutCatalog.offline') }}</el-tag>
+        <template #default="{ row }">{{ row.name }} <el-tag v-if="isLocalWorkstation(row)" size="small" type="info">{{ $t('layoutImprovements.thisStation') }}</el-tag> <el-tag
+          size="small" :type="row.online ? 'success' : 'info'" data-test="station-online">{{ $t(row.online ? 'layoutCatalog.online' : 'layoutCatalog.offline') }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="description" :label="$t('layoutsView.description')" min-width="160" show-overflow-tooltip />
@@ -187,7 +190,8 @@
       <el-table-column :label="$t('hmiVersioning.stationVersion')" min-width="170" show-overflow-tooltip>
         <template #default="{ row }">
           <el-tag size="small" :type="stationVersionType(row)" :title="stationVersionTitle(row)" :data-test="`station-version-${row.name}`">{{ stationVersionLabel(row) }}</el-tag>
-          <span v-if="row.expectedLayoutRevision != null || row.loadedLayoutRevision != null" class="tiny station-version-meta">{{ $t('hmiVersioning.expectedLoadedShort', [row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—', row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—']) }}</span>
+          <span v-if="row.expectedLayoutRevision != null || row.loadedLayoutRevision != null"
+            class="tiny station-version-meta">{{ $t('hmiVersioning.expectedLoadedShort', [row.expectedLayoutRevision != null ? `V${row.expectedLayoutRevision}` : '—', row.loadedLayoutRevision != null ? `V${row.loadedLayoutRevision}` : '—']) }}</span>
         </template>
       </el-table-column>
       <el-table-column :label="$t('layoutsView.control')" width="90" show-overflow-tooltip>

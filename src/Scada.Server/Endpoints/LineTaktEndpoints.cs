@@ -101,14 +101,14 @@ public static class LineTaktEndpoints
             .MarkConfigurationWrite()
             .WithSummary("Save station topology and standard takt definitions (configuration only, never writes to PLC)");
 
-        group.MapGet("/example", () => Results.Ok(new
-        {
-            Definitions = LineTaktConfigStore.Example(),
-            Samples = LineTaktConfigStore.ExampleSamples(),
-            Source = "demo-synthetic",
-            Note = "演示拓扑与合成节拍样本，非现场实测；仅用于界面与算法演示。",
-            ReadOnly = true
-        })).ProducesProblems()
+        group.MapGet("/example", () => Results.Ok(new LineTaktExampleResponse(
+            LineTaktConfigStore.Example(),
+            LineTaktConfigStore.ExampleSamples(),
+            "demo-synthetic",
+            "演示拓扑与合成节拍样本，非现场实测；仅用于界面与算法演示。",
+            true)))
+            .Produces<LineTaktExampleResponse>()
+            .ProducesProblems()
             .MarkReadOnlyQuery()
             .WithSummary("Get a synthetic 5-station example topology and demo samples (read-only)");
 

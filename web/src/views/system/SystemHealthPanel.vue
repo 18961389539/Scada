@@ -52,7 +52,9 @@
             {{ $t('systemView.notificationCounts', [health.alarmNotifications?.failed ?? 0, health.alarmNotifications?.pending ?? 0, health.alarmNotifications?.finalFailed ?? 0, health.alarmNotifications?.dropped ?? 0]) }}
             <router-link class="notif-link" to="/config/notifications?tab=failed">{{ $t('systemView.notificationFailedLink') }}</router-link>
           </div>
-          <div v-if="health.alarmWebhook" class="sub">{{ $t('systemView.webhookCounts', [health.alarmWebhook.enabled ? $t('systemView.webhookOn') : $t('systemView.webhookOff'), health.alarmWebhook.sent, health.alarmWebhook.failed, health.alarmWebhook.suppressed, health.alarmWebhook.dropped]) }}</div>
+          <div v-if="health.alarmWebhook" class="sub">
+            {{ $t('systemView.webhookCounts', [health.alarmWebhook.enabled ? $t('systemView.webhookOn') : $t('systemView.webhookOff'), health.alarmWebhook.sent, health.alarmWebhook.failed, health.alarmWebhook.suppressed, health.alarmWebhook.dropped]) }}
+          </div>
           <div v-if="health.alarmNotifications?.lastError || health.alarmWebhook?.lastError" class="sub bad">{{ health.alarmNotifications?.lastError || health.alarmWebhook?.lastError }}</div>
         </div>
       </div>
@@ -96,7 +98,9 @@
               <template #default="{ row }">{{ (row.fileBytes / 1048576).toFixed(1) }} MB</template>
             </el-table-column>
           </el-table>
-          <p v-if="health.spaceReclaim.lastRuns.length" class="muted">{{ $t('systemView.spaceReclaimLast', [health.spaceReclaim.lastRuns[0].action, health.spaceReclaim.lastRuns[0].ok ? $t('systemView.spaceReclaimOk') : (health.spaceReclaim.lastRuns[0].reason || $t('systemView.spaceReclaimFail')), health.spaceReclaim.lastRuns[0].ts]) }}</p>
+          <p v-if="health.spaceReclaim.lastRuns.length" class="muted">
+            {{ $t('systemView.spaceReclaimLast', [health.spaceReclaim.lastRuns[0].action, health.spaceReclaim.lastRuns[0].ok ? $t('systemView.spaceReclaimOk') : (health.spaceReclaim.lastRuns[0].reason || $t('systemView.spaceReclaimFail')), health.spaceReclaim.lastRuns[0].ts]) }}
+          </p>
         </div>
 
         <div v-if="canSystem" class="subpanel" data-test="aggregate-rebuild">

@@ -357,8 +357,8 @@ public static class CommissioningExport
             var issueText = $"问题 {issues.Total} 个（待处理 {issues.Open}，已整改待复验 {issues.Rectified}，复验通过 {issues.Verified}，复验未通过 {issues.Reopened}，已关闭 {issues.Closed}）  FAT/SAT 关联：{acceptanceText}";
             canvas.DrawText(issueText, margin, y + 64, SKTextAlign.Left, subFont, ink);
             y += 78;
-            var catXs = new[] { margin, margin + 90, margin + 140, margin + 180, margin + 220, margin + 260, margin + 300, margin + 350, margin + 410 };
-            var catWidths = new[] { 90f, 50f, 40f, 40f, 40f, 40f, 40f, 50f, 60f, width - margin - catXs[8] - 60 };
+            var catXs = new[] { margin, margin + 90, margin + 140, margin + 180, margin + 220, margin + 260, margin + 300, margin + 350, margin + 410, margin + 470 };
+            var catWidths = new[] { 90f, 50f, 40f, 40f, 40f, 40f, 40f, 50f, 60f, width - margin - catXs[9] };
             DrawRow(catXs, catWidths, ["检查大类", "检查项", "通过", "失败", "警告", "未验证", "未开始", "无法检查", "已豁免", "自动分析内容"], 13, 3, boldFont, headerFill, bold: true);
             foreach (var category in report.Categories)
             {

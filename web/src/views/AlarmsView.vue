@@ -113,7 +113,8 @@
         <span class="tiny muted" role="status" data-test="alarm-result-count">
           <template v-if="loading">{{ $t('alarmsView.loadingResults') }}</template>
           <template v-else>
-            {{ $t('alarmsView.pageCount', [tab === 'live' ? stateLabel : $t('alarmsView.alarmHistory'), alarms.length, (tab === 'live' ? liveTotal : historyTotal) ?? '--']) }}<template v-if="tab === 'live'"> · {{ $t('alarmsView.selectionCount', [selectableAlarms.length, selectedAckable.length]) }}</template>
+            {{ $t('alarmsView.pageCount', [tab === 'live' ? stateLabel : $t('alarmsView.alarmHistory'), alarms.length, (tab === 'live' ? liveTotal : historyTotal) ?? '--']) }}
+            <template v-if="tab === 'live'"> · {{ $t('alarmsView.selectionCount', [selectableAlarms.length, selectedAckable.length]) }}</template>
           </template>
         </span>
         <el-button v-if="hasFilters" link type="primary" data-test="alarm-reset-filters" @click="resetFilters">{{ $t('listFilters.clear') }}</el-button>

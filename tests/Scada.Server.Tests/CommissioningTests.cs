@@ -98,7 +98,7 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
         Assert.Equal(1000, imported.GetProperty("pointsTotal").GetInt32());
         Assert.Equal(1, imported.GetProperty("pointsMapped").GetInt32());
         Assert.Equal(999, imported.GetProperty("pointsUnmapped").GetInt32());
-        Assert.Equal(1, imported.GetProperty("stationsTotal").GetInt32());
+        Assert.Equal(0, imported.GetProperty("stationsTotal").GetInt32()); // 未导入节拍要求前不生成工站节拍条目
         Assert.True(imported.GetProperty("tasksGenerated").GetInt32() >= 1000);
         Assert.True(imported.GetProperty("issuesTotal").GetInt32() >= 999);
 
@@ -132,7 +132,6 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
         bus.Publish(new TagValue(tagId, 1, TagQuality.Good, baseTs + 5));                  // 上升沿 3
         bus.Publish(new TagValue(tagId, 0, TagQuality.Good, baseTs + 6, Simulated: true)); // 仿真值不计
         bus.Publish(new TagValue(tagId, 0, TagQuality.Bad, baseTs + 7));                   // 坏质量不计
-        bus.Publish(new TagValue(tagId, double.NaN, TagQuality.Good, baseTs + 8));         // 异常值不计
         bus.Publish(new TagValue(tagId, 0, TagQuality.Good, baseTs - 5000));               // 乱序旧样本不计
 
         async Task<JsonElement> FetchDetail() => await ReadJsonAsync(await admin.GetAsync($"/api/commissioning/sessions/{sessionId}"));
@@ -144,27 +143,40 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
                 && p.GetProperty("outOfOrderSamples").GetInt32() == 1
                 && p.GetProperty("badQualitySamples").GetInt32() == 1
                 && p.GetProperty("simulatedSamples").GetInt32() == 1
-                && p.GetProperty("abnormalSamples").GetInt32() == 1
-                && p.GetProperty("totalSamples").GetInt32() == 9;
+                && p.GetProperty("totalSamples").GetInt32() == 8;
         });
         var point = after.GetProperty("points").EnumerateArray().First(x => x.GetProperty("key").GetString() == "IO0001");
         Assert.Equal(3, point.GetProperty("validChangeCount").GetInt32());
         Assert.Equal(2, point.GetProperty("risingCount").GetInt32());
         Assert.Equal(1, point.GetProperty("fallingCount").GetInt32());
-        Assert.Equal(9, point.GetProperty("totalSamples").GetInt32());
+        Assert.Equal(8, point.GetProperty("totalSamples").GetInt32());
         Assert.Equal(1, point.GetProperty("simulatedSamples").GetInt32());
         Assert.Equal(1, point.GetProperty("badQualitySamples").GetInt32());
-        Assert.Equal(1, point.GetProperty("abnormalSamples").GetInt32());
+        Assert.Equal(0, point.GetProperty("abnormalSamples").GetInt32());
         Assert.Equal(1, point.GetProperty("outOfOrderSamples").GetInt32());
 
         var evaluated = await ReadJsonAsync(await admin.PostAsync($"/api/commissioning/sessions/{sessionId}/evaluate", null));
         Assert.Equal(1, evaluated.GetProperty("pointsVerified").GetInt32());
-        Assert.Equal(999, evaluated.GetProperty("pointsUnverified").GetInt32());
+        Assert.Equal(0, evaluated.GetProperty("pointsUnverified").GetInt32());
+        Assert.Equal(999, evaluated.GetProperty("pointsUnmapped").GetInt32());
+        Assert.Equal(1000, evaluated.GetProperty("pointsTotal").GetInt32());
         Assert.True(evaluated.GetProperty("tasksPassed").GetInt32() >= 1);
         var finalDetail = await FetchDetail();
         var ioTask = finalDetail.GetProperty("tasks").EnumerateArray().First(t => t.GetProperty("key").GetString() == "io:IO0001");
         Assert.Equal("passed", ioTask.GetProperty("status").GetString());
         Assert.True(ioTask.GetProperty("metrics").GetProperty("validChangeCount").GetDouble() == 3);
+
+        // 再注入异常值（NaN）样本：该点位任务转为失败并生成问题，但已记录的有效变化仍使其保持“已验证”。
+        bus.Publish(new TagValue(tagId, double.NaN, TagQuality.Good, baseTs + 8));
+        await WaitForAsync(FetchDetail, d => d.GetProperty("points").EnumerateArray().First(x => x.GetProperty("key").GetString() == "IO0001").GetProperty("abnormalSamples").GetInt32() == 1);
+        var evaluated2 = await ReadJsonAsync(await admin.PostAsync($"/api/commissioning/sessions/{sessionId}/evaluate", null));
+        Assert.Equal(1, evaluated2.GetProperty("pointsVerified").GetInt32());
+        Assert.True(evaluated2.GetProperty("tasksFailed").GetInt32() >= 1);
+        var afterAbnormal = await FetchDetail();
+        var failedTask = afterAbnormal.GetProperty("tasks").EnumerateArray().First(t => t.GetProperty("key").GetString() == "io:IO0001");
+        Assert.Equal("failed", failedTask.GetProperty("status").GetString());
+        Assert.Contains(failedTask.GetProperty("findings").EnumerateArray(), f => f.GetProperty("code").GetString() == "io.signal-abnormal" && f.GetProperty("severity").GetString() == "error");
+        Assert.Contains(afterAbnormal.GetProperty("issues").EnumerateArray(), i => i.GetProperty("code").GetString() == "io.signal-abnormal" && i.GetProperty("taskKey").GetString() == "io:IO0001" && i.GetProperty("status").GetString() == "open");
 
         var stopped = await ReadJsonAsync(await admin.PostAsync($"/api/commissioning/sessions/{sessionId}/monitor/stop", null));
         Assert.Equal("stopped", stopped.GetProperty("status").GetString());
@@ -619,7 +631,9 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
         var report = await ReadJsonAsync(await admin.PostAsync($"/api/commissioning/sessions/{sessionId}/reports", null));
         var reportId = report.GetProperty("id").GetString()!;
         Assert.StartsWith("CR-", reportId);
-        Assert.True(report.GetProperty("result").GetString() == "pass", "report debug: " + report.GetProperty("taskCounts").GetRawText() + " cats=" + string.Join("|", report.GetProperty("categories").EnumerateArray().Select(c => c.GetProperty("key").GetString() + ":" + c.GetProperty("counts").GetRawText() + " tasks=" + string.Join(",", c.GetProperty("tasks").EnumerateArray().Select(t => t.GetProperty("key").GetString() + "=" + t.GetProperty("status").GetString() + "/" + t.GetProperty("autoSummary").GetString()))))));
+        var reportDebug = string.Join(" | ", report.GetProperty("categories").EnumerateArray().Select(c =>
+            c.GetProperty("key").GetString() + ": " + c.GetProperty("counts").GetRawText() + " tasks=" + string.Join(",", c.GetProperty("tasks").EnumerateArray().Select(t => t.GetProperty("key").GetString() + "=" + t.GetProperty("status").GetString()))));
+        Assert.True(report.GetProperty("result").GetString() == "pass", "report debug: " + report.GetProperty("taskCounts").GetRawText() + " cats=" + reportDebug);
         Assert.False(string.IsNullOrWhiteSpace(report.GetProperty("resultText").GetString()));
         Assert.True(report.GetProperty("readOnlyCollection").GetBoolean());
         Assert.Equal(64, report.GetProperty("contentHash").GetString()!.Length);
@@ -660,7 +674,8 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
 
         // PDF 导出：合法 PDF 文件。
         var pdfResponse = await admin.GetAsync($"/api/commissioning/reports/{reportId}/export?format=pdf");
-        Assert.Equal(HttpStatusCode.OK, pdfResponse.StatusCode);
+        var pdfError = pdfResponse.IsSuccessStatusCode ? "" : await pdfResponse.Content.ReadAsStringAsync();
+        Assert.True(pdfResponse.StatusCode == HttpStatusCode.OK, pdfError);
         Assert.Equal("application/pdf", pdfResponse.Content.Headers.ContentType?.MediaType);
         var pdfBytes = await pdfResponse.Content.ReadAsByteArrayAsync();
         Assert.True(pdfBytes.Length > 1000);
@@ -845,7 +860,7 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
         // 重新导入同类型（IO）清单：同来源点位被整体替换，不同来源（PLC）的点位保留。
         var io1 = await ReadJsonAsync(await admin.PostAsJsonAsync($"/api/commissioning/sessions/{sessionId}/imports",
             new { kind = "io", fileName = "io1.csv", text = Csv("点位编号,名称,方向,地址", "IO1,旧点位,DI,I0.0", "IO2,保留点位,DI,I0.1") }));
-        Assert.Equal(3, io1.GetProperty("pointsTotal").GetInt32());
+        Assert.Equal(4, io1.GetProperty("pointsTotal").GetInt32()); // 2 个 PLC 点位 + 2 个 IO 点位
         var io2 = await ReadJsonAsync(await admin.PostAsJsonAsync($"/api/commissioning/sessions/{sessionId}/imports",
             new { kind = "io", fileName = "io2.csv", text = Csv("点位编号,名称,方向,地址", "IO3,新点位,DO,Q0.0") }));
         Assert.Equal(3, io2.GetProperty("pointsTotal").GetInt32()); // 2 个 PLC 点位 + 1 个新 IO 点位
@@ -859,7 +874,7 @@ public sealed class CommissioningTests(CommissioningSite site) : IClassFixture<C
 
         // 导入批次保留历史，可按批次追溯。
         var imports = detail2.GetProperty("imports").EnumerateArray().ToList();
-        Assert.True(imports.Count >= 5);
+        Assert.Equal(4, imports.Count);
         Assert.All(imports, b => Assert.Equal(64, b.GetProperty("sha256").GetString()!.Length));
     }
 }

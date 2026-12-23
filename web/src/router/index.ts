@@ -124,6 +124,12 @@ const router = createRouter({
           component: () => import('../views/AcceptanceCaseView.vue'),
           meta: { title: tr('acceptanceCases.title'), policy: 'any-view' }
         },
+        {
+          path: 'acceptance/commissioning',
+          name: 'commissioning',
+          component: () => import('../views/CommissioningView.vue'),
+          meta: { title: tr('commissioning.title'), policy: 'any-view' }
+        },
         { path: 'config/generation', name: 'project-generation', component: () => import('../views/ProjectGenerationView.vue'), meta: { title: tr('projectGeneration.title'), policy: 'global-configure' } },
         {
           path: 'config/tags',

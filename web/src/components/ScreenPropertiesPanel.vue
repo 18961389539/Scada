@@ -235,7 +235,13 @@
             </el-form-item>
           </div>
           <el-form-item :label="$t('designerEfficiency.scaleRule')">
-            <el-select :model-value="selected.scaleRule ?? ''" clearable data-test="scale-rule" :aria-label="$t('designerEfficiency.scaleRule')" @update:model-value="(v: string) => { if (selected) { selected.scaleRule = v === 'stretch' || v === 'proportional' || v === 'fixed' ? v : null; commitField('scaleRule') } }">
+            <el-select
+              :model-value="selected.scaleRule ?? ''"
+              clearable
+              data-test="scale-rule"
+              :aria-label="$t('designerEfficiency.scaleRule')"
+              @update:model-value="(v: string) => { if (selected) { selected.scaleRule = v === 'stretch' || v === 'proportional' || v === 'fixed' ? v : null; commitField('scaleRule') } }"
+            >
               <el-option :label="$t('designerEfficiency.ruleDefault')" value="" />
               <el-option :label="$t('designerEfficiency.ruleStretch')" value="stretch" />
               <el-option :label="$t('designerEfficiency.ruleProportional')" value="proportional" />

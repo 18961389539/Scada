@@ -186,7 +186,10 @@ public static class CommissioningEvaluator
         public required CommissioningSessionDocument Doc { get; init; }
         public CommissioningAlarmSnapshot? Alarms { get; init; }
         public long Now { get; init; }
+        /// <summary>是否已有监测证据窗口（开始过监测；停止监测后保留已采集的证据与结论）。</summary>
         public bool Monitoring { get; init; }
+        /// <summary>当前是否正在监测（只有正在监测时才产生“无采样/迟到/未触发”等时间相关发现）。</summary>
+        public bool Active { get; init; }
         public long ElapsedMs { get; init; }
         public Dictionary<int, List<string>> DuplicateTags { get; init; } = new();
     }
@@ -196,14 +199,17 @@ public static class CommissioningEvaluator
         doc.Thresholds.Normalize();
         CommissioningObservation.AdvanceTime(doc, now);
         EnsureAlarmTasks(doc, alarms);
-        var monitoring = doc.Status == "monitoring" && doc.MonitoringStartedTs is not null;
+        var active = doc.Status == "monitoring" && doc.MonitoringStartedTs is not null;
+        var hasEvidence = doc.MonitoringStartedTs is not null;
+        var elapsedEnd = active ? now : doc.MonitoringStoppedTs ?? now;
         var ctx = new EvalContext
         {
             Doc = doc,
             Alarms = alarms,
             Now = now,
-            Monitoring = monitoring,
-            ElapsedMs = monitoring && doc.MonitoringStartedTs is long started ? Math.Max(0, now - started) : 0,
+            Monitoring = hasEvidence,
+            Active = active,
+            ElapsedMs = hasEvidence ? Math.Max(0, elapsedEnd - doc.MonitoringStartedTs!.Value) : 0,
             DuplicateTags = doc.Points.Where(p => p.TagId is not null && p.MappingStatus == "mapped")
                 .GroupBy(p => p.TagId!.Value)
                 .Where(g => g.Count() > 1)
@@ -351,7 +357,7 @@ public static class CommissioningEvaluator
             if (otherKeys.Count > 0)
                 draft.Add("io.duplicate-binding", CommissioningSeverity.Error, ("others", string.Join("、", otherKeys)), ("tagId", point.TagId.Value.ToString(CultureInfo.InvariantCulture)));
         }
-        if (ctx.Monitoring)
+        if (ctx.Active)
         {
             if (point.TotalSamples == 0 && ctx.ElapsedMs >= t.NoDataAfterMs)
                 draft.Add("io.no-data", CommissioningSeverity.Error, ("elapsed", CommissioningText.Duration(ctx.ElapsedMs)));
@@ -968,7 +974,7 @@ public static class CommissioningEvaluator
             var oldest = unacked.Min(e => e.StartTs);
             draft.Add("alarm.unacknowledged", CommissioningSeverity.Warning, ("elapsed", CommissioningText.Duration(ctx.Now - oldest)));
         }
-        if (events.Count == 0 && (ctx.Monitoring || ctx.Doc.MonitoringStartedTs is not null) && ctx.Now - since >= t.AlarmTimeoutMs)
+        if (events.Count == 0 && ctx.Active && ctx.Now - since >= t.AlarmTimeoutMs)
             draft.Add("alarm.not-triggered", CommissioningSeverity.Warning, ("tagId", rule.TagId.ToString(CultureInfo.InvariantCulture)));
 
         if (draft.HasError) draft.AutoStatus = CommissioningTaskStatus.Failed;

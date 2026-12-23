@@ -6,7 +6,15 @@
     <div class="console-controls">
     <header class="console-bar">
       <h1 class="console-title" :title="layout?.name">{{ layout?.name ?? $t('workbench.navTitle') }}</h1>
-      <el-tag v-if="layout" :disable-transitions="true" size="small" :class="{ 'version-quiet': !previewLayout && !pendingLayout }" :type="previewLayout ? 'warning' : pendingLayout ? (updateDanger ? 'danger' : 'warning') : undefined" :title="pendingLayout ? $t('layoutMonitor.updatePendingTitle', [pendingLayout.revision]) : $t('layoutMonitor.runningVersionHint')" data-test="console-version">{{ previewLayout ? $t('screenRuntime.draftPreviewControlActionsDisabled') : $t('layoutMonitor.runningVersion', [layout.revision]) }}</el-tag>
+      <el-tag
+        v-if="layout"
+        :disable-transitions="true"
+        size="small"
+        :class="{ 'version-quiet': !previewLayout && !pendingLayout }"
+        :type="previewLayout ? 'warning' : pendingLayout ? (updateDanger ? 'danger' : 'warning') : undefined"
+        :title="pendingLayout ? $t('layoutMonitor.updatePendingTitle', [pendingLayout.revision]) : $t('layoutMonitor.runningVersionHint')"
+        data-test="console-version"
+      >{{ previewLayout ? $t('screenRuntime.draftPreviewControlActionsDisabled') : $t('layoutMonitor.runningVersion', [layout.revision]) }}</el-tag>
       <el-radio-group v-if="layout && layout.document.monitors.length > 1" :model-value="monitorIndex" size="small" data-test="console-monitor" @change="router.replace({ query: { monitor: $event } })">
         <el-radio-button v-for="(m, i) in layout.document.monitors" :key="i" :value="i" :title="m.name">{{ m.name || $t('consoleView.monitor', [i + 1]) }}</el-radio-button>
       </el-radio-group>

@@ -182,7 +182,9 @@
         <el-descriptions :column="3" border size="small" data-test="gateway-rotation-details">
           <el-descriptions-item :label="$t('gatewaysView.rotationRequestedAt')">{{ time(detail.keyRotation!.requestedTs) }}<span v-if="detail.keyRotation!.requestedBy" class="muted"> · {{ detail.keyRotation!.requestedBy }}</span></el-descriptions-item>
           <el-descriptions-item :label="$t('gatewaysView.rotationExpiresAt')">{{ detail.keyRotation!.phase === 'completed' ? '—' : time(detail.keyRotation!.expiresTs) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('gatewaysView.rotationCompletedAt')">{{ detail.keyRotation!.completedTs ? `${time(detail.keyRotation!.completedTs)}${detail.keyRotation!.completedBy ? ' · ' + detail.keyRotation!.completedBy : ''}` : $t('gatewaysView.rotationNotCompleted') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.rotationCompletedAt')">
+            {{ detail.keyRotation!.completedTs ? `${time(detail.keyRotation!.completedTs)}${detail.keyRotation!.completedBy ? ' · ' + detail.keyRotation!.completedBy : ''}` : $t('gatewaysView.rotationNotCompleted') }}
+          </el-descriptions-item>
         </el-descriptions>
         <p class="tiny muted">{{ $t('gatewaysView.keyRotationHint') }}</p>
       </template>
@@ -200,9 +202,13 @@
             <el-tag v-if="detail.storage.activePause" size="small" type="danger">{{ $t('gatewaysView.storagePaused') }}</el-tag>
             <span v-else>{{ offlineEstimateLabel(detail.storage) }}</span>
           </el-descriptions-item>
-          <el-descriptions-item :label="$t('gatewaysView.storageNetRate')">{{ $t('gatewaysView.storageNetRateValue', [rate(detail.storage.netBytesPerSecond), bytes(detail.storage.windowAddedBytes), bytes(detail.storage.windowAcknowledgedBytes), detail.storage.windowSeconds]) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageNetRate')">
+            {{ $t('gatewaysView.storageNetRateValue', [rate(detail.storage.netBytesPerSecond), bytes(detail.storage.windowAddedBytes), bytes(detail.storage.windowAcknowledgedBytes), detail.storage.windowSeconds]) }}
+          </el-descriptions-item>
           <el-descriptions-item :label="$t('gatewaysView.storageDisk')">{{ $t('gatewaysView.storageDiskValue', [bytes(detail.storage.diskFreeBytes), bytes(detail.storage.diskTotalBytes), bytes(detail.storage.diskReserveBytes)]) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('gatewaysView.storageOldestPending')">{{ detail.storage.oldestPendingTs ? $t('gatewaysView.storageOldestPendingValue', [time(detail.storage.oldestPendingTs), durationText(detail.storage.oldestPendingAgeMs ?? 0)]) : $t('gatewaysView.none') }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewaysView.storageOldestPending')">
+            {{ detail.storage.oldestPendingTs ? $t('gatewaysView.storageOldestPendingValue', [time(detail.storage.oldestPendingTs), durationText(detail.storage.oldestPendingAgeMs ?? 0)]) : $t('gatewaysView.none') }}
+          </el-descriptions-item>
           <el-descriptions-item :label="$t('gatewaysView.storageCommandJournal')">{{ $t('gatewaysView.storageCommandJournalValue', [detail.storage.commandJournal.total, detail.storage.commandJournal.limit, detail.storage.commandJournal.unreported]) }}</el-descriptions-item>
         </el-descriptions>
         <div class="storage-split">

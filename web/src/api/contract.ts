@@ -198,7 +198,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["LicenseMachineReplacement"][];
+                    };
                 };
             };
         };
@@ -239,7 +241,18 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["LicenseMachineReplacement"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
                 };
             };
         };
@@ -13403,7 +13416,9 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": components["schemas"]["LineTaktExampleResponse"];
+                    };
                 };
             };
         };
@@ -28038,6 +28053,15 @@ export interface paths {
                     };
                     content?: never;
                 };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
             };
         };
         options?: never;
@@ -36468,6 +36492,21 @@ export interface components {
         LicenseActivateRequest: {
             code: string;
         };
+        LicenseMachineReplacement: {
+            id: string;
+            previousMachineId: string;
+            newMachineId: string;
+            licenseId: string;
+            newSiteReceipt: string;
+            /** Format: int64 */
+            recordedTs: number | string;
+            status: string;
+            oldSiteDeactivationProof?: null | string;
+            /** Format: int64 */
+            closedTs?: null | number | string;
+            closedBy?: null | string;
+            note?: null | string;
+        };
         LicenseRenewalRequestBody: {
             purpose: null | string;
             previousMachineId: null | string;
@@ -36499,6 +36538,13 @@ export interface components {
             keptCycleMs: number | string;
             conflicting: boolean;
             conflictingCycleMs: (number | string)[];
+        };
+        LineTaktExampleResponse: {
+            definitions: components["schemas"]["StationDefinition"][];
+            samples: components["schemas"]["StationCycleSample"][];
+            source: string;
+            note: string;
+            readOnly: boolean;
         };
         LineTaktPeriodReport: {
             /** Format: int64 */

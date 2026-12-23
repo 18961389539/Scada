@@ -72,7 +72,9 @@
               <template #default="{ row }"><strong>#{{ row.tagId }}</strong> {{ row.name }}</template>
             </el-table-column>
             <el-table-column :label="$t('calculationExplain.value')" width="110"><template #default="{ row }">{{ formatValue(row.value) }}</template></el-table-column>
-            <el-table-column :label="$t('calculationExplain.inputTime')" width="165"><template #default="{ row }">{{ row.ts != null ? formatTime(row.ts) : '--' }}<div v-if="row.ageMs != null" class="tiny muted">{{ $t('calculationExplain.age', [row.ageMs, row.maxAgeMs ?? 0]) }}</div></template></el-table-column>
+            <el-table-column :label="$t('calculationExplain.inputTime')" width="165">
+              <template #default="{ row }">{{ row.ts != null ? formatTime(row.ts) : '--' }}<div v-if="row.ageMs != null" class="tiny muted">{{ $t('calculationExplain.age', [row.ageMs, row.maxAgeMs ?? 0]) }}</div></template>
+            </el-table-column>
             <el-table-column :label="$t('calculationExplain.unit')" width="90"><template #default="{ row }">{{ row.unit || '--' }}</template></el-table-column>
             <el-table-column :label="$t('calculationExplain.quality')" width="120"><template #default="{ row }"><el-tag size="small" :type="row.quality === 'Good' ? undefined : 'warning'">{{ qualityLabel(row.quality) }}</el-tag></template></el-table-column>
             <el-table-column :label="$t('calculationExplain.simulation')" width="90"><template #default="{ row }"><el-tag v-if="row.simulated" size="small" type="info">{{ $t('calculationExplain.simulated') }}</el-tag><span v-else class="tiny muted">--</span></template></el-table-column>

@@ -31,13 +31,23 @@
       <el-alert v-if="queryError && report" :title="queryError" type="error" :closable="false" show-icon class="note" data-test="aa-query-error" />
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon class="note" data-test="aa-action-error" />
       <el-alert v-if="pendingConditions" :title="$t('alarmReview.conditionsChanged')" type="warning" :closable="false" show-icon class="note" data-test="aa-pending-conditions" />
-      <p v-if="lastFilter" class="tiny muted" role="status" data-test="aa-result-context">{{ $t('alarmReview.resultContext', [formatTime(lastFilter.from), formatTime(lastFilter.to), areas.find(area => area.id === lastFilter?.areaId)?.name ?? (lastFilter.areaId == null ? $t('alarmAnalytics.allAreas') : `#${lastFilter.areaId}`), lastFilter.top]) }}</p>
+      <p v-if="lastFilter" class="tiny muted" role="status" data-test="aa-result-context">
+        {{ $t('alarmReview.resultContext', [formatTime(lastFilter.from), formatTime(lastFilter.to), areas.find(area => area.id === lastFilter?.areaId)?.name ?? (lastFilter.areaId == null ? $t('alarmAnalytics.allAreas') : `#${lastFilter.areaId}`), lastFilter.top]) }}
+      </p>
       <p v-if="kpi && report" class="shift-summary" role="status" data-test="aa-shift-summary">
         {{ $t('alarmAnalytics.shiftSummary', [kpi.total, kpi.carriedOver ?? 0, kpi.standing.length, kpi.stale.length]) }}
       </p>
       <el-alert v-if="report?.usedRollups" type="info" :closable="false" show-icon class="note" data-test="aa-rollup-note" :title="$t('alarmAnalytics.rollupNote', [formatTime(report.detailFrom)])" />
       <el-alert v-if="report?.truncated" type="warning" :closable="false" show-icon class="note" data-test="aa-truncated" :title="report.matchedTotal ? $t('alarmAnalytics.truncatedNoteDetail', [report.matchedTotal, report.loadedRows]) : $t('alarmAnalytics.truncatedNote')" />
-      <el-alert v-if="kpi?.carriedOverInfo?.truncated" type="warning" :closable="false" show-icon class="note" data-test="aa-carried-truncated" :title="$t('alarmAnalytics.carriedTruncated', [kpi.carriedOverInfo.count, kpi.carriedOverInfo.scanned, formatTime(kpi.carriedOverInfo.rangeFromTs ?? 0), formatTime(kpi.carriedOverInfo.rangeToTs ?? 0)])" />
+      <el-alert
+        v-if="kpi?.carriedOverInfo?.truncated"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="note"
+        data-test="aa-carried-truncated"
+        :title="$t('alarmAnalytics.carriedTruncated', [kpi.carriedOverInfo.count, kpi.carriedOverInfo.scanned, formatTime(kpi.carriedOverInfo.rangeFromTs ?? 0), formatTime(kpi.carriedOverInfo.rangeToTs ?? 0)])"
+      />
 
       <!-- 后端在无数据时仍返回全 0 的 kpi 对象，所以要按数据量判断；本班没有新增但上一班遗留仍在活动时也必须展示。 -->
       <template v-if="kpi && report && (kpi.total > 0 || (kpi.carriedOver ?? 0) > 0 || kpi.standing.length > 0 || kpi.stale.length > 0)">
@@ -52,7 +62,10 @@
             <div class="value">{{ kpi.perOperatorHour }}</div>
             <div class="label">{{ $t('alarmAnalytics.perHour') }}<span class="cov">{{ cov() }}</span></div>
           </div>
-          <div class="card" :class="{ bad: kpi.perOperatorDay > dayLimits.manageable, warn: kpi.perOperatorDay > dayLimits.acceptable && kpi.perOperatorDay <= dayLimits.manageable }"><div class="value">{{ kpi.perOperatorDay }}</div><div class="label">{{ $t('alarmAnalytics.perDay') }}<span class="cov">{{ cov() }}</span></div></div>
+          <div class="card" :class="{ bad: kpi.perOperatorDay > dayLimits.manageable, warn: kpi.perOperatorDay > dayLimits.acceptable && kpi.perOperatorDay <= dayLimits.manageable }">
+            <div class="value">{{ kpi.perOperatorDay }}</div>
+            <div class="label">{{ $t('alarmAnalytics.perDay') }}<span class="cov">{{ cov() }}</span></div>
+          </div>
           <div class="card" :class="{ bad: kpi.peak10Min > th.floodStartPer10Min * kpi.operatorPositions }"><div class="value">{{ kpi.peak10Min }}</div><div class="label">{{ $t('alarmAnalytics.peak10') }}<span class="cov">{{ cov(true) }}</span></div></div>
           <div class="card" :class="{ bad: kpi.percentTimeInFlood > 1 }" data-test="kpi-flood"><div class="value">{{ kpi.percentTimeInFlood }}%</div><div class="label">{{ $t('alarmAnalytics.floodPct', [kpi.floods.length]) }}<span class="cov">{{ cov(true) }}</span></div></div>
           <div class="card" data-test="kpi-ack">
@@ -179,7 +192,9 @@
               <el-table-column :label="$t('alarmAnalytics.start')" width="165" show-overflow-tooltip><template #default="{ row }">{{ formatTime(row.startTs) }}</template></el-table-column>
               <el-table-column prop="message" :label="$t('alarmAnalytics.alarm')" min-width="180" show-overflow-tooltip />
               <el-table-column :label="$t('alarmAnalytics.priority')" width="80" show-overflow-tooltip><template #default="{ row }">{{ levelLabel(row.level) }}</template></el-table-column>
-              <el-table-column :label="$t('alarmAnalytics.reviewFlags')" width="140" show-overflow-tooltip><template #default="{ row }">{{ [row.firstOut && $t('alarmAnalytics.flagFirstOut'), row.firstUp && $t('alarmAnalytics.flagFirstUp'), flags(row)].filter(Boolean).join(' ') || '—' }}</template></el-table-column>
+              <el-table-column :label="$t('alarmAnalytics.reviewFlags')" width="140" show-overflow-tooltip>
+                <template #default="{ row }">{{ [row.firstOut && $t('alarmAnalytics.flagFirstOut'), row.firstUp && $t('alarmAnalytics.flagFirstUp'), flags(row)].filter(Boolean).join(' ') || '—' }}</template>
+              </el-table-column>
             </el-table>
           </el-tab-pane>
           <el-tab-pane :label="$t('alarmAnalytics.tabSuggestions', [report.suggestions.length])" name="suggestions">

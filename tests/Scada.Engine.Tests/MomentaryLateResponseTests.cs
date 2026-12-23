@@ -84,6 +84,9 @@ public sealed class MomentaryLateResponseTests
 
             // 迟到成功响应必须使用新编号/新代次补写一次释放，且绝不把旧租约重新激活为 Active。
             await fx.Collector.WaitForReleaseCountAsync(tag.Id, 2, TimeSpan.FromSeconds(3));
+            // 释放写入完成先于运行库行删除（服务先移除活动租约、随后删除行），等待行清零再断言。
+            await WaitForDbAsync(async () => await fx.CountLeaseRowsAsync() == 0,
+                TimeSpan.FromSeconds(2), "等待迟到补偿释放后租约行清除");
             Assert.Equal(0, await fx.CountLeaseRowsAsync());
             Assert.Empty(fx.Momentary.ListOpen());
             Assert.Empty(await fx.Momentary.ListPersistedAsync());
@@ -130,6 +133,8 @@ public sealed class MomentaryLateResponseTests
             await fx.Collector.WaitForReleaseCountAsync(tag.Id, 2, TimeSpan.FromSeconds(3));
             var writes = fx.Collector.WritesForTag(tag.Id);
             Assert.Equal([1d, 0d, 0d], writes.Select(x => x.Value).ToArray());
+            await WaitForDbAsync(async () => await fx.CountLeaseRowsAsync() == 0,
+                TimeSpan.FromSeconds(2), "等待在途释放收口后租约行清除");
             Assert.Equal(0, await fx.CountLeaseRowsAsync());
             Assert.Empty(fx.Momentary.ListOpen());
             Assert.DoesNotContain(fx.Momentary.ListOpen(), x => x.Id == leaseId);

@@ -50,7 +50,10 @@
           </div>
           <p class="tiny">{{ $t('productionBatches.product') }}：{{ detail.snapshot.productName || detail.batch.productName || '—' }}</p>
           <p class="tiny">{{ $t('productionBatches.unit') }}：{{ detail.snapshot.unit?.name || detail.batch.unitName }} · {{ $t('productionBatches.revision', [detail.snapshot.unit?.revision ?? detail.batch.unitRevision]) }}</p>
-          <p class="tiny">{{ $t('productionBatches.recipe') }}：{{ detail.snapshot.recipe?.recipeName || detail.batch.recipeName }} v{{ detail.snapshot.recipe?.version ?? detail.batch.recipeVersion }} · {{ $t('productionBatches.templateRevision', [detail.snapshot.recipe?.templateRevision ?? detail.batch.recipeTemplateRevision]) }}</p>
+          <p class="tiny">
+            {{ $t('productionBatches.recipe') }}：{{ detail.snapshot.recipe?.recipeName || detail.batch.recipeName }} v{{ detail.snapshot.recipe?.version ?? detail.batch.recipeVersion }} ·
+            {{ $t('productionBatches.templateRevision', [detail.snapshot.recipe?.templateRevision ?? detail.batch.recipeTemplateRevision]) }}
+          </p>
           <p class="tiny">{{ $t('productionBatches.sequence') }}：{{ detail.snapshot.sequence?.name || detail.batch.sequenceName || '—' }} · {{ $t('productionBatches.revision', [detail.snapshot.sequence?.revision ?? detail.batch.sequenceRevision ?? '—']) }}</p>
           <p class="tiny">{{ $t('productionBatches.mappingVersion') }}：<span class="mono">{{ detail.snapshot.keyPointMappingVersion || detail.batch.keyPointMappingVersion || '—' }}</span></p>
           <p class="tiny">
@@ -127,7 +130,9 @@
             <el-tag size="small" :type="detail.batch.quantityReconciled ? 'success' : 'info'" data-test="batch-quantity-status">{{ detail.batch.quantityReconciled ? $t('productionBatches.quantityReconciled') : $t('productionBatches.quantityNotReconciled') }}</el-tag>
           </div>
           <p class="tiny muted">{{ $t('productionBatches.quantityHint') }}</p>
-          <p v-if="detail.batch.quantityReconciledBy" class="tiny">{{ $t('productionBatches.quantityReconciledBy') }}：{{ detail.batch.quantityReconciledBy }} · {{ formatTime(detail.batch.quantityReconciledTs) }}<template v-if="detail.batch.quantityNote"> · {{ detail.batch.quantityNote }}</template></p>
+          <p v-if="detail.batch.quantityReconciledBy" class="tiny">
+            {{ $t('productionBatches.quantityReconciledBy') }}：{{ detail.batch.quantityReconciledBy }} · {{ formatTime(detail.batch.quantityReconciledTs) }}<template v-if="detail.batch.quantityNote"> · {{ detail.batch.quantityNote }}</template>
+          </p>
           <el-form :inline="true" size="small" class="quantity-form">
             <el-form-item :label="$t('productionBatches.goodCount')"><el-input-number v-model="quantityForm.goodCount" :min="0" :step="1" :disabled="!canReconcileQuantity" data-test="batch-good-count" /></el-form-item>
             <el-form-item :label="$t('productionBatches.scrapCount')"><el-input-number v-model="quantityForm.scrapCount" :min="0" :step="1" :disabled="!canReconcileQuantity" data-test="batch-scrap-count" /></el-form-item>
@@ -219,7 +224,9 @@
         <el-table-column :label="$t('productionBatches.product')" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.batch.productName || row.batch.recipeName }}</template></el-table-column>
         <el-table-column :label="$t('productionBatches.status')" width="100"><template #default="{ row }"><el-tag size="small" :type="statusType[row.batch.status]">{{ row.batch.statusLabel }}</el-tag></template></el-table-column>
         <el-table-column :label="$t('productionBatches.message')" min-width="200" show-overflow-tooltip><template #default="{ row }">{{ reviewEvidence(row) }}</template></el-table-column>
-        <el-table-column :label="$t('productionBatches.reviewStatus')" width="120"><template #default="{ row }"><el-tag size="small" :type="row.resolved ? 'success' : 'warning'">{{ row.resolved ? $t('productionBatches.reviewResolved') : $t('productionBatches.reviewOpen') }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('productionBatches.reviewStatus')" width="120">
+          <template #default="{ row }"><el-tag size="small" :type="row.resolved ? 'success' : 'warning'">{{ row.resolved ? $t('productionBatches.reviewResolved') : $t('productionBatches.reviewOpen') }}</el-tag></template>
+        </el-table-column>
         <el-table-column width="140"><template #default="{ row }"><el-button size="small" link data-test="batch-review-open" @click="openReviewItem(row)">{{ $t('productionBatches.reviewOpenDetail') }}</el-button></template></el-table-column>
       </el-table>
     </el-dialog>

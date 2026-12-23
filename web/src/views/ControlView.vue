@@ -294,7 +294,10 @@
               <div v-if="runFlowStep.tagId != null"><dt>{{ $t('controlUx.stepValue') }}</dt><dd data-test="run-step-value">{{ tagName(runFlowStep.tagId) }} ← {{ runFlowStep.value }}</dd></div>
               <div><dt>{{ $t('controlUx.stepExecutions') }}</dt><dd data-test="run-step-executions">{{ runFlowStep.executions }}</dd></div>
               <div v-if="runFlowStep.needsFieldCheck"><dt>{{ $t('controlUx.fieldCheckRequired') }}</dt><dd data-test="run-step-needs-check">{{ runFlowStep.continueAuthority }}</dd></div>
-              <div v-if="runFlowStep.fieldCheckBy"><dt>{{ $t('controlUx.fieldCheckBy') }}</dt><dd data-test="run-step-field-check">{{ runFlowStep.fieldCheckBy }} · {{ fieldCheckLabels[runFlowStep.fieldCheckResolution ?? ''] ?? runFlowStep.fieldCheckResolution }} · {{ runFlowStep.fieldCheckNote }}</dd></div>
+              <div v-if="runFlowStep.fieldCheckBy">
+                <dt>{{ $t('controlUx.fieldCheckBy') }}</dt>
+                <dd data-test="run-step-field-check">{{ runFlowStep.fieldCheckBy }} · {{ fieldCheckLabels[runFlowStep.fieldCheckResolution ?? ''] ?? runFlowStep.fieldCheckResolution }} · {{ runFlowStep.fieldCheckNote }}</dd>
+              </div>
             </dl>
             <div v-if="runFlowStep.events.length" class="run-step-timeline" data-test="run-step-timeline">
               <p class="tiny muted" data-test="run-step-timeline-title">{{ $t('controlUx.stepTimeline') }}</p>

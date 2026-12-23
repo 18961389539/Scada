@@ -127,6 +127,7 @@ public static class LicenseEndpoints
 
         // 换机台账：新站激活换机许可只生成待核销记录；旧站停用凭证由线下核对后在此登记，系统不自动声称旧机已撤销。
         app.MapGet("/api/license/machine-replacements", (LicenseService license) => Results.Ok(license.MachineReplacements))
+            .Produces<LicenseMachineReplacement[]>()
             .RequireAuthorization(AccessPolicies.GlobalManageUsers).MarkReadOnlyQuery();
 
         app.MapPost("/api/license/machine-replacements/{id}/writeoff", async (
@@ -151,6 +152,8 @@ public static class LicenseEndpoints
                 await runtime.SaveChangesAsync(cancellationToken);
                 return Results.Ok(record);
             })
+            .Produces<LicenseMachineReplacement>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .RequireAuthorization(AccessPolicies.GlobalManageUsers)
             .AddEndpointFilter<AuditFailuresFilter>().MarkConfigurationWrite();
 

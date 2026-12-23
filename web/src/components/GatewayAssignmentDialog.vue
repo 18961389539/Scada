@@ -6,7 +6,9 @@
         <el-descriptions :column="1" border>
           <el-descriptions-item :label="$t('gatewayAssignmentDialog.device')">#{{ source.deviceId }} · {{ source.deviceName }}</el-descriptions-item>
           <el-descriptions-item :label="$t('gatewayAssignmentDialog.configuredPath')">{{ formatGateway(source.gatewayId, source.gatewayName) }}</el-descriptions-item>
-          <el-descriptions-item :label="$t('gatewayAssignmentDialog.activePath')">{{ formatGateway(source.activeGatewayId === undefined ? source.gatewayId : source.activeGatewayId, source.activeGatewayName ?? (source.activeGatewayId === source.gatewayId ? source.gatewayName : null)) }}</el-descriptions-item>
+          <el-descriptions-item :label="$t('gatewayAssignmentDialog.activePath')">
+            {{ formatGateway(source.activeGatewayId === undefined ? source.gatewayId : source.activeGatewayId, source.activeGatewayName ?? (source.activeGatewayId === source.gatewayId ? source.gatewayName : null)) }}
+          </el-descriptions-item>
         </el-descriptions>
         <el-alert :type="source.canMove ? 'info' : 'warning'" :closable="false" :title="source.blockReason ?? $t('gatewayAssignmentDialog.migrationPrerequisitesMetTheyChecked')" />
         <el-form label-width="95px" style="margin-top: 20px" @submit.prevent><el-form-item :label="$t('gatewayAssignmentDialog.targetSite')">

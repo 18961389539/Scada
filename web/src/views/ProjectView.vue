@@ -45,7 +45,16 @@
           <el-input v-model="versionIdQuery" :placeholder="$t('projectView.versionIdPlaceholder')" :aria-label="$t('projectView.versionIdPlaceholder')" style="width: 110px" data-test="project-version-id" />
           <el-input v-model="versionNoteQuery" :placeholder="$t('projectView.versionNotePlaceholder')" :aria-label="$t('projectView.versionNotePlaceholder')" style="width: 170px" data-test="project-version-note" />
           <el-input v-model="versionUserQuery" :placeholder="$t('projectView.versionUserPlaceholder')" :aria-label="$t('projectView.versionUserPlaceholder')" style="width: 120px" data-test="project-version-user" />
-          <el-date-picker v-model="versionRange" type="daterange" value-format="x" :range-separator="$t('projectView.versionRangeSeparator')" :start-placeholder="$t('projectView.versionRangeStart')" :end-placeholder="$t('projectView.versionRangeEnd')" style="width: 250px" data-test="project-version-range" />
+          <el-date-picker
+            v-model="versionRange"
+            type="daterange"
+            value-format="x"
+            :range-separator="$t('projectView.versionRangeSeparator')"
+            :start-placeholder="$t('projectView.versionRangeStart')"
+            :end-placeholder="$t('projectView.versionRangeEnd')"
+            style="width: 250px"
+            data-test="project-version-range"
+          />
           <el-button data-test="project-version-search" @click="searchVersions()">{{ $t('projectView.searchVersions') }}</el-button>
           <el-button data-test="project-version-reset" @click="resetVersionQuery()">{{ $t('projectView.resetFilters') }}</el-button>
         </div>
@@ -113,7 +122,9 @@
         <el-alert v-if="cloneError" :title="cloneError" type="error" :closable="false" show-icon data-test="clone-error" />
         <template v-if="clonePreview">
           <el-alert :title="clonePreview.ready ? $t('projectView.cloneReady') : $t('projectView.cloneNotReady')" :type="clonePreview.ready ? 'success' : 'warning'" :closable="false" show-icon data-test="clone-ready" />
-          <p class="tiny" data-test="clone-summary">{{ $t('projectView.cloneSummary', [clonePreview.summary.total, clonePreview.summary.added, clonePreview.summary.reused, clonePreview.summary.conflicts, clonePreview.summary.excluded, clonePreview.summary.pendingBindings, clonePreview.summary.manualReviews]) }}</p>
+          <p class="tiny" data-test="clone-summary">
+            {{ $t('projectView.cloneSummary', [clonePreview.summary.total, clonePreview.summary.added, clonePreview.summary.reused, clonePreview.summary.conflicts, clonePreview.summary.excluded, clonePreview.summary.pendingBindings, clonePreview.summary.manualReviews]) }}
+          </p>
           <el-alert v-for="e in clonePreview.errors" :key="`ce-${e}`" :title="e" type="error" :closable="false" show-icon />
           <el-alert v-for="e in clonePreview.forbidden" :key="`cf-${e}`" :title="e" type="error" :closable="false" show-icon />
           <el-alert v-for="w in clonePreview.warnings" :key="`cw-${w}`" :title="w" type="warning" :closable="false" show-icon />
@@ -161,7 +172,13 @@
     <el-input v-model="rollbackReason" :placeholder="$t('projectView.rollbackReasonPlaceholder')" :aria-label="$t('projectView.rollbackReasonPlaceholder')" maxlength="200" style="margin: 8px 0" data-test="project-rollback-reason" />
     <plan-table v-if="rollbackPlan" :plan="rollbackPlan" />
     <template #footer><el-button @click="rollbackDialog = false">{{ $t('projectView.cancel') }}</el-button>
-      <el-button type="danger" :disabled="!rollbackPlan || rollbackPlan.errors.length > 0 || rollbackPlan.forbidden.length > 0 || rollbackPlan.entries.length === 0 || !rollbackPlan.previewToken || precheckBlocked(rollbackPlan)" :loading="busy" data-test="project-rollback-confirm" @click="rollback()">{{ $t('projectView.confirmRollback') }}</el-button></template>
+      <el-button
+        type="danger"
+        :disabled="!rollbackPlan || rollbackPlan.errors.length > 0 || rollbackPlan.forbidden.length > 0 || rollbackPlan.entries.length === 0 || !rollbackPlan.previewToken || precheckBlocked(rollbackPlan)"
+        :loading="busy"
+        data-test="project-rollback-confirm"
+        @click="rollback()"
+      >{{ $t('projectView.confirmRollback') }}</el-button></template>
   </el-dialog>
   </div>
 </template>

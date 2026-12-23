@@ -66,6 +66,8 @@ public sealed class HistoryOutageResilienceTests
                 var d = writer.Diagnostics();
                 return d.Lost == 3 && d.PendingMemoryRecords == 3;
             });
+            // 定时 Flush 会把批次短暂移出内存再放回；等本轮写入/暂存失败进入退避后再读取稳定诊断。
+            await Task.Delay(60);
             var during = writer.Diagnostics();
             Assert.True(during.Degraded);
             Assert.Equal(6, during.Accepted);

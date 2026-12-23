@@ -62,7 +62,16 @@
             </template>
           </el-table-column>
           <el-table-column :label="$t('recipesView.actions')" width="220"><template #default="{ row }"><div class="recipe-actions">
-            <el-button v-if="canControlArea(row.areaId)" size="small" type="primary" :loading="checking && downloadRecipe?.id === row.id" :disabled="mobileBlocked || submitting || !row.publishedVersion" :title="row.publishedVersion ? undefined : $t('recipesView.noPublished')" :data-test="`recipe-download-${row.id}`" @click="prepareDownload(row)">{{ downloadVersionLabel(row) }}</el-button>
+            <el-button
+              v-if="canControlArea(row.areaId)"
+              size="small"
+              type="primary"
+              :loading="checking && downloadRecipe?.id === row.id"
+              :disabled="mobileBlocked || submitting || !row.publishedVersion"
+              :title="row.publishedVersion ? undefined : $t('recipesView.noPublished')"
+              :data-test="`recipe-download-${row.id}`"
+              @click="prepareDownload(row)"
+            >{{ downloadVersionLabel(row) }}</el-button>
             <el-button v-if="canConfigureArea(row.areaId)" size="small" @click="editRecipe(row)">{{ $t('recipesView.edit') }}</el-button>
             <el-dropdown trigger="click" :disabled="submitting">
               <el-button size="small" :disabled="submitting" :data-test="`recipe-more-${row.id}`">{{ $t('ux.tables.more') }}</el-button>

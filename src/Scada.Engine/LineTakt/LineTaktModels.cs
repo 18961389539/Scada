@@ -377,3 +377,11 @@ public sealed record LineTaktPeriodReport(
     IReadOnlyList<LineTaktPeriodSlice> Periods,
     int UnassignedSamples,
     string Note);
+
+/// <summary>演示拓扑与合成节拍样本的响应：只读、非现场实测，供界面与算法演示。</summary>
+public sealed record LineTaktExampleResponse(
+    IReadOnlyList<StationDefinition> Definitions,
+    IReadOnlyList<StationCycleSample> Samples,
+    string Source,
+    string Note,
+    bool ReadOnly);

@@ -96,8 +96,11 @@
               <template v-else>{{ screen.name }}</template>
             </h3>
             <el-tag
-              :disable-transitions="true" size="small" :class="{ 'tag-quiet': screen.publishedRevision && !screen.hasDraftChanges }"
-              :type="screen.publishedRevision && screen.hasDraftChanges ? 'warning' : screen.publishedRevision ? undefined : 'info'">{{ screen.publishedRevision && screen.hasDraftChanges ? $t('screensView.pendingChanges') : screen.publishedRevision ? $t('screensView.published') : $t('screensView.draft') }}</el-tag>
+              :disable-transitions="true"
+              size="small"
+              :class="{ 'tag-quiet': screen.publishedRevision && !screen.hasDraftChanges }"
+              :type="screen.publishedRevision && screen.hasDraftChanges ? 'warning' : screen.publishedRevision ? undefined : 'info'"
+            >{{ screen.publishedRevision && screen.hasDraftChanges ? $t('screensView.pendingChanges') : screen.publishedRevision ? $t('screensView.published') : $t('screensView.draft') }}</el-tag>
           </div>
           <p class="screen-meta muted">
             <span v-if="admin && screen.hasDraftChanges">{{ $t('screenMonitor.draftName') }}</span>

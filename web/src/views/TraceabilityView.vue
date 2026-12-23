@@ -78,7 +78,10 @@
           <el-table-column :label="$t('traceability.time')" min-width="170" show-overflow-tooltip><template #default="{ row }"><div>{{ formatTime(Date.parse(row.capturedAt)) }}</div><span class="tiny muted">{{ $t('ux.trace.saved') }}</span></template></el-table-column>
           <el-table-column :label="$t('traceability.sampledAt')" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ row.sampledAt ? formatTime(row.sampledAt) : '-' }}</template></el-table-column>
           <el-table-column :label="$t('traceability.jobRevision')" width="120" show-overflow-tooltip>
-            <template #default="{ row }"><el-button v-if="row.jobRevision && canConfigure" link type="primary" data-test="trace-view-version" @click="openVersion(row.jobId, row.jobRevision)">{{ 'r' + row.jobRevision }}</el-button><span v-else>{{ row.jobRevision ? 'r' + row.jobRevision : '-' }}</span></template>
+            <template #default="{ row }">
+              <el-button v-if="row.jobRevision && canConfigure" link type="primary" data-test="trace-view-version" @click="openVersion(row.jobId, row.jobRevision)">{{ 'r' + row.jobRevision }}</el-button>
+              <span v-else>{{ row.jobRevision ? 'r' + row.jobRevision : '-' }}</span>
+            </template>
           </el-table-column>
           <el-table-column :label="$t('traceability.snSource')" width="120" show-overflow-tooltip><template #default="{ row }">{{ row.snSource ? sourceLabel(row.snSource) : '-' }}</template></el-table-column>
           <el-table-column :label="$t('traceability.ack')" width="140" show-overflow-tooltip>
@@ -186,7 +189,9 @@
                     <span v-if="station.deviceName">{{ station.deviceName }}</span>
                     <span>{{ $t('traceability.jobRevision') }} r{{ station.jobRevision }}</span>
                     <span>{{ $t('traceability.ack') }}: {{ station.acknowledged ? $t('traceability.acknowledged') : $t('traceability.awaitingReply') }}</span>
-                    <span v-if="station.originalRecordId">{{ $t('traceability.originalRecordRef') }} #{{ station.originalRecordId }}<template v-if="station.originalStationName"> · {{ station.originalStationName }}</template><template v-if="station.originalOutcome"> · {{ outcomeStatusLabel(station.originalOutcome) }}</template></span>
+                    <span v-if="station.originalRecordId">
+                      {{ $t('traceability.originalRecordRef') }} #{{ station.originalRecordId }}<template v-if="station.originalStationName"> · {{ station.originalStationName }}</template><template v-if="station.originalOutcome"> · {{ outcomeStatusLabel(station.originalOutcome) }}</template>
+                    </span>
                   </div>
                   <el-table v-if="station.parameters.length" :data="station.parameters" size="small" class="trace-lifecycle-params">
                     <el-table-column prop="name" :label="$t('traceability.fieldName')" min-width="140" show-overflow-tooltip />
@@ -454,7 +459,9 @@
               <div v-if="row.rawSn && row.rawSn !== row.sn" class="tiny muted">{{ $t('traceability.rawSn') }}: {{ row.rawSn }}</div>
             </template>
           </el-table-column>
-          <el-table-column :label="$t('traceability.failureKind')" width="130"><template #default="{ row }"><el-tag v-if="row.awaitingPlc || row.failureKind !== 'None'" :type="failureTagType(row)">{{ failureKindLabel(row.awaitingPlc ? 'AwaitingPlc' : row.failureKind) }}</el-tag><span v-else>-</span></template></el-table-column>
+          <el-table-column :label="$t('traceability.failureKind')" width="130">
+            <template #default="{ row }"><el-tag v-if="row.awaitingPlc || row.failureKind !== 'None'" :type="failureTagType(row)">{{ failureKindLabel(row.awaitingPlc ? 'AwaitingPlc' : row.failureKind) }}</el-tag><span v-else>-</span></template>
+          </el-table-column>
           <el-table-column :label="$t('traceability.plcReply')" width="130"><template #default="{ row }"><span>{{ row.awaitingPlc ? $t('traceability.awaitingPlc') : $t('traceability.replyValue', [row.reply]) }}</span></template></el-table-column>
           <el-table-column :label="$t('traceability.detail')" min-width="240" show-overflow-tooltip>
             <template #default="{ row }">

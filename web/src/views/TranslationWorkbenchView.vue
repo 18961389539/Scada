@@ -83,7 +83,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="source" :label="$t('localizationWorkbench.source')" width="90" />
-        <el-table-column :label="$t('localizationWorkbench.translatedCount')" min-width="170"><template #default="{ row }"><span class="tiny">{{ $t('localizationWorkbench.versionSummary', [row.summary.total, row.summary.translated, row.summary.untranslated, row.summary.criticalUnreviewed]) }}</span></template></el-table-column>
+        <el-table-column :label="$t('localizationWorkbench.translatedCount')" min-width="170">
+          <template #default="{ row }"><span class="tiny">{{ $t('localizationWorkbench.versionSummary', [row.summary.total, row.summary.translated, row.summary.untranslated, row.summary.criticalUnreviewed]) }}</span></template>
+        </el-table-column>
         <el-table-column prop="note" :label="$t('localizationWorkbench.note')" min-width="150" show-overflow-tooltip />
         <el-table-column :label="$t('localizationWorkbench.createdAt')" min-width="160"><template #default="{ row }"><span class="tiny">{{ formatTime(row.createdTs) }} · {{ row.createdBy }}</span></template></el-table-column>
         <el-table-column :label="$t('localizationWorkbench.actions')" width="120">
@@ -105,7 +107,9 @@
           <el-table-column prop="fieldPath" :label="$t('localizationWorkbench.field')" min-width="140" show-overflow-tooltip />
           <el-table-column prop="sourceText" :label="$t('localizationWorkbench.sourceText')" min-width="180" show-overflow-tooltip />
           <el-table-column prop="effectiveText" :label="$t('localizationWorkbench.effectiveText')" min-width="190" show-overflow-tooltip />
-          <el-table-column :label="$t('localizationWorkbench.fallback')" width="130"><template #default="{ row }"><el-tag size="small" :type="row.fallbackToSource ? 'warning' : 'success'">{{ row.fallbackToSource ? $t('localizationWorkbench.fallbackSource') : $t('localizationWorkbench.translated') }}</el-tag></template></el-table-column>
+          <el-table-column :label="$t('localizationWorkbench.fallback')" width="130">
+            <template #default="{ row }"><el-tag size="small" :type="row.fallbackToSource ? 'warning' : 'success'">{{ row.fallbackToSource ? $t('localizationWorkbench.fallbackSource') : $t('localizationWorkbench.translated') }}</el-tag></template>
+          </el-table-column>
         </el-table>
       </template>
     </div>

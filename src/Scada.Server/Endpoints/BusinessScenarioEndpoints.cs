@@ -61,7 +61,7 @@ public static class BusinessScenarioEndpoints
             if (!await scenarios.DeleteAsync(id, ct)) return ApiProblem.NotFound("业务场景不存在");
             await RecordAsync(runtimeFactory, http, "删除业务回归场景", new { id }, ct);
             return Results.NoContent();
-        }).Produces(StatusCodes.Status204NoContent).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
+        }).Produces(StatusCodes.Status204NoContent).ProducesProblem(StatusCodes.Status404NotFound).RequireAuthorization(AccessPolicies.Configure).MarkConfigurationWrite();
 
         group.MapPost("/{id:int}/run", async (int id, HttpContext http, BusinessScenarioService scenarios,
             IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>

@@ -93,7 +93,7 @@
       <div v-loading="impactLoading">
         <el-alert v-if="impactError" :title="impactError" type="error" :closable="false" show-icon data-test="library-impact-error" />
         <template v-else-if="impact">
-          <p class="tiny muted" data-test="library-impact-summary">{{ $t('hmiVersioning.impactSummary', [impact.item.targetVersion != null ? `V${impact.item.targetVersion}` : '—', impact.summary.affectedScreens, impact.summary.upgradeAvailable, impact.summary.upToDate, impact.summary.requiresRepublish, impact.summary.layouts, impact.summary.workstations]) }}</p>
+          <p class="tiny muted" data-test="library-impact-summary">{{ impactSummaryText }}</p>
           <p v-if="impact.item.hasUnpublishedChanges" class="tiny" data-test="library-impact-draft-note">{{ $t('hmiVersioning.impactDraftNote') }}</p>
           <el-alert v-for="(issue, index) in impact.issues" :key="index" :title="issue" type="warning" :closable="false" show-icon />
           <el-table :data="impact.screens" size="small" data-test="library-impact-screens" :empty-text="$t('hmiVersioning.impactEmpty')">
@@ -125,7 +125,7 @@
       <div v-loading="previewLoading" class="upgrade-preview-body">
         <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" show-icon />
         <template v-else-if="preview">
-          <p class="tiny muted">{{ preview.fromDraft ? $t('hmiVersioning.previewFromDraft') : $t('hmiVersioning.previewFromPublished', [preview.publishedRevision != null ? `V${preview.publishedRevision}` : '—']) }} · {{ $t('hmiVersioning.previewTarget', [preview.targetVersion != null ? `V${preview.targetVersion}` : '—']) }}</p>
+          <p class="tiny muted">{{ upgradePreviewContext }}</p>
           <ul v-if="preview.issues.length" class="upgrade-preview-issues"><li v-for="(issue, index) in preview.issues" :key="index" class="tiny">{{ issue.message }}</li></ul>
           <div v-if="preview.document" class="upgrade-preview-stage">
             <ScreenRuntime :preview-document="preview.document" :preview-name="preview.name" published-preview fill initial-zoom="fit" />
@@ -397,6 +397,20 @@ async function openImpact(row: LibraryItem): Promise<void> {
 function impactStatusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   return status === 'upToDate' ? 'success' : status === 'upgradeAvailable' ? 'warning' : status === 'requiresRepublish' ? 'danger' : 'info'
 }
+const impactSummaryText = computed(() => {
+  const data = impact.value
+  if (!data) return ''
+  const targetVersion = data.item.targetVersion != null ? `V${data.item.targetVersion}` : '—'
+  return tr('hmiVersioning.impactSummary', [targetVersion, data.summary.affectedScreens, data.summary.upgradeAvailable, data.summary.upToDate, data.summary.requiresRepublish, data.summary.layouts, data.summary.workstations])
+})
+const upgradePreviewContext = computed(() => {
+  const data = preview.value
+  if (!data) return ''
+  const published = data.publishedRevision != null ? `V${data.publishedRevision}` : '—'
+  const target = data.targetVersion != null ? `V${data.targetVersion}` : '—'
+  const origin = data.fromDraft ? tr('hmiVersioning.previewFromDraft') : tr('hmiVersioning.previewFromPublished', [published])
+  return `${origin} · ${tr('hmiVersioning.previewTarget', [target])}`
+})
 const previewVisible = ref(false), previewLoading = ref(false), previewError = ref(''), preview = ref<LibraryUpgradePreview | null>(null), previewLoadingId = ref<number | null>(null)
 async function openUpgradePreview(row: LibraryUpgradeScreen): Promise<void> {
   const item = impactItem.value

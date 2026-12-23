@@ -17,7 +17,7 @@
       :data-control-unavailable="!preview && feedbackTypes.includes(node.type) && !controlReferenceGood(node) ? 'true' : undefined"
       :transform="`translate(${node.x} ${node.y}) rotate(${node.rotation} ${node.width / 2} ${node.height / 2})`"
       :data-node-busy="!preview && nodeIsBusy(node) ? 'true' : undefined"
-      :class="{ actionable: !editing && isActionable(node), selected: selectedIds.includes(node.id), invalid: node.tagId && !isGood(node), alarm: alarmed(node), 'alarm-highlight': highlighted(node), 'tag-locked-out': !!nodeLockout(node), frame: node.type === 'template', inner: !!node.ownerId, locked: !!node.locked, 'command-pending': feedbackOf(node)?.state === 'pending', 'command-rejected': feedbackOf(node)?.state === 'rejected' || feedbackOf(node)?.state === 'not-sent', 'command-unknown': feedbackOf(node)?.state === 'unknown', 'command-accepted': feedbackOf(node)?.state === 'accepted', 'command-ok': feedbackOf(node)?.state === 'ok' || feedbackOf(node)?.state === 'confirmed' }" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
+      :class="nodeClass(node)" :style="node.type === 'template' && !editing ? { pointerEvents: 'none' } : undefined"
       :tabindex="rovingTabindex.get(node.id)" :role="!editing && isActionable(node) ? 'button' : (node.tagId || node.alarmTagId ? 'img' : undefined)"
       :aria-label="nodeAriaLabel(node)" :aria-pressed="node.type === 'switch' ? state(node) === 'running' : undefined"
       :aria-disabled="!editing && feedbackTypes.includes(node.type) ? !commandEnabled(node.action.tagId, node) || (node.type !== 'slider' && !controlReferenceGood(node)) : undefined" @pointerdown.stop="!editing && $emit('nodePointerDown', owner(node), $event)"
@@ -31,7 +31,7 @@
         <text :x="Math.max(0, node.width - 72) + 36" y="13" text-anchor="middle" fill="#fff" font-size="11">{{ nodeLockout(node)!.kind === 'NoOperate' ? tr('controlView.doNotOperate') : tr('controlView.underMaintenance') }}</text>
       </g>
       <g v-if="feedbackOf(node)" data-test="node-command-feedback" :data-feedback-state="feedbackOf(node)!.state" pointer-events="none">
-        <rect :y="Math.max(0, node.height - 18)" :width="node.width" height="18" :fill="feedbackOf(node)!.state === 'rejected' || feedbackOf(node)!.state === 'not-sent' ? '#e03131' : feedbackOf(node)!.state === 'ok' || feedbackOf(node)!.state === 'confirmed' ? '#2f9e44' : feedbackOf(node)!.state === 'unknown' ? '#f08c00' : '#f59f00'" opacity="0.92" />
+        <rect :y="Math.max(0, node.height - 18)" :width="node.width" height="18" :fill="feedbackColor(node)" opacity="0.92" />
         <text :x="6" :y="Math.max(13, node.height - 5)" fill="#fff" font-size="11">{{ feedbackOf(node)!.text }}</text>
       </g>
       <svg v-if="node.type === 'symbol'" :width="node.width" :height="node.height" :style="{ color: color(node), ...animationStyle(node) }" :class="animationClass(node)" :data-symbol="node.symbol" :data-state="state(node)" overflow="visible">
@@ -770,6 +770,33 @@ function highlighted(node: ScreenNode): boolean {
   return !!(node.tagId && set.has(node.tagId) || node.alarmTagId && set.has(node.alarmTagId) || node.animation?.tagId && set.has(node.animation.tagId) || node.action.type === 'command' && node.action.tagId && set.has(node.action.tagId))
 }
 function feedbackOf(node: ScreenNode): { state: CommandFeedbackState | 'pending' | 'ok'; text: string } | undefined { return props.commandFeedback?.[node.ownerId ?? node.id] }
+// 节点根 <g> 的状态类集中在这里计算，模板只绑定结果，避免超长表达式行。
+function nodeClass(node: ScreenNode): Record<string, boolean> {
+  const feedback = feedbackOf(node)?.state
+  return {
+    actionable: !props.editing && isActionable(node),
+    selected: (props.selectedIds ?? []).includes(node.id),
+    invalid: !!node.tagId && !isGood(node),
+    alarm: alarmed(node),
+    'alarm-highlight': highlighted(node),
+    'tag-locked-out': !!nodeLockout(node),
+    frame: node.type === 'template',
+    inner: !!node.ownerId,
+    locked: !!node.locked,
+    'command-pending': feedback === 'pending',
+    'command-rejected': feedback === 'rejected' || feedback === 'not-sent',
+    'command-unknown': feedback === 'unknown',
+    'command-accepted': feedback === 'accepted',
+    'command-ok': feedback === 'ok' || feedback === 'confirmed',
+  }
+}
+function feedbackColor(node: ScreenNode): string {
+  const state = feedbackOf(node)?.state
+  if (state === 'rejected' || state === 'not-sent') return '#e03131'
+  if (state === 'ok' || state === 'confirmed') return '#2f9e44'
+  if (state === 'unknown') return '#f08c00'
+  return '#f59f00'
+}
 // 挂牌测点：节点上叠加虚线与角标，值仍可监视但控制会被运行态拦截。
 function nodeTagIds(node: ScreenNode): number[] {
   const ids = new Set<number>()
