@@ -22,6 +22,10 @@ public sealed record LicensePayload
     [JsonPropertyName("tag")] public int MaxTags { get; init; }
     /// <summary>功能位：ha / opcua / report-signing / csharp-scripts / traceability / oee。</summary>
     [JsonPropertyName("feat")] public string[] Features { get; init; } = [];
+    /// <summary>恢复演练许可标记：厂商按 RecoveryDrill 申请签发，生产站点预览/激活一律拒绝，防止演练改变生产许可。</summary>
+    [JsonPropertyName("drill")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecoveryDrill { get; init; }
 }
 
 public static class LicenseFeatures

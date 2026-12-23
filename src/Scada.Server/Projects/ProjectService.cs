@@ -24,7 +24,7 @@ public sealed record ProjectApplyResult(ProjectPlan Plan, string BaseSha, IReadO
 
 // 工程管理：导出、导入（预览/应用）、版本快照、版本比较与回滚。
 // 预览与应用走同一段代码：预览在事务内完整执行后回滚，因此预览通过即应用通过（除非期间配置被他人修改，用 baseSha 检测）。
-public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, ConfigVersionStore versions, IDbContextFactory<RuntimeDbContext> runtime, AccessModelProvider models, CalcJobConfiguration jobs, ConfigReloader reloader, CalcJobEngine engine, ILogger<ProjectService> logger, Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> settings, Scada.Core.Interfaces.IProtocolDriverAvailability drivers, IConfiguredSerialProfiles serialProfiles, Scada.Engine.Control.MomentaryControlService? momentary = null, GatewayCenterService? gateways = null, IConfigSnapshot? snapshot = null, ICollectorControl? collector = null, Microsoft.Extensions.Options.IOptionsMonitor<ExternalIntegrationOptions>? external = null) : IHealthContributor
+public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, ConfigVersionStore versions, IDbContextFactory<RuntimeDbContext> runtime, AccessModelProvider models, CalcJobConfiguration jobs, ConfigReloader reloader, CalcJobEngine engine, ILogger<ProjectService> logger, Microsoft.Extensions.Options.IOptions<Scada.Core.Options.ScadaSettings> settings, Scada.Core.Interfaces.IProtocolDriverAvailability drivers, IConfiguredSerialProfiles serialProfiles, Scada.Engine.Control.MomentaryControlService? momentary = null, GatewayCenterService? gateways = null, IConfigSnapshot? snapshot = null, ICollectorControl? collector = null, Microsoft.Extensions.Options.IOptionsMonitor<ExternalIntegrationOptions>? external = null, BusinessScenarioService? scenarios = null) : IHealthContributor
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     private volatile string? _snapshotFailure;
@@ -214,6 +214,8 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
     // 配置事务已经提交，后续运行时步骤失败不能再说“全部回滚”：返回已保存的版本与失败阶段，供页面重试。
     private async Task<ProjectPublishInfo> ApplyPublishedAsync(ProjectApplier applier, int versionId, CancellationToken ct)
     {
+        // 业务场景回归门禁：任一启用的阻断型场景失败时不发布运行时（配置版本已保存，修复后可重试）。
+        if (await BusinessScenarioGateAsync(versionId, ct) is { } scenarioBlocked) return scenarioBlocked;
         try { await applier.ClosePendingAlarmsAsync(ct); }
         catch (Exception ex)
         {
@@ -238,6 +240,7 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
             await using var db = await factory.CreateDbContextAsync(ct);
             if (!await db.ConfigVersions.AsNoTracking().AnyAsync(x => x.Id == versionId, ct))
                 throw new ProjectException("版本不存在", 404);
+            if (await BusinessScenarioGateAsync(versionId, ct) is { } scenarioBlocked) return scenarioBlocked;
             try { await CloseOrphanedAlarmsAsync(ct); }
             catch (Exception ex)
             {
@@ -253,6 +256,24 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
             return await PublishInfoAsync("done", null, versionId, ct);
         }
         finally { Gate.Release(); }
+    }
+
+    // 业务回归场景门禁：无场景或全部通过返回 null；失败时返回 stage=scenarios 的发布结果，不阻断已保存的配置版本。
+    private async Task<ProjectPublishInfo?> BusinessScenarioGateAsync(int versionId, CancellationToken ct)
+    {
+        if (scenarios is null) return null;
+        try
+        {
+            var suite = await scenarios.RunEnabledAsync("system:publish", blockPublishOnly: true, ct);
+            if (suite.AllPassed) return null;
+            var failed = string.Join("；", suite.Runs.Where(x => !x.Passed).Take(10).Select(x => $"{x.ScenarioName}：{x.Summary}"));
+            return await PublishInfoAsync("scenarios", $"业务回归场景未通过：{failed}", versionId, ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "配置已保存，但业务回归场景执行失败");
+            return await PublishInfoAsync("scenarios", "业务回归场景执行失败：" + ex.Message, versionId, ct);
+        }
     }
 
     // 配置已保存 / 运行时已加载 / 网关已应用三个阶段分别给出状态，互不替代。

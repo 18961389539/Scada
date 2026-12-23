@@ -396,6 +396,229 @@ public sealed class LicenseLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Service_ReplacementLedgerStaysPendingUntilDeactivationProofRecorded()
+    {
+        var dir = Path.Combine(_root, "writeoff");
+        Directory.CreateDirectory(dir);
+        const string oldMachine = "OLDPC-00001";
+        const string newMachine = "NEWPC-00002";
+        var oldCode = Sign("SC-OLD", oldMachine, Start.AddDays(20));
+        new LicenseStateStore(Path.Combine(dir, "config.db")).Save(new LicenseStateFile
+        {
+            TrialStartedAt = Start.AddDays(-40).ToUnixTimeSeconds(),
+            ActivationCode = oldCode,
+            LastSeenUtc = Start.AddDays(-1).ToUnixTimeSeconds()
+        });
+
+        var clock = new MutableTimeProvider(Start);
+        var service = Create(clock, TestOptions(), machineId: newMachine, root: dir);
+        var newCode = Sign("SC-NEW", newMachine, Start.AddDays(60));
+        Assert.True(service.Activate(newCode).Ok);
+
+        // 离线换机只登记新站回执与待核销记录，不自动声称旧机已停用。
+        var record = Assert.Single(service.MachineReplacements);
+        Assert.StartsWith("MR-", record.Id);
+        Assert.Equal("OLDPC00001", record.PreviousMachineId);
+        Assert.Equal("NEWPC00002", record.NewMachineId);
+        Assert.Equal("SC-NEW", record.LicenseId);
+        Assert.Equal(MachineWriteOffStatus.Pending, record.Status);
+        Assert.Null(record.OldSiteDeactivationProof);
+        Assert.Null(record.ClosedTs);
+        Assert.Contains("SC-NEW", record.NewSiteReceipt);
+        Assert.Contains(newMachine, record.NewSiteReceipt); // 新站回执保留当前机器的展示形式
+
+        // 没有停用凭证不能核销；凭证为空被拒绝且状态不变。
+        var (none, emptyError) = service.RecordMachineWriteOffProof(record.Id, "  ", "admin", null);
+        Assert.Null(none);
+        Assert.Contains("凭证", emptyError);
+        Assert.Equal(MachineWriteOffStatus.Pending, service.MachineReplacements.Single().Status);
+
+        // 登记旧站停用凭证后核销，记录凭证、登记人与时间，并写入事件历史。
+        var (closed, error) = service.RecordMachineWriteOffProof(record.Id, "DECOM-2026-001", "admin", "旧机已断电封存");
+        Assert.Null(error);
+        Assert.NotNull(closed);
+        Assert.Equal(MachineWriteOffStatus.Closed, closed!.Status);
+        Assert.Equal("DECOM-2026-001", closed.OldSiteDeactivationProof);
+        Assert.Equal("admin", closed.ClosedBy);
+        Assert.NotNull(closed.ClosedTs);
+        Assert.Equal("旧机已断电封存", closed.Note);
+        var writeOffEvent = service.History.Single(x => x.Event == LicenseHistoryEvents.MachineWriteOffClosed);
+        Assert.Contains(record.Id, writeOffEvent.Detail);
+        Assert.Contains("OLDPC00001", writeOffEvent.Detail);
+
+        // 已核销记录不可重复核销；台账与事件中不得出现完整激活码。
+        var (again, againError) = service.RecordMachineWriteOffProof(record.Id, "OTHER", "admin", null);
+        Assert.Null(again);
+        Assert.Contains("已核销", againError);
+        var auditText = string.Join("|", service.History.Select(x => $"{x.Event}:{x.Detail}"))
+            + "|" + string.Join("|", service.MachineReplacements.Select(x => $"{x.NewSiteReceipt}:{x.Note}"));
+        Assert.DoesNotContain(newCode, auditText);
+        Assert.DoesNotContain(oldCode, auditText);
+
+        // 重启后换机台账与核销状态保留。
+        var restarted = Create(clock, TestOptions(), machineId: newMachine, root: dir);
+        var persisted = Assert.Single(restarted.MachineReplacements);
+        Assert.Equal(MachineWriteOffStatus.Closed, persisted.Status);
+        Assert.Equal("DECOM-2026-001", persisted.OldSiteDeactivationProof);
+        Assert.Equal("admin", persisted.ClosedBy);
+    }
+
+    [Fact]
+    public void Service_DrillRequestAndDrillLicenseNeverChangeProductionLicense()
+    {
+        var clock = new MutableTimeProvider(Start);
+        var service = Create(clock);
+        var machine = service.Current.MachineId;
+        var realCode = Sign("SC-REAL", machine, Start.AddDays(20));
+        Assert.True(service.Activate(realCode).Ok);
+        var before = service.Current;
+
+        // 生成演练申请不改变当前生产许可。
+        var drillRequest = service.GenerateRenewalRequest(LicenseRenewalPurpose.RecoveryDrill, machine, "演练", devices: 3, tags: 40);
+        Assert.Equal(LicenseRenewalPurpose.RecoveryDrill, drillRequest.Purpose);
+        Assert.Equal("SC-REAL", drillRequest.LicenseId);
+        Assert.Equal(3, drillRequest.Devices);
+        Assert.Equal(40, drillRequest.Tags);
+        Assert.True(drillRequest.VerifyChecksum());
+        Assert.Equal(before.LicenseId, service.Current.LicenseId);
+        Assert.Equal(before.Status, service.Current.Status);
+        Assert.Equal(before.ExpiresAt, service.Current.ExpiresAt);
+
+        // 厂商按演练申请签发的许可带演练标记，生产站点预览与激活都拒绝。
+        var drillCode = LicenseToken.Create(new LicensePayload
+        {
+            KeyId = "test",
+            LicenseId = "SC-DRILL",
+            Customer = "测试客户",
+            MachineId = machine,
+            IssuedAt = Start.ToUnixTimeSeconds(),
+            ExpiresAt = Start.AddDays(30).ToUnixTimeSeconds(),
+            RecoveryDrill = true
+        }, _signingKey);
+        var parsedDrill = LicenseToken.Parse(drillCode, _signingKey);
+        Assert.True(parsedDrill.Valid);
+        Assert.True(parsedDrill.Payload!.RecoveryDrill);
+
+        var (preview, previewError) = service.Preview(drillCode, devices: 3, tags: 40);
+        Assert.Null(preview);
+        Assert.Contains("恢复演练", previewError);
+        var (ok, activateError) = service.Activate(drillCode);
+        Assert.False(ok);
+        Assert.Contains("恢复演练", activateError);
+        Assert.Equal("SC-REAL", service.Current.LicenseId);
+        Assert.False(service.Current.Blocked);
+
+        // 用量进入申请校验：篡改用量后校验码不匹配；旧申请（用量 0）仍可校验。
+        var usageRequest = service.GenerateRenewalRequest(LicenseRenewalPurpose.Renewal, null, "usage", devices: 12, tags: 345);
+        Assert.Equal(12, usageRequest.Devices);
+        Assert.Equal(345, usageRequest.Tags);
+        Assert.True(usageRequest.VerifyChecksum());
+        Assert.Contains("当前用量：设备 12 / 测点 345", usageRequest.Text);
+        Assert.False((usageRequest with { Devices = 13 }).VerifyChecksum());
+        var legacy = LicenseRenewalRequest.Sign(new LicenseRenewalRequest
+        {
+            RequestId = "LR-LEGACY", Purpose = LicenseRenewalPurpose.Renewal, SiteName = "隔离测试站",
+            MachineId = machine, RequestedAt = Start
+        });
+        Assert.True(legacy.VerifyChecksum());
+        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var roundTrip = JsonSerializer.Deserialize<LicenseRenewalRequest>(JsonSerializer.Serialize(usageRequest, web), web)!;
+        Assert.True(roundTrip.VerifyChecksum());
+        Assert.Equal(usageRequest.Devices, roundTrip.Devices);
+    }
+
+    [Fact]
+    public async Task IsolatedSite_RenewalRequestCarriesUsageAndDrillLicenseIsRejectedWithoutCodeInLogs()
+    {
+        await using var site = new LicenseSite(_publicKeyPem);
+        await site.InitializeAsync();
+        try
+        {
+            var admin = await site.AdminAsync();
+            var initial = await GetSnapshotAsync(admin);
+            var machine = initial.GetProperty("machineId").GetString()!;
+            var code = SignCode("SC-SITE-USAGE", machine, site.Clock.GetUtcNow().AddDays(20));
+            await EnsureOk(await admin.PostAsJsonAsync("/api/license/activate", new { code }));
+            var activeBefore = await GetSnapshotAsync(admin);
+
+            var config = site.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>();
+            int devices, tags;
+            await using (var db = await config.CreateDbContextAsync())
+            {
+                devices = await db.Devices.CountAsync();
+                tags = await db.Tags.CountAsync();
+            }
+
+            // 离线申请文件带申请编号、用途、站点、机器码、当前许可编号与设备/测点用量。
+            var renewalResponse = await admin.PostAsJsonAsync("/api/license/renewal-request", new { purpose = "Renewal", note = "用量核对" });
+            await EnsureOk(renewalResponse);
+            var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var renewal = await renewalResponse.Content.ReadFromJsonAsync<LicenseRenewalRequest>(web);
+            Assert.NotNull(renewal);
+            Assert.StartsWith("LR-", renewal!.RequestId);
+            Assert.Equal("SCADA", renewal.SiteName);
+            Assert.Equal(machine, renewal.MachineId);
+            Assert.Equal("SC-SITE-USAGE", renewal.LicenseId);
+            Assert.Equal(devices, renewal.Devices);
+            Assert.Equal(tags, renewal.Tags);
+            Assert.True(renewal.VerifyChecksum());
+            Assert.Contains($"当前用量：设备 {devices} / 测点 {tags}", renewal.Text);
+
+            // 演练申请不改变生产许可；演练标记的激活码在生产站点预览/激活均被拒绝。
+            var drillRequestResponse = await admin.PostAsJsonAsync("/api/license/renewal-request", new { purpose = "RecoveryDrill", note = "隔离演练" });
+            await EnsureOk(drillRequestResponse);
+            var drillRequest = await drillRequestResponse.Content.ReadFromJsonAsync<LicenseRenewalRequest>(web);
+            Assert.Equal(LicenseRenewalPurpose.RecoveryDrill, drillRequest!.Purpose);
+            var afterDrillRequest = await GetSnapshotAsync(admin);
+            Assert.Equal(activeBefore.GetProperty("licenseId").GetString(), afterDrillRequest.GetProperty("licenseId").GetString());
+            Assert.Equal(activeBefore.GetProperty("status").GetString(), afterDrillRequest.GetProperty("status").GetString());
+            Assert.Equal(activeBefore.GetProperty("expiresAt").GetString(), afterDrillRequest.GetProperty("expiresAt").GetString());
+
+            var drillCode = LicenseToken.Create(new LicensePayload
+            {
+                KeyId = "test",
+                LicenseId = "SC-DRILL",
+                Customer = "测试客户",
+                MachineId = machine,
+                IssuedAt = site.Clock.GetUtcNow().ToUnixTimeSeconds(),
+                ExpiresAt = site.Clock.GetUtcNow().AddDays(30).ToUnixTimeSeconds(),
+                RecoveryDrill = true
+            }, _signingKey);
+            var drillPreview = await admin.PostAsJsonAsync("/api/license/preview", new { code = drillCode });
+            Assert.Equal(HttpStatusCode.BadRequest, drillPreview.StatusCode);
+            Assert.Contains("恢复演练", await drillPreview.Content.ReadAsStringAsync());
+            var drillActivate = await admin.PostAsJsonAsync("/api/license/activate", new { code = drillCode });
+            Assert.Equal(HttpStatusCode.BadRequest, drillActivate.StatusCode);
+            Assert.Contains("恢复演练", await drillActivate.Content.ReadAsStringAsync());
+            var afterDrillRejected = await GetSnapshotAsync(admin);
+            Assert.Equal("SC-SITE-USAGE", afterDrillRejected.GetProperty("licenseId").GetString());
+            Assert.Equal("Active", afterDrillRejected.GetProperty("status").GetString());
+
+            // 换机台账接口可用；不存在的记录不能登记核销凭证。
+            var replacements = await admin.GetAsync("/api/license/machine-replacements");
+            await EnsureOk(replacements);
+            Assert.Equal(0, (await replacements.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength());
+            var missingWriteOff = await admin.PostAsJsonAsync("/api/license/machine-replacements/MR-MISSING/writeoff", new { proof = "DECOM-1" });
+            Assert.Equal(HttpStatusCode.BadRequest, missingWriteOff.StatusCode);
+            Assert.Contains("换机记录不存在", await missingWriteOff.Content.ReadAsStringAsync());
+
+            // 审计日志与授权状态不保存完整激活码。
+            var runtimeFactory = site.Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>();
+            await using (var runtime = await runtimeFactory.CreateDbContextAsync())
+            {
+                var logs = await runtime.OperationLogs.AsNoTracking().Select(x => new { x.Action, x.Result, x.Details }).ToListAsync();
+                var combined = string.Join("|", logs.Select(x => $"{x.Action}:{x.Result}:{x.Details}"));
+                Assert.DoesNotContain(code, combined);
+                Assert.DoesNotContain(drillCode, combined);
+            }
+        }
+        finally
+        {
+            await site.CleanupAsync();
+        }
+    }
+
+    [Fact]
     public void Service_DetectsClockRollbackAndActivationRecovers()
     {
         var dir = Path.Combine(_root, "tamper");

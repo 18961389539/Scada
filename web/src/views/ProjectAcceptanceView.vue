@@ -120,21 +120,23 @@ function shortHash(value: string): string {
   return value.length > 18 ? `${value.slice(0, 18)}…` : value
 }
 
-type AcceptanceStatusKey = 'pass' | 'warning' | 'not-executed' | 'not-applicable' | 'fail'
+type AcceptanceStatusKey = 'pass' | 'warning' | 'not-executed' | 'not-applicable' | 'fail' | 'unknown'
 type TagType = 'success' | 'warning' | 'danger' | 'info'
 
+// 只认明确的通过值；无法识别的状态码一律 unknown，绝不兜底成 pass（未知状态不能签收）。
 function statusKey(status: string): AcceptanceStatusKey {
   const value = (status || '').toLowerCase().replace(/_/g, '-')
   if (value === 'fail' || value === 'failed' || value === 'error') return 'fail'
   if (value === 'warning' || value === 'warn') return 'warning'
   if (value === 'not-executed' || value === 'notexecuted' || value === 'not-run') return 'not-executed'
   if (value === 'not-applicable' || value === 'notapplicable' || value === 'na' || value === 'n/a') return 'not-applicable'
-  return 'pass'
+  if (value === 'pass' || value === 'passed' || value === 'ok') return 'pass'
+  return 'unknown'
 }
 
 function isActionable(status: string): boolean {
   const key = statusKey(status)
-  return key === 'fail' || key === 'warning' || key === 'not-executed'
+  return key === 'fail' || key === 'warning' || key === 'not-executed' || key === 'unknown'
 }
 
 function statusLabel(status: string): string {
@@ -143,7 +145,8 @@ function statusLabel(status: string): string {
     warning: 'statusWarning',
     'not-executed': 'statusNotExecuted',
     'not-applicable': 'statusNotApplicable',
-    fail: 'statusFail'
+    fail: 'statusFail',
+    unknown: 'statusUnknown'
   }
   return tr(`projectAcceptance.${map[statusKey(status)]}`)
 }
@@ -154,7 +157,8 @@ function resultLabel(status: string): string {
     warning: 'resultWarning',
     'not-executed': 'resultNotExecuted',
     'not-applicable': 'resultNotApplicable',
-    fail: 'resultFail'
+    fail: 'resultFail',
+    unknown: 'resultUnknown'
   }
   return tr(`projectAcceptance.${map[statusKey(status)]}`)
 }
@@ -587,6 +591,9 @@ onMounted(() => {
           </el-button>
           <el-button :icon="Refresh" :disabled="running || loading" @click="loadInitial">
             {{ $t('projectAcceptance.refresh') }}
+          </el-button>
+          <el-button data-testid="acceptance-scenarios" @click="locate('/acceptance/scenarios')">
+            {{ $t('projectScenarios.title') }}
           </el-button>
         </div>
       </div>
@@ -2026,12 +2033,20 @@ onMounted(() => {
   background: var(--el-color-info);
 }
 
+.status-dot.is-unknown {
+  background: var(--el-color-danger);
+}
+
 .category-card.is-not-executed {
   border-left-color: var(--el-color-warning);
 }
 
 .category-card.is-not-applicable {
   border-left-color: var(--el-color-info);
+}
+
+.category-card.is-unknown {
+  border-left-color: var(--el-color-danger);
 }
 
 .count-pending {

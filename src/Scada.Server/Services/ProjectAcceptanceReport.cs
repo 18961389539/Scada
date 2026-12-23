@@ -275,6 +275,7 @@ public sealed class ProjectAcceptanceSnapshot
     public ProjectAcceptanceAuditSnapshot Audit { get; set; } = new();
     public ProjectAcceptanceSystemSnapshot System { get; set; } = new();
     public ProjectAcceptanceVersionSnapshot Versions { get; set; } = new();
+    public BusinessScenarioAcceptanceSummary Scenarios { get; set; } = new();
 }
 
 public sealed class ProjectAcceptanceRealtimeSnapshot

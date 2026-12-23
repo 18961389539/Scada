@@ -93,6 +93,64 @@
         <p v-if="pkg" class="tiny muted">{{ $t('projectView.projectPackageExported', [fileName, formatTime(pkg.exportedTs), pkg.exportedBy, pkg.partial ? $t('projectView.partialExportByPermission') : '']) }}</p>
         <plan-table v-if="importPlan" :plan="importPlan" :resolutions="resolutions" @resolve="resolveOne" />
       </el-tab-pane>
+      <el-tab-pane v-if="globalConfigure" :label="$t('projectView.cloneTab')" name="clone">
+        <p class="tiny muted">{{ $t('projectView.cloneHint') }}</p>
+        <div class="toolbar">
+          <el-select v-model="clonePackId" filterable style="width: 260px" :placeholder="$t('projectView.cloneTemplate')" :aria-label="$t('projectView.cloneTemplate')" data-test="clone-template" @change="onCloneTemplateChange">
+            <el-option v-for="t in cloneTemplates" :key="t.packId" :value="t.packId" :label="`${t.name} (${t.version})`" />
+          </el-select>
+          <el-button :disabled="!clonePackId" :loading="busy" data-test="clone-preview" @click="previewClone()">{{ $t('projectView.clonePreview') }}</el-button>
+          <el-button type="primary" :disabled="!clonePreview?.ready" :loading="busy" data-test="clone-commit" @click="commitClone()">{{ $t('projectView.cloneCommit') }}</el-button>
+        </div>
+        <p v-if="cloneTemplate?.description" class="tiny muted">{{ cloneTemplate.description }}</p>
+        <div v-if="cloneTemplate?.parameters?.length" class="clone-params">
+          <div v-for="p in cloneTemplate.parameters" :key="p.key" class="clone-param">
+            <label class="tiny" :for="`clone-param-${p.key}`">{{ p.label }}<span v-if="p.required" class="req">*</span></label>
+            <el-input :id="`clone-param-${p.key}`" v-model="cloneParams[p.key]" :placeholder="p.default ?? ''" :maxlength="p.maxLength ?? undefined" :data-test="`clone-param-${p.key}`" />
+            <span v-if="p.description" class="tiny muted">{{ p.description }}</span>
+          </div>
+        </div>
+        <el-alert v-if="cloneError" :title="cloneError" type="error" :closable="false" show-icon data-test="clone-error" />
+        <template v-if="clonePreview">
+          <el-alert :title="clonePreview.ready ? $t('projectView.cloneReady') : $t('projectView.cloneNotReady')" :type="clonePreview.ready ? 'success' : 'warning'" :closable="false" show-icon data-test="clone-ready" />
+          <p class="tiny" data-test="clone-summary">{{ $t('projectView.cloneSummary', [clonePreview.summary.total, clonePreview.summary.added, clonePreview.summary.reused, clonePreview.summary.conflicts, clonePreview.summary.excluded, clonePreview.summary.pendingBindings, clonePreview.summary.manualReviews]) }}</p>
+          <el-alert v-for="e in clonePreview.errors" :key="`ce-${e}`" :title="e" type="error" :closable="false" show-icon />
+          <el-alert v-for="e in clonePreview.forbidden" :key="`cf-${e}`" :title="e" type="error" :closable="false" show-icon />
+          <el-alert v-for="w in clonePreview.warnings" :key="`cw-${w}`" :title="w" type="warning" :closable="false" show-icon />
+          <div data-test="clone-safety">
+            <h4>{{ $t('projectView.cloneSafety') }}</h4>
+            <ul><li v-for="n in clonePreview.safety.notes" :key="n" class="tiny">{{ n }}</li></ul>
+            <p v-if="clonePreview.excludedSections.length" class="tiny muted">{{ clonePreview.excludedSections.map(x => `${x.sectionLabel}(${x.count})：${x.reason}`).join('；') }}</p>
+          </div>
+          <template v-if="clonePreview.externalConnections.length">
+            <h4>{{ $t('projectView.cloneExternal') }}</h4>
+            <el-table :data="clonePreview.externalConnections" size="small" data-test="clone-external">
+              <el-table-column prop="key" :label="$t('projectView.device')" min-width="160" show-overflow-tooltip />
+              <el-table-column prop="protocol" label="Protocol" width="120" />
+              <el-table-column prop="host" label="Host" min-width="140" />
+              <el-table-column prop="port" label="Port" width="80" />
+              <el-table-column prop="stationNumber" :label="$t('projectView.cloneStation')" width="90" />
+            </el-table>
+          </template>
+          <template v-if="clonePreview.pendingBindings.length">
+            <h4>{{ $t('projectView.clonePending') }}</h4>
+            <el-table :data="clonePreview.pendingBindings" size="small" data-test="clone-pending">
+              <el-table-column prop="section" :label="$t('projectView.category')" width="110" />
+              <el-table-column prop="key" :label="$t('projectView.object')" min-width="180" show-overflow-tooltip />
+              <el-table-column prop="field" :label="$t('projectView.cloneField')" min-width="140" />
+              <el-table-column prop="reason" min-width="200" show-overflow-tooltip />
+            </el-table>
+          </template>
+          <h4>{{ $t('projectView.cloneMappings') }}</h4>
+          <el-table :data="clonePreview.mappings" size="small" max-height="360" data-test="clone-mappings">
+            <el-table-column prop="sectionLabel" :label="$t('projectView.category')" width="110" />
+            <el-table-column prop="sourceKey" :label="$t('projectView.cloneSource')" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="targetKey" :label="$t('projectView.cloneTarget')" min-width="180" show-overflow-tooltip />
+            <el-table-column :label="$t('projectView.action')" width="120"><template #default="{ row }"><el-tag size="small" :type="row.action === 'add' ? 'success' : row.action === 'unchanged' ? 'info' : 'warning'">{{ row.actionLabel }}</el-tag></template></el-table-column>
+            <el-table-column :label="$t('projectView.cloneManual')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.manualReview.join('；') }}</template></el-table-column>
+          </el-table>
+        </template>
+      </el-tab-pane>
     </el-tabs>
   </div>
 
@@ -108,10 +166,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, ref, type PropType } from 'vue'
+import { computed, defineComponent, h, onMounted, ref, watch, type PropType } from 'vue'
 import { ElAlert, ElCheckbox, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { projectApi, type ConfigVersion, type ConflictResolution, type ImpactItem, type PlanEntry, type PlanView, type ProjectPackage, type PublishStatus, type RollbackVerification, type VersionQuery } from '../api/project'
 import { errorMessage, errorText } from '../api/http'
+import { industryPackApi, type IndustryPackTemplateSummary } from '../api/industryPacks'
+import { projectCloneApi, type ProjectClonePreview } from '../api/projectClone'
 import { formatTime } from '../utils'
 import { canGlobal } from '../access/policies'
 import { useAuthStore } from '../stores/auth'
@@ -448,6 +508,49 @@ async function retryPublish(): Promise<void> {
   } catch (e) { actionError.value = errorMessage(e, tr('projectView.publishRetryFailed')) }
   finally { busy.value = false; await refresh() }
 }
+const cloneTemplates = ref<IndustryPackTemplateSummary[]>([]), cloneTemplatesLoaded = ref(false)
+const clonePackId = ref(''), cloneParams = ref<Record<string, string>>({}), clonePreview = ref<ProjectClonePreview | null>(null), cloneError = ref('')
+const cloneTemplate = computed(() => cloneTemplates.value.find(t => t.packId === clonePackId.value) ?? null)
+async function loadCloneTemplates(): Promise<void> {
+  if (cloneTemplatesLoaded.value || !globalConfigure.value) return
+  try { cloneTemplates.value = await industryPackApi.listTemplates(); cloneTemplatesLoaded.value = true } catch (e) { cloneError.value = errorMessage(e, tr('projectView.clonePreviewFailed')) }
+}
+function onCloneTemplateChange(): void {
+  clonePreview.value = null; cloneError.value = ''
+  const params: Record<string, string> = {}
+  for (const p of cloneTemplate.value?.parameters ?? []) params[p.key] = p.default ?? ''
+  cloneParams.value = params
+}
+function cloneParamPayload(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(cloneParams.value)) if (value !== undefined && value !== '') out[key] = value
+  return out
+}
+async function previewClone(): Promise<void> {
+  if (!clonePackId.value) return
+  busy.value = true; cloneError.value = ''
+  try { clonePreview.value = await projectCloneApi.preview(clonePackId.value, cloneParamPayload()) }
+  catch (e) { clonePreview.value = null; cloneError.value = errorMessage(e, tr('projectView.clonePreviewFailed')) }
+  finally { busy.value = false }
+}
+async function commitClone(): Promise<void> {
+  const preview = clonePreview.value
+  if (!preview?.ready || !preview.previewToken || !preview.baseSha) return
+  try { await ElMessageBox.confirm(tr('projectView.cloneConfirm'), tr('projectView.cloneCommit'), { type: 'warning', confirmButtonText: tr('projectView.cloneCommit') }) } catch { return }
+  busy.value = true; cloneError.value = ''
+  try {
+    const result = await projectCloneApi.commit(clonePackId.value, cloneParamPayload(), preview.baseSha, preview.previewToken)
+    if (result.apply.versionId) {
+      ElMessage.success(tr('projectView.cloneCommitSuccess', [result.apply.versionId, result.recordId ?? '—']))
+      clonePreview.value = null
+      await refresh()
+    } else {
+      cloneError.value = result.apply.errors.join('；') || tr('projectView.cloneCommitFailed')
+    }
+  } catch (e) { cloneError.value = errorMessage(e, tr('projectView.cloneCommitFailed')) }
+  finally { busy.value = false }
+}
+watch(tab, (value) => { if (value === 'clone') void loadCloneTemplates() })
 onMounted(refresh)
 </script>
 <style scoped>
@@ -465,5 +568,8 @@ onMounted(refresh)
 .deleted-refs { margin: 8px 0; }
 .deleted-refs ul { margin: 2px 0 6px 18px; padding: 0; }
 .section-title { margin: 14px 0 6px; }
+.clone-params { display: flex; flex-wrap: wrap; gap: 10px 16px; margin: 8px 0; }
+.clone-param { display: flex; flex-direction: column; gap: 2px; width: 220px; }
+.clone-param .req { color: var(--el-color-danger); margin-left: 2px; }
 h4 { margin: 16px 0 6px; }
 </style>

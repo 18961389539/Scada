@@ -89,7 +89,7 @@ public sealed class ProjectAcceptanceTests(ProjectAcceptanceSite site) : IClassF
         Assert.Equal(11, categories.Count);
         var checks = categories.SelectMany(category => category.GetProperty("checks").EnumerateArray()).ToList();
         Assert.Equal(ProjectAcceptanceRuleCatalog.Rules.Count, checks.Count);
-        Assert.Equal(35, checks.Count);
+        Assert.Equal(36, checks.Count);
         Assert.All(checks, check => Assert.True(check.GetProperty("readOnly").GetBoolean()));
         Assert.All(checks, check => Assert.Contains(check.GetProperty("status").GetString(), AllStatuses));
         foreach (var category in categories)

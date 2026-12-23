@@ -1,0 +1,15 @@
+{
+  "targetRoot": "C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\f4-restored",
+  "files": 6,
+  "devices": 0,
+  "tags": 0,
+  "alarmRules": 0,
+  "durationMs": 1516,
+  "dataThroughTs": 1797957035510,
+  "deploymentRemaining": [
+    "站点配置文件（C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\site-data\\backups\\appsettings.Site.json）不在备份中：目标机需补齐监听地址、反向代理、DataRoot、Jwt:Key、Ha 字段及 HTTPS 证书。",
+    "网关本地身份（GatewayAgent 的 GatewayId / Token / ServerUrl / DataRoot）不在中心备份中：网关沿用本机配置，或在目标机重新登记并下发配置。",
+    "许可：C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\site-data\\backups\\license.json 不在备份中且激活码绑定机器码；目标机需用新机器码重新签发激活码激活，或重新开始试用。",
+    "站点恢复清单（C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\site-data\\backups\\recovery-checklist.json）缺失：请登记站点配置位置、凭据保管责任人、驱动包、网关身份、数据库、归档目录与许可处理方式。"
+  ]
+}

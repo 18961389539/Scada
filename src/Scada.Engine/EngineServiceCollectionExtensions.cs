@@ -13,6 +13,7 @@ using Scada.Engine.Control;
 using Scada.Engine.Diagnostics;
 using Scada.Engine.Health;
 using Scada.Engine.History;
+using Scada.Engine.IncidentReplay;
 using Scada.Engine.Maintenance;
 using Scada.Engine.Notifications;
 using Scada.Engine.Oee;
@@ -21,6 +22,8 @@ using Scada.Engine.Reports;
 using Scada.Engine.Spc;
 using Scada.Engine.Traceability;
 using Scada.Engine.Acquisition;
+using Scada.Engine.ActionTiming;
+using Scada.Engine.LineTakt;
 
 namespace Scada.Engine;
 
@@ -41,6 +44,9 @@ public static partial class EngineServiceCollectionExtensions
         services.AddScadaControl();
         services.AddScadaCalculations();
         services.AddScadaMaintenance();
+        services.AddScadaIncidentReplay();
+        services.AddScadaActionTiming();
+        services.AddScadaLineTakt();
         services.AddScadaEngineHostedServices();
         return services;
     }
@@ -113,6 +119,9 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<AggregationService>());
         services.AddHostedService(sp => sp.GetRequiredService<MaintenanceService>());
         services.AddHostedService(sp => sp.GetRequiredService<RealtimeBusCapacityMonitor>());
+        services.AddHostedService(sp => sp.GetRequiredService<IncidentRecorder>());
+        services.AddHostedService(sp => sp.GetRequiredService<IncidentTriggerService>());
+        services.AddHostedService(sp => sp.GetRequiredService<ActionTimingService>());
         return services;
     }
 }

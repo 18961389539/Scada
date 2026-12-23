@@ -11,7 +11,7 @@
 - 部署/交付脚本：`tools/deployment/Invoke-ProjectAcceptance.ps1`。
 - 配套验收模板：`packs/delivery-acceptance/`（FAT/SAT 签认清单与七类交付材料说明）。
 
-## 统一验收中心：11 大类 / 35 条只读检查项
+## 统一验收中心：11 大类 / 36 条只读检查项
 
 规则目录定义在 `src/Scada.Server/Services/ProjectAcceptanceRule.cs`（`ProjectAcceptanceRuleCatalog`），每条检查只基于报告快照评估：
 
@@ -27,7 +27,16 @@
 | 8 | 主备 `ha` | 同步 `ha-sync`、接管 `ha-takeover`、写入隔离 `ha-write-isolation` | 未启用主备时三项均为“不适用”；启用时检查配置/运行库/历史复制延迟与错误、主机资格/仲裁/接管记录、备机只读/控制许可/会话可信 |
 | 9 | 数据库 `database` | 容量 `database-capacity`、备份 `database-backup`、恢复 `database-restore` | 配置库/运行库/历史库大小与磁盘剩余；完整备份、最近备份时间与结果；恢复演练开关与最近备份恢复验证 |
 | 10 | 性能 `performance` | CPU `perf-cpu`、内存 `perf-memory`、延迟 `perf-latency` | 服务进程 CPU 占用；系统内存占用；设备采集周期延迟与轮询周期/超时阈值对比 |
-| 11 | 配置 `config` | 版本 `config-version`、依赖关系 `config-dependencies`、兼容性 `config-compatibility` | 软件与配置版本完整性、配置版本是否已建立；设备通道/网关、测点、计算依赖、报警、控制点与顺控引用完整性；数据库迁移/文件状态与在线桌面客户端版本兼容性 |
+| 11 | 配置 `config` | 版本 `config-version`、依赖关系 `config-dependencies`、兼容性 `config-compatibility`、业务场景回归 `config-scenarios` | 软件与配置版本完整性、配置版本是否已建立；设备通道/网关、测点、计算依赖、报警、控制点与顺控引用完整性；数据库迁移/文件状态与在线桌面客户端版本兼容性；隔离仿真执行全部启用的业务回归场景（未定义场景为不适用） |
+
+## 业务场景回归
+
+工程师可在“工程业务场景”接口（`/api/project-scenarios`）维护“模拟输入 → 预期结果”场景，例如电流 120 触发过载报警、气压 0.3 触发低压报警、Running=0 开始停机计时、GoodCount 0→1 产量 +1、RejectCount 0→1 不合格 +1、设备通信中断后测点质量为 Bad。场景保存在配置库 `ProjectBusinessScenario` 表（走配置权限与配置审计），每次工程发布前自动在隔离临时库与内存缓存上运行真实报警评估器与 OEE 采集器，不连接现场设备、不写主库。
+
+- 页面入口：验收中心右上角“工程配置业务回归测试”进入 `/acceptance/scenarios`（`web/src/views/ProjectScenariosView.vue`），支持场景增删改、单场景运行、一键运行全部启用场景，并查看每一步动作与每条预期结果的执行明细；测点、设备、报警规则与产线从现有配置中选择。
+- 手动运行：`POST /api/project-scenarios/{id}/run`（单场景）、`POST /api/project-scenarios/run`（全部启用场景），运行记录保存在 `scenarios/runs/`。
+- 发布门禁：`BlockPublish=true` 且已启用的场景失败时，`ApplyPublished`/`RetryPublish` 返回 `stage=scenarios`，不加载运行时；配置版本本身已保存，修复或删除场景后可重试发布。
+- 验收中心：先执行全部启用场景，结果写入验收快照 `scenarios` 并作为 `config-scenarios` 规则判定（失败为不通过、未定义为不适用）；同一快照重检不重新运行场景。
 
 ## 状态与结论语义
 
@@ -48,7 +57,7 @@
 
 ## 报告模型与版本绑定
 
-- 报告字段：报告编号、项目名称、验收阶段 `phase`（`fat` / `sat` / `precheck`，默认 `fat`）、软件版本（`productVersion` / `binding.softwareVersion`）、配置版本（`configVersion` / `binding.configVersion`）、配置内容指纹（`configContentHash` / `binding.configContentHash`）、配置指纹（`configHash`）、快照指纹（`snapshotHash`）、数据指纹（`dataHash`）、结果指纹（`resultHash`）、检查时间、检查人、耗时、总体结论 `summary`、11 大类 35 项检查结果与异常明细、设备动作列表 `deviceActions`。
+- 报告字段：报告编号、项目名称、验收阶段 `phase`（`fat` / `sat` / `precheck`，默认 `fat`）、软件版本（`productVersion` / `binding.softwareVersion`）、配置版本（`configVersion` / `binding.configVersion`）、配置内容指纹（`configContentHash` / `binding.configContentHash`）、配置指纹（`configHash`）、快照指纹（`snapshotHash`）、数据指纹（`dataHash`）、结果指纹（`resultHash`）、检查时间、检查人、耗时、总体结论 `summary`、11 大类 36 项检查结果与异常明细、设备动作列表 `deviceActions`。
 - `binding` 结构固定包含 `softwareVersion`、`configVersion`、`configContentHash`、`configHash`、`snapshotHash`、`dataHash`、`resultHash`，确保验收报告、交付材料与软件版本、配置版本一一绑定。
 - 每条异常（Finding）携带 `title`、`detail`、`severity`（`error` / `warning`）、`targetType`、`targetId`、`targetName`、`linkPath`。界面与报告中的“定位”可直接跳转到对应设备、测点、画面、备份等配置/运维对象。
 - 配置内容指纹基于最新已发布配置版本的内容摘要；数据指纹/快照指纹覆盖配置版本、实时测点样本、报警事件与计数、HA 状态、数据库容量、审计发件箱/控制日志计数、历史查询探针等；评估器 `ProjectAcceptanceEvaluator` 为纯函数，评估结果计算 `resultHash`（纳入 `categories` 与 `deviceActions`）。
@@ -59,7 +68,7 @@
 
 ### 只读一键检查
 
-`POST /api/project-acceptance/runs?phase=fat|sat|precheck`：一次性采集快照并评估全部 35 条规则，无需任何设备授权；`phase=precheck` 为只读预检，不生成设备动作项；`phase=fat` / `sat` 会在报告中列出需执行的设备动作测试计划项，未执行项状态为 `not-executed`。`phase` 非法返回 400。
+`POST /api/project-acceptance/runs?phase=fat|sat|precheck`：一次性采集快照并评估全部 36 条规则，无需任何设备授权；`phase=precheck` 为只读预检，不生成设备动作项；`phase=fat` / `sat` 会在报告中列出需执行的设备动作测试计划项，未执行项状态为 `not-executed`。`phase` 非法返回 400。
 
 ### 设备动作独立授权与现场条件确认
 

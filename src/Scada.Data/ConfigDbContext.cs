@@ -58,6 +58,22 @@ public class ConfigDbContext : DbContext
     public DbSet<ControlPoint> ControlPoints => Set<ControlPoint>();
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<MaintenanceWorkOrder> MaintenanceWorkOrders => Set<MaintenanceWorkOrder>();
+    public DbSet<ProjectBusinessScenario> ProjectBusinessScenarios => Set<ProjectBusinessScenario>();
+    public DbSet<DeliveryManifest> DeliveryManifests => Set<DeliveryManifest>();
+    public DbSet<ProjectCloneRecord> ProjectCloneRecords => Set<ProjectCloneRecord>();
+    public DbSet<SyncBaseline> SyncBaselines => Set<SyncBaseline>();
+    public DbSet<SiteSyncState> SiteSyncStates => Set<SiteSyncState>();
+    public DbSet<ProjectSyncPlan> ProjectSyncPlans => Set<ProjectSyncPlan>();
+    public DbSet<SyncReceipt> SyncReceipts => Set<SyncReceipt>();
+    public DbSet<ProjectTextResourceVersion> ProjectTextResourceVersions => Set<ProjectTextResourceVersion>();
+    public DbSet<ProjectTextResourceState> ProjectTextResourceStates => Set<ProjectTextResourceState>();
+    public DbSet<ProjectManual> ProjectManuals => Set<ProjectManual>();
+    public DbSet<AcceptanceCaseRun> AcceptanceCaseRuns => Set<AcceptanceCaseRun>();
+    public DbSet<AcceptanceCaseRecord> AcceptanceCaseRecords => Set<AcceptanceCaseRecord>();
+    public DbSet<AcceptanceCaseEvidence> AcceptanceCaseEvidence => Set<AcceptanceCaseEvidence>();
+    public DbSet<AcceptanceFinding> AcceptanceFindings => Set<AcceptanceFinding>();
+    public DbSet<AcceptanceRetest> AcceptanceRetests => Set<AcceptanceRetest>();
+    public DbSet<AcceptanceSignoff> AcceptanceSignoffs => Set<AcceptanceSignoff>();
     public DbSet<MaintenancePlan> MaintenancePlans => Set<MaintenancePlan>();
     public DbSet<SparePart> SpareParts => Set<SparePart>();
     public DbSet<SparePartMovement> SparePartMovements => Set<SparePartMovement>();
@@ -157,6 +173,267 @@ public class ConfigDbContext : DbContext
             entity.Property(x => x.ErrorMessage).IsRequired().HasMaxLength(500);
             entity.HasIndex(x => x.SourceId);
             entity.HasIndex(x => new { x.Resolved, x.FailedTs });
+        });
+        // 业务场景回归：场景定义随配置库保存，步骤与预期结果以 JSON 保存（字段结构由服务端模型校验）。
+        modelBuilder.Entity<ProjectBusinessScenario>(entity =>
+        {
+            entity.ToTable("ProjectBusinessScenario"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Description).IsRequired().HasMaxLength(500);
+            entity.Property(x => x.StepsJson).IsRequired();
+            entity.Property(x => x.AssertionsJson).IsRequired();
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.Name).IsUnique();
+        });
+        // 交付清单：与工程包分开保存，DeliveryId 唯一；摘要只由稳定字段计算（见 DeliveryManifestDigest）。
+        modelBuilder.Entity<DeliveryManifest>(entity =>
+        {
+            entity.ToTable("DeliveryManifest"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.DeliveryId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.SiteId).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ProjectId).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ProjectName).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.ProductVersion).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.ConfigVersion).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ConfigContentHash).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.PackageFormat).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.TemplateVersion).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.BrandVersion).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.LanguagePackVersion).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.ContentDigest).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.SiteTimeZone).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.GeneratedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.DeliveryId).IsUnique();
+            entity.HasIndex(x => new { x.SiteId, x.ProjectId });
+        });
+        // 从模板新建工程记录：保存源模板版本、渲染参数、对象映射与安全默认值，供第 07 项跨项目同步参考。
+        modelBuilder.Entity<ProjectCloneRecord>(entity =>
+        {
+            entity.ToTable("ProjectCloneRecord"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.PackId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.PackVersion).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.PackSource).IsRequired().HasMaxLength(160);
+            entity.Property(x => x.PackChecksum).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.ParametersJson).IsRequired();
+            entity.Property(x => x.MappingJson).IsRequired();
+            entity.Property(x => x.SafetyJson).IsRequired();
+            entity.Property(x => x.Operator).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Notes).IsRequired().HasMaxLength(500);
+            entity.HasIndex(x => new { x.PackId, x.PackVersion });
+            entity.HasIndex(x => x.VersionId);
+        });
+        // 跨站同步：同型号母版基线版本、目标站现场/锁定状态、同步计划与逐站回执。
+        modelBuilder.Entity<SyncBaseline>(entity =>
+        {
+            entity.ToTable("SyncBaseline"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.BaselineKey).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Name).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.Source).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.PackageJson).IsRequired();
+            entity.Property(x => x.ContentSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.SummaryJson).IsRequired();
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(500);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => new { x.BaselineKey, x.Version }).IsUnique();
+        });
+        modelBuilder.Entity<SiteSyncState>(entity =>
+        {
+            entity.ToTable("SiteSyncState"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.SiteId).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Name).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.BaselineKey).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.AppliedBaselineSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.LivePackageJson).IsRequired();
+            entity.Property(x => x.LiveSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.LockedFieldsJson).IsRequired();
+            entity.Property(x => x.LastReceiptId).HasMaxLength(64);
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.SiteId).IsUnique();
+            entity.HasIndex(x => x.BaselineKey);
+        });
+        modelBuilder.Entity<ProjectSyncPlan>(entity =>
+        {
+            entity.ToTable("ProjectSyncPlan"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.PlanId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.SiteId).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.BaselineSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.PreviousBaselineSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.LiveSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.MergedPackageJson).IsRequired();
+            entity.Property(x => x.MergedSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.ChangesJson).IsRequired();
+            entity.Property(x => x.RisksJson).IsRequired();
+            entity.Property(x => x.DependenciesJson).IsRequired();
+            entity.Property(x => x.ErrorsJson).IsRequired();
+            entity.Property(x => x.WarningsJson).IsRequired();
+            entity.Property(x => x.SummaryJson).IsRequired();
+            entity.Property(x => x.RollbackSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.RollbackSnapshotSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.PublishedBy).HasMaxLength(100);
+            entity.Property(x => x.ReceiptId).HasMaxLength(64);
+            entity.HasIndex(x => x.PlanId).IsUnique();
+            entity.HasIndex(x => new { x.SiteId, x.CreatedTs });
+            entity.HasIndex(x => x.BaselineId);
+        });
+        modelBuilder.Entity<SyncReceipt>(entity =>
+        {
+            entity.ToTable("SyncReceipt"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.ReceiptId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.PlanId).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.SiteId).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.BaselineSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.TargetSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.SnapshotSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.SnapshotPackageJson).IsRequired();
+            entity.Property(x => x.RollbackSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.PackageJson).IsRequired();
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Error).HasMaxLength(1000);
+            entity.Property(x => x.PublishedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.ReceiptId).IsUnique();
+            entity.HasIndex(x => new { x.SiteId, x.PublishedTs });
+            entity.HasIndex(x => x.PlanId);
+        });
+        // 多语言文本资源版本：按语言独立版本与生效指针，支持草稿预览、人工审核发布与回退。
+        modelBuilder.Entity<ProjectTextResourceVersion>(entity =>
+        {
+            entity.ToTable("ProjectTextResourceVersion"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Locale).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Source).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.CatalogSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.EntriesJson).IsRequired();
+            entity.Property(x => x.SummaryJson).IsRequired();
+            entity.Property(x => x.ContentSha256).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.ReviewedTextIdsJson).IsRequired();
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(500);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.PublishedBy).HasMaxLength(100);
+            entity.HasIndex(x => new { x.Locale, x.Version }).IsUnique();
+            entity.HasIndex(x => x.Status);
+        });
+        modelBuilder.Entity<ProjectTextResourceState>(entity =>
+        {
+            entity.ToTable("ProjectTextResourceState"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Locale).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.Locale).IsUnique();
+        });
+        // 操作手册：按岗位角色唯一；自动内容、人工补充、冲突与隔离截图分开存放。
+        modelBuilder.Entity<ProjectManual>(entity =>
+        {
+            entity.ToTable("ProjectManual"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Role).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Title).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.ProductVersion).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ConfigVersion).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ConfigContentHash).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.AutoSectionsJson).IsRequired();
+            entity.Property(x => x.HumanEditsJson).IsRequired();
+            entity.Property(x => x.ConflictsJson).IsRequired();
+            entity.Property(x => x.ScreenshotsJson).IsRequired();
+            entity.Property(x => x.SourceHash).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.PublishedBy).HasMaxLength(100);
+            entity.HasIndex(x => x.Role).IsUnique();
+        });
+        // B4 验收运行与用例证据：FAT/SAT 分离、问题闭环、双签认和签收锁定。
+        modelBuilder.Entity<AcceptanceCaseRun>(entity =>
+        {
+            entity.ToTable("AcceptanceCaseRun"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasMaxLength(80);
+            entity.Property(x => x.Phase).IsRequired().HasMaxLength(8);
+            entity.Property(x => x.Environment).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Title).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.ProductVersion).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ConfigVersion).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ConfigContentHash).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.PlanSha256).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.AcceptanceReportId).HasMaxLength(80);
+            entity.Property(x => x.ScanFileName).HasMaxLength(200);
+            entity.Property(x => x.ScanContentType).HasMaxLength(100);
+            entity.Property(x => x.ScanSha256).HasMaxLength(64);
+            entity.Property(x => x.ScanUploadedBy).HasMaxLength(100);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.UpdatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.SignatureHash).HasMaxLength(64);
+            entity.HasIndex(x => x.Phase);
+            entity.HasIndex(x => x.Status);
+            entity.HasIndex(x => x.CreatedTs);
+        });
+        modelBuilder.Entity<AcceptanceCaseRecord>(entity =>
+        {
+            entity.ToTable("AcceptanceCaseRecord"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.RunId).IsRequired().HasMaxLength(80);
+            entity.Property(x => x.CaseKey).IsRequired().HasMaxLength(40);
+            entity.Property(x => x.Category).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Title).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.Description).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.Kind).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Expected).IsRequired().HasMaxLength(500);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.Actual).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.Executor).HasMaxLength(100);
+            entity.Property(x => x.WriteTestId).HasMaxLength(100);
+            entity.HasIndex(x => new { x.RunId, x.CaseKey }).IsUnique();
+        });
+        modelBuilder.Entity<AcceptanceCaseEvidence>(entity =>
+        {
+            entity.ToTable("AcceptanceCaseEvidence"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.RunId).IsRequired().HasMaxLength(80);
+            entity.Property(x => x.Kind).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.FileName).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.ContentType).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.Sha256).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.Summary).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.SourceRecordId).HasMaxLength(100);
+            entity.Property(x => x.RecordedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.RunId);
+            entity.HasIndex(x => x.CaseId);
+        });
+        modelBuilder.Entity<AcceptanceFinding>(entity =>
+        {
+            entity.ToTable("AcceptanceFinding"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.RunId).IsRequired().HasMaxLength(80);
+            entity.Property(x => x.Severity).IsRequired().HasMaxLength(4);
+            entity.Property(x => x.Title).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.Description).IsRequired().HasMaxLength(2000);
+            entity.Property(x => x.Status).IsRequired().HasMaxLength(16);
+            entity.Property(x => x.Owner).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.CreatedBy).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.ClosedBy).HasMaxLength(100);
+            entity.Property(x => x.ResolutionNote).HasMaxLength(1000);
+            entity.HasIndex(x => x.RunId);
+            entity.HasIndex(x => x.Status);
+        });
+        modelBuilder.Entity<AcceptanceRetest>(entity =>
+        {
+            entity.ToTable("AcceptanceRetest"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.RunId).IsRequired().HasMaxLength(80);
+            entity.Property(x => x.Result).IsRequired().HasMaxLength(8);
+            entity.Property(x => x.Note).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.RetestedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => x.FindingId);
+            entity.HasIndex(x => x.RunId);
+        });
+        modelBuilder.Entity<AcceptanceSignoff>(entity =>
+        {
+            entity.ToTable("AcceptanceSignoff"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.RunId).IsRequired().HasMaxLength(80);
+            entity.Property(x => x.SignerRole).IsRequired().HasMaxLength(32);
+            entity.Property(x => x.SignerName).IsRequired().HasMaxLength(100);
+            entity.Property(x => x.SignerIdentity).IsRequired().HasMaxLength(200);
+            entity.Property(x => x.SignatureNote).IsRequired().HasMaxLength(1000);
+            entity.Property(x => x.SignatureSha256).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.RecordedBy).IsRequired().HasMaxLength(100);
+            entity.HasIndex(x => new { x.RunId, x.SignerRole }).IsUnique();
         });
     }
 }

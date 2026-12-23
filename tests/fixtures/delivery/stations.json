@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "purpose": "B0-2 吸尘器性能测试台 A/B/C 三站样机夹具：合成参数，不含现场真实值。A 为已验收样机；B 复制后仅替换站名、型号、测点前缀、PLC 地址、站号与基地址；C 保留单独的真空度报警阈值，不随公共画面同步覆盖。",
+  "template": "vacuum-cleaner-test",
+  "templateVersion": "1.0.0",
+  "stations": [
+    {
+      "id": "A",
+      "role": "accepted-sample",
+      "parameters": {
+        "stationName": "1#吸尘器测试台",
+        "productModel": "VC-1200",
+        "tagPrefix": "VC1-",
+        "deviceIp": "192.168.10.21",
+        "plcAddress": "1",
+        "plcBaseAddress": "0"
+      },
+      "fieldOverrides": {}
+    },
+    {
+      "id": "B",
+      "role": "cloned-target",
+      "parameters": {
+        "stationName": "2#吸尘器测试台",
+        "productModel": "VC-2000",
+        "tagPrefix": "VC2-",
+        "deviceIp": "192.168.10.32",
+        "plcAddress": "2",
+        "plcBaseAddress": "100"
+      },
+      "fieldOverrides": {}
+    },
+    {
+      "id": "C",
+      "role": "independent-threshold",
+      "parameters": {
+        "stationName": "3#吸尘器测试台",
+        "productModel": "VC-1200",
+        "tagPrefix": "VC3-",
+        "deviceIp": "192.168.10.43",
+        "plcAddress": "3",
+        "plcBaseAddress": "200"
+      },
+      "fieldOverrides": {
+        "vacuumAlarmThreshold": -18.5
+      }
+    }
+  ]
+}

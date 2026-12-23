@@ -94,6 +94,20 @@ export interface LicenseHistoryEntry {
   detail: string | null
 }
 
+export interface LicenseMachineReplacementRecord {
+  id: string
+  previousMachineId: string
+  newMachineId: string
+  licenseId: string
+  newSiteReceipt: string
+  recordedTs: number
+  status: 'pending-writeoff' | 'closed' | string
+  oldSiteDeactivationProof?: string | null
+  closedTs?: number | null
+  closedBy?: string | null
+  note?: string | null
+}
+
 export const licenseApi = {
   get: async (): Promise<LicenseSnapshot> => (await http.get<LicenseSnapshot>('/license')).data,
   preview: async (code: string): Promise<LicensePreview> => (await http.post<LicensePreview>('/license/preview', { code })).data,
@@ -103,5 +117,9 @@ export const licenseApi = {
     (await http.post<LicenseRenewalRequest>('/license/renewal-request', payload)).data,
   history: async (): Promise<LicenseHistoryEntry[]> => (await http.get<LicenseHistoryEntry[]>('/license/history')).data,
   recovery: async (): Promise<LicenseRecoveryReport | null> => (await http.get<LicenseRecoveryReport | null>('/license/recovery')).data,
-  verifyRecovery: async (): Promise<LicenseRecoveryReport> => (await http.post<LicenseRecoveryReport>('/license/recovery/verify')).data
+  verifyRecovery: async (): Promise<LicenseRecoveryReport> => (await http.post<LicenseRecoveryReport>('/license/recovery/verify')).data,
+  machineReplacements: async (): Promise<LicenseMachineReplacementRecord[]> =>
+    (await http.get<LicenseMachineReplacementRecord[]>('/license/machine-replacements')).data,
+  recordMachineWriteOff: async (id: string, proof: string, note?: string): Promise<LicenseMachineReplacementRecord> =>
+    (await http.post<LicenseMachineReplacementRecord>(`/license/machine-replacements/${id}/writeoff`, { proof, note })).data
 }

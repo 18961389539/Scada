@@ -40,12 +40,20 @@ public static class EndpointRegistration
         root.MapReportTemplateEndpoints();
         root.MapProjectEndpoints();
         root.MapIndustryPackEndpoints();
+        root.MapProjectCloneEndpoints();
+        root.MapProjectSyncEndpoints();
+        root.MapProjectLocalizationEndpoints();
         root.MapAlarmRuleEndpoints();
         root.MapRealtimeEndpoints();
         root.MapHistoryEndpoints();
+        root.MapIncidentReplayEndpoints();
+        root.MapActionTimingEndpoints();
+        root.MapLineTaktEndpoints();
         root.MapAlarmEndpoints();
         root.MapHandoverEndpoints();
         root.MapProjectAcceptanceEndpoints();
+        root.MapProjectAcceptanceCaseEndpoints();
+        root.MapDeliveryManualEndpoints();
         root.MapAlarmAnalyticsEndpoints();
         root.MapAlarmFloodEndpoints();
         root.MapAnnunciatorEndpoints();
@@ -77,6 +85,9 @@ public static class EndpointRegistration
         root.MapExternalRestEndpoints();
         root.MapExternalAdminEndpoints();
         root.MapAiEndpoints();
+        root.MapDiagnosisCaseEndpoints();
+        root.MapBusinessScenarioEndpoints();
+        root.MapProjectGenerationEndpoints();
         if (externalApiEnabled)
         {
             root.MapOpenApi("/openapi/v1.json").AllowAnonymous();

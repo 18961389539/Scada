@@ -30,7 +30,7 @@ using Scada.Server.Screens;
 namespace Scada.Server.Services;
 
 /// <summary>
-/// 项目交付验收中心：捕获配置 + 运行数据快照，按 11 大类 35 条只读规则评估并归档报告。
+/// 项目交付验收中心：捕获配置 + 运行数据快照，按 11 大类 36 条只读规则评估并归档报告。
 /// 默认验收全程不向现场设备写任何值；涉及设备动作的测试（如写入测试）必须先在
 /// <see cref="IssueAuthorizationAsync"/> 取得独立授权，并在执行时提交现场条件确认，
 /// 未执行的动作测试在报告中记为 not-executed，不能自动判为通过。
@@ -75,6 +75,7 @@ public sealed partial class ProjectAcceptanceService
     private readonly AuditOutboxHealthState _auditOutbox;
     private readonly TimeProvider _clock;
     private readonly IProjectAcceptanceSystemProbe _systemProbe;
+    private readonly BusinessScenarioService? _scenarios;
     private readonly ILogger<ProjectAcceptanceService>? _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -98,6 +99,7 @@ public sealed partial class ProjectAcceptanceService
         AuditOutboxHealthState auditOutbox,
         TimeProvider clock,
         IProjectAcceptanceSystemProbe systemProbe,
+        BusinessScenarioService? scenarios = null,
         ILogger<ProjectAcceptanceService>? logger = null)
     {
         _configFactory = configFactory;
@@ -119,6 +121,7 @@ public sealed partial class ProjectAcceptanceService
         _auditOutbox = auditOutbox;
         _clock = clock;
         _systemProbe = systemProbe;
+        _scenarios = scenarios;
         _logger = logger;
     }
 
@@ -255,7 +258,8 @@ public sealed partial class ProjectAcceptanceService
                 else if (check.Status == ProjectAcceptanceStatus.Warning) warnings++;
                 else if (check.Status == ProjectAcceptanceStatus.NotExecuted) notExecuted++;
                 else if (check.Status == ProjectAcceptanceStatus.NotApplicable) notApplicable++;
-                else passed++;
+                else if (check.Status == ProjectAcceptanceStatus.Pass) passed++;
+                else failed++; // 未知状态不得归入通过：计入不能签收的失败数，原码经 Worst 保留在汇总状态中
                 foreach (var finding in check.Findings)
                 {
                     if (finding.Severity == ProjectAcceptanceSeverity.Error) errors++;
@@ -272,7 +276,7 @@ public sealed partial class ProjectAcceptanceService
         foreach (var action in actions)
         {
             if (action.Status == ProjectAcceptanceStatus.Fail) errors++;
-            if (action.Status is ProjectAcceptanceStatus.Fail or ProjectAcceptanceStatus.NotExecuted or ProjectAcceptanceStatus.Warning)
+            if (action.Status != ProjectAcceptanceStatus.Pass && action.Status != ProjectAcceptanceStatus.NotApplicable)
                 overall = ProjectAcceptanceStatus.Worst(overall, action.Status);
         }
         return new ProjectAcceptanceSummary(overall, ProjectAcceptanceStatus.ResultText(overall), categories.Count,
@@ -594,6 +598,25 @@ public sealed partial class ProjectAcceptanceService
     {
         var items = await ReadAllWriteTestsAsync(CancellationToken.None);
         return items.OrderByDescending(item => item.CheckedTs).Take(Math.Clamp(limit, 1, 200)).ToList();
+    }
+
+    /// <summary>按编号读取单条写入测试记录，供分层验收用例校验真实动作证据的版本、授权与双人身份。</summary>
+    public async Task<ProjectAcceptanceWriteTestReport?> GetWriteTestAsync(string id, CancellationToken ct = default)
+    {
+        if (!IsSafeId(id)) return null;
+        EnsureRoot();
+        var path = Path.Combine(WriteTestsRoot, id + ".json");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var stored = JsonSerializer.Deserialize<ProjectAcceptanceWriteTestStored>(await File.ReadAllTextAsync(path, ct), Json);
+            return stored?.Report;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "读取写入测试记录失败 {Id}", id);
+            return null;
+        }
     }
 
     private async Task<List<ProjectAcceptanceWriteTestReport>> ReadAllWriteTestsAsync(CancellationToken ct)
@@ -1246,6 +1269,11 @@ public sealed partial class ProjectAcceptanceService
             RecentControlLogs = recentControlLogs
         };
 
+        // 业务场景回归：在隔离仿真中执行全部启用场景；只影响快照里的场景摘要，不写现场设备。
+        var scenarioSummary = _scenarios is null
+            ? new BusinessScenarioAcceptanceSummary()
+            : await _scenarios.EvaluateForAcceptanceAsync(ct);
+
         return new ProjectAcceptanceSnapshot
         {
             CapturedTs = now,
@@ -1264,7 +1292,8 @@ public sealed partial class ProjectAcceptanceService
             Database = databaseSnapshot,
             Audit = auditSnapshot,
             System = system,
-            Versions = versions
+            Versions = versions,
+            Scenarios = scenarioSummary
         };
     }
 

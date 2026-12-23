@@ -85,6 +85,12 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Server.Services.HandoverChecklistService>();
         builder.Services.AddSingleton<Scada.Server.Services.IProjectAcceptanceSystemProbe, Scada.Server.Services.ProjectAcceptanceSystemProbe>();
         builder.Services.AddSingleton<Scada.Server.Services.ProjectAcceptanceService>();
+        builder.Services.AddSingleton<Scada.Server.Manual.ManualService>();
+        builder.Services.AddSingleton<Scada.Server.Services.AcceptanceCaseService>();
+        builder.Services.AddSingleton<Scada.Server.Ai.AiDiagnosisCaseService>();
+        builder.Services.AddSingleton<Scada.Server.Services.BusinessScenarioRunner>();
+        builder.Services.AddSingleton<Scada.Server.Services.BusinessScenarioService>();
+        builder.Services.AddSingleton<Scada.Server.Generation.ProjectGenerationService>();
         builder.Services.AddSingleton<Scada.Server.Services.ControlFieldCheckService>();
         builder.Services.AddSingleton<Scada.Server.Desktop.DesktopClientRegistry>();
         builder.Services.AddSingleton<HmiWorkstationPresenceService>();
@@ -178,6 +184,9 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Engine.Reports.ReportBuilder>();
         builder.Services.AddSingleton<Scada.Server.Projects.ProjectService>();
         builder.Services.AddSingleton<Scada.Server.Projects.IndustryPackService>();
+        builder.Services.AddSingleton<Scada.Server.Projects.ProjectCloneService>();
+        builder.Services.AddSingleton<Scada.Server.Projects.ProjectSyncService>();
+        builder.Services.AddSingleton<Scada.Server.Localization.ProjectLocalizationService>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportSigner>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportArchiveService>();
         builder.Services.AddSingleton<Scada.Server.Reports.ReportJobService>();

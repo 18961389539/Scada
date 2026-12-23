@@ -58,6 +58,10 @@ public sealed record LicenseRenewalRequest
     public DateTimeOffset? CurrentExpiresAt { get; init; }
     public string? Note { get; init; }
     public DateTimeOffset RequestedAt { get; init; }
+    /// <summary>申请时站点设备用量（换机/续期时供厂商核对合同范围）。</summary>
+    public int Devices { get; init; }
+    /// <summary>申请时站点测点用量。</summary>
+    public int Tags { get; init; }
     public string Checksum { get; init; } = "";
 
     /// <summary>供界面直接复制/展示的文本形式（序列化时随响应一起返回；不参与校验）。</summary>
@@ -82,6 +86,12 @@ public sealed record LicenseRenewalRequest
             request.CurrentExpiresAt?.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
             request.Note ?? "",
             request.RequestedAt.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // 用量字段为追加项：旧申请（无用量或均为 0）保持原校验码不变，新申请把用量纳入校验防止运输中被改。
+        if (request.Devices != 0 || request.Tags != 0)
+        {
+            canonical += "|" + request.Devices.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "|" + request.Tags.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..16];
     }
 
@@ -99,6 +109,8 @@ public sealed record LicenseRenewalRequest
         sb.Append("当前授权：").Append(LicenseId ?? "-").Append(" / ").Append(Customer ?? "-");
         if (CurrentExpiresAt is { } expires) sb.Append(" / 到期 ").Append(expires.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
         sb.AppendLine();
+        sb.Append("当前用量：设备 ").Append(Devices.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Append(" / 测点 ").AppendLine(Tags.ToString(System.Globalization.CultureInfo.InvariantCulture));
         sb.Append("申请时间：").AppendLine(RequestedAt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'", System.Globalization.CultureInfo.InvariantCulture));
         if (!string.IsNullOrWhiteSpace(Note)) sb.Append("备注：").AppendLine(Note);
         sb.Append("校验码：").AppendLine(Checksum);

@@ -35,7 +35,7 @@ public static partial class AiFaultDiagnosis
 
         var question = string.IsNullOrWhiteSpace(request.Question) ? AiFaultDiagnosisKinds.Title(kind) : request.Question.Trim();
         var req = request with { Kind = kind, Question = question };
-        return kind switch
+        var result = kind switch
         {
             AiFaultDiagnosisKinds.Downtime => await DowntimeAsync(req, access, services, ct),
             AiFaultDiagnosisKinds.Output => await OutputAsync(req, access, services, ct),
@@ -46,6 +46,17 @@ public static partial class AiFaultDiagnosis
             AiFaultDiagnosisKinds.DailyReport => await DailyReportAsync(req, access, services, ct),
             _ => AiFaultDiagnosisResult.Fail(400, $"未知的诊断类型：{request.Kind}")
         };
+        return AttachHistoricalCases(result, services);
+    }
+
+    // 经验回流：诊断完成后附带人工确认过的同类历史故障（独立评测集不参与检索）。
+    private static AiFaultDiagnosisResult AttachHistoricalCases(AiFaultDiagnosisResult result, IServiceProvider services)
+    {
+        if (result.Report is not { } report) return result;
+        var store = services.GetService<AiDiagnosisCaseService>();
+        if (store is null) return result;
+        var similar = store.FindSimilar(report);
+        return similar.Count == 0 ? result : result with { Report = report with { HistoricalCases = similar } };
     }
 
     /// <summary>自然语言入口：把“为什么今天3号工站频繁停机？”等固定问法映射为对应诊断请求（确定性规则，不调用外部模型）。</summary>
@@ -490,6 +501,19 @@ public static partial class AiFaultDiagnosis
             if (!string.IsNullOrEmpty(s.ApiPath)) sb.Append("；接口：").Append(s.ApiPath);
             if (!string.IsNullOrEmpty(s.Note)) sb.Append("；").Append(s.Note);
             sb.AppendLine();
+        }
+        if (report.HistoricalCases is { Count: > 0 } historical)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 七、历史相似故障（人工确认）");
+            foreach (var item in historical)
+            {
+                sb.Append("- ").Append(item.ActualRootCauseCode).Append("：").Append(item.ActualRootCause)
+                    .Append("；处理：").Append(item.Solution)
+                    .Append("（耗时 ").Append(item.RepairMinutes.ToString(CultureInfo.InvariantCulture)).Append(" 分钟，历史发生 ")
+                    .Append(item.RecurrenceCount.ToString(CultureInfo.InvariantCulture)).Append(" 次，案例 ")
+                    .Append(item.CaseId).AppendLine("）");
+            }
         }
         return sb.ToString();
     }

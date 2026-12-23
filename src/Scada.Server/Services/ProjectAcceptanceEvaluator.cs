@@ -44,7 +44,8 @@ public static partial class ProjectAcceptanceEvaluator
                 else if (result.Status == ProjectAcceptanceStatus.Warning) warnings++;
                 else if (result.Status == ProjectAcceptanceStatus.NotExecuted) notExecuted++;
                 else if (result.Status == ProjectAcceptanceStatus.NotApplicable) notApplicable++;
-                else passed++;
+                else if (result.Status == ProjectAcceptanceStatus.Pass) passed++;
+                else failed++; // 未知状态不得归入通过：计入不能签收的失败数，原码经 Worst 保留在汇总状态中
                 foreach (var finding in result.Findings)
                 {
                     if (finding.Severity == ProjectAcceptanceSeverity.Error) errors++;
@@ -74,7 +75,7 @@ public static partial class ProjectAcceptanceEvaluator
         foreach (var action in actions)
         {
             if (action.Status == ProjectAcceptanceStatus.Fail) errors++;
-            if (action.Status is ProjectAcceptanceStatus.Fail or ProjectAcceptanceStatus.NotExecuted or ProjectAcceptanceStatus.Warning)
+            if (action.Status != ProjectAcceptanceStatus.Pass && action.Status != ProjectAcceptanceStatus.NotApplicable)
                 overall = ProjectAcceptanceStatus.Worst(overall, action.Status);
         }
 
@@ -123,6 +124,7 @@ public static partial class ProjectAcceptanceEvaluator
         ProjectAcceptanceRuleCatalog.ConfigVersion => ConfigVersion(snapshot),
         ProjectAcceptanceRuleCatalog.ConfigDependencies => ConfigDependencies(snapshot),
         ProjectAcceptanceRuleCatalog.ConfigCompatibility => ConfigCompatibility(snapshot),
+        ProjectAcceptanceRuleCatalog.ConfigScenarios => ConfigScenarios(snapshot),
         _ => throw new ArgumentOutOfRangeException(nameof(ruleKey), ruleKey, "未知的验收规则")
     };
 
@@ -1762,6 +1764,27 @@ public static partial class ProjectAcceptanceEvaluator
     // -----------------------------------------------------------------------
     // 11. 配置：版本、依赖关系、兼容性
     // -----------------------------------------------------------------------
+
+    // 业务场景回归：验收快照采集时已在隔离仿真中执行全部启用场景；这里只判定结果，不重新运行。
+    private static ProjectAcceptanceCheckResult ConfigScenarios(ProjectAcceptanceSnapshot snapshot)
+    {
+        var scenarios = snapshot.Scenarios;
+        if (scenarios is null || scenarios.Total == 0)
+            return NotApplicable(ProjectAcceptanceRuleCatalog.ConfigScenarios, "尚未定义业务回归场景");
+        if (scenarios.Enabled == 0)
+            return NotApplicable(ProjectAcceptanceRuleCatalog.ConfigScenarios, $"已定义 {scenarios.Total} 个业务回归场景，但没有启用中的场景");
+        var sink = new Sink();
+        var failures = scenarios.FailedNames.Take(20).ToList();
+        for (var i = 0; i < failures.Count; i++)
+        {
+            var name = failures[i];
+            var detail = i < scenarios.FailureDetails.Count ? scenarios.FailureDetails[i] : name;
+            sink.Put($"config-scenarios:{i + 1}", $"业务场景未通过：{name}", detail,
+                ProjectAcceptanceSeverity.Error, "scenario", name, name, "/acceptance/scenarios");
+        }
+        return Check(ProjectAcceptanceRuleCatalog.ConfigScenarios, scenarios.Enabled,
+            $"已启用 {scenarios.Enabled} 个业务回归场景全部通过（{scenarios.Passed} 个通过）", sink);
+    }
 
     private static ProjectAcceptanceCheckResult ConfigVersion(ProjectAcceptanceSnapshot snapshot)
     {

@@ -33,5 +33,6 @@
 
   <ItemGroup>
     <Compile Include="..\shared\TempCleanup.cs" Link="TempCleanup.cs" />
+    <Compile Include="..\shared\DeliveryBaseline.cs" Link="DeliveryBaseline.cs" />
   </ItemGroup>
 </Project>

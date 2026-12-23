@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "purpose": "B0-5 联调与性能基线数据集契约：后续批次按此规模生成样本，记录种子、版本与每类对象数量，禁止缩减规模后仍声称达到基线。",
+  "dataset": {
+    "areas": 2,
+    "devices": 10,
+    "tags": 1000,
+    "alarmRules": 100,
+    "screens": 10,
+    "recipes": 3,
+    "scripts": 1,
+    "crossAreaReferences": 1
+  },
+  "compatibilitySamples": {
+    "legacyProjectsWithoutFormat": 1,
+    "historicalVersionProjects": 1
+  },
+  "performance": {
+    "platform": "Windows x64 / 4 核 / 16 GB / SSD / 单机本地数据库",
+    "warmupRuns": 3,
+    "measuredRuns": 30,
+    "p95IndexFromZero": 28,
+    "longTaskRuns": 3,
+    "longTaskAggregate": "max"
+  }
+}

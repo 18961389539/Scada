@@ -68,6 +68,12 @@ import type {
   HistoryTagAnalysis, NotificationShiftSwitch, ReportPoint, ReportResult, ReportSeries, TagValue
 } from '../types'
 import type { ProjectPackage } from './project'
+import type {
+  ProjectSyncChangeRow, ProjectSyncDependency, ProjectSyncPublishResult, ProjectSyncRisk, ProjectSyncSummary
+} from './projectSync'
+import type {
+  ProjectLocalizationImportPreview, ProjectLocalizationImportRow, ProjectLocalizationRuntimeEntry
+} from './projectLocalization'
 import type { RecipeParameter, RecipeValue } from './recipes'
 import type { ReportColumn, ReportDiff, ReportDiffCell, ReportDiffRow, ReportGeneratePreview, ReportRevisionResult } from './reports'
 import type {
@@ -148,6 +154,14 @@ type Drift<Local, Remote> = Exclude<keyof Local, keyof Remote> | Mismatched<Loca
 type NoDrift<T extends never> = T
 
 export type ContractDrift = [
+  NoDrift<Drift<ProjectSyncChangeRow, Schema['ProjectSyncChangeRow']>>,
+  NoDrift<Drift<ProjectSyncRisk, Schema['ProjectSyncRisk']>>,
+  NoDrift<Drift<ProjectSyncDependency, Schema['ProjectSyncDependency']>>,
+  NoDrift<Drift<ProjectSyncSummary, Schema['ProjectSyncSummary']>>,
+  NoDrift<Drift<ProjectSyncPublishResult, Schema['ProjectSyncPublishResult']>>,
+  NoDrift<Drift<ProjectLocalizationImportRow, Schema['ProjectLocalizationImportRow']>>,
+  NoDrift<Drift<ProjectLocalizationImportPreview, Schema['ProjectLocalizationImportPreview']>>,
+  NoDrift<Drift<ProjectLocalizationRuntimeEntry, Schema['ProjectLocalizationRuntimeEntry']>>,
   NoDrift<Drift<Device, Schema['Device']>>,
   NoDrift<Drift<Asset, Schema['Asset']>>,
   NoDrift<Drift<MaintenanceWorkOrder, Schema['MaintenanceWorkOrder']>>,

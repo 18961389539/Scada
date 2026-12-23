@@ -110,7 +110,8 @@ public sealed record AiFaultDiagnosisCause(
     string Basis,
     string Confidence,
     IReadOnlyList<string> EvidenceIds,
-    string? Caveat = null);
+    string? Caveat = null,
+    string? Code = null);
 
 /// <summary>需要进一步确认的事项（数据缺口、未确认记录、需现场核实的事实）。</summary>
 public sealed record AiFaultDiagnosisConfirmation(
@@ -158,7 +159,8 @@ public sealed record AiFaultDiagnosisReport(
     IReadOnlyList<AiDiagnosisDevice> Devices,
     IReadOnlyList<AiDiagnosisEvent> VerifiedSequence,
     IReadOnlyList<AiDiagnosisRawLink> RawRecords,
-    IReadOnlyList<AiDiagnosisReportLink> Links);
+    IReadOnlyList<AiDiagnosisReportLink> Links,
+    IReadOnlyList<AiDiagnosisHistoricalCase>? HistoricalCases = null);
 
 public sealed record AiFaultDiagnosisResult(int Status, string? Error, AiFaultDiagnosisReport? Report)
 {

@@ -44,6 +44,7 @@ const router = createRouter({
         { path: 'overview', name: 'overview', component: () => import('../views/OverviewView.vue'), meta: { title: tr('index.overview') } },
         { path: 'health', name: 'system-health', component: () => import('../views/SystemHealthOverview.vue'), meta: { title: tr('healthCenter.title'), policy: 'any-view' } },
         { path: 'acceptance', name: 'project-acceptance', component: () => import('../views/ProjectAcceptanceView.vue'), meta: { title: tr('projectAcceptance.title'), policy: 'any-view' } },
+        { path: 'acceptance/scenarios', name: 'project-scenarios', component: () => import('../views/ProjectScenariosView.vue'), meta: { title: tr('projectScenarios.title'), policy: 'any-view' } },
         {
           path: 'realtime',
           name: 'realtime',
@@ -92,6 +93,31 @@ const router = createRouter({
           component: () => import('../views/ProjectView.vue'),
           meta: { title: tr('index.projectManagement'), policy: 'any-configure' }
         },
+        {
+          path: 'config/project-sync',
+          name: 'project-sync',
+          component: () => import('../views/ProjectSyncView.vue'),
+          meta: { title: tr('projectSync.title'), policy: 'global-configure' }
+        },
+        {
+          path: 'config/translations',
+          name: 'translation-workbench',
+          component: () => import('../views/TranslationWorkbenchView.vue'),
+          meta: { title: tr('localizationWorkbench.title'), policy: 'global-configure' }
+        },
+        {
+          path: 'config/manual',
+          name: 'delivery-manual',
+          component: () => import('../views/ManualView.vue'),
+          meta: { title: tr('manual.title'), policy: 'global-configure' }
+        },
+        {
+          path: 'acceptance/cases',
+          name: 'acceptance-cases',
+          component: () => import('../views/AcceptanceCaseView.vue'),
+          meta: { title: tr('acceptanceCases.title'), policy: 'any-view' }
+        },
+        { path: 'config/generation', name: 'project-generation', component: () => import('../views/ProjectGenerationView.vue'), meta: { title: tr('projectGeneration.title'), policy: 'global-configure' } },
         {
           path: 'config/tags',
           name: 'tags',

@@ -170,6 +170,36 @@
         <p v-else class="section-hint">{{ $t('license.recoveryNever') }}</p>
       </div>
 
+      <div v-if="canActivate" class="section" data-test="license-machine-replacements">
+        <h3>{{ $t('license.machineReplacementsTitle') }}</h3>
+        <p class="section-hint">{{ $t('license.machineReplacementsHint') }}</p>
+        <el-table v-if="machineReplacements.length" :data="machineReplacements" size="small" border data-test="license-machine-replacement-table">
+          <el-table-column prop="id" :label="$t('license.machineReplacementId')" width="120" />
+          <el-table-column prop="previousMachineId" :label="$t('license.previousMachine')" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="newMachineId" :label="$t('license.newMachine')" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="licenseId" :label="$t('license.licenseId')" width="130" show-overflow-tooltip />
+          <el-table-column :label="$t('license.writeOffStatus')" width="130">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'closed' ? 'success' : 'warning'">{{ row.status === 'closed' ? $t('license.writeOffClosed') : $t('license.writeOffPending') }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('license.machineReplacementProof')" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.oldSiteDeactivationProof || '-' }}<span v-if="row.closedBy" class="tiny muted"> · {{ row.closedBy }}</span></template>
+          </el-table-column>
+          <el-table-column :label="$t('license.recordedAt')" width="170">
+            <template #default="{ row }">{{ formatTime(row.recordedTs * 1000) }}</template>
+          </el-table-column>
+        </el-table>
+        <p v-else class="section-hint">{{ $t('license.noMachineReplacements') }}</p>
+        <div v-if="pendingReplacements.length" class="writeoff-form">
+          <el-select v-model="writeOffTarget" :placeholder="$t('license.writeOffSelect')" style="width: 240px" data-test="license-writeoff-target">
+            <el-option v-for="r in pendingReplacements" :key="r.id" :value="r.id" :label="`${r.id} · ${r.licenseId} · ${r.previousMachineId}`" />
+          </el-select>
+          <el-input v-model="writeOffProof" :placeholder="$t('license.proofPlaceholder')" maxlength="200" style="width: 240px" data-test="license-writeoff-proof" />
+          <el-input v-model="writeOffNote" :placeholder="$t('license.writeOffNotePlaceholder')" maxlength="300" style="width: 220px" data-test="license-writeoff-note" />
+          <el-button type="primary" :loading="registeringWriteOff" :disabled="!writeOffTarget || !writeOffProof.trim()" data-test="license-writeoff-submit" @click="registerWriteOff">{{ $t('license.writeOffButton') }}</el-button>
+        </div>
+      </div>
       <div v-if="canActivate" class="section" data-test="license-history">
         <h3>{{ $t('license.historyTitle') }}</h3>
         <el-table v-if="history.length" :data="historyRows" size="small" border>
@@ -208,6 +238,7 @@ import {
   licenseApi,
   type LicenseDisposition,
   type LicenseHistoryEntry,
+  type LicenseMachineReplacementRecord,
   type LicensePreview,
   type LicenseRecoveryReport,
   type LicenseRenewalPurpose,
@@ -271,12 +302,33 @@ const recovery = ref<LicenseRecoveryReport | null>(null)
 const history = ref<LicenseHistoryEntry[]>([])
 const historyRows = computed(() => [...history.value].reverse().slice(0, 12))
 const verifying = ref(false)
+const machineReplacements = ref<LicenseMachineReplacementRecord[]>([])
+const pendingReplacements = computed(() => machineReplacements.value.filter(item => item.status !== 'closed'))
+const writeOffTarget = ref(''), writeOffProof = ref(''), writeOffNote = ref(''), registeringWriteOff = ref(false)
 
 async function loadExtras(): Promise<void> {
   if (!canActivate.value) return
-  const [recoveryResult, historyResult] = await Promise.allSettled([licenseApi.recovery(), licenseApi.history()])
+  const [recoveryResult, historyResult, replacementResult] = await Promise.allSettled([
+    licenseApi.recovery(), licenseApi.history(), licenseApi.machineReplacements()
+  ])
   if (recoveryResult.status === 'fulfilled') recovery.value = recoveryResult.value
   if (historyResult.status === 'fulfilled') history.value = historyResult.value
+  if (replacementResult.status === 'fulfilled') machineReplacements.value = replacementResult.value
+}
+
+async function registerWriteOff(): Promise<void> {
+  if (!writeOffTarget.value || !writeOffProof.value.trim() || registeringWriteOff.value) return
+  registeringWriteOff.value = true
+  try {
+    await licenseApi.recordMachineWriteOff(writeOffTarget.value, writeOffProof.value.trim(), writeOffNote.value.trim() || undefined)
+    ElMessage.success(tr('license.writeOffSuccess'))
+    writeOffTarget.value = ''; writeOffProof.value = ''; writeOffNote.value = ''
+    await load()
+  } catch (error) {
+    ElMessage.error(errorMessage(error, tr('license.writeOffFailed')))
+  } finally {
+    registeringWriteOff.value = false
+  }
 }
 
 async function load(): Promise<void> {
@@ -524,4 +576,5 @@ onMounted(load)
 .preview-warning {
   margin-bottom: 8px;
 }
+.writeoff-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
 </style>

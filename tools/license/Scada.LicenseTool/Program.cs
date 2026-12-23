@@ -10,14 +10,17 @@ const string usage = """
   Scada.LicenseTool keygen --out <目录> [--kid <密钥编号>]
   Scada.LicenseTool issue  --key <私钥.pem> --machine <机器码> [--customer <客户>] [--license-id <编号>]
                            [--days <天数>] [--expires <yyyy-MM-dd>] [--devices <上限>] [--tags <上限>]
-                           [--features <逗号分隔>] [--kid <密钥编号>]
+                           [--features <逗号分隔>] [--kid <密钥编号>] [--ledger <签发台账.jsonl>]
   Scada.LicenseTool renew  --key <私钥.pem> --request <续期申请.json> [--customer <客户>] [--license-id <编号>]
                            [--days <天数>] [--expires <yyyy-MM-dd>] [--devices <上限>] [--tags <上限>]
-                           [--features <逗号分隔>] [--kid <密钥编号>]
+                           [--features <逗号分隔>] [--kid <密钥编号>] [--ledger <签发台账.jsonl>] [--allow-reissue]
+  Scada.LicenseTool ledger --file <签发台账.jsonl>
   Scada.LicenseTool inspect --public <公钥.pem> --code <激活码>
   Scada.LicenseTool inspect --public <公钥.pem> --file <含激活码的文件>
 
-renew 读取站点授权页导出的离线续期申请（续期/换机/恢复演练），校验校验码后按申请中的机器码离线签发。
+renew 读取站点授权页导出的离线续期申请（续期/换机/恢复演练），校验校验码后按申请中的机器码离线签发；
+同一条申请已出现在台账时拒绝重复签发（显式加 --allow-reissue 才重签），台账只保存响应 SHA-256 摘要。
+恢复演练申请签发的激活码带演练标记，生产站点拒绝激活。
 不带 --machine 时签发不绑定机器的授权（仅演示，客户现场会被拒绝绑定校验）。
 """;
 
@@ -31,6 +34,7 @@ try
         "keygen" => Keygen(),
         "issue" => Issue(),
         "renew" => Renew(),
+        "ledger" => Ledger(),
         "inspect" => Inspect(),
         _ => Fail(usage)
     };
@@ -90,6 +94,12 @@ int Issue()
     };
 
     var code = LicenseToken.Create(payload, signingKey);
+    if (options.TryGetValue("--ledger", out var issueLedgerPath))
+    {
+        var record = LicenseIssuanceLedger.Create(null, "Direct", "", payload, code, DateTimeOffset.UtcNow);
+        LicenseIssuanceLedger.Append(issueLedgerPath, record);
+        Console.WriteLine($"台账    ：{issueLedgerPath}（响应摘要 {record.ResponseSha256[..12]}…）");
+    }
     Console.WriteLine($"授权编号：{payload.LicenseId}");
     Console.WriteLine($"客户    ：{payload.Customer}");
     Console.WriteLine($"机器码  ：{payload.MachineId}");
@@ -125,6 +135,13 @@ int Renew()
         return Fail("续期申请缺少机器码");
     }
 
+    var renewalLedgerPath = options.TryGetValue("--ledger", out var configuredLedger) ? configuredLedger : null;
+    if (renewalLedgerPath is not null && !options.ContainsKey("--allow-reissue")
+        && LicenseIssuanceLedger.FindByRequest(renewalLedgerPath, request.RequestId) is { } existing)
+    {
+        return Fail($"该申请已签发（授权编号 {existing.LicenseId}，签发于 {existing.IssuedAt:yyyy-MM-dd HH:mm} UTC）。如确需重签请让站点重新生成申请，或显式加 --allow-reissue。");
+    }
+
     var now = DateTimeOffset.UtcNow;
     var expires = options.TryGetValue("--expires", out var dateText)
         ? DateTimeOffset.Parse(dateText + "T23:59:59Z")
@@ -149,10 +166,17 @@ int Renew()
         MaxDevices = int.Parse(options.GetValueOrDefault("--devices") ?? "0"),
         MaxTags = int.Parse(options.GetValueOrDefault("--tags") ?? "0"),
         Features = (options.GetValueOrDefault("--features") ?? "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        RecoveryDrill = request.Purpose == LicenseRenewalPurpose.RecoveryDrill
     };
 
     var code = LicenseToken.Create(payload, signingKey);
+    if (renewalLedgerPath is not null)
+    {
+        var record = LicenseIssuanceLedger.FromRequest(request, payload, code, DateTimeOffset.UtcNow);
+        LicenseIssuanceLedger.Append(renewalLedgerPath, record);
+        Console.WriteLine($"台账    ：{renewalLedgerPath}（申请 {record.RequestId} 已关联响应摘要 {record.ResponseSha256[..12]}…）");
+    }
     Console.WriteLine($"申请编号：{request.RequestId}（{LicenseRenewalRequest.PurposeText(request.Purpose)}）");
     if (!string.IsNullOrWhiteSpace(request.PreviousMachineId))
         Console.WriteLine($"原机器码：{request.PreviousMachineId}");
@@ -164,6 +188,23 @@ int Renew()
     Console.WriteLine($"功能    ：{(payload.Features.Length == 0 ? "基础功能" : string.Join(", ", payload.Features))}");
     Console.WriteLine();
     Console.WriteLine(code);
+    return 0;
+}
+
+int Ledger()
+{
+    var path = Required("--file");
+    var records = LicenseIssuanceLedger.Read(path);
+    if (records.Count == 0)
+    {
+        Console.WriteLine("签发台账为空");
+        return 0;
+    }
+    foreach (var r in records)
+    {
+        var requestText = string.IsNullOrEmpty(r.RequestId) ? "直接签发" : r.RequestId;
+        Console.WriteLine($"{r.RecordedAt:yyyy-MM-dd HH:mm} UTC | {r.Purpose} | 申请 {requestText} | {r.LicenseId} | {r.Customer} | 机 {r.MachineId}{(r.RecoveryDrill ? " | 演练" : "")} | 摘要 {r.ResponseSha256[..12]}…");
+    }
     return 0;
 }
 
@@ -187,6 +228,7 @@ int Inspect()
     Console.WriteLine($"机器码：{p.MachineId}");
     Console.WriteLine($"签发：{DateTimeOffset.FromUnixTimeSeconds(p.IssuedAt):yyyy-MM-dd HH:mm:ss} UTC");
     Console.WriteLine($"到期：{DateTimeOffset.FromUnixTimeSeconds(p.ExpiresAt):yyyy-MM-dd HH:mm:ss} UTC");
+    if (p.RecoveryDrill) Console.WriteLine("类型：恢复演练许可（生产站点拒绝激活）");
     return 0;
 }
 
@@ -217,6 +259,11 @@ static Dictionary<string, string> ParseOptions(string[] remainder)
         }
         if (i + 1 >= remainder.Length || remainder[i + 1].StartsWith("--", StringComparison.Ordinal))
         {
+            if (string.Equals(item, "--allow-reissue", StringComparison.OrdinalIgnoreCase))
+            {
+                map[item] = "true";
+                continue;
+            }
             throw new ArgumentException($"参数 {item} 缺少值");
         }
         map[item] = remainder[++i];

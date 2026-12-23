@@ -8,41 +8,57 @@ public static class ProjectAcceptanceStatus
     public const string NotExecuted = "not-executed";
     public const string NotApplicable = "not-applicable";
     public const string Fail = "fail";
+    /// <summary>空状态兜底值；无法识别的原始状态码在展示时保留原码，不归入通过。</summary>
+    public const string Unknown = "unknown";
 
-    /// <summary>严重度排序：不适用 &lt; 通过 &lt; 警告 &lt; 未执行 &lt; 失败。未执行与失败都不能自动判为通过。</summary>
+    /// <summary>严重度排序：不适用 &lt; 通过 &lt; 警告 &lt; 未执行 &lt; 未知 &lt; 失败。未知状态比未执行更严重，不能被其它状态吞掉，也不能签收。</summary>
     public static int Rank(string? status) => status switch
     {
-        Fail => 4,
+        Fail => 5,
         NotExecuted => 3,
         Warning => 2,
         Pass => 1,
         NotApplicable => 0,
-        _ => 0
+        _ => 4
     };
 
-    public static string Worst(string? left, string? right) => Rank(left) >= Rank(right) ? left ?? Pass : right ?? Pass;
+    /// <summary>只把五种已知状态视为已知；任何拼写差异、空值或未来新增码都按未知处理。</summary>
+    public static bool IsKnown(string? status) =>
+        status is Pass or Warning or NotExecuted or NotApplicable or Fail;
+
+    public static string Worst(string? left, string? right)
+    {
+        var normalizedLeft = string.IsNullOrWhiteSpace(left) ? Unknown : left;
+        var normalizedRight = string.IsNullOrWhiteSpace(right) ? Unknown : right;
+        return Rank(normalizedLeft) >= Rank(normalizedRight) ? normalizedLeft : normalizedRight;
+    }
 
     public static bool IsPass(string? status) => status == Pass || status == NotApplicable;
 
+    /// <summary>正式签收只接受明确的通过；未知状态、未执行、警告、失败、不适用均不可签收。</summary>
+    public static bool CanSignOff(string? status) => status == Pass;
+
     public static string ResultText(string? status) => status switch
     {
+        Pass => "通过",
         Fail => "不通过",
         NotExecuted => "未完成",
         Warning => "有条件通过",
         NotApplicable => "不适用",
-        _ => "通过"
+        _ => "未知状态"
     };
 
     public static string Label(string? status) => status switch
     {
+        Pass => "通过",
         Fail => "不通过",
         NotExecuted => "未执行",
         NotApplicable => "不适用",
         Warning => "警告",
-        _ => "通过"
+        _ => string.IsNullOrWhiteSpace(status) ? "未知状态（空）" : $"未知状态（{status}）"
     };
 
-    /// <summary>0 通过，1 有条件通过（仅警告），2 不通过或存在未执行项（未执行不能判为通过）。</summary>
+    /// <summary>0 通过，1 有条件通过（仅警告），2 不通过、未执行或未知状态（均不能签收）。</summary>
     public static int ExitCode(string? status) => status == Pass ? 0 : status == Warning ? 1 : 2;
 }
 
@@ -68,7 +84,7 @@ public sealed record ProjectAcceptanceCategoryDefinition(
     IReadOnlyList<ProjectAcceptanceRuleDefinition> Rules);
 
 /// <summary>
-/// 面向客户交付的统一验收规则目录：11 个验收大类、35 条只读检查项，覆盖
+/// 面向客户交付的统一验收规则目录：11 个验收大类、36 条只读检查项，覆盖
 /// 设备通信、测点、报警、历史、HMI、控制、网关、主备、数据库、性能与配置。
 /// 顺序即界面与导出报告中的展示顺序。每条规则都只读取快照；涉及设备动作的测试
 /// 不在此目录内，必须经独立授权与现场条件确认后单独执行（见 ProjectAcceptanceService.RunWriteTestAsync）。
@@ -122,6 +138,7 @@ public static class ProjectAcceptanceRuleCatalog
     public const string ConfigVersion = "config-version";
     public const string ConfigDependencies = "config-dependencies";
     public const string ConfigCompatibility = "config-compatibility";
+    public const string ConfigScenarios = "config-scenarios";
 
     public static readonly IReadOnlyList<ProjectAcceptanceCategoryDefinition> Categories = BuildCategories();
 
@@ -197,7 +214,8 @@ public static class ProjectAcceptanceRuleCatalog
         var config = Category(Config, "配置", "版本、依赖关系与兼容性", 11,
             Rule(Config, "配置", ConfigVersion, "版本", "记录软件与配置版本并检查版本信息是否完整、配置版本是否已建立", 1),
             Rule(Config, "配置", ConfigDependencies, "依赖关系", "检查设备通道/网关、测点、计算依赖、报警、控制点与顺控之间的引用完整性", 2),
-            Rule(Config, "配置", ConfigCompatibility, "兼容性", "检查数据库迁移/文件状态与在线桌面客户端版本兼容性", 3));
+            Rule(Config, "配置", ConfigCompatibility, "兼容性", "检查数据库迁移/文件状态与在线桌面客户端版本兼容性", 3),
+            Rule(Config, "配置", ConfigScenarios, "业务场景回归", "在隔离仿真中执行已启用的业务回归场景，检查模拟输入下的报警、停机计时、产量计数与测点质量是否符合预期", 4));
 
         return [device, tags, alarms, history, hmi, control, gateway, ha, database, performance, config];
     }

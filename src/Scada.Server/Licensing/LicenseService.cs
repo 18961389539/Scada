@@ -77,6 +77,12 @@ public sealed class LicenseService : BackgroundService, ILicenseEnforcement
         get { lock (_sync) return _state.History.ToArray(); }
     }
 
+    /// <summary>换机台账（旧 → 新）：新站激活换机许可时生成待核销记录，登记旧站停用凭证后才关闭。</summary>
+    public LicenseMachineReplacement[] MachineReplacements
+    {
+        get { lock (_sync) return _state.MachineReplacements.ToArray(); }
+    }
+
     private LicenseCapability[] AllowedWhenBlocked => _options.AllowedWhenBlocked ?? [];
 
     private (LicensePayload? Payload, string? Error) Check(string code)
@@ -93,6 +99,10 @@ public sealed class LicenseService : BackgroundService, ILicenseEnforcement
         }
 
         var payload = parsed.Payload!;
+        if (payload.RecoveryDrill)
+        {
+            return (null, "恢复演练许可不能用于生产站点激活，请在隔离演练站点验证");
+        }
         if (!LicenseEvaluation.MatchesMachine(payload, _machineId))
         {
             return (null, "激活码不属于本机，请用当前机器码重新签发");
@@ -142,6 +152,22 @@ public sealed class LicenseService : BackgroundService, ILicenseEnforcement
             var previous = ParsePreviousPayload();
             var change = LicenseLifecycle.ClassifyChange(previous, payload, _machineId);
             var nowUnix = _time.GetUtcNow().ToUnixTimeSeconds();
+            if (change == LicenseChangeKind.MachineReplacement && previous is not null)
+            {
+                // 离线换机无法证明旧工控机已停止使用：只登记新站回执与待核销状态，绝不自动标记旧机已撤销。
+                var receiptExpires = DateTimeOffset.FromUnixTimeSeconds(payload.ExpiresAt).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                _state.MachineReplacements ??= [];
+                _state.MachineReplacements.Add(new LicenseMachineReplacement(
+                    "MR-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(4)),
+                    LicenseEvaluation.NormalizeMachineId(previous.MachineId).ToUpperInvariant(),
+                    LicenseEvaluation.NormalizeMachineId(_machineId).ToUpperInvariant(),
+                    payload.LicenseId,
+                    $"新站已激活 {payload.LicenseId}，到期 {receiptExpires}，机器码 {_machineId}",
+                    nowUnix,
+                    MachineWriteOffStatus.Pending));
+                if (_state.MachineReplacements.Count > 50)
+                    _state.MachineReplacements.RemoveRange(0, _state.MachineReplacements.Count - 50);
+            }
             _state.ActivationCode = code.Trim();
             // 重新激活是特权操作：允许把误判的时钟回拨状态恢复，但也意味着改时间不能单独解锁。
             _state.ClockTampered = false;
@@ -163,7 +189,8 @@ public sealed class LicenseService : BackgroundService, ILicenseEnforcement
     /// 生成离线续期/换机/演练申请：断网站点把申请文本或 JSON 文件交给厂商，厂商离线签发绑定 <paramref name="purpose"/>
     /// 对应机器码的新激活码。任何状态（包括受限状态）都可生成，便于到期前或停机后准备材料。
     /// </summary>
-    public LicenseRenewalRequest GenerateRenewalRequest(LicenseRenewalPurpose purpose, string? previousMachineId, string? note)
+    public LicenseRenewalRequest GenerateRenewalRequest(LicenseRenewalPurpose purpose, string? previousMachineId, string? note,
+        int devices = 0, int tags = 0)
     {
         lock (_sync)
         {
@@ -179,9 +206,45 @@ public sealed class LicenseService : BackgroundService, ILicenseEnforcement
                 Customer = snapshot.Customer,
                 CurrentExpiresAt = snapshot.ExpiresAt,
                 Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+                Devices = Math.Max(0, devices),
+                Tags = Math.Max(0, tags),
                 RequestedAt = _time.GetUtcNow()
             };
             return LicenseRenewalRequest.Sign(request);
+        }
+    }
+
+    /// <summary>
+    /// 登记旧站停用凭证并核销换机记录。凭证由交付人员线下核对后填写；系统不验证旧机是否真的停用，
+    /// 只记录登记人、时间与凭证，供后续对账。
+    /// </summary>
+    public (LicenseMachineReplacement? Record, string? Error) RecordMachineWriteOffProof(string recordId, string proof, string operatorName, string? note)
+    {
+        lock (_sync)
+        {
+            var cleanedProof = (proof ?? "").Trim();
+            if (cleanedProof.Length == 0) return (null, "请填写旧站停用凭证编号或说明");
+            if (cleanedProof.Length > 200) return (null, "旧站停用凭证说明不能超过 200 个字符");
+            var cleanedNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+            if (cleanedNote is { Length: > 300 }) return (null, "备注不能超过 300 个字符");
+            var index = _state.MachineReplacements.FindIndex(item => item.Id == recordId);
+            if (index < 0) return (null, "换机记录不存在");
+            var existing = _state.MachineReplacements[index];
+            if (existing.Status == MachineWriteOffStatus.Closed) return (null, "换机记录已核销");
+            var nowUnix = _time.GetUtcNow().ToUnixTimeSeconds();
+            var updated = existing with
+            {
+                Status = MachineWriteOffStatus.Closed,
+                OldSiteDeactivationProof = cleanedProof,
+                ClosedTs = nowUnix,
+                ClosedBy = string.IsNullOrWhiteSpace(operatorName) ? "unknown" : operatorName.Trim(),
+                Note = cleanedNote ?? existing.Note
+            };
+            _state.MachineReplacements[index] = updated;
+            AddHistory(new LicenseHistoryEntry(nowUnix, LicenseHistoryEvents.MachineWriteOffClosed, Current.Status.ToString(),
+                updated.LicenseId, Current.Customer, $"换机记录 {updated.Id}：旧机器码 {updated.PreviousMachineId} 登记停用凭证后核销"));
+            _store.Save(_state);
+            return (updated, null);
         }
     }
 
@@ -247,6 +310,10 @@ public sealed class LicenseService : BackgroundService, ILicenseEnforcement
                 if (!parsed.Valid || payload is null)
                 {
                     Current = Snapshot(LicenseStatus.Invalid, parsed.Error ?? "激活码无效", null, trialEnd);
+                }
+                else if (payload.RecoveryDrill)
+                {
+                    Current = Snapshot(LicenseStatus.Invalid, "恢复演练许可不能在生产站点使用", payload, trialEnd);
                 }
                 else if (!LicenseEvaluation.MatchesMachine(payload, _machineId))
                 {

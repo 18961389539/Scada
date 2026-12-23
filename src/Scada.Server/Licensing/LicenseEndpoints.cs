@@ -12,6 +12,8 @@ public sealed record LicenseActivateRequest(string Code);
 
 public sealed record LicenseRenewalRequestBody(string? Purpose, string? PreviousMachineId, string? Note);
 
+public sealed record LicenseWriteOffRequest(string? Proof, string? Note);
+
 public static class LicenseEndpoints
 {
     public static void MapLicenseEndpoints(this IEndpointRouteBuilder app)
@@ -90,6 +92,7 @@ public static class LicenseEndpoints
                 LicenseService license,
                 HttpContext http,
                 IDbContextFactory<RuntimeDbContext> runtimeFactory,
+                IDbContextFactory<ConfigDbContext> contextFactory,
                 CancellationToken cancellationToken) =>
             {
                 var purposeText = request.Purpose ?? nameof(LicenseRenewalPurpose.Renewal);
@@ -97,7 +100,10 @@ public static class LicenseEndpoints
                     return EndpointHelpers.BadRequest("续期申请用途无效");
                 if ((request.Note?.Length ?? 0) > 300)
                     return EndpointHelpers.BadRequest("备注不能超过 300 个字符");
-                var renewal = license.GenerateRenewalRequest(purpose, request.PreviousMachineId, request.Note);
+                await using var config = await contextFactory.CreateDbContextAsync(cancellationToken);
+                var devices = await config.Devices.CountAsync(cancellationToken);
+                var tags = await config.Tags.CountAsync(cancellationToken);
+                var renewal = license.GenerateRenewalRequest(purpose, request.PreviousMachineId, request.Note, devices, tags);
 
                 const string requestAction = "生成离线续期申请";
                 var requestResult = $"{renewal.Purpose} / {renewal.RequestId} / {renewal.MachineId}";
@@ -118,6 +124,35 @@ public static class LicenseEndpoints
 
         app.MapGet("/api/license/history", (LicenseService license) => Results.Ok(license.History))
             .RequireAuthorization(AccessPolicies.GlobalManageUsers);
+
+        // 换机台账：新站激活换机许可只生成待核销记录；旧站停用凭证由线下核对后在此登记，系统不自动声称旧机已撤销。
+        app.MapGet("/api/license/machine-replacements", (LicenseService license) => Results.Ok(license.MachineReplacements))
+            .RequireAuthorization(AccessPolicies.GlobalManageUsers).MarkReadOnlyQuery();
+
+        app.MapPost("/api/license/machine-replacements/{id}/writeoff", async (
+                string id,
+                LicenseWriteOffRequest request,
+                LicenseService license,
+                HttpContext http,
+                IDbContextFactory<RuntimeDbContext> runtimeFactory,
+                CancellationToken cancellationToken) =>
+            {
+                var (record, error) = license.RecordMachineWriteOffProof(id, request.Proof ?? "", http.User.GetUserName(), request.Note);
+                if (record is null) return ApiProblem.BadRequest(error ?? "登记失败");
+                await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
+                runtime.OperationLogs.Add(new OperationLog
+                {
+                    UserId = http.User.GetUserId(),
+                    UserName = http.User.GetUserName(),
+                    Ts = ScadaTime.NowMs(),
+                    Action = "登记换机旧站停用凭证",
+                    Result = $"换机记录 {record.Id} / 新站授权 {record.LicenseId} / 凭证 {record.OldSiteDeactivationProof}"
+                });
+                await runtime.SaveChangesAsync(cancellationToken);
+                return Results.Ok(record);
+            })
+            .RequireAuthorization(AccessPolicies.GlobalManageUsers)
+            .AddEndpointFilter<AuditFailuresFilter>().MarkConfigurationWrite();
 
         app.MapGet("/api/license/recovery", (LicenseService license) => Results.Ok(license.LastRecovery))
             .RequireAuthorization(AccessPolicies.GlobalManageUsers);

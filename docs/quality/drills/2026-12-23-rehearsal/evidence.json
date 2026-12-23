@@ -1,0 +1,418 @@
+{
+  "schemaVersion": 1,
+  "tool": "scada-field-drill",
+  "drillId": "DLR-20261223-003024-REHEARSAL",
+  "mode": "rehearsal",
+  "verdict": "pass",
+  "startedAt": "2026-12-22T16:30:24.348Z",
+  "finishedAt": "2026-12-22T16:30:58.371Z",
+  "durationMs": 34023,
+  "operator": "35953",
+  "witness": "演练见证人（非客户）",
+  "environment": {
+    "mode": "rehearsal",
+    "drillId": "DLR-20261223-003024-REHEARSAL",
+    "operator": "35953",
+    "witness": "演练见证人（非客户）",
+    "host": "白日依山尽",
+    "platform": "win32",
+    "release": "10.0.26300",
+    "arch": "x64",
+    "cpus": 16,
+    "totalMemory": 17014874112,
+    "freeMemory": 5613260800,
+    "node": "v22.23.4",
+    "serverDir": "D:\\code\\scada\\src\\Scada.Server\\bin\\Release\\net10.0",
+    "serverExe": "D:\\code\\scada\\src\\Scada.Server\\bin\\Release\\net10.0\\Scada.Server.exe",
+    "serverExeSha256": "58b4c315c8cbaf22c637908885114c9c66696ccc488451e975bd0495df5e476d",
+    "backupTool": "D:\\code\\scada\\tools\\Scada.BackupTool\\bin\\Release\\net10.0\\Scada.BackupTool.dll",
+    "backupToolSha256": "949c7c3514049513e74865162b65ce1ed93fc454d2de5c251f3c1b047d03c1ff",
+    "baseUrl": "http://127.0.0.1:50838",
+    "port": 50838,
+    "dataRoot": "C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\site-data",
+    "git": {
+      "head": "d7647b34643603c14fc235f822b02532cbbab97a",
+      "dirty": true
+    },
+    "healthResponse": "{\"status\":\"ok\"}",
+    "autoReport": {
+      "id": "AR0001-29f923",
+      "kind": "acceptance",
+      "phase": "sat",
+      "productVersion": "2026.12",
+      "configVersion": "未建立",
+      "configContentHash": "",
+      "snapshotHash": "64aebf970f51559b6892ada3f9aed6d1c8889dd4cbcba160c0db633cde179342",
+      "resultHash": "ab229c0ed2ca364d592992c51e4c2b9039fc716c33ac53a8f134a620e2e66b0c",
+      "checkedTs": 1797957034446,
+      "status": "fail",
+      "resultText": "不通过",
+      "checks": 36,
+      "passed": 7,
+      "failed": 2,
+      "warnings": 3,
+      "notExecuted": 1
+    },
+    "standby": {
+      "url": "http://127.0.0.1:50893",
+      "dataRoot": "C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\f4-restored",
+      "signatureHash": "0ff81227a66460499dfb9a214df70d247c7e323fed6466a75230713a85386fb9"
+    }
+  },
+  "phases": [
+    {
+      "id": "F0",
+      "name": "离线部署预检",
+      "startedAt": "2026-12-22T16:30:24.441Z",
+      "durationMs": 36,
+      "ok": true,
+      "error": null
+    },
+    {
+      "id": "F1",
+      "name": "离线部署与首次启动",
+      "startedAt": "2026-12-22T16:30:24.477Z",
+      "durationMs": 9918,
+      "ok": true,
+      "error": null
+    },
+    {
+      "id": "F2",
+      "name": "客户见证 SAT 与签收归档",
+      "startedAt": "2026-12-22T16:30:34.396Z",
+      "durationMs": 1141,
+      "ok": true,
+      "error": null
+    },
+    {
+      "id": "F3",
+      "name": "断电重启恢复",
+      "startedAt": "2026-12-22T16:30:35.537Z",
+      "durationMs": 9471,
+      "ok": true,
+      "error": null
+    },
+    {
+      "id": "F4",
+      "name": "空白目录恢复与备用机启动",
+      "startedAt": "2026-12-22T16:30:45.008Z",
+      "durationMs": 13362,
+      "ok": true,
+      "error": null
+    }
+  ],
+  "checks": [
+    {
+      "id": "F0-01",
+      "name": "服务端离线发布包可执行文件存在",
+      "ok": true,
+      "detail": "D:\\code\\scada\\src\\Scada.Server\\bin\\Release\\net10.0\\Scada.Server.exe（SHA-256 58b4c315c8cbaf22…）"
+    },
+    {
+      "id": "F0-02",
+      "name": "离线备份工具存在",
+      "ok": true,
+      "detail": "D:\\code\\scada\\tools\\Scada.BackupTool\\bin\\Release\\net10.0\\Scada.BackupTool.dll（SHA-256 949c7c3514049513…）"
+    },
+    {
+      "id": "F0-03",
+      "name": "发布包不含站点配置（离线包纯净，不携带现场身份）",
+      "ok": true,
+      "detail": "未发现 appsettings.Site.json"
+    },
+    {
+      "id": "F0-04",
+      "name": "目标数据目录为空（首次离线部署）",
+      "ok": true,
+      "detail": "C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY\\site-data"
+    },
+    {
+      "id": "F0-05",
+      "name": "目标盘可用空间满足演练要求（≥1GB）",
+      "ok": true,
+      "detail": "186.48 GB 可用"
+    },
+    {
+      "id": "F0-06",
+      "name": "演练环境与源码基线已记录",
+      "ok": true,
+      "detail": "git d7647b346436（工作树含未提交改动）；OS win32 10.0.26300 x64；Node v22.23.4；执行人 35953；见证 演练见证人（非客户）"
+    },
+    {
+      "id": "F1-01",
+      "name": "服务在隔离数据目录首次启动并通过存活探针",
+      "ok": true,
+      "detail": "启动并健康耗时 9.7s（探针等待 9.7s）"
+    },
+    {
+      "id": "F1-02",
+      "name": "初始管理员可登录（首次登录不强制改密模式开启）",
+      "ok": true,
+      "detail": "用户 admin，mustChangePassword=false"
+    },
+    {
+      "id": "F1-03",
+      "name": "存活探针匿名可访问且不泄露现场信息",
+      "ok": true,
+      "detail": "HTTP 200 {\"status\":\"ok\"}"
+    },
+    {
+      "id": "F2-01",
+      "name": "自动 SAT 只读验收报告已生成并绑定当前版本",
+      "ok": true,
+      "detail": "报告 AR0001-29f923，判定 fail/不通过，软件 2026.12，配置 未建立（…），检查 36 项（通过 7，失败 2，未执行 1）"
+    },
+    {
+      "id": "F2-02",
+      "name": "SAT 分层验收运行已创建（site 环境，8 条用例）",
+      "ok": true,
+      "detail": "运行 SAT-20261223-003034-CB6956，环境 site，软件 2026.12，配置 未建立，已绑定自动报告 AR0001-29f923"
+    },
+    {
+      "id": "F2-03-1",
+      "name": "用例 SAT-01 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03-2",
+      "name": "用例 SAT-02 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03-3",
+      "name": "用例 SAT-03 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03-4",
+      "name": "用例 SAT-04 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 not-applicable，证据 1 条（真实动作演练按不适用）"
+    },
+    {
+      "id": "F2-03-5",
+      "name": "用例 SAT-05 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03-6",
+      "name": "用例 SAT-06 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03-7",
+      "name": "用例 SAT-07 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03-8",
+      "name": "用例 SAT-08 结果与证据记录成功",
+      "ok": true,
+      "detail": "状态 pass，证据 1 条"
+    },
+    {
+      "id": "F2-03",
+      "name": "SAT 用例全部通过/不适用（通过 7、不适用 1、未执行 0、失败 0）",
+      "ok": true,
+      "detail": "通过 7，不适用 1，未执行 0，失败 0，待核实 0"
+    },
+    {
+      "id": "F2-04",
+      "name": "问题登记与复验闭环（首次失败、二次通过）",
+      "ok": true,
+      "detail": "问题 #1 P1 演练问题：SAT-02 抽查备注缺少复核签名：状态 verified，复验 fail→pass"
+    },
+    {
+      "id": "F2-05",
+      "name": "双签认由两名独立不同身份人员签署",
+      "ok": true,
+      "detail": "交付方 35953/REHEARSAL-DELIVERY-001，客户方 演练见证人（非客户）/REHEARSAL-WITNESS-002"
+    },
+    {
+      "id": "F2-06",
+      "name": "纸质签认扫描件已上传并记录摘要",
+      "ok": true,
+      "detail": "文件 sat-paper-signoff-rehearsal.png，SHA-256 44a39ce4ce323d75d79c24dbc4b7490606ac061114cb166dac2a1d7c3777d4d5"
+    },
+    {
+      "id": "F2-07",
+      "name": "签收前就绪检查通过（无阻塞项）",
+      "ok": true,
+      "detail": "用例 8，证据 8，签认 2"
+    },
+    {
+      "id": "F2-08",
+      "name": "双签认后签收锁定（状态 signed、原件只读）",
+      "ok": true,
+      "detail": "签名摘要 0ff81227a66460499dfb9a214df70d247c7e323fed6466a75230713a85386fb9，锁定时间 1797957035434"
+    },
+    {
+      "id": "F2-09",
+      "name": "交付归档 ZIP 已导出且响应摘要与文件一致",
+      "ok": true,
+      "detail": "artifacts/acceptance-SAT-20261223-003034-CB6956.zip（21714 字节，SHA-256 b68f77bbfa708849634309dcc5872274f94a1ff898cc2aa7bc504be806fdae10，manifest 8459167aebda3472…）"
+    },
+    {
+      "id": "F2-10",
+      "name": "交付归档离线校验通过（七类材料/摘要/签认/证据/计数）",
+      "ok": true,
+      "detail": "17 项检查全部通过；运行 SAT-20261223-003034-CB6956 / sat"
+    },
+    {
+      "id": "F2-11",
+      "name": "归档清单与签收运行签名摘要一致",
+      "ok": true,
+      "detail": "清单 signatureHash=0ff81227a6646049…，运行 signatureHash=0ff81227a6646049…"
+    },
+    {
+      "id": "F3-01",
+      "name": "演练前完整备份生成成功",
+      "ok": true,
+      "detail": "full_20261222_163035_28c4877f5d8e4205bb6db573e04701c2.zip（166243 字节）"
+    },
+    {
+      "id": "F3-02",
+      "name": "服务进程被强制终止（模拟工控机突然断电）",
+      "ok": true,
+      "detail": "exit code=null，signal=SIGKILL，终止等待 92ms"
+    },
+    {
+      "id": "F3-03",
+      "name": "断电后同一数据目录重启并恢复服务",
+      "ok": true,
+      "detail": "重启并健康耗时 7.9s"
+    },
+    {
+      "id": "F3-04",
+      "name": "重启后锁定验收运行完整（签名/锁定/计数不变）",
+      "ok": true,
+      "detail": "签名 0ff81227a6646049…，锁定 true，用例 7/8，证据 8"
+    },
+    {
+      "id": "F3-05",
+      "name": "重启后验收运行仍在列表中且保持锁定",
+      "ok": true,
+      "detail": "SAT 运行 1 个，目标 SAT-20261223-003034-CB6956 存在=true"
+    },
+    {
+      "id": "F3-06",
+      "name": "重启后导出归档仍通过离线校验且签名一致",
+      "ok": true,
+      "detail": "归档 2ff959922bd2777b… 校验通过，签名一致"
+    },
+    {
+      "id": "F3-07",
+      "name": "锁定后修改原件被拒绝（409）",
+      "ok": true,
+      "detail": "HTTP 409 {\"type\":\"about:blank\",\"title\":\"验收运行已签收锁定，原件不可修改\",\"status\":409,\"detail\":\"验收运行已签收锁定，原件不可修改\",\"code\":\"conflict\",\"category\":\"business\",\"message\":\"验收运行已签收锁定，原件不可修改\"}"
+    },
+    {
+      "id": "F3-08",
+      "name": "断电重启后备份文件仍可读取且摘要不变",
+      "ok": true,
+      "detail": "full_20261222_163035_28c4877f5d8e4205bb6db573e04701c2.zip SHA-256 23ab30f8bbaeb1c8…"
+    },
+    {
+      "id": "F4-01",
+      "name": "演练前完整备份离线校验通过",
+      "ok": true,
+      "detail": "exit=0，耗时 1.5s；校验通过：0 台设备 / 0 个测点 / 0 条报警规则 / 0 个历史库 / 生成时间：2026-12-22 16:30:35Z，应用版本 1.0.0，明文"
+    },
+    {
+      "id": "F4-02",
+      "name": "演练前备份恢复演练通过（完整性/数量/结构/抽查）",
+      "ok": true,
+      "detail": "exit=0，耗时 1328ms，设备 0，测点 0，历史库 0"
+    },
+    {
+      "id": "F4-03",
+      "name": "演练前备份后抽查无失败项",
+      "ok": true,
+      "detail": "history:无样本，report:无样本，traceability:无样本，recovery:通过"
+    },
+    {
+      "id": "F4-04",
+      "name": "演练前备份可还原到空目录且数据库文件齐全",
+      "ok": true,
+      "detail": "exit=0，耗时 1516ms，文件 6 个，设备 0，测点 0，数据时间点 1797957035510；切换前仍需补齐部署配置 4 项"
+    },
+    {
+      "id": "F4-05",
+      "name": "备用机从还原目录启动并可读取锁定验收运行",
+      "ok": true,
+      "detail": "备用机 http://127.0.0.1:50893，运行 SAT-20261223-003034-CB6956，签名 0ff81227a6646049…，锁定 true"
+    },
+    {
+      "id": "F4-06",
+      "name": "备用机还原数据可再次导出并通过归档离线校验",
+      "ok": true,
+      "detail": "归档 8209102091dc4cc2… 校验通过"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "acceptance-SAT-20261223-003034-CB6956.zip",
+      "path": "artifacts/acceptance-SAT-20261223-003034-CB6956.zip",
+      "bytes": 21714,
+      "sha256": "b68f77bbfa708849634309dcc5872274f94a1ff898cc2aa7bc504be806fdae10"
+    },
+    {
+      "name": "archive-verification.json",
+      "path": "artifacts/archive-verification.json",
+      "bytes": 4106,
+      "sha256": "815ad1ecf8db166937079b7b3bff57a2020142a92b8dd9a8436e6bc8623ba80a"
+    },
+    {
+      "name": "acceptance-SAT-20261223-003034-CB6956-after-poweroff.zip",
+      "path": "artifacts/acceptance-SAT-20261223-003034-CB6956-after-poweroff.zip",
+      "bytes": 21715,
+      "sha256": "2ff959922bd2777bfe830bc3aeeac6674053fb6ccfb963a86e96b527fcb66afa"
+    },
+    {
+      "name": "archive-verification-after-poweroff.json",
+      "path": "artifacts/archive-verification-after-poweroff.json",
+      "bytes": 4121,
+      "sha256": "ffa784bdacde942b2caf1c259c3dc7c333e3d715d10fee84e0aa9d9bfe2f6f1a"
+    },
+    {
+      "name": "f4-backup-drill.json",
+      "path": "artifacts/f4-backup-drill.json",
+      "bytes": 1682,
+      "sha256": "53eb69aae2d30df1e344272a19fba448910bf6d4c79632e917c5735276899fb7"
+    },
+    {
+      "name": "f4-backup-restore.json",
+      "path": "artifacts/f4-backup-restore.json",
+      "bytes": 1186,
+      "sha256": "11e77137316923dcbf426575d3a3d99fa4711303f8d67b6c55ff2030eefc2c17"
+    },
+    {
+      "name": "acceptance-SAT-20261223-003034-CB6956-standby.zip",
+      "path": "artifacts/acceptance-SAT-20261223-003034-CB6956-standby.zip",
+      "bytes": 21266,
+      "sha256": "8209102091dc4cc2cdea1391445d216c4537cee54dde5890a6e0992e7644b2f7"
+    },
+    {
+      "name": "archive-verification-standby.json",
+      "path": "artifacts/archive-verification-standby.json",
+      "bytes": 4114,
+      "sha256": "3bc197ec3c419b643052849b363d5c53459cd514906bf4cfca4fdfd58ac9b8a7"
+    }
+  ],
+  "summary": {
+    "total": 42,
+    "passed": 42,
+    "failed": 0,
+    "error": null
+  },
+  "extra": {
+    "tmpRoot": "C:\\Users\\35953\\AppData\\Local\\Temp\\scada-b5-8epgXY",
+    "tmpRemoved": true
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "tool": "scada-delivery-archive-verifier",
+  "schemaVersion": 1,
+  "archive": "D:\\code\\scada\\docs\\quality\\drills\\2026-12-23-rehearsal\\artifacts\\acceptance-SAT-20261223-003034-CB6956-standby.zip",
+  "verifiedAt": "2026-12-22T16:30:58.301Z",
+  "archiveSha256": "8209102091dc4cc2cdea1391445d216c4537cee54dde5890a6e0992e7644b2f7",
+  "bytes": 21266,
+  "verdict": "pass",
+  "checks": [
+    {
+      "id": "A02",
+      "name": "归档 SHA-256 与期望值一致",
+      "ok": true,
+      "detail": "摘要一致 8209102091dc4cc2cdea1391445d216c4537cee54dde5890a6e0992e7644b2f7"
+    },
+    {
+      "id": "A01",
+      "name": "归档可读取且为有效 ZIP",
+      "ok": true,
+      "detail": "条目 25 个，共 21266 字节"
+    },
+    {
+      "id": "A03",
+      "name": "ZIP 条目路径安全且无重复",
+      "ok": true,
+      "detail": "全部 25 个条目路径安全"
+    },
+    {
+      "id": "A04",
+      "name": "七类交付材料与元数据文件齐全",
+      "ok": true,
+      "detail": "必需文件 16 个齐全"
+    },
+    {
+      "id": "A05",
+      "name": "manifest.sha256 与 manifest.json 摘要一致",
+      "ok": true,
+      "detail": "manifest.json 摘要 662420680e2be6d189ae0c3817e92e50a18ba722ee87b0a745878cca7b479f3b"
+    },
+    {
+      "id": "A06",
+      "name": "清单标识、阶段、环境与锁定状态正确",
+      "ok": true,
+      "detail": "运行 SAT-20261223-003034-CB6956 / sat / site 已签收锁定"
+    },
+    {
+      "id": "A07",
+      "name": "manifest.files 摘要、大小与 ZIP 条目一致且无未登记文件",
+      "ok": true,
+      "detail": "22 个登记文件全部一致"
+    },
+    {
+      "id": "A08",
+      "name": "SHA256SUMS.txt 与全部 ZIP 条目摘要一致",
+      "ok": true,
+      "detail": "24 条摘要全部一致"
+    },
+    {
+      "id": "A09",
+      "name": "七类交付材料内容非空且形态正确",
+      "ok": true,
+      "detail": "FAT/SAT 报告为 HTML，其余五类为 CSV"
+    },
+    {
+      "id": "A10",
+      "name": "support/run.json 与清单一致",
+      "ok": true,
+      "detail": "运行 SAT-20261223-003034-CB6956 字段一致且就绪"
+    },
+    {
+      "id": "A14",
+      "name": "support/plan.json 与阶段用例目录一致",
+      "ok": true,
+      "detail": "阶段 sat 的 8 条用例与清单一致"
+    },
+    {
+      "id": "A11",
+      "name": "用例全部通过/不适用且证据齐全（真实动作需写入测试证据）",
+      "ok": true,
+      "detail": "通过 7、不适用 1，证据齐全"
+    },
+    {
+      "id": "A12",
+      "name": "双签任由两名独立不同身份人员签署",
+      "ok": true,
+      "detail": "交付方 35953 / 客户方 演练见证人（非客户），身份互相独立"
+    },
+    {
+      "id": "A13",
+      "name": "证据索引文件存在且摘要一致，SAT 无模拟值证据",
+      "ok": true,
+      "detail": "证据 8 条文件齐全、摘要一致，无模拟值"
+    },
+    {
+      "id": "A15",
+      "name": "纸质签认扫描件存在且摘要一致",
+      "ok": true,
+      "detail": "扫描件 support/scan/sat-paper-signoff-rehearsal.png 摘要一致"
+    },
+    {
+      "id": "A16",
+      "name": "问题全部闭环且 P0 存在复验通过记录",
+      "ok": true,
+      "detail": "问题 1 条全部闭环"
+    },
+    {
+      "id": "A17",
+      "name": "计数在清单、运行与用例/证据/问题/签认间一致",
+      "ok": true,
+      "detail": "十项计数全部一致"
+    }
+  ],
+  "problems": [],
+  "summary": {
+    "runId": "SAT-20261223-003034-CB6956",
+    "phase": "sat",
+    "environment": "site",
+    "signatureHash": "0ff81227a66460499dfb9a214df70d247c7e323fed6466a75230713a85386fb9",
+    "productVersion": "2026.12",
+    "configVersion": "未建立",
+    "counts": {
+      "totalCases": 8,
+      "passed": 7,
+      "failed": 0,
+      "notExecuted": 0,
+      "pendingVerification": 0,
+      "notApplicable": 1,
+      "findings": 1,
+      "openFindings": 0,
+      "evidence": 8,
+      "signoffs": 2
+    },
+    "scanSha256": "44a39ce4ce323d75d79c24dbc4b7490606ac061114cb166dac2a1d7c3777d4d5"
+  }
+}

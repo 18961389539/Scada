@@ -21,6 +21,35 @@ public sealed class ModelConfigurationTests
         Assert.NotNull(config.Model.FindEntityType(typeof(Tag)));
         Assert.NotNull(config.Model.FindEntityType(typeof(AuditOutboxEntry)));
         Assert.NotNull(config.Model.FindEntityType(typeof(SiteOperationsSettings)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(DeliveryManifest)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(ProjectCloneRecord)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(SyncBaseline)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(SiteSyncState)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(ProjectSyncPlan)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(SyncReceipt)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(ProjectTextResourceVersion)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(ProjectTextResourceState)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(ProjectManual)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(AcceptanceCaseRun)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(AcceptanceCaseRecord)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(AcceptanceCaseEvidence)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(AcceptanceFinding)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(AcceptanceRetest)));
+        Assert.NotNull(config.Model.FindEntityType(typeof(AcceptanceSignoff)));
+        var manual = config.Model.FindEntityType(typeof(ProjectManual))!;
+        Assert.Contains(manual.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(ProjectManual.Role) }));
+        var caseRecord = config.Model.FindEntityType(typeof(AcceptanceCaseRecord))!;
+        Assert.Contains(caseRecord.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(AcceptanceCaseRecord.RunId), nameof(AcceptanceCaseRecord.CaseKey) }));
+        var signoff = config.Model.FindEntityType(typeof(AcceptanceSignoff))!;
+        Assert.Contains(signoff.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(AcceptanceSignoff.RunId), nameof(AcceptanceSignoff.SignerRole) }));
+        var baseline = config.Model.FindEntityType(typeof(SyncBaseline))!;
+        Assert.Contains(baseline.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(SyncBaseline.BaselineKey), nameof(SyncBaseline.Version) }));
+        var siteState = config.Model.FindEntityType(typeof(SiteSyncState))!;
+        Assert.Contains(siteState.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(SiteSyncState.SiteId) }));
+        var textVersion = config.Model.FindEntityType(typeof(ProjectTextResourceVersion))!;
+        Assert.Contains(textVersion.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(ProjectTextResourceVersion.Locale), nameof(ProjectTextResourceVersion.Version) }));
+        var textState = config.Model.FindEntityType(typeof(ProjectTextResourceState))!;
+        Assert.Contains(textState.GetIndexes(), i => i.IsUnique && i.Properties.Select(p => p.Name).SequenceEqual(new[] { nameof(ProjectTextResourceState.Locale) }));
         Assert.Null(config.Model.FindEntityType(typeof(AlarmEvent)));
 
         using var runtime = new RuntimeDbContext(

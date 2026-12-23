@@ -124,7 +124,9 @@ public static class ProjectAcceptanceDeliveryExport
         return row + 1;
     }
 
-    private static bool IsStatusLabel(string? text) => text is not null && (FillForLabel.Contains(text) || text.StartsWith("未执行", StringComparison.Ordinal));
+    private static bool IsStatusLabel(string? text) => text is not null && (FillForLabel.Contains(text)
+        || text.StartsWith("未执行", StringComparison.Ordinal)
+        || text.StartsWith("未知状态", StringComparison.Ordinal));
 
     private static string FillFor(string? status) => status switch
     {
@@ -133,6 +135,7 @@ public static class ProjectAcceptanceDeliveryExport
         "未执行" or "未执行（未授权）" => "#FDEBD3",
         "不适用" or "未启用" => "#EEF1F5",
         "通过" => "#E8F7EE",
+        _ when status?.StartsWith("未知状态", StringComparison.Ordinal) == true => "#E5E7EB",
         _ => "#FFFFFF"
     };
 

@@ -53,6 +53,8 @@ public static class LicenseHistoryEvents
     public const string Invalid = "invalid";
     public const string Tampered = "tampered";
     public const string Recovered = "recovered";
+    /// <summary>换机后登记旧站停用凭证，待核销记录关闭。</summary>
+    public const string MachineWriteOffClosed = "machine-writeoff-closed";
 
     public static string ForChange(LicenseChangeKind kind) => kind switch
     {
@@ -100,7 +102,33 @@ public sealed class LicenseStateFile
     public bool ClockTampered { get; set; }
     public List<LicenseHistoryEntry> History { get; set; } = [];
     public LicenseRecoveryReport? LastRecovery { get; set; }
+    /// <summary>换机台账：旧站停用状态在完全离线时无法自动证明，激活换机许可只生成待核销记录。</summary>
+    public List<LicenseMachineReplacement> MachineReplacements { get; set; } = [];
 }
+
+/// <summary>换机核销状态：离线只能登记凭证，不能自动声称旧机已停用。</summary>
+public static class MachineWriteOffStatus
+{
+    public const string Pending = "pending-writeoff";
+    public const string Closed = "closed";
+}
+
+/// <summary>
+/// 换机记录：新站激活换机许可时生成（新站回执），旧站停用凭证需后续人工登记后才能核销。
+/// 完全离线时无法证明旧机已停止使用，因此记录保持待核销，不自动关闭。
+/// </summary>
+public sealed record LicenseMachineReplacement(
+    string Id,
+    string PreviousMachineId,
+    string NewMachineId,
+    string LicenseId,
+    string NewSiteReceipt,
+    long RecordedTs,
+    string Status,
+    string? OldSiteDeactivationProof = null,
+    long? ClosedTs = null,
+    string? ClosedBy = null,
+    string? Note = null);
 
 public sealed class LicenseOptions
 {

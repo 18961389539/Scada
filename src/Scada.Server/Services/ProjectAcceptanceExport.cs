@@ -8,22 +8,25 @@ namespace Scada.Server.Services;
 /// <summary>验收报告导出：Excel（ClosedXML）与 PDF（SkiaSharp，嵌入中文字体子集）。</summary>
 public static class ProjectAcceptanceExport
 {
+    // 只有明确的已知通过才显示“通过”；未知/空状态保留原码，不能归入通过。
     private static string StatusText(string status) => status switch
     {
+        ProjectAcceptanceStatus.Pass => "通过",
         ProjectAcceptanceStatus.Fail => "不通过",
         ProjectAcceptanceStatus.Warning => "警告",
         ProjectAcceptanceStatus.NotExecuted => "未执行",
         ProjectAcceptanceStatus.NotApplicable => "不适用",
-        _ => "通过"
+        _ => string.IsNullOrWhiteSpace(status) ? "未知状态（空）" : $"未知状态（{status}）"
     };
 
     private static string StatusFill(string status) => status switch
     {
+        ProjectAcceptanceStatus.Pass => "#E8F7EE",
         ProjectAcceptanceStatus.Fail => "#FDE8E8",
         ProjectAcceptanceStatus.Warning => "#FFF4DB",
         ProjectAcceptanceStatus.NotExecuted => "#FDEBD3",
         ProjectAcceptanceStatus.NotApplicable => "#EEF1F5",
-        _ => "#E8F7EE"
+        _ => "#E5E7EB"
     };
 
     private static string KindText(string kind) => kind switch
@@ -221,10 +224,13 @@ public static class ProjectAcceptanceExport
             using var warnFill = new SKPaint { Color = new SKColor(0xFF, 0xF4, 0xDB), Style = SKPaintStyle.Fill };
             using var pendingFill = new SKPaint { Color = new SKColor(0xFD, 0xEB, 0xD3), Style = SKPaintStyle.Fill };
             using var naFill = new SKPaint { Color = new SKColor(0xEE, 0xF1, 0xF5), Style = SKPaintStyle.Fill };
+            using var unknownFill = new SKPaint { Color = new SKColor(0xE5, 0xE7, 0xEB), Style = SKPaintStyle.Fill };
             SKPaint? FillFor(string status) => status == ProjectAcceptanceStatus.Fail ? failFill
                 : status == ProjectAcceptanceStatus.Warning ? warnFill
                 : status == ProjectAcceptanceStatus.NotExecuted ? pendingFill
-                : status == ProjectAcceptanceStatus.NotApplicable ? naFill : null;
+                : status == ProjectAcceptanceStatus.NotApplicable ? naFill
+                : status == ProjectAcceptanceStatus.Pass ? null
+                : unknownFill;
 
             var pageNo = 0;
             SKCanvas? canvas = null;
