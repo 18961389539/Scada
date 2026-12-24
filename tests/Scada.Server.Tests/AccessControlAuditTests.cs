@@ -259,6 +259,9 @@ public sealed class AccessControlAuditTests : IClassFixture<AuthorizationTests.S
             Content = JsonContent.Create(new { userName = user, password })
         };
         if (sharedWorkstation) request.Headers.Add("X-Scada-Shared-Workstation", "1");
+        // 本用例验证桌面原生会话的共享工位短会话与 Bearer 续期语义；
+        // 浏览器会话走短期 Access Token + HttpOnly Refresh Cookie（见 BrowserSessionSecurityTests）。
+        request.Headers.Add("X-Scada-Client", "desktop");
         var response = await anonymous.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();

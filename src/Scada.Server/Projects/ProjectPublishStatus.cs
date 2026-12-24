@@ -26,7 +26,10 @@ public sealed record ProjectPublishStatus(
     bool RuntimeLoaded,
     string? RuntimeError,
     bool GatewaysApplied,
-    IReadOnlyList<ProjectGatewayApplyStatus> Gateways);
+    IReadOnlyList<ProjectGatewayApplyStatus> Gateways,
+    string? State = null,
+    string? ErrorCode = null,
+    string? CorrelationId = null);
 
 public sealed record ProjectRuntimeSnapshotInfo(
     int Version,

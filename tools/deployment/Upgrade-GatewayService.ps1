@@ -8,12 +8,19 @@ param(
     # 显式指定当前运行目录：SCM 查询受限或做预演时可省略服务查询。
     [string] $CurrentProgramPath = '',
     # 预演：完整生成快照与清单、算出要执行的切换命令，但不停止服务、不改 SCM。
-    [switch] $Rehearse
+    [switch] $Rehearse,
+    [switch] $RequireSignature,
+    [string] $PublicKeyPath = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'GatewayService.Common.ps1')
 Assert-GatewayWindows
+if ($RequireSignature) {
+    Test-ReleasePackage -PackagePath $ProgramPath -ExpectedProduct 'Scada.Gateway' `
+        -RequiredFiles @('Scada.Gateway.Host.exe', 'Scada.Gateway.Host.dll', 'Scada.Gateway.Host.runtimeconfig.json') `
+        -RequireSignature -PublicKeyPath $PublicKeyPath -RequireMetadata | Out-Null
+}
 
 $oldProgram = if ($CurrentProgramPath) { Get-GatewayDirectory $CurrentProgramPath } else { Get-GatewayServiceProgramPath $ServiceName }
 $oldManifest = Read-GatewayInstallation $oldProgram

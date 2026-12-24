@@ -1,0 +1,71 @@
+{
+  "family": "s7",
+  "note": "S7 STRING 长度、截断与粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "S7",
+      "family": "s7",
+      "parser": "Scada.Protocols.S7.S7StringCodec",
+      "samples": [
+        {
+          "id": "s7-normal-string",
+          "category": "normal",
+          "description": "S7 STRING: max=5, len=5, Hello",
+          "blockHex": "05 05 48 65 6C 6C 6F",
+          "expect": {
+            "text": "Hello"
+          },
+          "maxLength": 10,
+          "kind": "s7-decode"
+        },
+        {
+          "id": "s7-abnormal-length-limit",
+          "category": "abnormal",
+          "description": "编码长度 255 超过 S7 STRING 254 字节上限",
+          "expect": {
+            "exception": "ArgumentOutOfRangeException"
+          },
+          "text": "x",
+          "maxLength": 255,
+          "kind": "s7-encode-invalid"
+        },
+        {
+          "id": "s7-boundary-max-254",
+          "category": "boundary",
+          "description": "maxLength=254 的编码/解码边界",
+          "expect": {
+            "bytes": 256,
+            "text": "A"
+          },
+          "text": "A",
+          "maxLength": 254,
+          "kind": "s7-roundtrip"
+        },
+        {
+          "id": "s7-truncated-declared-length",
+          "category": "truncated",
+          "description": "声明长度 16 但实际只给 3 字节，解码按可用字节截断",
+          "blockHex": "05 10 41 42 43",
+          "expect": {
+            "text": "ABC"
+          },
+          "maxLength": 10,
+          "kind": "s7-decode"
+        },
+        {
+          "id": "s7-sticky-two-strings",
+          "category": "sticky",
+          "description": "两个 S7 STRING 块连续到达",
+          "expect": {
+            "texts": [
+              "OK",
+              "ABC"
+            ]
+          },
+          "framesHex": "02 02 4F 4B 03 03 41 42 43",
+          "kind": "s7-sticky"
+        }
+      ]
+    }
+  ]
+}

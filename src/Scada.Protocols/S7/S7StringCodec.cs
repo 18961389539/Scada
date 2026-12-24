@@ -10,7 +10,7 @@ namespace Scada.Protocols.S7;
 public static class S7StringCodec
 {
     public const int HeaderLength = 2;
-    public const int MaxLength = 254;
+    public const int MaxLength = ProtocolLimits.MaxS7StringLength;
 
     /// <summary>
     /// 解码。实际长度以三者的最小值截断：声明长度、测点配置长度、块内可用字节——

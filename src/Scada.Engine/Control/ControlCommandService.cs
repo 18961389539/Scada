@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +12,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Data;
 
 namespace Scada.Engine.Control;
@@ -24,13 +26,16 @@ public sealed record ControlActor(int? UserId, string UserName);
 // Text 非空表示字符串测点写入，此时 Value 不参与判断。
 public sealed record ControlSubmission(int TagId, double Value, ControlActor Actor, ControlOrigin Origin, string Source,
     bool Confirmed = false, Guid? RequestId = null, bool PreApproved = false, string? ApprovedBy = null, string? Text = null,
-    long? ConfirmationGrantTs = null, bool Service = false);
+    long? ConfirmationGrantTs = null, bool Service = false, string? CorrelationId = null);
 
 public sealed record ControlSubmissionResult(bool Success, string Message, double? ReadBack = null, GatewayCommandOutcome? Outcome = null, Guid? CommandId = null,
-    bool Pending = false, Guid? ApprovalId = null, IReadOnlyList<string>? Refusals = null, string? ReadBackText = null)
+    bool Pending = false, Guid? ApprovalId = null, IReadOnlyList<string>? Refusals = null, string? ReadBackText = null,
+    string? ErrorCode = null, string? CorrelationId = null)
 {
-    public static ControlSubmissionResult From(CommandExecutionResult r) => new(r.Success, r.Message, r.ReadBack, r.Outcome, r.CommandId, ReadBackText: r.ReadBackText);
-    public CommandExecutionResult ToCommand() => new(Success, Message, ReadBack, Outcome, CommandId, ReadBackText: ReadBackText);
+    public static ControlSubmissionResult From(CommandExecutionResult r) => new(r.Success, r.Message, r.ReadBack, r.Outcome, r.CommandId,
+        ReadBackText: r.ReadBackText, ErrorCode: r.ErrorCode, CorrelationId: r.CorrelationId);
+    public CommandExecutionResult ToCommand() => new(Success, Message, ReadBack, Outcome, CommandId, ReadBackText: ReadBackText,
+        ErrorCode: ErrorCode, CorrelationId: CorrelationId);
 }
 
 public sealed record ControlRefusal(string Code, string Message);
@@ -180,20 +185,22 @@ public sealed class ControlCommandService
     // 仍拒绝：备机、计算测点、不可写、设备未启用、就地、禁止操作牌。检修中牌允许系统账号写入（声光是公共输出）。
     public async Task<ControlSubmissionResult> SubmitAnnunciatorAsync(int tagId, double value, string source, CancellationToken ct = default)
     {
-        if (OutputBlocked() is { } blocked) return blocked;
-        if (!_config.TryGetTag(tagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
-        if (!_role.IsActive) return new(false, _role.StandbyMessage, Outcome: GatewayCommandOutcome.NotSent);
-        if (tag.Kind != TagKind.Physical) return new(false, "计算测点只读，不能下发声光输出", Outcome: GatewayCommandOutcome.NotSent);
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? Scada.Core.Security.CorrelationContext.NewId();
+        using var correlationScope = Scada.Core.Security.CorrelationContext.With(correlationId);
+        if (OutputBlocked() is { } blocked) return blocked with { ErrorCode = "control.outputs_disabled", CorrelationId = correlationId };
+        if (!_config.TryGetTag(tagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
+        if (!_role.IsActive) return new(false, _role.StandbyMessage, Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.standby", CorrelationId: correlationId);
+        if (tag.Kind != TagKind.Physical) return new(false, "计算测点只读，不能下发声光输出", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_physical", CorrelationId: correlationId);
         if (tag.DeviceId is not int deviceId || !_config.TryGetDevice(deviceId, out var device) || !device.Enabled)
-            return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent);
-        if (!tag.Writable) return new(false, "测点不可写", Outcome: GatewayCommandOutcome.NotSent);
-        if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) return new(false, error, Outcome: GatewayCommandOutcome.NotSent);
+            return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.device_unavailable", CorrelationId: correlationId);
+        if (!tag.Writable) return new(false, "测点不可写", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_writable", CorrelationId: correlationId);
+        if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) return new(false, error, Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.value_invalid", CorrelationId: correlationId);
         await using (var runtime = await _runtimeFactory.CreateDbContextAsync(ct))
         {
             var mode = (await runtime.DeviceControlStates.AsNoTracking().SingleOrDefaultAsync(x => x.DeviceId == deviceId, ct))?.Mode ?? DeviceControlMode.Remote;
-            if (mode == DeviceControlMode.Local) return new(false, $"设备 {device.Name} 处于就地控制，中心不能下发声光", Outcome: GatewayCommandOutcome.NotSent);
+            if (mode == DeviceControlMode.Local) return new(false, $"设备 {device.Name} 处于就地控制，中心不能下发声光", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.device_local", CorrelationId: correlationId);
             if (await runtime.ControlLockouts.AsNoTracking().AnyAsync(x => x.RemovedTs == null && x.Kind == ControlLockoutKind.NoOperate && (x.DeviceId == deviceId || x.TagId == tag.Id), ct))
-                return new(false, "输出测点或设备已挂禁止操作牌", Outcome: GatewayCommandOutcome.NotSent);
+                return new(false, "输出测点或设备已挂禁止操作牌", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.lockout_no_operate", CorrelationId: correlationId);
         }
         var actor = new ControlActor(null, "annunciator");
         var commandId = Guid.NewGuid();
@@ -215,32 +222,37 @@ public sealed class ControlCommandService
     public async Task<ControlSubmissionResult> SubmitMomentaryPressAsync(int tagId, double value, ControlActor actor, string source,
         Guid? requestId, bool confirmed, string action, CancellationToken ct = default)
     {
-        if (OutputBlocked() is { } blocked) return blocked;
-        if (!_config.TryGetTag(tagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
         if (requestId is null || requestId == Guid.Empty) requestId = Guid.NewGuid();
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? requestId.Value.ToString();
+        using var correlationScope = Scada.Core.Security.CorrelationContext.With(correlationId);
+        if (OutputBlocked() is { } blocked) return blocked with { ErrorCode = "control.outputs_disabled", CorrelationId = correlationId };
+        if (!_config.TryGetTag(tagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
         var check = await CheckAsync(tagId, value, actor, ct);
-        if (check is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
+        if (check is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
         var refusals = check.Refusals.ToList();
-        if (check.DualApproval) refusals.Add("点动和瞬时按钮不支持需要双人复核的测点");
+        var refusalCode = check.RefusalItems.FirstOrDefault()?.Code;
+        if (check.DualApproval) { refusals.Add("点动和瞬时按钮不支持需要双人复核的测点"); refusalCode ??= "control.dual_approval"; }
         long? grantTs = null;
         if (check.RequireConfirm && refusals.Count == 0)
         {
-            if (!confirmed) refusals.Add("该测点要求操作确认，请先在确认框中确认后再下发");
+            if (!confirmed) { refusals.Add("该测点要求操作确认，请先在确认框中确认后再下发"); refusalCode ??= "control.confirm_required"; }
             else if (_confirmations.TryConsume(actor.UserId, tagId, value, null, out var issuedTs)) grantTs = issuedTs;
-            else refusals.Add("该测点要求操作确认，请先调用检查接口后再下发");
+            else { refusals.Add("该测点要求操作确认，请先调用检查接口后再下发"); refusalCode ??= "control.confirm_invalid"; }
         }
-        var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Screen, source, confirmed, requestId, ConfirmationGrantTs: grantTs);
+        var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Screen, source, confirmed, requestId, ConfirmationGrantTs: grantTs, CorrelationId: correlationId);
         if (refusals.Count > 0)
         {
             var message = string.Join("；", refusals);
             LogRefusal(tag, submission, message);
             await RecordResultAsync(tag, submission, action + "被拒绝", "拒绝：" + message, null, outcome: GatewayCommandOutcome.NotSent);
-            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: requestId);
+            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: requestId,
+                ErrorCode: refusalCode ?? "control.rejected", CorrelationId: correlationId);
         }
         var device = _config.TryGetDevice(tag.DeviceId!.Value, out var d) ? d : throw new InvalidOperationException();
         var oldValue = _cache.Get(tag.Id)?.Value;
         if (!await RecordIntentAsync(tag, submission, action + "意图", action, oldValue, null, null, required: true))
-            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: requestId);
+            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: requestId,
+                ErrorCode: "control.audit_unavailable", CorrelationId: correlationId);
         var result = await ExecuteWriteAsync(tag, submission, id =>
             _collector.WriteIdentifiedAsync(device.Id, tag, value, new(id, actor.UserId, actor.UserName), ct));
         var text = result.Outcome == GatewayCommandOutcome.Unknown ? $"结果未知：{result.Message}"
@@ -255,6 +267,9 @@ public sealed class ControlCommandService
     public async Task<ControlSubmissionResult> SubmitMomentaryReleaseAsync(int tagId, double value, ControlActor actor, string source,
         Guid? requestId, CancellationToken ct = default, MomentaryReleaseTarget? target = null)
     {
+        if (requestId is null || requestId == Guid.Empty) requestId = Guid.NewGuid();
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? requestId.Value.ToString();
+        using var correlationScope = Scada.Core.Security.CorrelationContext.With(correlationId);
         _config.TryGetTag(tagId, out var current);
         int deviceId;
         Tag tag;
@@ -267,19 +282,18 @@ public sealed class ControlCommandService
         }
         else
         {
-            if (current is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
-            if (current.Kind != TagKind.Physical) return new(false, "计算测点只读，不能下发现场控制", Outcome: GatewayCommandOutcome.NotSent);
+            if (current is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
+            if (current.Kind != TagKind.Physical) return new(false, "计算测点只读，不能下发现场控制", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_physical", CorrelationId: correlationId);
             if (current.DeviceId is not int currentDeviceId)
-                return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent);
+                return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.device_unavailable", CorrelationId: correlationId);
             tag = current.Clone();
             tag.Writable = true;
             tag.MinValue = null;
             tag.MaxValue = null;
             deviceId = currentDeviceId;
         }
-        if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) return new(false, error, Outcome: GatewayCommandOutcome.NotSent);
-        if (requestId is null || requestId == Guid.Empty) requestId = Guid.NewGuid();
-        var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Screen, source, Confirmed: true, requestId);
+        if (!CommandValuePolicy.TryGetRawValue(tag, value, out _, out var error)) return new(false, error, Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.value_invalid", CorrelationId: correlationId);
+        var submission = new ControlSubmission(tagId, value, actor, ControlOrigin.Screen, source, Confirmed: true, requestId, CorrelationId: correlationId);
         var oldValue = _cache.Get(tagId)?.Value;
         // 紧急释放路径（失电优先）：仍先尝试持久化意图/结果，但审计存储不可用不能挡住释放。
         await RecordIntentAsync(tag, submission, "点动释放意图", "点动释放", oldValue, null, null, required: false);
@@ -366,41 +380,44 @@ public sealed class ControlCommandService
         await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
         var point = await db.ControlPoints.AsNoTracking().SingleOrDefaultAsync(x => x.TagId == tagId, ct);
         var refusals = new List<string>();
+        var refusalItems = new List<ControlRefusal>();
+        void Refuse(string code, string message) { refusalItems.Add(new(code, message)); refusals.Add(message); }
         var lockoutTexts = new List<string>();
-        if (!_role.IsActive) refusals.Add(_role.StandbyMessage);
+        if (!_role.IsActive) Refuse("node.standby", _role.StandbyMessage);
         var mode = DeviceControlMode.Remote;
         var cached = _cache.Get(tag.Id);
         Device? textDevice = tag.DeviceId is int textDeviceId && _config.TryGetDevice(textDeviceId, out var foundTextDevice) ? foundTextDevice : null;
         var (currentQuality, qualityReason) = DescribeQuality(cached, textDevice);
-        if (tag.DataType != TagDataType.String) refusals.Add("测点不是字符串类型");
-        if (tag.Kind != TagKind.Physical) refusals.Add("计算测点只读，不能下发现场控制");
-        else if (tag.DeviceId is not int deviceId || !_config.TryGetDevice(deviceId, out var device) || !device.Enabled) refusals.Add("设备不存在或未启用");
+        if (tag.DataType != TagDataType.String) Refuse("tag.notString", "测点不是字符串类型");
+        if (tag.Kind != TagKind.Physical) Refuse("tag.readonly", "计算测点只读，不能下发现场控制");
+        else if (tag.DeviceId is not int deviceId || !_config.TryGetDevice(deviceId, out var device) || !device.Enabled) Refuse("device.disabled", "设备不存在或未启用");
         else
         {
-            if (QualityRefusal(cached) is string qualityRefusal) refusals.Add(qualityRefusal);
-            if (SimulationWriteRefusal(device, origin) is string simulationRefusal) refusals.Add(simulationRefusal);
-            if (!tag.Writable) refusals.Add("测点不可写");
+            if (QualityRefusal(cached) is string qualityRefusal) Refuse("quality.unavailable", qualityRefusal);
+            if (SimulationWriteRefusal(device, origin) is string simulationRefusal) Refuse("quality.simulated", simulationRefusal);
+            if (!tag.Writable) Refuse("tag.notWritable", "测点不可写");
             mode = (await runtime.DeviceControlStates.AsNoTracking().SingleOrDefaultAsync(x => x.DeviceId == deviceId, ct))?.Mode ?? DeviceControlMode.Remote;
-            if (mode == DeviceControlMode.Local) refusals.Add($"设备 {device.Name} 处于就地控制，中心不能下发");
+            if (mode == DeviceControlMode.Local) Refuse("device.local", $"设备 {device.Name} 处于就地控制，中心不能下发");
             var lockouts = await runtime.ControlLockouts.AsNoTracking().Where(x => x.RemovedTs == null && (x.DeviceId == deviceId || x.TagId == tag.Id)).ToListAsync(ct);
             foreach (var l in lockouts)
             {
                 var label = $"{(l.Kind == ControlLockoutKind.NoOperate ? "禁止操作" : "检修中")}（{l.PlacedBy}：{l.Reason}）";
                 lockoutTexts.Add(label);
-                if (l.Kind == ControlLockoutKind.NoOperate) refusals.Add($"已挂牌{label}");
-                else if (actor.UserId is null || l.PlacedByUserId != actor.UserId) refusals.Add($"已挂牌{label}，仅挂牌人可操作");
+                if (l.Kind == ControlLockoutKind.NoOperate) Refuse("lockout.noOperate", $"已挂牌{label}");
+                else if (actor.UserId is null || l.PlacedByUserId != actor.UserId) Refuse("lockout.maintenance", $"已挂牌{label}，仅挂牌人可操作");
             }
         }
-        if (string.IsNullOrEmpty(text)) refusals.Add("文本不能为空");
+        if (string.IsNullOrEmpty(text)) Refuse("value.textEmpty", "文本不能为空");
         else
         {
             var bytes = System.Text.Encoding.UTF8.GetByteCount(text);
-            if (bytes > tag.TextLength) refusals.Add($"文本为 {bytes} 字节，超过测点长度 {tag.TextLength} 字节");
+            if (bytes > tag.TextLength) Refuse("value.textTooLong", $"文本为 {bytes} 字节，超过测点长度 {tag.TextLength} 字节");
         }
         if (point is not null && !string.IsNullOrWhiteSpace(point.PermitExpression) && Evaluate(point.PermitExpression, AllowsSimulatedConditions(tag.DeviceId)) is var (ok, why) && !ok)
-            refusals.Add(string.IsNullOrWhiteSpace(point.PermitMessage) ? $"许可条件不满足：{why}" : $"{point.PermitMessage}（{why}）");
+            Refuse("permit.condition", string.IsNullOrWhiteSpace(point.PermitMessage) ? $"许可条件不满足：{why}" : $"{point.PermitMessage}（{why}）");
         return new ControlCheck(tag.Id, tag.Name, null, refusals, point?.RequireConfirm ?? _confirmByDefault, point?.DualApproval ?? false,
-            null, null, null, point?.FeedbackExpression, mode, lockoutTexts, currentQuality, qualityReason);
+            null, null, null, point?.FeedbackExpression, mode, lockoutTexts, currentQuality, qualityReason)
+        { RefusalItems = refusalItems };
     }
 
     // 目标设备不在仿真时，仿真 Good 不能当作正式当前值展示或参与变化率校验。
@@ -465,32 +482,42 @@ public sealed class ControlCommandService
     // 字符串测点写入：与数值路径共用就地/远程、挂牌、许可与确认凭据；仍不做数值限幅与变化率。
     public async Task<ControlSubmissionResult> SubmitTextAsync(ControlSubmission s, CancellationToken ct)
     {
-        if (OutputBlocked() is { } blocked) return blocked;
-        if (!_config.TryGetTag(s.TagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
         if (s.RequestId is null || s.RequestId == Guid.Empty) s = s with { RequestId = Guid.NewGuid() };
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? s.CorrelationId ?? s.RequestId.Value.ToString();
+        s = s with { CorrelationId = correlationId };
+        using var correlationScope = Scada.Core.Security.CorrelationContext.With(correlationId);
+        if (OutputBlocked() is { } blocked) return blocked with { ErrorCode = "control.outputs_disabled", CorrelationId = correlationId };
+        if (!_config.TryGetTag(s.TagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
         var check = await CheckTextAsync(s.TagId, s.Text ?? "", s.Actor, ct, s.Origin);
-        if (check is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
+        if (check is null) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
         var interactive = s.Origin is ControlOrigin.Operator or ControlOrigin.Screen;
         var refusals = check.Refusals.ToList();
+        var refusalCode = check.RefusalItems.FirstOrDefault()?.Code;
         long? grantTs = null;
         if (refusals.Count == 0 && check.RequireConfirm && interactive && !s.PreApproved)
         {
-            if (!s.Confirmed) refusals.Add("该测点要求操作确认，请先在确认框中确认后再下发");
+            if (!s.Confirmed) { refusals.Add("该测点要求操作确认，请先在确认框中确认后再下发"); refusalCode ??= "control.confirm_required"; }
             else if (_confirmations.TryConsume(s.Actor.UserId, tag.Id, 0, s.Text, out var issuedTs)) grantTs = issuedTs;
-            else refusals.Add("该测点要求操作确认，请先调用检查接口后再下发");
+            else { refusals.Add("该测点要求操作确认，请先调用检查接口后再下发"); refusalCode ??= "control.confirm_invalid"; }
         }
         s = s with { ConfirmationGrantTs = grantTs };
-        if (refusals.Count == 0 && check.DualApproval && !s.PreApproved && !interactive) refusals.Add("该测点要求双人复核，不能由自动化或未复核的顺控直接写入");
+        if (refusals.Count == 0 && check.DualApproval && !s.PreApproved && !interactive)
+        {
+            refusals.Add("该测点要求双人复核，不能由自动化或未复核的顺控直接写入");
+            refusalCode ??= "control.dual_approval";
+        }
         if (refusals.Count > 0)
         {
             var message = string.Join("；", refusals);
             LogRefusal(tag, s, message);
             await RecordResultAsync(tag, s, "控制被拒绝", "拒绝：" + message, null, oldText: null, newText: s.Text, outcome: GatewayCommandOutcome.NotSent);
-            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: s.RequestId);
+            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: s.RequestId,
+                ErrorCode: refusalCode ?? "control.rejected", CorrelationId: correlationId);
         }
         if (check.DualApproval && !s.PreApproved)
         {
-            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId,
+                ErrorCode: "control.dual_approval_user_required", CorrelationId: correlationId);
             await using var db = await _contextFactory.CreateDbContextAsync(ct);
             await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
             var timeout = (await db.ControlPoints.AsNoTracking().SingleAsync(x => x.TagId == tag.Id, ct)).ApprovalTimeoutSec;
@@ -499,18 +526,25 @@ public sealed class ControlCommandService
                 Id = s.RequestId!.Value, Kind = "command", TagId = tag.Id, Text = s.Text, Source = s.Source, RequestedByUserId = requester, RequestedBy = s.Actor.UserName,
                 RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + Math.Clamp(timeout, 30, 3600) * 1000L, Status = ControlRequestStatus.Pending
             };
-            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct)) return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
+            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct))
+                return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id,
+                    ErrorCode: "control.approval_duplicate", CorrelationId: correlationId);
+            request.CorrelationId = correlationId;
             runtime.ControlRequests.Add(request);
             runtime.OperationLogs.Add(Log(tag, s, "发起控制（待双人复核）", $"待复核，编号 {request.Id}", null, null, s.Text, phase: ControlAuditPhases.ApprovalRequest));
             await runtime.SaveChangesAsync(ct);
-            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
+            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id,
+                ErrorCode: "control.approval_pending", CorrelationId: correlationId);
         }
         var deviceId = tag.DeviceId!.Value;
-        if (!_config.TryGetDevice(deviceId, out var device)) return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+        if (!_config.TryGetDevice(deviceId, out var device))
+            return new(false, "设备不存在或未启用", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId,
+                ErrorCode: "control.device_unavailable", CorrelationId: correlationId);
 
         var oldText = _cache.Get(tag.Id)?.Text;
         if (!await RecordIntentAsync(tag, s, "控制意图", "控制写入", null, oldText, s.Text, required: true))
-            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId,
+                ErrorCode: "control.audit_unavailable", CorrelationId: correlationId);
         var result = await ExecuteWriteAsync(tag, s, id =>
             _collector.WriteTextIdentifiedAsync(device.Id, tag, s.Text!, new(id, s.Actor.UserId, s.Actor.UserName, Service: s.Service), ct));
         ControlFeedbackResult? feedback = null;
@@ -539,32 +573,44 @@ public sealed class ControlCommandService
     public async Task<ControlSubmissionResult> SubmitAsync(ControlSubmission s, CancellationToken ct)
     {
         if (s.RequestId is null || s.RequestId == Guid.Empty) s = s with { RequestId = Guid.NewGuid() };
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? s.CorrelationId ?? s.RequestId.Value.ToString();
+        s = s with { CorrelationId = correlationId };
+        using var correlationScope = Scada.Core.Security.CorrelationContext.With(correlationId);
         if (s.Text is not null) return await SubmitTextAsync(s, ct);
-        if (OutputBlocked() is { } blocked) return blocked;
-        if (!_config.TryGetTag(s.TagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent);
-        if (tag.DataType == TagDataType.String) return new(false, "字符串测点请使用文本写入", Outcome: GatewayCommandOutcome.NotSent);
+        if (OutputBlocked() is { } blocked) return blocked with { ErrorCode = "control.outputs_disabled", CorrelationId = correlationId };
+        if (!_config.TryGetTag(s.TagId, out var tag)) return new(false, "测点不存在", Outcome: GatewayCommandOutcome.NotSent,
+            ErrorCode: "control.tag_not_found", CorrelationId: correlationId);
+        if (tag.DataType == TagDataType.String) return new(false, "字符串测点请使用文本写入", Outcome: GatewayCommandOutcome.NotSent,
+            ErrorCode: "control.use_text_write", CorrelationId: correlationId);
         var check = (await CheckAsync(s.TagId, s.Value, s.Actor, ct, s.Origin))!;
         var refusals = check.Refusals.ToList();
+        var refusalCode = check.RefusalItems.FirstOrDefault()?.Code;
         var interactive = s.Origin is ControlOrigin.Operator or ControlOrigin.Screen;
         long? grantTs = null;
         if (refusals.Count == 0 && check.RequireConfirm && interactive && !s.PreApproved)
         {
-            if (!s.Confirmed) refusals.Add("该测点要求操作确认，请先在确认框中确认后再下发");
+            if (!s.Confirmed) { refusals.Add("该测点要求操作确认，请先在确认框中确认后再下发"); refusalCode ??= "control.confirm_required"; }
             else if (_confirmations.TryConsume(s.Actor.UserId, s.TagId, s.Value, null, out var issuedTs)) grantTs = issuedTs;
-            else refusals.Add("该测点要求操作确认，请先调用检查接口后再下发");
+            else { refusals.Add("该测点要求操作确认，请先调用检查接口后再下发"); refusalCode ??= "control.confirm_invalid"; }
         }
         s = s with { ConfirmationGrantTs = grantTs };
-        if (refusals.Count == 0 && check.DualApproval && !s.PreApproved && !interactive) refusals.Add("该测点要求双人复核，不能由自动化或未复核的顺控直接写入");
+        if (refusals.Count == 0 && check.DualApproval && !s.PreApproved && !interactive)
+        {
+            refusals.Add("该测点要求双人复核，不能由自动化或未复核的顺控直接写入");
+            refusalCode ??= "control.dual_approval";
+        }
         if (refusals.Count > 0)
         {
             var message = string.Join("；", refusals);
             LogRefusal(tag, s, message);
             await RecordResultAsync(tag, s, "控制被拒绝", "拒绝：" + message, null, outcome: GatewayCommandOutcome.NotSent);
-            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: s.RequestId);
+            return new(false, message, Outcome: GatewayCommandOutcome.NotSent, Refusals: refusals, CommandId: s.RequestId,
+                ErrorCode: refusalCode ?? "control.rejected", CorrelationId: correlationId);
         }
         if (check.DualApproval && !s.PreApproved)
         {
-            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+            if (s.Actor.UserId is not int requester) return new(false, "双人复核需要登录用户发起", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId,
+                ErrorCode: "control.dual_approval_user_required", CorrelationId: correlationId);
             await using var db = await _contextFactory.CreateDbContextAsync(ct);
             await using var runtime = await _runtimeFactory.CreateDbContextAsync(ct);
             var timeout = (await db.ControlPoints.AsNoTracking().SingleAsync(x => x.TagId == tag.Id, ct)).ApprovalTimeoutSec;
@@ -573,17 +619,22 @@ public sealed class ControlCommandService
                 Id = s.RequestId!.Value, Kind = "command", TagId = tag.Id, Value = s.Value, Source = s.Source, RequestedByUserId = requester, RequestedBy = s.Actor.UserName,
                 RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + Math.Clamp(timeout, 30, 3600) * 1000L, Status = ControlRequestStatus.Pending
             };
-            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct)) return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
+            if (await runtime.ControlRequests.AnyAsync(x => x.Id == request.Id, ct))
+                return new(false, "该命令编号已提交复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id,
+                    ErrorCode: "control.approval_duplicate", CorrelationId: correlationId);
+            request.CorrelationId = correlationId;
             runtime.ControlRequests.Add(request);
             runtime.OperationLogs.Add(Log(tag, s, "发起控制（待双人复核）", $"待复核，编号 {request.Id}", null, phase: ControlAuditPhases.ApprovalRequest));
             await runtime.SaveChangesAsync(ct);
-            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id);
+            return new(false, "已提交，等待另一位有权限的用户复核", Outcome: GatewayCommandOutcome.NotSent, Pending: true, ApprovalId: request.Id, CommandId: request.Id,
+                ErrorCode: "control.approval_pending", CorrelationId: correlationId);
         }
 
         var device = _config.TryGetDevice(tag.DeviceId!.Value, out var d) ? d : throw new InvalidOperationException();
         var oldValue = _cache.Get(tag.Id)?.Value;
         if (!await RecordIntentAsync(tag, s, "控制意图", "控制写入", oldValue, null, null, required: true))
-            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId);
+            return new(false, "控制审计意图无法持久化，已拒绝下发", Outcome: GatewayCommandOutcome.NotSent, CommandId: s.RequestId,
+                ErrorCode: "control.audit_unavailable", CorrelationId: correlationId);
         var result = await ExecuteWriteAsync(tag, s, id =>
             _collector.WriteIdentifiedAsync(device.Id, tag, s.Value, new(id, s.Actor.UserId, s.Actor.UserName, Service: s.Service), ct));
         ControlFeedbackResult? feedback = null;
@@ -751,26 +802,31 @@ public sealed class ControlCommandService
         ControlFeedbackStatus.Timeout => result with
         {
             Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            ErrorCode = "control.feedback_timeout",
             Message = $"写入及回读成功，但独立反馈超时未到位：{feedback.Reason}"
         },
         ControlFeedbackStatus.InvalidQuality => result with
         {
             Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            ErrorCode = "control.feedback_quality",
             Message = $"写入及回读成功，但独立反馈无法判定（数据质量异常）：{feedback.Reason}"
         },
         ControlFeedbackStatus.Stale => result with
         {
             Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            ErrorCode = "control.feedback_stale",
             Message = $"写入及回读成功，但独立反馈无法判定（数据过期）：{feedback.Reason}"
         },
         ControlFeedbackStatus.Cancelled => result with
         {
             Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            ErrorCode = "control.feedback_cancelled",
             Message = "写入及回读成功，但请求已取消，独立反馈未确认；请检查现场反馈，勿自动重发"
         },
         _ => result with
         {
             Success = false, Outcome = GatewayCommandOutcome.Unknown,
+            ErrorCode = "control.feedback_unknown",
             Message = $"写入及回读成功，但独立反馈无法判定：{feedback.Reason}"
         }
     };
@@ -870,6 +926,7 @@ public sealed class ControlCommandService
             reason = feedback.Reason
         };
         var fullResultAction = resultAction is null ? null : $"{resultAction} {tag.Name}";
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? s.CorrelationId ?? s.RequestId?.ToString();
         return new OperationLog
         {
             UserId = s.Actor.UserId, UserName = s.Actor.UserName, Ts = ScadaTime.NowMs(), Action = $"{action} {tag.Name}", TagId = tag.Id,
@@ -878,13 +935,17 @@ public sealed class ControlCommandService
             Result = result.Length > 1000 ? result[..1000] : result, TargetType = "Control", TargetId = tag.Id.ToString(CultureInfo.InvariantCulture),
             Source = source.Length > 100 ? source[..100] : source,
             Reason = Scada.Core.Security.AuditContext.CurrentReason,
-            CommandId = s.RequestId?.ToString(),
+            // 审计记录原始命令号：请求级上下文与本次提交命令号一致时沿用（保证同一次命令的意图/结果唯一键稳定）。
+            CommandId = string.Equals(Scada.Core.Security.AuditContext.CurrentCommandId, s.RequestId?.ToString(), StringComparison.Ordinal)
+                ? Scada.Core.Security.AuditContext.CurrentCommandId
+                : s.RequestId?.ToString(),
+            CorrelationId = correlationId,
             EventPhase = phase,
             Details = JsonSerializer.Serialize(new
             {
                 origin = s.Origin.ToString(), source = s.Source, confirmed = s.Confirmed, confirmGrantTs = s.ConfirmationGrantTs,
                 approvedBy = s.ApprovedBy, commandId = s.RequestId, eventPhase = phase, resultAction = fullResultAction,
-                outcome = outcome?.ToString(), runId = phase == ControlAuditPhases.Intent ? _auditService.RunId : null, feedback = feedbackDetails
+                outcome = outcome?.ToString(), correlationId, runId = phase == ControlAuditPhases.Intent ? _auditService.RunId : null, feedback = feedbackDetails
             }, AuditJson)
         };
     }
@@ -909,16 +970,37 @@ public sealed class ControlCommandService
     // 采集通道抛出异常时设备是否已动作无法确认：一律按 Unknown 记录，绝不自动重发。
     private async Task<ControlSubmissionResult> ExecuteWriteAsync(Tag tag, ControlSubmission s, Func<Guid?, Task<CommandExecutionResult>> write)
     {
+        var correlationId = Scada.Core.Security.CorrelationContext.Current ?? s.CorrelationId ?? s.RequestId?.ToString();
+        using var correlationScope = Scada.Core.Security.CorrelationContext.With(correlationId);
+        using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Engine, "engine.control.write", ActivityKind.Internal);
+        activity?.SetTag("scada.tag_id", tag.Id);
+        activity?.SetTag("scada.correlation_id", correlationId);
+        if (s.RequestId is { } commandId) activity?.SetTag("scada.command_id", commandId.ToString("D"));
         try
         {
             var result = ControlSubmissionResult.From(await write(s.RequestId));
-            return result.CommandId is null ? result with { CommandId = s.RequestId } : result;
+            result = result with
+            {
+                CommandId = result.CommandId ?? s.RequestId,
+                CorrelationId = result.CorrelationId ?? correlationId,
+                ErrorCode = result.ErrorCode ?? (!result.Success ? result.Outcome switch
+                {
+                    GatewayCommandOutcome.NotSent => "control.command.not_sent",
+                    GatewayCommandOutcome.Unknown => "control.command.result_unknown",
+                    _ => "control.command.failed"
+                } : null)
+            };
+            activity?.SetStatus(result.Success ? ActivityStatusCode.Ok : ActivityStatusCode.Error,
+                result.Success ? null : result.ErrorCode ?? result.Outcome?.ToString());
+            return result;
         }
         catch (Exception ex)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             _logger.LogError(ex, "控制下发异常，结果标记为 Unknown：CommandId={CommandId}, Tag={TagName}(#{TagId})", s.RequestId, tag.Name, tag.Id);
             return new(false, $"控制执行异常，结果未知：{ex.Message}；请核对现场状态，勿自动重发",
-                Outcome: GatewayCommandOutcome.Unknown, CommandId: s.RequestId);
+                Outcome: GatewayCommandOutcome.Unknown, CommandId: s.RequestId,
+                ErrorCode: "control.execution_exception", CorrelationId: correlationId);
         }
     }
 }

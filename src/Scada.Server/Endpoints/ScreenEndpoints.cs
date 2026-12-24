@@ -23,7 +23,8 @@ public sealed record ScreenFolderMoveRequest(int? FolderId);
 public sealed record ScreenRevisionRequest(int Revision, string? Note = null, bool ConfirmWarnings = false);
 public sealed record ScreenRollbackRequest(int Revision, int TargetRevision, string? Note);
 public sealed record ScreenRuntimeReportRequest(string Kind, string? Message = null, int? PublishedRevision = null);
-public sealed record ScreenCommandRequest(int PublishedRevision, Guid? RequestId = null, bool Confirmed = false, double? Value = null, string? Operation = null, string? Phase = null);
+public sealed record ScreenCommandRequest(int PublishedRevision, Guid? RequestId = null, bool Confirmed = false, double? Value = null, string? Operation = null, string? Phase = null,
+    Guid? CommandId = null);
 public sealed record ScreenThumbnailNode(string Id, string Type, double X, double Y, double Width, double Height, double Rotation, string Color, string? Text, IReadOnlyList<ScreenPoint>? Points);
 public sealed record ScreenThumbnail(double Width, double Height, string Background, bool Truncated, IReadOnlyList<ScreenThumbnailNode> Nodes);
 public sealed record ScreenTagScreen(int Id, string Name);

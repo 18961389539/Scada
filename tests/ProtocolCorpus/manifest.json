@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "seed": "0x5CA1AB1E20261224",
+  "file": "seeds.txt",
+  "entryCount": 77,
+  "requiredCategories": [
+    "normal",
+    "abnormal",
+    "boundary",
+    "truncated",
+    "sticky"
+  ],
+  "requiredProtocols": [
+    "ModbusTcp",
+    "ModbusRtu",
+    "S7",
+    "OpcUa",
+    "Mqtt",
+    "SparkplugB",
+    "Dnp3",
+    "Iec104",
+    "BacnetIp",
+    "EtherNetIp",
+    "OmronFins",
+    "MitsubishiMc",
+    "Keyence",
+    "Inovance",
+    "Xinje"
+  ],
+  "note": "确定性随机语料输出来源；格式：protocol|category|id|hex。脱敏合成数据。"
+}

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.Sqlite;
@@ -7,6 +9,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Scripting;
 using Scada.Engine.Calculations;
 using Scada.Engine.Realtime;
@@ -35,6 +38,31 @@ public sealed class CSharpScriptTests
             var result = await host.RunAsync(request);
             Assert.True(result.Success, result.Error); Assert.Equal(2200, result.Outputs["power"]); Assert.Equal(1, result.Writes[9]); Assert.Equal(["calculated"], result.Logs!);
         }
+    }
+
+    [Fact]
+    public async Task ScriptCompileAndRunEmitScopedActivities()
+    {
+        using var host = Host();
+        var spans = new ConcurrentBag<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.ScriptSourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => spans.Add(activity)
+        };
+        ActivitySource.AddActivityListener(listener);
+        const string source = "context.Output(\"answer\", 42);";
+
+        var compiled = await host.CompileAsync(source);
+        Assert.True(compiled.Success, string.Join(";", compiled.Diagnostics));
+        var result = await host.RunAsync(new("", "run", source));
+        Assert.True(result.Success, result.Error);
+
+        Assert.Contains(spans, activity =>
+            activity.OperationName == "script.worker.compile" && (string?)activity.GetTagItem("scada.operation") == "compile");
+        Assert.Contains(spans, activity =>
+            activity.OperationName == "script.worker.run" && (string?)activity.GetTagItem("scada.operation") == "run");
     }
 
     [Fact]

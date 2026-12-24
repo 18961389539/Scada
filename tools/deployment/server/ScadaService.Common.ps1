@@ -1,4 +1,5 @@
 # 公共函数（由 Install/Upgrade/Rollback 脚本点引用）。
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'ReleasePackage.Common.ps1')
 function Assert-Admin {
   $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
   if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw '需要管理员终端' }

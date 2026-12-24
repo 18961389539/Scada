@@ -19,7 +19,9 @@ public sealed record DeviceStateOption(string State, string Label);
 
 public sealed record DeviceStateMachineInfo(
     IReadOnlyList<DeviceStateOption> States,
-    IReadOnlyList<DeviceTransitionRow> Transitions);
+    IReadOnlyList<DeviceTransitionRow> Transitions,
+    IReadOnlyList<string> Events,
+    IReadOnlyList<StateMachineRejectReason> Rejects);
 
 /// <summary>
 /// 统一设备状态机（评审项 05）：设备状态变更历史、全局最近变更与状态转换表。
@@ -46,7 +48,7 @@ public static class DeviceStateEndpoints
 
         group.MapGet("/state-machine", () => Results.Ok(new DeviceStateMachineInfo(
             Enum.GetValues<DeviceState>().Select(state => new DeviceStateOption(state.ToString(), DeviceStateMachine.Label(state))).ToList(),
-            DeviceStateMachine.Table)))
+            DeviceStateMachine.Table, DeviceStateMachine.Events, DeviceStateMachine.Rejects)))
             .Produces<DeviceStateMachineInfo>(StatusCodes.Status200OK);
     }
 }

@@ -122,16 +122,22 @@ public static class ExternalRestEndpoints
         {
             if (await RequireScopeAsync(http, ExternalApiScope.Write) is { } denied) return denied;
             if (request.TagId <= 0) return EndpointHelpers.BadRequest("请指定测点");
-            if (request.RequestId is not Guid requestId || requestId == Guid.Empty)
+            Guid? resolved = request.RequestId == Guid.Empty || request.CommandId == Guid.Empty
+                ? null
+                : IdempotentWrite.ResolveCommandId(http, request.RequestId, request.CommandId);
+            if (resolved is not Guid requestId || requestId == Guid.Empty)
                 return EndpointHelpers.BadRequest("请提供命令号，重复提交须使用同一命令号");
             if (!(await http.GetAccessAsync()).CanTag(Permission.Control, request.TagId))
                 return await Audit.ForbidAsync(http, request.Text is null ? $"外部控制：测点 #{request.TagId} = {request.Value}" : $"外部控制：测点 #{request.TagId} 写入文本", "无权控制该区域的测点", "Tag", request.TagId);
             var actor = new ControlActor(http.User.GetUserId(), http.User.GetUserName());
             var origin = actor.UserId is null ? ControlOrigin.External : ControlOrigin.Operator;
+            using var commandScope = string.IsNullOrWhiteSpace(AuditContext.CurrentCommandId)
+                ? AuditContext.WithMetadata(null, requestId.ToString())
+                : null;
             var result = await commands.SubmitAsync(new ControlSubmission(request.TagId, request.Value, actor, origin,
                 "外部 REST API", request.Confirmed, requestId, Text: request.Text), ct);
             return Results.Ok(new ExternalCommandView(result.Success, result.Message, result.ReadBack, result.CommandId,
-                result.Outcome, result.Pending, result.ApprovalId, result.Refusals));
+                result.Outcome, result.Pending, result.ApprovalId, result.Refusals, result.ErrorCode, result.CorrelationId));
         }).Produces<ExternalCommandView>(StatusCodes.Status200OK)
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
                 StatusCodes.Status409Conflict, StatusCodes.Status429TooManyRequests)
@@ -268,10 +274,12 @@ public static class ExternalRestEndpoints
     public sealed record ExternalValueView(int TagId, double Value, string Quality, long Ts, long? SourceTs, string? Error, string? Text = null, bool Simulated = false, bool Stale = false);
     public sealed record ExternalHistoryView(string Resolution, bool Downsampled, int PointLimit, IReadOnlyList<HistorySeries> Series);
     public sealed record ExternalCommandView(bool Success, string Message, double? ReadBack, Guid? CommandId,
-        GatewayCommandOutcome? Outcome, bool Pending, Guid? ApprovalId, IReadOnlyList<string>? Refusals);
+        GatewayCommandOutcome? Outcome, bool Pending, Guid? ApprovalId, IReadOnlyList<string>? Refusals,
+        string? ErrorCode = null, string? CorrelationId = null);
 
     public sealed record RealtimeBatchRequest(int[] TagIds);
-    public sealed record ExternalCommandRequest(int TagId, double Value = 0, Guid? RequestId = null, bool Confirmed = false, string? Text = null);
+    public sealed record ExternalCommandRequest(int TagId, double Value = 0, Guid? RequestId = null, bool Confirmed = false, string? Text = null,
+        Guid? CommandId = null);
     public sealed record CreateKeyRequest(string Name, string[] Scopes, int[]? AreaIds, int? RateLimitPerMinute, string? Notes);
     public sealed record EnableKeyRequest(bool Enabled);
 

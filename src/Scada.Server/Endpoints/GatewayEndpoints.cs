@@ -109,6 +109,7 @@ public static class GatewayEndpoints
             return Results.Ok(await service.AcceptAsync(Caller(http), session, payload, http.Request.Headers["X-Scada-Payload-Sha256"].ToString(), ct,
                 http.Request.Headers["X-Scada-Skipped-Sequences"].ToString()));
         })).MarkConfigurationWrite();
+        app.MapGatewayCertificateEndpoints();
     }
     private static GatewayCaller Caller(HttpContext http) => new(int.Parse(http.User.FindFirstValue("gateway-id")!), http.User.FindFirstValue("gateway-key-stamp")!);
     private static string? ExpectedRevision(HttpContext http)

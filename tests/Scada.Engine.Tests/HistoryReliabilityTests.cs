@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -5,6 +6,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
 using Scada.Data.Infrastructure;
 using Scada.Engine.History;
@@ -14,6 +16,47 @@ namespace Scada.Engine.Tests;
 
 public sealed class HistoryReliabilityTests
 {
+    [Fact]
+    public async Task HistoryWriteEmitsTraceWithBoundedTags()
+    {
+        using var dir = new TempDir();
+        using var bus = new ObservedBus();
+        var store = new FlakyStore();
+        var tag = new Tag
+        {
+            Id = 1, DeviceId = 1, Name = "forbidden-point-name", DataType = TagDataType.Double,
+            ArchiveMode = ArchiveMode.OnChange
+        };
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.HistorySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == "history.write") stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var writer = new HistoryWriterService(bus, new RealtimeCache(), new Snapshot(tag), store,
+            Options.Create(new ScadaSettings { ArchiveFlushIntervalMs = 100, ArchiveBatchSize = 1, HistoryRoot = dir.Path }),
+            new HistorySpool(dir.Path), NullLogger<HistoryWriterService>.Instance);
+        await writer.StartAsync(default);
+        try
+        {
+            await bus.Subscribed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            bus.Publish(new TagValue(1, 42, TagQuality.Good, 1000, DefinitionRevision: 1));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var span = await stopped.Task.WaitAsync(timeout.Token);
+            Assert.Equal("sqlite", span.GetTagItem("db.system"));
+            Assert.Equal(DatabaseMetrics.HistoryWrite, span.GetTagItem("scada.operation"));
+            Assert.Equal(1, span.GetTagItem("scada.history.records"));
+            Assert.Null(span.GetTagItem("tag_name"));
+            Assert.Null(span.GetTagItem("tag"));
+        }
+        finally { await writer.StopAsync(default); }
+    }
+
     [Fact]
     public async Task RepeatedCalculationScansInOneBatchArchiveOnlyValueAndQualityTransitions()
     {

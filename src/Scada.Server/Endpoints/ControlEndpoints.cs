@@ -340,7 +340,7 @@ public static class ControlEndpoints
                 var run = await workflow.StartAsync(sequence, Actor(http), null, ct);
                 return Results.Ok(new { pending = false, approvalId = (Guid?)null, runId = (int?)run.Id });
             }
-            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code); }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/runs", async (int? sequenceId, int? before, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {
@@ -647,7 +647,7 @@ public static class ControlEndpoints
         catch (ControlWorkflowException ex)
         {
             if (ex.Status == 403) return await Audit.ForbidAsync(http, $"批准控制申请 {id}", ex.Message, "ControlRequest", id);
-            return ApiProblem.FromStatus(ex.Status, ex.Message);
+            return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code);
         }
     }
 
@@ -716,8 +716,8 @@ public static class ControlEndpoints
             responsibilityBoundary = ControlWorkflowService.ResponsibilityBoundary
         };
         if (!includeDefinition)
-            return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, handoff };
-        return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, steps, definition = DefinitionOf(x), handoff };
+            return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, x.ErrorCode, x.CorrelationId, steps, handoff };
+        return new { x.Id, x.SequenceId, x.SequenceName, x.AreaId, status = x.Status.ToString(), x.StartedTs, x.EndedTs, x.StartedBy, x.ApprovedBy, x.Message, x.ErrorCode, x.CorrelationId, steps, definition = DefinitionOf(x), handoff };
     }
 
     // StepsJson 来自历史运行，可能为空或损坏：单条坏数据不能让整个运行列表 500，也不能让前端拿到 null。

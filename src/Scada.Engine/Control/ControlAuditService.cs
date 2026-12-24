@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +7,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
+using Scada.Core.Observability;
+using Scada.Core.Security;
 using Scada.Data;
 
 namespace Scada.Engine.Control;
@@ -255,6 +258,7 @@ public sealed class ControlAuditService
             Source = intent.Source,
             Reason = intent.Reason,
             CommandId = intent.CommandId,
+            CorrelationId = intent.CorrelationId ?? CorrelationContext.Current,
             EventPhase = ControlAuditPhases.Result,
             SourceId = null
         };
@@ -270,16 +274,24 @@ public sealed class ControlAuditService
             runtime.Database.SetCommandTimeout(InlineCommandTimeoutSeconds);
             log.Id = 0;
             runtime.OperationLogs.Add(log);
+            var started = Stopwatch.GetTimestamp();
             try
             {
                 await runtime.SaveChangesAsync(ct).ConfigureAwait(false);
+                DatabaseMetrics.Record(DatabaseMetrics.ControlAudit, true, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 return true;
             }
             catch (DbUpdateException)
             {
+                DatabaseMetrics.Record(DatabaseMetrics.ControlAudit, false, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 // 唯一索引（CommandId + EventPhase）冲突：记录已存在即按幂等成功处理。
                 runtime.ChangeTracker.Clear();
                 return await ExistsAsync(runtime, log.CommandId, log.EventPhase, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                DatabaseMetrics.Record(DatabaseMetrics.ControlAudit, false, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                throw;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

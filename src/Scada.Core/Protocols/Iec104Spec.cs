@@ -47,6 +47,12 @@ public sealed partial record Iec104Address(Iec104Monitor Monitor, int Ioa, Iec10
     public static bool TryParse(string text, out Iec104Address address, out string? error)
     {
         address = null!; error = null;
+        if (string.IsNullOrWhiteSpace(text)) { error = "104 地址不能为空"; return false; }
+        if (text.Length > ProtocolLimits.MaxIec104AddressLength)
+        {
+            error = $"104 地址长度不能超过 {ProtocolLimits.MaxIec104AddressLength} 个字符";
+            return false;
+        }
         var parts = text.Split(';', StringSplitOptions.TrimEntries);
         var m = MonitorPattern().Match(parts[0]);
         if (!m.Success) { error = "104 地址应为 M_SP|M_DP|M_ME_NA|M_ME_NB|M_ME_NC|M_IT|M_ST|M_BO:信息对象地址"; return false; }

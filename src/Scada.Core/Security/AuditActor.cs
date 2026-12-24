@@ -94,3 +94,46 @@ public static class AuditContext
         public void Dispose() => action();
     }
 }
+
+/// <summary>
+/// 请求级关联号：一次操作（界面/REST/TCP/MCP/脚本）在控制、审批、网关、审计之间保持同一个
+/// CorrelationId，任何一次控制都能凭它把意图、结果、回执与审核串起来。
+/// </summary>
+public static class CorrelationContext
+{
+    private static readonly AsyncLocal<string?> Value = new();
+
+    public const string HeaderName = "X-Correlation-Id";
+    public const string ScadaHeaderName = "X-Scada-Correlation-Id";
+    public const int MaxLength = 100;
+
+    public static string? Current => Value.Value;
+
+    public static string NewId() => Guid.NewGuid().ToString("N");
+
+    /// <summary>当前 OpenTelemetry Activity 的 W3C TraceId；没有活动时为 null。</summary>
+    public static string? CurrentTraceId =>
+        System.Diagnostics.Activity.Current is { } activity && activity.TraceId != default
+            ? activity.TraceId.ToHexString()
+            : null;
+
+    public static string? Normalize(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var value = raw.Trim();
+        if (value.Length > MaxLength) value = value[..MaxLength];
+        return value;
+    }
+
+    public static IDisposable With(string? correlationId)
+    {
+        var previous = Value.Value;
+        Value.Value = Normalize(correlationId);
+        return new Restore(() => Value.Value = previous);
+    }
+
+    private sealed class Restore(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+}

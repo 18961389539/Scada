@@ -1,0 +1,63 @@
+{
+  "family": "opcua",
+  "note": "OPC UA NodeId 语法与 UACP 帧边界/粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "OpcUa",
+      "family": "opcua",
+      "parser": "Scada.Core.Models.OpcNodeAddress",
+      "samples": [
+        {
+          "id": "opcua-normal-nodeid",
+          "category": "normal",
+          "description": "ns=2;s=Plant.Line1.Temp 合法 NodeId",
+          "expect": {
+            "ok": true
+          },
+          "input": "ns=2;s=Plant.Line1.Temp",
+          "kind": "opcua-address"
+        },
+        {
+          "id": "opcua-abnormal-namespace",
+          "category": "abnormal",
+          "description": "命名空间索引 65536 超过 ushort 上限",
+          "expect": {
+            "ok": false
+          },
+          "input": "ns=65536;i=1",
+          "kind": "opcua-address"
+        },
+        {
+          "id": "opcua-boundary-uint-max",
+          "category": "boundary",
+          "description": "URI 命名空间 + uint 最大数字标识",
+          "expect": {
+            "ok": true
+          },
+          "input": "nsu=urn:plant;i=4294967295",
+          "kind": "opcua-address"
+        },
+        {
+          "id": "opcua-truncated-string-id",
+          "category": "truncated",
+          "description": "s= 后没有内容，属于截断 NodeId",
+          "expect": {
+            "ok": false
+          },
+          "input": "nsu=urn:plant;s=",
+          "kind": "opcua-address"
+        },
+        {
+          "id": "opcua-sticky-uacp-frames",
+          "category": "sticky",
+          "description": "两个 UACP HEL 帧粘包（32 字节/帧）",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "48 45 4C 46 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 FF FF FF FF 48 45 4C 46 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 FF FF FF FF",
+          "kind": "uacp-sticky"
+        }
+      ]
+    }
+  ]
+}

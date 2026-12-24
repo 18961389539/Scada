@@ -9096,5 +9096,31 @@
       "nameRequired": "Please enter a session name",
       "created": "Commissioning session created"
     }
+  },
+  "auditReplay": {
+    "title": "AI / MCP invocation replay",
+    "traceId": "TraceId",
+    "traceIdPlaceholder": "Enter a TraceId to replay the call chain",
+    "replay": "Replay",
+    "close": "Close",
+    "noSteps": "No invocation records for this TraceId",
+    "loading": "Loading",
+    "time": "Time",
+    "tier": "Tier",
+    "tool": "Tool",
+    "caller": "Caller",
+    "apiKeyOrSession": "API Key / Session",
+    "siteScope": "Site scope",
+    "areaScope": "Area scope",
+    "inputDigest": "Input digest",
+    "outputDigest": "Output digest",
+    "fieldChanged": "Field changed",
+    "yes": "Yes",
+    "no": "No",
+    "outcome": "Outcome",
+    "summary": "{0} steps, {1} field changes",
+    "filterTier": "Tier filter",
+    "allTiers": "All tiers",
+    "query": "Query invocations"
   }
 }

@@ -40,14 +40,16 @@ public enum DeviceStateEvent
 }
 
 /// <summary>状态转换表的一行：事件、起始状态、目标状态与效果说明。诊断接口与文档共用这张表。</summary>
-public sealed record DeviceTransitionRow(DeviceStateEvent Event, string From, DeviceState To, string Effect);
+public sealed record DeviceTransitionRow(DeviceStateEvent Event, string From, DeviceState To, string Effect,
+    bool Allowed = true, string? RejectCode = null);
 
 public sealed record DeviceStateDecision(
     bool Allowed,
     DeviceState From,
     DeviceState To,
     string Effect,
-    string? RejectReason = null)
+    string? RejectReason = null,
+    string? RejectCode = null)
 {
     public bool StateChanged => From != To;
 }
@@ -68,11 +70,45 @@ public sealed record DeviceStateChange(
     string? Error = null,
     string? RecoveryAction = null,
     string Operator = "system",
-    long Id = 0);
+    long Id = 0,
+    string? CorrelationId = null);
 
 /// <summary>统一设备状态机：九态转换表 + 判定。运行时代码只通过 <see cref="DeviceStateTracker"/> 应用事件。</summary>
 public static class DeviceStateMachine
 {
+    public const string NameValue = "device-connection";
+    public const string InvalidTransitionCode = "device.invalid_transition";
+    public const string StaleEventCode = "device.stale_event";
+    public const string DuplicateEventCode = "device.duplicate_event";
+    public const string UnknownEventCode = "device.unknown_event";
+
+    public static IReadOnlyList<string> States { get; } = Enum.GetNames<DeviceState>();
+    public static IReadOnlyList<string> Events { get; } = Enum.GetNames<DeviceStateEvent>();
+    public static IReadOnlyList<StateMachineTransitionRow> Transitions => Table
+        .Select(row => new StateMachineTransitionRow(NameValue, "device", row.Event.ToString(), row.From, row.To.ToString(), row.Effect,
+            row.Allowed, row.RejectCode))
+        .ToList();
+    public static IReadOnlyList<StateMachineRejectReason> Rejects { get; } =
+    [
+        new(InvalidTransitionCode, "当前状态不接受该设备事件"),
+        new(StaleEventCode, "乱序旧事件已忽略，状态不回退"),
+        new(DuplicateEventCode, "重复事件已忽略，状态不变"),
+        new(UnknownEventCode, "未知设备状态事件"),
+        new("device.standby", "当前节点处于备机，不能执行设备操作"),
+        new("device.disabled", "设备已停用，需先启用"),
+        new("device.faulted", "设备处于故障状态，需先处理故障"),
+        new("device.start_connect.rejected", "当前状态不接受开始连接事件"),
+        new("device.connect_succeeded.rejected", "当前状态不接受连接成功事件"),
+        new("device.connect_failed.rejected", "当前状态不接受连接失败事件"),
+        new("device.poll_succeeded.rejected", "当前状态不接受读取成功事件"),
+        new("device.poll_degraded.rejected", "当前状态不接受读取降级事件"),
+        new("device.poll_failed.rejected", "当前状态不接受读取失败事件"),
+        new("device.begin_recovery.rejected", "当前状态不接受恢复事件"),
+        new("device.disable.rejected", "当前状态不能停用"),
+        new("device.fault.rejected", "当前状态不能标记故障"),
+        new("device.recover.rejected", "当前状态无需故障恢复")
+    ];
+
     public static IReadOnlyList<DeviceTransitionRow> Table { get; } =
     [
         new(DeviceStateEvent.StartConnect, "Created", DeviceState.Connecting, "采集任务启动，开始建立连接"),
@@ -118,7 +154,7 @@ public static class DeviceStateMachine
         new(DeviceStateEvent.BeginRecovery, "Disconnected", DeviceState.Recovering, "手动重连/路径切换/任务重建，提前结束退避等待恢复"),
         new(DeviceStateEvent.BeginRecovery, "Faulted", DeviceState.Recovering, "故障排除后手动重连，进入恢复确认"),
         new(DeviceStateEvent.BeginRecovery, "Recovering", DeviceState.Recovering, "已在恢复中：幂等忽略"),
-        new(DeviceStateEvent.BeginRecovery, "Disabled", DeviceState.Recovering, "拒绝：设备已停用，需先启用"),
+        new(DeviceStateEvent.BeginRecovery, "Disabled", DeviceState.Disabled, "拒绝：设备已停用，需先启用", false, "device.begin_recovery.rejected"),
 
         new(DeviceStateEvent.Disable, "任意", DeviceState.Disabled, "设备停用、无测点、本机停采（备机）或采集路径切到网关"),
         new(DeviceStateEvent.Fault, "任意", DeviceState.Faulted, "启动失败、任务异常停止或采集日志不可写，需人工处理"),
@@ -151,10 +187,26 @@ public static class DeviceStateMachine
                 ? (DeviceState.Recovering, null) : (null, "当前状态无需故障恢复"),
             _ => (null, "未知设备状态事件")
         };
-        if (decision.To is not { } to) return new(false, from, from, "拒绝的状态事件", decision.Reject);
+        if (decision.To is not { } to)
+            return new(false, from, from, "拒绝的状态事件", decision.Reject, RejectCodeFor(evt));
         var effect = to == from ? "状态不变（幂等）" : Describe(evt, from, to);
         return new(true, from, to, effect);
     }
+
+    private static string RejectCodeFor(DeviceStateEvent evt) => evt switch
+    {
+        DeviceStateEvent.StartConnect => "device.start_connect.rejected",
+        DeviceStateEvent.ConnectSucceeded => "device.connect_succeeded.rejected",
+        DeviceStateEvent.ConnectFailed => "device.connect_failed.rejected",
+        DeviceStateEvent.PollSucceeded => "device.poll_succeeded.rejected",
+        DeviceStateEvent.PollDegraded => "device.poll_degraded.rejected",
+        DeviceStateEvent.PollFailed => "device.poll_failed.rejected",
+        DeviceStateEvent.BeginRecovery => "device.begin_recovery.rejected",
+        DeviceStateEvent.Disable => "device.disable.rejected",
+        DeviceStateEvent.Fault => "device.fault.rejected",
+        DeviceStateEvent.Recover => "device.recover.rejected",
+        _ => UnknownEventCode
+    };
 
     /// <summary>为“期望到达的目标状态”挑选一个当前允许的事件，用于网关按快照归并状态等非事件驱动的场景。</summary>
     public static DeviceStateEvent? EventLeadingTo(DeviceState from, DeviceState target)
@@ -224,6 +276,7 @@ public sealed class DeviceStateTracker
     private DeviceState _state;
     private DeviceStateChange? _lastChange;
     private DeviceStateDecision? _lastRejected;
+    private long _lastEventSequence;
 
     public DeviceStateTracker(DeviceState initial, int deviceId = 0, string deviceName = "", string source = "collector",
         Action<DeviceStateChange>? onChanged = null, Func<long>? clock = null)
@@ -242,16 +295,36 @@ public sealed class DeviceStateTracker
 
     /// <summary>应用事件；状态未变化时返回 null。被转换表拒绝的事件也返回 null，并记入 LastRejected。</summary>
     public DeviceStateChange? Apply(DeviceStateEvent evt, string trigger, string reason, string? error = null,
-        string? recoveryAction = null, string? @operator = null, long? occurredTs = null)
+        string? recoveryAction = null, string? @operator = null, long? occurredTs = null,
+        long? eventSequence = null, string? correlationId = null)
     {
         DeviceStateChange? change;
         lock (_gate)
         {
+            if (eventSequence is long sequence && sequence > 0)
+            {
+                if (sequence < _lastEventSequence)
+                {
+                    var stale = new DeviceStateDecision(false, _state, _state, "忽略乱序旧事件，状态不回退",
+                        "乱序旧事件", DeviceStateMachine.StaleEventCode);
+                    _lastRejected = stale;
+                    return null;
+                }
+                if (sequence == _lastEventSequence && _lastEventSequence > 0)
+                {
+                    var duplicate = new DeviceStateDecision(false, _state, _state, "重复事件已忽略，状态不变",
+                        "重复事件", DeviceStateMachine.DuplicateEventCode);
+                    _lastRejected = duplicate;
+                    return null;
+                }
+                _lastEventSequence = sequence;
+            }
             var decision = DeviceStateMachine.Decide(_state, evt);
             if (!decision.Allowed) { _lastRejected = decision; return null; }
             if (!decision.StateChanged) return null;
             change = new DeviceStateChange(_deviceId, _deviceName, _source, trigger, reason,
                 _state, decision.To, occurredTs ?? _clock(), error, recoveryAction, string.IsNullOrWhiteSpace(@operator) ? "system" : @operator!);
+            change = change with { CorrelationId = StateMachineTimestamps.CorrelationOrFallback(correlationId, null) };
             _state = decision.To;
             _lastChange = change;
         }
@@ -262,7 +335,7 @@ public sealed class DeviceStateTracker
 
     public void Reset(DeviceState state)
     {
-        lock (_gate) { _state = state; _lastChange = null; _lastRejected = null; }
+        lock (_gate) { _state = state; _lastChange = null; _lastRejected = null; _lastEventSequence = 0; }
     }
 }
 

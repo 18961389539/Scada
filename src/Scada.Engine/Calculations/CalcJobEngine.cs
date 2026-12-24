@@ -9,6 +9,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Replay;
 using Scada.Core.Options;
 using Scada.Core.Security;
@@ -82,7 +83,8 @@ public sealed class ControlledCalcTagWriter(AccessModelProvider access, ControlC
 public sealed record CalcJobStatus(int JobId, IReadOnlyDictionary<string, double> Values, string PeriodKey, long PeriodStartTs, long? LastRunTs, string? LastError, string? LastEvent, long? LastScriptSteps, double? LastScriptMs, bool IsRunning = false, IReadOnlyDictionary<int, PendingScriptWrite>? PendingWrites = null,
     long? LastGoodInputTs = null, double HoldSec = 0, double ZeroSec = 0, double SkipSec = 0,
     long ScriptRevision = 0, long? PublicationId = null, string? LastTerminationReason = null,
-    string? PolicyVersion = null, string? ExecutorVersion = null, string? LibraryVersions = null)
+    string? PolicyVersion = null, string? ExecutorVersion = null, string? LibraryVersions = null,
+    ScriptTaskState TaskState = ScriptTaskState.Idle, string? ErrorCode = null, string? CorrelationId = null)
 {
     // 本周期累计量是否含估算（保持/按零）或跳过成分：列表与报表据此标注“含估算/跳过”。
     public bool ContainsEstimate => HoldSec > 0 || ZeroSec > 0 || SkipSec > 0;
@@ -132,6 +134,9 @@ public sealed class CalcJobEngine(
         public string? LastTerminationReason;
         public string? LastPolicyVersion;
         public string? LastExecutorVersion;
+        public ScriptTaskState TaskState = ScriptTaskState.Idle;
+        public string? ErrorCode;
+        public string? CorrelationId;
         // 快速路径在 gate 外读它判断"是否正在执行"，必须走 Volatile，否则可能读到陈旧引用
         // （陈旧 null 只会多走一次 gate，陈旧引用会漏跑一拍）。
         private Task? _execution;
@@ -178,7 +183,8 @@ public sealed class CalcJobEngine(
         {
             return _jobs.Values.Select(r => new CalcJobStatus(r.Job.Id, new Dictionary<string, double>(r.State.Values), r.State.PeriodKey, r.State.PeriodStartTs, r.LastRunTs, r.Error, r.State.LastEvent, r.Steps, r.Ms, r.Execution is not null, new Dictionary<int, PendingScriptWrite>(r.State.PendingWrites),
                 r.State.LastGoodInputTs, r.State.PeriodHoldSec, r.State.PeriodZeroSec, r.State.PeriodSkipSec,
-                r.Job.PublishedRevision, r.PublicationId, r.LastTerminationReason, r.LastPolicyVersion, r.LastExecutorVersion, r.LibraryVersions)).ToList();
+                r.Job.PublishedRevision, r.PublicationId, r.LastTerminationReason, r.LastPolicyVersion, r.LastExecutorVersion, r.LibraryVersions,
+                r.TaskState, r.ErrorCode, r.CorrelationId)).ToList();
         }
         finally { _gate.Release(); }
     }
@@ -245,7 +251,10 @@ public sealed class CalcJobEngine(
         foreach (var job in jobs)
         {
             if (_jobs.TryGetValue(job.Id, out var executing) && executing.Execution is not null) { _reload = true; continue; }
-            if (!_jobs.TryGetValue(job.Id, out var running))
+            var isNew = !_jobs.TryGetValue(job.Id, out var running);
+            ScriptTaskState? restoredState = null;
+            string? restoredError = null;
+            if (isNew)
             {
                 running = new Running { Job = job };
                 if (states.TryGetValue(job.Id, out var saved))
@@ -259,17 +268,37 @@ public sealed class CalcJobEngine(
                     // 断电期间的时长不能当作运行/积分区间：清除上次采样时刻，下一次采样重新起算。
                     running.State.LastTs = null; running.State.LastValue = null;
                     if (running.State.LastRunning == true) running.State.LastRunning = null;
+                    running.LastTerminationReason = saved.LastTerminationReason;
+                    running.ErrorCode = saved.ErrorCode;
+                    running.CorrelationId = saved.CorrelationId;
+                    restoredError = saved.LastError;
+                    if (!string.IsNullOrWhiteSpace(saved.TaskState) && Enum.TryParse<ScriptTaskState>(saved.TaskState, true, out var parsed))
+                        restoredState = parsed;
+                    if (restoredState == ScriptTaskState.Running)
+                    {
+                        // 重启前未收口的 Running 不能继续显示为运行中：按 Worker 退出收口为失败，等待下一轮明确启动。
+                        restoredState = ScriptTaskState.Failed;
+                        running.LastTerminationReason = ScriptTerminationReasons.WorkerExited;
+                        running.ErrorCode = ScriptTaskStateMachine.ErrorCodeFor(running.LastTerminationReason);
+                        restoredError = "服务重启，脚本执行中断；请核对现场状态";
+                    }
                 }
                 _jobs[job.Id] = running;
             }
-            if (running.Job.Revision != job.Revision) { running.IdentityProblem = null; running.IdentityCheckedTs = 0; }
-            running.Job = job; running.Error = null; running.Script = null; running.LastTerminationReason = null;
+            if (running is null) continue;
+            if (running.Job.Revision != job.Revision)
+            {
+                running.IdentityProblem = null; running.IdentityCheckedTs = 0;
+                running.LastTerminationReason = null; running.ErrorCode = null; restoredState = null;
+            }
+            running.Job = job; running.Error = null; running.Script = null;
             CalcJobPublishedSync.UsePublished(job);
             var publication = publications.Where(x => x.JobId == job.Id && x.Revision == job.PublishedRevision)
                 .OrderByDescending(x => x.Id).FirstOrDefault();
             running.PublicationId = publication?.Id;
             running.LibraryVersions = publication?.LibraryVersions ?? "";
             if (job.IsScript && job.PublishedRevision == 0) running.Error = "脚本尚未发布";
+            if (isNew && restoredError is not null) running.Error ??= restoredError;
             running.Outputs = outputs.Where(x => x.JobId == job.Id && x.JobOutput != null).ToDictionary(x => x.JobOutput!, x => x.Id);
             running.TagNames = ScriptTagNames.ForScript(CalcScript.ParseIds(job.ReadTags).Concat(CalcScript.ParseIds(job.WriteTags)).Where(catalog.ContainsKey).Select(id => catalog[id]));
             try
@@ -278,6 +307,20 @@ public sealed class CalcJobEngine(
                 if (job.Kind == CalcJobKind.Script && job.PublishedRevision > 0) running.Script = CalcScript.Compile(job.Script, CalcScript.ParseIds(job.ReadTags), CalcScript.ParseIds(job.WriteTags), Limits());
             }
             catch (Exception ex) when (ex is TagExpressionException or JsonException) { running.Error = "配置无效：" + ex.Message; }
+            if (job.IsScript)
+            {
+                var disabled = !job.Enabled || job.PublishedRevision == 0 || job.Kind == CalcJobKind.CSharp && license?.AllowsCSharp == false;
+                if (isNew && restoredState is ScriptTaskState restored) running.TaskState = restored;
+                else if (isNew) running.TaskState = ScriptTaskStateMachine.StateFor(false, running.LastTerminationReason, running.Error, disabled);
+                if (disabled) running.TaskState = ScriptTaskState.Disabled;
+                else if (running.TaskState == ScriptTaskState.Disabled)
+                {
+                    var enable = ScriptTaskStateMachine.Decide(running.TaskState, ScriptTaskEvent.Enable);
+                    if (enable.Allowed) running.TaskState = enable.To;
+                }
+                if (running.TaskState == ScriptTaskState.Failed && running.ErrorCode is null)
+                    running.ErrorCode = ScriptTaskStateMachine.ErrorCodeFor(running.LastTerminationReason) ?? "script.error";
+            }
         }
         // 发布快照：必须在 gate 内（本方法的所有调用方都持锁），保证 tick 快速路径读到的是完整集合。
         _view = _jobs.Values.ToArray();
@@ -431,19 +474,73 @@ public sealed class CalcJobEngine(
             State = JsonSerializer.Deserialize<JobRuntimeState>(JsonSerializer.Serialize(original.State))!,
             IdentityProblem = original.IdentityProblem, IdentityCheckedTs = original.IdentityCheckedTs, StateProblem = original.StateProblem,
             InvokeArgument = original.InvokeArgument, PublicationId = original.PublicationId, LibraryVersions = original.LibraryVersions,
-            LastTerminationReason = original.LastTerminationReason, LastPolicyVersion = original.LastPolicyVersion, LastExecutorVersion = original.LastExecutorVersion };
+            LastTerminationReason = original.LastTerminationReason, LastPolicyVersion = original.LastPolicyVersion, LastExecutorVersion = original.LastExecutorVersion,
+            TaskState = original.TaskState, ErrorCode = original.ErrorCode, CorrelationId = original.CorrelationId };
         // 副本沿用同一来源代次与序号基线：脚本执行期间产出的值仍属于同一运行实例，
         // 否则副本会以新代次把原实例后续发布的值当作旧值拒绝。
         foreach (var pair in original.Sequences) running.Sequences[pair.Key] = pair.Value;
         original.InvokeArgument = null;
-        try { await RunAsync(running, now, ct); }
-        catch (Exception exception)
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
+        running.CorrelationId = correlationId;
+        var started = true;
+        if (running.Job.IsScript)
         {
-            running.Error = exception is OperationCanceledException
-                ? "任务已取消；恢复前请核对未确认的控制命令。"
-                : "任务执行失败：" + exception.Message;
-            running.Dirty = true; PublishAll(running, now, TagQuality.Bad, inputs: BuildJobTrace(running.Job, now));
-            logger.LogWarning(exception, "计算任务 {Job} 执行失败", running.Job.Name);
+            var start = ScriptTaskStateMachine.Decide(running.TaskState, ScriptTaskEvent.Start);
+            if (!start.Allowed)
+            {
+                started = false;
+                running.Error = start.Reject?.Message ?? "脚本任务状态不允许启动";
+                running.ErrorCode = start.Reject?.Code ?? "script.task.already_running";
+            }
+            else
+            {
+                running.TaskState = start.To;
+                running.ErrorCode = null;
+                original.TaskState = running.TaskState;
+                original.ErrorCode = null;
+                original.CorrelationId = correlationId;
+            }
+        }
+        var cancelled = false;
+        try
+        {
+            if (started)
+            {
+                try { await RunAsync(running, now, ct); }
+                catch (OperationCanceledException exception)
+                {
+                    cancelled = true;
+                    running.Error = "任务已取消；恢复前请核对未确认的控制命令。";
+                    running.LastTerminationReason = ScriptTerminationReasons.Canceled;
+                    running.ErrorCode = ScriptTaskStateMachine.ErrorCodeFor(ScriptTerminationReasons.Canceled);
+                    running.Dirty = true; PublishAll(running, now, TagQuality.Bad, inputs: BuildJobTrace(running.Job, now));
+                    logger.LogWarning(exception, "计算任务 {Job} 已取消", running.Job.Name);
+                }
+                catch (Exception exception)
+                {
+                    running.Error = "任务执行失败：" + exception.Message;
+                    if (running.Job.IsScript)
+                    {
+                        running.LastTerminationReason ??= ScriptTerminationReasons.ScriptError;
+                        running.ErrorCode ??= ScriptTaskStateMachine.ErrorCodeFor(running.LastTerminationReason) ?? "script.error";
+                    }
+                    running.Dirty = true; PublishAll(running, now, TagQuality.Bad, inputs: BuildJobTrace(running.Job, now));
+                    logger.LogWarning(exception, "计算任务 {Job} 执行失败", running.Job.Name);
+                }
+            }
+            if (started && running.Job.IsScript)
+            {
+                var success = running.Error is null;
+                var evt = cancelled ? ScriptTaskEvent.Cancel : success ? ScriptTaskEvent.Complete : ScriptTaskEvent.Fail;
+                var decision = ScriptTaskStateMachine.Decide(running.TaskState, evt);
+                if (decision.Allowed) running.TaskState = decision.To;
+                else running.ErrorCode ??= decision.Reject?.Code;
+                running.LastTerminationReason ??= success ? ScriptTerminationReasons.Completed
+                    : cancelled ? ScriptTerminationReasons.Canceled : ScriptTerminationReasons.ScriptError;
+                running.ErrorCode = success ? null : running.ErrorCode ?? ScriptTaskStateMachine.ErrorCodeFor(running.LastTerminationReason) ?? "script.error";
+                await RecordExecutionAsync(running, success, running.LastTerminationReason, running.Ms ?? 0, running.Error, now, CancellationToken.None);
+            }
         }
         finally
         {
@@ -456,6 +553,7 @@ public sealed class CalcJobEngine(
                     original.Steps = running.Steps; original.Ms = running.Ms; original.Dirty = true;
                     original.IdentityProblem = running.IdentityProblem; original.IdentityCheckedTs = running.IdentityCheckedTs;
                     original.LastTerminationReason = running.LastTerminationReason; original.LastPolicyVersion = running.LastPolicyVersion; original.LastExecutorVersion = running.LastExecutorVersion;
+                    original.TaskState = running.TaskState; original.ErrorCode = running.ErrorCode; original.CorrelationId = running.CorrelationId;
                     foreach (var pair in running.Sequences)
                         if (pair.Value > original.Sequences.GetValueOrDefault(pair.Key)) original.Sequences[pair.Key] = pair.Value;
                     original.Execution = null; UpdateWarnings();
@@ -485,6 +583,17 @@ public sealed class CalcJobEngine(
     {
         var job = running.Job; var state = running.State;
         running.LastRunTs = now; running.Dirty = true;
+        using var scriptActivity = job.IsScript
+            ? ScadaTelemetry.StartActivity(ScadaTelemetry.Script,
+                job.Kind == CalcJobKind.CSharp ? "script.task.csharp" : "script.task.expression",
+                ActivityKind.Internal)
+            : null;
+        if (scriptActivity is not null)
+        {
+            scriptActivity.SetTag("scada.job_id", job.Id);
+            scriptActivity.SetTag("scada.job_kind", job.Kind.ToString());
+            scriptActivity.SetTag("scada.correlation_id", CorrelationContext.Current ?? ScadaTelemetry.CurrentTraceId);
+        }
         var trace = BuildJobTrace(job, now);
         if (running.Error is not null && running.Error.StartsWith("配置无效", StringComparison.Ordinal)) { PublishAll(running, now, TagQuality.Bad, inputs: trace); return; }
         if (!job.IsScript)
@@ -520,16 +629,19 @@ public sealed class CalcJobEngine(
         }
         catch (Exception ex) when (ex is TagExpressionException or CSharpScriptException)
         {
-            var csharpFailure = job.Kind == CalcJobKind.CSharp;
-            var message = csharpFailure ? $"脚本版本 v{job.PublishedRevision}：{ex.Message}" : ex.Message;
+            scriptActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            var isCSharp = job.Kind == CalcJobKind.CSharp;
+            var message = isCSharp ? $"脚本版本 v{job.PublishedRevision}：{ex.Message}" : ex.Message;
             running.Error = message; quality = TagQuality.Bad;
-            if (csharpFailure)
+            if (job.IsScript)
             {
                 var reason = ex is CSharpScriptException scriptError ? scriptError.TerminationReason : ScriptTerminationReasons.ScriptError;
-                await RecordExecutionAsync(running, false, reason, running.Ms ?? 0, message, now, ct);
+                running.LastTerminationReason = reason;
+                running.ErrorCode = ScriptTaskStateMachine.ErrorCodeFor(reason) ?? "script.error";
             }
         }
         PublishAll(running, now, quality, running.State.PeriodIncludesSimulation, trace);
+        if (running.Error is null) scriptActivity?.SetStatus(ActivityStatusCode.Ok);
     }
 
     private async Task RunScriptAsync(Running running, long now, CancellationToken ct)
@@ -596,7 +708,6 @@ public sealed class CalcJobEngine(
             outputs = result.Outputs; writes = result.Writes; running.Steps = null; running.Ms = result.ElapsedMs;
             running.LastPolicyVersion = string.IsNullOrEmpty(result.PolicyVersion) ? csharp.PolicyVersion : result.PolicyVersion;
             running.LastExecutorVersion = string.IsNullOrEmpty(result.ExecutorVersion) ? csharp.ExecutorVersion : result.ExecutorVersion;
-            await RecordExecutionAsync(running, true, ScriptTerminationReasons.Completed, result.ElapsedMs, null, now, ct);
             foreach (var name in running.Outputs.Keys) running.State.Values.Remove(name);
             foreach (var message in result.Logs ?? []) logger.LogInformation("C# script {Job}: {Message}", job.Name, message);
         }
@@ -674,20 +785,42 @@ public sealed class CalcJobEngine(
     {
         var job = running.Job;
         running.LastTerminationReason = reason;
+        running.ErrorCode = success ? null : ScriptTaskStateMachine.ErrorCodeFor(reason) ?? "script.error";
         running.LastPolicyVersion ??= csharp?.PolicyVersion;
         running.LastExecutorVersion ??= csharp?.ExecutorVersion;
-        if (job.Kind != CalcJobKind.CSharp) return;
+        if (!job.IsScript) return;
         try
         {
             await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+            var errorText = error is { Length: > 1000 } ? error[..1000] : error;
             runtime.CalcJobExecutions.Add(new CalcJobExecution
             {
                 JobId = job.Id, PublicationId = running.PublicationId, ScriptRevision = job.PublishedRevision,
                 LibraryVersions = running.LibraryVersions, PolicyVersion = running.LastPolicyVersion ?? "",
                 ExecutorVersion = running.LastExecutorVersion ?? "", TerminationReason = reason,
                 ElapsedMs = Math.Round(elapsedMs, 3), Success = success,
-                Error = error is { Length: > 1000 } ? error[..1000] : error, Ts = now
+                Error = errorText, ErrorCode = running.ErrorCode, CorrelationId = running.CorrelationId, Ts = now
             });
+            if (running.StateProblem is null)
+            {
+                var json = JsonSerializer.Serialize(running.State);
+                var updated = await runtime.CalcJobStates.Where(x => x.JobId == job.Id).ExecuteUpdateAsync(set => set
+                    .SetProperty(x => x.StateJson, json)
+                    .SetProperty(x => x.UpdatedTs, now)
+                    .SetProperty(x => x.Revision, job.Revision)
+                    .SetProperty(x => x.LastError, errorText)
+                    .SetProperty(x => x.TaskState, running.TaskState.ToString())
+                    .SetProperty(x => x.LastTerminationReason, running.LastTerminationReason)
+                    .SetProperty(x => x.ErrorCode, running.ErrorCode)
+                    .SetProperty(x => x.CorrelationId, running.CorrelationId), ct);
+                if (updated == 0)
+                    runtime.CalcJobStates.Add(new CalcJobState
+                    {
+                        JobId = job.Id, StateJson = json, UpdatedTs = now, Revision = job.Revision, LastError = errorText,
+                        TaskState = running.TaskState.ToString(), LastTerminationReason = running.LastTerminationReason,
+                        ErrorCode = running.ErrorCode, CorrelationId = running.CorrelationId
+                    });
+            }
             await runtime.SaveChangesAsync(ct);
             var stale = await runtime.CalcJobExecutions.Where(x => x.JobId == job.Id).OrderByDescending(x => x.Id)
                 .Skip(50).Select(x => x.Id).ToListAsync(ct);
@@ -793,11 +926,20 @@ public sealed class CalcJobEngine(
     private static async Task PersistOneAsync(ConfigDbContext db, RuntimeDbContext runtime, Running running, long now, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(running.State);
+        var taskState = running.TaskState.ToString();
         var updated = await runtime.CalcJobStates.Where(x => x.JobId == running.Job.Id).ExecuteUpdateAsync(set => set
-            .SetProperty(x => x.StateJson, json).SetProperty(x => x.UpdatedTs, now).SetProperty(x => x.Revision, running.Job.Revision).SetProperty(x => x.LastError, running.Error), ct);
+            .SetProperty(x => x.StateJson, json).SetProperty(x => x.UpdatedTs, now).SetProperty(x => x.Revision, running.Job.Revision)
+            .SetProperty(x => x.LastError, running.Error).SetProperty(x => x.TaskState, taskState)
+            .SetProperty(x => x.LastTerminationReason, running.LastTerminationReason).SetProperty(x => x.ErrorCode, running.ErrorCode)
+            .SetProperty(x => x.CorrelationId, running.CorrelationId), ct);
         if (updated == 0 && await db.CalcJobs.AnyAsync(x => x.Id == running.Job.Id, ct))
         {
-            runtime.CalcJobStates.Add(new CalcJobState { JobId = running.Job.Id, StateJson = json, UpdatedTs = now, Revision = running.Job.Revision, LastError = running.Error });
+            runtime.CalcJobStates.Add(new CalcJobState
+            {
+                JobId = running.Job.Id, StateJson = json, UpdatedTs = now, Revision = running.Job.Revision, LastError = running.Error,
+                TaskState = taskState, LastTerminationReason = running.LastTerminationReason, ErrorCode = running.ErrorCode,
+                CorrelationId = running.CorrelationId
+            });
             await runtime.SaveChangesAsync(ct);
         }
         running.Dirty = false;

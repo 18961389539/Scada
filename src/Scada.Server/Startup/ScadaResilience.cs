@@ -6,10 +6,15 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Scada.Core.Observability;
 using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Server.Auth;
@@ -32,8 +37,15 @@ internal static class ScadaResilience
     public static void AddScadaResilience(this WebApplicationBuilder builder, ScadaSettings scada)
     {
         // 上传上限：Kestrel 默认 30MB 对工程包与画面资源偏小，超限会直接 413 且不带业务提示。
+        // 客户端证书采用 AllowCertificate：浏览器等无证书请求仍可访问，网关 /api/gateway-agent
+        // 的 mTLS 校验在 GatewayAuthenticationHandler 中按信任库、绑定与吊销状态强制完成。
+        var gateway = builder.Configuration.GetSection("Gateway").Get<GatewaySettings>() ?? new GatewaySettings();
         builder.WebHost.ConfigureKestrel(options =>
-            options.Limits.MaxRequestBodySize = Math.Clamp(scada.MaxUploadMb, 1, 4096) * 1024L * 1024L);
+        {
+            options.Limits.MaxRequestBodySize = Math.Clamp(scada.MaxUploadMb, 1, 4096) * 1024L * 1024L;
+            if (!string.IsNullOrWhiteSpace(gateway.ClientCertificateCaPath) || gateway.MtlsMode != GatewayMtlsMode.Transition)
+                options.ConfigureHttpsDefaults(https => https.ClientCertificateMode = ClientCertificateMode.AllowCertificate);
+        });
 
         AddForwardedHeaders(builder, scada);
         AddRateLimiting(builder, scada);
@@ -234,28 +246,36 @@ internal static class ScadaResilience
     }
 
     // ── OpenTelemetry ────────────────────────────────────────────────────────
-    private static void AddTelemetry(WebApplicationBuilder builder)
+    private static void AddTelemetry(WebApplicationBuilder builder) =>
+        AddTelemetry(builder.Services, builder.Configuration, builder.Environment);
+
+    internal static void AddTelemetry(IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
-        var telemetry = builder.Configuration.GetSection("Scada:Telemetry").Get<TelemetryOptions>() ?? new TelemetryOptions();
+        var telemetry = configuration.GetSection("Scada:Telemetry").Get<TelemetryOptions>() ?? new TelemetryOptions();
+        if (!telemetry.Enabled) return;
+        if (string.Equals(Environment.GetEnvironmentVariable("OTEL_SDK_DISABLED"), "true", StringComparison.OrdinalIgnoreCase)) return;
+
         var endpoint = string.IsNullOrWhiteSpace(telemetry.Endpoint)
             ? Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT")
             : telemetry.Endpoint;
-        if (!telemetry.Enabled || string.IsNullOrWhiteSpace(endpoint) || !Uri.TryCreate(endpoint, UriKind.Absolute, out var otlp))
-        {
-            // 未配置接收端时完全不注册也不告警：这是默认状态，不是错误配置。
-            return;
-        }
+        // 未配置接收端时仍注册 instrumentation：ASP.NET Core Activity、业务 ActivitySource
+        // 与 /metrics 的进程内观测必须照常工作，日志也才能按 TraceId 关联；
+        // 仅不挂 OTLP 导出器，避免默认 localhost:4317 导出失败刷日志。
+        Uri? otlp = Uri.TryCreate(endpoint, UriKind.Absolute, out var parsed) ? parsed : null;
+        var serviceName = string.IsNullOrWhiteSpace(telemetry.ServiceName)
+            ? Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME") ?? "scada-server"
+            : telemetry.ServiceName;
 
-        builder.Services.AddOpenTelemetry()
+        services.AddOpenTelemetry()
             .ConfigureResource(resource => resource
-                .AddService(telemetry.ServiceName)
+                .AddService(serviceName)
                 .AddAttributes(new Dictionary<string, object>
                 {
-                    ["deployment.environment"] = builder.Environment.EnvironmentName
+                    ["deployment.environment"] = environment.EnvironmentName
                 }))
             .WithTracing(tracing =>
             {
-                tracing.SetSampler(new TraceIdRatioBasedSampler(Math.Clamp(telemetry.SamplingRatio, 0d, 1d)));
+                tracing.SetSampler(new LogContextPreservingRatioSampler(Math.Clamp(telemetry.SamplingRatio, 0d, 1d)));
                 tracing.AddAspNetCoreInstrumentation(o => o.Filter = context =>
                     !context.Request.Path.StartsWithSegments("/health/live")
                     && !context.Request.Path.StartsWithSegments("/metrics")
@@ -267,13 +287,31 @@ internal static class ScadaResilience
                 // 不给生产依赖图引入预发布包；要更细的标签时再评估升级。
                 if (telemetry.EntityFrameworkCore)
                     tracing.AddSource("Microsoft.EntityFrameworkCore");
-                tracing.AddSource("Scada.Collector");
-                tracing.AddOtlpExporter(exporter => exporter.Endpoint = otlp);
+                tracing.AddSource(ScadaTelemetry.TraceSourceNames);
+                if (otlp is not null) tracing.AddOtlpExporter(exporter => exporter.Endpoint = otlp);
             })
             .WithMetrics(metrics =>
             {
-                metrics.AddMeter("Scada.Collector");
-                metrics.AddOtlpExporter(exporter => exporter.Endpoint = otlp);
+                metrics.AddMeter(ScadaTelemetry.MeterNames);
+                if (otlp is not null) metrics.AddOtlpExporter(exporter => exporter.Endpoint = otlp);
             });
+    }
+
+    /// <summary>
+    /// 导出采样不能把 Activity 本身丢掉：日志的 TraceId 来自 Activity.Current。
+    /// 未命中的根 span 返回 RecordOnly（保留 W3C TraceId、不导出），而不是 Drop。
+    /// </summary>
+    private sealed class LogContextPreservingRatioSampler(double ratio) : Sampler
+    {
+        private readonly TraceIdRatioBasedSampler _inner = new(ratio);
+
+        public override SamplingResult ShouldSample(in SamplingParameters samplingParameters)
+        {
+            var result = _inner.ShouldSample(in samplingParameters);
+            return result.Decision == SamplingDecision.Drop
+                ? new SamplingResult(SamplingDecision.RecordOnly)
+                : result;
+        }
+
     }
 }

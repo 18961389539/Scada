@@ -799,6 +799,7 @@ public sealed class GatewayAgentStore
         ArgumentNullException.ThrowIfNull(command);
         if (command.Id == Guid.Empty || command.DeviceId < 1 || command.TagId < 1 || !GatewayProtocol.IsRevision(command.ConfigurationRevision)
             || command.CreatedTs < 1 || command.ExpiresTs <= command.CreatedTs || command.ExpiresTs - command.CreatedTs > 120_000
+            || command.CorrelationId?.Length > 100
             || command.Text is null && !double.IsFinite(command.Value)
             || command.Text is { Length: 0 or > 4000 }) throw new ArgumentException("网关命令无效");
     }

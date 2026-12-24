@@ -48,6 +48,8 @@
 | `GET /api/history/analysis` | `200 HistoryAnalysisResult` | 400 / 401 / 403 |
 | `POST /api/commands` | `200 CommandResultResponse` | 400 / 401 / 403 / 409 / 429 |
 | `GET /api/commands/{id}` | `200 GatewayCommandStatus` | 401 / 403 / 404 |
+| `GET /api/commands?correlationId=...`、`GET /api/commands/trace/{correlationId}` | `200 CommandTraceStatus`（按权限过滤命令、审批、顺控、审计与报警活动） | 400 / 401 / 403 / 404 |
+| `GET /api/state-machines`、`GET /api/state-machines/{name}` | `200 IStateMachineCatalogEntry`（状态、事件、转换表与拒绝码） | 401 / 403 / 404 |
 | `POST /api/control/check`、`/check-text` | `200 ControlCheck` | 400 / 401 / 403 / 404 |
 | `GET /api/alarms`、`/api/alarms/page` | `200 IReadOnlyList<object>` / `AlarmPageResponse` | 400 / 401 / 403 / 429 |
 | `GET /api/traceability/records`、`/attempts`、`/manual-records` | `200 Traceability*PageResponse` | 400 / 401 / 403 / 429 / 503 |
@@ -105,6 +107,27 @@ OpenAPI 文档由 `/openapi/v1.json` 输出，前端契约由 `npm run api:types
 - **大范围历史查询自动转后台**：`GET /api/history` 跨度 > `HistoryBackgroundThresholdDays`（默认 7 天）或估算源行数 > `HistoryBackgroundThresholdRows`（默认 50 万）时返回 `202` + `jobId/statusUrl/resultUrl`（`Location` 头 + `Retry-After: 2`）。作业端点：`GET /api/history/jobs`、`GET /api/history/jobs/{id}`、`GET /api/history/jobs/{id}/result`、`POST /api/history/jobs/{id}/cancel`。前端 `historyApi.query/queryRaw` 自动轮询并返回 `HistoryResult`。
 - **状态查询**：`GET /api/cost-control/status`（系统管理或配置权限）返回各分区/站点/用户并发、配额与最近拒绝记录。
 - 429 拒绝响应带 `Retry-After`、`X-Scada-Cost-Limit: <code>` 与扩展字段 `lane/scope/limit/active/retryAfterSeconds`。
+
+### 4.4 统一写操作幂等
+
+- 所有组态/现场写端点统一接受 `Idempotency-Key` 请求头；控制类请求同时兼容 `CommandId`、`RequestId` 请求头或请求体字段，MCP 写工具使用 `requestId` 工具参数。资产、工单、库存、AI 诊断任务与 MCP 继续使用各自已有的持久化幂等记录，其余写端点由统一中间件处理。
+- 幂等记录落在配置库 `IdempotencyRecord`，以（用户 + 方法 + 路径，Key）唯一约束；执行前先写入 `StatusCode=0` 占位，成功后回写首次状态码、内容类型、Location 与响应体并保留 7 天。服务重启后直接重放首次结果（响应头 `Idempotency-Replayed: true` / `Idempotent-Replayed: true`）。
+- 同键同请求体（方法、路径、查询串与请求体/表单内容一致）重试只执行一次；同键携带不同请求体返回 `409 idempotency_key_conflict`。单测覆盖同一键 100 次并发/重试只产生一次业务结果、重启重放与两个服务实例共享数据库并发只写入一次。
+- 失败不缓存：非 2xx 响应、抛出异常或响应体标明 `success=false`/`ok=false`/`isError=true` 时释放占位，同键可在条件满足后重新执行。
+- 控制命令由 `Idempotency-Key`/`CommandId`/`RequestId` 解析出的原始命令号（GUID，或按用户+路径+键确定性派生的稳定 GUID）贯穿本机账本、网关命令表与控制审计 `OperationLog.CommandId`；`GET /api/commands/{id}` 可按该命令号查询最终反馈与未知状态。
+- 只读计算端点（`POST /api/control/check`、各类 `/preview`、`/validate`）与已被自有幂等机制覆盖的端点不在统一中间件重复包装；备份演练/历史归档恢复等写入口同样适用上述幂等规则。
+
+### 4.5 显式状态机与 CorrelationId 追踪
+
+- 六类运行时状态统一由显式状态机表达，状态、事件、转换、拒绝原因、发起者与关联号使用同一模型；目录 `GET /api/state-machines`（及 `/api/state-machines/{name}`）返回全部状态、事件、转换行与拒绝码：
+  - **设备连接** `device-connection`：`Created/Connecting/Connected/Degraded/Disconnected/Recovering/Disabled/Faulted`，`DeviceStateTracker` 以单调事件序号拒绝乱序旧事件（`device.stale_event`）与重复序号（`device.duplicate_event`），同状态事件不产生第二条状态变更；状态历史 `DeviceStateTransitions` 保存 `CorrelationId`、原因、前后状态、错误、恢复动作与操作者，重启后可查询恢复。
+  - **报警** `alarm`：`Normal/Unack/Acked/RtnUnack` 与 `Active/Standby` 角色转换；重复 `Raise` 复用未结束事件（`alarm.already_active`），同一规则旧时刻或同类重复边沿被忽略（`alarm.stale_event`），状态不回退；确认、恢复、暂挂/解除/到期、停用与主备切换都经转换表判定，`AlarmActivity` 保存关联号；重复确认只追加备注，不改首次确认人和时间。
+  - **控制命令** `control-command`：本机账本 `Pending/Running/Completed/Unknown`、复核 `Pending/Executing/Executed/Failed/Rejected/Expired/Cancelled` 与顺控运行 `Running/Completed/Failed/Aborted` 共用一张转换表；`Unknown` 后的迟到完成回执被拒绝（`control.command.result_unknown`），终态不接受重复占位，明确未下发的账本记录才允许同编号重试；双人复核、顺控启动与结果收口不再直接改裸状态。
+  - **网关命令** `gateway-command`：`Queued/Reserved/Authorized/Completed/Unknown`；未授权过期/取消/路径变更收口为未下发，已授权过期/取消/路径变更收口为 `Unknown` 且不自动重发；迟到但验签通过的回执只细化结果为 `Completed`，不重新执行；已完成命令的不同回执返回 `gateway.receipt.conflict`（409），相同回执幂等。
+  - **工程发布** `project-publish`：`Saved/ScenariosPassed/AlarmsClosed/RuntimeLoaded/Published/Blocked/Failed`；场景门禁、报警收口、运行时重载逐阶段推进，失败可显式 `Retry`，已发布后的迟到阶段事件不能回退；状态、错误码与关联号持久化在 `ConfigVersions.PublishState/PublishErrorCode/PublishCorrelationId`，服务重启后从版本恢复，重复重试保持首次发布结果。
+  - **脚本任务** `script-task`：`Idle/Running/Completed/Failed/Cancelled/Disabled`；每次执行以 `Start` 推进，成功/失败/取消写明确终止原因与错误码，终态拒绝迟到完成覆盖（`script.task.stale_result`）；`CalcJobState` 保存任务状态、终止原因、错误码与关联号，崩溃遗留的 `Running` 在重启时按 Worker 退出收口为 `Failed`，不会继续显示运行中。
+- 每个拒绝分支带稳定错误码；控制拒绝响应在 `CommandResultResponse`/`ControlSubmissionResult` 返回 `errorCode`，网关异常在 `ProblemDetails.code` 返回，工程发布在 `publish.status.errorCode`/`publish.errorCode` 返回，脚本状态在 `CalcJobStatus.errorCode` 返回。`tests/Scada.Engine.Tests/StateMachineEngineTests` 与 `tests/Scada.Server.Tests/StateMachineAcceptanceTests` 校验目录内所有不允许转换均有拒绝码。
+- 请求关联号由 `X-Correlation-Id` / `X-Scada-Correlation-Id` / `Correlation-Id` / `X-Request-Id` 建立（写请求缺失时生成并回写），随 `CorrelationContext` 贯穿控制意图/结果审计、本机账本、网关命令、复核请求、顺控运行、报警确认与脚本执行。控制、审批、网关与脚本的写入均记录 `CorrelationId`；`GET /api/commands/{id}` 返回该命令最终状态、错误码、关联号与操作反馈，`GET /api/commands?correlationId=...` 或 `GET /api/commands/trace/{correlationId}` 聚合该关联号下的命令、审批、顺控、审计与报警活动（非管理员仅能看到自己参与且仍有测点/区域权限的记录）。验收用例覆盖重复提交只写一次、不同负载冲突、重启后回放、双实例并发、主备接管不重发与按关联号完整追踪。
 
 ## 5. 验收对照
 

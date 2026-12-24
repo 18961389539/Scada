@@ -3,6 +3,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Protocols;
 
 namespace Scada.Collector;
@@ -33,13 +34,33 @@ internal sealed class DeviceWriteVerifier(
             throw CommandFailure.Tag(new InvalidOperationException(error), GatewayCommandOutcome.NotSent);
 
         var writeStarted = Stopwatch.GetTimestamp();
-        try { await driver.WriteAsync(device, tag, expectedRaw, cancellationToken); }
+        using var writeActivity = StartActivity("collector.write", "write", tag, commandId);
+        try
+        {
+            await driver.WriteAsync(device, tag, expectedRaw, cancellationToken);
+            writeActivity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex)
+        {
+            writeActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
         finally { diagnostics.Stage(CollectorStage.Transport, Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds); }
 
         var verifyPlan = planBuilder.Build(device, new[] { tag });
         var readbackStarted = Stopwatch.GetTimestamp();
+        using var readbackActivity = StartActivity("collector.readback", "readback", tag, commandId);
         RawTagValue? feedback;
-        try { feedback = await ReadBackAsync(tag, verifyPlan, expectedRaw, null, text: false, commandId, cancellationToken); }
+        try
+        {
+            feedback = await ReadBackAsync(tag, verifyPlan, expectedRaw, null, text: false, commandId, cancellationToken);
+            readbackActivity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex)
+        {
+            readbackActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
         finally { diagnostics.Stage(CollectorStage.ReadBack, Stopwatch.GetElapsedTime(readbackStarted).TotalMilliseconds); }
 
         if (feedback is null) throw CommandFailure.Tag(new IOException("回读失败"), GatewayCommandOutcome.Unknown);
@@ -86,13 +107,33 @@ internal sealed class DeviceWriteVerifier(
             throw CommandFailure.Tag(new InvalidOperationException($"文本为 {bytes} 字节，超过测点长度 {tag.TextLength} 字节"), GatewayCommandOutcome.NotSent);
 
         var writeStarted = Stopwatch.GetTimestamp();
-        try { await driver.WriteTextAsync(device, tag, text, cancellationToken); }
+        using var writeActivity = StartActivity("collector.write", "write_text", tag, commandId);
+        try
+        {
+            await driver.WriteTextAsync(device, tag, text, cancellationToken);
+            writeActivity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex)
+        {
+            writeActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
         finally { diagnostics.Stage(CollectorStage.Transport, Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds); }
 
         var verifyPlan = planBuilder.Build(device, new[] { tag });
         var readbackStarted = Stopwatch.GetTimestamp();
+        using var readbackActivity = StartActivity("collector.readback", "readback_text", tag, commandId);
         RawTagValue? feedback;
-        try { feedback = await ReadBackAsync(tag, verifyPlan, null, text, text: true, commandId, cancellationToken); }
+        try
+        {
+            feedback = await ReadBackAsync(tag, verifyPlan, null, text, text: true, commandId, cancellationToken);
+            readbackActivity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex)
+        {
+            readbackActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
         finally { diagnostics.Stage(CollectorStage.ReadBack, Stopwatch.GetElapsedTime(readbackStarted).TotalMilliseconds); }
 
         if (feedback is null) throw CommandFailure.Tag(new IOException("回读失败"), GatewayCommandOutcome.Unknown);
@@ -158,5 +199,16 @@ internal sealed class DeviceWriteVerifier(
         if (text)
             return feedback.Text is not null && string.Equals(feedback.Text, expectedText, StringComparison.Ordinal);
         return double.IsFinite(feedback.Value) && expectedRaw is { } expected && CommandValuePolicy.Matches(tag, expected, feedback.Value);
+    }
+
+    private Activity? StartActivity(string name, string operation, Tag tag, Guid? commandId)
+    {
+        var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Collector, name, ActivityKind.Client);
+        activity?.SetTag("scada.protocol", device.Protocol.ToString());
+        activity?.SetTag("scada.device_id", device.Id);
+        activity?.SetTag("scada.tag_id", tag.Id);
+        activity?.SetTag("scada.operation", operation);
+        if (commandId is { } id) activity?.SetTag("scada.command_id", id.ToString("D"));
+        return activity;
     }
 }

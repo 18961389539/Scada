@@ -31,6 +31,7 @@ public static class EndpointRegistration
         root.MapGatewayEndpoints();
         root.MapCollectorDiagnosticEndpoints();
         root.MapDeviceStateEndpoints();
+        root.MapStateMachineEndpoints();
         root.MapOpcEndpoints();
         root.MapTagEndpoints();
         root.MapTagDiagnosticsEndpoints();
@@ -74,6 +75,7 @@ public static class EndpointRegistration
         root.MapTraceabilityEndpoints();
         root.MapReportEndpoints();
         root.MapLogEndpoints();
+        root.MapAuditReplayEndpoints();
         root.MapAuditDeadLetterEndpoints();
         root.MapCostControlEndpoints();
         root.MapUserEndpoints();

@@ -96,6 +96,11 @@ public static partial class InovanceAddress
     {
         point = default;
         error = null;
+        if (text.Length > ProtocolLimits.MaxVendorAddressLength)
+        {
+            error = $"汇川地址长度不能超过 {ProtocolLimits.MaxVendorAddressLength} 个字符";
+            return false;
+        }
         if (dataType is TagDataType.Double or TagDataType.String)
         { error = "汇川软元件不支持 Double 或字符串"; return false; }
         if (series is InovanceSeries.AM or InovanceSeries.AC) return MapAm(text, dataType, writable, out point, out error);

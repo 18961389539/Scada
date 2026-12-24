@@ -124,7 +124,7 @@ test.beforeEach(async ({ page }) => {
     if (path === '/src/realtime/hub.js') return route.fulfill({ contentType: 'text/javascript', body: hubJavaScript })
     if (path === '/signalr.js') return route.fulfill({ contentType: 'text/javascript', body: signalRStub })
     if (path === '/vue.js') return route.fulfill({ contentType: 'text/javascript', body: 'export const ref = value => ({ value })' })
-    if (path === '/src/api/http') return route.fulfill({ contentType: 'text/javascript', body: "export const readStoredToken = () => localStorage.getItem('scada_token') ?? ''" })
+    if (path === '/src/api/http') return route.fulfill({ contentType: 'text/javascript', body: "export const readStoredToken = () => localStorage.getItem('scada_token') ?? ''; export const freshToken = async () => readStoredToken()" })
     return route.abort()
   })
   await page.goto('http://hub-buffer.test/')

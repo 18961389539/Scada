@@ -5,7 +5,11 @@
 
 ## 1. 迁移前回滚点
 
-三个库在有待应用迁移时都会先生成一份可整库还原的备份，然后才执行迁移；备份走 SQLite 在线备份接口，WAL 中已提交未 checkpoint 的页也会包含在内。备份失败会中止迁移，不带着“没有回滚点”的状态升级。
+每次启动升级按固定顺序执行：生成迁移计划 → 对有待迁移旧库在线备份 → 对备份做 `PRAGMA integrity_check` → 执行迁移 → 写升级日志。备份走 SQLite 在线备份接口，WAL 中已提交未 checkpoint 的页也会包含在内；备份失败、完整性检查失败或目录不可写都会中止迁移，不带着“没有回滚点”的状态升级。配置库/运行库任一迁移失败或进程在迁移中被中断，重启时会从升级前副本自动恢复整库后再重试；历史月库在单文件迁移失败时立即从 `pre-migrate-history-*` 恢复，进程中断由 SQLite 单条迁移事务回滚、下次打开继续升级。恢复后均再次执行完整性检查。
+
+- 升级计划与全过程操作日志落在 `BackupRoot/upgrade-journal.json`（过程文件），完成的归档副本在 `BackupRoot/upgrade-logs/upgrade-*.json`，包含每次备份的路径、字节数、SHA-256、完整性检查结果、待应用迁移列表、各阶段时间与错误；升级完成/失败另写运行库 `OperationLog`（`TargetType=DatabaseUpgrade`）。
+- 锁冲突、`BackupRoot` 写失败（磁盘满/I/O 错误）或锁库失败时不会修改原始库，升级中止并保留原始数据和升级前副本。
+- 升级窗口内服务尚未接收请求，在线备份包含升级开始前所有已提交数据，因此**升级 RPO = 0**（升级窗口内已提交数据零丢失）；**升级 RTO 目标 = 15 分钟**，其中自动回滚目标 ≤ 5 分钟。灾难恢复从最近一次完整备份恢复时，RPO 为备份周期（默认 `FullBackupIntervalHours=168` 小时，可按现场调整），RTO 以 `BackupTool drill/restore` 实测耗时为准并记录在操作报告。
 
 | 库 | 备份文件前缀 | 触发点 | 保留 |
 |---|---|---|---|
@@ -26,15 +30,15 @@
 
 ### 版本选择
 
-- 选取**上一正式版本**与**最早仍受支持版本**的脱敏库副本，各自执行迁移演练与备份恢复演练。
-- 截至 2026-12-20 尚无对外正式交付版本：自动化演练以**基线迁移**（`20261213121031_InitialCreate` / `20261213121035_InitialRuntime`，最早仍受支持）与**评审日前最后一个迁移检查点**（2026-12-20 之前最后一条迁移，视为上一正式版本）两套旧结构脱敏库作为输入。首次正式交付后，把这两个检查点替换为对应交付版本的脱敏库并记录校验和。
+- 跨版本升级矩阵覆盖**最早仍受支持版本（earliest）**、**中间旧版本（older）**与**上一正式版本（previous）**三套旧结构脱敏库，各自执行迁移演练、预迁移备份校验与完整备份恢复演练。
+- 截至 2026-12-20 尚无对外正式交付版本：自动化演练以**基线迁移**（`20261213121031_InitialCreate` / `20261213121035_InitialRuntime`，最早仍受支持）、**基线后第 6 个迁移检查点**（older）与**评审日前最后一个迁移检查点**（2026-12-20 之前最后一条迁移，视为上一正式版本）三套旧结构脱敏库作为输入。首次正式交付后，把这三个检查点替换为对应交付版本的脱敏库并记录校验和。
 
 ### 自动化用例
 
 `tests/Scada.Engine.Tests/DatabaseUpgradeDrillTests.cs`（`earliest` / `previous` 两组参数）串联：
 
 1. 用旧检查点迁移建库，按旧结构写入脱敏样本；
-2. 走真实启动路径 `DatabaseInitializer.InitializeAsync` 升级三个库，校验各自 `pre-migrate-*` 回滚点停在升级前检查点且旧数据可读；
+2. 走真实启动路径 `DatabaseInitializer.InitializeAsync` 升级三个库，校验迁移计划、`pre-migrate-*` 回滚点（含 integrity_check 与 SHA-256）停在升级前检查点、升级日志完整且旧数据可读；
 3. 逐一核对下方清单；
 4. `BackupService.CreateAsync` → `VerifyAsync` → `DrillAsync` → `RestoreAsync` 到空目录，再核对同一份清单。
 
@@ -74,6 +78,9 @@
 | 升级后逐一核对设备、测点、用户区域、报警规则、画面版本、未完命令以及指定历史片段 | `DatabaseUpgradeDrillTests.UpgradeAndRestoreDrillPreservesTheAcceptanceChecklist`（两套旧版本检查点，含备份恢复后的再核对） |
 | 模拟业务提交后审计暂不可写，恢复后同一事件只落一份审计记录 | `AuditOutboxTests.BusinessCommitSurvivesUnwritableAuditThenRecoveryWritesExactlyOneAudit`（同时断言积压最老时间与清空归零） |
 | 迁移前备份覆盖三库、可按前缀保留 | `PreMigrationBackupTests`（运行库/历史库备份可读、保留份数、空库不备份） |
+| 备份后完整性检查、写失败/数据库锁定不破坏源库 | `UpgradeSafetyTests.BackupIntegrityCheckRejectsCorruptFileAndAcceptsValidBackup`、`UpgradeSafetyTests.BackupWriteFailureAndDatabaseLockDoNotModifyOriginalDatabase` |
+| 迁移失败自动恢复、进程中断后重启恢复 | `UpgradeSafetyTests.MigrationFailureRestoresAllDatabasesAndWritesUpgradeJournal`、`UpgradeSafetyTests.InterruptedMigrationIsRecoveredFromBackupBeforeUpgradeContinues` |
+| 跨版本升级矩阵（earliest / older / previous）与 RPO/RTO 记录 | `DatabaseUpgradeDrillTests.UpgradeAndRestoreDrillPreservesTheAcceptanceChecklist`（三组检查点） |
 | 审计积压最老时间进入健康告警 | `AuditOutboxHealthTests.WarningCarriesOldestPendingBacklogAgeAndCount` |
 | 损坏审计记录不被直接删除：正常/混合/全损坏批次、隔离写入失败、写后退出重启、修复重放幂等 | `AuditOutboxTests.DrainDeliversHundredNormalRecordsWithoutQuarantine` / `MixedBatchDeliversValidRecordsAndQuarantinesTheCorruptOne` / `AllCorruptBatchQuarantinesEveryRecordAndBackgroundKeepsRunning` / `QuarantineWriteFailureKeepsOriginalOutboxRowsForRetry` / `CrashAfterRuntimeWriteThenRestartDoesNotDuplicateOperationLogs` / `RepairedDeadLetterReplayWritesExactlyOneLogPerRecord` / `ReplayRejectsUnparseablePayloadAndKeepsTheLetterUnresolved` / `InlineDeliverySkipsCorruptRowsAndLeavesQuarantineToBackground` |
 | 存在未处理损坏记录时健康中心告警，处理后消除 | `AuditOutboxHealthTests.WarnsWhileUnresolvedCorruptRecordsRemainInQuarantine` |

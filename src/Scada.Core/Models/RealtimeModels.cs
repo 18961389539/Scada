@@ -54,7 +54,8 @@ public sealed class ReadPlan
 
 public sealed record RawTagValue(int TagId, double Value, TagQuality Quality = TagQuality.Good, long? SourceTs = null, string? Error = null, string? Text = null, bool Simulated = false);
 
-public sealed record CommandExecutionResult(bool Success, string Message, double? ReadBack = null, GatewayCommandOutcome? Outcome = null, Guid? CommandId = null, string? ReadBackText = null);
+public sealed record CommandExecutionResult(bool Success, string Message, double? ReadBack = null, GatewayCommandOutcome? Outcome = null, Guid? CommandId = null, string? ReadBackText = null,
+    string? ErrorCode = null, string? CorrelationId = null);
 // Priority = true 表示失电优先的点动释放写入：设备命令队列优先处理，排在普通控制写入之前。
 public sealed record CollectorCommandContext(Guid? RequestId, int? UserId, string UserName, bool Service = false, bool Priority = false);
 

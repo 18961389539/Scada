@@ -19,6 +19,8 @@ public sealed class LocalControlCommand
     public string State { get; set; } = "Pending";
     public int Attempt { get; set; }
     public string? ResultJson { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? CorrelationId { get; set; }
     public long CreatedTs { get; set; }
     public long? CompletedTs { get; set; }
 }

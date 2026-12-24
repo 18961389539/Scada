@@ -127,6 +127,9 @@ public static class RegisterValueCodec
     public static string DecodeString(ReadOnlySpan<byte> block, int registerOffset, int length)
     {
         if (registerOffset < 0 || length <= 0) return "";
+        if (length > ProtocolLimits.MaxModbusStringBytes)
+            throw new ProtocolFormatException(Layer, ProtocolErrorCode.OversizedFrame,
+                $"Modbus 字符串长度 {length} 字节超过上限 {ProtocolLimits.MaxModbusStringBytes} 字节");
         var offset = (long)registerOffset * 2;
         if (offset >= block.Length) return "";
         var available = (int)Math.Min(length, block.Length - offset);
@@ -137,6 +140,9 @@ public static class RegisterValueCodec
     public static byte[] EncodeString(string value, int length)
     {
         if (length <= 0) return [];
+        if (length > ProtocolLimits.MaxModbusStringBytes)
+            throw new ArgumentOutOfRangeException(nameof(length), length,
+                $"Modbus 字符串长度须为 1～{ProtocolLimits.MaxModbusStringBytes} 字节");
         var payload = new List<byte>(length);
         Span<byte> buffer = stackalloc byte[4];
         foreach (var rune in value.EnumerateRunes())

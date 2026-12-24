@@ -31,7 +31,8 @@ public sealed record GatewayConfiguration(string Revision, IReadOnlyList<Gateway
 public sealed record GatewayTelemetry(int Version, Guid StreamId, long Sequence, int DeviceId, string ConfigurationRevision,
     long CreatedTs, IReadOnlyList<TagValue> Values);
 public sealed record GatewayAcknowledgement(Guid StreamId, long Sequence);
-public sealed record GatewayCommand(Guid Id, int DeviceId, int TagId, double Value, string ConfigurationRevision, long CreatedTs, long ExpiresTs, string? Text = null);
+public sealed record GatewayCommand(Guid Id, int DeviceId, int TagId, double Value, string ConfigurationRevision, long CreatedTs, long ExpiresTs,
+    string? Text = null, string? CorrelationId = null);
 public enum GatewayCommandOutcome { Confirmed, Failed, NotSent, Unknown }
 public sealed record GatewayCommandResult(GatewayCommandOutcome Outcome, string Message, double? ReadBack = null, string? ReadBackText = null);
 public sealed record GatewayHello(int Version, Guid InstanceId, Guid StreamId, string AgentVersion, IReadOnlyList<string>? Capabilities = null);
@@ -150,4 +151,5 @@ public sealed record GatewayCommandReceipt(Guid CommandId, Guid StreamId, [prope
 { public override string ToString() => $"GatewayCommandReceipt {{ CommandId = {CommandId}, Outcome = {Result.Outcome} }}"; }
 public sealed record GatewayCommandReceiptAcknowledgement(Guid CommandId);
 public sealed record GatewayCommandStatus(Guid Id, int GatewayId, int DeviceId, int TagId, double Value, string State,
-    long CreatedTs, long ExpiresTs, GatewayCommandResult? Result, long? CompletedTs);
+    long CreatedTs, long ExpiresTs, GatewayCommandResult? Result, long? CompletedTs,
+    string? ErrorCode = null, string? CorrelationId = null);

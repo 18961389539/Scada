@@ -1,0 +1,67 @@
+{
+  "family": "dnp3",
+  "note": "DNP3 链路帧 CRC、最小帧、截断与粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "Dnp3",
+      "family": "dnp3",
+      "parser": "Scada.Protocols.Dnp3.Dnp3Codec",
+      "samples": [
+        {
+          "id": "dnp3-normal-link-frame",
+          "category": "normal",
+          "description": "49 字节标准 DNP3 链路帧",
+          "hex": "05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+          "expect": {
+            "ok": true,
+            "frames": 1
+          },
+          "kind": "dnp3-link"
+        },
+        {
+          "id": "dnp3-abnormal-crc",
+          "category": "abnormal",
+          "description": "数据块单字节翻转，CRC 校验失败",
+          "hex": "05 64 26 44 01 00 03 00 45 AB 3F C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+          "expect": {
+            "ok": false,
+            "code": "CrcMismatch"
+          },
+          "kind": "dnp3-link"
+        },
+        {
+          "id": "dnp3-boundary-minimal-frame",
+          "category": "boundary",
+          "description": "最小 10 字节链路帧（用户数据 0）",
+          "hex": "05 64 05 44 01 00 03 00 97 C9",
+          "expect": {
+            "ok": true,
+            "frames": 1
+          },
+          "kind": "dnp3-link"
+        },
+        {
+          "id": "dnp3-truncated-frame",
+          "category": "truncated",
+          "description": "帧头 CRC 尚未凑齐的 8 字节截断帧",
+          "hex": "05 64 26 44 01 00 03 00",
+          "expect": {
+            "ok": true,
+            "frames": 0
+          },
+          "kind": "dnp3-link"
+        },
+        {
+          "id": "dnp3-sticky-two-frames",
+          "category": "sticky",
+          "description": "两个完整链路帧粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9 05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+          "kind": "dnp3-sticky"
+        }
+      ]
+    }
+  ]
+}

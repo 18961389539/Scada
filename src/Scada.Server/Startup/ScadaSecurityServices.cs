@@ -56,6 +56,7 @@ internal static class ScadaSecurityServices
         builder.Services.AddSingleton<JwtTokenService>();
         builder.Services.AddSingleton<TokenUserCache>();
         builder.Services.AddSingleton<RevokedSessionStore>(_ => new RevokedSessionStore());
+        builder.Services.AddSingleton<RefreshTokenStore>();
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(options =>
             {

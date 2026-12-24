@@ -38,6 +38,11 @@ public sealed partial record FinsAddress(FinsArea Area, int Word, int? Bit)
     public static bool TryParse(string text, out FinsAddress address, out string? error)
     {
         address = null!; error = null;
+        if (text.Length > ProtocolLimits.MaxVendorAddressLength)
+        {
+            error = $"FINS 地址长度不能超过 {ProtocolLimits.MaxVendorAddressLength} 个字符";
+            return false;
+        }
         var m = Pattern().Match(text.Trim());
         if (!m.Success || !Areas.TryGetValue(m.Groups[1].Value, out var area)) { error = "FINS 地址格式应为 区域+字地址[.位]，区域：CIO/W/H/A/D(DM)/T(TIM)/CNT"; return false; }
         var word = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);

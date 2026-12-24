@@ -51,7 +51,8 @@ public enum ReleaseStatus
 public sealed record MomentaryReleaseResult(
     bool Success, string Message, ReleaseStatus Status, Guid LeaseId, int TagId, int? LeaseTagId = null,
     double? ReadBack = null, GatewayCommandOutcome? Outcome = null, Guid? CommandId = null,
-    MomentaryLeasePersistenceState? PersistenceState = null, string? PersistenceError = null);
+    MomentaryLeasePersistenceState? PersistenceState = null, string? PersistenceError = null,
+    string? ErrorCode = null, string? CorrelationId = null);
 
 public sealed record MomentaryReleaseBeforeDeleteResult(bool Success, string? Error, IReadOnlyList<int> FailedTagIds)
 {
@@ -159,7 +160,10 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
     {
         var lease = NewLease(tagId, releaseValue, actor, source, kind, requestId);
         if (!TryRegisterLease(lease, out var duplicateId))
-            return new(new(false, duplicateId ? "该命令编号已使用，请重新发起" : "该测点已由另一次点动保持，请先释放", Outcome: GatewayCommandOutcome.NotSent));
+            return new(new(false, duplicateId ? "该命令编号已使用，请重新发起" : "该测点已由另一次点动保持，请先释放",
+                Outcome: GatewayCommandOutcome.NotSent,
+                ErrorCode: duplicateId ? "control.momentary.command_id_used" : "control.momentary.tag_busy",
+                CorrelationId: Scada.Core.Security.CorrelationContext.Current));
         PublishOpenSnapshot();
         var persisted = await PersistNewAsync(lease, ct);
         if (!persisted.Success)
@@ -168,9 +172,11 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
             PublishOpenSnapshot();
             // 租约创建失败：绝不发送按下命令。旧行占用与运行库写入失败分别给出明确原因，并区分设备结果与持久化结果。
             if (persisted.Leftover)
-                return new(new(false, "该测点存在未释放的旧点动租约，请先确认现场并完成释放", Outcome: GatewayCommandOutcome.NotSent),
+                return new(new(false, "该测点存在未释放的旧点动租约，请先确认现场并完成释放", Outcome: GatewayCommandOutcome.NotSent,
+                        ErrorCode: "control.momentary.lease_leftover", CorrelationId: Scada.Core.Security.CorrelationContext.Current),
                     PersistenceError: "该测点存在未释放的旧点动租约");
-            return new(new(false, $"点动租约创建失败，未发送按下命令：{persisted.Error}", Outcome: GatewayCommandOutcome.NotSent),
+            return new(new(false, $"点动租约创建失败，未发送按下命令：{persisted.Error}", Outcome: GatewayCommandOutcome.NotSent,
+                    ErrorCode: "control.momentary.persistence_failed", CorrelationId: Scada.Core.Security.CorrelationContext.Current),
                 PersistenceState: MomentaryLeasePersistenceState.SyncFailed, PersistenceError: persisted.Error);
         }
 
@@ -345,7 +351,8 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
                 RemoveLease(compensation);
                 lock (_recoveryGate) { if (!_recoveryPending.Any(x => x.Id == compensation.Id)) _recoveryPending.Add(compensation); }
                 PublishOpenSnapshot();
-                return new(false, WithReleaseRetryHint("迟到按下响应的补写释放暂未落盘"), Outcome: GatewayCommandOutcome.Unknown);
+                return new(false, WithReleaseRetryHint("迟到按下响应的补写释放暂未落盘"), Outcome: GatewayCommandOutcome.Unknown,
+                    ErrorCode: "control.release.unknown", CorrelationId: Scada.Core.Security.CorrelationContext.Current);
             }
             var released = await ReleaseClaimedOrWaitAsync(compensation, reason, compensation.Actor, ReleaseStatus.AlreadyReleased);
             PublishOpenSnapshot();
@@ -415,7 +422,8 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
     public async Task<MomentaryReleaseResult> ReleaseAsync(Guid leaseId, int tagId, ControlActor actor, CancellationToken ct)
     {
         if (leaseId == Guid.Empty)
-            return new(false, "点动释放缺少租约编号", ReleaseStatus.LeaseMismatch, leaseId, tagId);
+            return new(false, "点动释放缺少租约编号", ReleaseStatus.LeaseMismatch, leaseId, tagId,
+                ErrorCode: "control.momentary.lease_missing", CorrelationId: Scada.Core.Security.CorrelationContext.Current);
         if (!_leasesById.TryGetValue(leaseId, out var lease))
         {
             if (FindRecoveryPending(leaseId) is { } pending)
@@ -459,13 +467,17 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
         {
             var shared = await inProgress;
             return WithPersistence(leaseId, shared.Success
-                ? new(true, shared.Message, ReleaseStatus.Released, leaseId, tagId, lease.TagId, shared.ReadBack, shared.Outcome, shared.CommandId)
-                : new(false, shared.Message, ReleaseStatus.ReleaseFailed, leaseId, tagId, lease.TagId, shared.ReadBack, shared.Outcome, shared.CommandId));
+                ? new(true, shared.Message, ReleaseStatus.Released, leaseId, tagId, lease.TagId, shared.ReadBack, shared.Outcome, shared.CommandId,
+                    ErrorCode: shared.ErrorCode, CorrelationId: shared.CorrelationId)
+                : new(false, shared.Message, ReleaseStatus.ReleaseFailed, leaseId, tagId, lease.TagId, shared.ReadBack, shared.Outcome, shared.CommandId,
+                    ErrorCode: shared.ErrorCode, CorrelationId: shared.CorrelationId));
         }
         var result = await ReleaseLeaseCoreAsync(lease, "操作人释放", actor, ReleaseStatus.AlreadyReleased);
         return WithPersistence(leaseId, result.Success
-            ? new(true, result.Message, ReleaseStatus.Released, leaseId, tagId, lease.TagId, result.ReadBack, result.Outcome, result.CommandId)
-            : new(false, result.Message, ReleaseStatus.ReleaseFailed, leaseId, tagId, lease.TagId, result.ReadBack, result.Outcome, result.CommandId));
+            ? new(true, result.Message, ReleaseStatus.Released, leaseId, tagId, lease.TagId, result.ReadBack, result.Outcome, result.CommandId,
+                ErrorCode: result.ErrorCode, CorrelationId: result.CorrelationId)
+            : new(false, result.Message, ReleaseStatus.ReleaseFailed, leaseId, tagId, lease.TagId, result.ReadBack, result.Outcome, result.CommandId,
+                ErrorCode: result.ErrorCode, CorrelationId: result.CorrelationId));
     }
 
     // 无租约的强制释放：与按租约编号匹配的普通释放完全分离，必须显式提供原因并写入操作审计。
@@ -473,7 +485,8 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
     public async Task<MomentaryReleaseResult> ForceReleaseAsync(int tagId, ControlActor actor, string reason, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(reason))
-            return new(false, "强制释放必须填写原因", ReleaseStatus.ReleaseFailed, Guid.Empty, tagId);
+            return new(false, "强制释放必须填写原因", ReleaseStatus.ReleaseFailed, Guid.Empty, tagId,
+                ErrorCode: "control.momentary.reason_required", CorrelationId: Scada.Core.Security.CorrelationContext.Current);
         if (!_leases.TryGetValue(tagId, out var lease))
         {
             var none = new MomentaryReleaseResult(true, "当前没有保持中的点动", ReleaseStatus.AlreadyReleased, Guid.Empty, tagId);
@@ -511,8 +524,10 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
 
         var released = await ReleaseLeaseCoreAsync(lease, $"无租约强制释放：{reason}", actor, ReleaseStatus.AlreadyReleased);
         var mapped = WithPersistence(lease.Id, released.Success
-            ? new MomentaryReleaseResult(true, released.Message, ReleaseStatus.Released, lease.Id, tagId, lease.TagId, released.ReadBack, released.Outcome, released.CommandId)
-            : new MomentaryReleaseResult(false, released.Message, ReleaseStatus.ReleaseFailed, lease.Id, tagId, lease.TagId, released.ReadBack, released.Outcome, released.CommandId));
+            ? new MomentaryReleaseResult(true, released.Message, ReleaseStatus.Released, lease.Id, tagId, lease.TagId, released.ReadBack, released.Outcome, released.CommandId,
+                ErrorCode: released.ErrorCode, CorrelationId: released.CorrelationId)
+            : new MomentaryReleaseResult(false, released.Message, ReleaseStatus.ReleaseFailed, lease.Id, tagId, lease.TagId, released.ReadBack, released.Outcome, released.CommandId,
+                ErrorCode: released.ErrorCode, CorrelationId: released.CorrelationId));
         await AuditForceAsync(tagId, actor, reason, mapped, lease.Id);
         return mapped;
     }
@@ -628,7 +643,8 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
         var message = $"租约 {leaseId} 属于测点 #{leaseTagId}，与请求测点 #{tagId} 不一致，已拒绝释放";
         _logger.LogWarning("点动释放请求被拒绝：租约 {LeaseId} 属于测点 #{LeaseTagId}，与请求测点 #{TagId} 不一致（操作者 {UserName}）", leaseId, leaseTagId, tagId, actor.UserName);
         await AuditAsync("点动释放被拒绝（租约与测点不一致）", tagId, actor, "拒绝：" + message, "租约编号与测点不匹配", leaseId, leaseTagId, ReleaseStatus.LeaseMismatch);
-        return new(false, message, ReleaseStatus.LeaseMismatch, leaseId, tagId, leaseTagId);
+        return new(false, message, ReleaseStatus.LeaseMismatch, leaseId, tagId, leaseTagId,
+            ErrorCode: "control.momentary.lease_mismatch", CorrelationId: Scada.Core.Security.CorrelationContext.Current);
     }
 
     private Task AuditForceAsync(int tagId, ControlActor actor, string reason, MomentaryReleaseResult result, Guid? leaseId) =>
@@ -647,6 +663,7 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
                 Result = result.Length > 1000 ? result[..1000] : result,
                 TargetType = "Control", TargetId = tagId.ToString(CultureInfo.InvariantCulture),
                 Source = source.Length > 100 ? source[..100] : source, Reason = reason, CommandId = leaseId?.ToString(),
+                CorrelationId = Scada.Core.Security.CorrelationContext.Current,
                 Details = JsonSerializer.Serialize(new { origin = "MomentaryRelease", action, leaseId, leaseTagId, requestTagId = tagId, releaseStatus = status?.ToString(), reason }, AuditJson)
             });
             await db.SaveChangesAsync(CancellationToken.None);
@@ -1334,7 +1351,10 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
         if (existing is not null)
         {
             var shared = await existing;
-            return shared.Success ? new(true, "点动已释放") : shared;
+            return shared.Success
+                ? new(true, "点动已释放", shared.ReadBack, shared.Outcome, shared.CommandId,
+                    ErrorCode: shared.ErrorCode, CorrelationId: shared.CorrelationId)
+                : shared;
         }
         return await ReleaseLeaseCoreAsync(lease, reason, actor, endStatus, kind, dueTs);
     }
@@ -1492,7 +1512,7 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
     // 每次真实下发都使用新的释放命令号：同号重放会被本机账本/网关去重为上次结果，无法完成“持续重试”。
     private async Task<ControlSubmissionResult> ExecuteReleaseAsync(Lease lease, string reason, CancellationToken ct)
     {
-        ControlSubmissionResult result = new(false, "未执行释放", Outcome: GatewayCommandOutcome.NotSent);
+        ControlSubmissionResult result = new(false, "未执行释放", Outcome: GatewayCommandOutcome.NotSent, ErrorCode: "control.release.not_sent");
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             lease.ReleaseId = Guid.NewGuid();
@@ -1503,7 +1523,11 @@ public sealed class MomentaryControlService : BackgroundService, IHealthContribu
                 result = await _commands.SubmitMomentaryReleaseAsync(lease.TagId, lease.ReleaseValue, lease.Actor,
                     $"{lease.Source}（{reason}）", lease.ReleaseId, timeout.Token, lease.Target).WaitAsync(timeout.Token);
             }
-            catch (Exception ex) { result = new(false, ex.Message, Outcome: GatewayCommandOutcome.Unknown); }
+            catch (Exception ex)
+            {
+                result = new(false, ex.Message, Outcome: GatewayCommandOutcome.Unknown,
+                    ErrorCode: "control.release.exception", CorrelationId: Scada.Core.Security.CorrelationContext.Current);
+            }
             if (result.Success || result.Outcome is GatewayCommandOutcome.Unknown or GatewayCommandOutcome.Failed) break;
             if (result.Outcome != GatewayCommandOutcome.NotSent || attempt == 3) break;
             try { await Task.Delay(200, ct); } catch (OperationCanceledException) { break; }

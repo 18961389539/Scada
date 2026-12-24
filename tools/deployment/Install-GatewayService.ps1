@@ -6,10 +6,17 @@ param(
     [Parameter(Mandatory)][string] $IdentityFile,
     [ValidatePattern('^[A-Za-z][A-Za-z0-9_-]{0,79}$')][string] $ServiceName = 'ScadaGateway',
     [switch] $Start,
-    [switch] $AllowLoopbackHttp
+    [switch] $AllowLoopbackHttp,
+    [switch] $RequireSignature,
+    [string] $PublicKeyPath = ''
 )
 . (Join-Path $PSScriptRoot 'GatewayService.Common.ps1')
 Assert-GatewayWindows
+if ($RequireSignature) {
+    Test-ReleasePackage -PackagePath $ProgramPath -ExpectedProduct 'Scada.Gateway' `
+        -RequiredFiles @('Scada.Gateway.Host.exe', 'Scada.Gateway.Host.dll', 'Scada.Gateway.Host.runtimeconfig.json') `
+        -RequireSignature -PublicKeyPath $PublicKeyPath -RequireMetadata | Out-Null
+}
 $program = Get-GatewayDirectory $ProgramPath
 $data = Get-GatewayDirectory $DataPath
 Assert-GatewaySeparateDirectories $program $data

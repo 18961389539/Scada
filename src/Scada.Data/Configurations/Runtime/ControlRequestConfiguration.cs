@@ -18,5 +18,8 @@ public sealed class ControlRequestConfiguration : IEntityTypeConfiguration<Contr
         entity.Property(x => x.RequestedBy).HasMaxLength(100); entity.Property(x => x.DecidedBy).HasMaxLength(100);
         entity.Property(x => x.Comment).HasMaxLength(200); entity.Property(x => x.ResultMessage).HasMaxLength(500);
         entity.Property(x => x.Text).HasMaxLength(2000);
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
+        entity.Property(x => x.ErrorCode).HasMaxLength(64);
+        entity.HasIndex(x => x.CorrelationId);
     }
 }

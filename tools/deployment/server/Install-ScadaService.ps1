@@ -12,12 +12,19 @@ param(
   [string]$Version = (Get-Date -Format 'yyyyMMddHHmmss'),
   [string]$ServiceName = 'ScadaServer',
   [int]$Port = 5080,
-  [switch]$Start
+  [switch]$Start,
+  [switch]$RequireSignature,
+  [string]$PublicKeyPath = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ScadaService.Common.ps1')
 Assert-Admin
 if (-not (Test-Path (Join-Path $PublishPath 'Scada.Server.exe'))) { throw "$PublishPath 不是服务端发布目录（缺少 Scada.Server.exe）" }
+# 验签与逐文件哈希先于任何目录/服务变更；签名或清单不符时直接拒绝安装。
+$expectedVersion = if ($PSBoundParameters.ContainsKey('Version')) { $Version } else { '' }
+Test-ReleasePackage -PackagePath $PublishPath -ExpectedProduct 'Scada.Server' -ExpectedVersion $expectedVersion `
+  -RequiredFiles @('Scada.Server.exe', 'appsettings.json', 'wwwroot/index.html') `
+  -RequireSignature:$RequireSignature -PublicKeyPath $PublicKeyPath -RequireMetadata:$RequireSignature | Out-Null
 if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) { throw "服务 $ServiceName 已存在，请使用 Upgrade-ScadaService.ps1" }
 
 $release = Join-Path $InstallRoot "releases\$Version"

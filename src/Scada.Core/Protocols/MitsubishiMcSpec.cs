@@ -54,6 +54,11 @@ public sealed partial record McAddress(McDeviceKind Device, int Number, int? Bit
     public static bool TryParse(string text, out McAddress address, out string? error)
     {
         address = null!; error = null;
+        if (text.Length > ProtocolLimits.MaxVendorAddressLength)
+        {
+            error = $"MC 地址长度不能超过 {ProtocolLimits.MaxVendorAddressLength} 个字符";
+            return false;
+        }
         var m = Pattern().Match(text.Trim());
         if (!m.Success) { error = "MC 地址格式应为 软元件+编号，如 D100、D100.3、M10、X1F、ZR1000"; return false; }
         // 两字母前缀优先（SM/SD/ZR/TN…），否则回退为单字母（如 “DX” 不会被误判为 D）。

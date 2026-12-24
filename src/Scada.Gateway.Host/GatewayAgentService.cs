@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 
 namespace Scada.Gateway.Hosting;
 
@@ -273,6 +274,7 @@ public sealed class GatewayAgentService(GatewayAgentOptions options, GatewayAgen
     private async Task SendHeartbeatAsync(SessionScope scope, CancellationToken ct)
     {
         var spool = await store.StatusAsync(scope.Cts.Token);
+        ScadaMetrics.RecordGatewayBacklog(options.GatewayId, spool.PendingBatches, spool.PendingBytes);
         var uploadBudget = scope.Uploader?.GetBudgetStatus();
         var storage = await store.GetStorageReportAsync(options.Thresholds(), ct: scope.Cts.Token, uploadBudget: uploadBudget);
         GatewayHeartbeat heartbeat; string? revision;

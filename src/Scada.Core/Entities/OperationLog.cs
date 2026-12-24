@@ -19,6 +19,8 @@ public class OperationLog
     public string? Source { get; set; }
     public string? Reason { get; set; }
     public string? CommandId { get; set; }
+    // 请求级关联号：同一次控制/操作的意图、结果、网关回执与审计共享同一编号。
+    public string? CorrelationId { get; set; }
     // 控制审计事件阶段（Intent / Result / ApprovalRequest）：与 CommandId 组成幂等键，重复补偿不会写出第二条记录。
     public string? EventPhase { get; set; }
     // 由审计发件箱投递时记录发件箱行号：崩溃后重试不会写出两条一样的审计。

@@ -1,0 +1,76 @@
+{
+  "family": "inovance",
+  "note": "汇川软元件地址边界、截断与 Modbus 粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "Inovance",
+      "family": "inovance",
+      "parser": "Scada.Core.Protocols.InovanceAddress",
+      "samples": [
+        {
+          "id": "inovance-normal-h3u-d10",
+          "category": "normal",
+          "description": "汇川 H3U D10（UInt16）",
+          "dataType": "UInt16",
+          "kind": "inovance-address",
+          "input": "D10",
+          "expect": {
+            "ok": true
+          },
+          "writable": false,
+          "series": "H3U"
+        },
+        {
+          "id": "inovance-abnormal-d8512",
+          "category": "abnormal",
+          "description": "D8512 超出 H3U D 区上限 8511",
+          "dataType": "UInt16",
+          "kind": "inovance-address",
+          "input": "D8512",
+          "expect": {
+            "ok": false
+          },
+          "writable": false,
+          "series": "H3U"
+        },
+        {
+          "id": "inovance-boundary-d8511",
+          "category": "boundary",
+          "description": "H3U D 区最大地址 D8511",
+          "dataType": "UInt16",
+          "kind": "inovance-address",
+          "input": "D8511",
+          "expect": {
+            "ok": true
+          },
+          "writable": false,
+          "series": "H3U"
+        },
+        {
+          "id": "inovance-truncated-dot",
+          "category": "truncated",
+          "description": "D10. 缺少位号",
+          "dataType": "Bool",
+          "kind": "inovance-address",
+          "input": "D10.",
+          "expect": {
+            "ok": false
+          },
+          "writable": false,
+          "series": "H3U"
+        },
+        {
+          "id": "inovance-sticky-modbus-frames",
+          "category": "sticky",
+          "description": "汇川 TCP 所用两个 Modbus MBAP 请求粘包",
+          "expect": {
+            "frames": 2
+          },
+          "transport": "tcp",
+          "framesHex": "00 01 00 00 00 06 01 03 00 64 00 02 00 02 00 00 00 06 01 03 00 C8 00 02",
+          "kind": "modbus-sticky"
+        }
+      ]
+    }
+  ]
+}

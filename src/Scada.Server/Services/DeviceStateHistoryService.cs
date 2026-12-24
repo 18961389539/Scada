@@ -93,7 +93,7 @@ public sealed class DeviceStateHistoryService : BackgroundService, IDeviceStateC
 
     private static DeviceStateChange ToChange(DeviceStateTransition row) => new(
         row.DeviceId, row.DeviceName, row.Source, row.Trigger, row.Reason, row.PreviousState, row.CurrentState,
-        row.OccurredTs, row.Error, row.RecoveryAction, row.Operator, row.Id);
+        row.OccurredTs, row.Error, row.RecoveryAction, row.Operator, row.Id, row.CorrelationId);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -139,7 +139,8 @@ public sealed class DeviceStateHistoryService : BackgroundService, IDeviceStateC
                 OccurredTs = change.OccurredTs,
                 Error = TruncateNullable(change.Error, 1000),
                 RecoveryAction = TruncateNullable(change.RecoveryAction, 200),
-                Operator = Truncate(string.IsNullOrWhiteSpace(change.Operator) ? "system" : change.Operator, 100)
+                Operator = Truncate(string.IsNullOrWhiteSpace(change.Operator) ? "system" : change.Operator, 100),
+                CorrelationId = TruncateNullable(change.CorrelationId, 100)
             });
         }
         await db.SaveChangesAsync(ct);

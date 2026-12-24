@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 
 namespace Scada.Engine.Realtime;
 
@@ -150,6 +151,7 @@ public sealed class RealtimeBus : IRealtimeBus, IDisposable
             // 报警队列不合并、不挤掉已排队样本；拒收时既记通道总量也记到该订阅自身，供报警引擎与诊断区分。
             _alarm.MarkRejected();
             subscriber.MarkRejected();
+            ScadaMetrics.AlarmQueueRejected();
             RecordMissedEdge(value, now);
         }
         foreach (var subscriber in _history.Slots.Values)

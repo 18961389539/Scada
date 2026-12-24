@@ -115,8 +115,12 @@ internal static class ScadaServerServices
                 && x.DeviceOfflineDelayMs is >= 0 and <= 300000 && x.DeviceStateGraceMs is >= 1000 and <= 300000
                 && x.MaxInboxAttempts is >= 1 and <= 100 && x.InboxRetryBaseMs is >= 100 and <= 60000
                 && x.InboxRetryMaxMs >= x.InboxRetryBaseMs && x.InboxRetryMaxMs <= 3600000
-                && x.KeyRotationGraceSeconds is >= 60 and <= 7 * 86400,
-                "网关租约须为 15～120 秒，收件箱限额至少 1024 字节，命令期限须为 100～120000 毫秒；离线延时须为 0～300000 毫秒，状态宽限须为 1000～300000 毫秒；收件箱最大尝试次数须为 1～100，重试基数须为 100～60000 毫秒且不高于重试上限（不超过 3600000 毫秒）").ValidateOnStart();
+                && x.KeyRotationGraceSeconds is >= 60 and <= 7 * 86400
+                && x.MtlsMode is GatewayMtlsMode.Transition or GatewayMtlsMode.Strict
+                && x.CertExpiryWarnDays is >= 1 and <= 365 && x.CertRotationGraceSeconds is >= 60 and <= 30 * 86400
+                && x.RevocationVersion >= 0 && x.ProxyClientCertHeader.Length is <= 64,
+                "网关租约须为 15～120 秒，收件箱限额至少 1024 字节，命令期限须为 100～120000 毫秒；离线延时须为 0～300000 毫秒，状态宽限须为 1000～300000 毫秒；收件箱最大尝试次数须为 1～100，重试基数须为 100～60000 毫秒且不高于重试上限（不超过 3600000 毫秒）；mTLS 到期预警须为 1～365 天，证书轮换宽限须为 60～2592000 秒").ValidateOnStart();
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GatewaySettings>>().Value);
         builder.Services.AddSingleton<GatewayCenterService>();
         builder.Services.AddSingleton<Scada.Core.Acquisition.IGatewaySessionHealth>(sp => sp.GetRequiredService<GatewayCenterService>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayCenterService>());

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Scada.Core.Protocols;
 
 namespace Scada.Collector.Mqtt;
 
@@ -74,6 +75,8 @@ public sealed class SparkplugPayload
 
     public static SparkplugPayload Decode(ReadOnlySpan<byte> data)
     {
+        if (data.Length > ProtocolLimits.MaxSparkplugPayloadBytes)
+            throw new FormatException($"Sparkplug 载荷 {data.Length} 字节超过上限 {ProtocolLimits.MaxSparkplugPayloadBytes}");
         var payload = new SparkplugPayload();
         var r = new ProtoReader(data);
         while (r.Next(out var field, out var wire))

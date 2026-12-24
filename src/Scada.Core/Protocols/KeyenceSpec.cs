@@ -53,6 +53,7 @@ public sealed record KeyenceAddress(string Device, int Number, int? Bit, Keyence
         error = null;
         if (dataType == TagDataType.String) { error = "基恩士上位链路不支持字符串测点"; return false; }
         if (string.IsNullOrWhiteSpace(text)) { error = "基恩士地址不能为空"; return false; }
+        if (text.Length > ProtocolLimits.MaxVendorAddressLength) { error = $"基恩士地址长度不能超过 {ProtocolLimits.MaxVendorAddressLength} 个字符"; return false; }
         var raw = text.Trim().ToUpperInvariant();
         if (raw.Any(char.IsWhiteSpace)) { error = "基恩士地址不能包含空格"; return false; }
         string? device = null;

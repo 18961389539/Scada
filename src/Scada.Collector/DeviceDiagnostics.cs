@@ -3,6 +3,7 @@ using Scada.Core.Acquisition;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Models;
+using Scada.Core.Security;
 
 namespace Scada.Collector;
 
@@ -23,6 +24,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     private readonly Queue<double>[] _stageSamples = [new(), new(), new(), new()];
     private readonly Dictionary<int, (TagValue Value, double? Raw, long? LastGood)> _points = new();
     private long _eventId, _connectAttempts, _connectFailures, _pollAttempts, _pollSuccesses, _pollFailures, _degradedPolls;
+    private long _stateEventSequence;
     private long _commandsSucceeded, _commandsFailed, _commandsExpired, _commandsRejected;
     private long? _lastAttemptTs, _lastSuccessTs, _lastFailureTs, _nextRetryTs, _lastCommandTs;
     // 下标即 CollectorErrorKind；None 不计入任何分类。
@@ -299,7 +301,8 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     public DeviceStateChange? LastStateChange => _stateTracker.LastChange;
 
     private void RecordState(DeviceStateEvent evt, string trigger, string reason, string? error = null, string? recoveryAction = null, string? @operator = null) =>
-        _stateTracker.Apply(evt, trigger, reason, error, recoveryAction, @operator, ScadaTime.NowMs());
+        _stateTracker.Apply(evt, trigger, reason, error, recoveryAction, @operator, ScadaTime.NowMs(),
+            eventSequence: ++_stateEventSequence, correlationId: CorrelationContext.Current);
 
     private static string RetryAction(int retryMs) => retryMs > 0 ? $"自动重连（{retryMs} ms 后）" : "自动重连";
 
@@ -322,6 +325,9 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
             var quality = new CollectorQualityCounts(points.Count(x => x.Quality == TagQuality.Good), points.Count(x => x.Quality == TagQuality.Bad),
                 points.Count(x => x.Quality == TagQuality.Uncertain), points.Count(x => x.Quality == TagQuality.CommFailure), points.Count(x => x.Quality is null), points.Count(x => x.Stale));
             var durations = _samples.Select(x => x.DurationMs).Order().ToArray();
+            var windowP50 = Percentile(durations, .50);
+            var windowP95 = Percentile(durations, .95);
+            var windowP99 = Percentile(durations, .99);
             var errors = new CollectorErrorCounts(
                 _errorCounts[(int)CollectorErrorKind.Timeout], _errorCounts[(int)CollectorErrorKind.Connection],
                 _errorCounts[(int)CollectorErrorKind.Protocol], _errorCounts[(int)CollectorErrorKind.Authorization],
@@ -336,8 +342,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
                 _consecutiveFailures, _lastAttemptTs, _lastSuccessTs, _lastFailureTs, _nextRetryTs, _lastFailure,
                 _commandsSucceeded, _commandsFailed, _commandsExpired, _commandsRejected, _lastCommandTs,
                 _samples.LastOrDefault()?.DurationMs ?? 0, durations.Length == 0 ? 0 : durations.Average(), durations.LastOrDefault(),
-                durations.Length == 0 ? 0 : durations[(int)Math.Ceiling(durations.Length * .95) - 1], durations.Length,
-                errors, _lastErrorKind, stages);
+                windowP95, durations.Length, errors, _lastErrorKind, stages, windowP50, windowP99);
             IReadOnlyList<CollectorReadGroup> groups = device.Protocol == ProtocolType.OpcUa || Scada.Core.Protocols.ProtocolCatalog.IsTextAddress(device.Protocol)
                 ? plan.Tags.Chunk(100).Select((batch, i) => new CollectorReadGroup(i + 1, device.Protocol == ProtocolType.OpcUa ? "OpcNode" : "Address", null, null, batch.Length, "节点", batch.Select(x => x.Id).ToArray())).ToArray()
                 : plan.Blocks.Select((block, i) => new CollectorReadGroup(i + 1, block.Area.ToString(), device.Protocol == ProtocolType.SiemensS7 && block.Area == TagArea.DataBlock ? block.DbNumber : null,
@@ -365,9 +370,11 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     private static double P95(Queue<double> samples)
     {
         if (samples.Count == 0) return 0;
-        var sorted = samples.Order().ToArray();
-        return sorted[(int)Math.Ceiling(sorted.Length * .95) - 1];
+        return Percentile(samples.Order().ToArray(), .95);
     }
+
+    private static double Percentile(double[] sorted, double percentile) =>
+        sorted.Length == 0 ? 0 : sorted[Math.Clamp((int)Math.Ceiling(sorted.Length * percentile) - 1, 0, sorted.Length - 1)];
     private void Event(string level, string kind, string message, int? tagId = null, Guid? commandId = null)
     {
         _events.Enqueue(new(++_eventId, ScadaTime.NowMs(), level, kind, Trim(message)!, tagId, commandId));

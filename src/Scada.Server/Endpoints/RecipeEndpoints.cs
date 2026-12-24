@@ -279,7 +279,7 @@ public static class RecipeEndpoints
                 var grant = confirmations.Grant(ControlEndpoints.Actor(http).UserId, "recipe", id, RecipeFingerprint(template, recipe, version), RecipeService.Observation(check));
                 return Results.Ok(new { check.RecipeId, check.Version, check.DualApproval, ok = check.Ok, refusals = check.Refusals.ToList(), check.Parameters, check.LastDownload, staging = check.Staging, stagingApplyTagId = check.StagingApplyTagId, stagingApplyTagName = check.StagingApplyTagName, stagingApplyRefusals = check.StagingApplyRefusals ?? [], confirmationChallenge = grant.Challenge, confirmationExpiresTs = grant.ExpiresTs });
             }
-            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code); }
         }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
         group.MapPost("/{id:int}/download", async (int id, RecipeDownloadRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, RecipeService recipes, BatchConfirmationStore confirmations, CancellationToken ct) =>
         {
@@ -295,7 +295,7 @@ public static class RecipeEndpoints
                 var download = await recipes.RequestAsync(id, version.Version, ControlEndpoints.Actor(http), ct, consumed.Observation);
                 return Results.Ok(DownloadView(download));
             }
-            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code); }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
         group.MapGet("/downloads", async (int? recipeId, int? before, bool? attentionOnly, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken ct) =>
         {

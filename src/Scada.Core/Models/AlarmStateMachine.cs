@@ -34,14 +34,16 @@ public enum AlarmEngineMode
 }
 
 /// <summary>状态转换表的一行：范围（alarm/engine）、事件、起始状态、目标状态与效果说明。</summary>
-public sealed record AlarmTransitionRow(string Scope, AlarmLifecycleEvent Event, string From, string To, string Effect);
+public sealed record AlarmTransitionRow(string Scope, AlarmLifecycleEvent Event, string From, string To, string Effect,
+    bool Allowed = true, string? RejectCode = null);
 
 public sealed record AlarmStateDecision(
     bool Allowed,
     AlarmLifecycleState From,
     AlarmLifecycleState To,
     string Effect,
-    string? RejectReason = null)
+    string? RejectReason = null,
+    string? RejectCode = null)
 {
     public bool StateChanged => From != To;
 }
@@ -51,7 +53,8 @@ public sealed record AlarmModeDecision(
     AlarmEngineMode From,
     AlarmEngineMode To,
     string Effect,
-    string? RejectReason = null)
+    string? RejectReason = null,
+    string? RejectCode = null)
 {
     public bool StateChanged => From != To;
 }
@@ -69,12 +72,12 @@ public static class AlarmStateMachine
     [
         new("alarm", AlarmLifecycleEvent.Raise, "Normal", "Unack", "新建活动报警：写 raise 活动并外发（受暂挂/抑制/抖动标志约束）"),
         new("alarm", AlarmLifecycleEvent.Raise, "RtnUnack", "Unack", "上一段恢复未确认保留为独立历史，新建活动报警"),
-        new("alarm", AlarmLifecycleEvent.Raise, "Unack", "Unack", "重复触发：复用未结束事件，不重复建事件（边沿重放/主备接管保护）"),
-        new("alarm", AlarmLifecycleEvent.Raise, "Acked", "Acked", "重复触发：复用未结束事件，不重复建事件（边沿重放/主备接管保护）"),
+        new("alarm", AlarmLifecycleEvent.Raise, "Unack", "Unack", "重复触发：复用未结束事件，不重复建事件（边沿重放/主备接管保护）", false, AlreadyActiveCode),
+        new("alarm", AlarmLifecycleEvent.Raise, "Acked", "Acked", "重复触发：复用未结束事件，不重复建事件（边沿重放/主备接管保护）", false, AlreadyActiveCode),
         new("alarm", AlarmLifecycleEvent.Recover, "Unack", "RtnUnack", "写 EndTs/EndReason，解除洪水抑制，写 recover 活动；保持未确认"),
         new("alarm", AlarmLifecycleEvent.Recover, "Acked", "Normal", "写 EndTs/EndReason，解除洪水抑制，写 recover 活动；已确认过直接正常"),
-        new("alarm", AlarmLifecycleEvent.Recover, "RtnUnack", "RtnUnack", "无活动报警：幂等忽略"),
-        new("alarm", AlarmLifecycleEvent.Recover, "Normal", "Normal", "无活动报警：幂等忽略"),
+        new("alarm", AlarmLifecycleEvent.Recover, "RtnUnack", "RtnUnack", "无活动报警：幂等忽略", false, "alarm.not_active"),
+        new("alarm", AlarmLifecycleEvent.Recover, "Normal", "Normal", "无活动报警：幂等忽略", false, "alarm.not_active"),
         new("alarm", AlarmLifecycleEvent.Ack, "Unack", "Acked", "写首次确认人/时间，写 ack 活动并外发，停止声光"),
         new("alarm", AlarmLifecycleEvent.Ack, "RtnUnack", "Normal", "写首次确认人/时间，写 ack 活动并外发，关闭恢复未确认"),
         new("alarm", AlarmLifecycleEvent.Ack, "Acked", "Acked", "不改首次确认人/时间；有备注时追加 comment"),
@@ -97,10 +100,31 @@ public static class AlarmStateMachine
         new("alarm", AlarmLifecycleEvent.OutOfService, "Normal", "Normal", "规则停用：停止评估，不再产生新报警"),
         new("alarm", AlarmLifecycleEvent.ReturnToService, "任意", "不变", "规则恢复投运：下一拍按当前缓存重评，条件仍成立则新建报警"),
         new("engine", AlarmLifecycleEvent.EnterStandby, "Active", "Standby", "主机→备机：停止判定/写库/定时，排空唤醒队列，边沿游标追平，未结缺口交接管方"),
-        new("engine", AlarmLifecycleEvent.EnterStandby, "Standby", "Standby", "拒绝：已是备机"),
+        new("engine", AlarmLifecycleEvent.EnterStandby, "Standby", "Standby", "拒绝：已是备机", false, "alarm.engine.already_standby"),
         new("engine", AlarmLifecycleEvent.BecomeActive, "Standby", "Active", "备机→主机：恢复未结束报警与暂挂，关闭上一任未结缺口，缓存重评，游标定位最新不重放备机历史"),
-        new("engine", AlarmLifecycleEvent.BecomeActive, "Active", "Active", "拒绝：已是主机"),
+        new("engine", AlarmLifecycleEvent.BecomeActive, "Active", "Active", "拒绝：已是主机", false, "alarm.engine.already_active"),
         new("engine", AlarmLifecycleEvent.Restart, "任意", "按角色恢复", "进程重启：从运行库恢复未结束事件与任务，洪水抑制不跨重启保留，陈旧暂挂到期自动解除，复用未结束事件不重复 raise")
+    ];
+
+    public const string NameValue = "alarm";
+    public const string StaleEventCode = "alarm.stale_event";
+    public const string AlreadyActiveCode = "alarm.already_active";
+    public static IReadOnlyList<string> States { get; } = Enum.GetNames<AlarmLifecycleState>()
+        .Concat(Enum.GetNames<AlarmEngineMode>()).Distinct().ToList();
+    public static IReadOnlyList<string> Events { get; } = Enum.GetNames<AlarmLifecycleEvent>();
+    public static IReadOnlyList<StateMachineTransitionRow> Transitions => Table
+        .Select(row => new StateMachineTransitionRow(NameValue, row.Scope, row.Event.ToString(), row.From, row.To, row.Effect,
+            row.Allowed, row.RejectCode))
+        .ToList();
+    public static IReadOnlyList<StateMachineRejectReason> Rejects { get; } =
+    [
+        new(AlreadyActiveCode, "复用既有未结束事件，不重复创建"),
+        new(StaleEventCode, "乱序旧边沿已忽略，报警状态不回退"),
+        new("alarm.not_active", "无活动报警：幂等忽略"),
+        new("alarm.wrong_scope", "引擎事件不适用于单个报警生命周期"),
+        new("alarm.engine.already_standby", "已是备机"),
+        new("alarm.engine.already_active", "已是主机"),
+        new("alarm.unsupported_event", "不支持的角色事件")
     ];
 
     public static AlarmLifecycleState LifecycleOf(AlarmEvent alarm) => alarm.EndTs is null
@@ -114,13 +138,13 @@ public static class AlarmStateMachine
             case AlarmLifecycleEvent.Raise:
                 return from is AlarmLifecycleState.Normal or AlarmLifecycleState.RtnUnack
                     ? new(true, from, AlarmLifecycleState.Unack, "新建活动报警")
-                    : new(false, from, from, "复用既有未结束事件，不重复创建", "already-active");
+                    : new(false, from, from, "复用既有未结束事件，不重复创建", "already-active", "alarm.already_active");
             case AlarmLifecycleEvent.Recover:
                 return from switch
                 {
                     AlarmLifecycleState.Unack => new(true, from, AlarmLifecycleState.RtnUnack, "写 EndTs/EndReason，保持未确认（RTN 未确认）"),
                     AlarmLifecycleState.Acked => new(true, from, AlarmLifecycleState.Normal, "写 EndTs/EndReason，已确认直接正常"),
-                    _ => new(false, from, from, "无活动报警：幂等忽略", "not-active")
+                    _ => new(false, from, from, "无活动报警：幂等忽略", "not-active", "alarm.not_active")
                 };
             case AlarmLifecycleEvent.Ack:
                 return from switch
@@ -149,7 +173,7 @@ public static class AlarmStateMachine
             case AlarmLifecycleEvent.ReturnToService:
                 return new(true, from, from, "规则恢复投运：下一拍按当前缓存重评");
             default:
-                return new(false, from, from, "引擎事件不适用于单个报警生命周期", "wrong-scope");
+                return new(false, from, from, "引擎事件不适用于单个报警生命周期", "wrong-scope", "alarm.wrong_scope");
         }
     }
 
@@ -157,11 +181,11 @@ public static class AlarmStateMachine
     {
         AlarmLifecycleEvent.EnterStandby => from == AlarmEngineMode.Active
             ? new(true, from, AlarmEngineMode.Standby, "停止判定/写库/定时，排空唤醒队列，边沿游标追平")
-            : new(false, from, from, "拒绝：已是备机", "already-standby"),
+            : new(false, from, from, "拒绝：已是备机", "already-standby", "alarm.engine.already_standby"),
         AlarmLifecycleEvent.BecomeActive => from == AlarmEngineMode.Standby
             ? new(true, from, AlarmEngineMode.Active, "恢复未结束报警与暂挂，关闭上一任未结缺口，缓存重评，边沿游标定位最新")
-            : new(false, from, from, "拒绝：已是主机", "already-active"),
+            : new(false, from, from, "拒绝：已是主机", "already-active", "alarm.engine.already_active"),
         AlarmLifecycleEvent.Restart => new(true, from, from, "从运行库恢复未结束报警；洪水抑制不跨重启保留；陈旧暂挂到期自动解除"),
-        _ => new(false, from, from, "不支持的角色事件", "unsupported-event")
+        _ => new(false, from, from, "不支持的角色事件", "unsupported-event", "alarm.unsupported_event")
     };
 }

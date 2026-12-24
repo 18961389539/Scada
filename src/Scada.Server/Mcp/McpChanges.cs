@@ -59,6 +59,7 @@ public sealed class McpChangeService
         IServiceProvider services, string tool, JsonObject args, McpCallerIdentity caller,
         McpAuthorizationItem required, CancellationToken ct)
     {
+        McpToolTiers.AssertChangeEligible(tool);
         var plan = await McpChangePlanner.PlanAsync(services, tool, args, ct);
         var now = ScadaTime.NowMs();
         var ttlMs = Math.Clamp(_options.PreviewTtlSeconds, 1, 3600) * 1000L;
@@ -87,6 +88,7 @@ public sealed class McpChangeService
         IServiceProvider services, string tool, JsonObject args, string token, McpCallerIdentity caller,
         McpAuthorizationItem required, Func<ValueTask<CallToolResult>> invoke, CancellationToken ct)
     {
+        McpToolTiers.AssertChangeEligible(tool);
         if (!_tickets.TryGetValue(token, out var ticket))
             throw new McpToolException(McpErrorCodes.PreviewInvalid,
                 "Preview token is unknown, or its preview was already invalidated; preview the change again.");

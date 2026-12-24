@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Scada.Core.Observability;
 using Scada.Core.Scripting;
 
 namespace Scada.Engine.Calculations;
@@ -215,6 +216,10 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
 
     private async Task<CSharpScriptReply> ExecuteAsync(CSharpScriptRequest request, CancellationToken ct)
     {
+        using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Script,
+            request.Operation == "compile" ? "script.worker.compile" : "script.worker.run", ActivityKind.Client);
+        activity?.SetTag("scada.operation", request.Operation);
+        activity?.SetTag("scada.source_chars", request.Source?.Length ?? 0);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!Enabled) throw new CSharpScriptException("disabled", "C# 脚本已关闭。完成工作进程隔离评估后，再配置 Scada:CSharpScripts:Enabled。");
         // 与 Worker 使用同一组常量，避免"宿主少校验一项"这类漂移。
@@ -244,7 +249,11 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             if (request.Operation == "run" && slot.Source != cacheKey)
             {
                 var compiled = await ExchangeAsync(slot, new("", "compile", request.Source, LibrarySource: request.LibrarySource), _options.CompileTimeoutMs, lifetime.Token);
-                if (!compiled.Success) return compiled;
+                if (!compiled.Success)
+                {
+                    activity?.SetStatus(ActivityStatusCode.Error, compiled.Error);
+                    return compiled;
+                }
                 slot.Source = cacheKey; slot.OutputNames = compiled.OutputNames;
             }
             var reply = await ExchangeAsync(slot, request, request.Operation == "compile" ? _options.CompileTimeoutMs : _options.TimeoutMs, lifetime.Token);
@@ -253,11 +262,19 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
                 || reply.Outputs.Keys.Any(name => !slot.OutputNames.Contains(name, StringComparer.Ordinal))))
                 throw new CSharpScriptException("protocol", "脚本输出与已编译清单不一致。");
             slot.Executions++;
+            activity?.SetStatus(reply.Success ? ActivityStatusCode.Ok : ActivityStatusCode.Error, reply.Error);
             return reply;
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or UnauthorizedAccessException)
-        { Stop(slot); throw new CSharpScriptException("unavailable", "无法启动或隔离 C# 工作进程。请检查可执行文件权限和操作系统资源限制。"); }
-        catch { Stop(slot); throw; }
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            Stop(slot); throw new CSharpScriptException("unavailable", "无法启动或隔离 C# 工作进程。请检查可执行文件权限和操作系统资源限制。");
+        }
+        catch (Exception exception)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, exception.Message);
+            Stop(slot); throw;
+        }
         finally { _available.Enqueue(slot); _capacity.Release(); }
     }
 

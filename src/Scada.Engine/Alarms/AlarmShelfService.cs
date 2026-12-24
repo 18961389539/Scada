@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Scada.Core.Entities;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 
 namespace Scada.Engine.Alarms;
@@ -52,6 +53,8 @@ public sealed class AlarmShelfService
     public async Task<ShelveResult> ShelveAsync(int ruleId, int minutes, string? reason, string user, int maxMinutes, CancellationToken ct = default,
         Action<ConfigDbContext, AlarmShelve>? audit = null)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         if (string.IsNullOrWhiteSpace(reason)) return new(false, "暂挂必须填写原因");
         if (minutes < 1 || minutes > Math.Max(maxMinutes, 1)) return new(false, $"暂挂时长须在 1～{Math.Max(maxMinutes, 1)} 分钟之间");
         await EnsureLoadedAsync(ct);
@@ -77,7 +80,11 @@ public sealed class AlarmShelfService
                 // 状态表：Shelve 是正交修饰位，只标记 Shelved 并静默，不改变 Unack/Acked 基础状态。
                 if (!AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), AlarmLifecycleEvent.Shelve).Allowed) continue;
                 alarm.Shelved = true;
-                runtime.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "shelve", Note = $"暂挂 {minutes} 分钟：{shelve.Reason}" });
+                runtime.AlarmActivities.Add(new AlarmActivity
+                {
+                    AlarmEventId = alarm.Id, Ts = now, User = user, Action = "shelve", Note = $"暂挂 {minutes} 分钟：{shelve.Reason}",
+                    CorrelationId = correlationId
+                });
                 notify.Add(alarm);
             }
             await db.SaveChangesAsync(ct);
@@ -94,6 +101,8 @@ public sealed class AlarmShelfService
     public async Task<bool> UnshelveAsync(int ruleId, string? user, string note, CancellationToken ct = default,
         Action<ConfigDbContext, IReadOnlyList<AlarmShelve>>? audit = null, AlarmLifecycleEvent evt = AlarmLifecycleEvent.Unshelve)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         await EnsureLoadedAsync(ct);
         var notify = new List<AlarmEvent>();
         await _gate.WaitAsync(ct);
@@ -116,7 +125,11 @@ public sealed class AlarmShelfService
                 var decision = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), evt);
                 if (!decision.Allowed) continue;
                 alarm.Shelved = false;
-                runtime.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "unshelve", Note = note });
+                runtime.AlarmActivities.Add(new AlarmActivity
+                {
+                    AlarmEventId = alarm.Id, Ts = now, User = user, Action = "unshelve", Note = note,
+                    CorrelationId = correlationId
+                });
                 await AlarmEventOutboxWriter.AddAsync(runtime, alarm, "unshelve", now, ct);
                 notify.Add(alarm);
             }

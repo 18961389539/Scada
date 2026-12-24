@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
@@ -64,7 +66,14 @@ public sealed class McpIdempotency
     /// <summary>重启或跨实例后，从数据库读回首次结果的重放次数。</summary>
     public long ReplaysFromStore => Interlocked.Read(ref _replaysFromStore);
 
-    public async Task<T> RunAsync<T>(string tool, Guid? requestId, CancellationToken cancellationToken, Func<Task<T>> action)
+    /// <summary>请求参数指纹：同 tool + requestId 但参数不同必须拒绝，不能把旧结果当成新参数的成功结果重放。</summary>
+    public static string Fingerprint(object payload) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, McpEndpoints.Json))));
+
+    public Task<T> RunAsync<T>(string tool, Guid? requestId, CancellationToken cancellationToken, Func<Task<T>> action) =>
+        RunAsync(tool, requestId, null, cancellationToken, action);
+
+    public async Task<T> RunAsync<T>(string tool, Guid? requestId, string? requestFingerprint, CancellationToken cancellationToken, Func<Task<T>> action)
     {
         if (requestId is not { } id)
         {
@@ -78,15 +87,19 @@ public sealed class McpIdempotency
         await PruneStoreAsync(cancellationToken).ConfigureAwait(false);
 
         var key = tool + ":" + id.ToString("N");
-        var (slot, owner) = Claim(key);
+        var (slot, owner) = Claim(key, requestFingerprint);
         if (!owner)
         {
             Interlocked.Increment(ref _hits);
-            return await AwaitOwnerAsync<T>(slot, tool, id, cancellationToken).ConfigureAwait(false);
+            if (requestFingerprint is not null && slot.Fingerprint is not null
+                && !string.Equals(slot.Fingerprint, requestFingerprint, StringComparison.Ordinal))
+                throw new McpToolException(McpErrorCodes.InvalidArgument,
+                    "requestId was already used with different arguments. Use a new requestId for a different request.");
+            return await AwaitOwnerAsync<T>(slot, tool, id, requestFingerprint, cancellationToken).ConfigureAwait(false);
         }
         try
         {
-            var value = await ExecuteAsync(tool, id, cancellationToken, action).ConfigureAwait(false);
+            var value = await ExecuteAsync(tool, id, requestFingerprint, cancellationToken, action).ConfigureAwait(false);
             slot.Done.TrySetResult(value);
             return value;
         }
@@ -100,7 +113,7 @@ public sealed class McpIdempotency
     }
 
     // 同进程的后来者：先等本地执行者；它迟迟不结束时再读一次库，可能是另一实例已经完成的结果。
-    private async Task<T> AwaitOwnerAsync<T>(Slot slot, string tool, Guid id, CancellationToken cancellationToken)
+    private async Task<T> AwaitOwnerAsync<T>(Slot slot, string tool, Guid id, string? requestFingerprint, CancellationToken cancellationToken)
     {
         try
         {
@@ -109,27 +122,27 @@ public sealed class McpIdempotency
         }
         catch (TimeoutException)
         {
-            var stored = await TryReadCompletedAsync<T>(tool, id, cancellationToken).ConfigureAwait(false);
+            var stored = await TryReadCompletedAsync<T>(tool, id, requestFingerprint, cancellationToken).ConfigureAwait(false);
             if (stored.Found) return stored.Value;
             throw InProgress(tool);
         }
     }
 
-    private async Task<T> ExecuteAsync<T>(string tool, Guid id, CancellationToken cancellationToken, Func<Task<T>> action)
+    private async Task<T> ExecuteAsync<T>(string tool, Guid id, string? requestFingerprint, CancellationToken cancellationToken, Func<Task<T>> action)
     {
-        var stored = await TryReadCompletedAsync<T>(tool, id, cancellationToken).ConfigureAwait(false);
+        var stored = await TryReadCompletedAsync<T>(tool, id, requestFingerprint, cancellationToken).ConfigureAwait(false);
         if (stored.Found) return stored.Value;
 
         switch (await TryReserveAsync(tool, id, cancellationToken).ConfigureAwait(false))
         {
             case Reservation.Completed:
-                var replay = await TryReadCompletedAsync<T>(tool, id, cancellationToken).ConfigureAwait(false);
+                var replay = await TryReadCompletedAsync<T>(tool, id, requestFingerprint, cancellationToken).ConfigureAwait(false);
                 if (replay.Found) return replay.Value;
                 // 记录明确显示已完成，却读不出结果：状态不一致时宁可拒绝，也不重复执行一次带副作用的写操作。
                 throw new McpToolException(McpErrorCodes.DataIntegrity,
                     "The stored idempotent result is not readable. Use a new requestId instead of retrying this one.");
             case Reservation.Busy:
-                var polled = await PollCompletedAsync<T>(tool, id, cancellationToken).ConfigureAwait(false);
+                var polled = await PollCompletedAsync<T>(tool, id, requestFingerprint, cancellationToken).ConfigureAwait(false);
                 if (polled.Found) return polled.Value;
                 throw InProgress(tool);
         }
@@ -137,7 +150,7 @@ public sealed class McpIdempotency
         try
         {
             var value = await action().ConfigureAwait(false);
-            await TryCompleteAsync(tool, id, value).ConfigureAwait(false);
+            await TryCompleteAsync(tool, id, requestFingerprint, value).ConfigureAwait(false);
             return value;
         }
         catch
@@ -207,19 +220,21 @@ public sealed class McpIdempotency
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<Stored<T>> PollCompletedAsync<T>(string tool, Guid id, CancellationToken cancellationToken)
+    private async Task<Stored<T>> PollCompletedAsync<T>(string tool, Guid id, string? requestFingerprint, CancellationToken cancellationToken)
     {
         var deadline = ScadaTime.NowMs() + (long)_waitTimeout.TotalMilliseconds;
         while (ScadaTime.NowMs() < deadline)
         {
             await Task.Delay(100, cancellationToken).ConfigureAwait(false);
-            var stored = await TryReadCompletedAsync<T>(tool, id, cancellationToken).ConfigureAwait(false);
+            var stored = await TryReadCompletedAsync<T>(tool, id, requestFingerprint, cancellationToken).ConfigureAwait(false);
             if (stored.Found) return stored;
         }
         return Stored<T>.Missing;
     }
 
-    private async Task<Stored<T>> TryReadCompletedAsync<T>(string tool, Guid id, CancellationToken cancellationToken)
+    private sealed record StoredEnvelope<T>(string Fingerprint, T Result);
+
+    private async Task<Stored<T>> TryReadCompletedAsync<T>(string tool, Guid id, string? requestFingerprint, CancellationToken cancellationToken)
     {
         var record = await ReadAsync(tool, id, cancellationToken).ConfigureAwait(false);
         if (record is null || record.Status != McpIdempotencyStates.Completed) return Stored<T>.Missing;
@@ -230,10 +245,28 @@ public sealed class McpIdempotency
 
         try
         {
-            var value = JsonSerializer.Deserialize<T>(record.ResultJson, McpEndpoints.Json);
+            T? value;
+            if (requestFingerprint is not null)
+            {
+                var envelope = JsonSerializer.Deserialize<StoredEnvelope<T>>(record.ResultJson, McpEndpoints.Json);
+                if (envelope is null) return Stored<T>.Missing;
+                if (!string.Equals(envelope.Fingerprint, requestFingerprint, StringComparison.Ordinal))
+                    throw new McpToolException(McpErrorCodes.InvalidArgument,
+                        "requestId was already used with different arguments. Use a new requestId for a different request.");
+                value = envelope.Result;
+            }
+            else
+            {
+                value = JsonSerializer.Deserialize<T>(record.ResultJson, McpEndpoints.Json);
+            }
             if (value is null) return Stored<T>.Missing;
             Interlocked.Increment(ref _replaysFromStore);
             return new Stored<T>(true, value);
+        }
+        catch (JsonException) when (requestFingerprint is not null)
+        {
+            throw new McpToolException(McpErrorCodes.DataIntegrity,
+                "The stored idempotent result is not readable for this request. Use a new requestId instead of retrying this one.");
         }
         catch (JsonException ex)
         {
@@ -260,12 +293,14 @@ public sealed class McpIdempotency
     }
 
     // 结果落库不跟随请求取消：工具已经产生副作用，结果必须记下来，否则客户端断开就会丢失重放依据。
-    private async Task TryCompleteAsync<T>(string tool, Guid id, T value)
+    private async Task TryCompleteAsync<T>(string tool, Guid id, string? requestFingerprint, T value)
     {
         if (_factory is null) return;
         try
         {
-            var json = JsonSerializer.Serialize(value, McpEndpoints.Json);
+            var json = requestFingerprint is null
+                ? JsonSerializer.Serialize(value, McpEndpoints.Json)
+                : JsonSerializer.Serialize(new StoredEnvelope<T>(requestFingerprint, value), McpEndpoints.Json);
             var oversized = json.Length > MaxStoredResultChars;
             await using var db = await _factory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
             var record = await db.McpIdempotencyRecords
@@ -326,7 +361,7 @@ public sealed class McpIdempotency
             $"An earlier call of {tool} with this requestId is still running. Retry later; the stored result is returned once it completes.",
             true);
 
-    private (Slot Slot, bool Owner) Claim(string key)
+    private (Slot Slot, bool Owner) Claim(string key, string? fingerprint)
     {
         while (true)
         {
@@ -340,7 +375,7 @@ public sealed class McpIdempotency
                 }
                 return (existing, false);
             }
-            var candidate = new Slot(now);
+            var candidate = new Slot(now, fingerprint);
             if (_slots.TryAdd(key, candidate)) return (candidate, true);
         }
     }
@@ -357,9 +392,10 @@ public sealed class McpIdempotency
             _slots.TryRemove(pair);
     }
 
-    private sealed class Slot(long storedTs)
+    private sealed class Slot(long storedTs, string? fingerprint)
     {
         public long StoredTs { get; } = storedTs;
+        public string? Fingerprint { get; } = fingerprint;
         public TaskCompletionSource<object?> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         // 仍在执行中的条目不参与过期清理，否则同一个键可能被执行两次。
         public bool IsExpired(long now) => Done.Task.IsCompleted && now - StoredTs > TtlMinutes * 60_000L;

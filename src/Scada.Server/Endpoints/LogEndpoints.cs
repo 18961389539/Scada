@@ -13,6 +13,7 @@ public static class LogEndpoints
             string? from,
             string? to,
             string? keyword,
+            string? traceId,
             int? page,
             int? pageSize,
             IDbContextFactory<ConfigDbContext> contextFactory, IDbContextFactory<RuntimeDbContext> runtimeFactory,
@@ -27,6 +28,12 @@ public static class LogEndpoints
             await using var runtime = await runtimeFactory.CreateDbContextAsync(cancellationToken);
             var query = runtime.OperationLogs.AsNoTracking()
                 .Where(x => x.Ts >= fromMs && x.Ts <= toMs);
+
+            if (!string.IsNullOrWhiteSpace(traceId))
+            {
+                var id = traceId.Trim();
+                query = query.Where(x => x.CorrelationId == id || (x.Details != null && x.Details.Contains(id)));
+            }
 
             if (!string.IsNullOrWhiteSpace(keyword))
             {

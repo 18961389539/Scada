@@ -309,6 +309,6 @@
 
 ## 需要单独展开的段落
 
-- `Scada:Telemetry`（`TelemetryOptions`）：OTLP 端点、采样比例、EF Core 埋点开关。
+- `Scada:Telemetry`（`TelemetryOptions`）：OTLP 端点、服务名、采样比例、EF Core 埋点开关；服务端与网关宿主共用（网关兼容旧 `Telemetry:*` 键）。
 - `Scada:BackupTargets`（数组）：异地备份目标，`Type` 为 `Directory` 或 `S3`。
 - `Scada:Ai`、`Mcp`、`External:*`、`Ha`、`Jwt`：各有独立段落与校验，见 `appsettings.json`。

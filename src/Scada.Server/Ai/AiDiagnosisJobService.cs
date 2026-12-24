@@ -78,9 +78,16 @@ public sealed class AiDiagnosisJobService(
         AccessGrant[] grants, CancellationToken ct)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        FileStream? keyLock = null;
         try
         {
             EnsureLoadedCore();
+            if (!string.IsNullOrEmpty(idempotencyKey))
+            {
+                keyLock = await AcquireIdempotencyLockAsync(ownerKey, idempotencyKey, ct).ConfigureAwait(false);
+                // 另一个服务实例可能刚写完同键任务：持跨进程锁后重新扫描任务目录，避免并发重复建任务。
+                ReloadJobsCore();
+            }
             var fingerprint = Fingerprint(spec);
             if (!string.IsNullOrEmpty(idempotencyKey))
             {
@@ -147,7 +154,59 @@ public sealed class AiDiagnosisJobService(
         }
         finally
         {
+            keyLock?.Dispose();
             _gate.Release();
+        }
+    }
+
+    private async Task<FileStream> AcquireIdempotencyLockAsync(string ownerKey, string key, CancellationToken ct)
+    {
+        var directory = Path.Combine(Path.GetDirectoryName(JobsRoot)!, "locks");
+        Directory.CreateDirectory(directory);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(ownerKey + "\n" + key)))[..32];
+        var path = Path.Combine(directory, hash + ".lock");
+        var deadline = Environment.TickCount64 + 15_000;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (Environment.TickCount64 < deadline)
+            {
+                await Task.Delay(25, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    // 持锁后的增量加载：只合并磁盘上新增的任务文件，不重新入队别的实例正在执行的任务。
+    private void ReloadJobsCore()
+    {
+        try
+        {
+            if (!Directory.Exists(JobsRoot)) return;
+            foreach (var file in Directory.EnumerateFiles(JobsRoot, "*.json").OrderBy(x => x, StringComparer.Ordinal))
+            {
+                var id = Path.GetFileNameWithoutExtension(file);
+                if (_jobs.ContainsKey(id)) continue;
+                try
+                {
+                    var job = JsonSerializer.Deserialize<AiDiagnosisJobRecord>(File.ReadAllText(file), FileJson);
+                    if (job is null || string.IsNullOrWhiteSpace(job.Id) || job.Spec is null) continue;
+                    if (string.IsNullOrWhiteSpace(job.TraceId)) job.TraceId = NewTraceId();
+                    _jobs[job.Id] = job;
+                    if (!string.IsNullOrEmpty(job.IdempotencyKey) && !string.IsNullOrWhiteSpace(job.OwnerKey))
+                        _idempotency[(job.OwnerKey, job.IdempotencyKey)] = job.Id;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "诊断任务文件 {File} 读取失败，已跳过", file);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "诊断任务目录重新加载失败：{Root}", JobsRoot);
         }
     }
 

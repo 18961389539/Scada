@@ -48,15 +48,31 @@ if (quarantineAction is not null)
     catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException)
     { Console.Error.WriteLine($"隔离记录处理失败：{ex.Message}"); return 1; }
 }
+var certificates = new GatewayClientCertificateSource(options);
+try
+{
+    certificates.Load(required: true);
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or InvalidOperationException)
+{
+    Console.Error.WriteLine($"网关客户端证书无效：{ex.Message}"); certificates.Dispose(); return 1;
+}
 if (validateOnly)
 {
-    Console.WriteLine($"网关配置校验通过：编号 {options.GatewayId}，服务 {options.ServiceName}；未启动采集。"); return 0;
+    var status = certificates.Status;
+    Console.WriteLine(status is null
+        ? $"网关配置校验通过：编号 {options.GatewayId}，服务 {options.ServiceName}；未启动采集。"
+        : $"网关配置校验通过：编号 {options.GatewayId}，服务 {options.ServiceName}，客户端证书 {status.Thumbprint}（有效期至 {status.NotAfter:yyyy-MM-dd}）；未启动采集。");
+    certificates.Dispose(); return 0;
 }
-if (upgradeCheck) return GatewayUpgradeCheck.Run(options);
+if (upgradeCheck) { certificates.Dispose(); return GatewayUpgradeCheck.Run(options); }
 Directory.CreateDirectory(options.DataRoot);
+builder.AddGatewayTelemetry();
 builder.Services.AddWindowsService(x => x.ServiceName = options.ServiceName);
 builder.Services.Configure<HostOptions>(x => x.ShutdownTimeout = TimeSpan.FromSeconds(30));
 builder.Services.AddSingleton(options);
+builder.Services.AddSingleton(certificates);
+if (certificates.Enabled) builder.Services.AddHostedService<GatewayCertificateMonitorService>();
 var protection = builder.Services.AddDataProtection().SetApplicationName("Scada.Gateway")
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataRoot, "keys")));
 if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
@@ -68,6 +84,7 @@ builder.Services.AddSingleton<GatewayCommandRunner>();
 builder.Services.AddSingleton<GatewayEngineeringRunner>();
 builder.Services.AddHostedService<GatewayAgentService>();
 var host = builder.Build();
+host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(certificates.Dispose);
 var hostLifetime = host.Services.GetRequiredService<IHostLifetime>();
 using var stopRegistration = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() =>
 {

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,7 +8,9 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
+using Scada.Core.Security;
 
 namespace Scada.Engine.History;
 
@@ -553,7 +556,8 @@ public sealed class HistoryWriterService : BackgroundService
                     await SpillSnapshotAsync(values, snapshot, cancellationToken);
                     return;
                 }
-                await _store.WriteRawAsync(values, cancellationToken);
+                await RunDbOperationAsync(DatabaseMetrics.HistoryWrite, "history.write",
+                    token => _store.WriteRawAsync(values, token), values.Length, cancellationToken);
                 MarkStored(values, TagDiagnosticsArchiveStatus.Stored);
                 Interlocked.Add(ref _storedToDb, values.Length);
                 OnDbWriteSucceeded(now);
@@ -573,7 +577,7 @@ public sealed class HistoryWriterService : BackgroundService
         // 数据库不可用（或仍在退避）：把当前批次落到磁盘暂存，内存腾空继续接新数据。
         try
         {
-            await _spool.AppendAsync(values, cancellationToken, recordDrop: false);
+            await RunSpoolOperationAsync(values, cancellationToken);
             MarkStored(values, TagDiagnosticsArchiveStatus.Spooled);
             _outageFailures = 0;
             _outageRetryAtMs = 0;
@@ -596,7 +600,7 @@ public sealed class HistoryWriterService : BackgroundService
     {
         try
         {
-            await _spool.AppendAsync(values, cancellationToken, recordDrop: false);
+            await RunSpoolOperationAsync(values, cancellationToken);
             MarkStored(values, TagDiagnosticsArchiveStatus.Spooled);
             _outageFailures = 0;
             _outageRetryAtMs = 0;
@@ -617,6 +621,7 @@ public sealed class HistoryWriterService : BackgroundService
     private void OnDbFailure(long now, Exception ex, int count)
     {
         Interlocked.Increment(ref _dbWriteFailures);
+        ScadaMetrics.HistoryWriteFailed();
         if (_dbOutageEventId is null) _dbOutageEventId = NextEventId("db-failure", now);
         _dbFailures = Math.Min(_dbFailures + 1, 30);
         _dbRetryAtMs = now + BackoffMs(_dbFailures);
@@ -639,6 +644,7 @@ public sealed class HistoryWriterService : BackgroundService
     private void OnOutageFailure(long now, Exception spoolException, int count)
     {
         Interlocked.Increment(ref _spoolWriteFailures);
+        ScadaMetrics.HistoryWriteFailed();
         if (_dbOutageEventId is null)
         {
             _dbOutageEventId = NextEventId("db-failure", now);
@@ -724,18 +730,52 @@ public sealed class HistoryWriterService : BackgroundService
     {
         await _spool.DrainBatchesAsync(async batch =>
         {
-            _spool.PhaseHook?.Invoke(HistorySpool.PhaseBeforeDbWrite);
-            if (_store is IHistoryBatchWriter batchWriter)
-                await batchWriter.WriteRawBatchAsync(batch.BatchId, batch.Values, cancellationToken);
-            else
-                await _store.WriteRawAsync(batch.Values, cancellationToken);
-            _spool.PhaseHook?.Invoke(HistorySpool.PhaseAfterDbWrite);
+            await RunDbOperationAsync(DatabaseMetrics.HistoryWrite, "history.recover.write", async token =>
+            {
+                _spool.PhaseHook?.Invoke(HistorySpool.PhaseBeforeDbWrite);
+                if (_store is IHistoryBatchWriter batchWriter)
+                    await batchWriter.WriteRawBatchAsync(batch.BatchId, batch.Values, token);
+                else
+                    await _store.WriteRawAsync(batch.Values, token);
+                _spool.PhaseHook?.Invoke(HistorySpool.PhaseAfterDbWrite);
+            }, batch.Values.Length, cancellationToken);
             MarkStored(batch.Values);
             Interlocked.Add(ref _storedToDb, batch.Values.Length);
         }, cancellationToken, _drainBudget);
         var remaining = _spool.PendingBytes > 0;
         if (remaining) Interlocked.Increment(ref _drainBudgetStops);
         return !remaining;
+    }
+
+    private async Task RunSpoolOperationAsync(HistoryValue[] values, CancellationToken cancellationToken) =>
+        await RunOperationAsync(DatabaseMetrics.HistorySpool, "history.spool",
+            token => _spool.AppendAsync(values, token, recordDrop: false), values.Length, cancellationToken);
+
+    private async Task RunDbOperationAsync(string operation, string activityName, Func<CancellationToken, Task> action,
+        int records, CancellationToken cancellationToken) =>
+        await RunOperationAsync(operation, activityName, action, records, cancellationToken);
+
+    private static async Task RunOperationAsync(string operation, string activityName, Func<CancellationToken, Task> action,
+        int records, CancellationToken cancellationToken)
+    {
+        using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.History, activityName, ActivityKind.Internal);
+        activity?.SetTag("db.system", "sqlite");
+        activity?.SetTag("scada.operation", operation);
+        activity?.SetTag("scada.history.records", records);
+        if (CorrelationContext.Current is { } correlation) activity?.SetTag("scada.correlation_id", correlation);
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await action(cancellationToken);
+            DatabaseMetrics.Record(operation, true, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            activity?.SetStatus(ActivityStatusCode.Ok);
+        }
+        catch (Exception ex)
+        {
+            DatabaseMetrics.Record(operation, false, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
     }
 
     public async Task RecoverSpoolAsync(CancellationToken cancellationToken)

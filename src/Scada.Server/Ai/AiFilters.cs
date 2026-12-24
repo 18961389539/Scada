@@ -2,13 +2,16 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Data;
 using Scada.Server.Auth;
 using Scada.Server.External;
 using Scada.Server.Endpoints;
+using Scada.Server.Mcp;
 using Scada.Server.Services;
 
 namespace Scada.Server.Ai;
@@ -192,32 +195,79 @@ public sealed class AiCostControlFilter(CostControlService cost) : IEndpointFilt
 }
 
 /// <summary>
-/// 审计：每次 AI 只读调用写一条操作日志，便于事后追溯「是谁、什么时候、用哪把密钥问了什么」。
-/// 与外部 REST 的审计区别在于 TargetType 独立标记为 AiApi，便于按来源筛选。
+/// 审计：每次 AI 只读调用写一条统一治理审计信封，与 MCP 共用 TraceId / 九项字段，
+/// 可在审计页面按 TraceId 聚合回放。TargetType 独立标记为 AiApi，便于按来源筛选。
+/// AI 调用固定为 analysis 分级且 fieldChanged=false：不允许跨站点读取，更不产生控制审批豁免。
 /// </summary>
-public sealed class AiAuditFilter(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory) : IEndpointFilter
+public sealed class AiAuditFilter(
+    IDbContextFactory<ConfigDbContext> factory,
+    IDbContextFactory<RuntimeDbContext> runtimeFactory,
+    IOptions<McpOptions> mcpOptions,
+    IOptions<ScadaSettings> settings) : IEndpointFilter
 {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
         var http = context.HttpContext;
-        var result = await next(context);
+        var traceId = InvocationAudit.ResolveTraceId(http);
+        http.Items[InvocationAudit.TraceItemKey] = traceId;
+        http.Response.Headers[McpSiteScope.TraceHeaderName] = traceId;
+        var siteId = McpSiteScope.Resolve(mcpOptions.Value, settings.Value);
+        http.Response.Headers[McpSiteScope.HeaderName] = siteId;
+        var crossSite = !McpSiteScope.IsHeaderAllowed(http.Request.Headers, siteId);
+        var result = crossSite
+            ? ApiProblem.FromStatus(403, "跨站点 AI 读取被拒绝。")
+            : await next(context);
         try
         {
             var status = http.Response.StatusCode;
             if (result is IStatusCodeHttpResult scr) status = scr.StatusCode ?? status;
+            var key = http.GetExternalKey();
+            var address = http.Connection.RemoteIpAddress is { } ip
+                ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString()
+                : "unknown";
+            var caller = key is not null ? $"apikey:{key.Name}#{key.Id}"
+                : http.User.Identity?.IsAuthenticated == true ? $"user:{http.User.GetUserName()}"
+                : $"anonymous:{address}";
+            var areaScope = key is not null
+                ? InvocationAudit.DescribeAreaScope(ExternalApiKeyService.ParseAreas(key.AreaIdsJson))
+                : await UserAreaScopeAsync(http);
+            var outcome = crossSite ? "拒绝：跨站点" :
+                status is >= 200 and < 400 ? "成功" :
+                status == 429 ? (http.Response.Headers.ContainsKey("X-Scada-Cost-Limit") ? "拒绝：成本限制" : "拒绝：限流") :
+                status == 401 ? "拒绝：未认证" :
+                status == 403 ? "拒绝：权限不足" : $"HTTP {status}";
+            var envelope = new InvocationAudit(
+                Ts: ScadaTime.NowMs(),
+                TraceId: traceId,
+                Caller: caller,
+                ApiKeyOrSession: key is not null ? $"apikey:{key.Name}#{key.Id}" : $"session:{traceId}",
+                SiteScope: siteId,
+                AreaScope: areaScope,
+                Tool: http.Request.Path.Value ?? "/api/ai",
+                Tier: McpToolTiers.Describe(McpTier.Analysis),
+                InputDigest: InvocationAudit.Digest(AuditQuery.Scrub(http.Request.QueryString.Value)),
+                OutputDigest: InvocationAudit.Digest(result is IValueHttpResult { Value: not null } valueResult ? valueResult.Value : outcome),
+                FieldChanged: false,
+                Outcome: outcome,
+                ExecutionIdentity: "ai:read",
+                CallerKind: key is not null ? "api-key" : "session",
+                CallerKeyId: key?.Id,
+                CallerAddress: address,
+                CallerName: key?.Name ?? http.User.GetUserName());
             await using var db = await factory.CreateDbContextAsync(CancellationToken.None);
             await using var runtime = await runtimeFactory.CreateDbContextAsync(CancellationToken.None);
-            var key = http.GetExternalKey();
             runtime.OperationLogs.Add(new OperationLog
             {
                 UserId = http.User.GetUserId(),
-                UserName = http.User.GetUserName(),
-                Ts = ScadaTime.NowMs(),
+                UserName = http.User.GetUserName() ?? "ai:read",
+                Ts = envelope.Ts,
                 Action = $"{http.Request.Method} {http.Request.Path}",
                 TargetType = "AiApi",
                 TargetId = key?.Id.ToString() ?? http.User.GetUserId()?.ToString(),
-                Details = JsonSerializer.Serialize(new { key = key?.Name, prefix = key?.KeyPrefix, query = AuditQuery.Scrub(http.Request.QueryString.Value) }),
-                Result = status is >= 200 and < 400 ? "成功" : status == 429 ? (http.Response.Headers.ContainsKey("X-Scada-Cost-Limit") ? "拒绝：成本限制" : "拒绝：限流") : status == 401 ? "拒绝：未认证" : status == 403 ? "拒绝：权限不足" : $"HTTP {status}"
+                Details = envelope.ToDetailsJson(),
+                Result = outcome,
+                Source = caller,
+                CorrelationId = traceId
             });
             await db.SaveChangesAsync(CancellationToken.None);
             await runtime.SaveChangesAsync(CancellationToken.None);
@@ -225,5 +275,21 @@ public sealed class AiAuditFilter(IDbContextFactory<ConfigDbContext> factory, ID
         // 写失败不影响响应，但必须留下可见的错误日志与计数，不能静默丢审计。
         catch (Exception ex) { AuditFailures.Report(http.RequestServices, "ai-api", ex); }
         return result;
+    }
+
+    private static async Task<string> UserAreaScopeAsync(HttpContext http)
+    {
+        try
+        {
+            var access = await http.GetAccessAsync();
+            if (access.Grants.Count == 0) return "none";
+            return access.Grants.Any(g => g.AreaId is null)
+                ? "all"
+                : InvocationAudit.DescribeAreaScope(access.Grants.Select(g => g.AreaId!.Value));
+        }
+        catch (Exception)
+        {
+            return "none";
+        }
     }
 }

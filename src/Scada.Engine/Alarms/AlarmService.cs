@@ -3,6 +3,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 
 namespace Scada.Engine.Alarms;
@@ -195,6 +196,8 @@ public sealed class AlarmService
     // 确认可附备注；已确认的报警再次确认只追加备注，不改首次确认人和时间。
     public async Task<AlarmEvent?> AckAsync(int id, string user, string? note, CancellationToken cancellationToken = default)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         var alarm = await db.AlarmEvents.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (alarm is null)
@@ -214,13 +217,18 @@ public sealed class AlarmService
             alarm.AckTs = now;
         }
         if (first || note is not null)
-            db.AlarmActivities.Add(new AlarmActivity { AlarmEventId = id, Ts = now, User = user, Action = first ? "ack" : "comment", Note = note });
+            db.AlarmActivities.Add(new AlarmActivity
+            {
+                AlarmEventId = id, Ts = now, User = user, Action = first ? "ack" : "comment", Note = note,
+                CorrelationId = correlationId
+            });
         // 报警确认单独写入操作审计（与声光试响/消音审计分开，TargetType 区分为 AlarmEvent）。
         if (first)
             db.OperationLogs.Add(new OperationLog
             {
                 UserName = user, Ts = now, Action = $"报警确认 #{id}", Result = "已确认",
-                TargetType = "AlarmEvent", TargetId = id.ToString(System.Globalization.CultureInfo.InvariantCulture), Details = note
+                TargetType = "AlarmEvent", TargetId = id.ToString(System.Globalization.CultureInfo.InvariantCulture), Details = note,
+                CorrelationId = correlationId
             });
         await db.SaveChangesAsync(cancellationToken);
         if (!first) return alarm;
@@ -238,9 +246,15 @@ public sealed class AlarmService
 
     public async Task<AlarmActivity?> AddNoteAsync(int id, string user, string note, CancellationToken cancellationToken = default)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
         if (!await db.AlarmEvents.AnyAsync(x => x.Id == id, cancellationToken)) return null;
-        var activity = new AlarmActivity { AlarmEventId = id, Ts = ScadaTime.NowMs(), User = user, Action = "comment", Note = note.Trim() };
+        var activity = new AlarmActivity
+        {
+            AlarmEventId = id, Ts = ScadaTime.NowMs(), User = user, Action = "comment", Note = note.Trim(),
+            CorrelationId = correlationId
+        };
         db.AlarmActivities.Add(activity);
         await db.SaveChangesAsync(cancellationToken);
         return activity;

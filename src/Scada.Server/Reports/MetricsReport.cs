@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Scada.Collector.Observability;
 using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
 using Scada.Data;
 using Scada.Data.Auditing;
@@ -44,7 +46,8 @@ public sealed class MetricsReport(
     AlarmEngine? alarms = null,
     AuditOutboxHealthState? auditOutbox = null,
     HistoryWriterService? historyWriter = null,
-    ActionTimingService? actionTiming = null)
+    ActionTimingService? actionTiming = null,
+    IDbContextFactory<ConfigDbContext>? configDb = null)
 {
     public async Task<string> RenderAsync(ScadaSettings settings, IDbContextFactory<RuntimeDbContext> runtime, CancellationToken ct)
     {
@@ -75,6 +78,20 @@ public sealed class MetricsReport(
         foreach (var d in devices) w.Sample("scada_device_comm_failures_total", d.CommFailures, Labels(d));
         w.Help("scada_device_reconnects_total", "重连次数", "counter");
         foreach (var d in devices) w.Sample("scada_device_reconnects_total", d.ReconnectAttempts, Labels(d));
+
+        // 采集延迟分位数：滑动窗口最多 2048 个样本/协议，按固定协议枚举值打标签，不含测点名称。
+        w.Help("scada_collector_latency_p50_ms", "采集延迟 P50（按协议滑动窗口，毫秒）", "gauge");
+        w.Help("scada_collector_latency_p95_ms", "采集延迟 P95（按协议滑动窗口，毫秒）", "gauge");
+        w.Help("scada_collector_latency_p99_ms", "采集延迟 P99（按协议滑动窗口，毫秒）", "gauge");
+        w.Help("scada_collector_latency_samples", "采集延迟滑动窗口样本数", "gauge");
+        foreach (var latency in CollectorMetrics.Snapshot())
+        {
+            var labels = new[] { ("protocol", latency.Protocol) };
+            w.Sample("scada_collector_latency_p50_ms", latency.P50Ms, labels);
+            w.Sample("scada_collector_latency_p95_ms", latency.P95Ms, labels);
+            w.Sample("scada_collector_latency_p99_ms", latency.P99Ms, labels);
+            w.Sample("scada_collector_latency_samples", latency.Samples, labels);
+        }
 
         await using (var db = await runtime.CreateDbContextAsync(ct))
         {
@@ -114,10 +131,16 @@ public sealed class MetricsReport(
             w.Gauge("scada_history_writer_retry_attempts_last_minute", "最近一分钟历史写入重试次数", h.RetryAttemptsLastMinute);
             w.Gauge("scada_history_writer_max_retry_attempts_per_minute", "历史写入单分钟重试次数峰值", h.MaxRetryAttemptsPerMinute);
             w.Counter("scada_history_writer_db_failures_total", "历史写入数据库失败次数", h.DbWriteFailures);
+            w.Counter("scada_history_write_failures_total", "历史写入失败次数（兼容别名）", h.DbWriteFailures);
             w.Counter("scada_history_writer_spool_failures_total", "历史写入暂存失败次数", h.SpoolWriteFailures);
             w.Counter("scada_history_writer_drain_budget_stops_total", "暂存补传因单次时长预算暂停次数", h.DrainBudgetStops);
             w.Gauge("scada_history_writer_recovery_seconds", "最近一次历史写入降级恢复耗时秒数", (h.LastRecoveryDurationMs ?? 0) / 1000.0);
             w.Gauge("scada_history_writer_reconciliation_unaccounted", "历史样本对账未归类数量", h.Unaccounted);
+        }
+        else
+        {
+            w.Counter("scada_history_writer_db_failures_total", "历史写入数据库失败次数", 0);
+            w.Counter("scada_history_write_failures_total", "历史写入失败次数（兼容别名）", 0);
         }
         w.Gauge("scada_bus_backlog", "实时总线积压", bus.Backlog);
         w.Counter("scada_bus_dropped_total", "实时总线界面订阅丢弃", bus.DroppedTotal);
@@ -142,7 +165,28 @@ public sealed class MetricsReport(
                 w.Gauge("scada_bus_alarm_edge_journal_depth", "报警可回放边沿日志当前留存条数", metrics.EdgeJournalDepth);
                 w.Gauge("scada_bus_alarm_edge_journal_capacity", "报警可回放边沿日志容量", metrics.EdgeJournalCapacity);
                 w.Gauge("scada_bus_alarm_edge_journal_usage_ratio", "报警可回放边沿日志占用率（0～1）", metrics.EdgeJournalCapacity > 0 ? (double)metrics.EdgeJournalDepth / metrics.EdgeJournalCapacity : 0);
+                w.Counter("scada_alarm_queue_rejected_total", "报警队列拒收/合并丢弃累计", metrics.Rejected);
             }
+        }
+        if (configDb is not null)
+        {
+            await using var config = await configDb.CreateDbContextAsync(ct);
+            var gateways = await config.Gateways.AsNoTracking()
+                .Select(x => new { x.Id, x.PendingBatches, x.PendingBytes }).ToListAsync(ct);
+            w.Help("scada_gateway_pending_batches", "各网关待上传积压批次数（心跳上报）", "gauge");
+            w.Help("scada_gateway_pending_bytes", "各网关待上传积压字节数（心跳上报）", "gauge");
+            long totalBatches = 0, totalBytes = 0;
+            foreach (var gateway in gateways)
+            {
+                var batches = Math.Max(0, gateway.PendingBatches);
+                var bytes = Math.Max(0, gateway.PendingBytes);
+                totalBatches += batches; totalBytes += bytes;
+                var gatewayLabels = new[] { ("gateway_id", gateway.Id.ToString(CultureInfo.InvariantCulture)) };
+                w.Sample("scada_gateway_pending_batches", batches, gatewayLabels);
+                w.Sample("scada_gateway_pending_bytes", bytes, gatewayLabels);
+            }
+            w.Gauge("scada_gateway_pending_batches_total", "所有网关待上传积压批次数合计", totalBatches);
+            w.Gauge("scada_gateway_pending_bytes_total", "所有网关待上传积压字节数合计", totalBytes);
         }
         // 报警引擎：先看报警订阅自己被拒收多少、边沿补放/丢失与缺口，再看积压。
         if (alarms is { } engine)
@@ -192,6 +236,19 @@ public sealed class MetricsReport(
             w.Gauge("scada_migrations_total", "配置库迁移链总条数", migrations.Total);
             w.Gauge("scada_migrations_duration_seconds", "本次启动配置库迁移耗时（秒）", migrations.DurationSeconds);
             w.Gauge("scada_migrations_recorded_timestamp_seconds", "迁移快照记录时间", migrations.RecordedAt.ToUnixTimeSeconds());
+        }
+        w.Help("scada_db_operations_total", "数据库关键操作次数（operation + result）", "counter");
+        w.Help("scada_db_failures_total", "数据库关键操作失败次数（operation）", "counter");
+        w.Help("scada_db_operation_duration_ms_total", "数据库关键操作累计耗时（operation，毫秒）", "gauge");
+        w.Help("scada_db_operation_duration_last_ms", "数据库关键操作最近一次耗时（operation，毫秒）", "gauge");
+        foreach (var db in DatabaseMetrics.Snapshot())
+        {
+            var operation = new[] { ("operation", db.Operation) };
+            w.Sample("scada_db_operations_total", db.Successes, ("operation", db.Operation), ("result", "success"));
+            w.Sample("scada_db_operations_total", db.Failures, ("operation", db.Operation), ("result", "failure"));
+            w.Sample("scada_db_failures_total", db.Failures, operation);
+            w.Sample("scada_db_operation_duration_ms_total", db.TotalDurationMs, operation);
+            w.Sample("scada_db_operation_duration_last_ms", db.LastDurationMs, operation);
         }
         if (auditOutbox is not null)
         {

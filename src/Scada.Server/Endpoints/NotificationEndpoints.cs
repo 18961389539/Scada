@@ -130,7 +130,12 @@ public static class NotificationEndpoints
             operational.OperationLogs.Add(Audit.Change(http, $"人员确认通知 #{id}", "NotificationOutbox", id.ToString(System.Globalization.CultureInfo.InvariantCulture), null,
                 new { deliveryKey, alarmEventId = item.AlarmEventId, confirmed = first, note }));
             if (alarm is not null && first)
-                operational.AlarmActivities.Add(new AlarmActivity { AlarmEventId = alarm.Id, Ts = now, User = user, Action = "notify-confirm", Note = note is null ? $"人员确认通知（{deliveryKey}）" : $"人员确认通知（{deliveryKey}）：{note}" });
+                operational.AlarmActivities.Add(new AlarmActivity
+                {
+                    AlarmEventId = alarm.Id, Ts = now, User = user, Action = "notify-confirm",
+                    Note = note is null ? $"人员确认通知（{deliveryKey}）" : $"人员确认通知（{deliveryKey}）：{note}",
+                    CorrelationId = CorrelationContext.Current
+                });
             await operational.SaveChangesAsync(ct);
             var updated = await RecentRowAsync(operational, config, item, alarm, run, ct);
             return Results.Ok(updated);

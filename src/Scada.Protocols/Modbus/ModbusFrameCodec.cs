@@ -74,7 +74,7 @@ public static class ModbusFrameCodec
     }
 
     public static bool TryParseTcp(ReadOnlySpan<byte> frame, out ModbusFrame? parsed, out ProtocolError? error,
-        ModbusDirection direction = ModbusDirection.Any)
+        ModbusDirection direction = ModbusDirection.Any, int? expectedUnit = null)
     {
         parsed = null;
         if (frame.Length == 0)
@@ -123,6 +123,12 @@ public static class ModbusFrameCodec
         }
         var transactionId = BinaryPrimitives.ReadUInt16BigEndian(frame.Slice(0, 2));
         var unit = frame[6];
+        if (expectedUnit is int expected && expected is >= 0 and <= 255 && unit != expected)
+        {
+            error = ProtocolError.ProtocolFault("ModbusTcp", ProtocolErrorCode.StationMismatch,
+                string.Create(CultureInfo.InvariantCulture, $"Modbus TCP 单元号 {unit} 与期望站号 {expected} 不一致"), 6);
+            return false;
+        }
         var pdu = frame[7..];
         if (!ValidatePdu(pdu, "ModbusTcp", 7, direction, out var function, out var data, out var isException, out var exceptionCode, out error))
             return false;
@@ -131,7 +137,7 @@ public static class ModbusFrameCodec
     }
 
     public static bool TryParseRtu(ReadOnlySpan<byte> frame, out ModbusFrame? parsed, out ProtocolError? error,
-        ModbusDirection direction = ModbusDirection.Any)
+        ModbusDirection direction = ModbusDirection.Any, int? expectedStation = null)
     {
         parsed = null;
         if (frame.Length == 0)
@@ -162,6 +168,12 @@ public static class ModbusFrameCodec
             return false;
         }
         var unit = body[0];
+        if (expectedStation is int expected && expected is >= 0 and <= 255 && unit != expected)
+        {
+            error = ProtocolError.ProtocolFault("ModbusRtu", ProtocolErrorCode.StationMismatch,
+                string.Create(CultureInfo.InvariantCulture, $"Modbus RTU 站号 {unit} 与期望站号 {expected} 不一致"), 0);
+            return false;
+        }
         var pdu = body[1..];
         if (!ValidatePdu(pdu, "ModbusRtu", 1, direction, out var function, out var data, out var isException, out var exceptionCode, out error))
             return false;
@@ -170,7 +182,7 @@ public static class ModbusFrameCodec
     }
 
     public static bool TryParseAscii(ReadOnlySpan<char> text, out ModbusFrame? parsed, out ProtocolError? error,
-        ModbusDirection direction = ModbusDirection.Any)
+        ModbusDirection direction = ModbusDirection.Any, int? expectedStation = null)
     {
         parsed = null;
         if (text.IsEmpty)
@@ -229,6 +241,12 @@ public static class ModbusFrameCodec
             return false;
         }
         var unit = body[0];
+        if (expectedStation is int expected && expected is >= 0 and <= 255 && unit != expected)
+        {
+            error = ProtocolError.ProtocolFault("ModbusAscii", ProtocolErrorCode.StationMismatch,
+                string.Create(CultureInfo.InvariantCulture, $"Modbus ASCII 站号 {unit} 与期望站号 {expected} 不一致"), 0);
+            return false;
+        }
         var pdu = body[1..];
         if (!ValidatePdu(pdu, "ModbusAscii", 1, direction, out var function, out var data, out var isException, out var exceptionCode, out error))
             return false;

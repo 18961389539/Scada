@@ -24,7 +24,7 @@ public static partial class DatabaseInitializer
         IReadOnlyList<string> pending,
         ILogger? logger)
     {
-        if (pending.Count == 0 || !File.Exists(configPath)) return null;
+        if (pending.Count == 0 || !File.Exists(configPath) || new FileInfo(configPath).Length == 0) return null;
 
         // WAL 里可能还有未回写的数据：先 checkpoint 再拷，备份才是完整的。
         try
@@ -87,39 +87,95 @@ public static partial class DatabaseInitializer
         var directory = string.IsNullOrWhiteSpace(settings.BackupRoot)
             ? fallbackDirectory
             : Path.GetFullPath(settings.BackupRoot);
-        Directory.CreateDirectory(directory);
-
         var prefix = $"pre-migrate-{label}";
-        var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var target = Path.Combine(directory, $"{prefix}-{stamp}.db");
-        for (var i = 2; File.Exists(target); i++)
-        {
-            target = Path.Combine(directory, $"{prefix}-{stamp}-{i}.db");
-        }
-
+        string? target = null;
         try
         {
+            Directory.CreateDirectory(directory);
+            var stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            target = Path.Combine(directory, $"{prefix}-{stamp}.db");
+            for (var i = 2; File.Exists(target); i++)
+            {
+                target = Path.Combine(directory, $"{prefix}-{stamp}-{i}.db");
+            }
             // 用 SQLite 在线备份接口而不是 File.Copy：WAL 中已提交但未 checkpoint 的页也会一并复制，
             // 且复制过程拿到一致快照，不会拷到另一个连接正在写一半的库。
             using var source = Open(fullSource, SqliteOpenMode.ReadWrite);
-            using var destination = new SqliteConnection(new SqliteConnectionStringBuilder
+            source.Open();
+            using (var busy = source.CreateCommand())
+            {
+                busy.CommandText = "PRAGMA busy_timeout = 3000;";
+                busy.ExecuteNonQuery();
+            }
+            using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder
             {
                 DataSource = target, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false
-            }.ToString());
-            source.Open();
-            destination.Open();
-            source.BackupDatabase(destination);
+            }.ToString()))
+            {
+                destination.Open();
+                source.BackupDatabase(destination);
+            }
+            // 备份必须可读且通过 SQLite 完整性检查后才能作为升级回滚点使用。
+            VerifyBackupFile(target);
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(target)) File.Delete(target); } catch { }
+            try { if (target is not null && File.Exists(target)) File.Delete(target); } catch { }
             // 备份失败就不迁移：带着“没有回滚点”的状态升级，比直接不启动更危险。
             throw new InvalidOperationException($"迁移前备份{displayName}失败，已中止启动：{ex.Message}", ex);
         }
 
+        if (target is null) throw new InvalidOperationException($"迁移前备份{displayName}失败，未生成备份文件");
         Prune(directory, prefix, logger);
         logger?.LogInformation("{Database}待应用迁移 {Count} 条，已备份到 {Path}", displayName, pendingCount, target);
         return target;
+    }
+
+    /// <summary>校验一个 SQLite 数据库文件可读且通过完整 integrity_check；失败抛出异常。</summary>
+    public static void VerifyBackupFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            throw new InvalidOperationException("备份文件不存在。");
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.GetFullPath(path), Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        try
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA integrity_check;";
+            command.CommandTimeout = 30;
+            var result = command.ExecuteScalar()?.ToString();
+            if (!string.Equals(result, "ok", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(result) ? "integrity_check 未返回 ok" : $"integrity_check 失败：{result}");
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException)
+        {
+            throw new InvalidOperationException($"integrity_check 失败：{ex.Message}", ex);
+        }
+    }
+
+    /// <summary>把升级前备份整库还原到原路径；必须先关闭所有连接并清理 WAL/SHM，避免恢复出半旧半新的库。</summary>
+    public static void RestoreBackupFile(string backupPath, string targetPath)
+    {
+        if (!File.Exists(backupPath))
+            throw new FileNotFoundException("升级前备份不存在，无法自动恢复", backupPath);
+        VerifyBackupFile(backupPath);
+        var fullTarget = Path.GetFullPath(targetPath);
+        SqliteConnection.ClearAllPools();
+        foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
+        {
+            var sidecar = fullTarget + suffix;
+            try { if (File.Exists(sidecar)) File.Delete(sidecar); } catch (IOException) { }
+        }
+        File.Copy(backupPath, fullTarget, overwrite: true);
+    }
+
+    public static string Sha256File(string path)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
     }
 
     private static SqliteConnection Open(string path, SqliteOpenMode mode) =>

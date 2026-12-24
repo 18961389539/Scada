@@ -1,0 +1,76 @@
+{
+  "family": "xinje",
+  "note": "信捷软元件地址边界、截断与 Modbus 粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "Xinje",
+      "family": "xinje",
+      "parser": "Scada.Core.Protocols.XinjeAddress",
+      "samples": [
+        {
+          "id": "xinje-normal-xc-d10",
+          "category": "normal",
+          "description": "信捷 XC D10（UInt16）",
+          "dataType": "UInt16",
+          "kind": "xinje-address",
+          "input": "D10",
+          "expect": {
+            "ok": true
+          },
+          "writable": false,
+          "series": "XC"
+        },
+        {
+          "id": "xinje-abnormal-d8512",
+          "category": "abnormal",
+          "description": "D8512 超出 XC D 区上限 8511",
+          "dataType": "UInt16",
+          "kind": "xinje-address",
+          "input": "D8512",
+          "expect": {
+            "ok": false
+          },
+          "writable": false,
+          "series": "XC"
+        },
+        {
+          "id": "xinje-boundary-d8511",
+          "category": "boundary",
+          "description": "XC D 区最大地址 D8511",
+          "dataType": "UInt16",
+          "kind": "xinje-address",
+          "input": "D8511",
+          "expect": {
+            "ok": true
+          },
+          "writable": false,
+          "series": "XC"
+        },
+        {
+          "id": "xinje-truncated-dot",
+          "category": "truncated",
+          "description": "D10. 缺少位号",
+          "dataType": "Bool",
+          "kind": "xinje-address",
+          "input": "D10.",
+          "expect": {
+            "ok": false
+          },
+          "writable": false,
+          "series": "XC"
+        },
+        {
+          "id": "xinje-sticky-modbus-frames",
+          "category": "sticky",
+          "description": "信捷 TCP 所用两个 Modbus MBAP 请求粘包",
+          "expect": {
+            "frames": 2
+          },
+          "transport": "tcp",
+          "framesHex": "00 01 00 00 00 06 01 03 00 64 00 02 00 02 00 00 00 06 01 03 00 C8 00 02",
+          "kind": "modbus-sticky"
+        }
+      ]
+    }
+  ]
+}

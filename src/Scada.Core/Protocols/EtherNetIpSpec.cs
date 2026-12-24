@@ -38,7 +38,7 @@ public sealed partial class EtherNetIpSpec : IProtocolSpec
         var plcType = o.PlcType ?? "";
         if (!PlcTypes.Contains(plcType)) return "PLC 类型须为 ControlLogix/CompactLogix/Micro800/Slc500/Plc5/LogixPccc/MicroLogix/Omron";
         var path = (o.Path ?? "").Trim();
-        if (path.Length > 64) return "背板路由过长（最多 64 个字符）";
+        if (path.Length > ProtocolLimits.MaxEtherNetIpPathLength) return $"背板路由过长（最多 {ProtocolLimits.MaxEtherNetIpPathLength} 个字符）";
         if (plcType == "Micro800" && path.Length > 0) return "Micro800 不使用背板路由，请将路由留空";
         if (path.Length > 0 && !PathPattern().IsMatch(path)) return "背板路由须为数字逗号分隔，例如 1,0";
         return null;
@@ -47,7 +47,8 @@ public sealed partial class EtherNetIpSpec : IProtocolSpec
     public string? ValidateTag(Tag tag, Device? device)
     {
         var address = (tag.NodeId ?? "").Trim();
-        if (address.Length is < 1 or > 1024) return "标签名须为 1～1024 个字符";
+        if (address.Length is < 1 or > ProtocolLimits.MaxEtherNetIpTagLength)
+            return $"标签名须为 1～{ProtocolLimits.MaxEtherNetIpTagLength} 个字符";
         if (!AddressPattern().IsMatch(address)) return "标签名只能包含字母、数字、下划线、点、冒号、方括号、逗号和斜杠";
         if (address.Contains("[]")) return "数组下标不能为空";
         if (address.Count(ch => ch == '[') != address.Count(ch => ch == ']')) return "数组下标不完整";

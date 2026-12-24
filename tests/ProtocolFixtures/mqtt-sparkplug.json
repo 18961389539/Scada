@@ -1,0 +1,126 @@
+{
+  "family": "mqtt-sparkplug",
+  "note": "MQTT 通用载荷与 Sparkplug B protobuf 样本（合成）",
+  "protocols": [
+    {
+      "name": "Mqtt",
+      "family": "mqtt",
+      "parser": "Scada.Collector.Mqtt.MqttPayload",
+      "samples": [
+        {
+          "id": "mqtt-normal-json-value",
+          "category": "normal",
+          "description": "JSON 路径 $.data.temp 解码 23.5",
+          "path": "$.data.temp",
+          "expect": {
+            "ok": true,
+            "value": 23.5
+          },
+          "kind": "mqtt-value",
+          "payload": "{\"data\":{\"temp\":23.5}}"
+        },
+        {
+          "id": "mqtt-abnormal-malformed-json",
+          "category": "abnormal",
+          "description": "截断 JSON 载荷应拒绝而不是抛出未处理异常",
+          "path": "$.data.temp",
+          "expect": {
+            "ok": false
+          },
+          "kind": "mqtt-value",
+          "payload": "{\"data\":"
+        },
+        {
+          "id": "mqtt-boundary-topic-512",
+          "category": "boundary",
+          "description": "主题长度上限 512 个字符",
+          "expect": {
+            "ok": true
+          },
+          "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "kind": "mqtt-address"
+        },
+        {
+          "id": "mqtt-truncated-path",
+          "category": "truncated",
+          "description": "缺少 JSON 路径结尾，载荷不完整",
+          "path": "$.data.temp",
+          "expect": {
+            "ok": false
+          },
+          "kind": "mqtt-value",
+          "payload": "{\"data\":{\"temp\":23"
+        },
+        {
+          "id": "mqtt-sticky-two-publishes",
+          "category": "sticky",
+          "description": "两个 MQTT PUBLISH 报文粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "30 04 00 01 74 31 30 04 00 01 74 30",
+          "kind": "mqtt-sticky"
+        }
+      ]
+    },
+    {
+      "name": "SparkplugB",
+      "family": "mqtt",
+      "parser": "Scada.Collector.Mqtt.SparkplugPayload",
+      "samples": [
+        {
+          "id": "sparkplug-normal-ddata",
+          "category": "normal",
+          "description": "DDATA protobuf：timestamp/seq 与度量值",
+          "expect": {
+            "ok": true
+          },
+          "payloadHex": "08 D2 8F 82 98 A9 34 12 1A 0A 04 74 65 6D 70 10 01 18 D2 8F 82 98 A9 34 20 0A 69 00 00 00 00 00 80 37 40 12 0F 0A 07 72 75 6E 6E 69 6E 67 10 02 20 0B 70 01 18 07",
+          "kind": "sparkplug"
+        },
+        {
+          "id": "sparkplug-abnormal-malformed-protobuf",
+          "category": "abnormal",
+          "description": "非法 wire type/截断 varint 的 protobuf 载荷",
+          "expect": {
+            "ok": false,
+            "exception": "FormatException"
+          },
+          "payloadHex": "0F FF",
+          "kind": "sparkplug"
+        },
+        {
+          "id": "sparkplug-boundary-zero-time-seq",
+          "category": "boundary",
+          "description": "timestamp=0、seq=0 的最小合法载荷",
+          "expect": {
+            "ok": true
+          },
+          "payloadHex": "08 00 18 00",
+          "kind": "sparkplug"
+        },
+        {
+          "id": "sparkplug-truncated-metric",
+          "category": "truncated",
+          "description": "在度量字段中间截断的 protobuf 载荷",
+          "expect": {
+            "ok": false,
+            "exception": "FormatException"
+          },
+          "payloadHex": "08 D2 8F 82 98 A9 34 12 1A 0A 04",
+          "kind": "sparkplug"
+        },
+        {
+          "id": "sparkplug-sticky-two-publishes",
+          "category": "sticky",
+          "description": "两个 MQTT 封装的 Sparkplug DDATA 粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "30 19 00 13 73 70 42 76 31 2E 30 2F 67 2F 65 2F 44 44 41 54 41 2F 64 08 00 18 00 30 19 00 13 73 70 42 76 31 2E 30 2F 67 2F 65 2F 44 44 41 54 41 2F 64 08 01 18 01",
+          "kind": "mqtt-sticky"
+        }
+      ]
+    }
+  ]
+}

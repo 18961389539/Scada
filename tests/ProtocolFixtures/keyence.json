@@ -1,0 +1,67 @@
+{
+  "family": "keyence",
+  "note": "基恩士上位链路地址上限、截断与应答粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "Keyence",
+      "family": "keyence",
+      "parser": "Scada.Core.Protocols.KeyenceAddress",
+      "samples": [
+        {
+          "id": "keyence-normal-dm100",
+          "category": "normal",
+          "description": "基恩士 KV 地址 DM100（UInt16）",
+          "expect": {
+            "ok": true
+          },
+          "dataType": "UInt16",
+          "input": "DM100",
+          "kind": "keyence-address"
+        },
+        {
+          "id": "keyence-abnormal-overflow",
+          "category": "abnormal",
+          "description": "DM10000000 超过 0～9999999 上限",
+          "expect": {
+            "ok": false
+          },
+          "dataType": "UInt16",
+          "input": "DM10000000",
+          "kind": "keyence-address"
+        },
+        {
+          "id": "keyence-boundary-dm9999999",
+          "category": "boundary",
+          "description": "最大软元件编号 DM9999999",
+          "expect": {
+            "ok": true
+          },
+          "dataType": "UInt16",
+          "input": "DM9999999",
+          "kind": "keyence-address"
+        },
+        {
+          "id": "keyence-truncated-format",
+          "category": "truncated",
+          "description": "DM100. 缺少位号或格式后缀",
+          "expect": {
+            "ok": false
+          },
+          "dataType": "UInt16",
+          "input": "DM100.",
+          "kind": "keyence-address"
+        },
+        {
+          "id": "keyence-sticky-crlf-replies",
+          "category": "sticky",
+          "description": "两条 CRLF 结尾的上位链路应答粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesText": "12\r\nE0\r\n",
+          "kind": "keyence-sticky"
+        }
+      ]
+    }
+  ]
+}

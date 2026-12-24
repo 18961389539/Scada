@@ -33,7 +33,14 @@ public static class CommandResults
         {
             Success = outcome == GatewayCommandOutcome.Confirmed,
             Outcome = outcome,
-            CommandId = result.CommandId ?? id
+            CommandId = result.CommandId ?? id,
+            ErrorCode = result.ErrorCode ?? (outcome == GatewayCommandOutcome.Confirmed ? null : outcome switch
+            {
+                GatewayCommandOutcome.NotSent => "command.not_sent",
+                GatewayCommandOutcome.Unknown => "command.result_unknown",
+                _ => "command.failed"
+            }),
+            CorrelationId = result.CorrelationId ?? Scada.Core.Security.CorrelationContext.Current
         };
     }
 }

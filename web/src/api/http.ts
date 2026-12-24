@@ -4,7 +4,14 @@ import { isMobileUserAgent } from '../clientKind'
 import { currentRedirectTarget } from '../nav/query'
 import { invalidateCatalogs, writeInvalidatesCatalogs } from './catalogCache'
 
-export interface SessionUpdate { token: string; expiresAt?: string; user?: unknown }
+export interface SessionUpdate {
+  token: string
+  expiresAt?: string
+  user?: unknown
+  csrfToken?: string
+  /** 会话被清空（登出或续期失败）：订阅方需要同步清掉用户态。 */
+  cleared?: boolean
+}
 
 type SessionListener = (update: SessionUpdate) => void
 let sessionListener: SessionListener | null = null
@@ -24,6 +31,9 @@ export const USER_KEY = 'scada_user'
 export const EXPIRES_KEY = 'scada_token_expires'
 export const MONITOR_ONLY_KEY = 'scada_monitor_only'
 export const SHARED_WORKSTATION_KEY = 'scada_shared_workstation'
+export const REFRESH_COOKIE = 'scada_refresh'
+export const CSRF_COOKIE = 'scada_csrf'
+export const CSRF_HEADER = 'X-Scada-CSRF'
 
 export function isSharedWorkstation(): boolean {
   try { return localStorage.getItem(SHARED_WORKSTATION_KEY) === '1' } catch { return false }
@@ -34,6 +44,7 @@ export function setSharedWorkstation(on: boolean): void {
     if (on) localStorage.setItem(SHARED_WORKSTATION_KEY, '1')
     else localStorage.removeItem(SHARED_WORKSTATION_KEY)
   } catch { /* 存储不可用时退回普通模式 */ }
+  // 公共工位标记参与服务端续期校验，切换时必须结束当前会话并重新登录。
   clearStoredSession()
 }
 
@@ -41,14 +52,49 @@ function safeStore(store: Storage): Storage | null {
   try { return typeof store === 'undefined' ? null : store } catch { return null }
 }
 
-// 公共工位：令牌与用户信息只放 sessionStorage（关标签页即清）；普通工位沿用 localStorage。
+// 公共工位：非敏感的用户信息/到期时间只放 sessionStorage（关标签页即清）；普通工位放 localStorage。
+// JWT 与普通工位会话凭据一律不落 Web Storage，只保存在内存里。
 function sessionStore(): Storage {
   if (isSharedWorkstation() && typeof sessionStorage !== 'undefined') return sessionStorage
   return localStorage
 }
 
+function readCookie(name: string): string {
+  if (typeof document === 'undefined') return ''
+  try {
+    const prefix = `${name}=`
+    for (const part of document.cookie.split(';')) {
+      const item = part.trim()
+      if (item.startsWith(prefix)) return decodeURIComponent(item.slice(prefix.length))
+    }
+  } catch { /* 无法读取 Cookie 时仍可用内存中的 CSRF 令牌 */ }
+  return ''
+}
+
+// 内存态短期 Access Token：XSS 即使拿到脚本执行权，也只是当前页面存活期内可用，
+// 关标签页/刷新即丢，无法像 localStorage 那样被长期窃取和离线重放。
+let accessToken = ''
+let accessExpiresMs = 0
+let csrfToken = ''
+
 export function readStoredToken(): string {
-  try { return sessionStore().getItem(TOKEN_KEY) ?? '' } catch { return '' }
+  // 仅 E2E 测试构建（--mode e2e）支持从 localStorage 注入现成令牌；生产构建已折叠掉此分支。
+  if (typeof __SCADA_E2E_TOKEN__ !== 'undefined' && __SCADA_E2E_TOKEN__) {
+    try { return localStorage.getItem(TOKEN_KEY) ?? accessToken } catch { return accessToken }
+  }
+  return accessToken
+}
+
+export function readCsrfToken(): string {
+  return csrfToken || readCookie(CSRF_COOKIE)
+}
+
+export function storeToken(token: string): void {
+  accessToken = token
+}
+
+export function storeCsrfToken(token: string): void {
+  csrfToken = token
 }
 
 export function readStoredUser(): string | null {
@@ -59,20 +105,21 @@ export function readStoredExpires(): string | null {
   try { return sessionStore().getItem(EXPIRES_KEY) } catch { return null }
 }
 
-export function storeToken(token: string): void {
-  try { sessionStore().setItem(TOKEN_KEY, token) } catch { /* 存储不可用时保持内存态 */ }
-}
-
 export function storeUser(user: unknown): void {
   try { sessionStore().setItem(USER_KEY, JSON.stringify(user)) } catch { /* ignore */ }
 }
 
 export function storeExpires(expiresAt: string): void {
+  const parsed = Date.parse(expiresAt)
+  accessExpiresMs = Number.isFinite(parsed) ? parsed : 0
   try { sessionStore().setItem(EXPIRES_KEY, expiresAt) } catch { /* ignore */ }
 }
 
-// 切换账号/登出时两个存储一起清：旧账号的令牌与用户缓存不能留在共享电脑上。
+// 切换账号/登出时两个存储一起清：顺带清理旧版本遗留在 localStorage/sessionStorage 的 JWT。
 export function clearStoredSession(): void {
+  accessToken = ''
+  accessExpiresMs = 0
+  csrfToken = ''
   for (const store of [safeStore(localStorage), safeStore(sessionStorage)]) {
     if (!store) continue
     try {
@@ -81,6 +128,7 @@ export function clearStoredSession(): void {
       store.removeItem(EXPIRES_KEY)
     } catch { /* ignore */ }
   }
+  notifySession({ token: '', cleared: true })
 }
 
 let monitorOnlySession: boolean | null = null
@@ -115,6 +163,8 @@ export const API_VERSION = '1'
 export const http = axios.create({
   baseURL: '/api',
   timeout: 30000,
+  // 让 HttpOnly Refresh Cookie 与 CSRF Cookie 随同源请求发送；外部 REST 使用独立 Bearer/API Key，不经过本实例。
+  withCredentials: true,
   headers: { 'X-Scada-Api-Version': API_VERSION }
 })
 
@@ -123,7 +173,13 @@ const REFRESH_WINDOW_MS = 5 * 60 * 1000
 let refreshInFlight: Promise<string | null> | null = null
 
 function isAuthEndpoint(url?: string): boolean {
-  return !!url && (url.includes('/auth/login') || url.includes('/auth/refresh'))
+  return !!url && (url.includes('/auth/login') || url.includes('/auth/demo-session')
+    || url.includes('/auth/site-info') || url.includes('/auth/refresh'))
+}
+
+function isSafeMethod(method?: string): boolean {
+  const m = (method ?? 'get').toLowerCase()
+  return m === 'get' || m === 'head' || m === 'options' || m === 'trace'
 }
 
 function tokenExpiresAt(): number {
@@ -131,28 +187,39 @@ function tokenExpiresAt(): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+interface SessionPayload { token?: string; expiresAt?: string; user?: unknown; csrfToken?: string }
+
+function applySession(data: SessionPayload): string | null {
+  if (!data?.token) return null
+  accessToken = data.token
+  if (data.csrfToken) csrfToken = data.csrfToken
+  if (data.expiresAt) storeExpires(data.expiresAt)
+  if (data.user) storeUser(data.user)
+  notifySession({ token: data.token, expiresAt: data.expiresAt, user: data.user, csrfToken: data.csrfToken })
+  return data.token
+}
+
 // 单飞续期：并发请求同时到期时只发一次 POST。用裸 axios，避免再次进入本拦截器。
-async function refreshSession(): Promise<string | null> {
+// 鉴权凭据是 HttpOnly Refresh Cookie（不读、不写 localStorage），CSRF 令牌随自定义头回送。
+export async function refreshSession(): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight
   refreshInFlight = (async () => {
-    const current = readStoredToken()
-    if (!current) return null
     try {
-      const response = await axios.post('/api/auth/refresh', null, {
-        headers: {
-          Authorization: `Bearer ${current}`,
-          'X-Scada-Locale': localStorage.getItem('scada_locale') || 'zh-CN'
-        },
+      const locale = localStorage.getItem('scada_locale') || 'zh-CN'
+      const headers: Record<string, string> = { 'X-Scada-Locale': locale }
+      const csrf = readCsrfToken()
+      if (csrf) headers[CSRF_HEADER] = csrf
+      if (isSharedWorkstation()) headers['X-Scada-Shared-Workstation'] = '1'
+      const response = await axios.post<SessionPayload>('/api/auth/refresh', null, {
+        withCredentials: true,
+        headers,
         timeout: 15000
       })
-      const data = response.data as { token?: string; expiresAt?: string; user?: unknown }
-      if (!data?.token) return null
-      storeToken(data.token)
-      if (data.expiresAt) storeExpires(data.expiresAt)
-      if (data.user) storeUser(data.user)
-      notifySession({ token: data.token, expiresAt: data.expiresAt, user: data.user })
-      return data.token
+      const token = applySession(response.data)
+      if (!token) clearStoredSession()
+      return token
     } catch {
+      clearStoredSession()
       return null
     } finally {
       refreshInFlight = null
@@ -162,19 +229,28 @@ async function refreshSession(): Promise<string | null> {
 }
 
 // 只有进入续期窗口才主动换令牌；旧会话没有到期时间时交给 401 兜底，避免每次请求都续期。
-async function freshToken(): Promise<string | null> {
-  const token = readStoredToken()
-  if (!token) return null
-  const expires = tokenExpiresAt()
-  if (expires === 0 || Date.now() < expires - REFRESH_WINDOW_MS) return token
-  return (await refreshSession()) ?? token
+// 页面刷新后内存为空，但有缓存的用户信息说明刚刚登录过：用 HttpOnly Cookie 静默恢复会话。
+export async function freshToken(): Promise<string | null> {
+  if (!accessToken) {
+    if (typeof __SCADA_E2E_TOKEN__ !== 'undefined' && __SCADA_E2E_TOKEN__) {
+      const injected = readStoredToken()
+      if (injected) return injected
+    }
+    if (!readStoredUser()) return null
+    return await refreshSession()
+  }
+  const expires = accessExpiresMs || tokenExpiresAt()
+  if (expires === 0 || Date.now() < expires - REFRESH_WINDOW_MS) return accessToken
+  return (await refreshSession()) ?? accessToken
 }
 
 http.interceptors.request.use(async (config) => {
-  const token = isAuthEndpoint(config.url) ? readStoredToken() : await freshToken()
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
+  if (!isAuthEndpoint(config.url)) {
+    const token = await freshToken()
+    if (token) config.headers.Authorization = `Bearer ${token}`
   }
+  const csrf = readCsrfToken()
+  if (csrf && !isSafeMethod(config.method)) config.headers[CSRF_HEADER] = csrf
   // 公共工位声明：登录接口据此签发更短的会话，其余请求保持一致。
   if (isSharedWorkstation()) config.headers['X-Scada-Shared-Workstation'] = '1'
   // 本机登记的工作站：服务端据此执行“只监视工位不能下发”的策略。
@@ -219,6 +295,8 @@ http.interceptors.response.use(
       if (token) {
         config._retried = true
         config.headers.Authorization = `Bearer ${token}`
+        const csrf = readCsrfToken()
+        if (csrf) config.headers[CSRF_HEADER] = csrf
         return http(config)
       }
     }

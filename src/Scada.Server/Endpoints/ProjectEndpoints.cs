@@ -167,7 +167,11 @@ public static class ProjectEndpoints
         {
             baseSha = result?.BaseSha, versionId = result?.VersionId,
             saved = result?.VersionId is not null, previewToken = result?.PreviewToken,
-            publish = result?.Publish is null ? null : new { stage = result.Publish.Stage, error = result.Publish.Error, status = result.Publish.Status },
+            publish = result?.Publish is null ? null : new
+            {
+                stage = result.Publish.Stage, error = result.Publish.Error, status = result.Publish.Status,
+                errorCode = result.Publish.ErrorCode, correlationId = result.Publish.CorrelationId
+            },
             status = result?.Publish?.Status,
             verification = result?.Verification,
             impact,

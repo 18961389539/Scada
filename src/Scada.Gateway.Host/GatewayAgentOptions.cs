@@ -9,6 +9,17 @@ public sealed class GatewayAgentOptions
     public string[] FailoverServerUrls { get; set; } = [];
     public int GatewayId { get; set; }
     public string Token { get; set; } = "";
+    // ── 双向 TLS 客户端证书 ─────────────────────────────────────────────────
+    /// <summary>客户端证书文件（PFX/P12 或含私钥的 PEM）。文件替换后自动热加载，无需重启网关服务。</summary>
+    public string ClientCertPath { get; set; } = "";
+    public string ClientCertPassword { get; set; } = "";
+    /// <summary>从本机证书存储加载（与 ClientCertPath 二选一），须包含私钥。</summary>
+    public string ClientCertThumbprint { get; set; } = "";
+    /// <summary>可选：校验中心 TLS 服务器证书的 CA（PEM）。</summary>
+    public string ClientCaPath { get; set; } = "";
+    /// <summary>仅发送客户端证书，不发送 Authorization: Gateway 头，用于提前验证中心 Strict 模式。</summary>
+    public bool CertificateOnly { get; set; }
+    public int CertExpiryWarnDays { get; set; } = 30;
     public string DataRoot { get; set; } = "data/gateway";
     public string ServiceName { get; set; } = "ScadaGateway";
     public bool AllowLoopbackHttp { get; set; }
@@ -51,6 +62,17 @@ public sealed class GatewayAgentOptions
         Servers = servers;
         if (GatewayId < 1 || string.IsNullOrEmpty(Token) || Token.Length is < 40 or > 256 || Token.Any(x => !char.IsAsciiLetterOrDigit(x) && x is not ('-' or '_')))
             throw new ArgumentException("请配置有效的网关编号与密钥");
+        var hasCert = !string.IsNullOrWhiteSpace(ClientCertPath) || !string.IsNullOrWhiteSpace(ClientCertThumbprint);
+        if (!string.IsNullOrWhiteSpace(ClientCertPath) && !string.IsNullOrWhiteSpace(ClientCertThumbprint))
+            throw new ArgumentException("ClientCertPath 与 ClientCertThumbprint 只能二选一");
+        if (hasCert && CertExpiryWarnDays is < 1 or > 365)
+            throw new ArgumentException("CertExpiryWarnDays 须为 1～365 天");
+        if (CertificateOnly && !hasCert)
+            throw new ArgumentException("启用 CertificateOnly 必须先配置客户端证书");
+        if (!string.IsNullOrWhiteSpace(ClientCertPath) && !Path.IsPathFullyQualified(ClientCertPath))
+            throw new ArgumentException("网关客户端证书路径须使用绝对路径");
+        if (!string.IsNullOrWhiteSpace(ClientCaPath) && (!Path.IsPathFullyQualified(ClientCaPath) || !File.Exists(ClientCaPath)))
+            throw new ArgumentException("网关中心 CA 路径无效或文件不存在");
         if (string.IsNullOrEmpty(ServiceName) || ServiceName.Length > 80 || !char.IsAsciiLetter(ServiceName[0]) || ServiceName.Any(x => !char.IsAsciiLetterOrDigit(x) && x is not ('-' or '_')))
             throw new ArgumentException("网关服务名称无效");
         if (string.IsNullOrWhiteSpace(DataRoot) || MaxPendingBytes < 1024 || HttpTimeoutMs is < 100 or > 60000 || HeartbeatIntervalMs is < 500 or > 10000

@@ -7,7 +7,7 @@ public static partial class OpcNodeAddress
 {
     public static bool IsValid(string? address)
     {
-        if (string.IsNullOrWhiteSpace(address) || address.Length > 2048 || address.Any(char.IsControl)) return false;
+        if (string.IsNullOrWhiteSpace(address) || address.Length > Protocols.ProtocolLimits.MaxOpcNodeIdLength || address.Any(char.IsControl)) return false;
         var match = Syntax().Match(address);
         if (!match.Success) return false;
         if (match.Groups["ns"].Success && !ushort.TryParse(match.Groups["ns"].Value, out _)) return false;

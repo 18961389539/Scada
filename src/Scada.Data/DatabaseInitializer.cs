@@ -8,6 +8,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Data.Infrastructure;
 using System.Text.Json;
 
@@ -37,24 +38,37 @@ public static partial class DatabaseInitializer
             cancellationToken);
 
         PrepareDirectories(ctx);
-        await MigrateRuntimeAsync(ctx);
-        await using var db = await ctx.ConfigFactory.CreateDbContextAsync(ctx.Ct);
-        await MigrateConfigAsync(ctx, db);
-        await SeedFactoryCalendarAsync(ctx, db);
-        await SeedAdminAsync(ctx, db);
-        await SeedDemoAsync(ctx, db);
-        await ReloadSnapshotAsync(ctx);
-        // 预热授权配额计数：迁移已完成、没有业务事务，且服务还没开始接收请求。
-        // 放到这里而不是拦截器的保存路径上，是因为新连接初始化要执行 PRAGMA journal_mode，
-        // 在调用方的显式事务里做会等写锁到命令超时。
-        if (services.GetService<LicenseQuotaCounter>() is { } quota)
+        DatabaseUpgradeJournal? journal = null;
+        try
         {
-            // 最多等 2 秒：测试夹具与只读部署可能在初始化后立刻开事务，等锁会把启动拖到命令超时。
-            // 预热失败不影响启动，配额校验会在下一次重算前放行。
-            using var warmup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            warmup.CancelAfter(TimeSpan.FromSeconds(2));
-            try { await quota.GetAsync(warmup.Token); }
-            catch (Exception ex) { ctx.Logger?.LogDebug(ex, "预热授权配额计数失败，配额校验会在下次重算前放行"); }
+            await RecoverInterruptedUpgradeAsync(ctx);
+            journal = await BeginUpgradeAsync(ctx);
+            await MigrateRuntimeAsync(ctx, journal);
+            await using var db = await ctx.ConfigFactory.CreateDbContextAsync(ctx.Ct);
+            await MigrateConfigAsync(ctx, db, journal);
+            await CompleteUpgradeAsync(ctx, journal);
+            await SeedFactoryCalendarAsync(ctx, db);
+            await SeedAdminAsync(ctx, db);
+            await SeedDemoAsync(ctx, db);
+            await ReloadSnapshotAsync(ctx);
+            // 预热授权配额计数：迁移已完成、没有业务事务，且服务还没开始接收请求。
+            // 放到这里而不是拦截器的保存路径上，是因为新连接初始化要执行 PRAGMA journal_mode，
+            // 在调用方的显式事务里做会等写锁到命令超时。
+            if (services.GetService<LicenseQuotaCounter>() is { } quota)
+            {
+                // 最多等 2 秒：测试夹具与只读部署可能在初始化后立刻开事务，等锁会把启动拖到命令超时。
+                // 预热失败不影响启动，配额校验会在下一次重算前放行。
+                using var warmup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                warmup.CancelAfter(TimeSpan.FromSeconds(2));
+                try { await quota.GetAsync(warmup.Token); }
+                catch (Exception ex) { ctx.Logger?.LogDebug(ex, "预热授权配额计数失败，配额校验会在下次重算前放行"); }
+            }
+        }
+        catch (Exception ex) when (journal is not null && journal.Status is UpgradeStatuses.Planned or UpgradeStatuses.Migrating)
+        {
+            if (!await RollbackUpgradeAsync(ctx, journal, ex))
+                throw new InvalidOperationException("数据库升级失败，且升级前副本自动恢复未全部成功，请立即人工处理", ex);
+            throw;
         }
     }
 
@@ -79,18 +93,35 @@ public static partial class DatabaseInitializer
         Directory.CreateDirectory(ctx.Settings.BackupRoot);
     }
 
-    private static async Task MigrateRuntimeAsync(InitContext ctx)
+    private static async Task MigrateRuntimeAsync(InitContext ctx, DatabaseUpgradeJournal journal)
     {
         await using var runtime = await ctx.RuntimeFactory.CreateDbContextAsync(ctx.Ct);
         var pending = (await runtime.Database.GetPendingMigrationsAsync(ctx.Ct)).ToList();
+        var runtimePath = runtime.Database.GetDbConnection().DataSource;
         if (pending.Count > 0)
         {
             // 运行库与配置库一样先留回滚点：升级中途失败时可以直接还原，不必靠整包备份反推。
-            var runtimePath = runtime.Database.GetDbConnection().DataSource;
             if (!string.IsNullOrWhiteSpace(runtimePath) && IsFilePath(runtimePath))
-                BackupRuntimeBeforeMigration(ctx.Settings, runtimePath, pending, ctx.Logger);
+            {
+                var backup = BackupRuntimeBeforeMigration(ctx.Settings, runtimePath, pending, ctx.Logger);
+                await RecordBackupAsync(ctx, journal, "runtime", runtimePath, backup, pending.Count);
+            }
         }
-        await runtime.Database.MigrateAsync(ctx.Ct);
+        BeforeMigrationForTest?.Invoke("runtime");
+        var runtimeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            await runtime.Database.MigrateAsync(ctx.Ct);
+            DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, true,
+                System.Diagnostics.Stopwatch.GetElapsedTime(runtimeStarted).TotalMilliseconds);
+        }
+        catch
+        {
+            DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, false,
+                System.Diagnostics.Stopwatch.GetElapsedTime(runtimeStarted).TotalMilliseconds);
+            throw;
+        }
+        await RecordStageAsync(ctx, journal, "runtime-migrated", pending.Count == 0 ? "无需迁移" : $"应用 {pending.Count} 个迁移");
     }
 
     private static bool IsFilePath(string dataSource) =>
@@ -98,10 +129,14 @@ public static partial class DatabaseInitializer
         && !dataSource.Contains("mode=memory", StringComparison.OrdinalIgnoreCase)
         && !string.IsNullOrWhiteSpace(dataSource);
 
-    private static async Task MigrateConfigAsync(InitContext ctx, ConfigDbContext db)
+    private static async Task MigrateConfigAsync(InitContext ctx, ConfigDbContext db, DatabaseUpgradeJournal journal)
     {
         var pending = (await db.Database.GetPendingMigrationsAsync(ctx.Ct)).ToList();
-        if (pending.Count > 0) BackupBeforeMigration(db, ctx.Settings, ctx.ConfigPath, pending, ctx.Logger);
+        if (pending.Count > 0)
+        {
+            var backup = BackupBeforeMigration(db, ctx.Settings, ctx.ConfigPath, pending, ctx.Logger);
+            await RecordBackupAsync(ctx, journal, "config", ctx.ConfigPath, backup, pending.Count);
+        }
 
         // 迁移耗时随迁移链长度增长：新装会一次跑完全部迁移，升级只跑增量。
         // 把这两个数字记下来，才能在"要不要做 squash 基线"这件事上用数据决定，而不是凭感觉。
@@ -110,20 +145,32 @@ public static partial class DatabaseInitializer
         // 而 SQLite 不允许在事务里 DETACH，连接进了池子就等于把「config.db 上挂着 runtime」
         // 这个状态带进服务期——之后任何配置库事务的 BEGIN IMMEDIATE 都会连带锁住 runtime.db。
         // 连接关掉即释放挂载，比事后清池安全：清池会影响同进程里其他宿主的在途连接。
+        BeforeMigrationForTest?.Invoke("config");
         await using (var migration = new ConfigDbContext(new DbContextOptionsBuilder<ConfigDbContext>()
             .UseSqlite(DataServiceCollectionExtensions.ConfigConnectionString(ctx.Settings, pooling: false))
             .AddInterceptors(new Infrastructure.SqlitePragmaInterceptor(fullDurability: true))
             .Options))
         {
-            await migration.Database.MigrateAsync(ctx.Ct);
+            try
+            {
+                await migration.Database.MigrateAsync(ctx.Ct);
+            }
+            catch
+            {
+                DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, false,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                throw;
+            }
         }
         var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds;
+        DatabaseMetrics.Record(DatabaseMetrics.MigrationApply, true, elapsed * 1000);
         var total = (await db.Database.GetAppliedMigrationsAsync(ctx.Ct)).Count();
         // 进程内快照：/metrics 与"squash 基线该不该做"的决策都读它，不必再翻滚动日志。
         ctx.Services.GetService<MigrationTelemetry>()?.Record(pending.Count, pending.Count, total, elapsed);
         if (pending.Count > 0)
             ctx.Logger?.LogInformation("配置库迁移完成：应用 {Count} 个迁移，耗时 {Elapsed:0.0} 秒（当前共 {Total} 个）",
                 pending.Count, elapsed, total);
+        await RecordStageAsync(ctx, journal, "config-migrated", pending.Count == 0 ? "无需迁移" : $"应用 {pending.Count} 个迁移，耗时 {elapsed:0.0} 秒，共 {total} 个");
     }
 
     private static async Task SeedFactoryCalendarAsync(InitContext ctx, ConfigDbContext db)

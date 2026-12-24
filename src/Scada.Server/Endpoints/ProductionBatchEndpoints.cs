@@ -166,7 +166,7 @@ public static class ProductionBatchEndpoints
                     confirmationChallenge = grant.Challenge, confirmationExpiresTs = grant.ExpiresTs
                 });
             }
-            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code); }
         }).RequireAuthorization(AccessPolicies.Control).MarkReadOnlyQuery();
 
         group.MapPost("/", async (ProductionBatchStartRequest request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, ProductionBatchService batches, BatchConfirmationStore confirmations, CancellationToken ct) =>
@@ -186,7 +186,7 @@ public static class ProductionBatchEndpoints
                 var batch = await batches.StartAsync(number, recipe.Id, version.Version, sequence?.Id, request.UnitId, ControlEndpoints.Actor(http), ct, consumed.Observation);
                 return Results.Ok(ListView(batch));
             }
-            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message); }
+            catch (ControlWorkflowException ex) { return ApiProblem.FromStatus(ex.Status, ex.Message, code: ex.Code); }
         }).RequireAuthorization(AccessPolicies.Control).RequireControlSession();
 
         group.MapPost("/{id:int}/abort", async (int id, HttpContext http, IDbContextFactory<RuntimeDbContext> runtimeFactory, ProductionBatchService batches, CancellationToken ct) =>

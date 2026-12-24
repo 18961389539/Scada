@@ -34,7 +34,8 @@ public static class CommandPayloadIdentity
 public sealed record CommandApprovalInfo(
     Guid Id, string Kind, string Status, int? TagId, double? Value, string? Text,
     string RequestedBy, int RequestedByUserId, long RequestedTs, long ExpiresTs,
-    string? DecidedBy, int? DecidedByUserId, long? DecidedTs, string? Comment, string? Message);
+    string? DecidedBy, int? DecidedByUserId, long? DecidedTs, string? Comment, string? Message,
+    string? ErrorCode = null, string? CorrelationId = null);
 
 public sealed record CommandFeedbackEntry(long Ts, string UserName, string Action, string Result);
 
@@ -58,5 +59,83 @@ public sealed record CommandTrackingStatus(
     GatewayCommandResult? Result,
     CommandApprovalInfo? Approval,
     IReadOnlyList<CommandFeedbackEntry> Feedback,
+    bool ManualCheckRequired,
+    string? ManualCheckMessage,
+    string? ErrorCode = null,
+    string? CorrelationId = null);
+
+public sealed record CommandTraceCommand(
+    Guid Id,
+    string Source,
+    int? GatewayId,
+    int? DeviceId,
+    int? TagId,
+    double? Value,
+    string? Text,
+    string State,
+    GatewayCommandResult? Result,
+    string? ErrorCode,
+    string? CorrelationId,
+    long CreatedTs,
+    long? CompletedTs);
+
+public sealed record CommandTraceApproval(
+    Guid Id,
+    string Kind,
+    string Status,
+    int? TagId,
+    int? SequenceId,
+    int? RunId,
+    string RequestedBy,
+    int RequestedByUserId,
+    string? DecidedBy,
+    int? DecidedByUserId,
+    string? ResultMessage,
+    string? ErrorCode,
+    string? CorrelationId,
+    long RequestedTs,
+    long? DecidedTs);
+
+public sealed record CommandTraceSequenceRun(
+    int Id,
+    int SequenceId,
+    string SequenceName,
+    int AreaId,
+    string Status,
+    string? Message,
+    string? ErrorCode,
+    string? CorrelationId,
+    long StartedTs,
+    long? EndedTs);
+
+public sealed record CommandTraceAudit(
+    long Id,
+    long Ts,
+    int? UserId,
+    string UserName,
+    string Action,
+    string Result,
+    string? CommandId,
+    string? EventPhase,
+    string? TargetType,
+    string? TargetId,
+    string? CorrelationId);
+
+public sealed record CommandTraceAlarmActivity(
+    long Id,
+    long Ts,
+    long AlarmEventId,
+    string? User,
+    string Action,
+    string? Note,
+    string? CorrelationId);
+
+public sealed record CommandTraceStatus(
+    string CorrelationId,
+    IReadOnlyList<CommandTraceCommand> Commands,
+    IReadOnlyList<CommandTraceApproval> Approvals,
+    IReadOnlyList<CommandTraceSequenceRun> SequenceRuns,
+    IReadOnlyList<CommandTraceAudit> Audit,
+    IReadOnlyList<CommandTraceAlarmActivity> AlarmActivities,
     bool ManualCheckRequired,
     string? ManualCheckMessage);

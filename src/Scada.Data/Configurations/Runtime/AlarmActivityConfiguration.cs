@@ -13,6 +13,8 @@ public sealed class AlarmActivityConfiguration : IEntityTypeConfiguration<AlarmA
     public void Configure(EntityTypeBuilder<AlarmActivity> entity)
     {
         entity.ToTable("AlarmActivity");
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
+        entity.HasIndex(x => x.CorrelationId);
         entity.HasKey(x => x.Id);
         entity.Property(x => x.Action).IsRequired().HasMaxLength(40);
         entity.Property(x => x.User).HasMaxLength(100);

@@ -1,0 +1,63 @@
+{
+  "family": "mitsubishi-mc",
+  "note": "三菱 MC 地址上限、截断与二进制应答粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "MitsubishiMc",
+      "family": "mitsubishi-mc",
+      "parser": "Scada.Core.Protocols.McAddress",
+      "samples": [
+        {
+          "id": "mitsubishi-mc-normal-d100",
+          "category": "normal",
+          "description": "三菱 MC 地址 D100",
+          "expect": {
+            "ok": true
+          },
+          "input": "D100",
+          "kind": "mc-address"
+        },
+        {
+          "id": "mitsubishi-mc-abnormal-overflow",
+          "category": "abnormal",
+          "description": "D16777216 超过 24 位编号上限",
+          "expect": {
+            "ok": false
+          },
+          "input": "D16777216",
+          "kind": "mc-address"
+        },
+        {
+          "id": "mitsubishi-mc-boundary-dffffff",
+          "category": "boundary",
+          "description": "24 位最大软元件编号 D16777215",
+          "expect": {
+            "ok": true
+          },
+          "input": "D16777215",
+          "kind": "mc-address"
+        },
+        {
+          "id": "mitsubishi-mc-truncated",
+          "category": "truncated",
+          "description": "只有软元件类型 D，没有编号",
+          "expect": {
+            "ok": false
+          },
+          "input": "D",
+          "kind": "mc-address"
+        },
+        {
+          "id": "mitsubishi-mc-sticky-responses",
+          "category": "sticky",
+          "description": "两个 17 字节 MC 二进制应答粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "D0 00 00 FF FF 03 00 08 00 00 00 64 00 C8 00 2C 01 D0 00 00 FF FF 03 00 08 00 00 00 64 00 C8 00 2C 01",
+          "kind": "mc-sticky"
+        }
+      ]
+    }
+  ]
+}

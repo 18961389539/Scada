@@ -1,18 +1,23 @@
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Scada.Core.Options;
 using Scada.Engine.Health;
 using Scada.Engine.Maintenance;
+using Scada.Server.Auth;
 using Scada.Server.External.Tcp;
 using Scada.Server.Reports;
 
 namespace Scada.Server.Health;
 
 /// <summary>
-/// 报表签名证书与已启用的对外 TCP TLS 证书过期前预警。
+/// 报表签名证书、已启用的对外 TCP TLS 证书与已绑定网关客户端证书的过期前预警。
 /// 健康检查只读缓存；证书文件只在后台刷新时读取，不在 /health 热路径做 IO，也不返回私钥。
 /// </summary>
 public sealed class CertificateExpiryHealth(
-    ReportSigner signer,
-    ExternalTcpHost tcp) : IHealthContributor, IHostedService, IDisposable
+    ReportSigner? signer,
+    ExternalTcpHost? tcp,
+    GatewayMtlsTrustStore trust,
+    IOptions<GatewaySettings> gateway) : IHealthContributor, IHostedService, IDisposable
 {
     public const int WarnDays = 30;
     private volatile IReadOnlyList<SystemWarning> _warnings = [];
@@ -38,11 +43,29 @@ public sealed class CertificateExpiryHealth(
     internal void Refresh()
     {
         var certs = new List<CertificatePublicInfo>();
-        if (signer.TryGetExistingPublicInfo() is { } report)
+        if (signer?.TryGetExistingPublicInfo() is { } report)
             certs.Add(report);
-        if (tcp.TryGetTlsPublicInfo() is { } tls)
+        if (tcp?.TryGetTlsPublicInfo() is { } tls)
             certs.Add(tls);
-        _warnings = Evaluate(DateTime.Now, certs, WarnDays);
+        var warnings = new List<SystemWarning>(Evaluate(DateTime.Now, certs, WarnDays));
+        warnings.AddRange(Evaluate(DateTime.Now, GatewayCertificates(), Math.Clamp(gateway.Value.CertExpiryWarnDays, 1, 365)));
+        _warnings = warnings;
+    }
+
+    /// <summary>已绑定网关客户端证书（含提前轮换待生效证书）的公开信息，不含私钥。</summary>
+    public IReadOnlyList<CertificatePublicInfo> GatewayCertificates()
+    {
+        trust.Refresh();
+        var result = new List<CertificatePublicInfo>();
+        foreach (var binding in trust.Snapshot.Gateways.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(binding.Thumbprint) && binding.NotAfter != default)
+                result.Add(new CertificatePublicInfo("gateway-client-cert", $"网关 #{binding.GatewayId}（{binding.Subject}）", binding.Thumbprint, binding.NotAfter));
+            if (!string.IsNullOrWhiteSpace(binding.PendingThumbprint) && binding.PendingNotAfter is { } pendingNotAfter)
+                result.Add(new CertificatePublicInfo("gateway-client-cert", $"网关 #{binding.GatewayId} 待生效证书（{binding.PendingSubject}）",
+                    binding.PendingThumbprint, pendingNotAfter));
+        }
+        return result;
     }
 
     public static IReadOnlyList<SystemWarning> Evaluate(DateTime now, IEnumerable<CertificatePublicInfo> certs, int warnDays = WarnDays)
@@ -55,6 +78,7 @@ public sealed class CertificateExpiryHealth(
             {
                 "report-signing" => ("report_signing_cert", "报表签名证书"),
                 "external-tcp-tls" => ("external_tcp_tls_cert", "对外 TCP TLS 证书"),
+                "gateway-client-cert" => ("gateway_client_cert", "网关客户端证书"),
                 _ => (cert.Role, cert.Role)
             };
             var when = cert.NotAfter.ToString("yyyy-MM-dd HH:mm");

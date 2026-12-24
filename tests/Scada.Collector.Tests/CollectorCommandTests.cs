@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Scada.Core.Entities;
@@ -6,6 +7,8 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Core.Observability;
+using Scada.Core.Security;
 using Scada.Engine.Realtime;
 
 namespace Scada.Collector.Tests;
@@ -127,6 +130,42 @@ public class CollectorCommandTests
         rig.Config.Device.Enabled = false; rig.Config.Version++;
         Assert.Equal("Disabled", rig.Engine.GetDiagnostics(1)!.State);
         Assert.Null(rig.Engine.GetDiagnostics(999)); Assert.False(rig.Engine.RequestReconnect(999).Accepted);
+    }
+
+    [Fact]
+    public async Task IdentifiedWritePreservesParentTraceAndCorrelationAcrossCollectorQueue()
+    {
+        await using var rig = new Rig();
+        await rig.StartAsync();
+        var requestId = Guid.NewGuid();
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.CollectorSourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == "collector.command"
+                    && Equals(activity.GetTagItem("scada.command_id"), requestId.ToString("D")))
+                    stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var parent = new Activity("control-request");
+        parent.SetIdFormat(ActivityIdFormat.W3C);
+        parent.Start();
+        var traceId = parent.TraceId.ToHexString();
+        using var correlation = CorrelationContext.With(traceId);
+
+        var result = await rig.Engine.WriteIdentifiedAsync(1, rig.Tag, 20,
+            new CollectorCommandContext(requestId, null, "test"), CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var span = await stopped.Task.WaitAsync(timeout.Token);
+        Assert.Equal(parent.TraceId, span.TraceId);
+        Assert.Equal(traceId, span.GetTagItem("scada.correlation_id"));
+        Assert.Equal(requestId.ToString("D"), span.GetTagItem("scada.command_id"));
     }
 
     private static async Task UntilAsync(Func<bool> predicate)

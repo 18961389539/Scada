@@ -7,22 +7,30 @@ import {
   clearStoredSession,
   readStoredToken,
   readStoredUser,
+  refreshSession,
   setSharedWorkstation,
+  storeCsrfToken,
   storeExpires,
-  storeToken,
   storeUser
 } from '../api/http'
 import { invalidateCatalogs } from '../api/catalogCache'
 import { resetHub, retryDeniedSubscriptions } from '../realtime/hub'
-import type { AuthUser } from '../types'
+import type { AuthUser, LoginResult } from '../types'
 import { currentLocale, LOCALE_KEY, normalizeLocale, tr } from '../i18n'
 
 export const useAuthStore = defineStore('auth', () => {
+  // Access Token 只保存在内存与 http.ts 模块变量中；页面刷新后经 HttpOnly Refresh Cookie 静默恢复。
   const token = ref<string>(readStoredToken())
   const user = ref<AuthUser | null>(JSON.parse(readStoredUser() ?? 'null') as AuthUser | null)
 
   bindSessionListener((update) => {
+    if (update.cleared) {
+      token.value = ''
+      user.value = null
+      return
+    }
     token.value = update.token
+    if (update.csrfToken) storeCsrfToken(update.csrfToken)
     if (update.expiresAt) storeExpires(update.expiresAt)
     if (update.user && typeof update.user === 'object') user.value = update.user as AuthUser
   })
@@ -30,10 +38,19 @@ export const useAuthStore = defineStore('auth', () => {
   // 服务端也会拦（428），这里只负责把人引到改密页，避免每次刷新都撞一串失败提示。
   const mustChangePassword = computed(() => user.value?.mustChangePassword === true)
 
+  // 仅缓存用户资料与到期时间（非机密）；JWT 不落 Web Storage，续期后也不需要重写令牌。
   function persist(): void {
-    if (token.value) storeToken(token.value)
-    else clearStoredSession()
     if (user.value) storeUser(user.value)
+    else clearStoredSession()
+  }
+
+  function applySession(result: LoginResult): void {
+    clearStoredSession()
+    token.value = result.token
+    user.value = result.user
+    storeCsrfToken(result.csrfToken ?? '')
+    storeExpires(result.expiresAt)
+    persist()
   }
 
   // 切换账号/登出统一清理：断开旧实时连接与订阅、清空目录缓存与上一账号的存储会话。
@@ -43,17 +60,20 @@ export const useAuthStore = defineStore('auth', () => {
     invalidateCatalogs()
   }
 
+  // 页面刷新后内存 Access Token 为空，用 HttpOnly Refresh Cookie 静默恢复会话；
+  // 没有缓存的用户信息说明是首次访问，不无谓地发续期请求。
+  async function bootstrapSession(): Promise<void> {
+    if (token.value || !readStoredUser()) return
+    await refreshSession()
+  }
+
   // 返回 true 表示服务端保存的语言偏好与当前界面不同，调用方应整页跳转以加载该语言。
   async function login(userName: string, password: string, sharedWorkstation = false): Promise<boolean> {
     // 公共工位模式决定令牌存储位置（sessionStorage）与请求头，必须在登录请求前设置。
     setSharedWorkstation(sharedWorkstation)
     const result = await authApi.login(userName, password)
     resetSessionCaches()
-    clearStoredSession()
-    token.value = result.token
-    user.value = result.user
-    storeExpires(result.expiresAt)
-    persist()
+    applySession(result)
     return syncLocale(result.user.locale)
   }
 
@@ -70,6 +90,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function confirmSession(): Promise<void> {
+    if (!token.value) await bootstrapSession()
     if (!token.value) return
     user.value = await authApi.me()
     persist()
@@ -78,6 +99,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function ensureUser(): Promise<void> {
+    if (!token.value) await bootstrapSession()
     // 旧版本缓存的用户信息没有权限明细时，重新拉取一次。
     if (!token.value || (user.value && user.value.access)) return
     try {
@@ -93,11 +115,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function changePassword(currentPassword: string, newPassword: string): Promise<boolean> {
     const result = await authApi.changePassword(currentPassword, newPassword)
     resetSessionCaches()
-    clearStoredSession()
-    token.value = result.token
-    user.value = result.user
-    storeExpires(result.expiresAt)
-    persist()
+    applySession(result)
     return syncLocale(result.user.locale)
   }
 
@@ -108,9 +126,9 @@ export const useAuthStore = defineStore('auth', () => {
       void authApi.logout(current).catch(() => {})
     }
     resetSessionCaches()
+    clearStoredSession()
     token.value = ''
     user.value = null
-    clearStoredSession()
   }
 
   let demoSessionInFlight: Promise<{ entered: boolean; localeChanged: boolean }> | undefined
@@ -125,11 +143,7 @@ export const useAuthStore = defineStore('auth', () => {
         if (!info.demoMode) return { entered: false, localeChanged: false }
         const result = await authApi.demoSession()
         resetSessionCaches()
-        clearStoredSession()
-        token.value = result.token
-        user.value = result.user
-        storeExpires(result.expiresAt)
-        persist()
+        applySession(result)
         return { entered: true, localeChanged: syncLocale(result.user.locale) }
       } catch {
         return { entered: false, localeChanged: false }
@@ -139,5 +153,5 @@ export const useAuthStore = defineStore('auth', () => {
     finally { demoSessionInFlight = undefined }
   }
 
-  return { token, user, mustChangePassword, login, ensureUser, confirmSession, logout, setLocale, syncLocale, changePassword, enterDemoSession }
+  return { token, user, mustChangePassword, bootstrapSession, login, ensureUser, confirmSession, logout, setLocale, syncLocale, changePassword, enterDemoSession }
 })

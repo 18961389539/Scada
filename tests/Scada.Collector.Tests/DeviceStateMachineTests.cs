@@ -103,6 +103,29 @@ public sealed class DeviceStateMachineTests
     }
 
     [Fact]
+    public void StaleAndDuplicateEventSequencesAreRejectedWithStableCodesWithoutRollback()
+    {
+        var tracker = new DeviceStateTracker(DeviceState.Created, 7, "泵站", "collector");
+        Assert.NotNull(tracker.Apply(DeviceStateEvent.StartConnect, "connect_start", "开始连接", eventSequence: 2));
+        Assert.Equal(DeviceState.Connecting, tracker.State);
+
+        Assert.Null(tracker.Apply(DeviceStateEvent.ConnectFailed, "stale_failure", "旧失败事件", eventSequence: 1));
+        Assert.False(tracker.LastRejected!.Allowed);
+        Assert.Equal(DeviceStateMachine.StaleEventCode, tracker.LastRejected.RejectCode);
+        Assert.Equal(DeviceState.Connecting, tracker.State);
+
+        Assert.Null(tracker.Apply(DeviceStateEvent.ConnectFailed, "duplicate", "重复序号事件", eventSequence: 2));
+        Assert.Equal(DeviceStateMachine.DuplicateEventCode, tracker.LastRejected!.RejectCode);
+        Assert.Equal(DeviceState.Connecting, tracker.State);
+
+        Assert.NotNull(tracker.Apply(DeviceStateEvent.ConnectSucceeded, "connect_succeeded", "连接建立", eventSequence: 3));
+        Assert.Equal(DeviceState.Recovering, tracker.State);
+        Assert.Null(tracker.Apply(DeviceStateEvent.PollFailed, "late_poll_failure", "旧读取失败", eventSequence: 2));
+        Assert.Equal(DeviceStateMachine.StaleEventCode, tracker.LastRejected!.RejectCode);
+        Assert.Equal(DeviceState.Recovering, tracker.State);
+    }
+
+    [Fact]
     public void LegacyProjectionKeepsFaultForNonCommunicationErrors()
     {
         Assert.Equal(DeviceState.Connected, DeviceStateProjection.FromLegacy(true, null));

@@ -46,36 +46,37 @@ public sealed class McpAuditWriter : IAsyncDisposable
         });
     }
 
-    public int Pending => Volatile.Read(ref _pending);
-    public long Written => Interlocked.Read(ref _written);
-    public long Failed => Interlocked.Read(ref _failed);
-    public long Dropped => Interlocked.Read(ref _dropped);
-    public long TimedOut => Interlocked.Read(ref _timedOut);
-
-    // 调用方（source）、业务编号（commandId）与结构化明细（details）与工具级审计同一行落库：
-    // 明细 JSON 保留外部调用方、站内执行身份 mcp:lan、授权项、业务编号与结果，结果文案仍是 Result 列。
-    public async Task RecordAsync(string targetType, string action, string targetId, string outcome,
-        string? source = null, string? commandId = null, string? details = null)
+    /// <summary>
+    /// 写入统一治理审计信封：TraceId 落在 CorrelationId，摘要与范围落在 Details，
+    /// 与 RecordAsync 共用同一批事务与失败旁路策略。
+    /// </summary>
+    public Task RecordInvocationAsync(InvocationAudit audit, string targetType, string action, string targetId)
     {
-        var entry = new Entry(new OperationLog
+        var row = new OperationLog
         {
-            Ts = ScadaTime.NowMs(),
-            UserName = "mcp:lan",
+            Ts = audit.Ts,
+            UserName = audit.ExecutionIdentity ?? "mcp:lan",
             Action = action,
             TargetType = targetType,
             TargetId = targetId,
-            Result = outcome,
-            Source = source,
-            CommandId = commandId,
-            Details = details
-        }, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Result = audit.Outcome,
+            Source = audit.Caller,
+            CommandId = audit.CommandId,
+            CorrelationId = audit.TraceId,
+            Details = audit.ToDetailsJson()
+        };
+        return RecordAsync(row);
+    }
 
+    private async Task RecordAsync(OperationLog row)
+    {
+        var entry = new Entry(row, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         Interlocked.Increment(ref _pending);
         if (!_channel.Writer.TryWrite(entry))
         {
             Interlocked.Decrement(ref _pending);
             Interlocked.Increment(ref _dropped);
-            _logger.LogWarning("MCP 审计队列已满（{Capacity}），丢弃一条 {TargetType} 记录：{Action}", Capacity, targetType, action);
+            _logger.LogWarning("MCP 审计队列已满（{Capacity}），丢弃一条 {TargetType} 记录：{Action}", Capacity, row.TargetType, row.Action);
             return;
         }
         StartPump();
@@ -87,9 +88,32 @@ public sealed class McpAuditWriter : IAsyncDisposable
         {
             Interlocked.Increment(ref _timedOut);
             _logger.LogWarning("MCP 审计写入超过 {Seconds} 秒仍未完成：{TargetType} {Action}",
-                _flushWait.TotalSeconds, targetType, action);
+                _flushWait.TotalSeconds, row.TargetType, row.Action);
         }
     }
+
+    public int Pending => Volatile.Read(ref _pending);
+    public long Written => Interlocked.Read(ref _written);
+    public long Failed => Interlocked.Read(ref _failed);
+    public long Dropped => Interlocked.Read(ref _dropped);
+    public long TimedOut => Interlocked.Read(ref _timedOut);
+
+    // 调用方（source）、业务编号（commandId）与结构化明细（details）与工具级审计同一行落库：
+    // 明细 JSON 保留外部调用方、站内执行身份 mcp:lan、授权项、业务编号与结果，结果文案仍是 Result 列。
+    public Task RecordAsync(string targetType, string action, string targetId, string outcome,
+        string? source = null, string? commandId = null, string? details = null) =>
+        RecordAsync(new OperationLog
+        {
+            Ts = ScadaTime.NowMs(),
+            UserName = "mcp:lan",
+            Action = action,
+            TargetType = targetType,
+            TargetId = targetId,
+            Result = outcome,
+            Source = source,
+            CommandId = commandId,
+            Details = details
+        });
 
     private void StartPump()
     {

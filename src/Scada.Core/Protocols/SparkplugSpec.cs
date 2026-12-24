@@ -47,7 +47,8 @@ public sealed class SparkplugSpec : IProtocolSpec
     }
     public string? ValidateTag(Tag tag, Device? device)
     {
-        if (tag.NodeId.Length > 256 || tag.NodeId.Trim() != tag.NodeId || tag.NodeId.Any(char.IsControl)) return "度量名最多 256 字符，不能有首尾空白或控制字符";
+        if (tag.NodeId.Length > ProtocolLimits.MaxSparkplugMetricNameLength || tag.NodeId.Trim() != tag.NodeId || tag.NodeId.Any(char.IsControl))
+            return $"度量名最多 {ProtocolLimits.MaxSparkplugMetricNameLength} 字符，不能有首尾空白或控制字符";
         return null;
     }
 }

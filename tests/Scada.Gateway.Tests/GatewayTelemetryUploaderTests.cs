@@ -1,4 +1,5 @@
 using System.Net;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Scada.Core.Enums;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 
 namespace Scada.Gateway.Tests;
 
@@ -42,6 +44,41 @@ public class GatewayTelemetryUploaderTests
         Assert.Equal(seen[0], seen[1]); Assert.Equal(1, (await store.StatusAsync()).LastAcknowledged);
         Assert.True(await sender.UploadNextAsync()); Assert.False(await sender.UploadNextAsync());
         Assert.Equal(0, (await store.StatusAsync()).PendingBatches); Assert.Equal(3, seen.Count);
+    }
+
+    [Fact]
+    public async Task UploadEmitsGatewayActivityWithLowCardinalityGatewayIdentity()
+    {
+        using var temp = new GatewayAgentStoreTests.StoreDirectory(); var store = temp.Open();
+        await store.AppendAsync(1, Revision, new[] { new TagValue(1, 10, TagQuality.Good, ScadaTime.NowMs()) });
+        var session = Guid.NewGuid();
+        const int gatewayId = 9182;
+        await using var server = await TestServer.StartAsync(async http =>
+        {
+            var packet = JsonSerializer.Deserialize<GatewayTelemetry>(
+                await new StreamReader(http.Request.Body).ReadToEndAsync(), GatewayProtocol.Json)!;
+            await Results.Json(new GatewayAcknowledgement(packet.StreamId, packet.Sequence), GatewayProtocol.Json).ExecuteAsync(http);
+        });
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.GatewaySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == "gateway.upload" && Equals(activity.GetTagItem("scada.gateway_id"), gatewayId))
+                    stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var sender = new GatewayTelemetryUploader(store, server.Url, gatewayId, Token, session, allowLoopbackHttp: true);
+
+        Assert.True(await sender.UploadNextAsync());
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var span = await stopped.Task.WaitAsync(timeout.Token);
+        Assert.Equal(gatewayId, span.GetTagItem("scada.gateway_id"));
+        Assert.Equal("telemetry_upload", span.GetTagItem("scada.operation"));
+        Assert.Null(span.GetTagItem("tag_name"));
     }
 
     [Fact]

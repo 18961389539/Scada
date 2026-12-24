@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Scada.Core\Scada.Core.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Protocols\Scada.Protocols.csproj" />
+    <ProjectReference Include="..\..\src\Scada.Collector\Scada.Collector.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\shared\TempCleanup.cs" Link="TempCleanup.cs" />
+    <Compile Include="..\shared\ProtocolSamples.cs" Link="ProtocolSamples.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 仓库根在编译期固化：artifacts 输出目录或非仓库 cwd 下运行时，样本库定位不依赖当前目录。 -->
+    <AssemblyMetadata Include="RepoRoot" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))" />
+  </ItemGroup>
+</Project>

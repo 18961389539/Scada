@@ -13,6 +13,7 @@ namespace Scada.Desktop.Api;
 /// </summary>
 internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
 {
+    private const string ClientHeader = "X-Scada-Client";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly HttpClient _http;
 
@@ -59,9 +60,13 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
     {
         try
         {
-            using var response = await _http
-                .PostAsJsonAsync("api/auth/login", new LoginRequest(userName, password), Json, cancellationToken)
-                .ConfigureAwait(false);
+            // 桌面原生客户端声明会话类型：令牌只保存在本机进程内存，不签发浏览器 Cookie / CSRF。
+            using var loginRequest = new HttpRequestMessage(HttpMethod.Post, "api/auth/login")
+            {
+                Content = JsonContent.Create(new LoginRequest(userName, password), options: Json)
+            };
+            loginRequest.Headers.Add(ClientHeader, "desktop");
+            using var response = await _http.SendAsync(loginRequest, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
@@ -101,7 +106,9 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
     {
         try
         {
-            using var response = await _http.PostAsync("api/auth/demo-session", content: null, cancellationToken).ConfigureAwait(false);
+            using var demoRequest = new HttpRequestMessage(HttpMethod.Post, "api/auth/demo-session");
+            demoRequest.Headers.Add(ClientHeader, "desktop");
+            using var response = await _http.SendAsync(demoRequest, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotFound)
                 return new LoginResult(LoginStatus.Protocol, null, ErrorMessage(body, "当前服务端未开启演示模式"));
@@ -138,6 +145,7 @@ internal sealed class ServerApiClient : IHeartbeatClient, IDisposable
                 Content = JsonContent.Create(new PasswordChangeRequest(currentPassword, newPassword), options: Json)
             };
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Add(ClientHeader, "desktop");
             using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
             var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.Unauthorized)

@@ -54,7 +54,8 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
                 payloadType == CommandPayloadTypes.Text ? null : gateway.Value,
                 payloadType == CommandPayloadTypes.Text ? gatewayRow?.Text : null,
                 gateway.State, gateway.CreatedTs, gateway.ExpiresTs, gateway.CompletedTs,
-                result, approvalInfo, feedback, manual, manual ? ManualCheckMessage : null);
+                result, approvalInfo, feedback, manual, manual ? ManualCheckMessage : null,
+                gateway.ErrorCode, gateway.CorrelationId);
         }
 
         if (local is not null)
@@ -68,7 +69,8 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
                 payloadType == CommandPayloadTypes.Text ? null : local.Value,
                 payloadType == CommandPayloadTypes.Text ? local.Text : null,
                 local.State, local.CreatedTs, null, local.CompletedTs,
-                result, approvalInfo, feedback, manual, manual ? ManualCheckMessage : null);
+                result, approvalInfo, feedback, manual, manual ? ManualCheckMessage : null,
+                local.ErrorCode, local.CorrelationId);
         }
 
         var request = approval!;
@@ -78,7 +80,90 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
             requestType == CommandPayloadTypes.Text ? null : request.Value,
             requestType == CommandPayloadTypes.Text ? request.Text : null,
             EffectiveApprovalStatus(request, now), request.RequestedTs, request.ExpiresTs, request.DecidedTs,
-            null, approvalInfo, feedback, false, null);
+            null, approvalInfo, feedback, false, null, request.ErrorCode, request.CorrelationId);
+    }
+
+    public async Task<CommandTraceStatus?> TraceAsync(string correlationId, AccessContext access, CancellationToken ct = default)
+    {
+        var key = correlationId?.Trim();
+        if (string.IsNullOrWhiteSpace(key) || key.Length > CorrelationContext.MaxLength) return null;
+        await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
+        var locals = await runtime.LocalControlCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.CreatedTs).ToListAsync(ct);
+        var gateways = await runtime.GatewayCommands.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.CreatedTs).ToListAsync(ct);
+        var approvals = await runtime.ControlRequests.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.RequestedTs).ToListAsync(ct);
+        var runs = await runtime.ControlSequenceRuns.AsNoTracking().Where(x => x.CorrelationId == key).OrderBy(x => x.StartedTs).ToListAsync(ct);
+
+        var admin = access.HasGlobal(Permission.Configure);
+        var userId = access.UserId;
+        bool CanTag(int? tagId) => admin || (tagId is int id && (access.CanTag(Permission.View, id) || access.CanTag(Permission.Control, id)));
+        bool CanArea(int areaId) => admin || access.Has(Permission.View, areaId) || access.Has(Permission.Control, areaId);
+
+        var visibleLocals = admin ? locals
+            : locals.Where(x => userId is int uid && x.UserId == uid && CanTag(x.TagId)).ToList();
+        var visibleGateways = admin ? gateways
+            : gateways.Where(x => userId is int uid && x.UserId == uid && CanTag(x.TagId)).ToList();
+        var visibleApprovals = admin ? approvals
+            : approvals.Where(x => userId is int uid && (x.RequestedByUserId == uid || x.DecidedByUserId == uid) && CanTag(x.TagId)).ToList();
+        var visibleRuns = admin ? runs
+            : runs.Where(x => userId is int uid && x.StartedByUserId == uid && CanArea(x.AreaId)).ToList();
+
+        var allowedIds = visibleLocals.Select(x => x.Id.ToString("D"))
+            .Concat(visibleGateways.Select(x => x.Id.ToString("D")))
+            .Concat(visibleApprovals.Select(x => x.Id.ToString("D")))
+            .ToHashSet(StringComparer.Ordinal);
+        var logs = await runtime.OperationLogs.AsNoTracking()
+            .Where(x => x.CorrelationId == key)
+            .OrderBy(x => x.Ts).ThenBy(x => x.Id)
+            .Take(500)
+            .ToListAsync(ct);
+        var visibleLogs = admin ? logs : logs.Where(x =>
+            (userId is int uid && x.UserId == uid)
+            || (x.CommandId is not null && allowedIds.Contains(x.CommandId))
+            || (x.TargetId is not null && allowedIds.Contains(x.TargetId))).ToList();
+        if (!admin && visibleLocals.Count == 0 && visibleGateways.Count == 0 && visibleApprovals.Count == 0
+            && visibleRuns.Count == 0 && visibleLogs.Count == 0)
+            return null;
+        var activities = await runtime.AlarmActivities.AsNoTracking()
+            .Where(x => x.CorrelationId == key)
+            .OrderBy(x => x.Ts).ThenBy(x => x.Id)
+            .Take(200)
+            .ToListAsync(ct);
+        var names = visibleLocals.Select(x => x.UserName)
+            .Concat(visibleGateways.Select(x => x.UserName))
+            .Concat(visibleApprovals.Select(x => x.RequestedBy))
+            .Concat(visibleApprovals.Where(x => x.DecidedBy is not null).Select(x => x.DecidedBy!))
+            .Concat(visibleRuns.Select(x => x.StartedBy))
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .ToHashSet(StringComparer.Ordinal);
+        var visibleActivities = admin ? activities
+            : activities.Where(x => string.IsNullOrWhiteSpace(x.User) || names.Contains(x.User)).ToList();
+
+        var commands = visibleLocals.Select(x => new CommandTraceCommand(
+                x.Id, "Local", null, x.DeviceId, x.TagId,
+                CommandPayloadTypes.Normalize(x.PayloadType) == CommandPayloadTypes.Text ? null : x.Value,
+                CommandPayloadTypes.Normalize(x.PayloadType) == CommandPayloadTypes.Text ? x.Text : null,
+                x.State, DeserializeLocal(x.ResultJson), x.ErrorCode, x.CorrelationId, x.CreatedTs, x.CompletedTs))
+            .Concat(visibleGateways.Select(x => new CommandTraceCommand(
+                x.Id, "Gateway", x.GatewayId, x.DeviceId, x.TagId, x.Text is null ? x.Value : null, x.Text,
+                x.State, DeserializeGateway(x.ResultJson), x.ErrorCode, x.CorrelationId, x.CreatedTs, x.CompletedTs)))
+            .OrderBy(x => x.CreatedTs)
+            .ToList();
+        var traceApprovals = visibleApprovals.Select(x => new CommandTraceApproval(
+            x.Id, x.Kind, EffectiveApprovalStatus(x, ScadaTime.NowMs()), x.TagId, x.SequenceId, x.RunId,
+            x.RequestedBy, x.RequestedByUserId, x.DecidedBy, x.DecidedByUserId, x.ResultMessage,
+            x.ErrorCode, x.CorrelationId, x.RequestedTs, x.DecidedTs)).ToList();
+        var traceRuns = visibleRuns.Select(x => new CommandTraceSequenceRun(
+            x.Id, x.SequenceId, x.SequenceName, x.AreaId, x.Status.ToString(), x.Message, x.ErrorCode,
+            x.CorrelationId, x.StartedTs, x.EndedTs)).ToList();
+        var traceLogs = visibleLogs.Select(x => new CommandTraceAudit(
+            x.Id, x.Ts, x.UserId, x.UserName, x.Action, x.Result, x.CommandId, x.EventPhase,
+            x.TargetType, x.TargetId, x.CorrelationId)).ToList();
+        var traceActivities = visibleActivities.Select(x => new CommandTraceAlarmActivity(
+            x.Id, x.Ts, x.AlarmEventId, x.User, x.Action, x.Note, x.CorrelationId)).ToList();
+        var manual = commands.Any(x => x.Result?.Outcome == GatewayCommandOutcome.Unknown
+            || x.Result is null && string.Equals(x.State, "Unknown", StringComparison.OrdinalIgnoreCase));
+        return new CommandTraceStatus(key, commands, traceApprovals, traceRuns, traceLogs, traceActivities,
+            manual, manual ? ManualCheckMessage : null);
     }
 
     private static bool CanSee(AccessContext access, LocalControlCommand? local, GatewayControlCommand? gateway, ControlRequest? approval)
@@ -101,7 +186,8 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
     private static CommandApprovalInfo ApprovalInfo(ControlRequest request, long now) =>
         new(request.Id, request.Kind, EffectiveApprovalStatus(request, now), request.TagId, request.Value, request.Text,
             request.RequestedBy, request.RequestedByUserId, request.RequestedTs, request.ExpiresTs,
-            request.DecidedBy, request.DecidedByUserId, request.DecidedTs, request.Comment, request.ResultMessage);
+            request.DecidedBy, request.DecidedByUserId, request.DecidedTs, request.Comment, request.ResultMessage,
+            request.ErrorCode, request.CorrelationId);
 
     private static string EffectiveApprovalStatus(ControlRequest request, long now) =>
         request.Status == ControlRequestStatus.Pending && request.ExpiresTs < now
@@ -115,6 +201,13 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
         catch (JsonException) { return null; }
     }
 
+    private static GatewayCommandResult? DeserializeGateway(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { return JsonSerializer.Deserialize<GatewayCommandResult>(json, GatewayProtocol.Json); }
+        catch (JsonException) { return null; }
+    }
+
     private static GatewayCommandStatus FallbackStatus(GatewayControlCommand row)
     {
         GatewayCommandResult? result = null;
@@ -123,6 +216,7 @@ public sealed class CommandTrackingService(IDbContextFactory<RuntimeDbContext> r
             try { result = JsonSerializer.Deserialize<GatewayCommandResult>(row.ResultJson, GatewayProtocol.Json); }
             catch (JsonException) { result = null; }
         }
-        return new(row.Id, row.GatewayId, row.DeviceId, row.TagId, row.Value, row.State, row.CreatedTs, row.ExpiresTs, result, row.CompletedTs);
+        return new(row.Id, row.GatewayId, row.DeviceId, row.TagId, row.Value, row.State, row.CreatedTs, row.ExpiresTs, result, row.CompletedTs,
+            row.ErrorCode, row.CorrelationId);
     }
 }

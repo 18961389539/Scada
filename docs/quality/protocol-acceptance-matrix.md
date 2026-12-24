@@ -94,3 +94,11 @@
 - **长度上限**：`ProtocolLimits` 统一 IEC104（APDU 255 / ASDU 249）、DNP3（用户数据 250 / 链路帧 292 / 应用层 249）、Modbus（TCP 260 / RTU 256 / ASCII 515 / PDU 253）及 S7 STRING 254 字节上限；各解析器与流式扫描器均强制校验。
 - **随机样本（模糊测试）**：`tests/Scada.Protocols.Tests/ProtocolFuzzTests.cs` 使用固定种子的确定性 SplitMix64 生成随机字节、变异正常帧、随机参数调用编解码/扫描/事务跟踪器；默认每目标 1500 轮，不依赖系统时钟，可在 CI 重复运行。需要加压时可设置 `SCADA_PROTOCOL_FUZZ_ITERATIONS=20000`。
 - **验收命令**：`dotnet test tests/Scada.Protocols.Tests/Scada.Protocols.Tests.csproj -c Release`。
+
+## 7. 统一样本库与百万级模糊测试（P1-03）
+
+- **统一目录**：`tests/ProtocolFixtures/`（15 个协议、五类黄金样本）、`tests/ProtocolCorpus/`（确定性语料种子）与 `tests/ProtocolFuzz/`（xUnit 模糊测试项目），详见 `docs/quality/protocol-corpus.md`。
+- **覆盖约束**：`ProtocolFixtureTests` 强制校验 Modbus TCP/RTU、S7、OPC UA、MQTT/Sparkplug、DNP3、IEC 104、BACnet/IP、EtherNet/IP、欧姆龙 FINS、三菱 MC、基恩士、汇川、信捷均具备 `normal / abnormal / boundary / truncated / sticky` 样本，并调用真实解析器执行。
+- **上限与分类**：`ProtocolLimits` 统一收口报文、地址、字符串与载荷上限；CRC/LRC、字节序、站号不匹配分别返回 `CrcMismatch / LrcMismatch / InvalidByteOrder / StationMismatch`。
+- **百万级验收**：`Fuzz_MillionRandomMalformedPackets_NeverThrowUnexpectedly` 默认执行 1,000,000 次随机异常报文（含语料变异），随机种子、耗时、目标计数写入 `SCADA_PROTOCOL_FUZZ_REPORT` 指定的 JSON；CI 报告路径为 `TestResults/Scada.ProtocolFuzz.Tests/protocol-fuzz-report.json`。
+- **验收命令**：`dotnet test tests/ProtocolFuzz/Scada.ProtocolFuzz.Tests.csproj -c Release`。

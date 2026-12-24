@@ -28,6 +28,7 @@ internal static class McpChangePlanner
 {
     public static async Task<McpChangePlan> PlanAsync(IServiceProvider services, string tool, JsonObject args, CancellationToken ct)
     {
+        McpToolTiers.AssertChangeEligible(tool);
         var configFactory = services.GetRequiredService<IDbContextFactory<ConfigDbContext>>();
         var runtimeFactory = services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>();
         return tool switch

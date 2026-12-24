@@ -6,6 +6,7 @@ source "$(dirname "$0")/common.sh"
 need_root
 SRC="${1:?用法：upgrade.sh <发布目录> [版本号]}"; VERSION="${2:-$(date +%Y%m%d%H%M%S)}"
 [ -f "$SRC/Scada.Server.dll" ] || die "$SRC 不是服务端发布目录"
+verify_package "$SRC"
 PREVIOUS="$(current_release)"; [ -n "$PREVIOUS" ] || die "未安装，请使用 install.sh"
 TARGET="$PREFIX/releases/$VERSION"; [ -e "$TARGET" ] && die "$TARGET 已存在"
 

@@ -19,7 +19,10 @@ public sealed class LocalControlCommandConfiguration : IEntityTypeConfiguration<
         entity.Property(x => x.Text).HasMaxLength(4000);
         entity.Property(x => x.ContentHash).HasMaxLength(64);
         entity.Property(x => x.State).HasMaxLength(16).IsRequired();
+        entity.Property(x => x.ErrorCode).HasMaxLength(64);
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
         entity.Property(x => x.Attempt).IsConcurrencyToken();
         entity.HasIndex(x => x.CreatedTs);
+        entity.HasIndex(x => x.CorrelationId);
     }
 }

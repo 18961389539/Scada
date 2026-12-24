@@ -28,6 +28,7 @@ public class AlarmActivity
     public string? User { get; set; }
     public string Action { get; set; } = string.Empty;
     public string? Note { get; set; }
+    public string? CorrelationId { get; set; }
 }
 
 public class NotificationChannel

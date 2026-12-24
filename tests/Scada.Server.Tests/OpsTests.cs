@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -43,9 +44,33 @@ public sealed class OpsTests : IClassFixture<OpsTests.OpsSite>
             // 分通道容量按活跃订阅队列求和：/metrics 抓取时没有 UI 订阅者为 0，因此只断言指标名存在。
             "scada_bus_ui_queue_capacity", "scada_bus_ui_queue_usage_ratio", "scada_bus_history_produced_per_second", "scada_bus_history_consumed_per_second",
             "scada_bus_history_estimated_full_seconds", "scada_bus_alarm_queue_capacity_level", "scada_bus_alarm_edge_journal_capacity",
+            "scada_collector_latency_p50_ms", "scada_collector_latency_p95_ms", "scada_collector_latency_p99_ms",
+            "scada_gateway_pending_batches", "scada_gateway_pending_bytes", "scada_gateway_pending_batches_total",
+            "scada_history_write_failures_total", "scada_alarm_queue_rejected_total", "scada_db_operations_total",
             "# TYPE scada_device_comm_failures_total counter", "scada_loop_age_seconds{loop=\"collector\"}" })
             Assert.Contains(name, text);
         Assert.Equal(HttpStatusCode.OK, (await (await _site.ClientAsync("admin")).GetAsync("/metrics")).StatusCode);
+    }
+
+    [Fact]
+    public async Task MetricsScrapeStaysUnder500MsAndDoesNotUseTagNamesAsLabels()
+    {
+        using var client = _site.Server.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "metrics-token-0123456789abcdef");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/metrics")).StatusCode); // 预热 JIT 与路由
+
+        var watch = Stopwatch.StartNew();
+        var response = await client.GetAsync("/metrics");
+        watch.Stop();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(watch.ElapsedMilliseconds < 500, $"/metrics 抓取耗时 {watch.ElapsedMilliseconds} ms，超过 500 ms 验收线");
+
+        var text = await response.Content.ReadAsStringAsync();
+        // 站点夹具的测点名与任何 tag_name/tag 标签都不应出现在 Prometheus 标签集中。
+        Assert.DoesNotContain("A温度", text);
+        Assert.DoesNotContain("B温度", text);
+        Assert.DoesNotContain("tag_name=", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("{tag=", text, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

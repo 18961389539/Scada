@@ -266,8 +266,10 @@ public class RuntimeDbContext : DbContext
             entity.Property(x => x.Error).HasMaxLength(1000);
             entity.Property(x => x.RecoveryAction).HasMaxLength(200);
             entity.Property(x => x.Operator).IsRequired().HasMaxLength(100).HasDefaultValue("system");
+            entity.Property(x => x.CorrelationId).HasMaxLength(100);
             entity.HasIndex(x => new { x.DeviceId, x.OccurredTs });
             entity.HasIndex(x => x.OccurredTs);
+            entity.HasIndex(x => x.CorrelationId);
         });
     }
 }

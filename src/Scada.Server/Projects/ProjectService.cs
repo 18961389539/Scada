@@ -17,7 +17,8 @@ using Scada.Server.Services;
 
 namespace Scada.Server.Projects;
 
-public sealed record ProjectPublishInfo(string Stage, string? Error, ProjectPublishStatus? Status = null);
+public sealed record ProjectPublishInfo(string Stage, string? Error, ProjectPublishStatus? Status = null,
+    string? ErrorCode = null, string? CorrelationId = null);
 public sealed record ProjectApplyResult(ProjectPlan Plan, string BaseSha, IReadOnlyList<string> Errors, IReadOnlyList<string> Forbidden, IReadOnlyList<string> Warnings, int? VersionId, string? PreviewToken = null, ProjectPublishInfo? Publish = null, ProjectRollbackVerification? Verification = null, IndustryPackVerification? Pack = null,
     IReadOnlyList<ProjectDeletedTagReference>? DeletedTagReferences = null, IReadOnlyList<string>? CompatibilityUpgrades = null, string? VersionIntegrityError = null, string? ChangeReason = null, string? Operator = null, ProjectPrecheck? Precheck = null,
     IReadOnlyDictionary<string, string>? TemplateParameters = null);
@@ -180,7 +181,7 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
             AuditOutbox.Enqueue(db, new OperationLog
             {
                 UserId = userId, UserName = userName, Ts = ScadaTime.NowMs(), Action = label, Result = "成功", TargetType = "Project",
-                Reason = effectiveReason,
+                Reason = effectiveReason, CorrelationId = CorrelationContext.Current,
                 Details = JsonSerializer.Serialize(new
                 {
                     operatorName = userName, changeReason = effectiveReason,
@@ -217,21 +218,34 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
     // 配置事务已经提交，后续运行时步骤失败不能再说“全部回滚”：返回已保存的版本与失败阶段，供页面重试。
     private async Task<ProjectPublishInfo> ApplyPublishedAsync(ProjectApplier applier, int versionId, CancellationToken ct)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
+        await AdvancePublishAsync(versionId, ProjectPublishEvent.Start, correlationId, null, ct);
         // 业务场景回归门禁：任一启用的阻断型场景失败时不发布运行时（配置版本已保存，修复后可重试）。
-        if (await BusinessScenarioGateAsync(versionId, ct) is { } scenarioBlocked) return scenarioBlocked;
-        try { await applier.ClosePendingAlarmsAsync(ct); }
+        if (await BusinessScenarioGateAsync(versionId, correlationId, ct) is { } scenarioBlocked) return scenarioBlocked;
+        try
+        {
+            await applier.ClosePendingAlarmsAsync(ct);
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.AlarmsClosed, correlationId, null, ct);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "配置已保存，但关闭待处理告警失败");
-            return await PublishInfoAsync("alarms", ex.Message, versionId, ct);
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.AlarmsFailed, correlationId, "project.publish.alarms_failed", ct);
+            return await PublishInfoAsync("alarms", ex.Message, versionId, correlationId, ct);
         }
-        try { await PublishRuntimeAsync(); }
+        try
+        {
+            await PublishRuntimeAsync();
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.RuntimeLoaded, correlationId, null, ct);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "配置已保存，但运行时重载失败");
-            return await PublishInfoAsync("runtime", ex.Message, versionId, ct);
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.RuntimeFailed, correlationId, "project.publish.runtime_failed", ct);
+            return await PublishInfoAsync("runtime", ex.Message, versionId, correlationId, ct);
         }
-        return await PublishInfoAsync("done", null, versionId, ct);
+        return await PublishInfoAsync("done", null, versionId, correlationId, ct);
     }
 
     // 重试生效步骤：配置版本已保存，只需重新收尾运行时。关闭孤儿报警可重复执行，服务重启后仍能按当前测点集合推导。
@@ -240,53 +254,130 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
         await Gate.WaitAsync(ct);
         try
         {
+            var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+            using var correlationScope = CorrelationContext.With(correlationId);
             await using var db = await factory.CreateDbContextAsync(ct);
-            if (!await db.ConfigVersions.AsNoTracking().AnyAsync(x => x.Id == versionId, ct))
+            var existing = await db.ConfigVersions.AsNoTracking().Where(x => x.Id == versionId)
+                .Select(x => new { x.PublishState }).SingleOrDefaultAsync(ct);
+            if (existing is null)
                 throw new ProjectException("版本不存在", 404);
-            if (await BusinessScenarioGateAsync(versionId, ct) is { } scenarioBlocked) return scenarioBlocked;
-            try { await CloseOrphanedAlarmsAsync(ct); }
+            if (ParsePublishState(existing.PublishState) == ProjectPublishState.Published)
+                return await PublishInfoAsync("done", null, versionId, correlationId, ct);
+            var retried = await AdvancePublishAsync(versionId, ProjectPublishEvent.Retry, correlationId, null, ct);
+            if (!retried.Allowed)
+                return await PublishInfoAsync("runtime", retried.Reject?.Message ?? "当前发布状态不能重试", versionId, correlationId, ct);
+            if (await BusinessScenarioGateAsync(versionId, correlationId, ct) is { } scenarioBlocked) return scenarioBlocked;
+            try
+            {
+                await CloseOrphanedAlarmsAsync(ct);
+                await AdvancePublishAsync(versionId, ProjectPublishEvent.AlarmsClosed, correlationId, null, ct);
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "重试版本 #{VersionId}：关闭待处理告警失败", versionId);
-                return await PublishInfoAsync("alarms", ex.Message, versionId, ct);
+                await AdvancePublishAsync(versionId, ProjectPublishEvent.AlarmsFailed, correlationId, "project.publish.alarms_failed", ct);
+                return await PublishInfoAsync("alarms", ex.Message, versionId, correlationId, ct);
             }
-            try { await PublishRuntimeAsync(); }
+            try
+            {
+                await PublishRuntimeAsync();
+                await AdvancePublishAsync(versionId, ProjectPublishEvent.RuntimeLoaded, correlationId, null, ct);
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "重试版本 #{VersionId}：运行时重载失败", versionId);
-                return await PublishInfoAsync("runtime", ex.Message, versionId, ct);
+                await AdvancePublishAsync(versionId, ProjectPublishEvent.RuntimeFailed, correlationId, "project.publish.runtime_failed", ct);
+                return await PublishInfoAsync("runtime", ex.Message, versionId, correlationId, ct);
             }
-            return await PublishInfoAsync("done", null, versionId, ct);
+            return await PublishInfoAsync("done", null, versionId, correlationId, ct);
         }
         finally { Gate.Release(); }
     }
 
     // 业务回归场景门禁：无场景或全部通过返回 null；失败时返回 stage=scenarios 的发布结果，不阻断已保存的配置版本。
-    private async Task<ProjectPublishInfo?> BusinessScenarioGateAsync(int versionId, CancellationToken ct)
+    private async Task<ProjectPublishInfo?> BusinessScenarioGateAsync(int versionId, string correlationId, CancellationToken ct)
     {
-        if (scenarios is null) return null;
+        if (scenarios is null)
+        {
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.ScenariosPassed, correlationId, null, ct);
+            return null;
+        }
         try
         {
             var suite = await scenarios.RunEnabledAsync("system:publish", blockPublishOnly: true, ct);
-            if (suite.AllPassed) return null;
+            if (suite.AllPassed)
+            {
+                await AdvancePublishAsync(versionId, ProjectPublishEvent.ScenariosPassed, correlationId, null, ct);
+                return null;
+            }
             var failed = string.Join("；", suite.Runs.Where(x => !x.Passed).Take(10).Select(x => $"{x.ScenarioName}：{x.Summary}"));
-            return await PublishInfoAsync("scenarios", $"业务回归场景未通过：{failed}", versionId, ct);
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.ScenariosBlocked, correlationId, "project.publish.scenario_blocked", ct);
+            return await PublishInfoAsync("scenarios", $"业务回归场景未通过：{failed}", versionId, correlationId, ct);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "配置已保存，但业务回归场景执行失败");
-            return await PublishInfoAsync("scenarios", "业务回归场景执行失败：" + ex.Message, versionId, ct);
+            await AdvancePublishAsync(versionId, ProjectPublishEvent.ScenariosBlocked, correlationId, "project.publish.scenario_blocked", ct);
+            return await PublishInfoAsync("scenarios", "业务回归场景执行失败：" + ex.Message, versionId, correlationId, ct);
         }
     }
 
     // 配置已保存 / 运行时已加载 / 网关已应用三个阶段分别给出状态，互不替代。
-    private async Task<ProjectPublishInfo> PublishInfoAsync(string stage, string? error, int versionId, CancellationToken ct)
+    private async Task<ProjectPublishInfo> PublishInfoAsync(string stage, string? error, int versionId, string correlationId, CancellationToken ct)
     {
         var gatewayStatuses = await GatewayStatusesAsync(ct);
         var runtimeLoaded = stage == "done";
+        var gatewaysApplied = gatewayStatuses.All(x => x.Applied);
+        var errorCode = error is not null ? ProjectPublishStateMachine.ErrorCodeForStage(stage)
+            : runtimeLoaded && !gatewaysApplied ? "project.publish.gateways_pending" : null;
+        if (runtimeLoaded)
+        {
+            if (gatewaysApplied)
+                await AdvancePublishAsync(versionId, ProjectPublishEvent.PublishConfirmed, correlationId, null, ct);
+            else
+                await SetPublishErrorAsync(versionId, errorCode, correlationId, ct);
+        }
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var persisted = await db.ConfigVersions.AsNoTracking().Where(x => x.Id == versionId)
+            .Select(x => new { x.PublishState, x.PublishErrorCode, x.PublishCorrelationId }).SingleOrDefaultAsync(ct);
+        var state = persisted is null ? ProjectPublishState.Saved.ToString() : ParsePublishState(persisted.PublishState).ToString();
+        var effectiveCorrelationId = persisted?.PublishCorrelationId ?? correlationId;
         var status = new ProjectPublishStatus(true, versionId, runtimeLoaded, runtimeLoaded ? null : error,
-            gatewayStatuses.All(x => x.Applied), gatewayStatuses);
-        return new(stage, error, status);
+            gatewaysApplied, gatewayStatuses, state, persisted?.PublishErrorCode ?? errorCode, effectiveCorrelationId);
+        return new(stage, error, status, errorCode, effectiveCorrelationId);
+    }
+
+    private static ProjectPublishState ParsePublishState(string? state) =>
+        Enum.TryParse<ProjectPublishState>(state, ignoreCase: true, out var parsed) ? parsed : ProjectPublishState.Saved;
+
+    private async Task<StateMachineDecision<ProjectPublishState>> AdvancePublishAsync(int versionId, ProjectPublishEvent evt,
+        string correlationId, string? errorCode, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var raw = await db.ConfigVersions.AsNoTracking().Where(x => x.Id == versionId)
+            .Select(x => x.PublishState).SingleOrDefaultAsync(ct);
+        var current = ParsePublishState(raw);
+        var decision = ProjectPublishStateMachine.Decide(current, evt);
+        if (!decision.Allowed) return decision;
+        // 同一阶段重复事件（尤其已发布后的重试）保持首次状态、错误码与关联号，不能覆盖首次发布结果。
+        if (raw is not null && !decision.StateChanged && decision.To == current) return decision;
+        var now = ScadaTime.NowMs();
+        await db.ConfigVersions.Where(x => x.Id == versionId).ExecuteUpdateAsync(set => set
+            .SetProperty(x => x.PublishState, decision.To.ToString())
+            .SetProperty(x => x.PublishErrorCode, errorCode)
+            .SetProperty(x => x.PublishCorrelationId, correlationId)
+            .SetProperty(x => x.PublishUpdatedTs, now), ct);
+        return decision;
+    }
+
+    private async Task SetPublishErrorAsync(int versionId, string? errorCode, string correlationId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // 已发布状态的错误码与关联号不因后来网关离线被改写；网关阶段由 status.gatewaysApplied 单列。
+        await db.ConfigVersions.Where(x => x.Id == versionId && x.PublishState != nameof(ProjectPublishState.Published)).ExecuteUpdateAsync(set => set
+            .SetProperty(x => x.PublishErrorCode, errorCode)
+            .SetProperty(x => x.PublishCorrelationId, correlationId)
+            .SetProperty(x => x.PublishUpdatedTs, ScadaTime.NowMs()), ct);
     }
 
     private async Task<IReadOnlyList<ProjectGatewayApplyStatus>> GatewayStatusesAsync(CancellationToken ct)

@@ -11,6 +11,14 @@ SYSTEMD_DIR="${SCADA_SYSTEMD_DIR:-/etc/systemd/system}"
 
 die() { echo "错误：$*" >&2; exit 1; }
 need_root() { [ "$(id -u)" -eq 0 ] || die "需要 root 权限"; }
+# 发布包验签：设置 SCADA_REQUIRE_SIGNATURE=1 与 SCADA_PUBLIC_KEY=<公钥> 时强制校验，
+# 任一项失败在复制文件、切换 current 或改动 systemd 之前中止。
+verify_package() {
+  [ "${SCADA_REQUIRE_SIGNATURE:-0}" = "1" ] || return 0
+  local script_dir; script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  bash "$script_dir/verify-release.sh" "$1" --require-signature \
+    --product Scada.Server --public-key "${SCADA_PUBLIC_KEY:-}"
+}
 current_release() { readlink -f "$PREFIX/current" 2>/dev/null || true; }
 wait_healthy() {
   local i

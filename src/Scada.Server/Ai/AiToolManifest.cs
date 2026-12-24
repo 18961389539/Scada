@@ -14,6 +14,17 @@ public static class AiToolManifest
         readOnly = true,
         baseUrl = "/api/ai",
         notes = "All endpoints are GET-only and never modify system state. Alarms, history and reports are filtered to the caller's authorized areas.",
+        // 治理边界：AI 生成内容（诊断结论、建议、报表草稿）不能绕过控制审批直接改变现场。
+        governance = new
+        {
+            tier = "analysis",
+            siteBound = true,
+            fieldChanged = false,
+            controlApprovalRequired = true,
+            aiGeneratedContentCanBypassControlApproval = false,
+            approvalPath = "MCP two-step preview -> confirmToken -> ControlUser area permission -> control pipeline",
+            auditReplay = "GET /api/audit/replay/{traceId}"
+        },
         tools = new object[]
         {
             new

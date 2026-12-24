@@ -151,7 +151,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
                     ? DeviceState.Disabled : DeviceState.Created;
             if (previous == state) return;
             change = new DeviceStateChange(deviceId, deviceName, "collector", trigger, reason, previous, state,
-                ScadaTime.NowMs(), error ?? reason, recoveryAction, @operator ?? "system");
+                ScadaTime.NowMs(), error ?? reason, recoveryAction, @operator ?? "system",
+                CorrelationId: Scada.Core.Security.CorrelationContext.Current);
         }
         if (change is not null) PublishStateChange(change);
     }

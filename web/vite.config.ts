@@ -5,7 +5,10 @@ import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import ElementPlus from 'unplugin-element-plus/vite'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // 仅 E2E 测试构建（vite build --mode e2e）允许从 localStorage 注入令牌；
+  // 生产构建常量折叠为 false，相关分支会被打包器整段移除。
+  define: { __SCADA_E2E_TOKEN__: JSON.stringify(mode === 'e2e') },
   plugins: [
     vue(),
     Components({ resolvers: [ElementPlusResolver()], dts: false }),
@@ -76,4 +79,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))

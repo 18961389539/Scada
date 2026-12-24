@@ -208,6 +208,9 @@ router.beforeEach(async (to) => {
     return target !== to.fullPath ? target : true
   }
 
+  // 页面刷新后内存 Access Token 为空：先用 HttpOnly Refresh Cookie 静默恢复会话。
+  await auth.bootstrapSession()
+
   if (!auth.token) {
     const demo = await auth.enterDemoSession()
     const next = await afterDemoSession(demo.entered, demo.localeChanged)

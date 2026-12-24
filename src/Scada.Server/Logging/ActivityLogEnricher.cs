@@ -22,9 +22,10 @@ public sealed class ActivityLogEnricher : ILogEventEnricher
         // Activity.Current 为 null 表示当前请求没有采样或不在任何 span 内。此时仍写占位符：
         // Serilog 的 outputTemplate 遇到不存在的属性会渲染出 "{TraceId}" 字面量，
         // 与其让日志里出现模板残片，不如统一成 "-"，列宽也稳定。
-        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty(
-            "TraceId", Activity.Current?.TraceId.ToHexString() ?? "-"));
-        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty(
-            "SpanId", Activity.Current?.SpanId.ToHexString() ?? "-"));
+        var activity = Activity.Current;
+        var traceId = activity is { TraceId: var trace } && trace != default ? trace.ToHexString() : "-";
+        var spanId = activity is { SpanId: var span } && span != default ? span.ToHexString() : "-";
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("TraceId", traceId));
+        logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("SpanId", spanId));
     }
 }

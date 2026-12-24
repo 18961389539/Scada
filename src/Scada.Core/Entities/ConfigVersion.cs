@@ -18,4 +18,9 @@ public sealed class ConfigVersion
     // 内容哈希（不含导出时间/导出人），用于判断两个版本是否相同及并发检测。
     public string ContentSha256 { get; set; } = string.Empty;
     public string SummaryJson { get; set; } = "{}";
+    // 工程发布状态机的最后一次持久状态：服务重启后按版本恢复，迟到的旧阶段事件不能回退该状态。
+    public string? PublishState { get; set; }
+    public string? PublishErrorCode { get; set; }
+    public string? PublishCorrelationId { get; set; }
+    public long? PublishUpdatedTs { get; set; }
 }

@@ -23,4 +23,5 @@ public class DeviceStateTransition
     public string? Error { get; set; }
     public string? RecoveryAction { get; set; }
     public string Operator { get; set; } = "system";
+    public string? CorrelationId { get; set; }
 }

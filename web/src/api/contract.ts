@@ -42682,6 +42682,7 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
             user: components["schemas"]["SessionUserView"];
+            csrfToken?: string | null;
         };
         SessionUserView: {
             /** Format: int32 */

@@ -212,6 +212,8 @@ jobs:
             dotnet build "tests/$project/$project.csproj" -c Release --nologo || failed=1
             dotnet test "tests/$project/$project.csproj" -c Release --no-build --nologo --results-directory "TestResults/$project" --logger "trx;LogFileName=results.trx" || failed=1
           done
+          dotnet build tests/ProtocolFuzz/Scada.ProtocolFuzz.Tests.csproj -c Release --nologo || failed=1
+          SCADA_PROTOCOL_FUZZ_REPORT=TestResults/Scada.ProtocolFuzz.Tests/protocol-fuzz-report.json dotnet test tests/ProtocolFuzz/Scada.ProtocolFuzz.Tests.csproj -c Release --no-build --nologo --results-directory TestResults/Scada.ProtocolFuzz.Tests --logger "trx;LogFileName=results.trx" || failed=1
           exit $failed
       - name: 服务器安装、升级与回退演练
         run: bash tools/deployment/server/test-install-rollback.sh
@@ -298,12 +300,14 @@ jobs:
         run: |
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           $env:DOTNET_COVERAGE_NOLOGO = "1"
+          $env:SCADA_PROTOCOL_FUZZ_REPORT = "TestResults/Scada.ProtocolFuzz.Tests/protocol-fuzz-report.json"
           # 与 Scada.sln 中的测试项目严格一致：--no-build 要求每个项目都有编译产物，
           # 未在 sln 里的项目（例如尚在开发中的独立测试工程）不能出现在这份清单里。
-          foreach ($project in @("Scada.Core.Tests", "Scada.Collector.Tests", "Scada.Gateway.Tests", "Scada.Data.Tests", "Scada.Desktop.Tests", "Scada.Protocols.Tests")) {
+          foreach ($project in @("Scada.Core.Tests", "Scada.Collector.Tests", "Scada.Gateway.Tests", "Scada.Data.Tests", "Scada.Desktop.Tests", "Scada.Protocols.Tests", "Scada.ProtocolFuzz.Tests")) {
             $out = "TestResults/$project/coverage.cobertura.xml"
+            $target = if ($project -eq "Scada.ProtocolFuzz.Tests") { "tests/ProtocolFuzz/$project.csproj" } else { "tests/$project" }
             # --blame-hang：单条用例超过 5 分钟视为挂起，产出手写序列后失败，而不是让作业静默卡到超时。
-            dotnet-coverage collect -f cobertura -o $out "dotnet test tests/$project -c Release --no-build --nologo --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory TestResults/$project"
+            dotnet-coverage collect -f cobertura -o $out "dotnet test $target -c Release --no-build --nologo --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory TestResults/$project"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - name: 网关发布包与部署预演

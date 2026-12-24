@@ -13,5 +13,8 @@ public sealed class CalcJobExecutionConfiguration : IEntityTypeConfiguration<Cal
         entity.Property(x => x.TerminationReason).HasMaxLength(32);
         entity.Property(x => x.PolicyVersion).HasMaxLength(128);
         entity.Property(x => x.ExecutorVersion).HasMaxLength(64);
+        entity.Property(x => x.ErrorCode).HasMaxLength(64);
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
+        entity.HasIndex(x => x.CorrelationId);
     }
 }

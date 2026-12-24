@@ -36,7 +36,8 @@ public sealed class McpMasterDataTools(
     public Task<McpAreaSaved> CreateArea(string name, CancellationToken cancellationToken,
         [Description("Optional description, at most 500 characters.")] string? description = null,
         [Description(McpIdempotency.Hint)] Guid? requestId = null) =>
-        idempotency.RunAsync("create_area", requestId, cancellationToken, async () =>
+        idempotency.RunAsync("create_area", requestId,
+            McpIdempotency.Fingerprint(new { name, description }), cancellationToken, async () =>
         {
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
             return MapArea(await areas.CreateAsync(db, name, description, cancellationToken), created: true);
@@ -86,7 +87,13 @@ public sealed class McpMasterDataTools(
         [Description("Protocol-specific options JSON, only for protocols that use it.")] string? protocolOptions = null,
         [Description("Channel to bind (shared physical link). Modbus TCP/RTU-over-TCP/RTU/ASCII, or Inovance/Xinje/Delta RTU; endpoint comes from the channel.")] int? channelId = null,
         [Description(McpIdempotency.Hint)] Guid? requestId = null) =>
-        idempotency.RunAsync("create_device", requestId, cancellationToken, async () =>
+        idempotency.RunAsync("create_device", requestId,
+            McpIdempotency.Fingerprint(new
+            {
+                name, protocol, host, port, stationNumber, byteOrder, pollIntervalMs, timeoutMs, enabled, areaId,
+                serialPort, baudRate, dataBits, parity, stopBits, cpu, rack, slot, opcEndpointUrl, opcSecurityMode,
+                opcSecurityPolicy, opcUserName, protocolOptions, channelId
+            }), cancellationToken, async () =>
         {
             if (stationNumber is < 0 or > 255)
                 throw new McpToolException(McpErrorCodes.InvalidArgument, "stationNumber must be between 0 and 255.");
@@ -212,7 +219,12 @@ public sealed class McpMasterDataTools(
         [Description("Optional scan rate in milliseconds for this tag (10-3600000). Omit to follow the device PollIntervalMs. Tags with different rates are polled on independent schedules; at most 4 rates per device.")] int? scanRateMs = null,
         [Description("Text length in bytes (1-254) for String tags; 0 for numeric tags.")] int textLength = 0,
         [Description(McpIdempotency.Hint)] Guid? requestId = null) =>
-        idempotency.RunAsync("create_tag", requestId, cancellationToken, async () =>
+        idempotency.RunAsync("create_tag", requestId,
+            McpIdempotency.Fingerprint(new
+            {
+                deviceId, name, area, dataType, address, nodeId, dbNumber, bitOffset, scale, offset, unit,
+                description, writable, archiveMode, deadband, archivePeriodSec, minValue, maxValue, scanRateMs, textLength
+            }), cancellationToken, async () =>
         {
             if (deviceId <= 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "deviceId must be positive.");
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
@@ -312,7 +324,13 @@ public sealed class McpMasterDataTools(
         [Description("Expression alarms only: composite condition such as \"#12 > 80 && #15 < 2\"; result non-zero means active.")]
         string? expression = null,
         [Description(McpIdempotency.Hint)] Guid? requestId = null) =>
-        idempotency.RunAsync("create_alarm_rule", requestId, cancellationToken, async () =>
+        idempotency.RunAsync("create_alarm_rule", requestId,
+            McpIdempotency.Fingerprint(new
+            {
+                tagId, type, level, threshold, delaySec, recoverDeadband, enabled, message, offDelaySec,
+                suppressTagId, suppressMode, cause, action, activeWhen, category, consequence, responseTimeSec,
+                autoPriority, bitIndex, expression
+            }), cancellationToken, async () =>
         {
             if (tagId <= 0) throw new McpToolException(McpErrorCodes.InvalidArgument, "tagId must be positive.");
             await using var db = await factory.CreateDbContextAsync(cancellationToken);

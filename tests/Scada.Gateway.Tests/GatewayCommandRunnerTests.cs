@@ -1,4 +1,5 @@
 using System.Net;
+using System.Diagnostics;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Gateway.Hosting;
 
 namespace Scada.Gateway.Tests;
@@ -46,7 +48,21 @@ public class GatewayCommandRunnerTests
     {
         using var temp = new GatewayAgentStoreTests.StoreDirectory(); var store = temp.Open(); var now = ScadaTime.NowMs();
         var revision = new string('A', 64); var session = Guid.NewGuid();
-        var command = new GatewayCommand(Guid.NewGuid(), 7, 11, 42.5, revision, now, now + 60_000);
+        var traceId = ActivityTraceId.CreateRandom().ToHexString();
+        var command = new GatewayCommand(Guid.NewGuid(), 7, 11, 42.5, revision, now, now + 60_000, CorrelationId: traceId);
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.GatewaySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == "gateway.command.execute"
+                    && Equals(activity.GetTagItem("scada.command_id"), command.Id.ToString("D")))
+                    stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
         var grants = 0; var reports = 0; GatewayCommandReceipt? reported = null;
         var (app, options) = await StartCenterAsync(
             () => { grants++; return Results.Json(new GatewayCommandGrant(command.Id, session, revision, new string('t', 43), now, command.ExpiresTs), GatewayProtocol.Json); },
@@ -61,6 +77,11 @@ public class GatewayCommandRunnerTests
 
         Assert.Equal(1, grants);
         Assert.Equal(1, runtime.Writes);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var span = await stopped.Task.WaitAsync(timeout.Token);
+        Assert.Equal(ActivityTraceId.CreateFromString(traceId), span.TraceId);
+        Assert.Equal(traceId, span.GetTagItem("scada.correlation_id"));
+        Assert.Equal(command.Id.ToString("D"), span.GetTagItem("scada.command_id"));
         var pending = Assert.Single(await store.UnreportedResultsAsync());
         Assert.Equal(GatewayCommandOutcome.Confirmed, pending.Result!.Outcome);
         Assert.False(string.IsNullOrEmpty(pending.ProtectedExecutionToken));

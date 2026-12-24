@@ -58,6 +58,25 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 
 前端常用检查：`npm run lint`、`npm run api:types:check`（API 契约漂移）、`npm run test:unit`、`npm run test:e2e`。
 
+## Release 工作流
+
+`.github/workflows/release.yml` 在推送 `v*` 标签或手动触发时统一构建、验签与发布 Server（Windows/Linux）、Gateway（Windows）、Desktop、行业模板包与 BackupTool，并自动生成 CycloneDX SBOM、依赖清单、SHA-256、版本说明、数据库迁移说明和回滚说明，最后上传到 GitHub Release。
+
+- 发布前需在仓库 Secrets 配置 `SCADA_RELEASE_PRIVATE_KEY`（RSA PEM 私钥）；对应公钥 `release-public.pem` 随 Release 发布，现场验签与安装器强制验签都以它为准。
+- 每个 ZIP 内含 `release-manifest.json`（版本号、构建提交号、依赖清单、逐文件 SHA-256）、`release-manifest.sig`、`SHA256SUMS.txt`、`dependencies.json` 与 `sbom.cdx.json`。
+- 安装/升级时 `-RequireSignature`（Windows）或 `SCADA_REQUIRE_SIGNATURE=1`（Linux）会在改动目录或服务前验签；签名或哈希不符直接拒绝安装，升级健康检查失败自动回滚并恢复配置库快照。
+- 离线验签：`node tools/release/verify-release-package.mjs <包>.zip --public-key release-public.pem --product <产品> --version <版本>`；Linux 包亦可用包内 `bash verify-release.sh <解压目录> --require-signature --public-key release-public.pem`。
+
+## 网关双向 TLS
+
+网关与中心默认仍使用 `Authorization: Gateway <gatewayId>:<token>`（必须 HTTPS，仅显式开启回环 HTTP 时例外）。启用双向 TLS 的分步迁移见 `docs/architecture.md` 5.2 节：
+
+1. 中心配置 `Gateway:ClientCertificateCaPath`（PEM 根 CA）并重启；`Gateway:MtlsMode` 保持 `Transition`，Kestrel HTTPS 端点接受客户端证书。
+2. 用管理员权限调用 `POST /api/gateways/{id}/certificate/bind` 绑定证书（PEM 或 Base64 DER），证书 SAN `scada://gateway/{id}` 或 CN `gateway:{id}` 须与编号一致；网关侧配置 `GatewayAgent:ClientCertPath`（PFX 或含私钥 PEM）并运行 `--ValidateConfig` 校验。
+3. 提前轮换用 `POST /api/gateways/{id}/certificate/rotate` 登记新证书，替换网关证书文件即可热加载，新证书首次认证成功后自动转正；到期前 30 天进入 `/health` 告警。
+4. 紧急吊销提升 `Gateway:RevocationVersion`（或 `Gateway__RevocationVersion`）或调用 `POST /api/gateways/{id}/certificate/revoke`；也可配置 `Gateway:RevocationListPath` 热加载 CRL。
+5. 全部网关切换至 `GatewayAgent:CertificateOnly=true` 验证通过后，把中心 `Gateway:MtlsMode` 设为 `Strict` 关闭令牌回退。
+
 ## 文档
 
 | 文档 | 内容 |

@@ -147,7 +147,8 @@ public static class Audit
         // 统一审计字段：来源（身份中间件/请求头）、原因、命令号；缺失时回落到请求级上下文。
         Source = Audit.SourceOf(http),
         Reason = Audit.Clean(reason ?? AuditContext.CurrentReason, 500),
-        CommandId = Audit.Clean(commandId ?? AuditContext.CurrentCommandId, 100)
+        CommandId = Audit.Clean(commandId ?? AuditContext.CurrentCommandId, 100),
+        CorrelationId = Audit.Clean(CorrelationContext.Current, 100)
     };
 
     /// <summary>
@@ -172,7 +173,8 @@ public static class Audit
             Result = "拒绝：" + reason,
             Source = SourceOf(http),
             Reason = Clean(AuditContext.CurrentReason, 500),
-            CommandId = Clean(AuditContext.CurrentCommandId, 100)
+            CommandId = Clean(AuditContext.CurrentCommandId, 100),
+            CorrelationId = Clean(CorrelationContext.Current, 100)
         });
         await runtime.SaveChangesAsync(ct);
     }
@@ -192,7 +194,8 @@ public static class Audit
             Result = Truncate("失败：" + reason, 500),
             Source = SourceOf(http),
             Reason = Clean(AuditContext.CurrentReason, 500),
-            CommandId = Clean(AuditContext.CurrentCommandId, 100)
+            CommandId = Clean(AuditContext.CurrentCommandId, 100),
+            CorrelationId = Clean(CorrelationContext.Current, 100)
         });
         await runtime.SaveChangesAsync(ct);
     }

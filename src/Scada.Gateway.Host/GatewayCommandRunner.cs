@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
 using System.Net;
+using System.Diagnostics;
 using Microsoft.AspNetCore.DataProtection;
 using Scada.Core.Models;
+using Scada.Core.Observability;
+using Scada.Core.Security;
 
 namespace Scada.Gateway.Hosting;
 
@@ -17,16 +20,30 @@ public sealed class GatewayCommandRunner(GatewayAgentStore store, GatewayAgentCl
     }
     public async Task ExecuteAsync(GatewayCommand command, Guid session, long serverNow, CancellationToken ct)
     {
+        var correlationId = command.CorrelationId ?? CorrelationContext.Current ?? ScadaTelemetry.CurrentTraceId;
+        using var correlationScope = CorrelationContext.With(correlationId);
+        using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Gateway, "gateway.command.execute",
+            ActivityKind.Client, ScadaTelemetry.ContextForCorrelation(correlationId), allowCurrentActivity: false);
+        activity?.SetTag("scada.command_id", command.Id.ToString("D"));
+        activity?.SetTag("scada.device_id", command.DeviceId);
+        activity?.SetTag("scada.tag_id", command.TagId);
+        if (correlationId is not null) activity?.SetTag("scada.correlation_id", correlationId);
+
         GatewayStoredCommand local;
         try { local = await store.ReserveCommandAsync(command, serverNow, ct); }
         catch (GatewaySpoolFullException)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, "网关命令日志已满");
             // Never obtain an execution grant when a new local reservation cannot be persisted.
             try { await client.ReportAsync(session, new(command.Id, store.StreamId, null, new(GatewayCommandOutcome.NotSent, "网关命令日志已满，未预留或执行命令")), ct); }
             catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or System.Text.Json.JsonException) { ObserveIdentityFailure(ex); }
             return;
         }
-        if (local.State != "Reserved") return;
+        if (local.State != "Reserved")
+        {
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            return;
+        }
         var started = false;
         GatewayCommandResult result;
         try
@@ -60,15 +77,24 @@ public sealed class GatewayCommandRunner(GatewayAgentStore store, GatewayAgentCl
         { ObserveIdentityFailure(ex); result = new(started ? GatewayCommandOutcome.Unknown : GatewayCommandOutcome.NotSent, started ? "执行期间发生故障，结果未知；请检查现场反馈，不会自动重发" : "未取得有效的在线执行授权，命令未下发"); }
         if (started) await store.CompleteCommandAsync(command.Id, result, CancellationToken.None);
         else await store.AbandonReservedCommandAsync(command.Id, result.Message, CancellationToken.None);
+        activity?.SetStatus(result.Outcome == GatewayCommandOutcome.Confirmed ? ActivityStatusCode.Ok : ActivityStatusCode.Error, result.Message);
     }
     public async Task ReportPendingAsync(Guid session, CancellationToken ct)
     {
         foreach (var entry in (await store.UnreportedResultsAsync(ct)).Take(10))
         {
+            var correlationId = entry.Command.CorrelationId ?? CorrelationContext.Current ?? ScadaTelemetry.CurrentTraceId;
+            using var correlationScope = CorrelationContext.With(correlationId);
+            using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Gateway, "gateway.command.report",
+                ActivityKind.Client, ScadaTelemetry.ContextForCorrelation(correlationId), allowCurrentActivity: false);
+            activity?.SetTag("scada.command_id", entry.Command.Id.ToString("D"));
+            activity?.SetTag("scada.device_id", entry.Command.DeviceId);
+            if (correlationId is not null) activity?.SetTag("scada.correlation_id", correlationId);
             var token = entry.ProtectedExecutionToken is null ? null : _tokens.Unprotect(entry.ProtectedExecutionToken);
             var ack = await client.ReportAsync(session, new(entry.Command.Id, store.StreamId, token, entry.Result!), ct);
             if (ack.CommandId != entry.Command.Id) throw new InvalidDataException("命令回执确认标识不匹配");
             await store.AcknowledgeCommandResultAsync(entry.Command.Id, ct);
+            activity?.SetStatus(ActivityStatusCode.Ok);
         }
     }
     private string SafeMessage(string value)

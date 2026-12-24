@@ -9096,5 +9096,31 @@
       "nameRequired": "请输入会话名称",
       "created": "调试会话已创建"
     }
+  },
+  "auditReplay": {
+    "title": "AI / MCP 调用回放",
+    "traceId": "TraceId",
+    "traceIdPlaceholder": "输入 TraceId 回放调用链",
+    "replay": "回放",
+    "close": "关闭",
+    "noSteps": "该 TraceId 暂无调用记录",
+    "loading": "加载中",
+    "time": "时间",
+    "tier": "分级",
+    "tool": "工具",
+    "caller": "调用者",
+    "apiKeyOrSession": "API Key / 会话",
+    "siteScope": "站点范围",
+    "areaScope": "区域范围",
+    "inputDigest": "输入摘要",
+    "outputDigest": "输出摘要",
+    "fieldChanged": "改变现场",
+    "yes": "是",
+    "no": "否",
+    "outcome": "结果",
+    "summary": "共 {0} 步，现场变更 {1} 次",
+    "filterTier": "分级筛选",
+    "allTiers": "全部分级",
+    "query": "查询调用"
   }
 }

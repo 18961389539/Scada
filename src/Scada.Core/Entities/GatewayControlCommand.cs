@@ -24,6 +24,8 @@ public sealed class GatewayControlCommand
     [Sensitive]
     [JsonIgnore] public string? ExecutionTokenHash { get; set; }
     public string? ResultJson { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? CorrelationId { get; set; }
     [JsonIgnore] public string? ReceiptHash { get; set; }
     public long? CompletedTs { get; set; }
 }

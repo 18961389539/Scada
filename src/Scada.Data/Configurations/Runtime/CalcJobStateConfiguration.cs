@@ -14,6 +14,10 @@ public sealed class CalcJobStateConfiguration : IEntityTypeConfiguration<CalcJob
     {
         entity.ToTable("CalcJobStates");
         entity.HasKey(x => x.JobId);
+        entity.Property(x => x.TaskState).HasMaxLength(32);
+        entity.Property(x => x.LastTerminationReason).HasMaxLength(32);
+        entity.Property(x => x.ErrorCode).HasMaxLength(64);
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
         entity.HasIndex(x => x.JobId);
     }
 }

@@ -43,6 +43,7 @@ public enum ProtocolErrorCode
     LateResponse,
     UnexpectedResponse,
     Timeout,
+    StationMismatch,
 }
 
 /// <summary>结构化的协议层错误：分类 + 稳定错误码 + 协议名 + 可读消息 + 报文偏移。</summary>

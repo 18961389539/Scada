@@ -49,6 +49,9 @@ internal static class ScadaApiPipeline
         app.UseCors("web");
         if (externalRest.CorsOrigins.Length > 0)
             app.UseCors("external");
+        // 写操作 CSRF 防护：只对携带浏览器会话 Cookie 的请求生效，排在认证前，
+        // 外部 REST / MCP / 网关代理与显式 Bearer 客户端走各自凭据，不受影响。
+        app.UseMiddleware<Scada.Server.Middleware.CsrfProtectionMiddleware>();
         // 静态文件只认一个根：WebApplicationBuilder 的 WebRootFileProvider 会同时包含
         // ContentRoot/wwwroot，导致即使指定了 --webroot 也仍命中程序目录下的陈旧副本（wwwroot 优先）。
         // 这里显式构造单一 FileProvider，让 DefaultFiles / StaticFiles / SPA fallback 用同一来源。
@@ -102,8 +105,13 @@ internal static class ScadaApiPipeline
         // 限流排在认证之后：分区器要按 userId 分配配额。放在审计之前是刻意的——
         // 被拒绝的高频请求如果逐条写审计，等于用磁盘换攻击者的 CPU。
         app.UseRateLimiter();
+        // 关联号先于审计身份建立：拒绝操作的审计、控制意图/结果与网关回执都使用同一个 CorrelationId。
+        app.UseMiddleware<Scada.Server.Middleware.CorrelationMiddleware>();
         // 审计身份：拦截器与手工审计都从这里取操作者，必须排在认证之后、授权之前。
         app.UseMiddleware<Scada.Server.Auth.AuditActorMiddleware>();
+        // 所有写操作统一幂等：Idempotency-Key / CommandId / RequestId 复用同一持久化记录与并发占位。
+        // 排在授权之前：被拒绝的写操作也先在审计上下文记录原始 CommandId，失败响应仍不缓存。
+        app.UseMiddleware<Scada.Server.Middleware.UnifiedIdempotencyMiddleware>();
         // 未改密会话先拦在授权之前：出厂口令不能靠“用户自觉”换掉。
         app.UseMiddleware<Scada.Server.Auth.MustChangePasswordMiddleware>();
         app.UseAuthorization();

@@ -1,11 +1,12 @@
 namespace Scada.Core.Options;
 
 /// <summary>
-/// OpenTelemetry 导出配置。默认不启用：只有显式配置 <see cref="Endpoint"/>（或设置标准环境变量
-/// <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>）才会注册导出器。
+/// OpenTelemetry 配置。默认启用 instrumentation（ASP.NET Core / HttpClient / 业务 ActivitySource）
+/// 与进程内指标，只有显式配置 <see cref="Endpoint"/>（或设置标准环境变量
+/// <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>）时才挂 OTLP 导出器。
 ///
-/// 为什么不默认开：OTLP 导出器的默认目标是 <c>localhost:4317</c>，没有收集器时每次批量导出都会失败并刷日志，
-/// 现场排查会把真正的问题淹掉。需要追踪的环境显式配一个接收端即可，其余部署保持零开销。
+/// 为什么不默认挂导出器：OTLP 导出器的默认目标是 <c>localhost:4317</c>，没有收集器时每次批量导出
+/// 都会失败并刷日志。需要远端追踪的环境显式配一个接收端即可，其余部署仍保留本地 TraceId 与 /metrics。
 /// </summary>
 public sealed class TelemetryOptions
 {

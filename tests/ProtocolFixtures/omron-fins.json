@@ -1,0 +1,63 @@
+{
+  "family": "omron-fins",
+  "note": "欧姆龙 FINS 地址上限、截断与 FINS/TCP 粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "OmronFins",
+      "family": "omron-fins",
+      "parser": "Scada.Core.Protocols.FinsAddress",
+      "samples": [
+        {
+          "id": "omron-fins-normal-dm100",
+          "category": "normal",
+          "description": "FINS 地址 DM100",
+          "expect": {
+            "ok": true
+          },
+          "input": "DM100",
+          "kind": "fins-address"
+        },
+        {
+          "id": "omron-fins-abnormal-dm32768",
+          "category": "abnormal",
+          "description": "DM 区地址 32768 超出 32767 上限",
+          "expect": {
+            "ok": false
+          },
+          "input": "DM32768",
+          "kind": "fins-address"
+        },
+        {
+          "id": "omron-fins-boundary-dm32767",
+          "category": "boundary",
+          "description": "DM 最大字地址 DM32767",
+          "expect": {
+            "ok": true
+          },
+          "input": "DM32767",
+          "kind": "fins-address"
+        },
+        {
+          "id": "omron-fins-truncated-bit",
+          "category": "truncated",
+          "description": "CIO10. 缺少位号",
+          "expect": {
+            "ok": false
+          },
+          "input": "CIO10.",
+          "kind": "fins-address"
+        },
+        {
+          "id": "omron-fins-sticky-tcp-handshake",
+          "category": "sticky",
+          "description": "两个 FINS/TCP 握手帧粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "46 49 4E 53 00 00 00 0C 00 00 00 00 00 00 00 00 00 00 00 01 46 49 4E 53 00 00 00 0C 00 00 00 00 00 00 00 00 00 00 00 02",
+          "kind": "fins-tcp-sticky"
+        }
+      ]
+    }
+  ]
+}

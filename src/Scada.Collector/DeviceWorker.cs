@@ -8,8 +8,10 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
 using Scada.Core.Protocols;
+using Scada.Core.Security;
 
 namespace Scada.Collector;
 
@@ -101,6 +103,9 @@ internal sealed class DeviceWorker
     private readonly long _generation = SourceGeneration.Next();
 
     private long NextSequence(int tagId) => _sequences[tagId] = _sequences.GetValueOrDefault(tagId) + 1;
+
+    private static string? CurrentCorrelationId() => CorrelationContext.Current ?? ScadaTelemetry.CurrentTraceId;
+    private static ActivityContext? CurrentParentContext() => ScadaTelemetry.ParentContextFor(CurrentCorrelationId());
 
     // 采集轮询与写命令回读共用同一快照构造：来源、代次、序号与仿真标记只在这里决定，
     // 避免某条路径漏传 Simulated 把仿真样本当成正式样本。
@@ -212,7 +217,7 @@ internal sealed class DeviceWorker
         if (_lastProbeMs.Count > 4096) _lastProbeMs.Clear();
         _lastProbeMs[tag.Id] = now;
         var completion = new TaskCompletionSource<CollectorProbeResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_probes.Writer.TryWrite(new ProbeCommand(tag, completion, cancellationToken)))
+        if (!_probes.Writer.TryWrite(new ProbeCommand(tag, completion, cancellationToken, CurrentParentContext(), CurrentCorrelationId())))
             return Task.FromResult<CollectorProbeResult?>(new(true, null, "测试队列已满或采集已停止，请稍后再试"));
         _wake.Writer.TryWrite(true);
         return completion.Task;
@@ -473,6 +478,10 @@ internal sealed class DeviceWorker
             var readStart = Stopwatch.GetTimestamp();
             _diagnostics.Stage(CollectorStage.Queue, Math.Max(0, dueNowMs - lane.NextDueMs));
             _diagnostics.Polling();
+            using var pollActivity = ScadaTelemetry.StartActivity(ScadaTelemetry.Collector, "collector.poll", ActivityKind.Client);
+            pollActivity?.SetTag("scada.protocol", _device.Protocol.ToString());
+            pollActivity?.SetTag("scada.device_id", _device.Id);
+            pollActivity?.SetTag("scada.operation", "poll");
             var cadenceChanged = false;
             try
             {
@@ -552,11 +561,13 @@ internal sealed class DeviceWorker
 
                 _diagnostics.Polled(readDurationMs, _lastError, lane.IntervalMs, intervalMs, ThrottleFactorFor(lane.IntervalMs));
                 CollectorMetrics.Polled(_device.Protocol, readDurationMs, badPoints);
+                pollActivity?.SetStatus(ActivityStatusCode.Ok);
                 cadenceChanged = NotePollSuccess(readDurationMs, lane.IntervalMs);
                 ReportStatus();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                pollActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
                 _lastError = ex.Message;
                 _commFailures++;
                 var kind = CollectorErrorClassifier.Classify(ex);
@@ -595,7 +606,8 @@ internal sealed class DeviceWorker
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
         var completion = new TaskCompletionSource<IReadOnlyList<TagValue>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var tags = tagIds.Distinct().Select(id => _tagMap[id]).ToArray();
-        if (!_reads.Writer.TryWrite(new(tags, completion, deadline.Token))) throw new IOException("读取队列已满或采集已停止");
+        if (!_reads.Writer.TryWrite(new(tags, completion, deadline.Token, CurrentParentContext(), CurrentCorrelationId())))
+            throw new IOException("读取队列已满或采集已停止");
         _wake.Writer.TryWrite(true);
         return await completion.Task.WaitAsync(deadline.Token);
     }
@@ -617,7 +629,8 @@ internal sealed class DeviceWorker
         var tcs = new TaskCompletionSource<CommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
-        var command = new WriteCommand(tag, value, tcs, deadline.Token, CommandId: commandId, EnqueuedAt: Stopwatch.GetTimestamp());
+        var command = new WriteCommand(tag, value, tcs, deadline.Token, CommandId: commandId, EnqueuedAt: Stopwatch.GetTimestamp(),
+            ParentContext: CurrentParentContext(), CorrelationId: CurrentCorrelationId());
         var queue = priority ? _priorityCommands : _commands;
         if (!queue.Writer.TryWrite(command))
         {
@@ -655,7 +668,8 @@ internal sealed class DeviceWorker
         var tcs = new TaskCompletionSource<CommandExecutionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(Math.Max(_settings.CommandTimeoutMs, 1));
-        var command = new WriteCommand(tag, 0, tcs, deadline.Token, text, commandId, Stopwatch.GetTimestamp());
+        var command = new WriteCommand(tag, 0, tcs, deadline.Token, text, commandId, Stopwatch.GetTimestamp(),
+            ParentContext: CurrentParentContext(), CorrelationId: CurrentCorrelationId());
         if (!_commands.Writer.TryWrite(command))
         {
             _diagnostics.CommandNotSent(tag.Id, "命令队列已满或采集已停止", commandId: commandId);
@@ -697,14 +711,25 @@ internal sealed class DeviceWorker
 
     private async Task ProcessCommandAsync(WriteCommand command, CancellationToken cancellationToken)
     {
+        using var correlationScope = CorrelationContext.With(command.CorrelationId ?? CorrelationContext.Current);
+        using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Collector, "collector.command", ActivityKind.Internal,
+            command.ParentContext, allowCurrentActivity: false);
+        activity?.SetTag("scada.protocol", _device.Protocol.ToString());
+        activity?.SetTag("scada.device_id", _device.Id);
+        activity?.SetTag("scada.tag_id", command.Tag.Id);
+        activity?.SetTag("scada.operation", command.Text is null ? "write" : "write_text");
+        if (command.CommandId is { } commandKey) activity?.SetTag("scada.command_id", commandKey.ToString("D"));
+        if (command.CorrelationId is { } correlation) activity?.SetTag("scada.correlation_id", correlation);
         if (command.Token.IsCancellationRequested)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, "命令已取消，未下发");
             _diagnostics.CommandNotSent(command.Tag.Id, "命令已取消，未下发", expired: true, commandId: command.CommandId);
             command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "命令已取消，未下发"));
             return;
         }
         if (!_driver.IsConnected || !_online)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, "设备离线，无法下发");
             _diagnostics.CommandNotSent(command.Tag.Id, "设备离线，无法下发", commandId: command.CommandId);
             command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.NotSent, "设备离线，无法下发"));
             return;
@@ -744,15 +769,18 @@ internal sealed class DeviceWorker
                     command.Value,
                     engineering);
             }
+            activity?.SetStatus(ActivityStatusCode.Ok);
         }
         catch (OperationCanceledException)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, "命令执行被取消或超时");
             _diagnostics.CommandCompleted(command.Tag.Id, false, "执行结果未知，请检查设备反馈；不会自动重发", command.CommandId);
             command.Completion.TrySetResult(CommandResults.Of(GatewayCommandOutcome.Unknown, "执行结果未知，请检查设备反馈；不会自动重发"));
             CollectorMetrics.Commanded(_device.Protocol, nameof(GatewayCommandOutcome.Unknown));
         }
         catch (Exception ex)
         {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             _diagnostics.CommandCompleted(command.Tag.Id, false, ex.Message, command.CommandId);
             _lastError = ex.Message;
             if (!_driver.IsConnected)
@@ -771,6 +799,13 @@ internal sealed class DeviceWorker
     {
         while (_reads.Reader.TryRead(out var read))
         {
+            using var correlationScope = CorrelationContext.With(read.CorrelationId ?? CorrelationContext.Current);
+            using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Collector, "collector.read", ActivityKind.Client,
+                read.ParentContext, allowCurrentActivity: false);
+            activity?.SetTag("scada.protocol", _device.Protocol.ToString());
+            activity?.SetTag("scada.device_id", _device.Id);
+            activity?.SetTag("scada.operation", "read");
+            if (read.CorrelationId is { } correlation) activity?.SetTag("scada.correlation_id", correlation);
             try
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(read.Token, cancellationToken);
@@ -788,12 +823,21 @@ internal sealed class DeviceWorker
                     return NewPoint(tag, engineering, double.IsFinite(engineering) ? value.Quality : TagQuality.Bad, now, value.SourceTs, value.Error, advanceSequence: false);
                 }).ToArray();
                 read.Completion.TrySetResult(values);
+                activity?.SetStatus(ActivityStatusCode.Ok);
             }
-            catch (OperationCanceledException) { read.Completion.TrySetCanceled(); }
-            catch (Exception ex) { read.Completion.TrySetException(ex); }
+            catch (OperationCanceledException) { activity?.SetStatus(ActivityStatusCode.Error, "读取已取消"); read.Completion.TrySetCanceled(); }
+            catch (Exception ex) { activity?.SetStatus(ActivityStatusCode.Error, ex.Message); read.Completion.TrySetException(ex); }
         }
         while (_probes.Reader.TryRead(out var probe))
         {
+            using var correlationScope = CorrelationContext.With(probe.CorrelationId ?? CorrelationContext.Current);
+            using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Collector, "collector.probe", ActivityKind.Client,
+                probe.ParentContext, allowCurrentActivity: false);
+            activity?.SetTag("scada.protocol", _device.Protocol.ToString());
+            activity?.SetTag("scada.device_id", _device.Id);
+            activity?.SetTag("scada.tag_id", probe.Tag.Id);
+            activity?.SetTag("scada.operation", "probe");
+            if (probe.CorrelationId is { } correlation) activity?.SetTag("scada.correlation_id", correlation);
             try
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(probe.Token, cancellationToken);
@@ -801,10 +845,11 @@ internal sealed class DeviceWorker
                 if (!_driver.IsConnected || !_online) throw new IOException("设备当前离线，无法复用采集连接；请先恢复采集。");
                 var raw = await _driver.ReadAsync(_device, _planBuilder.Build(_device, [probe.Tag]), linked.Token);
                 probe.Completion.TrySetResult(new CollectorProbeResult(true, raw.FirstOrDefault(), null));
+                activity?.SetStatus(ActivityStatusCode.Ok);
             }
             // 探针失败只回传请求方；但驱动在 ReadAsync 异常时会自行 IsConnected=false，是否重连由采集循环决定。
-            catch (OperationCanceledException) { probe.Completion.TrySetResult(new CollectorProbeResult(true, null, "测试读取超时")); }
-            catch (Exception ex) { probe.Completion.TrySetResult(new CollectorProbeResult(true, null, ex.Message)); }
+            catch (OperationCanceledException) { activity?.SetStatus(ActivityStatusCode.Error, "测试读取超时"); probe.Completion.TrySetResult(new CollectorProbeResult(true, null, "测试读取超时")); }
+            catch (Exception ex) { activity?.SetStatus(ActivityStatusCode.Error, ex.Message); probe.Completion.TrySetResult(new CollectorProbeResult(true, null, ex.Message)); }
         }
     }
 
@@ -1116,12 +1161,15 @@ internal sealed class DeviceWorker
         await _driver.DisposeAsync();
     }
 
-    private sealed record WriteCommand(Tag Tag, double Value, TaskCompletionSource<CommandExecutionResult> Completion, CancellationToken Token, string? Text = null, Guid? CommandId = null, long EnqueuedAt = 0)
+    private sealed record WriteCommand(Tag Tag, double Value, TaskCompletionSource<CommandExecutionResult> Completion, CancellationToken Token,
+        string? Text = null, Guid? CommandId = null, long EnqueuedAt = 0, ActivityContext? ParentContext = null, string? CorrelationId = null)
     {
         public volatile bool Started;
     }
 
-    private sealed record ReadCommand(IReadOnlyList<Tag> Tags, TaskCompletionSource<IReadOnlyList<TagValue>> Completion, CancellationToken Token);
+    private sealed record ReadCommand(IReadOnlyList<Tag> Tags, TaskCompletionSource<IReadOnlyList<TagValue>> Completion, CancellationToken Token,
+        ActivityContext? ParentContext = null, string? CorrelationId = null);
 
-    private sealed record ProbeCommand(Tag Tag, TaskCompletionSource<CollectorProbeResult?> Completion, CancellationToken Token);
+    private sealed record ProbeCommand(Tag Tag, TaskCompletionSource<CollectorProbeResult?> Completion, CancellationToken Token,
+        ActivityContext? ParentContext = null, string? CorrelationId = null);
 }

@@ -7,19 +7,20 @@ namespace Scada.Server.Tests;
 // 评审项 05：设备状态变更记录要能持久化并完整查询（原因、前后状态、时间、错误、恢复动作、操作者）。
 public sealed class DeviceStateHistoryTests
 {
-    private static DeviceStateChange Change(int deviceId, long ts, DeviceState prev, DeviceState next, string trigger = "connect_failed") => new(
+    private static DeviceStateChange Change(int deviceId, long ts, DeviceState prev, DeviceState next, string trigger = "connect_failed", string? correlationId = null) => new(
         deviceId, "泵A", "collector", trigger, "连接超时，按退避自动重连", prev, next, ts,
-        Error: "timeout", RecoveryAction: "自动重连（1000 ms 后）", Operator: "system", Id: 0);
+        Error: "timeout", RecoveryAction: "自动重连（1000 ms 后）", Operator: "system", Id: 0, CorrelationId: correlationId);
 
     [Fact]
     public async Task RecordedChangesArePersistedWithAllFieldsAndMergedWithoutDuplicates()
     {
-        await using var connection = TestRuntime.Open();
-        var service = new DeviceStateHistoryService(TestRuntime.Factory(connection), NullLogger<DeviceStateHistoryService>.Instance);
+        var root = Path.Combine(Path.GetTempPath(), "scada-device-state-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var service = new DeviceStateHistoryService(TestRuntime.Factory(Path.Combine(root, "runtime.db")), NullLogger<DeviceStateHistoryService>.Instance);
         await service.StartAsync(default);
         try
         {
-            var first = Change(7, 1000, DeviceState.Created, DeviceState.Connecting, "connect_start");
+            var first = Change(7, 1000, DeviceState.Created, DeviceState.Connecting, "connect_start", "device-corr-1");
             var second = Change(7, 2000, DeviceState.Connecting, DeviceState.Disconnected);
             var other = Change(8, 1500, DeviceState.Created, DeviceState.Disabled, "device_disabled");
             service.Record(first);
@@ -48,6 +49,7 @@ public sealed class DeviceStateHistoryTests
             Assert.Equal("collector", latest.Source);
             Assert.Equal(2000, latest.OccurredTs);
             Assert.True(latest.Id > 0);
+            Assert.Equal("device-corr-1", persisted.Single(x => x.OccurredTs == 1000).CorrelationId);
 
             // 进程内最近记录与已落库历史合并后不重复，且最新在前。
             var merged = await service.GetHistoryAsync(7, 50, default);
@@ -60,7 +62,11 @@ public sealed class DeviceStateHistoryTests
             Assert.Equal(2, recent.Count);
             Assert.Equal(DeviceState.Connecting, recent[0].PreviousState);
         }
-        finally { await service.StopAsync(default); }
+        finally
+        {
+            await service.StopAsync(default);
+            await TestSqlite.TryDeleteDirectoryAsync(root);
+        }
     }
 
     [Fact]

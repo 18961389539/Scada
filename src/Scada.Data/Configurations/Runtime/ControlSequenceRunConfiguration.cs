@@ -16,5 +16,8 @@ public sealed class ControlSequenceRunConfiguration : IEntityTypeConfiguration<C
         entity.HasIndex(x => new { x.SequenceId, x.StartedTs });
         entity.Property(x => x.SequenceName).HasMaxLength(100); entity.Property(x => x.StartedBy).HasMaxLength(100);
         entity.Property(x => x.ApprovedBy).HasMaxLength(100); entity.Property(x => x.Message).HasMaxLength(500);
+        entity.Property(x => x.CorrelationId).HasMaxLength(100);
+        entity.Property(x => x.ErrorCode).HasMaxLength(64);
+        entity.HasIndex(x => x.CorrelationId);
     }
 }

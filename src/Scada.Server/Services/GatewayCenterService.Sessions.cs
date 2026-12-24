@@ -1,9 +1,11 @@
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
 using Scada.Data;
 
@@ -82,6 +84,7 @@ public sealed partial class GatewayCenterService
             if (heartbeat.Devices is not null && (heartbeat.Devices.Any(x => x is null || !owned.ContainsKey(x.DeviceId) || x.LastPollTs < 0 || x.LastPollTs > Now + 120000 || x.StatusTs is < 1 || x.StatusTs > Now + 120000 || !double.IsFinite(x.LastCycleMs) || x.LastCycleMs < 0 || x.ReconnectAttempts < 0 || x.CommFailures < 0 || x.Error?.Length > 1000)
                 || heartbeat.Devices.Select(x => x.DeviceId).Distinct().Count() != heartbeat.Devices.Count)) throw new GatewayRequestException(400, "心跳包含无效或不属于此网关的设备状态");
             gateway.AppliedRevision = heartbeat.AppliedRevision; gateway.PendingBatches = heartbeat.PendingBatches; gateway.PendingBytes = heartbeat.PendingBytes;
+            ScadaMetrics.RecordGatewayBacklog(caller.Id, heartbeat.PendingBatches, heartbeat.PendingBytes);
             if (heartbeat.Capabilities is not null) gateway.CapabilitiesJson = JsonSerializer.Serialize(heartbeat.Capabilities.Distinct().OrderBy(x => x, StringComparer.Ordinal), GatewayProtocol.Json);
             gateway.OldestPendingTs = heartbeat.OldestPendingTs; gateway.LastError = heartbeat.Error; gateway.LastSeenTs = Now; gateway.LeaseUntilTs = Now + _settings.LeaseSeconds * 1000L;
             var stream = await runtime.GatewayStreams.FindAsync([caller.Id, gateway.ActiveStreamId!.Value], ct);
@@ -132,6 +135,10 @@ public sealed partial class GatewayCenterService
         var actualHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
         if (!GatewayProtocol.IsRevision(expectedHash) || !string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase)) throw new GatewayRequestException(400, "网关数据摘要不匹配");
         var packet = JsonSerializer.Deserialize<GatewayTelemetry>(payload, GatewayProtocol.Json) ?? throw new GatewayRequestException(400, "网关数据为空"); ValidatePacket(packet, Now);
+        using var activity = ScadaTelemetry.StartActivity(ScadaTelemetry.Gateway, "gateway.inbox.accept", ActivityKind.Server);
+        activity?.SetTag("scada.gateway_id", caller.Id);
+        activity?.SetTag("scada.device_id", packet.DeviceId);
+        activity?.SetTag("scada.sequence", packet.Sequence);
         var skipped = ParseSkippedSequences(skippedSequences);
         await _mutations.WaitAsync(ct);
         try
@@ -166,8 +173,23 @@ public sealed partial class GatewayCenterService
                 Revision = packet.ConfigurationRevision, PayloadJson = payload, PayloadHash = actualHash, PayloadBytes = bytes, ReceivedTs = Now });
             RecordAcceptedTrace(runtime, caller.Id, packet, bytes, Now);
             stream.ReceivedThrough = packet.Sequence; stream.LastPayloadHash = actualHash;
-            await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
-            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway); return new(packet.StreamId, packet.Sequence);
+            var dbStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
+                DatabaseMetrics.Record(DatabaseMetrics.GatewayInbox, true,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(dbStarted).TotalMilliseconds);
+            }
+            catch (Exception ex)
+            {
+                DatabaseMetrics.Record(DatabaseMetrics.GatewayInbox, false,
+                    System.Diagnostics.Stopwatch.GetElapsedTime(dbStarted).TotalMilliseconds);
+                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                throw;
+            }
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); Remember(gateway);
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            return new(packet.StreamId, packet.Sequence);
         }
         finally { _mutations.Release(); }
     }
@@ -176,6 +198,13 @@ public sealed partial class GatewayCenterService
     {
         var gateway = await db.Gateways.SingleOrDefaultAsync(x => x.Id == caller.Id, ct);
         if (gateway is null || !gateway.Enabled) throw new GatewayRequestException(401, "网关身份已失效", "identity_revoked");
+        // mTLS 身份在业务入口复核最新信任库：认证通过后若证书已被吊销，立即拒绝，不等会话过期。
+        if (caller.KeyStamp.StartsWith("cert:", StringComparison.Ordinal))
+        {
+            if (_mtlsTrust?.IsAuthorizedStamp(gateway.Id, caller.KeyStamp) != true)
+                throw new GatewayRequestException(401, "网关客户端证书已吊销或未绑定", "identity_revoked");
+            return gateway;
+        }
         if (gateway.TokenHash == caller.KeyStamp) return gateway;
         // 双阶段轮换第二阶段：目标机首次用宽限期内的新密钥通过认证，才把新密钥转正、作废旧密钥，并结束旧会话。
         if (!KeyRotationPending(gateway, Now) || gateway.PendingTokenHash != caller.KeyStamp)

@@ -6,11 +6,16 @@ using Microsoft.Extensions.Logging;
 using Scada.Core.Entities;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 
 namespace Scada.Engine.Control;
 
-public sealed class ControlWorkflowException(string message, int status = 400) : Exception(message) { public int Status { get; } = status; }
+public sealed class ControlWorkflowException(string message, int status = 400, string? code = null) : Exception(message)
+{
+    public int Status { get; } = status;
+    public string? Code { get; } = code;
+}
 
 // 双人复核与顺控执行。顺控在后台逐步执行：每步走完整控制检查与下发，再在超时内等待本步完成条件；任一步失败即停止，其余步骤记为跳过。
 public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, ControlCommandService commands, RecipeService recipes, ILogger<ControlWorkflowService> logger, INodeRole? role = null) : BackgroundService
@@ -65,7 +70,11 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             foreach (var run in await runtime.ControlSequenceRuns.Where(x => x.Status == ControlRunStatus.Running).ToListAsync(stoppingToken))
             {
                 if (_running.ContainsKey(run.Id)) continue;
-                run.Status = ControlRunStatus.Failed; run.EndedTs = now; run.Message = message;
+                var decision = ControlCommandStateMachine.DecideRun(run.Status, ControlRunEvent.Fail);
+                if (!decision.Allowed) continue;
+                run.Status = decision.To; run.EndedTs = now; run.Message = message;
+                run.ErrorCode = takeover ? "control.run.takeover_unknown" : "control.run.restart_interrupted";
+                run.CorrelationId ??= CorrelationContext.Current ?? run.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 var steps = ReadSteps(run.StepsJson);
                 var running = steps.FirstOrDefault(x => x.Status == "running");
                 if (running is not null)
@@ -75,7 +84,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                     running.Events.Add(Event(now, takeover ? "takeover" : "restart", message, needsReview: true));
                     run.StepsJson = JsonSerializer.Serialize(steps, Json);
                 }
-                runtime.OperationLogs.Add(Audit(run.StartedByUserId, "system", $"顺控中断 {run.SequenceName}", run.Message, run.Id));
+                runtime.OperationLogs.Add(Audit(run.StartedByUserId, "system", $"顺控中断 {run.SequenceName}", run.Message, run.Id, correlationId: run.CorrelationId));
             }
             await db.SaveChangesAsync(stoppingToken);
             await runtime.SaveChangesAsync(stoppingToken);
@@ -97,35 +106,67 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var now = ScadaTime.NowMs();
-        var expired = await runtime.ControlRequests.Where(x => x.Status == ControlRequestStatus.Pending && x.ExpiresTs < now).ToListAsync(ct);
-        foreach (var r in expired) { r.Status = ControlRequestStatus.Expired; r.DecidedTs = now; runtime.OperationLogs.Add(Audit(r.RequestedByUserId, r.RequestedBy, "控制复核超时", $"请求 {r.Id} 超时未复核", null, r.TagId)); }
-        var stuck = await runtime.ControlRequests
+        var expired = await runtime.ControlRequests.AsNoTracking().Where(x => x.Status == ControlRequestStatus.Pending && x.ExpiresTs < now).ToListAsync(ct);
+        var expiredIds = new List<ControlRequest>();
+        foreach (var r in expired)
+        {
+            var decision = ControlCommandStateMachine.DecideApproval(r.Status, ControlApprovalEvent.Expire);
+            if (!decision.Allowed) continue;
+            var correlationId = r.CorrelationId ?? CorrelationContext.Current;
+            var updated = await runtime.ControlRequests
+                .Where(x => x.Id == r.Id && x.Status == ControlRequestStatus.Pending)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(x => x.Status, decision.To)
+                    .SetProperty(x => x.DecidedTs, now)
+                    .SetProperty(x => x.ErrorCode, "control.approval.expired")
+                    .SetProperty(x => x.CorrelationId, x => x.CorrelationId ?? correlationId), ct);
+            if (updated == 0) continue;
+            r.Status = decision.To;
+            r.DecidedTs = now;
+            expiredIds.Add(r);
+            runtime.OperationLogs.Add(Audit(r.RequestedByUserId, r.RequestedBy, "控制复核超时", $"请求 {r.Id} 超时未复核", null, r.TagId, correlationId: correlationId));
+        }
+        var stuck = await runtime.ControlRequests.AsNoTracking()
             .Where(x => x.Status == ControlRequestStatus.Executing && x.DecidedTs != null && x.DecidedTs < now - ExecutingTimeoutMs)
             .ToListAsync(ct);
         foreach (var r in stuck)
         {
-            r.Status = ControlRequestStatus.Failed;
-            r.ResultMessage = "执行中断（服务重启或异常），请核对现场状态后重新发起";
-            runtime.OperationLogs.Add(Audit(r.RequestedByUserId, "system", "控制请求执行中断", $"请求 {r.Id}：{r.ResultMessage}", null, r.TagId));
+            var decision = ControlCommandStateMachine.DecideApproval(r.Status, ControlApprovalEvent.Timeout);
+            if (!decision.Allowed) continue;
+            var correlationId = r.CorrelationId ?? CorrelationContext.Current;
+            const string resultMessage = "执行中断（服务重启或异常），请核对现场状态后重新发起";
+            var updated = await runtime.ControlRequests
+                .Where(x => x.Id == r.Id && x.Status == ControlRequestStatus.Executing && x.DecidedTs == r.DecidedTs)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(x => x.Status, decision.To)
+                    .SetProperty(x => x.ResultMessage, resultMessage)
+                    .SetProperty(x => x.ErrorCode, "control.approval.execute_timeout")
+                    .SetProperty(x => x.CorrelationId, x => x.CorrelationId ?? correlationId), ct);
+            if (updated == 0) continue;
+            runtime.OperationLogs.Add(Audit(r.RequestedByUserId, "system", "控制请求执行中断", $"请求 {r.Id}：{resultMessage}", null, r.TagId, correlationId: correlationId));
         }
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
-        foreach (var r in expired.Where(x => x.RecipeDownloadId is not null))
+        foreach (var r in expiredIds.Where(x => x.RecipeDownloadId is not null))
             await recipes.DecidedAsync(r.RecipeDownloadId!.Value, false, new(r.RequestedByUserId, r.RequestedBy), null, "复核超时", ct);
     }
 
     public async Task<ControlRequest> RequestSequenceAsync(ControlSequence sequence, ControlActor actor, CancellationToken ct)
     {
         if (actor.UserId is not int user) throw new ControlWorkflowException("需要登录用户发起");
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
         var request = new ControlRequest
         {
             Id = Guid.NewGuid(), Kind = "sequence", SequenceId = sequence.Id, Source = $"顺控 {sequence.Name}", RequestedByUserId = user, RequestedBy = actor.UserName,
-            RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + 300_000, Status = ControlRequestStatus.Pending
+            RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + 300_000, Status = ControlRequestStatus.Pending,
+            CorrelationId = correlationId
         };
         runtime.ControlRequests.Add(request);
-        runtime.OperationLogs.Add(Audit(user, actor.UserName, $"申请执行顺控 {sequence.Name}（待双人复核）", $"待复核，编号 {request.Id}", null, targetType: "ControlRequest", targetId: request.Id.ToString("D")));
+        runtime.OperationLogs.Add(Audit(user, actor.UserName, $"申请执行顺控 {sequence.Name}（待双人复核）", $"待复核，编号 {request.Id}", null,
+            targetType: "ControlRequest", targetId: request.Id.ToString("D"), correlationId: correlationId));
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
         return request;
@@ -140,16 +181,21 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         // 只读一次用于权限与自审判断；后续状态变更全部走条件更新，不依赖变更跟踪。
         var request = await runtime.ControlRequests.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct)
             ?? throw new ControlWorkflowException("复核请求不存在", 404);
-        if (request.Status != ControlRequestStatus.Pending) throw new ControlWorkflowException($"请求已处理（{request.Status}）", 409);
         var self = approver.UserId == request.RequestedByUserId;
-        if (approve && self) throw new ControlWorkflowException("双人复核须由另一位用户批准", 403);
+        var approvalEvent = approve ? ControlApprovalEvent.Approve : self ? ControlApprovalEvent.Withdraw : ControlApprovalEvent.Reject;
+        var approvalDecision = ControlCommandStateMachine.DecideApproval(request.Status, approvalEvent);
+        if (!approvalDecision.Allowed)
+            throw new ControlWorkflowException($"请求已处理（{request.Status}）", 409, approvalDecision.Reject?.Code);
+        if (approve && self) throw new ControlWorkflowException("双人复核须由另一位用户批准", 403, "control.approval.self_approval");
+        var correlationId = request.CorrelationId ?? CorrelationContext.Current ?? request.Id.ToString("D");
+        using var correlationScope = CorrelationContext.With(correlationId);
 
         var now = ScadaTime.NowMs();
         var note = comment?.Trim();
         // 驳回与撤回都要留下原因，否则审计只剩「谁处理了」却看不出为什么。
         if (!approve && string.IsNullOrWhiteSpace(note))
-            throw new ControlWorkflowException(self ? "请填写撤回原因" : "请填写驳回原因");
-        var decided = approve ? ControlRequestStatus.Executing : self ? ControlRequestStatus.Cancelled : ControlRequestStatus.Rejected;
+            throw new ControlWorkflowException(self ? "请填写撤回原因" : "请填写驳回原因", 400, "control.approval.reason_required");
+        var decided = approvalDecision.To;
         // 抢占用条件更新：并发复核时只有一个人能把 Pending 改掉，另一个人影响 0 行后返回 409。
         // 以前是无条件赋值，两人都能通过上面的状态检查，控制命令因此会下发两次。
         var claimed = await runtime.ControlRequests
@@ -160,21 +206,24 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
                 .SetProperty(x => x.DecidedBy, approver.UserName)
                 .SetProperty(x => x.DecidedTs, now)
                 .SetProperty(x => x.Comment, note)
+                .SetProperty(x => x.ErrorCode, (string?)null)
+                .SetProperty(x => x.CorrelationId, x => x.CorrelationId ?? correlationId)
                 .SetProperty(x => x.ResultMessage, approve ? "执行中" : (string?)null), ct);
-        if (claimed == 0) throw new ControlWorkflowException("请求已被其他复核人处理，请刷新后查看", 409);
+        if (claimed == 0) throw new ControlWorkflowException("请求已被其他复核人处理，请刷新后查看", 409, "control.approval.already_terminal");
         request.Status = decided; request.DecidedByUserId = approver.UserId; request.DecidedBy = approver.UserName;
-        request.DecidedTs = now; request.Comment = note; request.ResultMessage = approve ? "执行中" : null;
+        request.DecidedTs = now; request.Comment = note; request.ResultMessage = approve ? "执行中" : null; request.CorrelationId = correlationId;
 
         if (!approve)
         {
-            runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, self ? "撤回控制申请" : "驳回控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId, "ControlRequest", request.Id.ToString("D")));
+            runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, self ? "撤回控制申请" : "驳回控制申请",
+                $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId, "ControlRequest", request.Id.ToString("D"), correlationId: correlationId));
             await db.SaveChangesAsync(ct);
             await runtime.SaveChangesAsync(ct);
             if (request.RecipeDownloadId is int rejected)
                 await recipes.DecidedAsync(rejected, false, new(request.RequestedByUserId, request.RequestedBy), null, self ? "申请人撤回" : $"复核人 {approver.UserName} 驳回", ct);
             return (request, null, null);
         }
-        runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, "批准控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId, "ControlRequest", request.Id.ToString("D")));
+        runtime.OperationLogs.Add(Audit(approver.UserId, approver.UserName, "批准控制申请", $"请求 {request.Id}（申请人 {request.RequestedBy}）{comment}", null, request.TagId, "ControlRequest", request.Id.ToString("D"), correlationId: correlationId));
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
         if (request.Kind == "recipe" && request.RecipeDownloadId is int downloadId)
@@ -182,10 +231,15 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             try
             {
                 await recipes.DecidedAsync(downloadId, true, new(request.RequestedByUserId, request.RequestedBy), approver.UserName, "", ct);
-                request.Status = ControlRequestStatus.Executed;
+                var done = ControlCommandStateMachine.DecideApproval(ControlRequestStatus.Executing, ControlApprovalEvent.ExecuteSucceeded);
+                request.Status = done.To; request.ErrorCode = null;
                 request.ResultMessage = $"已开始下发 #{downloadId}";
             }
-            catch (Exception ex) { request.Status = ControlRequestStatus.Failed; request.ResultMessage = Trim(ex.Message); }
+            catch (Exception ex)
+            {
+                var failed = ControlCommandStateMachine.DecideApproval(ControlRequestStatus.Executing, ControlApprovalEvent.ExecuteFailed);
+                request.Status = failed.To; request.ErrorCode = "control.request.execution_failed"; request.ResultMessage = Trim(ex.Message);
+            }
             await FinishAsync(runtime, request);
             return (request, null, null);
         }
@@ -194,18 +248,25 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             var sequence = await db.ControlSequences.AsNoTracking().SingleOrDefaultAsync(x => x.Id == request.SequenceId, ct);
             if (sequence is null)
             {
-                request.Status = ControlRequestStatus.Failed; request.ResultMessage = "顺控已删除";
+                var failed = ControlCommandStateMachine.DecideApproval(ControlRequestStatus.Executing, ControlApprovalEvent.ExecuteFailed);
+                request.Status = failed.To; request.ErrorCode = "control.run.sequence_missing"; request.ResultMessage = "顺控已删除";
                 await FinishAsync(runtime, request);
                 return (request, null, null);
             }
             var run = await StartAsync(sequence, new(request.RequestedByUserId, request.RequestedBy), approver.UserName, ct);
             request.RunId = run.Id; request.ResultMessage = $"已启动运行 #{run.Id}";
+            var started = ControlCommandStateMachine.DecideApproval(ControlRequestStatus.Executing, ControlApprovalEvent.ExecuteSucceeded);
+            request.Status = started.To; request.ErrorCode = null;
             await FinishAsync(runtime, request);
             return (request, null, run);
         }
         var result = await commands.SubmitAsync(new ControlSubmission(request.TagId!.Value, request.Value ?? 0, new(request.RequestedByUserId, request.RequestedBy), ControlOrigin.Operator,
-            request.Source, Confirmed: true, RequestId: request.Id, PreApproved: true, ApprovedBy: approver.UserName, Text: request.Text), ct);
-        request.Status = result.Success ? ControlRequestStatus.Executed : ControlRequestStatus.Failed; request.ResultMessage = Trim(result.Message);
+            request.Source, Confirmed: true, RequestId: request.Id, PreApproved: true, ApprovedBy: approver.UserName, Text: request.Text, CorrelationId: correlationId), ct);
+        var outcome = ControlCommandStateMachine.DecideApproval(ControlRequestStatus.Executing,
+            result.Success ? ControlApprovalEvent.ExecuteSucceeded : ControlApprovalEvent.ExecuteFailed);
+        request.Status = outcome.To;
+        request.ErrorCode = result.Success ? null : result.ErrorCode ?? "control.request.execution_failed";
+        request.ResultMessage = Trim(result.Message);
         await FinishAsync(runtime, request);
         return (request, result, null);
     }
@@ -213,10 +274,11 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
     // 终态写入：request 是 AsNoTracking 读出来的，SaveChanges 不会持久化它，必须显式更新。
     // 不受请求取消影响——走到这里控制可能已经下发，记录状态必须落库；写失败则靠 ExpireAsync 的超时回收兜底。
     private static Task<int> FinishAsync(RuntimeDbContext runtime, ControlRequest request) =>
-        runtime.ControlRequests.Where(x => x.Id == request.Id)
+        runtime.ControlRequests.Where(x => x.Id == request.Id && x.Status == ControlRequestStatus.Executing)
             .ExecuteUpdateAsync(set => set
                 .SetProperty(x => x.Status, request.Status)
                 .SetProperty(x => x.ResultMessage, request.ResultMessage)
+                .SetProperty(x => x.ErrorCode, request.ErrorCode)
                 .SetProperty(x => x.RunId, request.RunId), CancellationToken.None);
 
     public async Task<(bool Ok, IReadOnlyList<string> Refusals)> CheckStartAsync(ControlSequence sequence, ControlActor actor, CancellationToken ct)
@@ -247,24 +309,30 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
 
     public async Task<ControlSequenceRun> StartAsync(ControlSequence sequence, ControlActor actor, string? approvedBy, CancellationToken ct)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         var steps = Steps(sequence);
-        if (steps.Count == 0) throw new ControlWorkflowException("顺控没有步骤");
+        if (steps.Count == 0) throw new ControlWorkflowException("顺控没有步骤", 400, "control.run.no_steps");
         var preflight = await CheckStartAsync(sequence, actor, ct);
-        if (!preflight.Ok) throw new ControlWorkflowException("顺控启动前复查未通过，未执行任何步骤：" + string.Join("；", preflight.Refusals));
+        if (!preflight.Ok) throw new ControlWorkflowException("顺控启动前复查未通过，未执行任何步骤：" + string.Join("；", preflight.Refusals), 400, "control.run.preflight_failed");
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var runtime = await runtimeFactory.CreateDbContextAsync(ct);
-        if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == sequence.Id && x.Status == ControlRunStatus.Running, ct)) throw new ControlWorkflowException("该顺控正在运行", 409);
+        if (await runtime.ControlSequenceRuns.AnyAsync(x => x.SequenceId == sequence.Id && x.Status == ControlRunStatus.Running, ct))
+            throw new ControlWorkflowException("该顺控正在运行", 409, "control.run.already_running");
+        var start = ControlCommandStateMachine.DecideRun(ControlRunStatus.Running, ControlRunEvent.Start);
+        if (!start.Allowed) throw new ControlWorkflowException(start.Reject?.Message ?? "顺控不能启动", 409, start.Reject?.Code);
         var run = new ControlSequenceRun
         {
-            SequenceId = sequence.Id, SequenceName = sequence.Name, AreaId = sequence.AreaId, Status = ControlRunStatus.Running, StartedTs = ScadaTime.NowMs(),
+            SequenceId = sequence.Id, SequenceName = sequence.Name, AreaId = sequence.AreaId, Status = start.To, StartedTs = ScadaTime.NowMs(),
             StartedByUserId = actor.UserId, StartedBy = actor.UserName, ApprovedBy = approvedBy,
             StepsJson = JsonSerializer.Serialize(InitialResults(steps), Json),
-            DefinitionJson = JsonSerializer.Serialize(steps, Json)
+            DefinitionJson = JsonSerializer.Serialize(steps, Json), CorrelationId = correlationId
         };
         runtime.ControlSequenceRuns.Add(run);
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
-        runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"启动顺控 {sequence.Name}", approvedBy is null ? $"运行 #{run.Id}" : $"运行 #{run.Id}，复核人 {approvedBy}", run.Id));
+        runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"启动顺控 {sequence.Name}", approvedBy is null ? $"运行 #{run.Id}" : $"运行 #{run.Id}，复核人 {approvedBy}", run.Id,
+            correlationId: correlationId));
         await db.SaveChangesAsync(ct);
         await runtime.SaveChangesAsync(ct);
         var cts = new CancellationTokenSource(); _running[run.Id] = cts;
@@ -277,7 +345,9 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         if (!_running.TryGetValue(runId, out var cts)) return false;
         await using (var runtime = await runtimeFactory.CreateDbContextAsync(ct))
         {
-            runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"中止顺控运行 #{runId}", "已请求中止（当前步骤结束后停止）", runId));
+            var run = await runtime.ControlSequenceRuns.AsNoTracking().Where(x => x.Id == runId).Select(x => new { x.CorrelationId }).FirstOrDefaultAsync(ct);
+            runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"中止顺控运行 #{runId}", "已请求中止（当前步骤结束后停止）", runId,
+                correlationId: run?.CorrelationId ?? CorrelationContext.Current));
             await runtime.SaveChangesAsync(ct);
         }
         cts.Cancel();
@@ -291,6 +361,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
     {
         public required int RunId; public required ControlSequence Sequence; public required IReadOnlyList<ControlSequenceStep> Steps; public required Dictionary<string, int> Index;
         public required List<ControlStepResult> Results; public required ControlActor Actor; public string? ApprovedBy; public CancellationToken Abort;
+        public string? CorrelationId;
         public readonly ConcurrentDictionary<string, int> Jumps = new();
         public readonly List<string> Continued = []; public string? Diverted; public int Executed;
         public readonly SemaphoreSlim SaveGate = new(1, 1);
@@ -309,7 +380,8 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
         var ctx = new RunContext
         {
             RunId = runId, Sequence = sequence, Steps = steps, Index = steps.Select((x, i) => (x.Id!, i)).ToDictionary(x => x.Item1, x => x.i),
-            Results = InitialResults(steps), Actor = actor, ApprovedBy = approvedBy, Abort = ct
+            Results = InitialResults(steps), Actor = actor, ApprovedBy = approvedBy, Abort = ct,
+            CorrelationId = CorrelationContext.Current ?? runId.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
         var status = ControlRunStatus.Completed; string? message = null;
         try
@@ -349,7 +421,7 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             runtime.OperationLogs.Add(Audit(actor.UserId, actor.UserName, $"顺控结束 {sequence.Name}", status switch
             {
                 ControlRunStatus.Completed => message is null ? "完成" : message, ControlRunStatus.Aborted => "中止：" + message, _ => (message?.Contains("中断") == true ? "中断：" : "失败：") + message
-            }, runId));
+            }, runId, correlationId: ctx.CorrelationId));
             await db.SaveChangesAsync();
             await runtime.SaveChangesAsync();
         }
@@ -667,7 +739,29 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
             await using var runtime = await runtimeFactory.CreateDbContextAsync();
             var run = await runtime.ControlSequenceRuns.SingleAsync(x => x.Id == ctx.RunId);
             run.StepsJson = json;
-            if (status is ControlRunStatus s) { run.Status = s; run.EndedTs = ScadaTime.NowMs(); run.Message = message is null ? null : Trim(message); }
+            run.CorrelationId ??= ctx.CorrelationId;
+            if (status is ControlRunStatus s)
+            {
+                var evt = s switch
+                {
+                    ControlRunStatus.Completed => ControlRunEvent.Complete,
+                    ControlRunStatus.Aborted => ControlRunEvent.Abort,
+                    _ => ControlRunEvent.Fail
+                };
+                var decision = ControlCommandStateMachine.DecideRun(run.Status, evt);
+                if (decision.Allowed)
+                {
+                    run.Status = decision.To;
+                    run.EndedTs = ScadaTime.NowMs();
+                    run.Message = message is null ? null : Trim(message);
+                    run.ErrorCode = decision.To switch
+                    {
+                        ControlRunStatus.Completed => null,
+                        ControlRunStatus.Aborted => "control.run.aborted",
+                        _ => "control.run.failed"
+                    };
+                }
+            }
             await db.SaveChangesAsync();
             await runtime.SaveChangesAsync();
         }
@@ -677,9 +771,10 @@ public sealed class ControlWorkflowService(IDbContextFactory<ConfigDbContext> fa
     private static string Trim(string text) => text.Length > 500 ? text[..500] : text;
 
     private static OperationLog Audit(int? userId, string userName, string action, string result, int? runId, int? tagId = null,
-        string? targetType = null, string? targetId = null) => new()
+        string? targetType = null, string? targetId = null, string? correlationId = null) => new()
     {
         UserId = userId, UserName = userName, Ts = ScadaTime.NowMs(), Action = action, Result = Trim(result), TagId = tagId,
-        TargetType = targetType ?? (runId is null ? "Control" : "ControlSequenceRun"), TargetId = targetId ?? runId?.ToString()
+        TargetType = targetType ?? (runId is null ? "Control" : "ControlSequenceRun"), TargetId = targetId ?? runId?.ToString(),
+        CorrelationId = correlationId ?? CorrelationContext.Current
     };
 }

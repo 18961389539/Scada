@@ -86,6 +86,8 @@ public class ControlRequest
     public string? Comment { get; set; }
     public string? ResultMessage { get; set; }
     public int? RunId { get; set; }
+    public string? CorrelationId { get; set; }
+    public string? ErrorCode { get; set; }
 }
 
 // 预置批量操作/顺控：步骤 JSON 为 ControlSequenceStep 数组。
@@ -158,6 +160,8 @@ public class ControlSequenceRun
     // 启动时的步骤定义（规范化后的 ControlSequenceStep 数组）。空表示这次运行早于快照，流程图回退到当前定义。
     public string? DefinitionJson { get; set; }
     public string? Message { get; set; }
+    public string? CorrelationId { get; set; }
+    public string? ErrorCode { get; set; }
 }
 
 public sealed class ControlStepResult

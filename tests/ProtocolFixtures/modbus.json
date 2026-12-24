@@ -1,0 +1,169 @@
+{
+  "family": "modbus",
+  "note": "Modbus TCP/RTU 黄金帧、CRC、站号、字节序与粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "ModbusTcp",
+      "family": "modbus",
+      "parser": "Scada.Protocols.Modbus.ModbusFrameCodec",
+      "samples": [
+        {
+          "id": "modbus-tcp-normal-read",
+          "category": "normal",
+          "description": "MBAP + FC03 读保持寄存器请求",
+          "hex": "00 01 00 00 00 06 01 03 00 64 00 02",
+          "direction": "Request",
+          "transport": "tcp",
+          "expect": {
+            "ok": true
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-tcp-abnormal-protocol-id",
+          "category": "abnormal",
+          "description": "MBAP 协议标识非 0，应返回 InvalidProtocolId",
+          "hex": "00 01 00 01 00 06 01 03 00 64 00 02",
+          "direction": "Request",
+          "transport": "tcp",
+          "expect": {
+            "ok": false,
+            "code": "InvalidProtocolId"
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-tcp-boundary-quantity-125",
+          "category": "boundary",
+          "description": "单次读寄存器数量上限 125 的请求",
+          "hex": "00 01 00 00 00 06 01 03 00 00 00 7D",
+          "direction": "Request",
+          "transport": "tcp",
+          "expect": {
+            "ok": true
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-tcp-truncated-mbap",
+          "category": "truncated",
+          "description": "仅 4 字节 MBAP 头，返回 ShortFrame",
+          "hex": "00 01 00 00",
+          "direction": "Any",
+          "transport": "tcp",
+          "expect": {
+            "ok": false,
+            "code": "ShortFrame"
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-tcp-sticky-two-requests",
+          "category": "sticky",
+          "description": "两个完整 MBAP 请求粘包，ScanTcp 应切出两帧",
+          "expect": {
+            "frames": 2
+          },
+          "transport": "tcp",
+          "framesHex": "00 01 00 00 00 06 01 03 00 64 00 02 00 02 00 00 00 06 01 03 00 C8 00 02",
+          "kind": "modbus-sticky"
+        }
+      ]
+    },
+    {
+      "name": "ModbusRtu",
+      "family": "modbus",
+      "parser": "Scada.Protocols.Modbus.ModbusFrameCodec",
+      "samples": [
+        {
+          "id": "modbus-rtu-normal-response",
+          "category": "normal",
+          "description": "带 CRC16 的 FC03 响应",
+          "hex": "01 03 02 30 39 6C 56",
+          "direction": "Response",
+          "transport": "rtu",
+          "expect": {
+            "ok": true
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-rtu-abnormal-crc",
+          "category": "abnormal",
+          "description": "CRC 末字节被翻转，返回 CrcMismatch",
+          "hex": "01 03 02 30 39 6C 57",
+          "direction": "Response",
+          "transport": "rtu",
+          "expect": {
+            "ok": false,
+            "code": "CrcMismatch"
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-rtu-boundary-quantity-125",
+          "category": "boundary",
+          "description": "单次读 125 个寄存器的最大边界请求",
+          "hex": "01 03 00 00 00 7D 85 EB",
+          "direction": "Request",
+          "transport": "rtu",
+          "expect": {
+            "ok": true
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-rtu-truncated",
+          "category": "truncated",
+          "description": "3 字节截断 RTU 报文，返回 ShortFrame",
+          "hex": "01 03 02",
+          "direction": "Any",
+          "transport": "rtu",
+          "expect": {
+            "ok": false,
+            "code": "ShortFrame"
+          },
+          "kind": "modbus"
+        },
+        {
+          "id": "modbus-rtu-sticky-two-requests",
+          "category": "sticky",
+          "description": "两个 8 字节 RTU 请求粘包",
+          "expect": {
+            "frames": 2
+          },
+          "transport": "rtu",
+          "framesHex": "01 03 00 64 00 01 C5 D5 01 03 00 64 00 01 C5 D5",
+          "kind": "modbus-sticky"
+        },
+        {
+          "id": "modbus-rtu-abnormal-station",
+          "category": "abnormal",
+          "description": "报文站号 1 与期望站号 2 不匹配，返回 StationMismatch",
+          "expectedStation": 2,
+          "kind": "modbus",
+          "transport": "rtu",
+          "hex": "01 03 02 30 39 6C 56",
+          "expect": {
+            "ok": false,
+            "code": "StationMismatch"
+          },
+          "direction": "Response"
+        },
+        {
+          "id": "modbus-rtu-abnormal-byte-order",
+          "category": "abnormal",
+          "description": "不支持的寄存器字节序，返回 InvalidByteOrder",
+          "expect": {
+            "ok": false,
+            "code": "InvalidByteOrder"
+          },
+          "blockHex": "00 00 42 CF",
+          "dataType": "Float",
+          "byteOrderValue": 99,
+          "kind": "byte-order"
+        }
+      ]
+    }
+  ]
+}

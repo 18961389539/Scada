@@ -1,12 +1,56 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
 using Scada.Core.Models;
+using Scada.Core.Observability;
+using Scada.Core.Security;
 using Scada.Server.Services;
 
 namespace Scada.Server.Tests;
 
 public partial class GatewayCenterTests
 {
+    [Fact]
+    public async Task ApiTraceFlowsThroughGatewayDispatchOfferAuthorizeAndReceipt()
+    {
+        var spans = new ConcurrentBag<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.GatewaySourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => spans.Add(activity)
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var rig = await Rig.CreateAsync();
+        await rig.EnableCommandsAsync();
+        var id = Guid.NewGuid();
+        using var api = new Activity("api-control-request");
+        api.SetIdFormat(ActivityIdFormat.W3C);
+        api.Start();
+        var traceId = api.TraceId.ToHexString();
+        using var correlation = CorrelationContext.With(traceId);
+
+        var pending = rig.Service.ExecuteCommandAsync(rig.DeviceId, rig.TagId, 42, new(id, rig.OperatorId, "operator"), default);
+        var offered = await rig.Service.CommandOffersAsync(rig.Caller, rig.Session.SessionId, default);
+        Assert.Equal(traceId, Assert.Single(offered.Commands).CorrelationId);
+        var grant = await rig.Service.AuthorizeCommandAsync(rig.Caller, rig.Session.SessionId, id, default);
+        await rig.Service.ReceiveCommandResultAsync(rig.Caller, rig.Session.SessionId,
+            new(id, rig.Stream, grant.ExecutionToken, new(GatewayCommandOutcome.Confirmed, "写入及回读成功", 42)), default);
+        Assert.True((await pending.WaitAsync(TimeSpan.FromSeconds(5))).Success);
+
+        foreach (var operation in new[]
+        {
+            "gateway.command.dispatch", "gateway.command.offer", "gateway.command.authorize", "gateway.command.receipt",
+        })
+        {
+            var span = Assert.Single(spans, x => x.OperationName == operation
+                && x.TraceId == api.TraceId && Equals(x.GetTagItem("scada.command_id"), id.ToString("D")));
+            Assert.Equal(api.SpanId, span.ParentSpanId);
+            Assert.Equal(traceId, span.GetTagItem("scada.correlation_id"));
+        }
+    }
+
     [Fact]
     public async Task CommandIdentityAuthorizationAndReceiptsAreDurableAndIdempotent()
     {
@@ -92,5 +136,39 @@ public partial class GatewayCenterTests
         await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.ReceiveCommandResultAsync(rig.Caller, next.SessionId, receipt with { StreamId = Guid.NewGuid() }, default));
         await rig.Service.ReceiveCommandResultAsync(rig.Caller, next.SessionId, receipt, default);
         Assert.Equal("网关重启，执行结果未知", (await rig.Service.CommandStatusAsync(id, rig.OperatorId, false, default))!.Result!.Message);
+    }
+
+    [Fact]
+    public async Task GatewayCommandPersistsCorrelationAndDuplicateReceiptProducesSingleAudit()
+    {
+        var correlationId = "gateway-corr-" + Guid.NewGuid().ToString("N");
+        using var scope = CorrelationContext.With(correlationId);
+        await using var rig = await Rig.CreateAsync(); await rig.EnableCommandsAsync();
+        var id = Guid.NewGuid();
+        var actor = new CollectorCommandContext(id, rig.OperatorId, "operator");
+        var pending = rig.Service.ExecuteCommandAsync(rig.DeviceId, rig.TagId, 42, actor, default);
+        var offered = await rig.Service.CommandOffersAsync(rig.Caller, rig.Session.SessionId, default);
+        Assert.Equal(correlationId, Assert.Single(offered.Commands).CorrelationId);
+        var grant = await rig.Service.AuthorizeCommandAsync(rig.Caller, rig.Session.SessionId, id, default);
+        var receipt = new GatewayCommandReceipt(id, rig.Stream, grant.ExecutionToken, new(GatewayCommandOutcome.Confirmed, "写入及回读成功", 42));
+        await rig.Service.ReceiveCommandResultAsync(rig.Caller, rig.Session.SessionId, receipt, default);
+        await rig.Service.ReceiveCommandResultAsync(rig.Caller, rig.Session.SessionId, receipt, default);
+        Assert.True((await pending.WaitAsync(TimeSpan.FromSeconds(5))).Success);
+
+        var conflict = await Assert.ThrowsAsync<GatewayRequestException>(() => rig.Service.ReceiveCommandResultAsync(
+            rig.Caller, rig.Session.SessionId,
+            receipt with { Result = new(GatewayCommandOutcome.Unknown, "不同回执") }, default));
+        Assert.Equal("gateway.receipt.conflict", conflict.Code);
+        await using (var runtime = rig.Runtime.CreateDbContext())
+        {
+            var command = await runtime.GatewayCommands.AsNoTracking().SingleAsync(x => x.Id == id);
+            Assert.Equal("Completed", command.State);
+            Assert.Equal(correlationId, command.CorrelationId);
+            Assert.Null(command.ErrorCode);
+            var audits = await runtime.OperationLogs.AsNoTracking()
+                .Where(x => x.Action.StartsWith("远程命令回执")).ToListAsync();
+            Assert.Single(audits);
+            Assert.Equal(correlationId, audits[0].CorrelationId);
+        }
     }
 }

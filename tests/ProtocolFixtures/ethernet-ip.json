@@ -1,0 +1,64 @@
+{
+  "family": "ethernet-ip",
+  "note": "EtherNet/IP ListIdentity、标签上限与封装粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "EtherNetIp",
+      "family": "ethernet-ip",
+      "parser": "Scada.Collector.EtherNetIp.EtherNetIpIdentityReader",
+      "samples": [
+        {
+          "id": "ethernet-ip-normal-listidentity",
+          "category": "normal",
+          "description": "ListIdentity 响应：TestPLC 身份项",
+          "hex": "01 00 01 00 29 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 0E 00 64 00 03 02 00 00 00 00 00 00 07 54 65 73 74 50 4C 43 00",
+          "expect": {
+            "ok": true,
+            "product": "TestPLC"
+          },
+          "kind": "eip-identity"
+        },
+        {
+          "id": "ethernet-ip-abnormal-item-length",
+          "category": "abnormal",
+          "description": "项长度 50 超出剩余载荷，应返回 null",
+          "hex": "01 00 01 00 32 00",
+          "expect": {
+            "ok": false
+          },
+          "kind": "eip-identity"
+        },
+        {
+          "id": "ethernet-ip-boundary-tag-1024",
+          "category": "boundary",
+          "description": "标签名 1024 字符上限（合法）",
+          "expect": {
+            "ok": true
+          },
+          "input": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "kind": "eip-tag"
+        },
+        {
+          "id": "ethernet-ip-truncated-identity",
+          "category": "truncated",
+          "description": "只有 8 字节的截断 Identity 项",
+          "hex": "01 00 01 00 02 00 01 02",
+          "expect": {
+            "ok": false
+          },
+          "kind": "eip-identity"
+        },
+        {
+          "id": "ethernet-ip-sticky-two-encapsulations",
+          "category": "sticky",
+          "description": "两个 24 字节 EtherNet/IP 封装帧粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "63 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 63 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+          "kind": "eip-encap-sticky"
+        }
+      ]
+    }
+  ]
+}

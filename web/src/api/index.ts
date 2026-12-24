@@ -538,9 +538,51 @@ export const reportApi = {
     ).data as Blob
 }
 
+export interface InvocationAuditEnvelope {
+  traceId: string
+  caller: string
+  apiKeyOrSession: string
+  siteScope: string
+  areaScope: string
+  toolName: string
+  tier: string
+  inputDigest: string
+  outputDigest: string
+  fieldChanged: boolean
+  outcome: string
+  authorization?: string
+}
+
+export interface InvocationReplayStep {
+  id: number
+  ts: number
+  action: string
+  targetType?: string
+  result: string
+  audit: InvocationAuditEnvelope
+}
+
+export interface InvocationReplayResponse {
+  summary: {
+    traceId: string
+    steps: number
+    tiers: string[]
+    callers: string[]
+    siteScopes: string[]
+    fieldChanges: number
+    firstTs?: number
+    lastTs?: number
+  }
+  steps: InvocationReplayStep[]
+}
+
 export const logApi = {
-  query: async (params: { from?: number; to?: number; keyword?: string; page?: number; pageSize?: number }) =>
-    (await http.get<Paged<OperationLog>>('/logs', { params })).data
+  query: async (params: { from?: number; to?: number; keyword?: string; traceId?: string; page?: number; pageSize?: number }) =>
+    (await http.get<Paged<OperationLog>>('/logs', { params })).data,
+  invocations: async (params: { traceId?: string; tier?: string; from?: number; to?: number; page?: number; pageSize?: number }) =>
+    (await http.get<{ total: number; page: number; pageSize: number; items: InvocationReplayStep[] }>('/audit/invocations', { params })).data,
+  replay: async (traceId: string) =>
+    (await http.get<InvocationReplayResponse>(`/audit/replay/${encodeURIComponent(traceId)}`)).data
 }
 
 export const assetApi = {

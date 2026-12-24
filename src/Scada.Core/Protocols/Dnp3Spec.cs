@@ -39,6 +39,11 @@ public sealed partial record Dnp3Address(Dnp3ObjectKind Kind, int Index, Dnp3Com
     {
         address = null!; error = null;
         if (string.IsNullOrWhiteSpace(text)) { error = "DNP3 地址不能为空"; return false; }
+        if (text.Length > ProtocolLimits.MaxDnp3AddressLength)
+        {
+            error = $"DNP3 地址长度不能超过 {ProtocolLimits.MaxDnp3AddressLength} 个字符";
+            return false;
+        }
         var parts = text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var m = PointPattern().Match(parts[0]);
         if (!m.Success) { error = "DNP3 地址应为 BI|AI|BO|AO:点号，可写测点追加 ;cmd=CROB 或 ;cmd=AO"; return false; }

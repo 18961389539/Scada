@@ -12,8 +12,10 @@ const root = resolve(import.meta.dirname, '..', '..')
 const solution = readFileSync(resolve(root, 'Scada.sln'), 'utf8')
 const workflow = readFileSync(resolve(root, '.github', 'workflows', 'ci.yml'), 'utf8')
 
-const solutionProjects = [...solution.matchAll(/tests\\([^"]+?)\.csproj/g)]
-  .map(match => match[1].split('\\').at(-1))
+const solutionProjects = [...solution.matchAll(/Project\("[^"]*"\) = "([^"]+)", "([^"]+\.csproj)"/g)]
+  .filter(match => match[2].startsWith('tests\\'))
+  .map(match => ({ name: match[1], path: match[2].replaceAll('\\', '/') }))
+const solutionProjectNames = solutionProjects.map(project => project.name)
 const lists = [...workflow.matchAll(/foreach \(\$project in @\(([^)]*)\)\)/g)]
   .map(match => [...match[1].matchAll(/"([^"]+)"/g)].map(item => item[1]))
 
@@ -26,8 +28,8 @@ const listed = [...shardListed, ...endurance]
 const duplicates = listed.filter((name, index) => listed.indexOf(name) !== index)
 if (duplicates.length) problems.push(`CI 重复登记测试项目：${[...new Set(duplicates)].join('、')}`)
 
-const enduranceProjects = solutionProjects.filter(name => name.endsWith('.Endurance.Tests'))
-const regressionProjects = solutionProjects.filter(name => !name.endsWith('.Endurance.Tests'))
+const enduranceProjects = solutionProjects.filter(project => project.name.endsWith('.Endurance.Tests')).map(project => project.name)
+const regressionProjects = solutionProjects.filter(project => !project.name.endsWith('.Endurance.Tests')).map(project => project.name)
 
 const missingShard = regressionProjects.filter(name => !shardListed.includes(name))
 if (missingShard.length) problems.push(`覆盖率分片漏掉的普通测试项目：${missingShard.join('、')}`)
@@ -37,10 +39,12 @@ const missingEndurance = enduranceProjects.filter(name => !endurance.includes(na
 if (missingEndurance.length) problems.push(`提交检查的长时冒烟清单漏掉：${missingEndurance.join('、')}`)
 const extraEndurance = endurance.filter(name => !enduranceProjects.includes(name))
 if (extraEndurance.length) problems.push(`长时冒烟清单包含非长时测试项目：${extraEndurance.join('、')}`)
-const extra = listed.filter(name => !solutionProjects.includes(name))
+const extra = listed.filter(name => !solutionProjectNames.includes(name))
 if (extra.length) problems.push(`CI 清单中的项目不在解决方案里：${extra.join('、')}`)
-for (const name of listed)
-  if (!existsSync(resolve(root, 'tests', name, `${name}.csproj`))) problems.push(`测试项目路径不存在：tests/${name}/${name}.csproj`)
+for (const name of listed) {
+  const project = solutionProjects.find(item => item.name === name)
+  if (project && !existsSync(resolve(root, project.path))) problems.push(`测试项目路径不存在：${project.path}`)
+}
 
 if (enduranceProjects.length > 0) {
   const nightlyPath = resolve(root, '.github', 'workflows', 'endurance.yml')

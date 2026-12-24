@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -27,6 +28,7 @@ public sealed class DatabaseUpgradeDrillTests
 
     [Theory]
     [InlineData("earliest")]
+    [InlineData("older")]
     [InlineData("previous")]
     public async Task UpgradeAndRestoreDrillPreservesTheAcceptanceChecklist(string checkpoint)
     {
@@ -62,6 +64,25 @@ public sealed class DatabaseUpgradeDrillTests
                 Assert.Empty(await config.Database.GetPendingMigrationsAsync());
             await using (var runtime = OpenRuntime(runtimePath))
                 Assert.Empty(await runtime.Database.GetPendingMigrationsAsync());
+            var journal = JsonSerializer.Deserialize<DatabaseUpgradeJournal>(
+                await File.ReadAllTextAsync(Path.Combine(backupRoot, "upgrade-journal.json")),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+            Assert.Equal(UpgradeStatuses.Completed, journal.Status);
+            Assert.Equal(DatabaseUpgradeContract.RpoSeconds, journal.RpoSeconds);
+            Assert.Equal(DatabaseUpgradeContract.RtoSeconds, journal.RtoSeconds);
+            Assert.Equal(2, journal.Backups.Count(x => x.Database is "runtime" or "config"));
+            Assert.All(journal.Backups, x =>
+            {
+                Assert.True(x.Verified);
+                DatabaseInitializer.VerifyBackupFile(x.BackupPath);
+            });
+            Assert.Contains(journal.Plan, x => x.Database == "config" && x.PendingCount > 0);
+            Assert.Contains(journal.Plan, x => x.Database == "runtime" && x.PendingCount > 0);
+            Assert.Contains(journal.Events, x => x.Stage == "plan");
+            Assert.Contains(journal.Events, x => x.Stage == "backup");
+            Assert.Contains(journal.Events, x => x.Stage == "completed");
+            await using (var runtime = OpenRuntime(runtimePath))
+                Assert.Contains(await runtime.OperationLogs.AsNoTracking().ToListAsync(), x => x.Action == "数据库升级完成");
 
             await VerifyChecklistAsync(configPath, runtimePath, Path.Combine(historyRoot, "raw_202610.db"));
 
@@ -136,7 +157,9 @@ public sealed class DatabaseUpgradeDrillTests
         Assert.True(migrations.Count >= 2, "迁移链至少需要两条才能做升级演练");
         return checkpoint == "earliest"
             ? migrations[0]
-            : migrations.Last(x => string.CompareOrdinal(x, "20261220") < 0);
+            : checkpoint == "older"
+                ? migrations[Math.Max(0, migrations.FindLastIndex(x => string.CompareOrdinal(x, "20261220") < 0) - 5)]
+                : migrations.Last(x => string.CompareOrdinal(x, "20261220") < 0);
     }
 
     private static async Task SeedOldDataAsync(string configPath, string runtimePath, ScadaSettings settings)

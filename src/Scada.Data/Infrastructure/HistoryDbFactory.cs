@@ -79,8 +79,18 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
             if (_initialized.ContainsKey(path)) return;
             if (NeedsMigration(context))
             {
-                BackupBeforeMigration(context, path);
-                context.Database.Migrate();
+                var backup = BackupBeforeMigration(context, path);
+                try { context.Database.Migrate(); }
+                catch (Exception ex)
+                {
+                    context.Database.CloseConnection();
+                    if (backup is not null)
+                    {
+                        try { DatabaseInitializer.RestoreBackupFile(backup, path); }
+                        catch (Exception restore) { throw new InvalidOperationException($"历史库迁移失败且自动恢复失败：{restore.Message}", new AggregateException(ex, restore)); }
+                    }
+                    throw;
+                }
                 AlignHourWindows(context, path);
             }
             else
@@ -112,8 +122,18 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
             {
                 // 只有文件不存在或迁移链落后时才跑 DDL；异步执行避免查询线程被文件级 DDL 卡住。
                 // 已有文件先留一份迁移前备份，升级失败时可以直接还原该月文件。
-                BackupBeforeMigration(context, path);
-                await context.Database.MigrateAsync(cancellationToken);
+                var backup = BackupBeforeMigration(context, path);
+                try { await context.Database.MigrateAsync(cancellationToken); }
+                catch (Exception ex)
+                {
+                    await context.Database.CloseConnectionAsync();
+                    if (backup is not null)
+                    {
+                        try { DatabaseInitializer.RestoreBackupFile(backup, path); }
+                        catch (Exception restore) { throw new InvalidOperationException($"历史库迁移失败且自动恢复失败：{restore.Message}", new AggregateException(ex, restore)); }
+                    }
+                    throw;
+                }
             }
             AlignHourWindows(context, path);
             _initialized.TryAdd(path, true);
@@ -126,9 +146,9 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
 
     private SemaphoreSlim Gate(string path) => _gates.GetOrAdd(path, _ => new SemaphoreSlim(1, 1));
 
-    private void BackupBeforeMigration(HistoryDbContext context, string path)
+    private string? BackupBeforeMigration(HistoryDbContext context, string path)
     {
-        if (!File.Exists(path) || new FileInfo(path).Length == 0) return;
+        if (!File.Exists(path) || new FileInfo(path).Length == 0) return null;
         IReadOnlyList<string> pending;
         try
         {
@@ -137,10 +157,11 @@ public sealed class HistoryDbFactory : IHistoryDbFactory
         catch (Exception ex) when (ex is SqliteException or InvalidOperationException)
         {
             // 迁移历史都读不出来（损坏/半截文件）：保持原先交给 Migrate 修复的路径，不在这里拦。
-            return;
+            return null;
         }
-        if (pending.Count > 0)
-            DatabaseInitializer.BackupHistoryBeforeMigration(_settings, path, pending, null);
+        return pending.Count > 0
+            ? DatabaseInitializer.BackupHistoryBeforeMigration(_settings, path, pending, null)
+            : null;
     }
 
     /// <summary>

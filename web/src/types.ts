@@ -76,6 +76,8 @@ export interface LoginResult {
   token: string
   expiresAt: string
   user: AuthUser
+  /** 浏览器 Cookie 会话下由服务端签发，写请求需随 X-Scada-CSRF 头回送。 */
+  csrfToken?: string
 }
 
 export interface Device {
@@ -802,6 +804,7 @@ export interface OperationLog {
   source?: string | null
   reason?: string | null
   commandId?: string | null
+  correlationId?: string | null
 }
 
 export interface UserItem {

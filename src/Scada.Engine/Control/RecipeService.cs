@@ -8,6 +8,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Data;
 
 namespace Scada.Engine.Control;
@@ -188,6 +189,8 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
     // 发起下发：预检查不通过直接拒绝（不写任何参数）；需要复核时生成整批复核请求，否则立即开始。
     public async Task<RecipeDownload> RequestAsync(int recipeId, int versionNo, ControlActor actor, CancellationToken ct, string? confirmedObservation = null)
     {
+        var correlationId = CorrelationContext.Current ?? CorrelationContext.NewId();
+        using var correlationScope = CorrelationContext.With(correlationId);
         await _gate.WaitAsync(ct);
         try { return await RequestCoreAsync(recipeId, versionNo, actor, ct, confirmedObservation); }
         finally { _gate.Release(); }
@@ -232,7 +235,8 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
             var request = new ControlRequest
             {
                 Id = Guid.NewGuid(), Kind = "recipe", RecipeDownloadId = download.Id, Source = $"配方 {recipe.Name} v{version.Version}", RequestedByUserId = user, RequestedBy = actor.UserName,
-                RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + 300_000, Status = ControlRequestStatus.Pending
+                RequestedTs = ScadaTime.NowMs(), ExpiresTs = ScadaTime.NowMs() + 300_000, Status = ControlRequestStatus.Pending,
+                CorrelationId = CorrelationContext.Current
             };
             runtime.ControlRequests.Add(request);
             download.ApprovalId = request.Id; download.Message = "等待另一位有权限的用户复核";
@@ -623,6 +627,7 @@ public sealed class RecipeService(IDbContextFactory<ConfigDbContext> factory, ID
     private static OperationLog Audit(int? userId, string userName, string action, string result, int? downloadId) => new()
     {
         UserId = userId, UserName = userName, Ts = ScadaTime.NowMs(), Action = action.Length > 200 ? action[..200] : action, Result = Trim(result),
-        TargetType = "RecipeDownload", TargetId = downloadId?.ToString(CultureInfo.InvariantCulture)
+        TargetType = "RecipeDownload", TargetId = downloadId?.ToString(CultureInfo.InvariantCulture),
+        CorrelationId = CorrelationContext.Current
     };
 }

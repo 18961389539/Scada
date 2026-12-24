@@ -34,6 +34,11 @@ public sealed partial record MqttAddress(string Topic, string? Path, string? Wri
     public static bool TryParse(string text, out MqttAddress address, out string? error)
     {
         address = new("", null, null, null, null); error = null;
+        if (text.Length > ProtocolLimits.MaxMqttAddressLength)
+        {
+            error = $"MQTT 地址总长度不能超过 {ProtocolLimits.MaxMqttAddressLength} 个字符";
+            return false;
+        }
         var parts = text.Split(';');
         var head = parts[0].Split('|', 2);
         var topic = head[0].Trim();
@@ -61,7 +66,7 @@ public sealed partial record MqttAddress(string Topic, string? Path, string? Wri
         return true;
     }
 
-    public static bool ValidTopic(string topic) => topic.Length is > 0 and <= 512 && !topic.Contains('+') && !topic.Contains('#') && !topic.StartsWith('$') && !topic.Contains('\0');
+    public static bool ValidTopic(string topic) => topic.Length is > 0 and <= ProtocolLimits.MaxMqttTopicLength && !topic.Contains('+') && !topic.Contains('#') && !topic.StartsWith('$') && !topic.Contains('\0');
 }
 
 public static partial class JsonPath
@@ -70,7 +75,7 @@ public static partial class JsonPath
     private static partial Regex Pattern();
     [GeneratedRegex(@"\.([A-Za-z0-9_\-]+)|\[(\d+)\]")]
     private static partial Regex Segment();
-    public static bool IsValid(string path) => path.Length <= 256 && Pattern().IsMatch(path);
+    public static bool IsValid(string path) => path.Length <= ProtocolLimits.MaxMqttJsonPathLength && Pattern().IsMatch(path);
     /// <summary>返回路径段：字符串为属性名，int 为数组下标。</summary>
     public static IReadOnlyList<object> Segments(string path) =>
         Segment().Matches(path).Select(m => m.Groups[1].Success ? (object)m.Groups[1].Value : int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();

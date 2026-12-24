@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "note": "脱敏合成样本；每个协议至少包含 normal/abnormal/boundary/truncated/sticky 五类。新驱动必须先提交样本、语料和测试。",
+  "requiredCategories": [
+    "normal",
+    "abnormal",
+    "boundary",
+    "truncated",
+    "sticky"
+  ],
+  "requiredProtocols": [
+    "ModbusTcp",
+    "ModbusRtu",
+    "S7",
+    "OpcUa",
+    "Mqtt",
+    "SparkplugB",
+    "Dnp3",
+    "Iec104",
+    "BacnetIp",
+    "EtherNetIp",
+    "OmronFins",
+    "MitsubishiMc",
+    "Keyence",
+    "Inovance",
+    "Xinje"
+  ],
+  "files": [
+    "modbus.json",
+    "s7.json",
+    "opcua.json",
+    "mqtt-sparkplug.json",
+    "dnp3.json",
+    "iec104.json",
+    "bacnet.json",
+    "ethernet-ip.json",
+    "omron-fins.json",
+    "mitsubishi-mc.json",
+    "keyence.json",
+    "inovance.json",
+    "xinje.json"
+  ]
+}

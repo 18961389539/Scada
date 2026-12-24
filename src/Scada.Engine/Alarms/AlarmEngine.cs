@@ -8,6 +8,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Security;
 using Scada.Core.Options;
 using Scada.Core.Replay;
 using Scada.Data;
@@ -51,6 +52,8 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
     private readonly IReplayEventSink? _replaySink;
     private long _alignedGeneration = long.MinValue;
     private readonly Dictionary<int, bool> _suppressed = new();
+    private readonly Dictionary<int, (long Ts, AlarmTransitionKind Kind)> _lastTransitions = new();
+    private readonly object _transitionGate = new();
     private readonly Dictionary<int, Queue<long>> _raiseHistory = new();
     // 被洪水自动抑制的报警实例；洪水退出时逐个恢复，避免把条件抑制误解除。
     private readonly HashSet<int> _floodSuppressed = new();
@@ -565,6 +568,18 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         // 复合条件规则可能由引用测点触发，事件必须归属规则的主测点（区域、设备、消息都以主测点为准）。
         var tag = _tags.TryGetValue(rule.TagId, out var primary) ? primary : triggerTag;
         var areaId = AreaOf(tag);
+        using var correlationScope = CorrelationContext.With(CorrelationContext.Current ?? CorrelationContext.NewId());
+        // 乱序旧事件不得回退状态：同一规则只接受时间单调推进的事件，同一时刻同类重复事件直接忽略。
+        lock (_transitionGate)
+        {
+            if (_lastTransitions.TryGetValue(rule.Id, out var last)
+                && (transition.Value.Ts < last.Ts
+                    || transition.Value.Ts == last.Ts && transition.Kind == last.Kind))
+            {
+                _logger.LogDebug("忽略乱序/重复报警事件：RuleId={RuleId}, Kind={Kind}, Ts={Ts}, LastTs={LastTs}", rule.Id, transition.Kind, transition.Value.Ts, last.Ts);
+                return;
+            }
+        }
         var latched = false;
         try
         {
@@ -574,6 +589,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
             {
                 if (_activeEventIds.TryGetValue(rule.Id, out _))
                 {
+                    RememberTransition(rule.Id, transition);
                     latched = true;
                     return;
                 }
@@ -586,6 +602,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                     _activeEventIds[rule.Id] = existing.Id;
                     _activeSimulated[rule.Id] = existing.Simulated;
                     _suppressed[rule.Id] = existing.Suppressed;
+                    RememberTransition(rule.Id, transition);
                     latched = true;
                     return;
                 }
@@ -625,6 +642,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
             {
                 if (!_activeEventIds.TryGetValue(rule.Id, out var eventId))
                 {
+                    RememberTransition(rule.Id, transition);
                     latched = true;
                     return;
                 }
@@ -632,8 +650,15 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 var alarm = await db.AlarmEvents.FirstOrDefaultAsync(x => x.Id == eventId, cancellationToken);
                 if (alarm is null || alarm.EndTs is not null)
                 {
+                    RememberTransition(rule.Id, transition);
                     _activeEventIds.Remove(rule.Id);
                     _activeSimulated.Remove(rule.Id);
+                    latched = true;
+                    return;
+                }
+                if (transition.Value.Ts < alarm.StartTs)
+                {
+                    RememberTransition(rule.Id, transition);
                     latched = true;
                     return;
                 }
@@ -641,6 +666,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 // 仿真样本不得结束正式未结束报警；评估器通常已拦截，这里再守一道。
                 if (!alarm.Simulated && (transition.Value.Simulated || DeviceOf(tag) is { SimulationEnabled: true }))
                 {
+                    RememberTransition(rule.Id, transition);
                     _evaluator.RestoreActive(rule.Id);
                     latched = true;
                     return;
@@ -651,6 +677,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 var stateDecision = AlarmStateMachine.Decide(AlarmStateMachine.LifecycleOf(alarm), lifecycleEvent);
                 if (!stateDecision.Allowed)
                 {
+                    RememberTransition(rule.Id, transition);
                     _activeEventIds.Remove(rule.Id);
                     _activeSimulated.Remove(rule.Id);
                     latched = true;
@@ -694,6 +721,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 RecordReplayAlarm(rule, tag, alarm, transition, "change");
                 await NotifyAsync(alarm, "change", cancellationToken);
             }
+            RememberTransition(rule.Id, transition);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -701,6 +729,11 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
             _evaluationFailed = true;
             _logger.LogError(ex, "处理报警规则 {RuleId} 失败", rule.Id);
         }
+    }
+
+    private void RememberTransition(int ruleId, AlarmTransition transition)
+    {
+        lock (_transitionGate) _lastTransitions[ruleId] = (transition.Value.Ts, transition.Kind);
     }
 
     // 事件快照：类别/后果/响应时间随规则在触发时固化，消息同时生成中英文，规则后续修改或删除不影响历史。
@@ -1427,7 +1460,11 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
 
     private static AlarmActivity Activity(AlarmEvent alarm, string action, string? note)
     {
-        var activity = new AlarmActivity { Ts = ScadaTime.NowMs(), Action = action, Note = note };
+        var activity = new AlarmActivity
+        {
+            Ts = ScadaTime.NowMs(), Action = action, Note = note,
+            CorrelationId = CorrelationContext.Current ?? CorrelationContext.NewId()
+        };
         // 已落库的事件直接写外键。还没有编号的事件靠导航，同一次 SaveChanges 会先插入事件再写活动。
         if (alarm.Id > 0) activity.AlarmEventId = alarm.Id;
         else activity.Event = alarm;

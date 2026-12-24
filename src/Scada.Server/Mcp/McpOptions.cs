@@ -12,6 +12,13 @@ public sealed class McpOptions
     public string[] AllowedCidrs { get; set; } = [];
 
     /// <summary>
+    /// 本 MCP 端点所属站点标识；未配置时回退 Scada:SiteName。
+    /// 跨站点请求（X-Scada-Site 或工具参数 siteId/site 指向其他站点）一律拒绝，
+    /// 且每次调用审计都记录该站点范围。
+    /// </summary>
+    public string? SiteId { get; set; }
+
+    /// <summary>
     /// 允许现场控制（写测点、顺控、配方下发、挂牌、设备重连、报警确认/标注/暂挂、控制模式）。
     /// 默认关闭；打开时必须同时指定 <see cref="ControlUser"/>，写操作按该用户的区域权限执行。
     /// 持有外部 API 密钥的调用方还需该密钥带有 <c>McpFieldControl</c> 授权项。

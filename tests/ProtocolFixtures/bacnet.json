@@ -1,0 +1,63 @@
+{
+  "family": "bacnet",
+  "note": "BACnet/IP 地址边界与 BVLC 帧粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "BacnetIp",
+      "family": "bacnet",
+      "parser": "Scada.Core.Protocols.BacnetPointAddress",
+      "samples": [
+        {
+          "id": "bacnet-normal-ai1",
+          "category": "normal",
+          "description": "BACnet 模拟输入 AI:1 合法地址",
+          "expect": {
+            "ok": true
+          },
+          "input": "AI:1",
+          "kind": "bacnet-address"
+        },
+        {
+          "id": "bacnet-abnormal-instance",
+          "category": "abnormal",
+          "description": "对象实例号 4194303 超过上限 4194302",
+          "expect": {
+            "ok": false
+          },
+          "input": "AI:4194303",
+          "kind": "bacnet-address"
+        },
+        {
+          "id": "bacnet-boundary-max-instance-priority",
+          "category": "boundary",
+          "description": "最大实例号 + 最大写优先级 16",
+          "expect": {
+            "ok": true
+          },
+          "input": "AV:4194302;pri=16",
+          "kind": "bacnet-address"
+        },
+        {
+          "id": "bacnet-truncated-address",
+          "category": "truncated",
+          "description": "AI: 后缺少实例号",
+          "expect": {
+            "ok": false
+          },
+          "input": "AI:",
+          "kind": "bacnet-address"
+        },
+        {
+          "id": "bacnet-sticky-two-bvlc-frames",
+          "category": "sticky",
+          "description": "两个 BVLC Original-Unicast-NPDU 帧粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "81 0A 00 06 01 02 81 0A 00 06 03 04",
+          "kind": "bvlc-sticky"
+        }
+      ]
+    }
+  ]
+}

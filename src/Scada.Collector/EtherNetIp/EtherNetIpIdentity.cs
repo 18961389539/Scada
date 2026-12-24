@@ -53,6 +53,7 @@ public static class EtherNetIpIdentityReader
     /// <summary>解析 ListIdentity 响应载荷；格式不完整或不含 Identity 项时返回 null。</summary>
     public static EtherNetIpIdentity? Parse(ReadOnlySpan<byte> payload)
     {
+        if (payload.Length > Scada.Protocols.ProtocolLimits.MaxEtherNetIpIdentityPayloadBytes) return null;
         if (payload.Length < 2) return null;
         var count = BinaryPrimitives.ReadUInt16LittleEndian(payload);
         var offset = 2;

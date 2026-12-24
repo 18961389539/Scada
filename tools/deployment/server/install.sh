@@ -5,6 +5,7 @@ source "$(dirname "$0")/common.sh"
 need_root
 SRC="${1:?用法：install.sh <发布目录> [版本号]}"; VERSION="${2:-$(date +%Y%m%d%H%M%S)}"
 [ -f "$SRC/Scada.Server.dll" ] || die "$SRC 不是服务端发布目录"
+verify_package "$SRC"
 command -v dotnet >/dev/null || die "未安装 .NET 10 ASP.NET Core Runtime"
 [ -e "$PREFIX/current" ] && die "已安装，请使用 upgrade.sh"
 

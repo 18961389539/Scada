@@ -37,10 +37,15 @@ public sealed partial record BacnetPointAddress(BacnetObjectKind Kind, uint Inst
     public static bool TryParse(string text, out BacnetPointAddress address, out string? error)
     {
         address = null!; error = null;
+        if (text.Length > ProtocolLimits.MaxBacnetAddressLength)
+        {
+            error = $"BACnet 地址长度不能超过 {ProtocolLimits.MaxBacnetAddressLength} 个字符";
+            return false;
+        }
         var m = Pattern().Match(text.Trim());
         if (!m.Success) { error = "BACnet 地址格式应为 对象类型:实例号[;pri=1～16]，对象类型：AI/AO/AV/BI/BO/BV/MSV"; return false; }
         var instance = uint.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
-        if (instance > 4194302) { error = "对象实例号须为 0～4194302"; return false; }
+        if (instance > ProtocolLimits.MaxBacnetInstance) { error = $"对象实例号须为 0～{ProtocolLimits.MaxBacnetInstance}"; return false; }
         int? pri = m.Groups[3].Success ? int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture) : null;
         if (pri is < 1 or > 16) { error = "写优先级须为 1～16"; return false; }
         if (pri is 6) { error = "优先级 6 保留给最小开/关时间，不能用于写入"; return false; }

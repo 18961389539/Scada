@@ -97,7 +97,7 @@ builder.Host.UseSerilog((context, _, configuration) =>
         .Enrich.FromLogContext()
         // TraceId/SpanId 与 OTel 的 trace 对应：慢请求可以在日志里按 TraceId 反查全部业务日志。
         .Enrich.With<Scada.Server.Logging.ActivityLogEnricher>()
-        .WriteTo.Console()
+        .WriteTo.Console(outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] [{TraceId}] {Message:lj}{NewLine}{Exception}")
         .WriteTo.File(
             Path.Combine(logRoot, "log-.txt"),
             // 模板显式带 TraceId：不配 outputTemplate 时 Serilog 只写 Message，

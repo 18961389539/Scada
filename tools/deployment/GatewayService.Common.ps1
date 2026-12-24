@@ -1,6 +1,7 @@
 #Requires -Version 7.2
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ReleasePackage.Common.ps1')
 
 function Assert-GatewayWindows {
     if (-not $IsWindows) { throw '此部署工具仅支持 Windows。' }

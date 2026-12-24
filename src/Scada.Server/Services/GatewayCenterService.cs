@@ -58,6 +58,7 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     private readonly INodeRole? _role;
     private readonly IDeviceAcquisitionPaths _paths;
     private readonly IDeviceStateChangeSink? _stateSink;
+    private readonly Scada.Server.Auth.GatewayMtlsTrustStore? _mtlsTrust;
     private readonly ConcurrentDictionary<int, DeviceStateTracker> _gatewayStateTrackers = new();
     private readonly bool _localCollectionEnabled;
     private readonly SemaphoreSlim _mutations = new(1, 1);
@@ -70,8 +71,9 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     public GatewayCenterService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IDeviceCredentials credentials, IConfigSnapshot config,
         IRealtimeCache cache, IRealtimeBus bus, IGatewayHistoryWriter history, ILocalCollector local, IOptions<GatewaySettings> settings,
         ILogger<GatewayCenterService> logger, TimeProvider? clock = null, IAlarmNotifier? alarmNotifier = null, INodeRole? role = null, IDeviceAcquisitionPaths? paths = null,
-        IOptions<ScadaSettings>? scadaSettings = null, Scada.Engine.Alarms.DeviceAlarmOccupancy? occupancy = null, IDeviceStateChangeSink? stateSink = null)
-    { _stateSink = stateSink; _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
+        IOptions<ScadaSettings>? scadaSettings = null, Scada.Engine.Alarms.DeviceAlarmOccupancy? occupancy = null, IDeviceStateChangeSink? stateSink = null,
+        Scada.Server.Auth.GatewayMtlsTrustStore? mtlsTrust = null)
+    { _mtlsTrust = mtlsTrust; _stateSink = stateSink; _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
         _runtime = runtimeFactory; _credentials = credentials; _config = config; _cache = cache; _bus = bus; _history = history; _local = local; _settings = settings.Value; _logger = logger; _clock = clock ?? TimeProvider.System; _alarmNotifier = alarmNotifier;
         _localCollectionEnabled = scadaSettings?.Value.LocalCollectionEnabled ?? true;
         _paths.PathChanged += OnAcquisitionPathChanged; }
@@ -137,7 +139,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
             runtime.OperationLogs.Add(new OperationLog
             {
                 UserId = userId, UserName = userName, Ts = Now, Action = $"删除网关 #{gatewayId} 死信：数据流 {streamId:N} 序号 {sequence}",
-                Result = "成功", TargetType = "GatewayInbox", TargetId = $"{streamId:N}/{sequence}"
+                Result = "成功", TargetType = "GatewayInbox", TargetId = $"{streamId:N}/{sequence}",
+                CorrelationId = Scada.Core.Security.CorrelationContext.Current
             });
             await runtime.SaveChangesAsync(ct); await runtimeTx.CommitAsync(ct);
         }
@@ -227,11 +230,19 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     private void Remember(AcquisitionGateway gateway) => _leases[gateway.Id] = (gateway.SessionId, gateway.LeaseUntilTs, gateway.Enabled, gateway.AppliedRevision);
     private static string Name(string? name) => name?.Trim() is string value && value.Length is > 0 and <= 100 ? value : throw new GatewayRequestException(400, "网关名称须为 1～100 个字符");
     private void Audit(RuntimeDbContext runtime, int id, string name, string action, string? commandId = null) =>
-        runtime.OperationLogs.Add(new() { UserId = id, UserName = name, Ts = Now, Action = action, Result = "成功", CommandId = commandId });
+        runtime.OperationLogs.Add(new()
+        {
+            UserId = id, UserName = name, Ts = Now, Action = action, Result = "成功", CommandId = commandId,
+            CorrelationId = Scada.Core.Security.CorrelationContext.Current
+        });
     // 管理面配置写入的审计：随配置事务一起提交。原先写运行库、提交后再存审计，
     // 运行库被锁时接口返回失败但网关已经改好，重试还会撞「名称已存在」。
     private void AuditChange(ConfigDbContext db, int id, string name, string action) =>
-        AuditOutbox.Enqueue(db, new OperationLog { UserId = id, UserName = name, Ts = Now, Action = action, Result = "成功" });
+        AuditOutbox.Enqueue(db, new OperationLog
+        {
+            UserId = id, UserName = name, Ts = Now, Action = action, Result = "成功",
+            CorrelationId = Scada.Core.Security.CorrelationContext.Current
+        });
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(ProcessInboxAsync(stoppingToken), MonitorDeviceAlarmsAsync(stoppingToken));
 }

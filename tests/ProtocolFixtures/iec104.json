@@ -1,0 +1,64 @@
+{
+  "family": "iec104",
+  "note": "IEC 104 最小/完整帧、长度异常、截断与粘包样本（合成）",
+  "protocols": [
+    {
+      "name": "Iec104",
+      "family": "iec104",
+      "parser": "Scada.Protocols.Iec104.Iec104Codec",
+      "samples": [
+        {
+          "id": "iec104-normal-i-frame",
+          "category": "normal",
+          "description": "16 字节 I 帧（ASDU 01/03/公共地址 0）",
+          "hex": "68 0E 00 00 00 00 01 01 03 00 07 00 E9 03 00 01",
+          "expect": {
+            "ok": true
+          },
+          "kind": "iec104-decode"
+        },
+        {
+          "id": "iec104-abnormal-length-mismatch",
+          "category": "abnormal",
+          "description": "长度字段 0x0E 声明 16 字节但实际 6 字节",
+          "hex": "68 0E 00 00 00 00",
+          "expect": {
+            "ok": false,
+            "code": "LengthMismatch"
+          },
+          "kind": "iec104-decode"
+        },
+        {
+          "id": "iec104-boundary-u-frame",
+          "category": "boundary",
+          "description": "最小 6 字节 U 帧（TESTFR act）",
+          "hex": "68 04 43 00 00 00",
+          "expect": {
+            "ok": true
+          },
+          "kind": "iec104-decode"
+        },
+        {
+          "id": "iec104-truncated-scan",
+          "category": "truncated",
+          "description": "只到长度字段的 4 字节输入，Scan 应返回 NeedMore",
+          "hex": "68 0E 00 00",
+          "expect": {
+            "status": "NeedMore"
+          },
+          "kind": "iec104-scan"
+        },
+        {
+          "id": "iec104-sticky-two-frames",
+          "category": "sticky",
+          "description": "U 帧 + I 帧粘包",
+          "expect": {
+            "frames": 2
+          },
+          "framesHex": "68 04 07 00 00 00 68 0E 00 00 00 00 01 01 03 00 07 00 E9 03 00 01",
+          "kind": "iec104-sticky"
+        }
+      ]
+    }
+  ]
+}

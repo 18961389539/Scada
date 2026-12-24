@@ -13,6 +13,7 @@ public static class MqttPayload
     public static bool TryValue(byte[] payload, string? path, out double value, out string? error)
     {
         value = 0; error = null;
+        if (payload.Length > ProtocolLimits.MaxMqttPayloadBytes) { error = "MQTT 载荷超过长度上限"; return false; }
         var text = Encoding.UTF8.GetString(payload).Trim();
         if (path is null)
         {

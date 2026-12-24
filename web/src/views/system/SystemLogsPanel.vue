@@ -18,9 +18,22 @@
         @keyup.enter="searchLogs"
       />
       <el-button type="primary" :icon="Search" @click="searchLogs">{{ $t('systemView.query') }}</el-button>
-      <span class="spacer" />
+      <el-input
+        v-model="logTraceId"
+        :placeholder="$t('auditReplay.traceIdPlaceholder')"
+        clearable
+        style="width: 240px"
+        @keyup.enter="searchLogs"
+      />
       <el-button :icon="Refresh" @click="loadLogs">{{ $t('systemView.refresh') }}</el-button>
+      <el-button type="success" plain @click="openReplay(logTraceId.trim())" data-test="audit-replay-button">{{ $t('auditReplay.replay') }}</el-button>
+      <span class="spacer" />
     </div>
+    <AuditReplayPanel
+      v-if="replayOpen"
+      :trace-id="replayTraceId"
+      @close="replayOpen = false"
+    />
     <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" show-icon data-test="logs-error" style="margin-bottom: 12px" />
     <el-table :data="logs" v-loading="logsLoading" border stripe :empty-text="logsError || undefined">
       <el-table-column :label="$t('systemView.time')" width="180" show-overflow-tooltip>
@@ -35,6 +48,12 @@
       </el-table-column>
       <el-table-column prop="commandId" :label="$t('systemView.auditCommandId')" width="130" show-overflow-tooltip>
         <template #default="{ row }">{{ row.commandId || '-' }}</template>
+      </el-table-column>
+      <el-table-column :label="$t('auditReplay.traceId')" width="140" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-button v-if="traceOf(row)" link type="success" size="small" @click="openReplay(traceOf(row)!)">{{ traceOf(row) }}</el-button>
+          <span v-else>-</span>
+        </template>
       </el-table-column>
       <el-table-column prop="action" :label="$t('systemView.action')" min-width="160" show-overflow-tooltip />
       <el-table-column prop="tagId" :label="$t('systemView.tags2')" width="90" show-overflow-tooltip>
@@ -84,19 +103,37 @@ import { errorMessage } from '../../api/http'
 import type { OperationLog } from '../../types'
 import { formatTime } from '../../utils'
 import { tr } from '../../i18n'
+import AuditReplayPanel from './AuditReplayPanel.vue'
 
 function prettyDetails(details: string): string {
   try { return JSON.stringify(JSON.parse(details), null, 2) } catch { return details }
+}
+
+function traceOf(row: OperationLog): string {
+  if (row.correlationId) return row.correlationId
+  if (!row.details) return ''
+  try {
+    const parsed = JSON.parse(row.details) as Record<string, unknown>
+    return typeof parsed.traceId === 'string' ? parsed.traceId : ''
+  } catch { return '' }
+}
+
+function openReplay(traceId: string): void {
+  replayTraceId.value = traceId
+  replayOpen.value = true
 }
 
 const logs = ref<OperationLog[]>([])
 const logsLoading = ref(false)
 const logsError = ref('')
 const logKeyword = ref('')
+const logTraceId = ref('')
 const logRange = ref<[Date, Date] | null>(null)
 const logPage = ref(1)
 const logPageSize = ref(50)
 const logTotal = ref(0)
+const replayOpen = ref(false)
+const replayTraceId = ref('')
 
 function resultType(result: string): 'warning' | 'danger' | 'info' | undefined {
   if (result.startsWith('成功，但')) return 'warning' // i18n-ignore server result text
@@ -146,6 +183,7 @@ async function loadLogs(): Promise<void> {
       from: logRange.value?.[0].getTime(),
       to: logRange.value?.[1].getTime(),
       keyword: logKeyword.value.trim() || undefined,
+      traceId: logTraceId.value.trim() || undefined,
       page: logPage.value,
       pageSize: logPageSize.value
     })

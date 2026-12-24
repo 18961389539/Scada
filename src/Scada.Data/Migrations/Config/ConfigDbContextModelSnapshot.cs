@@ -1588,6 +1588,21 @@ namespace Scada.Data.Migrations.Config
                     b.Property<int?>("PreviousVersionId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("PublishCorrelationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PublishErrorCode")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PublishState")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("PublishUpdatedTs")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SummaryJson")
                         .IsRequired()
                         .HasColumnType("TEXT");

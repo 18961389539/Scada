@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,9 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Observability;
 using Scada.Core.Options;
+using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Engine.Realtime;
@@ -18,6 +21,43 @@ namespace Scada.Engine.Tests;
 
 public sealed class ControlAuditRecoveryTests
 {
+    [Fact]
+    public async Task ControlWriteContinuesApiTraceAndRecordsCorrelationAndCommandId()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var commands = fixture.CreateCommands(fixture.NewAudit());
+        var commandId = Guid.NewGuid();
+        var stopped = new TaskCompletionSource<Activity>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == ScadaTelemetry.EngineSourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity =>
+            {
+                if (activity.OperationName == "engine.control.write"
+                    && Equals(activity.GetTagItem("scada.command_id"), commandId.ToString("D")))
+                    stopped.TrySetResult(activity);
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var api = new Activity("api-control-request");
+        api.SetIdFormat(ActivityIdFormat.W3C);
+        api.Start();
+        var traceId = api.TraceId.ToHexString();
+        using var correlation = CorrelationContext.With(traceId);
+
+        var result = await commands.SubmitAsync(
+            new ControlSubmission(fixture.Tag.Id, 7, new ControlActor(1, "op"), ControlOrigin.Operator, "ops", RequestId: commandId), default);
+
+        Assert.True(result.Success, result.Message);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var span = await stopped.Task.WaitAsync(timeout.Token);
+        Assert.Equal(api.TraceId, span.TraceId);
+        Assert.Equal(traceId, span.GetTagItem("scada.correlation_id"));
+        Assert.Equal(commandId.ToString("D"), span.GetTagItem("scada.command_id"));
+        Assert.Equal(traceId, result.CorrelationId);
+    }
+
     [Fact]
     public async Task UnwritableRuntimeDb_KeepsPendingAudit_AndRecoveryWritesExactlyOnceWithoutDeviceWrite()
     {

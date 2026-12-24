@@ -90,6 +90,10 @@ public class CalcJobState
     public string StateJson { get; set; } = "{}";
     public long UpdatedTs { get; set; }
     public string? LastError { get; set; }
+    public string? TaskState { get; set; }
+    public string? LastTerminationReason { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? CorrelationId { get; set; }
 }
 
 // 周期复位前的快照（也用于手动复位、维护确认）。
@@ -156,6 +160,8 @@ public class CalcJobExecution
     public double ElapsedMs { get; set; }
     public bool Success { get; set; }
     public string? Error { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? CorrelationId { get; set; }
     public long Ts { get; set; }
 }
 

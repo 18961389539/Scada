@@ -5,7 +5,7 @@
 // 测点订阅按 tagId 引用计数，归零后才向服务端取消，避免多个消费者互相取消订阅。
 import * as signalR from '@microsoft/signalr'
 import { ref, type Ref } from 'vue'
-import { readStoredToken } from '../api/http'
+import { freshToken, readStoredToken } from '../api/http'
 import type { TagValue } from '../types'
 
 export type HubState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
@@ -1100,7 +1100,8 @@ function dispatch(event: string, payload: unknown): void {
 
 function build(): SharedConnection {
   const hub = new signalR.HubConnectionBuilder()
-    .withUrl('/hubs/realtime', { accessTokenFactory: () => readStoredToken() ?? '' })
+    // 重连时也取最新 Access Token：必要时经 HttpOnly Cookie 续期，避免短令牌过期把实时连接踢掉。
+    .withUrl('/hubs/realtime', { accessTokenFactory: async () => (await freshToken()) ?? '' })
     .withAutomaticReconnect()
     .build()
   const current: SharedConnection = {

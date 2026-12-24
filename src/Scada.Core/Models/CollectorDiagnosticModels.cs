@@ -30,7 +30,8 @@ public sealed record CollectorDiagnosticMetrics(long ConnectAttempts, long Conne
     long DegradedPolls, int ConsecutiveFailures, long? LastAttemptTs, long? LastSuccessTs, long? LastFailureTs, long? NextRetryTs,
     string? LastFailure, long CommandsSucceeded, long CommandsFailed, long CommandsExpired, long CommandsRejected,
     long? LastCommandTs, double LastPollMs, double WindowAvgMs, double WindowMaxMs, double WindowP95Ms, int WindowSamples,
-    CollectorErrorCounts? Errors = null, CollectorErrorKind LastErrorKind = CollectorErrorKind.None, CollectorStageMetrics? Stages = null);
+    CollectorErrorCounts? Errors = null, CollectorErrorKind LastErrorKind = CollectorErrorKind.None, CollectorStageMetrics? Stages = null,
+    double WindowP50Ms = 0, double WindowP99Ms = 0);
 /// <summary>
 /// 单个采集档位（ScanCadence 车道）的实测统计：目标周期与等级、实际采集周期（相邻两次成功采集的间隔）、
 /// 通信耗时与超时次数。ActualInterval 在被失败/断线打断后会重新起算，不把停机空档算成采集周期。
