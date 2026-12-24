@@ -84,7 +84,9 @@ public static class Iec104Codec
     /// <summary>APCI 固定 6 字节：起始字节、长度、四个控制域字节。</summary>
     public const int ApciLength = 6;
     /// <summary>ASDU 上限 249 字节（APDU 总长 255）。</summary>
-    public const int MaxAsduLength = 249;
+    public const int MaxAsduLength = ProtocolLimits.MaxIec104AsduLength;
+    public const int MaxApduLength = ProtocolLimits.MaxIec104ApduLength;
+    public const int MaxLengthField = ProtocolLimits.MaxIec104LengthField;
     public const int SequenceModulo = 32768;
     private const int MaxObjectCount = 127;
 
@@ -156,13 +158,13 @@ public static class Iec104Codec
     {
         var objects = asdu.Objects;
         if (objects.Count > MaxObjectCount)
-            throw new ProtocolFormatException("IEC104", $"信息对象 {objects.Count} 个，超过 VSQ 低 7 位的上限 {MaxObjectCount}");
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.QuantityOutOfRange, $"信息对象 {objects.Count} 个，超过 VSQ 低 7 位的上限 {MaxObjectCount}");
         if (asdu.Cause > 0x3F)
-            throw new ProtocolFormatException("IEC104", $"传送原因 {asdu.Cause} 超过 6 位上限 63");
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.InvalidValue, $"传送原因 {asdu.Cause} 超过 6 位上限 63");
         if (asdu.CommonAddress is < 0 or > 0xFFFF)
-            throw new ProtocolFormatException("IEC104", $"公共地址 {asdu.CommonAddress} 超出 16 位范围");
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.AddressOutOfRange, $"公共地址 {asdu.CommonAddress} 超出 16 位范围");
         if (destination.Length < ApciLength)
-            throw new ProtocolFormatException("IEC104", $"目标缓冲区 {destination.Length} 字节，不足以容纳 ASDU 头");
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.ShortFrame, $"目标缓冲区 {destination.Length} 字节，不足以容纳 ASDU 头");
 
         destination[0] = asdu.TypeId;
         destination[1] = (byte)((asdu.Sequence ? 0x80 : 0) | objects.Count);
@@ -177,21 +179,21 @@ public static class Iec104Codec
         {
             var item = objects[i];
             if (item.Ioa is < 0 or > 0xFFFFFF)
-                throw new ProtocolFormatException("IEC104", $"信息对象地址 {item.Ioa} 超出 24 位范围");
+                throw new ProtocolFormatException("IEC104", ProtocolErrorCode.AddressOutOfRange, $"信息对象地址 {item.Ioa} 超出 24 位范围");
             if (!asdu.Sequence || i == 0)
             {
                 if (position + 3 > destination.Length)
-                    throw new ProtocolFormatException("IEC104", $"ASDU 超过 {MaxAsduLength} 字节上限（写入信息对象地址时溢出）");
+                    throw new ProtocolFormatException("IEC104", ProtocolErrorCode.OversizedFrame, $"ASDU 超过 {MaxAsduLength} 字节上限（写入信息对象地址时溢出）");
                 destination[position++] = (byte)item.Ioa;
                 destination[position++] = (byte)(item.Ioa >> 8);
                 destination[position++] = (byte)(item.Ioa >> 16);
             }
 
             if (expected >= 0 && item.Element.Length != expected)
-                throw new ProtocolFormatException("IEC104",
+                throw new ProtocolFormatException("IEC104", ProtocolErrorCode.LengthMismatch,
                     $"类型 {asdu.TypeId} 的信息元素应为 {expected} 字节，实际 {item.Element.Length} 字节（信息对象 {item.Ioa}）");
             if (position + item.Element.Length > destination.Length)
-                throw new ProtocolFormatException("IEC104", $"ASDU 超过 {MaxAsduLength} 字节上限（写入信息对象 {item.Ioa} 时溢出）");
+                throw new ProtocolFormatException("IEC104", ProtocolErrorCode.OversizedFrame, $"ASDU 超过 {MaxAsduLength} 字节上限（写入信息对象 {item.Ioa} 时溢出）");
 
             item.Element.CopyTo(destination[position..]);
             position += item.Element.Length;
@@ -212,6 +214,7 @@ public static class Iec104Codec
     {
         frameLength = 0;
         skipped = 0;
+        if (count > buffer.Length) count = buffer.Length;
         while (true)
         {
             if (count <= 0) return FrameScan.NeedMore;
@@ -242,6 +245,15 @@ public static class Iec104Codec
                 continue;
             }
 
+            if (body > MaxLengthField)
+            {
+                // 长度字段超过 APDU 上限（255 字节）：不是合法帧头，按噪声丢掉这个 0x68 继续找下一个。
+                buffer[1..count].CopyTo(buffer);
+                skipped += 1;
+                count -= 1;
+                continue;
+            }
+
             var total = 2 + body;
             if (count < total) return FrameScan.NeedMore;
             frameLength = total;
@@ -251,12 +263,16 @@ public static class Iec104Codec
 
     public static Apdu Decode(ReadOnlySpan<byte> frame)
     {
+        if (frame.Length == 0)
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.EmptyFrame, "APDU 为空报文", 0);
         if (frame.Length < ApciLength)
-            throw new ProtocolFormatException("IEC104", $"APDU 长度 {frame.Length} 不足 {ApciLength} 字节", 0);
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.ShortFrame, $"APDU 长度 {frame.Length} 不足 {ApciLength} 字节", 0);
+        if (frame.Length > MaxApduLength)
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.OversizedFrame, $"APDU 长度 {frame.Length} 超过 {MaxApduLength} 字节上限", 0);
         if (frame[0] != StartByte)
-            throw new ProtocolFormatException("IEC104", $"起始字节应为 0x{StartByte:X2}，实际 0x{frame[0]:X2}", 0);
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.InvalidStartByte, $"起始字节应为 0x{StartByte:X2}，实际 0x{frame[0]:X2}", 0);
         if (frame[1] != frame.Length - 2)
-            throw new ProtocolFormatException("IEC104", $"长度字段 {frame[1]} 与实际长度 {frame.Length - 2} 不符", 1);
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.LengthMismatch, $"长度字段 {frame[1]} 与实际长度 {frame.Length - 2} 不符", 1);
 
         var control = frame[2];
         if ((control & 1) == 0)
@@ -269,19 +285,24 @@ public static class Iec104Codec
         if ((control & 3) == 1)
         {
             if (frame.Length != ApciLength)
-                throw new ProtocolFormatException("IEC104", $"S 帧应为 {ApciLength} 字节，实际 {frame.Length} 字节", 1);
+                throw new ProtocolFormatException("IEC104", ProtocolErrorCode.LengthMismatch, $"S 帧应为 {ApciLength} 字节，实际 {frame.Length} 字节", 1);
             return new(ApciKind.S, 0, BinaryPrimitives.ReadUInt16LittleEndian(frame[4..]) >> 1, 0, null);
         }
 
         // 两个最低位都是 1 才是 U 帧；其余控制域编码既不是 I/S 也不是 U，直接拒。
-        if ((control & 3) == 3) return new(ApciKind.U, 0, 0, control, null);
-        throw new ProtocolFormatException("IEC104", $"控制域 0x{control:X2} 不是合法的 I/S/U 帧", 2);
+        if ((control & 1) == 1)
+            return new(ApciKind.U, 0, 0, control, null);
+        throw new ProtocolFormatException("IEC104", ProtocolErrorCode.InvalidFrame, $"控制域 0x{control:X2} 不是合法的 I/S/U 帧", 2);
     }
 
     public static Asdu DecodeAsdu(ReadOnlySpan<byte> data)
     {
+        if (data.Length == 0)
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.EmptyFrame, "ASDU 为空报文", 0);
         if (data.Length < ApciLength)
-            throw new ProtocolFormatException("IEC104", $"ASDU 长度 {data.Length} 不足 6 字节");
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.ShortFrame, $"ASDU 长度 {data.Length} 不足 6 字节", 0);
+        if (data.Length > MaxAsduLength)
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.OversizedFrame, $"ASDU 长度 {data.Length} 超过 {MaxAsduLength} 字节上限", 0);
         var type = data[0];
         var sequence = (data[1] & 0x80) != 0;
         var count = data[1] & 0x7F;
@@ -301,20 +322,20 @@ public static class Iec104Codec
             if (!sequence || i == 0)
             {
                 if (position + 3 > data.Length)
-                    throw new ProtocolFormatException("IEC104", $"ASDU 在信息对象 {i} 处截断（信息对象地址不完整）", position);
+                    throw new ProtocolFormatException("IEC104", ProtocolErrorCode.LengthMismatch, $"ASDU 在信息对象 {i} 处截断（信息对象地址不完整）", position);
                 ioa = data[position] | data[position + 1] << 8 | data[position + 2] << 16;
                 position += 3;
             }
             else ioa++;
 
             if (position + length > data.Length)
-                throw new ProtocolFormatException("IEC104", $"ASDU 在信息对象 {ioa} 处截断（需 {length} 字节元素）", position);
+                throw new ProtocolFormatException("IEC104", ProtocolErrorCode.LengthMismatch, $"ASDU 在信息对象 {ioa} 处截断（需 {length} 字节元素）", position);
             objects.Add(new(ioa, data.Slice(position, length).ToArray()));
             position += length;
         }
 
         if (position != data.Length)
-            throw new ProtocolFormatException("IEC104",
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.LengthMismatch,
                 $"ASDU 长度与信息对象数量不符：解析 {count} 个对象用掉 {position} 字节，实际 {data.Length} 字节", position);
         return new(type, sequence, cause, negative, test, data[3], commonAddress, objects);
     }
@@ -322,7 +343,7 @@ public static class Iec104Codec
     private static void CheckSequence(int value, string name)
     {
         if (value is < 0 or >= SequenceModulo)
-            throw new ProtocolFormatException("IEC104", $"发送/接收序号 {name}={value} 超出 0～{SequenceModulo - 1}");
+            throw new ProtocolFormatException("IEC104", ProtocolErrorCode.QuantityOutOfRange, $"发送/接收序号 {name}={value} 超出 0～{SequenceModulo - 1}");
     }
 
     // ---- CP56Time2a ----

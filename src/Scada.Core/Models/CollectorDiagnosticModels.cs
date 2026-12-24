@@ -65,7 +65,9 @@ public sealed record CollectorDeviceDiagnostics(int DeviceId, string Name, strin
     int PointCount, CollectorQualityCounts Quality, CollectorDiagnosticMetrics Metrics, IReadOnlyList<CollectorReadGroup> ReadGroups,
     IReadOnlyList<CollectorTagDiagnostic> Points, IReadOnlyList<CollectorDiagnosticEvent> Events, IReadOnlyList<CollectorPollSample> Samples, int? GatewayId = null, string? ConfigurationRevision = null,
     DeviceErrorCause CurrentErrorCause = DeviceErrorCause.None, IReadOnlyList<CollectorScanLaneStats>? ScanLanes = null,
-    CollectorAdaptiveState? Adaptive = null, AcquisitionLoadForecast? LoadForecast = null);
+    CollectorAdaptiveState? Adaptive = null, AcquisitionLoadForecast? LoadForecast = null,
+    DeviceState DeviceState = DeviceState.Created, string? StateReason = null, long? StateChangedTs = null,
+    string? RecoveryAction = null, string? Operator = null);
 
 public sealed record CollectorDiagnosticQuery(int Page = 1, int PageSize = 100, string? Search = null, TagQuality? Quality = null, bool StaleOnly = false);
 public sealed record CollectorDiagnosticPage(CollectorDeviceDiagnostics Diagnostics, int Total, int Page, int PageSize);

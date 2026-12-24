@@ -27,6 +27,8 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
     private static readonly string?[] AggregateHourInsertByCount = new string?[AggregateRowsPerInsert + 1];
 
     private readonly IHistoryDbFactory _factory;
+    private readonly IHistoryArchive _archive;
+    private readonly IHistoryRetentionPolicy _policy;
     // 三个字面量语句而不是拼接：PRAGMA 不支持参数化，传常量可以避免"用插值拼 SQL"的注入告警。
     private readonly string _synchronousPragma;
 
@@ -46,13 +48,17 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         IOptions<ScadaSettings>? settings = null,
         ILogger<SqliteHistoryBackend>? logger = null,
         INodeRole? role = null,
-        IServiceProvider? services = null)
+        IServiceProvider? services = null,
+        IHistoryArchive? archive = null,
+        IHistoryRetentionPolicy? policy = null)
     {
         _factory = factory;
         _settings = settings?.Value ?? factory.Settings ?? new ScadaSettings();
         _logger = logger ?? NullLogger<SqliteHistoryBackend>.Instance;
         _explicitRole = role;
         _services = services;
+        _policy = policy ?? new ConfigurableHistoryRetentionPolicy(_settings);
+        _archive = archive ?? new SqliteHistoryArchive(_factory, Options.Create(_settings), _policy);
         _synchronousPragma = _settings.HistorySynchronous switch
         {
             HistorySyncMode.Full => "PRAGMA synchronous=FULL",
@@ -68,6 +74,13 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         if (tagIds.Count == 0 || to < from) yield break;
         if (resolution == HistoryResolution.Raw)
         {
+            if (HasArchivesCovering(from, to))
+            {
+                // 该区间有归档包：在线月库 + 归档只读缓存合并去重后返回（单次结果集有界于查询上限）。
+                var mergedRows = await QueryRawRowsIncludingArchiveAsync(tagIds, from, to, cancellationToken);
+                foreach (var row in mergedRows) yield return row;
+                yield break;
+            }
             foreach (var (year, month) in MonthsBetween(from, to))
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -143,40 +156,56 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
     public async Task<IReadOnlyList<HistoryValue>> LastBeforeAsync(IReadOnlyCollection<int> tagIds, long ts, CancellationToken cancellationToken)
     {
         if (tagIds.Count == 0) return [];
-        var result = new List<HistoryValue>();
+        var best = new Dictionary<int, HistoryValue>();
         var remaining = tagIds.ToHashSet();
         var seen = new HashSet<(int Year, int Month)>();
         var cursor = ts;
         // 原始库按月分片，且读取时要同时兼容 UTC 月和历史班次时区月；
-        // 逐月回退，直到所有测点都找到或达到回看上限（默认保留期之外的数据已不存在）。
+        // 逐月回退（在线月库优先，已归档月库从只读缓存补全），直到所有测点都找到或达到回看上限。
         for (var months = 0; months < 24 && remaining.Count > 0 && cursor > 0; months++)
         {
             foreach (var (year, month) in HistoryCalendar.MonthsOverlapping(cursor, cursor, Zone))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!seen.Add((year, month)) || !File.Exists(_factory.GetRawPath(year, month))) continue;
-                await using var db = _factory.CreateRaw(year, month);
-                var maxes = await db.HistoryValues.AsNoTracking()
-                    .Where(x => remaining.Contains(x.TagId) && x.Ts <= ts)
-                    .GroupBy(x => x.TagId)
-                    .Select(group => new { TagId = group.Key, Ts = group.Max(x => x.Ts) })
-                    .ToListAsync(cancellationToken);
-                foreach (var item in maxes)
+                if (!seen.Add((year, month))) continue;
+                var (monthFrom, monthTo) = MonthBounds(year, month);
+                var upper = Math.Min(ts, monthTo);
+                if (upper < monthFrom) continue;
+                if (File.Exists(_factory.GetRawPath(year, month)))
                 {
-                    var row = await db.HistoryValues.AsNoTracking()
-                        .Where(x => x.TagId == item.TagId && x.Ts == item.Ts)
-                        .Select(x => new HistoryValue(x.TagId, x.Ts, x.Value, (TagQuality)x.Quality, x.Text, x.Simulated))
-                        .FirstOrDefaultAsync(cancellationToken);
-                    if (row is null) continue;
-                    result.Add(row);
-                    remaining.Remove(item.TagId);
+                    await using var db = _factory.CreateRaw(year, month);
+                    var maxes = await db.HistoryValues.AsNoTracking()
+                        .Where(x => remaining.Contains(x.TagId) && x.Ts <= ts)
+                        .GroupBy(x => x.TagId)
+                        .Select(group => new { TagId = group.Key, Ts = group.Max(x => x.Ts) })
+                        .ToListAsync(cancellationToken);
+                    foreach (var item in maxes)
+                    {
+                        var row = await db.HistoryValues.AsNoTracking()
+                            .Where(x => x.TagId == item.TagId && x.Ts == item.Ts)
+                            .Select(x => new HistoryValue(x.TagId, x.Ts, x.Value, (TagQuality)x.Quality, x.Text, x.Simulated))
+                            .FirstOrDefaultAsync(cancellationToken);
+                        if (row is not null) ConsiderLastBefore(best, remaining, row);
+                    }
+                }
+                if (_archive.FindArchiveIdsCovering(monthFrom, upper).Count > 0)
+                {
+                    var archived = await ReadRawRowsFromArchivesAsync(remaining, monthFrom, upper, cancellationToken);
+                    foreach (var row in archived) ConsiderLastBefore(best, remaining, row);
                 }
             }
+            foreach (var found in best.Keys.ToArray()) remaining.Remove(found);
             var utc = DateTimeOffset.FromUnixTimeMilliseconds(cursor);
             var monthStart = new DateTimeOffset(utc.Year, utc.Month, 1, 0, 0, 0, TimeSpan.Zero);
             cursor = monthStart.AddMilliseconds(-1).ToUnixTimeMilliseconds();
         }
-        return result.OrderBy(x => x.TagId).ToArray();
+        return best.Values.OrderBy(x => x.TagId).ToArray();
+    }
+
+    private static void ConsiderLastBefore(Dictionary<int, HistoryValue> best, HashSet<int> remaining, HistoryValue row)
+    {
+        if (!remaining.Contains(row.TagId)) return;
+        if (!best.TryGetValue(row.TagId, out var existing) || row.Ts > existing.Ts) best[row.TagId] = row;
     }
 
     public async Task WriteRawAsync(IReadOnlyCollection<HistoryValue> values, CancellationToken cancellationToken)
@@ -395,6 +424,13 @@ public partial class SqliteHistoryBackend : IHistoryBackend, IHistoryAggregateSt
         }
 
         var result = new Dictionary<int, HistorySeries>();
+        if (HasArchivesCovering(from, to))
+        {
+            var merged = await QueryRawRowsIncludingArchiveAsync(tagIds, from, to, cancellationToken);
+            foreach (var row in merged)
+                AddPoint(result, row.TagId, new HistoryPoint(row.Ts, row.Value, (TagQuality)row.Quality, row.Text, row.Simulated));
+            return result.Values.OrderBy(x => x.TagId).ToList();
+        }
         foreach (var (year, month) in MonthsBetween(from, to))
         {
             if (!File.Exists(_factory.GetRawPath(year, month)))

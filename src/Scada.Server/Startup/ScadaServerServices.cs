@@ -91,6 +91,9 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<Scada.Server.Services.AcceptanceCaseService>();
         builder.Services.AddSingleton<Scada.Server.Ai.AiDiagnosisCaseService>();
         builder.Services.AddHostedService<Scada.Server.Ai.AiRepairEffectVerificationWorker>();
+        builder.Services.AddSingleton<Scada.Server.Ai.IAiDiagnosisJobRunner, Scada.Server.Ai.AiDiagnosisJobRunner>();
+        builder.Services.AddSingleton<Scada.Server.Ai.AiDiagnosisJobService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Ai.AiDiagnosisJobService>());
         builder.Services.AddSingleton<Scada.Server.Services.BusinessScenarioRunner>();
         builder.Services.AddSingleton<Scada.Server.Services.BusinessScenarioService>();
         builder.Services.AddSingleton<Scada.Server.Generation.ProjectGenerationService>();

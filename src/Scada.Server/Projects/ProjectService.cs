@@ -109,13 +109,15 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
     }
 
     // mirror=false：导入；mirror=true：回滚到目标包。dryRun=true 只预览。
-    // 预览会完整执行事务后回滚，彼此并发不会改变最终配置；只有正式发布需要串行，避免两个发布同时改同一份配置。
+    // 预览也会在事务内真实写入再回滚，SQLite 同一时刻只允许一个写事务：预览与发布统一串行，
+    // 避免并发预览/安装互相等锁超时变成 500，也避免预览读到另一个工站安装中的半成品。
     public async Task<ProjectApplyResult> RunAsync(ProjectPackage target, bool mirror, ConflictResolution resolution,
         IReadOnlyDictionary<string, ConflictResolution>? overrides, string? expectedBaseSha, string? expectedPreviewToken,
         bool dryRun, AccessContext access, int? userId, string userName, string label, CancellationToken ct,
-        string? changeReason = null, string? versionIntegrityError = null)
+        string? changeReason = null, string? versionIntegrityError = null,
+        Func<ConfigDbContext, CancellationToken, Task>? beforeCommit = null)
     {
-        if (!dryRun) await Gate.WaitAsync(ct);
+        await Gate.WaitAsync(ct);
         try
         {
             var effectiveReason = NormalizeChangeReason(changeReason, label);
@@ -194,6 +196,7 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
                     truncated = plan.Effective.Count() > 1000
                 }, ProjectFormat.Json)
             });
+            if (beforeCommit is not null) await beforeCommit(db, ct);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             _snapshotFailure = null;
@@ -208,7 +211,7 @@ public sealed class ProjectService(IDbContextFactory<ConfigDbContext> factory, C
                 ChangeReason: effectiveReason, Operator: userName);
             return saved with { Precheck = ProjectPrecheckBuilder.Build(saved, mirror, effectiveReason) };
         }
-        finally { if (!dryRun) Gate.Release(); }
+        finally { Gate.Release(); }
     }
 
     // 配置事务已经提交，后续运行时步骤失败不能再说“全部回滚”：返回已保存的版本与失败阶段，供页面重试。

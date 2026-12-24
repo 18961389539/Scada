@@ -115,6 +115,68 @@ public sealed class RealtimeHubSubscriptionTests
         Assert.Empty(await hub.Snapshot(Enumerable.Range(1, 500).ToArray()));
     }
 
+    [Fact]
+    public async Task SnapshotReturnsOnlyAuthorizedCachedValuesWithValueQualityAndTimestamp()
+    {
+        var access = new AccessModelProvider(_ => Task.FromResult(AccessModel.Build(
+            devices: [(1, 1), (2, 2)],
+            tags: [(1, TagKind.Physical, 1, null), (2, TagKind.Physical, 2, null)],
+            dependencies: [],
+            users: [(1, UserRole.None, true)],
+            assignments: [(1, Permission.View, 1)],
+            builtAt: ScadaTime.NowMs())));
+        var cache = new RealtimeCache();
+        var ts = ScadaTime.NowMs();
+        cache.Set(new TagValue(1, 12.5, TagQuality.Good, ts));
+        cache.Set(new TagValue(2, 99.5, TagQuality.Bad, ts));
+        var hub = CreateHub(new RealtimeSubscriptionStore(), access, cache);
+
+        var snapshot = await hub.Snapshot([1, 2, 1, 0, -3, 999]);
+
+        var only = Assert.Single(snapshot);
+        Assert.Equal(1, only.TagId);
+        Assert.Equal(12.5, only.Value);
+        Assert.Equal(TagQuality.Good, only.Quality);
+        Assert.Equal(ts, only.Ts);
+    }
+
+    [Fact]
+    public async Task SnapshotReturnsEmptyArrayWhenCacheHasNoValues()
+    {
+        var hub = CreateHub(new RealtimeSubscriptionStore(), BuildAccess(tagCount: 2), new RealtimeCache());
+
+        Assert.Empty(await hub.Snapshot([1, 2]));
+        Assert.Empty(await hub.Snapshot([]));
+        Assert.Empty(await hub.Snapshot(null!));
+    }
+
+    [Fact]
+    public async Task SnapshotDoesNotRegressAfterStaleOldConnectionValueArrives()
+    {
+        var cache = new RealtimeCache();
+        var hub = CreateHub(new RealtimeSubscriptionStore(), BuildAccess(tagCount: 1), cache);
+        // 新连接写入的新值：带来源、代次与序号。
+        cache.Set(new TagValue(1, 42.5, TagQuality.Good, 5_000, Source: "device:1", Sequence: 10, SourceGeneration: 200));
+        // 旧连接迟到样本：无来源且时间戳更早、同来源但代次更旧（即使时间戳更大）、
+        // 同代次但序号更旧、来源不同且时间戳更早，都不能覆盖当前值。
+        cache.Set(new TagValue(1, 1.5, TagQuality.Bad, 4_000));
+        cache.Set(new TagValue(1, 2.5, TagQuality.Bad, 9_000, Source: "device:1", Sequence: 99, SourceGeneration: 100));
+        cache.Set(new TagValue(1, 2.8, TagQuality.Bad, 9_000, Source: "device:1", Sequence: 5, SourceGeneration: 200));
+        cache.Set(new TagValue(1, 2.9, TagQuality.Bad, 4_000, Source: "device:2", Sequence: 99, SourceGeneration: 999));
+
+        var snapshot = await hub.Snapshot([1]);
+        var only = Assert.Single(snapshot);
+        Assert.Equal(42.5, only.Value);
+        Assert.Equal(TagQuality.Good, only.Quality);
+        Assert.Equal(5_000, only.Ts);
+
+        // 更高代次的新连接样本正常接替，时间戳回到新样本值。
+        cache.Set(new TagValue(1, 43.5, TagQuality.Good, 4_500, Source: "device:1", Sequence: 1, SourceGeneration: 300));
+        var latest = Assert.Single(await hub.Snapshot([1]));
+        Assert.Equal(43.5, latest.Value);
+        Assert.Equal(4_500, latest.Ts);
+    }
+
     private static AccessModelProvider BuildAccess(int tagCount) => new(_ => Task.FromResult(AccessModel.Build(
         devices: [(1, 1)],
         tags: Enumerable.Range(1, tagCount).Select(id => ((int Id, TagKind Kind, int? DeviceId, int? AreaId))(id, TagKind.Physical, 1, null)).ToArray(),

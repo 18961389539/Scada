@@ -18,9 +18,11 @@ public static class S7StringCodec
     /// </summary>
     public static string Decode(ReadOnlySpan<byte> block, int maxLength = int.MaxValue)
     {
-        if (block.Length <= HeaderLength) return "";
-        var available = Math.Min(block[0], Math.Min(maxLength, block.Length - HeaderLength));
-        var count = Math.Min(block[1], available);
+        if (maxLength <= 0 || block.Length <= HeaderLength) return "";
+        // 声明长度、配置长度、块可用字节与 S7 STRING 254 字节上限四者取最小，畸形声明不会越界也不会超上限。
+        var declared = Math.Min((int)block[0], MaxLength);
+        var available = Math.Min(declared, Math.Min(maxLength, block.Length - HeaderLength));
+        var count = Math.Min((int)block[1], available);
         return count <= 0 ? "" : Encoding.UTF8.GetString(block.Slice(HeaderLength, count));
     }
 

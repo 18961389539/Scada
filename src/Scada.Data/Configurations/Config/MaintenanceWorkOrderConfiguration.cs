@@ -23,6 +23,7 @@ public sealed class MaintenanceWorkOrderConfiguration : IEntityTypeConfiguration
         entity.Property(x => x.Assignee).HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.Reporter).HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.UpdatedBy).HasMaxLength(100).HasDefaultValue("");
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => x.Status);
         entity.HasIndex(x => x.AssetId);
         entity.HasIndex(x => x.DeviceId);

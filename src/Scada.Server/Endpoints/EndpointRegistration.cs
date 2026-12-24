@@ -89,6 +89,7 @@ public static class EndpointRegistration
         root.MapExternalAdminEndpoints();
         root.MapAiEndpoints();
         root.MapDiagnosisCaseEndpoints();
+        root.MapDiagnosisJobEndpoints();
         root.MapBusinessScenarioEndpoints();
         root.MapProjectGenerationEndpoints();
         if (externalApiEnabled)

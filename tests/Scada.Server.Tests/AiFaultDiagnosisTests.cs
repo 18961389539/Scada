@@ -1018,9 +1018,10 @@ public sealed class AiFaultDiagnosisTests : IClassFixture<DiagnosisSite>
             Assert.True(r.IsSuccessStatusCode, $"{url}: {(int)r.StatusCode}");
         }
         Assert.Equal(beforeWrites, _site.Collector.WriteCalls);
-        // 诊断引擎为静态只读实现：不注册任何后台 hosted service，也不依赖任何 AI/LLM 在线服务。
+        // 诊断引擎为静态只读实现：除只读任务队列 AiDiagnosisJobService 外不注册其他诊断后台服务，也不依赖任何 AI/LLM 在线服务。
         var hostedTypes = Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Select(x => x.GetType().Name).ToList();
-        Assert.DoesNotContain(hostedTypes, n => n.Contains("Diagnos", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(hostedTypes, n => n.Contains("Diagnos", StringComparison.OrdinalIgnoreCase)
+            && n != nameof(AiDiagnosisJobService));
         var backendTypes = typeof(AiFaultDiagnosis).Assembly.GetTypes().Where(t => t.Name.Contains("FaultDiagnosis")).ToList();
         Assert.NotEmpty(backendTypes);
         Assert.All(backendTypes, t => Assert.Null(Array.Find(t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static),

@@ -14,7 +14,8 @@ public sealed record ProtocolFormField(
     string? Placeholder = null,
     string? HelpKey = null,
     string? Help = null,
-    bool Locked = false);
+    bool Locked = false,
+    string? Capability = null);
 
 public sealed record ProtocolFormSpec(
     int DefaultPort,
@@ -33,14 +34,14 @@ internal static class FormField
         new(key, "text", @default, LabelKey: labelKey, Label: label, PlaceholderKey: placeholderKey, Placeholder: placeholder, HelpKey: helpKey);
 
     public static ProtocolFormField Number(string key, int @default, string? labelKey = null, string? label = null,
-        double? min = null, double? max = null, string? helpKey = null) =>
-        new(key, "number", @default, LabelKey: labelKey, Label: label, Min: min, Max: max, HelpKey: helpKey);
+        double? min = null, double? max = null, string? helpKey = null, string? capability = null) =>
+        new(key, "number", @default, LabelKey: labelKey, Label: label, Min: min, Max: max, HelpKey: helpKey, Capability: capability);
 
     public static ProtocolFormField Select(string key, string @default, string[] options, string? labelKey = null, string? label = null, string? helpKey = null) =>
         new(key, "select", @default, LabelKey: labelKey, Label: label, Options: options, HelpKey: helpKey);
 
-    public static ProtocolFormField Bool(string key, bool @default, string? labelKey = null, string? label = null, string? helpKey = null, bool locked = false) =>
-        new(key, "bool", @default, LabelKey: labelKey, Label: label, HelpKey: helpKey, Locked: locked);
+    public static ProtocolFormField Bool(string key, bool @default, string? labelKey = null, string? label = null, string? helpKey = null, bool locked = false, string? capability = null) =>
+        new(key, "bool", @default, LabelKey: labelKey, Label: label, HelpKey: helpKey, Locked: locked, Capability: capability);
 }
 
 /// <summary>各 IProtocolSpec 表单定义。字段键与协议 Options 属性（camelCase）对齐。</summary>
@@ -135,7 +136,7 @@ public static class ProtocolForms
             FormField.Number("giIntervalSec", 900, labelKey: "protocols.generalInterrogationPeriodS", min: 0, max: 86400, helpKey: "protocols.text0OnlyAfterConnectOutstation"),
             FormField.Number("counterIntervalSec", 0, labelKey: "protocols.energyInterrogationPeriodS", min: 0, max: 86400),
             FormField.Bool("clockSync", true, labelKey: "protocols.syncClockAfterConnect"),
-            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.outstationTimestampsUtc"),
+            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.outstationTimestampsUtc", capability: "timestamp"),
             FormField.Number("t1Sec", 15, label: "t1 (s)", min: 1, max: 255),
             FormField.Number("t2Sec", 10, label: "t2 (s)", min: 1, max: 255),
             FormField.Number("t3Sec", 20, label: "t3 (s)", min: 1, max: 172800),
@@ -159,8 +160,8 @@ public static class ProtocolForms
             FormField.Bool("readMultiple", true, label: "ReadPropertyMultiple", helpKey: "protocols.fallBackReadpropertyWhenDevice"),
             FormField.Number("maxObjectsPerRequest", 16, labelKey: "protocols.objectsPerRead", min: 1, max: 64),
             FormField.Number("readRetries", 1, labelKey: "protocols.readRetries", min: 0, max: 3, helpKey: "protocols.doNotResendWriteCommands"),
-            FormField.Bool("useCov", false, labelKey: "protocols.covSubscription", helpKey: "protocols.subscribeUnconfirmedCovNotificationsSupported"),
-            FormField.Number("covLifetimeSec", 300, labelKey: "protocols.covSubscriptionLifetimeS", min: 60, max: 28800),
+            FormField.Bool("useCov", false, labelKey: "protocols.covSubscription", helpKey: "protocols.subscribeUnconfirmedCovNotificationsSupported", capability: "subscription"),
+            FormField.Number("covLifetimeSec", 300, labelKey: "protocols.covSubscriptionLifetimeS", min: 60, max: 28800, capability: "subscription"),
             FormField.Number("localPort", 0, labelKey: "protocols.localUdpPort", min: 0, max: 65535, helpKey: "protocols.text0AutoUse47808If"),
         ],
         AddressPlaceholder: "AI:1、AV:10;pri=12、BO:3、MSV:2",
@@ -176,7 +177,7 @@ public static class ProtocolForms
             FormField.Text("node", "", labelKey: "protocols.remoteNode", helpKey: "protocols.dcomRemoteHostIpEmpty"),
             FormField.Bool("readFromDevice", false, labelKey: "protocols.readFromDevice", helpKey: "protocols.whenOffReadFromServer"),
             FormField.Number("updateRateMs", 1000, labelKey: "protocols.groupUpdateRateMs", min: 50, max: 3600000),
-            FormField.Bool("timestampsUtc", false, labelKey: "protocols.timestampsUtc", helpKey: "protocols.whenOffInterpretedCollectorS"),
+            FormField.Bool("timestampsUtc", false, labelKey: "protocols.timestampsUtc", helpKey: "protocols.whenOffInterpretedCollectorS", capability: "timestamp"),
         ],
         AddressPlaceholder: "Channel1.Device1.Tag1",
         AddressHelpKey: "protocols.serverSExactItemidCase",
@@ -187,7 +188,7 @@ public static class ProtocolForms
         DefaultPort: 102,
         Fields:
         [
-            FormField.Bool("useReports", false, labelKey: "protocols.usageReportReserved", helpKey: "protocols.reportsUnread", locked: true),
+            FormField.Bool("useReports", false, labelKey: "protocols.usageReportReserved", helpKey: "protocols.reportsUnread", locked: true, capability: "subscription"),
         ],
         AddressPlaceholder: "IED1LD0/MMXU1.MX.TotW.mag.f",
         AddressHelpKey: "protocols.ldLnFcDoDa",
@@ -257,7 +258,7 @@ public static class ProtocolForms
             FormField.Number("eventIntervalSec", 5, labelKey: "protocols.dnp3EventInterval", min: 0, max: 86400, helpKey: "protocols.dnp3EventIntervalHelp"),
             FormField.Number("integrityIntervalSec", 900, labelKey: "protocols.dnp3IntegrityInterval", min: 0, max: 86400, helpKey: "protocols.dnp3IntegrityIntervalHelp"),
             FormField.Bool("clockSync", true, labelKey: "protocols.dnp3ClockSync", helpKey: "protocols.dnp3ClockSyncHelp"),
-            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.dnp3DeviceTimeUtc"),
+            FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.dnp3DeviceTimeUtc", capability: "timestamp"),
             FormField.Bool("enableUnsolicited", false, labelKey: "protocols.dnp3Unsolicited", helpKey: "protocols.dnp3UnsolicitedHelp"),
         ],
         AddressPlaceholder: "",

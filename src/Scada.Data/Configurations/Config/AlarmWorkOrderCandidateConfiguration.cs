@@ -16,6 +16,7 @@ public sealed class AlarmWorkOrderCandidateConfiguration : IEntityTypeConfigurat
         entity.Property(x => x.Message).HasMaxLength(500).HasDefaultValue("");
         entity.Property(x => x.AlarmEventIdsJson).IsRequired().HasDefaultValue("[]");
         entity.Property(x => x.UpdatedBy).HasMaxLength(100).HasDefaultValue("");
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => new { x.DeviceId, x.FaultCode, x.Status });
         entity.HasIndex(x => x.Status);
         entity.HasIndex(x => x.WorkOrderId);

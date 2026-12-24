@@ -121,6 +121,27 @@ public sealed class RealtimeCacheTests
     }
 
     [Fact]
+    public void StaleOldGenerationSampleFromOldConnectionDoesNotOverwriteNewValue()
+    {
+        var cache = new RealtimeCache();
+        // 旧连接样本：来源 device:1，代次 100，序号 50。
+        cache.Set(new TagValue(7, 1.5, TagQuality.Bad, 1_000, Source: "device:1", Sequence: 50, SourceGeneration: 100));
+        // 重连后的新连接：同来源、更高代次、序号从 1 重新开始、采样时间也更新。
+        cache.Set(new TagValue(7, 42.5, TagQuality.Good, 2_000, Source: "device:1", Sequence: 1, SourceGeneration: 200));
+
+        // 旧连接迟到的样本即使时间戳与序号更大，也不能覆盖新连接的值或让时间回退。
+        cache.Set(new TagValue(7, 3.5, TagQuality.Bad, 9_000, Source: "device:1", Sequence: 999, SourceGeneration: 100));
+        // 同代次旧序号与不同来源旧时间戳同样不能覆盖。
+        cache.Set(new TagValue(7, 4.5, TagQuality.Bad, 9_000, Source: "device:1", Sequence: 0, SourceGeneration: 200));
+        cache.Set(new TagValue(7, 5.5, TagQuality.Bad, 1_500, Source: "device:2", Sequence: 999, SourceGeneration: 999));
+
+        var current = cache.Get(7)!;
+        Assert.Equal(42.5, current.Value);
+        Assert.Equal(TagQuality.Good, current.Quality);
+        Assert.Equal(2_000, current.Ts);
+    }
+
+    [Fact]
     public void ConstantValueStaysFreshWhileSamplingAdvancesAndExpiresAfterSamplingFreezes()
     {
         var device = new Device { Id = 1, PollIntervalMs = 1000 };

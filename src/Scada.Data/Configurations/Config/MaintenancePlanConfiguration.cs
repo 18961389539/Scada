@@ -15,6 +15,7 @@ public sealed class MaintenancePlanConfiguration : IEntityTypeConfiguration<Main
         entity.Property(x => x.Title).IsRequired().HasMaxLength(200);
         entity.Property(x => x.Owner).HasMaxLength(100).HasDefaultValue("");
         entity.Property(x => x.UpdatedBy).HasMaxLength(100).HasDefaultValue("");
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => x.AssetId);
         entity.HasIndex(x => new { x.AssetId, x.NextDueTs });
         entity.HasOne<Asset>().WithMany().HasForeignKey(x => x.AssetId).OnDelete(DeleteBehavior.Cascade);

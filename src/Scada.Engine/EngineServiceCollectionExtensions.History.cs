@@ -11,6 +11,21 @@ public static partial class EngineServiceCollectionExtensions
 {
     private static IServiceCollection AddScadaHistory(this IServiceCollection services)
     {
+        // 历史分层与容量治理：保留策略 / 归档库 / 查询计划器 / 分层视图。均为无状态或文件驱动的单例。
+        services.AddSingleton<IHistoryRetentionPolicy, ConfigurableHistoryRetentionPolicy>();
+        services.AddSingleton<IHistoryArchive>(sp => new SqliteHistoryArchive(
+            sp.GetRequiredService<Scada.Data.Infrastructure.IHistoryDbFactory>(),
+            sp.GetRequiredService<IOptions<ScadaSettings>>(),
+            sp.GetRequiredService<IHistoryRetentionPolicy>(),
+            sp.GetService<ILogger<SqliteHistoryArchive>>()));
+        services.AddSingleton<IHistoryQueryPlanner, SqliteHistoryQueryPlanner>();
+        services.AddSingleton(sp => new HistoryTierService(
+            sp.GetRequiredService<IOptions<ScadaSettings>>(),
+            sp.GetRequiredService<IHistoryBackend>(),
+            sp.GetRequiredService<IHistoryArchive>(),
+            sp.GetRequiredService<IHistoryRetentionPolicy>(),
+            sp.GetService<IRealtimeCache>()));
+
         // INodeRole is resolved lazily: HaCoordinator implements it and depends on IHistoryBackend,
         // so injecting the role into HistoryStore here would form a constructor cycle.
         services.AddSingleton<HistoryStore>(sp => new HistoryStore(
@@ -18,7 +33,9 @@ public static partial class EngineServiceCollectionExtensions
             sp.GetRequiredService<IOptions<ScadaSettings>>(),
             sp.GetService<ILogger<SqliteHistoryBackend>>(),
             role: null,
-            services: sp));
+            services: sp,
+            archive: sp.GetRequiredService<IHistoryArchive>(),
+            policy: sp.GetRequiredService<IHistoryRetentionPolicy>()));
         services.AddSingleton<IHistoryBackend>(sp => sp.GetRequiredService<HistoryStore>());
         services.AddSingleton<IHistoryStore>(sp => sp.GetRequiredService<HistoryStore>());
         services.AddSingleton<IGatewayHistoryWriter>(sp => sp.GetRequiredService<HistoryStore>());

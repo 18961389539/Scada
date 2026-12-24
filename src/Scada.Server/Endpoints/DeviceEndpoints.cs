@@ -586,15 +586,16 @@ public static class DeviceEndpoints
     private static bool IsAll(string? value) =>
         string.IsNullOrWhiteSpace(value) || string.Equals(value, "all", StringComparison.Ordinal);
 
-    // 与前端 deviceRuntimeKind 保持同一口径：error 优先判故障，其次 online，其余算离线；没有状态算未知。
-    private static bool MatchesHealthFilter(CollectorDeviceStatus? status, string? filter) => filter switch
-    {
-        "online" => status is not null && string.IsNullOrEmpty(status.Error) && status.Online,
-        "offline" => status is not null && string.IsNullOrEmpty(status.Error) && !status.Online,
-        "fault" => status is not null && !string.IsNullOrEmpty(status.Error),
-        "unknown" => status is null,
-        _ => true
-    };
+    // 与前端 deviceStateKind 保持同一口径：只按统一设备状态归类，不再从 online/error 各自推导。
+    private static bool MatchesHealthFilter(CollectorDeviceStatus? status, string? filter) =>
+        filter switch
+        {
+            "online" => status is not null && DeviceStateProjection.IsOnline(DeviceStateProjection.Resolve(status)),
+            "offline" => status is not null && DeviceStateProjection.Resolve(status) is DeviceState.Created or DeviceState.Connecting or DeviceState.Disconnected or DeviceState.Recovering or DeviceState.Disabled,
+            "fault" => status is not null && DeviceStateProjection.Resolve(status) == DeviceState.Faulted,
+            "unknown" => status is null,
+            _ => true
+        };
 
     private static IOrderedQueryable<Device> OrderDevices(IQueryable<Device> query, string? sort, string? order)
     {

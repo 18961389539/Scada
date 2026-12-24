@@ -126,6 +126,14 @@ internal static class ScadaSecurityServices
                     schemes.Insert(0, JwtBearerDefaults.AuthenticationScheme);
                 policy.AddAuthenticationSchemes(schemes.ToArray()).RequireAuthenticatedUser();
             });
+            // AI 故障诊断后台任务：同时接受登录 JWT 与 API 密钥；端点内再检查 View/读取范围与任务归属。
+            options.AddPolicy(AiDiagnosisJobEndpoints.Policy, policy =>
+            {
+                var schemes = new List<string> { ApiKeyAuthenticationHandler.SchemeName };
+                if (externalRest.AllowJwt)
+                    schemes.Insert(0, JwtBearerDefaults.AuthenticationScheme);
+                policy.AddAuthenticationSchemes(schemes.ToArray()).RequireAuthenticatedUser();
+            });
             AccessPolicies.Register(options);
             options.FallbackPolicy = new AuthorizationPolicyBuilder()
                 .RequireAuthenticatedUser()

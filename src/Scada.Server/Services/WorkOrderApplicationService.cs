@@ -14,14 +14,17 @@ namespace Scada.Server.Services;
 public static class WorkOrderApplicationService
 {
     public static async Task<IResult> ChangeStatusAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int id,
+        HttpContext http, ConfigDbContext db, int id,
         WorkOrderStatusRequest request, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var write = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var order = await db.MaintenanceWorkOrders.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (order is null) return Results.NotFound();
         if (await EndpointHelpers.RequireAreaAsync(http, order.AreaId, Permission.Control, $"更新维护工单状态 #{id}") is { } denied)
             return denied;
+        if (AssetWriteGuards.IsStale(order.Revision, order.UpdatedTs,
+                request.Revision, request.ExpectedRevision, request.Version, request.ExpectedVersion, request.ExpectedUpdatedTs))
+            return AssetWriteGuards.Conflict();
         if (!Enum.IsDefined(request.Status)) return EndpointHelpers.BadRequest("工单状态无效");
         if (order.Status is WorkOrderStatus.Completed or WorkOrderStatus.Cancelled)
             return EndpointHelpers.BadRequest("已完成或已取消的工单不能变更状态");
@@ -54,22 +57,30 @@ public static class WorkOrderApplicationService
         order.Status = request.Status; order.UpdatedTs = now; order.UpdatedBy = http.User.GetUserName();
         var error = AssetValidation.WorkOrder(order);
         if (error is not null) return EndpointHelpers.BadRequest(error);
-        using (AuditContext.Suppress())
+        try
         {
-            Audit.Enqueue(db, http, $"维护工单状态：{order.Number} → {order.Status}", "MaintenanceWorkOrder", order.Id, before, order);
-            await db.SaveChangesAsync(ct);
-            if (request.Status == WorkOrderStatus.Completed)
+            using (AuditContext.Suppress())
             {
-                if (request.RestoreStatus is AssetStatus restore && restore != AssetStatus.Retired)
-                    await ApplyAssetRestoreStatusAsync(db, order.AssetId, restore, now, ct);
-                if (order.PlanId is int planId)
-                    await MaintenancePlanApplicationService.AdvanceAsync(db, planId, now, ct);
+                Audit.Enqueue(db, http, $"维护工单状态：{order.Number} → {order.Status}", "MaintenanceWorkOrder", order.Id, before, order);
+                await db.SaveChangesAsync(ct);
+                if (request.Status == WorkOrderStatus.Completed)
+                {
+                    if (request.RestoreStatus is AssetStatus restore && restore != AssetStatus.Retired)
+                        await ApplyAssetRestoreStatusAsync(db, order.AssetId, restore, now, ct);
+                    if (order.PlanId is int planId)
+                        await MaintenancePlanApplicationService.AdvanceAsync(db, planId, now, ct);
+                }
+                else
+                {
+                    await SyncAssetStatusAsync(db, order.AssetId, ct);
+                }
+                await db.SaveChangesAsync(ct);
             }
-            else
-            {
-                await SyncAssetStatusAsync(db, order.AssetId, ct);
-            }
-            await db.SaveChangesAsync(ct);
+            await write.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return AssetWriteGuards.Conflict();
         }
         return Results.Ok(order);
     }
@@ -131,7 +142,7 @@ public static class WorkOrderApplicationService
     }
 
     public static async Task<IResult> CreateCandidatesFromAlarmsAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> configFactory,
+        HttpContext http, ConfigDbContext db,
         IDbContextFactory<RuntimeDbContext> runtimeFactory, AlarmWorkOrderCandidateRequest request,
         CancellationToken ct)
     {
@@ -147,7 +158,6 @@ public static class WorkOrderApplicationService
         var alarms = await runtime.AlarmEvents.AsNoTracking().Where(x => ids.Contains(x.Id)).ToListAsync(ct);
         if (alarms.Count != ids.Count) return EndpointHelpers.BadRequest("存在无效的报警事件编号");
 
-        await using var db = await configFactory.CreateDbContextAsync(ct);
         var ruleIds = alarms.Where(x => x.RuleId != null).Select(x => x.RuleId!.Value).Distinct().ToArray();
         var rules = await db.AlarmRules.AsNoTracking().Where(x => ruleIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
         var deviceIds = alarms.Where(x => x.DeviceId != null).Select(x => x.DeviceId!.Value).Distinct().ToArray();
@@ -171,7 +181,7 @@ public static class WorkOrderApplicationService
             return (alarm.DeviceId, FaultCode: code);
         }).ToList();
 
-        await using var tx = await InventoryApplicationService.BeginWriteAsync(db, ct);
+        await using var tx = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var views = new List<AlarmWorkOrderCandidateView>();
         var created = 0;
         var merged = 0;
@@ -285,10 +295,9 @@ public static class WorkOrderApplicationService
     }
 
     public static async Task<IResult> ConvertCandidateAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int id, CancellationToken ct)
+        HttpContext http, ConfigDbContext db, int id, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
-        await using var tx = await InventoryApplicationService.BeginWriteAsync(db, ct);
+        await using var tx = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var candidate = await db.AlarmWorkOrderCandidates.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (candidate is null) return Results.NotFound();
         if (await EndpointHelpers.RequireAreaAsync(http, candidate.AreaId, Permission.Control, $"报警候选转工单 #{id}") is { } denied)
@@ -329,9 +338,9 @@ public static class WorkOrderApplicationService
     }
 
     public static async Task<IResult> DismissCandidateAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int id, CancellationToken ct)
+        HttpContext http, ConfigDbContext db, int id, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var candidate = await db.AlarmWorkOrderCandidates.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (candidate is null) return Results.NotFound();
         if (await EndpointHelpers.RequireAreaAsync(http, candidate.AreaId, Permission.Control, $"忽略报警候选 #{id}") is { } denied)
@@ -340,7 +349,9 @@ public static class WorkOrderApplicationService
             return EndpointHelpers.BadRequest("已转工单的报警候选不能忽略");
         candidate.Status = AlarmWorkOrderCandidateStatus.Dismissed;
         candidate.UpdatedTs = ScadaTime.NowMs(); candidate.UpdatedBy = http.User.GetUserName();
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return AssetWriteGuards.Conflict(); }
+        await tx.CommitAsync(ct);
         return Results.Ok(CandidateView(candidate));
     }
 

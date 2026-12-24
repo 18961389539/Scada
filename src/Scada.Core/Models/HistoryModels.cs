@@ -63,7 +63,10 @@ public sealed record HistoryStoreUsage(
     long OtherBytes,
     int RawFiles,
     int AggregateFiles,
-    bool ScanComplete);
+    bool ScanComplete,
+    long ArchiveBytes = 0,
+    int ArchiveFiles = 0,
+    bool ArchiveScanComplete = true);
 
 /// <summary>
 /// 待聚合窗口。Shard 是后端不透明标识（SQLite 下为月库/年库文件名），调用方不要解析。

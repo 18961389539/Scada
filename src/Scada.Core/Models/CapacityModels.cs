@@ -15,7 +15,8 @@ public sealed record CapacitySample(
     long TotalBytes,
     long DiskFreeBytes,
     long DiskTotalBytes,
-    bool ScanComplete);
+    bool ScanComplete,
+    long ArchiveBytes = 0);
 
 /// <summary>
 /// 容量预测结果。Severity: ok / warning / critical / unknown。
@@ -63,7 +64,15 @@ public sealed record HistoryRetentionPreview(
     long Agg5MinRowsToDelete,
     long AggHourRowsToDelete,
     int AggregateFilesScanned,
-    bool ScanComplete)
+    bool ScanComplete,
+    // 分层与容量治理追加字段：预演令牌（清理必须携带/匹配且未过期）、将先归档再删除的月库、
+    // 将被清理前快照备份的库文件、归档后容量估算。
+    string? PreviewId = null,
+    DateTimeOffset? ExpiresAt = null,
+    IReadOnlyList<string>? RawFilesToArchive = null,
+    IReadOnlyList<string>? AggregateFilesToChange = null,
+    int CleanupBackupFiles = 0,
+    long EstimatedArchiveBytesAfter = 0)
 {
     public long TotalRowsToDelete => RawSamplesToDelete + Agg5MinRowsToDelete + AggHourRowsToDelete;
     public int TotalFilesToDelete => RawFilesToDelete;
@@ -81,4 +90,11 @@ public sealed record HistoryRetentionCleanupResult(
     long AggHourRowsDeleted,
     IReadOnlyList<string> RawFilesDeferred,
     IReadOnlyList<string> FailedFiles,
-    bool ScanComplete);
+    bool ScanComplete,
+    // 分层与容量治理追加：清理前后容量报告、释放字节、清理前快照、本次生成的归档包。
+    long FreedBytes = 0,
+    HistoryCleanupCapacityReport? CapacityBefore = null,
+    HistoryCleanupCapacityReport? CapacityAfter = null,
+    HistoryCleanupBackupInfo? CleanupBackup = null,
+    IReadOnlyList<HistoryArchiveResult>? Archived = null,
+    string? BackupError = null);

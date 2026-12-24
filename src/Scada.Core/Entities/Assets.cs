@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json.Serialization;
 using Scada.Core.Enums;
 
@@ -31,6 +32,9 @@ public sealed class Asset : IAuditedEntity
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
+    /// <summary>乐观并发修订号：每次修改递增，更新语句以旧值为条件，冲突返回 409。</summary>
+    public long Revision { get; set; } = 1;
+    [NotMapped] public long Version => Revision;
 
     [JsonIgnore] public string AuditTargetType => "Asset";
     [JsonIgnore] public string AuditLabel => "设备资产";
@@ -65,6 +69,9 @@ public sealed class MaintenanceWorkOrder : IAuditedEntity
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
+    /// <summary>乐观并发修订号：每次修改递增，更新语句以旧值为条件，冲突返回 409。</summary>
+    public long Revision { get; set; } = 1;
+    [NotMapped] public long Version => Revision;
 
     [JsonIgnore] public string AuditTargetType => "MaintenanceWorkOrder";
     [JsonIgnore] public string AuditLabel => "维护工单";
@@ -88,6 +95,9 @@ public sealed class SparePart : IAuditedEntity
     public bool Enabled { get; set; } = true;
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
+    /// <summary>乐观并发修订号：库存扣减与调整以旧值为条件更新，冲突返回 409。</summary>
+    public long Revision { get; set; } = 1;
+    [NotMapped] public long Version => Revision;
 
     [JsonIgnore] public string AuditTargetType => "SparePart";
     [JsonIgnore] public string AuditLabel => "备件";
@@ -132,6 +142,9 @@ public sealed class AlarmWorkOrderCandidate : IAuditedEntity
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
+    /// <summary>乐观并发修订号：每次修改递增，更新语句以旧值为条件，冲突返回 409。</summary>
+    public long Revision { get; set; } = 1;
+    [NotMapped] public long Version => Revision;
 
     [JsonIgnore] public string AuditTargetType => "AlarmWorkOrderCandidate";
     [JsonIgnore] public string AuditLabel => "报警工单候选";
@@ -154,6 +167,9 @@ public sealed class MaintenancePlan : IAuditedEntity
     public long CreatedTs { get; set; }
     public long UpdatedTs { get; set; }
     public string UpdatedBy { get; set; } = "";
+    /// <summary>乐观并发修订号：每次修改递增，更新语句以旧值为条件，冲突返回 409。</summary>
+    public long Revision { get; set; } = 1;
+    [NotMapped] public long Version => Revision;
 
     [System.Text.Json.Serialization.JsonIgnore] public string AuditTargetType => "MaintenancePlan";
     [System.Text.Json.Serialization.JsonIgnore] public string AuditLabel => "保养计划";

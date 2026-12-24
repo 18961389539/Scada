@@ -122,7 +122,8 @@ internal sealed class DeviceWorker
         DeviceWorkerContext context,
         IDeviceDriver driver,
         IReadPlanBuilder planBuilder,
-        Action<CollectorDeviceStatus> reportStatus)
+        Action<CollectorDeviceStatus> reportStatus,
+        Action<DeviceStateChange>? onStateChanged = null)
     {
         _device = context.Device;
         _tags = context.Tags;
@@ -141,7 +142,7 @@ internal sealed class DeviceWorker
         _throttle = new AdaptiveThrottle(context.Settings.CollectorSlowCommRatio, context.Settings.CollectorMaxSlowdownFactor, context.Settings.CollectorSlowRecoverySamples);
         _plan = _planBuilder.Build(_device, _tags);
         _lanes = BuildLanes(_device, _tags, _planBuilder);
-        _diagnostics = new DeviceDiagnostics(_device, _tags, _plan, context.ConfigVersion);
+        _diagnostics = new DeviceDiagnostics(_device, _tags, _plan, context.ConfigVersion, onStateChanged);
         _writeVerifier = new DeviceWriteVerifier(_device, _driver, _planBuilder, _cache, _journal, _diagnostics, PublishIfChanged, NewReadBackPoint, _capabilities);
     }
 
@@ -1071,6 +1072,7 @@ internal sealed class DeviceWorker
         _diagnostics.Adaptive(_throttle.Factor, _throttle.IsIsolated, _throttle.Reason, _backoffMs,
             _nextConnectAtMs > 0 ? ScadaTime.NowMs() + remaining : null);
         var (actualCycleMs, timeoutCount) = _diagnostics.CycleSummary();
+        var stateChange = _diagnostics.LastStateChange;
         _reportStatus(new CollectorDeviceStatus(
             _device.Id,
             _device.Name,
@@ -1085,7 +1087,12 @@ internal sealed class DeviceWorker
             _lastError is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_lastError),
             actualCycleMs,
             timeoutCount,
-            _throttle.Factor));
+            _throttle.Factor,
+            _diagnostics.CurrentState,
+            stateChange?.Reason,
+            stateChange?.OccurredTs,
+            stateChange?.RecoveryAction,
+            stateChange?.Operator));
     }
 
     public async ValueTask DisposeAsync()

@@ -192,7 +192,7 @@ npx playwright test tests/endurance-latency.spec.ts
 推送延迟/渲染延迟沿用 `P95 < 200 / 100 ms`，端到端延迟（页面实时延迟）按档位判定（`SCADA_ENDURANCE_PAGE_P95_MS` 优先，否则按 `SCADA_ENDURANCE_SCALE`：small<300 ms、medium 或未指定<500 ms、large<1000 ms），并输出 `browser-end-to-end-latency.json/.md`；为覆盖真实推送节拍，用例通过 `PW_PUSH_INTERVAL_MS=100` 启动服务端（`PushIntervalMs` 下限为 100ms），不修改其他用例的默认配置。
 ## 5. 固定测试机标定要求（正式标准确定前）
 
-1. 固定 CPU 型号/逻辑核数、内存容量、系统盘类型（NVMe/SATA）、操作系统与 .NET SDK（10.0.401）、电源计划（高性能）、后台负载（关闭自动更新/杀毒扫描等）。
+1. 固定 CPU 型号/逻辑核数、内存容量、系统盘类型（NVMe/SATA）、操作系统与 .NET SDK（10.0.302）、电源计划（高性能）、后台负载（关闭自动更新/杀毒扫描等）。
 2. 冻结模拟器负载：设备数、测点数、采集周期、归档点数、归档刷盘间隔/批大小、故障注入节奏（本文第 2 节默认值）。
 3. 记录并核查空载基线（同机空跑测试进程的资源占用），再执行 `small`（8h）一次；通过后再执行 `medium`（72h）/`large`（168h）作为发布前检查。
 4. 若固定机与默认口径不同，更新 `EnduranceProfile` 默认值与本文档口径表，并保留标定记录；在未完成标定前，所有阈值仅作为建议目标，不得宣称已达成正式性能标准。

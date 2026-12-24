@@ -57,6 +57,15 @@ public interface IReadPlanBuilder
     ReadPlan Build(Device device, IReadOnlyList<Tag> tags);
 }
 
+/// <summary>
+/// 统一设备状态变更记录的接收端（评审项 05）。采集引擎、网关协调器都只投递同一种记录；
+/// 实现方负责落库/环形缓存，投递必须快速且不能把异常抛回采集循环。
+/// </summary>
+public interface IDeviceStateChangeSink
+{
+    void Record(DeviceStateChange change);
+}
+
 public interface ICollectorControl
 {
     IReadOnlyList<CollectorDeviceStatus> GetStatuses();

@@ -104,7 +104,8 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
             if (!ProductVersion.IsCompatible(manifest.MinProductVersion))
                 return $"资源包需要产品版本 {manifest.MinProductVersion} 或更高，当前为 {ProductVersion.Current}";
         }
-        if (manifest.Payload is null || manifest.Payload.Sections.Count == 0) return "资源包没有可安装内容";
+        if (manifest.Payload is null || manifest.Payload.Sections is null || manifest.Payload.Sections.Count == 0) return "资源包没有可安装内容";
+        if (manifest.Payload.Sections.Any(x => x.Value is null)) return "资源包分区内容无效";
         if (manifest.Description.Length > 1000) return "资源包说明不能超过 1000 个字符";
         if (manifest.Parameters is null || manifest.Parameters.Count > 24) return "资源包参数清单无效";
         var parameterKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -136,6 +137,8 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
             {
                 var definition = manifest.Parameters.First(x => x.Key == match.Groups[1].Value);
                 if (definition.Type != "number") return $"只有数值参数可以参与地址偏移计算：{definition.Key}";
+                if (!long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var offset) || offset > 65535)
+                    return $"资源包占位符偏移量无效：{definition.Key}";
             }
         }
         if (manifest.Dependencies is null || manifest.Dependencies.Any(x => string.IsNullOrWhiteSpace(x.PackId) || string.IsNullOrWhiteSpace(x.Version))) return "依赖项须填写包 ID 和版本";
@@ -219,6 +222,7 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
         var verification = Verify(manifest);
         var values = ResolveParameters(manifest, parameters);
         var payload = RenderPayload(manifest.Payload!, values, manifest.Parameters);
+        ValidateRenderedPayload(payload);
         var result = await projects.RunAsync(payload, false, ConflictResolution.Skip, null, null, null, true,
             access, userId, userName, $"预览资源包 {manifest.Name} {manifest.Version}", ct);
         return result with { Pack = verification, TemplateParameters = values };
@@ -238,18 +242,40 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
         if (string.IsNullOrWhiteSpace(previewToken)) throw new ProjectException("请先预览再安装（缺少预览凭据）");
         var values = ResolveParameters(manifest, parameters);
         var payload = RenderPayload(manifest.Payload!, values, manifest.Parameters);
+        ValidateRenderedPayload(payload);
+        var packRecorded = false;
+        InstalledIndustryPack NewRecord() => new()
+        {
+            PackId = manifest.PackId, Name = manifest.Name, Version = manifest.Version, Checksum = checksum,
+            ManifestJson = JsonSerializer.Serialize(manifest, ProjectFormat.Json), InstalledTs = ScadaTime.NowMs(), InstalledBy = userName
+        };
+        // 安装记录与工程配置在同一个事务里提交：任一步失败都整体回滚，不留半套工站或悬空的安装记录。
         var result = await projects.RunAsync(payload, false, ConflictResolution.Skip, null, expectedBaseSha,
-            previewToken, false, access, userId, userName, $"安装资源包 {manifest.Name} {manifest.Version}", ct);
-        if (result.Errors.Count > 0) return result;
-        await using var db = await factory.CreateDbContextAsync(ct);
-        var existing = await db.InstalledIndustryPacks.FirstOrDefaultAsync(x => x.PackId == manifest.PackId && x.Version == manifest.Version, ct);
-        if (existing is null)
-            db.InstalledIndustryPacks.Add(new InstalledIndustryPack
+            previewToken, false, access, userId, userName, $"安装资源包 {manifest.Name} {manifest.Version}", ct,
+            beforeCommit: async (db, token) =>
             {
-                PackId = manifest.PackId, Name = manifest.Name, Version = manifest.Version, Checksum = checksum,
-                ManifestJson = JsonSerializer.Serialize(manifest, ProjectFormat.Json), InstalledTs = ScadaTime.NowMs(), InstalledBy = userName
+                if (!await db.InstalledIndustryPacks.AnyAsync(x => x.PackId == manifest.PackId && x.Version == manifest.Version, token))
+                    db.InstalledIndustryPacks.Add(NewRecord());
+                packRecorded = true;
             });
-        await db.SaveChangesAsync(ct);
+        if (result.Errors.Count > 0) return result;
+        if (!packRecorded)
+        {
+            // 幂等重装（配置没有任何变化）不会走到提交阶段，但包记录必须存在且唯一。
+            await using var db = await factory.CreateDbContextAsync(ct);
+            if (!await db.InstalledIndustryPacks.AnyAsync(x => x.PackId == manifest.PackId && x.Version == manifest.Version, ct))
+            {
+                db.InstalledIndustryPacks.Add(NewRecord());
+                try { await db.SaveChangesAsync(ct); }
+                catch (DbUpdateException)
+                {
+                    // 并发安装同一版本时唯一索引会拦下后到的一条，记录已由先到者写入，按幂等成功处理。
+                    await using var verify = await factory.CreateDbContextAsync(ct);
+                    if (!await verify.InstalledIndustryPacks.AnyAsync(x => x.PackId == manifest.PackId && x.Version == manifest.Version, ct))
+                        throw;
+                }
+            }
+        }
         return result with { Pack = verification, TemplateParameters = values };
     }
 
@@ -333,12 +359,33 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
 
     private static string NormalizeParameter(IndustryPackParameter definition, string value)
     {
-        value = value.Trim();
+        value = (value ?? "").Trim();
         if (definition.Type != "number") return value;
-        var number = double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
-        return number == Math.Floor(number)
+        if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
+            throw new ProjectException($"模板参数须为数字：{definition.Label}");
+        return number == Math.Floor(number) && number >= long.MinValue && number <= long.MaxValue
             ? ((long)number).ToString(CultureInfo.InvariantCulture)
             : number.ToString("R", CultureInfo.InvariantCulture);
+    }
+
+    // 渲染后的再次校验：占位符替换后可能出现空键、重复键或空内容，统一转成 400 业务错误而不是让数据库抛 500。
+    private static void ValidateRenderedPayload(ProjectPackage payload)
+    {
+        if (payload.Sections is null) throw new ProjectException("工程包格式无效：缺少分区内容");
+        foreach (var (section, items) in payload.Sections)
+        {
+            if (!ProjectFormat.Sections.Contains(section)) throw new ProjectException($"未知分区：{section}");
+            var label = ProjectFormat.SectionLabels.GetValueOrDefault(section, section);
+            if (items is null) throw new ProjectException($"{label} 内容无效");
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                if (item is null) throw new ProjectException($"{label} 缺少内容");
+                if (string.IsNullOrWhiteSpace(item.Key)) throw new ProjectException($"{label} 键不能为空");
+                if (!keys.Add(item.Key)) throw new ProjectException($"{label} 键重复：{item.Key}");
+                if (item.Data is null) throw new ProjectException($"{label} {item.Key} 缺少内容");
+            }
+        }
     }
 
     // 占位符渲染：{{key}} 替换为参数值；数值参数独占字段时输出 JSON 数字；{{key+N}} / {{key-N}} 计算地址偏移。
@@ -348,11 +395,17 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
         var parameters = definitions.ToDictionary(x => x.Key, StringComparer.Ordinal);
         var raw = JsonSerializer.Serialize(payload, ProjectFormat.Json);
         if (!PlaceholderPattern.IsMatch(raw) && values.Count == 0) return clone;
-        foreach (var item in clone.Sections.Values.SelectMany(x => x))
+        clone.Sections ??= new Dictionary<string, List<ProjectItem>>();
+        foreach (var (section, items) in clone.Sections)
         {
-            item.Key = RenderText(item.Key);
-            item.Areas = item.Areas.Select(RenderText).ToArray();
-            if (item.Data is not null) item.Data = (JsonObject)RenderNode(item.Data)!;
+            if (items is null) throw new ProjectException($"资源包分区 {section} 内容无效");
+            foreach (var item in items)
+            {
+                if (item is null) throw new ProjectException($"资源包分区 {section} 存在空项");
+                item.Key = RenderText(item.Key);
+                item.Areas = item.Areas.Select(RenderText).ToArray();
+                if (item.Data is not null) item.Data = (JsonObject)RenderNode(item.Data)!;
+            }
         }
         return clone;
 
@@ -395,14 +448,25 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
         var key = match.Groups[1].Value;
         if (!parameters.TryGetValue(key, out var definition)) throw new ProjectException($"模板占位符引用了未定义参数：{key}");
         if (!values.TryGetValue(key, out var value)) value = definition.Default ?? "";
+        value = (value ?? "").Trim();
+        if (value.Length == 0)
+        {
+            if (definition.Type == "number") throw new ProjectException($"模板参数须为数字：{definition.Label}");
+            if (definition.Required) throw new ProjectException($"请填写模板参数：{definition.Label}");
+            return (key, "", false);
+        }
         if (!match.Groups[2].Success)
             return (key, NormalizeParameter(definition, value), definition.Type == "number");
         if (definition.Type != "number" || !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || !double.IsFinite(number))
             throw new ProjectException($"模板占位符偏移只能用于数值参数：{key}");
-        var offset = long.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) * (match.Groups[2].Value == "-" ? -1 : 1);
-        var result = (long)number + offset;
+        if (number != Math.Floor(number) || number is < 0 or > 65535)
+            throw new ProjectException($"模板占位符偏移参数须为 0～65535 的整数：{key}");
+        if (!long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var magnitude) || magnitude > 65535)
+            throw new ProjectException($"模板占位符偏移量超出范围：{key}");
+        var offset = match.Groups[2].Value == "-" ? -magnitude : magnitude;
+        decimal result = (decimal)number + offset;
         if (result is < 0 or > 65535) throw new ProjectException($"模板占位符偏移结果超出范围：{key}");
-        return (key, result.ToString(CultureInfo.InvariantCulture), true);
+        return (key, ((long)result).ToString(CultureInfo.InvariantCulture), true);
     }
 
     private static bool VersionAtLeast(string actual, string required)

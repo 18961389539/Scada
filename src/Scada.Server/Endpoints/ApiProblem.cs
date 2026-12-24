@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Scada.Core.Models;
+using Scada.Server.Middleware;
 
 namespace Scada.Server.Endpoints;
 
@@ -35,7 +37,12 @@ public static class ApiProblem
         problem.Extensions["category"] = ScadaError.NameOf(category);
         problem.Extensions["message"] = message;
         if (issues is not null) problem.Extensions["issues"] = issues;
-        if (!string.IsNullOrWhiteSpace(traceId)) problem.Extensions["traceId"] = traceId;
+        // 所有统一错误响应（含 4xx 业务错误）都必须带 traceId，便于按追踪号在日志中定位同一次请求。
+        traceId = !string.IsNullOrWhiteSpace(traceId)
+            ? traceId
+            : RequestTrace.TraceId
+                ?? (Activity.Current?.TraceId.ToHexString() is { Length: > 0 } activityTrace ? activityTrace : Guid.NewGuid().ToString("N"));
+        problem.Extensions["traceId"] = traceId;
         foreach (var (key, value) in extra) problem.Extensions[key] = value;
         return Results.Json(problem, statusCode: status, contentType: ContentType);
     }

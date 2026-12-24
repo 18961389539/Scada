@@ -30,7 +30,15 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
     private readonly LivenessRegistry? _liveness;
     private readonly IDeviceAcquisitionPaths _paths;
     private readonly ITagDiagnosticsRecorder? _tagDiagnostics;
+    private readonly IDeviceStateChangeSink? _stateSink;
     private long _loadedRoleGeneration = -1;
+
+    // 统一设备状态变更记录（评审项 05）：最近 2000 条环形缓存 + 持久化接收端；每台设备最后状态用于诊断合成与去重。
+    private readonly object _stateGate = new();
+    private readonly Queue<DeviceStateChange> _stateChanges = new();
+    private readonly Dictionary<int, DeviceState> _lastStates = new();
+    private long _stateChangeSeq;
+    private const int StateChangeRingCapacity = 2000;
 
     private readonly ConcurrentDictionary<int, DeviceWorker> _workers = new();
     private readonly ConcurrentDictionary<int, CollectorDeviceStatus> _statuses = new();
@@ -73,8 +81,10 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         INodeRole? role = null,
         LivenessRegistry? liveness = null,
         IDeviceAcquisitionPaths? paths = null,
-        ITagDiagnosticsRecorder? tagDiagnostics = null)
+        ITagDiagnosticsRecorder? tagDiagnostics = null,
+        IDeviceStateChangeSink? stateSink = null)
     {
+        _stateSink = stateSink;
         _tagDiagnostics = tagDiagnostics;
         _liveness = liveness;
         _role = role ?? new StandaloneNodeRole();
@@ -101,6 +111,62 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
     public IReadOnlyList<CollectorDeviceStatus> GetStatuses() =>
         _statuses.Values.OrderBy(x => x.DeviceId).ToList();
 
+    /// <summary>最近的统一设备状态变更（最新在前）。持久化副本由 IDeviceStateChangeSink 负责。</summary>
+    public IReadOnlyList<DeviceStateChange> GetStateChanges(int? deviceId = null, int limit = 200) =>
+        StateChangesInRing(deviceId, limit);
+
+    private IReadOnlyList<DeviceStateChange> StateChangesInRing(int? deviceId, int limit)
+    {
+        if (limit <= 0) return [];
+        lock (_stateGate)
+            return _stateChanges.Where(x => deviceId is null || x.DeviceId == deviceId).Reverse().Take(Math.Min(limit, StateChangeRingCapacity)).ToList();
+    }
+
+    // 采集任务（DeviceWorker/DeviceDiagnostics）产出的状态变更。带 Id 后进入环形缓存并转交持久化接收端。
+    private void PublishStateChange(DeviceStateChange change)
+    {
+        DeviceStateChange numbered;
+        lock (_stateGate)
+        {
+            numbered = change with { Id = ++_stateChangeSeq };
+            _lastStates[change.DeviceId] = change.CurrentState;
+            _stateChanges.Enqueue(numbered);
+            while (_stateChanges.Count > StateChangeRingCapacity) _stateChanges.Dequeue();
+        }
+        try { _stateSink?.Record(numbered); }
+        catch { /* 状态记录旁路失败不能影响采集循环 */ }
+    }
+
+    // 采集引擎自身产生的状态（等待旧 I/O、启动失败、强制放弃旧任务、任务创建）：与 worker 共用同一套记录格式。
+    private void RecordEngineState(int deviceId, string deviceName, DeviceState state, string trigger, string reason,
+        string? error = null, string? recoveryAction = null, string? @operator = null)
+    {
+        DeviceStateChange? change = null;
+        lock (_stateGate)
+        {
+            if (_lastStates.TryGetValue(deviceId, out var previous) && previous == state) return;
+            // 没有历史时，按配置推断初始状态：停用/无测点从 Disabled 起步，否则从 Created 起步。
+            if (!_lastStates.TryGetValue(deviceId, out previous))
+                previous = !_config.TryGetDevice(deviceId, out var device) || !device.Enabled || _config.TagsOfDevice(deviceId).Count == 0
+                    ? DeviceState.Disabled : DeviceState.Created;
+            if (previous == state) return;
+            change = new DeviceStateChange(deviceId, deviceName, "collector", trigger, reason, previous, state,
+                ScadaTime.NowMs(), error ?? reason, recoveryAction, operator ?? "system");
+        }
+        if (change is not null) PublishStateChange(change);
+    }
+
+    private static CollectorDeviceStatus WithState(CollectorDeviceStatus status, DeviceState state, string reason, string? recoveryAction = null)
+    {
+        var cause = status.Error is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(status.Error);
+        return status with
+        {
+            State = state, StateReason = reason, StateChangedTs = ScadaTime.NowMs(),
+            RecoveryAction = recoveryAction, Operator = "system",
+            ErrorCause = cause == DeviceErrorCause.None ? status.ErrorCause : cause
+        };
+    }
+
     public void RequestReload() => _reloadRequested = true;
 
     public bool IsDeviceQuiescent(int deviceId) => !_stopping.ContainsKey(deviceId)
@@ -122,10 +188,18 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             with { LoadForecast = ForecastFor(device, tags, null) };
         // 启动失败要显式暴露，否则面板会一直显示"等待连接"，运维看不到真正的原因。
         if (!_settings.Value.LocalCollectionEnabled && _paths.Apply(device).GatewayId is null)
-            return idle with { State = "Disabled", CurrentError = LocalCollection.DisabledMessage };
+            return idle with { State = "Disabled", CurrentError = LocalCollection.DisabledMessage, DeviceState = DeviceState.Disabled, StateReason = LocalCollection.DisabledMessage };
+        if (_paths.Apply(device).GatewayId is not null)
+            return idle with { DeviceState = DeviceState.Disabled, StateReason = "采集路径为网关，本机不采集" };
+        if (!_role.IsActive)
+            return idle with { DeviceState = DeviceState.Disabled, StateReason = _role.StandbyMessage };
+        if (!device.Enabled || tags.Count == 0)
+            return idle with { DeviceState = DeviceState.Disabled, StateReason = !device.Enabled ? "设备已停用" : "设备未配置测点" };
         if (_startFailures.TryGetValue(deviceId, out var startError))
-            return idle with { State = "Faulted", CurrentError = startError };
-        return !IsDeviceQuiescent(deviceId) ? idle with { State = "Stopping", CurrentError = "旧采集 I/O 尚未退出，暂不启动新任务" } : idle;
+            return idle with { State = "Faulted", CurrentError = startError, DeviceState = DeviceState.Faulted, StateReason = startError, RecoveryAction = "下次采集任务重建时重试" };
+        return !IsDeviceQuiescent(deviceId)
+            ? idle with { State = "Stopping", CurrentError = "旧采集 I/O 尚未退出，暂不启动新任务", DeviceState = DeviceState.Recovering, StateReason = "旧采集 I/O 尚未退出，暂不启动新任务", RecoveryAction = "旧任务退出后自动启动采集" }
+            : idle with { DeviceState = DeviceState.Created, StateReason = "等待采集任务启动" };
     }
 
     // 负载预测按当前生效采集路径计算：切到网关/备路径后通道归属与驱动能力随之变化。
@@ -408,7 +482,9 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         if (device?.ChannelId is int channelId) _channels.ForceClose(channelId);
 
         _startFailures[retired.DeviceId] = message;
-        _statuses[retired.DeviceId] = new(retired.DeviceId, name, false, message, 0, 0, 0, 0, 0);
+        _statuses[retired.DeviceId] = new(retired.DeviceId, name, false, message, 0, 0, 0, 0, 0, null,
+            DeviceErrorCause.None, 0, 0, 1, DeviceState.Faulted, message, ScadaTime.NowMs(), "强制断开旧连接并重新建链", "system");
+        RecordEngineState(retired.DeviceId, name, DeviceState.Faulted, "stuck_io_abandoned", message, message, "强制断开旧连接并重新建链");
     }
 
     // 把运行中的 worker 调整到与当前配置一致：新增设备启动、删除/禁用设备停止、
@@ -463,7 +539,9 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
             if (!IsDeviceQuiescent(deviceId))
             {
                 waitingIds.Add(deviceId);
-                _statuses[deviceId] = new(deviceId, target.Device.Name, false, "旧采集 I/O 尚未退出，暂不启动新任务", 0, 0, target.Tags.Count, 0, 0);
+                _statuses[deviceId] = new(deviceId, target.Device.Name, false, "旧采集 I/O 尚未退出，暂不启动新任务", 0, 0, target.Tags.Count, 0, 0, null,
+                    DeviceErrorCause.None, 0, 0, 1, DeviceState.Recovering, "旧采集 I/O 尚未退出，暂不启动新任务", ScadaTime.NowMs(), "旧任务退出后自动启动采集", "system");
+                RecordEngineState(deviceId, target.Device.Name, DeviceState.Recovering, "worker_wait_stuck_io", "旧采集 I/O 尚未退出，暂不启动新任务", null, "旧任务退出后自动启动采集");
                 continue;
             }
 
@@ -483,7 +561,9 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
                 var message = $"采集任务启动失败：{ex.Message}";
                 _startFailures[deviceId] = message;
                 failedIds.Add(deviceId);
-                _statuses[deviceId] = new(deviceId, target.Device.Name, false, message, 0, 0, target.Tags.Count, 0, 0);
+                _statuses[deviceId] = new(deviceId, target.Device.Name, false, message, 0, 0, target.Tags.Count, 0, 0, null,
+                    DeviceErrorCause.ConfigurationMismatch, 0, 0, 1, DeviceState.Faulted, message, ScadaTime.NowMs(), "下次采集任务重建时重试", "system");
+                RecordEngineState(deviceId, target.Device.Name, DeviceState.Faulted, "worker_start_failed", message, message, "下次采集任务重建时重试");
                 _logger.LogError(ex, "设备 {Device} 的采集任务启动失败，其余设备继续运行", target.Device.Name);
             }
         }
@@ -529,7 +609,8 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
                 status =>
                 {
                     if (_statusEpochs.TryGetValue(device.Id, out var current) && current == epoch) _statuses[device.Id] = status;
-                });
+                },
+                change => PublishStateChange(change));
         }
         catch
         {
@@ -543,7 +624,9 @@ public sealed class CollectorEngine : BackgroundService, ILocalCollector
         _workerCtsByDevice[device.Id] = cts;
         _workerFingerprints[device.Id] = fingerprint;
         _statuses[device.Id] = new CollectorDeviceStatus(
-            device.Id, device.Name, false, "等待连接", 0, 0, tags.Count, 0, 0);
+            device.Id, device.Name, false, "等待连接", 0, 0, tags.Count, 0, 0, null, DeviceErrorCause.None, 0, 0, 1,
+            DeviceState.Created, "采集任务已创建，等待连接", ScadaTime.NowMs(), null, "system");
+        RecordEngineState(device.Id, device.Name, DeviceState.Created, "worker_created", "采集任务已创建，等待连接");
         var workerToken = cts.Token;
         _workerTasks[device.Id] = Task.Run(() => worker.RunAsync(workerToken), CancellationToken.None);
     }

@@ -78,6 +78,7 @@ public class ConfigDbContext : DbContext
     public DbSet<SparePart> SpareParts => Set<SparePart>();
     public DbSet<SparePartMovement> SparePartMovements => Set<SparePartMovement>();
     public DbSet<AlarmWorkOrderCandidate> AlarmWorkOrderCandidates => Set<AlarmWorkOrderCandidate>();
+    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<SpcChart> SpcCharts => Set<SpcChart>();
     public DbSet<QualityDefectCode> QualityDefectCodes => Set<QualityDefectCode>();
     public DbSet<QualityStandard> QualityStandards => Set<QualityStandard>();
@@ -112,8 +113,35 @@ public class ConfigDbContext : DbContext
 
     public DbSet<SiteOperationsSettings> SiteOperationsSettings => Set<SiteOperationsSettings>();
 
-    public override int SaveChanges(bool acceptAllChangesOnSuccess) { AssignKeys(); return base.SaveChanges(acceptAllChangesOnSuccess); }
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { AssignKeys(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) { PrepareForSave(); return base.SaveChanges(acceptAllChangesOnSuccess); }
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { PrepareForSave(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+
+    // 保存前的统一准备：补齐报警规则稳定键，并推进关键记录（资产/工单/备件/保养计划/报警候选）的乐观并发修订号。
+    private void PrepareForSave()
+    {
+        AssignKeys();
+        BumpRevisions();
+    }
+
+    private void BumpRevisions()
+    {
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (entry.Entity is not (Asset or MaintenanceWorkOrder or SparePart or MaintenancePlan or AlarmWorkOrderCandidate)) continue;
+            var revision = entry.Properties.FirstOrDefault(p => p.Metadata.Name == nameof(Asset.Revision));
+            if (revision is null) continue;
+            if (entry.State == EntityState.Added)
+            {
+                if (revision.CurrentValue is not long value || value <= 0) revision.CurrentValue = 1L;
+            }
+            else if (entry.State == EntityState.Modified)
+            {
+                var original = revision.OriginalValue is long old ? old : 0L;
+                revision.CurrentValue = original < 1 ? 2L : original + 1;
+                revision.IsModified = true;
+            }
+        }
+    }
 
     // 保存前补齐报警规则稳定键：新增或修改时 Key 为空就生成一个（API、模板实例化、初始化数据都不必关心）。
     // 同时归一化位报警触发条件，保证初始化数据、工程包和接口写入的语义一致。
@@ -139,6 +167,19 @@ public class ConfigDbContext : DbContext
         // 否则另一个 DbContext 的实体会被一起建进当前模型（凭空多出几十张表）。
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ConfigDbContext).Assembly,
             type => type.Namespace == "Scada.Data.Configurations.Config");
+
+        // 写接口幂等键：与业务写入同库同事务，重启后仍可重放首次响应。
+        modelBuilder.Entity<IdempotencyRecord>(entity =>
+        {
+            entity.ToTable("IdempotencyRecord"); entity.HasKey(x => x.Id);
+            entity.Property(x => x.Scope).IsRequired().HasMaxLength(300);
+            entity.Property(x => x.Key).IsRequired().HasMaxLength(128);
+            entity.Property(x => x.RequestHash).IsRequired().HasMaxLength(64);
+            entity.Property(x => x.ContentType).HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.Location).HasMaxLength(500);
+            entity.HasIndex(x => new { x.Scope, x.Key }).IsUnique();
+            entity.HasIndex(x => x.ExpiresTs);
+        });
 
         // 新增实体沿用现有约定：不额外拆配置类，避免配置发现计数门禁被无意义地扰动。
         modelBuilder.Entity<HmiLibraryVersion>(entity =>

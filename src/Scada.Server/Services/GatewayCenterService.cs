@@ -29,7 +29,8 @@ public sealed record GatewayDeadLetterInfo(int GatewayId, Guid StreamId, long Se
 public sealed record GatewayAssignmentCondition(int? GatewayId, long DisabledSinceTs);
 public sealed record GatewayAssignmentInfo(int DeviceId, string DeviceName, int? GatewayId, string? GatewayName, bool Enabled,
     long DisabledSinceTs, bool CanMove, string? BlockReason, int? ActiveGatewayId = null, string? ActiveGatewayName = null);
-public sealed record GatewayManagedDevice(int Id, string Name, ProtocolType Protocol, bool Enabled, int TagCount, bool Online, string? Error, long LastPollTs, bool ConfiguredStandby = false);
+public sealed record GatewayManagedDevice(int Id, string Name, ProtocolType Protocol, bool Enabled, int TagCount, bool Online, string? Error, long LastPollTs, bool ConfiguredStandby = false,
+    DeviceState? State = null, string? StateReason = null);
 
 // 职责拆分：
 //   .Catalog.cs   管理面网关 CRUD、设备分配、配置快照
@@ -56,6 +57,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     private readonly IAlarmNotifier? _alarmNotifier;
     private readonly INodeRole? _role;
     private readonly IDeviceAcquisitionPaths _paths;
+    private readonly IDeviceStateChangeSink? _stateSink;
+    private readonly ConcurrentDictionary<int, DeviceStateTracker> _gatewayStateTrackers = new();
     private readonly bool _localCollectionEnabled;
     private readonly SemaphoreSlim _mutations = new(1, 1);
     private readonly ConcurrentDictionary<int, (Guid? SessionId, long Until, bool Enabled, string? Applied)> _leases = new();
@@ -67,8 +70,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
     public GatewayCenterService(IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, IDeviceCredentials credentials, IConfigSnapshot config,
         IRealtimeCache cache, IRealtimeBus bus, IGatewayHistoryWriter history, ILocalCollector local, IOptions<GatewaySettings> settings,
         ILogger<GatewayCenterService> logger, TimeProvider? clock = null, IAlarmNotifier? alarmNotifier = null, INodeRole? role = null, IDeviceAcquisitionPaths? paths = null,
-        IOptions<ScadaSettings>? scadaSettings = null, Scada.Engine.Alarms.DeviceAlarmOccupancy? occupancy = null)
-    { _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
+        IOptions<ScadaSettings>? scadaSettings = null, Scada.Engine.Alarms.DeviceAlarmOccupancy? occupancy = null, IDeviceStateChangeSink? stateSink = null)
+    { _stateSink = stateSink; _role = role; _paths = paths ?? PrimaryDeviceAcquisitionPaths.Instance; _factory = factory; _deadLetters = new GatewayDeadLetterService(factory, runtimeFactory); _occupancy = occupancy;
         _runtime = runtimeFactory; _credentials = credentials; _config = config; _cache = cache; _bus = bus; _history = history; _local = local; _settings = settings.Value; _logger = logger; _clock = clock ?? TimeProvider.System; _alarmNotifier = alarmNotifier;
         _localCollectionEnabled = scadaSettings?.Value.LocalCollectionEnabled ?? true;
         _paths.PathChanged += OnAcquisitionPathChanged; }
@@ -155,6 +158,8 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
             var ready = connected && revision.Version == _config.Version && lease.Applied == revision.Hash;
             var online = ready && health?.GatewayId == gatewayId && health.SessionId == lease.SessionId && health.ObservedRevision == revision.Hash
                 && Fresh(health.ReceivedTs, now, _settings.LeaseSeconds * 1000L) && health.ObservedTs <= now + 1000 && Healthy(health, device);
+            var freshHealth = connected && ready && health is not null && health.GatewayId == gatewayId && health.SessionId == lease.SessionId
+                && health.ObservedRevision == revision.Hash && Fresh(health.ReceivedTs, now, _settings.LeaseSeconds * 1000L) && health.ObservedTs <= now + 1000;
             var error = online ? health?.Error
                 : !connected ? "网关未连接或租约已过期"
                 : !ready ? "等待网关确认当前配置"
@@ -165,9 +170,43 @@ public sealed partial class GatewayCenterService : BackgroundService, IGatewaySe
                 : !connected ? DeviceErrorCause.Communication
                 : !ready ? DeviceErrorCause.ConfigurationMismatch
                 : DeviceErrorClassifier.Classify(error);
-            return new CollectorDeviceStatus(device.Id, device.Name, online, error,
-                health?.LastPollTs ?? 0, reported?.LastCycleMs ?? 0, tags.Count, reported?.ReconnectAttempts ?? 0, reported?.CommFailures ?? 0, health?.ObservedTs, cause);
+            // 统一设备状态（评审项 05）：网关代采设备与本地采集设备使用同一套九态表达和同一种变更记录。
+            DeviceState state; string trigger, reason; string? recoveryAction;
+            if (!connected) { state = DeviceState.Disconnected; trigger = "gateway_disconnected"; reason = "网关未连接或租约已过期"; recoveryAction = "等待网关重新连接并续租"; }
+            else if (!ready) { state = DeviceState.Recovering; trigger = "gateway_config_unconfirmed"; reason = "等待网关确认当前配置"; recoveryAction = "网关确认配置后恢复设备判定"; }
+            else if (online)
+            {
+                if (string.IsNullOrWhiteSpace(health?.Error)) { state = DeviceState.Connected; trigger = "gateway_poll_ok"; reason = "网关代采正常"; recoveryAction = null; }
+                else { state = DeviceState.Degraded; trigger = "gateway_poll_degraded"; reason = "网关代采存在告警：" + health!.Error; recoveryAction = null; }
+            }
+            else if (!freshHealth) { state = DeviceState.Recovering; trigger = "awaiting_fresh_health"; reason = "等待当前会话的新鲜设备状态"; recoveryAction = "等待网关下一次心跳上报设备状态"; }
+            else if (cause is DeviceErrorCause.Storage or DeviceErrorCause.GatewayQueueFull) { state = DeviceState.Degraded; trigger = "gateway_storage_paused"; reason = "网关存储暂停或队列积压，设备采集暂缓"; recoveryAction = "网关存储恢复后自动继续"; }
+            else if (cause == DeviceErrorCause.ConfigurationMismatch) { state = DeviceState.Faulted; trigger = "gateway_config_mismatch"; reason = "设备配置与网关确认的配置不一致"; recoveryAction = "核对设备配置并等待网关确认"; }
+            else { state = DeviceState.Disconnected; trigger = "gateway_device_offline"; reason = error ?? "设备通信中断"; recoveryAction = "等待网关自动重连设备"; }
+            var status = new CollectorDeviceStatus(device.Id, device.Name, online, error,
+                health?.LastPollTs ?? 0, reported?.LastCycleMs ?? 0, tags.Count, reported?.ReconnectAttempts ?? 0, reported?.CommFailures ?? 0,
+                health?.ObservedTs, cause, State: state, StateReason: reason, StateChangedTs: now, RecoveryAction: recoveryAction, Operator: "system");
+            if (tags.Count > 0) TrackGatewayState(device, state, trigger, reason, error, recoveryAction, now);
+            return status;
         }).Where(x => x.TagCount > 0).ToList();
+    }
+
+    // 网关代采状态由快照归并得到：只在状态真正变化时由状态机产出记录，重复心跳不会产生重复状态变更。
+    private void TrackGatewayState(Device device, DeviceState target, string trigger, string reason, string? error, string? recoveryAction, long now)
+    {
+        var tracker = _gatewayStateTrackers.GetOrAdd(device.Id, id => new DeviceStateTracker(DeviceState.Created, id, device.Name, "gateway", change =>
+        {
+            try { _stateSink?.Record(change); }
+            catch { /* 状态记录旁路失败不能影响网关状态查询 */ }
+        }));
+        if (tracker.State == target) return;
+        var evt = DeviceStateMachine.EventLeadingTo(tracker.State, target);
+        if (evt is null && tracker.State == DeviceState.Disabled)
+        {
+            tracker.Reset(DeviceState.Created);
+            evt = DeviceStateMachine.EventLeadingTo(DeviceState.Created, target);
+        }
+        if (evt is { } e) tracker.Apply(e, trigger, reason, error, recoveryAction, "system", now);
     }
 
     private async Task<ConfigDbContext> OpenAsync(CancellationToken ct)

@@ -165,19 +165,12 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
     public async Task SignalRSubscriptionOnlyReceivesAuthorizedTagsAndStopsAfterRevocation()
     {
         await using var runtime = await Runtime().CreateDbContextAsync();
-        var token = await _site.TokenAsync("watchA");
-        await using var connection = new HubConnectionBuilder()
-            .WithUrl(new Uri(_site.Server.BaseAddress, "/hubs/realtime"), o =>
-            {
-                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
-                o.HttpMessageHandlerFactory = _ => _site.Server.CreateHandler();
-                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
-            }).Build();
+        var token = await _site.TokenAsync("revokeA");
+        await using var connection = await ConnectAsync(token);
         var received = new List<int>();
         var alarms = new List<int>();
         connection.On<JsonElement[]>("values", list => { lock (received) received.AddRange(list.Select(x => x.GetProperty("tagId").GetInt32())); });
         connection.On<JsonElement>("alarm", a => { lock (alarms) alarms.Add(a.GetProperty("alarm").GetProperty("tagId").GetInt32()); });
-        await connection.StartAsync();
         var effective = await connection.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB });
         Assert.Equal(new[] { _site.TagA }, effective);
 
@@ -197,9 +190,9 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
         lock (received) Assert.DoesNotContain(_site.TagB, received);
         lock (alarms) Assert.Equal(new[] { _site.TagA }, alarms);
 
-        // 撤销授权后，已有订阅不再收到推送（无需重连）。
+        // 撤销授权后，已有订阅不再收到推送（无需重连）。使用专属用户，避免污染其他用例共享的 watchA 授权。
         var admin = await _site.ClientAsync("admin");
-        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{_site.WatchUserId}/assignments", new { assignments = Array.Empty<object>() })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{_site.RevokeUserId}/assignments", new { assignments = Array.Empty<object>() })).StatusCode);
         await Task.Delay(300);
         lock (received) received.Clear();
         for (var i = 0; i < 5; i++)
@@ -220,14 +213,7 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
         cache.Set(new TagValue(_site.TagA, 7.5, Scada.Core.Enums.TagQuality.Good, ts));
         cache.Set(new TagValue(_site.TagB, 8.5, Scada.Core.Enums.TagQuality.Good, ts));
         var token = await _site.TokenAsync("watchA");
-        await using var connection = new HubConnectionBuilder()
-            .WithUrl(new Uri(_site.Server.BaseAddress, "/hubs/realtime"), o =>
-            {
-                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
-                o.HttpMessageHandlerFactory = _ => _site.Server.CreateHandler();
-                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
-            }).Build();
-        await connection.StartAsync();
+        await using var connection = await ConnectAsync(token);
         // 重连后重新订阅同一批测点：服务端订阅保持去重，ID 数回到原值。
         Assert.Equal(new[] { _site.TagA }, await connection.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB }));
         Assert.Equal(new[] { _site.TagA }, await connection.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB }));
@@ -236,7 +222,91 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
         var only = Assert.Single(snapshot);
         Assert.Equal(_site.TagA, only.GetProperty("tagId").GetInt32());
         Assert.Equal(7.5, only.GetProperty("value").GetDouble());
+        Assert.Equal("Good", only.GetProperty("quality").GetString());
         Assert.Equal(ts, only.GetProperty("ts").GetInt64());
+    }
+
+    [Fact]
+    public async Task SignalRSnapshotEmptyCacheReturnsEmptyCollection()
+    {
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var previousA = cache.Get(_site.TagA);
+        var previousB = cache.Get(_site.TagB);
+        cache.Remove(_site.TagA);
+        cache.Remove(_site.TagB);
+        cache.Set(new TagValue(_site.TagB, 8.5, Scada.Core.Enums.TagQuality.Good, ScadaTime.NowMs()));
+        try
+        {
+            var token = await _site.TokenAsync("watchA");
+            await using var connection = await ConnectAsync(token);
+            // 有权限但无缓存值：返回空集合而不是异常或 null；无权测点即使有缓存也不得返回。
+            var snapshot = await connection.InvokeAsync<JsonElement[]>("Snapshot", new[] { _site.TagA, _site.TagB });
+            Assert.Empty(snapshot);
+            Assert.Empty(await connection.InvokeAsync<JsonElement[]>("Snapshot", Array.Empty<int>()));
+        }
+        finally
+        {
+            cache.Remove(_site.TagA);
+            cache.Remove(_site.TagB);
+            if (previousA is not null) cache.Set(previousA);
+            if (previousB is not null) cache.Set(previousB);
+        }
+    }
+
+    [Fact]
+    public async Task SignalRSnapshotDoesNotRegressAfterReconnect()
+    {
+        var cache = _site.Services.GetRequiredService<IRealtimeCache>();
+        var previousA = cache.Get(_site.TagA);
+        var previousB = cache.Get(_site.TagB);
+        try
+        {
+            var token = await _site.TokenAsync("watchA");
+            var oldTs = ScadaTime.NowMs() - 2_000;
+            await using (var oldConnection = await ConnectAsync(token))
+            {
+                Assert.Equal(new[] { _site.TagA }, await oldConnection.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB }));
+                cache.Set(new TagValue(_site.TagA, 1.5, Scada.Core.Enums.TagQuality.Bad, oldTs, Source: "device:1", Sequence: 50, SourceGeneration: 100));
+            }
+
+            var newTs = ScadaTime.NowMs();
+            await using var reconnected = await ConnectAsync(token);
+            Assert.Equal(new[] { _site.TagA }, await reconnected.InvokeAsync<int[]>("Subscribe", new[] { _site.TagA, _site.TagB }));
+            cache.Set(new TagValue(_site.TagA, 42.5, Scada.Core.Enums.TagQuality.Good, newTs, Source: "device:1", Sequence: 10, SourceGeneration: 200));
+
+            // 旧连接迟到数据：无来源旧时间戳、旧代次、同代次旧序号、不同来源旧时间戳都不能覆盖新连接的新值，快照时间不能回退。
+            cache.Set(new TagValue(_site.TagA, 2.5, Scada.Core.Enums.TagQuality.Bad, newTs - 1_000));
+            cache.Set(new TagValue(_site.TagA, 3.5, Scada.Core.Enums.TagQuality.Bad, newTs + 5_000, Source: "device:1", Sequence: 99, SourceGeneration: 100));
+            cache.Set(new TagValue(_site.TagA, 4.5, Scada.Core.Enums.TagQuality.Bad, newTs + 5_000, Source: "device:1", Sequence: 5, SourceGeneration: 200));
+            cache.Set(new TagValue(_site.TagA, 5.5, Scada.Core.Enums.TagQuality.Bad, newTs - 1_000, Source: "device:2", Sequence: 99, SourceGeneration: 999));
+
+            var snapshot = await reconnected.InvokeAsync<JsonElement[]>("Snapshot", new[] { _site.TagA, _site.TagB });
+            var only = Assert.Single(snapshot);
+            Assert.Equal(_site.TagA, only.GetProperty("tagId").GetInt32());
+            Assert.Equal(42.5, only.GetProperty("value").GetDouble());
+            Assert.Equal("Good", only.GetProperty("quality").GetString());
+            Assert.Equal(newTs, only.GetProperty("ts").GetInt64());
+        }
+        finally
+        {
+            cache.Remove(_site.TagA);
+            cache.Remove(_site.TagB);
+            if (previousA is not null) cache.Set(previousA);
+            if (previousB is not null) cache.Set(previousB);
+        }
+    }
+
+    private async Task<HubConnection> ConnectAsync(string token)
+    {
+        var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_site.Server.BaseAddress, "/hubs/realtime"), o =>
+            {
+                o.AccessTokenProvider = () => Task.FromResult<string?>(token);
+                o.HttpMessageHandlerFactory = _ => _site.Server.CreateHandler();
+                o.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+            }).Build();
+        await connection.StartAsync();
+        return connection;
     }
 
     public class Site : IAsyncLifetime
@@ -246,7 +316,7 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
         private readonly Dictionary<string, string> _tokens = new();
         public Microsoft.AspNetCore.TestHost.TestServer Server => _factory!.Server;
         public IServiceProvider Services => _factory!.Services;
-        public int AreaA, AreaB, DeviceA, DeviceB, TagA, TagB, AlarmA, AlarmB, WatchUserId;
+        public int AreaA, AreaB, DeviceA, DeviceB, TagA, TagB, AlarmA, AlarmB, WatchUserId, RevokeUserId;
 
         protected virtual void ConfigureServices(IServiceCollection services) { }
 
@@ -311,9 +381,11 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
             var opA = await CreateUserAsync(admin, "opA");
             var cfgA = await CreateUserAsync(admin, "cfgA");
             WatchUserId = await CreateUserAsync(admin, "watchA");
+            RevokeUserId = await CreateUserAsync(admin, "revokeA");
             await Ok(await admin.PutAsJsonAsync($"/api/users/{opA}/assignments", new { assignments = new[] { new { roleId = operate, areaId = AreaA } } }));
             await Ok(await admin.PutAsJsonAsync($"/api/users/{cfgA}/assignments", new { assignments = new[] { new { roleId = configure, areaId = AreaA } } }));
             await Ok(await admin.PutAsJsonAsync($"/api/users/{WatchUserId}/assignments", new { assignments = new[] { new { roleId = operate, areaId = AreaA } } }));
+            await Ok(await admin.PutAsJsonAsync($"/api/users/{RevokeUserId}/assignments", new { assignments = new[] { new { roleId = operate, areaId = AreaA } } }));
 
             var factory = Services.GetRequiredService<IDbContextFactory<RuntimeDbContext>>();
             await using var db = await factory.CreateDbContextAsync();

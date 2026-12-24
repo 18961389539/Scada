@@ -49,6 +49,25 @@ public sealed class ScadaSettings
     public string? OpcPkiRoot { get; set; }
     // 原始月库保留月数。按 UTC 月删除截止月之前的完整月库；运行时小于 1 时按 1 处理。
     public int HistoryRetentionMonths { get; set; } = 6;
+    // 历史分层与容量治理：已结束的原始月库在超过 HistoryArchiveAfterDays 天后打成压缩归档包并移出在线库；
+    // 归档库默认关闭（保持既有行为），启用后在线库只保留最近可查数据，更早数据按需从归档包只读解压查询。
+    public bool HistoryArchiveEnabled { get; set; }
+    // 空字符串 = {HistoryRoot}/_archive。可指向更便宜的存储卷。
+    public string HistoryArchiveRoot { get; set; } = "";
+    // 归档包粒度：Month = 整月一个包；Day = 按月拆成逐日独立包（按 UTC 日切分）。
+    public HistoryArchiveGranularity HistoryArchiveGranularity { get; set; } = HistoryArchiveGranularity.Month;
+    // 已结束月库超过该天数后才允许自动归档/移出在线库（当月与最近 N 天永不移动）。
+    public int HistoryArchiveAfterDays { get; set; } = 30;
+    // 归档包保留月数；0 = 永久保留（默认）。到期只清理归档包，不影响在线库。
+    public int HistoryArchiveRetentionMonths { get; set; }
+    // 归档库占用达到此 GB 时告警；0 关闭。
+    public double HistoryArchiveSizeWarnGb { get; set; }
+    // 清理前快照备份：删除任何历史数据前先把受影响库文件打包到归档根目录 cleanup-backups 下。
+    public bool HistoryCleanupBackupEnabled { get; set; } = true;
+    // 清理前快照保留份数（至少保留最近 N 份）。
+    public int HistoryCleanupBackupKeep { get; set; } = 3;
+    // 保留清理预演有效期（分钟）：超过后必须重新预演才能执行清理。
+    public int HistoryCleanupPreviewValidMinutes { get; set; } = 15;
     // 历史写入的 SQLite synchronous 级别。默认 NORMAL：进程崩溃最多丢最后一个未提交事务，
     // 主机掉电还可能回滚已提交但未 fsync 的事务；需要更强保证时改 Full。
     // 配置库/运行库固定 FULL（见 SqlitePragmaInterceptor），不受此设置影响。

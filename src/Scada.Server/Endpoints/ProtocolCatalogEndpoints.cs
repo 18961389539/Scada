@@ -22,7 +22,8 @@ public sealed record ProtocolFieldDto(
     string? Placeholder,
     string? HelpKey,
     string? Help,
-    bool Locked);
+    bool Locked,
+    string? Capability = null);
 
 public sealed record ProtocolCatalogItem(
     string Value,
@@ -37,10 +38,57 @@ public sealed record ProtocolCatalogItem(
     string? AddressHelpKey,
     string? NoticeKey);
 
+/// <summary>驱动能力矩阵：前端按此动态显示配置项，配置校验按此拒绝驱动不支持的功能。</summary>
+public sealed record DriverCapabilitiesDto(
+    bool SupportsBatchRead,
+    bool SupportsBatchWrite,
+    bool SupportsSubscription,
+    bool SupportsTimestamp,
+    bool SupportsQualityCode,
+    bool SupportsReconnect,
+    bool SupportsSimulation,
+    bool SupportsDiagnostics,
+    int MaxAddressRange,
+    int MaxBatchPoints,
+    int RecommendedScanPeriodMs,
+    int MaxReadRegisters,
+    int MaxReadBits,
+    int MaxReadBytes,
+    int MaxReadBlocks,
+    int MaxReadTags,
+    bool SupportsText,
+    bool SupportsImmediateRead,
+    int ReadBackDelayMs,
+    IReadOnlyList<string> SupportedPlatforms)
+{
+    public static DriverCapabilitiesDto From(DriverCapabilities capabilities) => new(
+        capabilities.SupportsBatchRead,
+        capabilities.SupportsBatchWrite,
+        capabilities.SupportsSubscription,
+        capabilities.SupportsTimestamp,
+        capabilities.SupportsQualityCode,
+        capabilities.SupportsReconnect,
+        capabilities.SupportsSimulation,
+        capabilities.SupportsDiagnostics,
+        capabilities.MaxAddressRange,
+        capabilities.MaxBatchPoints,
+        capabilities.RecommendedScanPeriodMs,
+        capabilities.MaxReadRegisters,
+        capabilities.MaxReadBits,
+        capabilities.MaxReadBytes,
+        capabilities.MaxReadBlocks,
+        capabilities.MaxReadTags,
+        capabilities.SupportsText,
+        capabilities.SupportsImmediateRead,
+        capabilities.ReadBackDelayMs,
+        capabilities.SupportedPlatforms);
+}
+
 /// <summary>
 /// 协议能力三级状态：<c>Configurable</c> 支持组态、<c>DriverInstalled</c> 已装驱动、
 /// <c>OnlineVerified</c> 已联机验证（至少一台非仿真设备经真实采集轮询成功）。
 /// 三级逐级收窄：可组态不代表有驱动（如未装 MMS 插件的 IEC 61850），有驱动也不代表现场联机验证过。
+/// <see cref="Capabilities"/> 是该协议当前有效驱动的能力矩阵（插件已加载取插件声明，否则取内置声明）。
 /// </summary>
 public sealed record ProtocolCapabilityItem(
     string Protocol,
@@ -52,7 +100,8 @@ public sealed record ProtocolCapabilityItem(
     bool OnlineVerified,
     int DeviceCount,
     int VerifiedDeviceCount,
-    long? LastVerifiedTs);
+    long? LastVerifiedTs,
+    DriverCapabilitiesDto Capabilities);
 
 public static class ProtocolCatalogEndpoints
 {
@@ -75,22 +124,47 @@ public static class ProtocolCatalogEndpoints
                 ICollectorControl collector,
                 CancellationToken cancellationToken) =>
             {
-                await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
-                var rows = await db.Devices.AsNoTracking()
-                    .Select(x => new { x.Id, x.Protocol, x.SimulationEnabled })
-                    .ToListAsync(cancellationToken);
-                var devices = rows.Select(x => (x.Id, x.Protocol, x.SimulationEnabled)).ToList();
-
-                var lastPollTs = new Dictionary<int, long>();
-                foreach (var status in collector.GetStatuses())
-                    lastPollTs[status.DeviceId] = lastPollTs.TryGetValue(status.DeviceId, out var ts) ? Math.Max(ts, status.LastPollTs) : status.LastPollTs;
-
-                var availability = http.RequestServices.GetService<IProtocolDriverAvailability>();
-                var registrations = (http.RequestServices.GetService<IDeviceDriverFactory>() as DeviceDriverFactory)?.Snapshot().Drivers;
-                return Results.Ok(BuildCapabilities(devices, lastPollTs, availability, registrations));
+                var items = await LoadCapabilitiesAsync(http, dbFactory, collector, cancellationToken);
+                return Results.Ok(items);
             })
             .RequireAuthorization(AccessPolicies.View)
-            .WithSummary("List protocol capability levels: configurable, driver installed, online verified");
+            .WithSummary("List protocol capability levels and driver capability matrix");
+
+        app.MapGet("/api/protocols/capabilities/{protocol}", async (
+                string protocol,
+                HttpContext http,
+                IDbContextFactory<ConfigDbContext> dbFactory,
+                ICollectorControl collector,
+                CancellationToken cancellationToken) =>
+            {
+                if (!Enum.TryParse<ProtocolType>(protocol, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                    return Results.NotFound();
+                var items = await LoadCapabilitiesAsync(http, dbFactory, collector, cancellationToken);
+                return Results.Ok(items.Single(x => x.Protocol == parsed.ToString()));
+            })
+            .RequireAuthorization(AccessPolicies.View)
+            .WithSummary("Get one protocol's capability level and driver capability matrix");
+    }
+
+    private static async Task<IReadOnlyList<ProtocolCapabilityItem>> LoadCapabilitiesAsync(
+        HttpContext http,
+        IDbContextFactory<ConfigDbContext> dbFactory,
+        ICollectorControl collector,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await db.Devices.AsNoTracking()
+            .Select(x => new { x.Id, x.Protocol, x.SimulationEnabled })
+            .ToListAsync(cancellationToken);
+        var devices = rows.Select(x => (x.Id, x.Protocol, x.SimulationEnabled)).ToList();
+
+        var lastPollTs = new Dictionary<int, long>();
+        foreach (var status in collector.GetStatuses())
+            lastPollTs[status.DeviceId] = lastPollTs.TryGetValue(status.DeviceId, out var ts) ? Math.Max(ts, status.LastPollTs) : status.LastPollTs;
+
+        var availability = http.RequestServices.GetService<IProtocolDriverAvailability>();
+        var registrations = (http.RequestServices.GetService<IDeviceDriverFactory>() as DeviceDriverFactory)?.Snapshot().Drivers;
+        return BuildCapabilities(devices, lastPollTs, availability, registrations);
     }
 
     public static IReadOnlyList<ProtocolCapabilityItem> BuildCapabilities(
@@ -111,6 +185,8 @@ public static class ProtocolCatalogEndpoints
             var realDevices = deviceList.Where(x => x.Protocol == protocol && !x.SimulationEnabled).ToList();
             var verified = realDevices.Where(x => lastPollTsByDevice.TryGetValue(x.Id, out var ts) && ts > 0).ToList();
             long? lastVerifiedTs = verified.Count == 0 ? null : verified.Max(x => lastPollTsByDevice[x.Id]);
+            // 能力矩阵以当前有效驱动的声明为准：插件已覆盖时取插件声明，否则取内置目录声明。
+            var capabilities = registration?.Capabilities ?? DriverCapabilityCatalog.For(protocol);
             result.Add(new ProtocolCapabilityItem(
                 protocol.ToString(),
                 configurable,
@@ -121,7 +197,8 @@ public static class ProtocolCatalogEndpoints
                 verified.Count > 0,
                 realDevices.Count,
                 verified.Count,
-                lastVerifiedTs));
+                lastVerifiedTs,
+                DriverCapabilitiesDto.From(capabilities)));
         }
         return result;
     }
@@ -156,5 +233,6 @@ public static class ProtocolCatalogEndpoints
         field.Placeholder,
         field.HelpKey,
         field.Help,
-        field.Locked);
+        field.Locked,
+        field.Capability);
 }

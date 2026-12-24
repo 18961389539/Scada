@@ -22,6 +22,7 @@ public sealed class SparePartConfiguration : IEntityTypeConfiguration<SparePart>
         entity.Property(x => x.Location).HasMaxLength(128).HasDefaultValue("");
         entity.Property(x => x.Supplier).HasMaxLength(128).HasDefaultValue("");
         entity.Property(x => x.Description).HasMaxLength(500).HasDefaultValue("");
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => x.Enabled);
     }
 }

@@ -10,10 +10,13 @@ namespace Scada.Collector;
 internal enum CollectorStage { Queue, Transport, Decode, ReadBack }
 
 // One tracker belongs to one worker generation. Snapshots never expose device credentials.
-internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, ReadPlan plan, int configVersion)
+internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, ReadPlan plan, int configVersion, Action<DeviceStateChange>? onStateChanged = null)
 {
     private const int StageWindow = 200;
     private readonly object _gate = new();
+    // 统一设备状态机（评审项 05）：本采集任务代次内的每次状态切换都产出一条完整记录。
+    private readonly DeviceStateTracker _stateTracker = new(!device.Enabled || tags.Count == 0 ? DeviceState.Disabled : DeviceState.Created,
+        device.Id, device.Name, "collector", onStateChanged);
     private readonly long _startedTs = device.Enabled && tags.Count > 0 ? ScadaTime.NowMs() : 0;
     private readonly Queue<CollectorDiagnosticEvent> _events = new();
     private readonly Queue<CollectorPollSample> _samples = new();
@@ -101,15 +104,15 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
 
     public void Connecting()
     {
-        lock (_gate) { _connectAttempts++; _operation = "Connecting"; _nextRetryTs = null; Event("Info", "Connecting", "开始连接"); }
+        lock (_gate) { _connectAttempts++; _operation = "Connecting"; _nextRetryTs = null; Event("Info", "Connecting", "开始连接"); RecordState(DeviceStateEvent.StartConnect, "connect_start", "开始连接"); }
     }
     public void Connected()
     {
-        lock (_gate) { _operation = "Idle"; Event("Info", "Connected", "连接已建立，等待读取确认"); }
+        lock (_gate) { _operation = "Idle"; Event("Info", "Connected", "连接已建立，等待读取确认"); RecordState(DeviceStateEvent.ConnectSucceeded, "connect_succeeded", "连接已建立，等待读取确认"); }
     }
     public void ConnectionFailed(string error, CollectorErrorKind kind, int retryMs)
     {
-        lock (_gate) { _connectFailures++; BreakLaneCycles(); Failure(error, kind, retryMs); Event("Error", "ConnectFailed", error); }
+        lock (_gate) { _connectFailures++; BreakLaneCycles(); Failure(error, kind, retryMs); Event("Error", "ConnectFailed", error); RecordState(DeviceStateEvent.ConnectFailed, "connect_failed", "连接失败", Trim(error), RetryAction(retryMs)); }
     }
     public void Polling()
     {
@@ -140,6 +143,8 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
             if (bad > 0) _degradedPolls++;
             if (intervalMs > 0) Lane(intervalMs).Success(ts, durationMs);
             Sample(new(ts, durationMs, true, good, bad, Trim(error), IntervalMs: intervalMs));
+            if (bad == 0) RecordState(DeviceStateEvent.PollSucceeded, "poll_ok", "采集成功，全部测点质量正常", Trim(error));
+            else RecordState(DeviceStateEvent.PollDegraded, "poll_degraded", $"连接正常，{bad} 个测点质量异常", Trim(error));
         }
     }
     public void PollFailed(double durationMs, string error, CollectorErrorKind kind, int retryMs, int intervalMs = 0)
@@ -152,6 +157,7 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
             Failure(error, kind, retryMs);
             Sample(new(ScadaTime.NowMs(), durationMs, false, 0, tags.Count, Trim(error), kind, intervalMs));
             Event("Error", "ReadFailed", error);
+            RecordState(DeviceStateEvent.PollFailed, "poll_failed", "采集读取失败", Trim(error), RetryAction(retryMs));
         }
     }
 
@@ -223,7 +229,11 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     }
     public void Reconnecting()
     {
-        lock (_gate) { BreakLaneCycles(); _state = "Waiting"; _error = null; _nextRetryTs = null; Event("Info", "Reconnecting", "执行手动重连"); }
+        lock (_gate)
+        {
+            BreakLaneCycles(); _state = "Waiting"; _error = null; _nextRetryTs = null; Event("Info", "Reconnecting", "执行手动重连");
+            RecordState(DeviceStateEvent.BeginRecovery, "manual_reconnect", "执行手动重连", null, "重新建立连接并等待首次采集确认", "operator");
+        }
     }
     public void CommandStarted(int tagId)
     {
@@ -253,7 +263,13 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     }
     public void Stopped(string? error = null)
     {
-        lock (_gate) { BreakLaneCycles(); _state = error is null ? "Stopped" : "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event(error is null ? "Info" : "Error", "WorkerStopped", error ?? "采集任务已停止"); }
+        lock (_gate)
+        {
+            BreakLaneCycles(); _state = error is null ? "Stopped" : "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null;
+            Event(error is null ? "Info" : "Error", "WorkerStopped", error ?? "采集任务已停止");
+            if (error is null) RecordState(DeviceStateEvent.Disable, "worker_stopped", "采集任务已停止");
+            else RecordState(DeviceStateEvent.Fault, "worker_stopped", "采集任务异常停止", Trim(error), "自动重启采集任务");
+        }
     }
 
     /// <summary>
@@ -262,13 +278,30 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
     /// </summary>
     public void StorageFaulted(string error)
     {
-        lock (_gate) { BreakLaneCycles(); _state = "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event("Error", "StorageFaulted", error); }
+        lock (_gate)
+        {
+            BreakLaneCycles(); _state = "Faulted"; _operation = "Idle"; _operationTagId = null; _error = Trim(error); _nextRetryTs = null; Event("Error", "StorageFaulted", error);
+            RecordState(DeviceStateEvent.Fault, "storage_fault", "采集日志写入失败，采集暂停", Trim(error), "每 5 秒自动重试写入采集日志");
+        }
     }
 
     public void StorageRecovered()
     {
-        lock (_gate) { _error = null; Event("Info", "StorageRecovered", "采集日志已恢复，继续发布数据"); }
+        lock (_gate)
+        {
+            _error = null; Event("Info", "StorageRecovered", "采集日志已恢复，继续发布数据");
+            RecordState(DeviceStateEvent.Recover, "storage_recovered", "采集日志已恢复，继续发布数据", null, "等待下一次采集确认");
+        }
     }
+
+    /// <summary>统一状态机当前状态与最近一次变更，状态上报时原样带给 /api/health 与设备列表。</summary>
+    public DeviceState CurrentState => _stateTracker.State;
+    public DeviceStateChange? LastStateChange => _stateTracker.LastChange;
+
+    private void RecordState(DeviceStateEvent evt, string trigger, string reason, string? error = null, string? recoveryAction = null, string? @operator = null) =>
+        _stateTracker.Apply(evt, trigger, reason, error, recoveryAction, @operator, ScadaTime.NowMs());
+
+    private static string RetryAction(int retryMs) => retryMs > 0 ? $"自动重连（{retryMs} ms 后）" : "自动重连";
 
     public CollectorDeviceDiagnostics Snapshot(int pendingCommands, bool configurationPending)
     {
@@ -313,11 +346,14 @@ internal sealed class DeviceDiagnostics(Device device, IReadOnlyList<Tag> tags, 
                 .Select(x => x.Snapshot(Math.Max(1, _throttleFactor))).ToList();
             var adaptive = new CollectorAdaptiveState(
                 Math.Max(1, _throttleFactor), Math.Max(1, _throttleFactor) > 1, _adaptiveReason, _reconnectBackoffMs, _nextConnectTs);
+            var stateChange = _stateTracker.LastChange;
             return new(device.Id, device.Name, device.Protocol.ToString(), Connection(device), _state, _operation, _operationTagId, _error,
                 device.Enabled, configurationPending, configVersion, now, _startedTs, device.PollIntervalMs, device.TimeoutMs, staleAfter, pendingCommands,
                 tags.Count, quality, metrics, groups, points, _events.Reverse().ToArray(), _samples.Reverse().ToArray(),
                 CurrentErrorCause: _error is null ? DeviceErrorCause.None : DeviceErrorClassifier.Classify(_error),
-                ScanLanes: laneStats, Adaptive: adaptive);
+                ScanLanes: laneStats, Adaptive: adaptive,
+                DeviceState: _stateTracker.State, StateReason: stateChange?.Reason, StateChangedTs: stateChange?.OccurredTs,
+                RecoveryAction: stateChange?.RecoveryAction, Operator: stateChange?.Operator);
         }
     }
     private void Failure(string error, CollectorErrorKind kind, int retryMs)

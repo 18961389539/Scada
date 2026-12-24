@@ -1,9 +1,11 @@
 namespace Scada.Core.Models;
 
 /// <summary>
-/// 驱动声明的能力与限制：读取上限、文本能力、即时读取、回读延迟和支持平台。
+/// 驱动声明的能力与限制：批量读写、订阅、时间戳、质量码、重连、模拟、诊断、
+/// 地址/批量规模上限、推荐扫描周期，以及读取上限、文本能力、即时读取、回读延迟和支持平台。
 /// 内置驱动在 <see cref="Scada.Core.Protocols.DriverCapabilityCatalog"/> 声明，
 /// 外部插件在 <see cref="Scada.Core.Interfaces.IDeviceDriverProvider.Capabilities"/> 声明。
+/// 前端按同一份声明动态显示配置项，配置校验也以此为唯一依据。
 /// </summary>
 public sealed record DriverCapabilities
 {
@@ -33,6 +35,39 @@ public sealed record DriverCapabilities
     /// 读取计划也不会做跨地址空洞的合并优化，避免把“驱动不认读块”的协议误合并成一次读不到全部测点。
     /// </summary>
     public bool SupportsBatchRead { get; init; }
+
+    /// <summary>
+    /// 是否支持一次事务批量写入多个测点。当前驱动写入接口按单测点下发，内置协议统一声明为 false；
+    /// 插件声明 true 前必须确保命令链路真正按批下发。
+    /// </summary>
+    public bool SupportsBatchWrite { get; init; }
+
+    /// <summary>是否支持订阅/主动上报（设备或数据源主动推送，而非纯轮询）。</summary>
+    public bool SupportsSubscription { get; init; }
+
+    /// <summary>是否解析并透传设备源时间戳（<c>TagValue.SourceTs</c>）。</summary>
+    public bool SupportsTimestamp { get; init; }
+
+    /// <summary>是否解析设备质量码/状态字（可区分 Good/Uncertain/Bad，而非仅按通信成败判定）。</summary>
+    public bool SupportsQualityCode { get; init; }
+
+    /// <summary>是否支持断线后自动重连（采集循环按退避重建连接，所有内置驱动均由此路径恢复）。</summary>
+    public bool SupportsReconnect { get; init; } = true;
+
+    /// <summary>是否支持模拟运行（不连接现场，由仿真运行时产生数据）。</summary>
+    public bool SupportsSimulation { get; init; } = true;
+
+    /// <summary>是否支持采集诊断（阶段耗时、事件与当前值快照）。</summary>
+    public bool SupportsDiagnostics { get; init; } = true;
+
+    /// <summary>最大可寻址地址（含）；0 表示文本地址或不限。</summary>
+    public int MaxAddressRange { get; init; }
+
+    /// <summary>单次批量事务的最大测点数（读写合并上限）；0 表示不适用。</summary>
+    public int MaxBatchPoints { get; init; } = 256;
+
+    /// <summary>推荐扫描周期（毫秒）：新设备默认采集周期与界面提示都以它为准。</summary>
+    public int RecommendedScanPeriodMs { get; init; } = 1000;
 
     /// <summary>单次读取（含即时读取）最大测点数。</summary>
     public int MaxReadTags { get; init; } = 256;

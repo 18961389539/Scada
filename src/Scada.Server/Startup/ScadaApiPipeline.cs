@@ -32,6 +32,13 @@ internal static class ScadaApiPipeline
         app.UseMiddleware<Scada.Server.Middleware.SecurityHeaders>();
         // API 版本：/api 请求统一声明/校验 X-Scada-Api-Version，不支持的版本返回统一 ProblemDetails。
         app.UseMiddleware<Scada.Server.Middleware.ApiVersionMiddleware>();
+        // 写请求允许重复读取请求体：Idempotency-Key 需要按请求内容生成指纹并持久化，模型绑定后仍可回放。
+        app.Use(async (context, next) =>
+        {
+            if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+                context.Request.EnableBuffering();
+            await next();
+        });
         // 压缩必须在本地化外层：本地化要读取明文 JSON 再翻译，翻译后的结果再交给压缩。
         app.UseResponseCompression();
         // 英文界面：翻译 /api 响应中的提示文字（异常处理产生的提示也会被翻译）。
@@ -108,7 +115,7 @@ internal static class ScadaApiPipeline
             await next();
             if (context.Response.StatusCode == StatusCodes.Status404NotFound && !context.Response.HasStarted
                 && context.GetEndpoint() is null && context.Request.Path.StartsWithSegments("/api"))
-                await context.Response.WriteAsJsonAsync(new { message = $"接口不存在：{context.Request.Path}" });
+                await ApiProblem.FromStatus(404, $"接口不存在：{context.Request.Path}").ExecuteAsync(context);
         });
         app.UseScadaMcp();
         app.MapScadaMcp();

@@ -68,6 +68,13 @@ public static class ScadaSettingsValidation
         Long(nameof(settings.HistorySpoolWarnBytes), settings.HistorySpoolWarnBytes, 0, long.MaxValue, "暂存告警阈值不能为负");
         Int(nameof(settings.Agg5MinRetentionDays), settings.Agg5MinRetentionDays, 0, 36_500, "5 分钟聚合保留天数须在 0～36500 之间");
         Int(nameof(settings.AggHourRetentionDays), settings.AggHourRetentionDays, 0, 36_500, "小时聚合保留天数须在 0～36500 之间");
+        Int(nameof(settings.HistoryArchiveAfterDays), settings.HistoryArchiveAfterDays, 1, 3650, "归档起始天数须在 1～3650 之间");
+        Int(nameof(settings.HistoryArchiveRetentionMonths), settings.HistoryArchiveRetentionMonths, 0, 1200, "归档保留月数须在 0～1200 之间（0 表示永久保留）");
+        Double(nameof(settings.HistoryArchiveSizeWarnGb), settings.HistoryArchiveSizeWarnGb, 0, 1_000_000, "归档库容量告警阈值不能为负");
+        Int(nameof(settings.HistoryCleanupBackupKeep), settings.HistoryCleanupBackupKeep, 1, 100, "清理前快照至少保留 1 份且不超过 100 份");
+        Int(nameof(settings.HistoryCleanupPreviewValidMinutes), settings.HistoryCleanupPreviewValidMinutes, 1, 1440, "清理预演有效期须在 1～1440 分钟之间");
+        if (!string.IsNullOrWhiteSpace(settings.HistoryArchiveRoot) && settings.HistoryArchiveRoot.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            Fail("settings.HistoryArchiveRoot", nameof(settings.HistoryArchiveRoot), "归档根目录包含无效路径字符");
         Double(nameof(settings.HistoryCapacityWarnDays), settings.HistoryCapacityWarnDays, 0, 3650, "容量预警天数须在 0～3650 之间");
         Double(nameof(settings.HistoryCapacityCriticalDays), settings.HistoryCapacityCriticalDays, 0, 3650, "容量严重告警天数须在 0～3650 之间");
         Int(nameof(settings.CapacitySampleIntervalSeconds), settings.CapacitySampleIntervalSeconds, 10, 86_400, "容量采样周期须在 10～86400 秒之间");

@@ -195,6 +195,10 @@ public static partial class AiFaultDiagnosis
         {
             seriesList = await history.QueryRawExactAsync(candidateIds, from, to, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception)
         {
             b.Gap("history_query_unavailable", "读取历史原始采样失败，本次无法计算参数相关性");

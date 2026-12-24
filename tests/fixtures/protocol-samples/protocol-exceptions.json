@@ -1,0 +1,409 @@
+{
+  "family": "protocol-faults",
+  "note": "协议异常固定样本：全部为合成数据。kind 对应验收要求中的 11 类异常场景，expect.category 区分 protocol/communication/data_quality。",
+  "samples": [
+    {
+      "id": "exc-modbus-rtu-crc",
+      "protocol": "ModbusRtu",
+      "kind": "crcError",
+      "description": "RTU 响应末字节 CRC 被翻转，CRC16 校验失败。",
+      "response": "01 03 02 30 39 6C 57",
+      "direction": "Response",
+      "expectErrorContains": "CRC",
+      "expect": { "category": "Protocol", "code": "CrcMismatch" }
+    },
+    {
+      "id": "exc-modbus-ascii-lrc",
+      "protocol": "ModbusAscii",
+      "kind": "crcError",
+      "description": "ASCII 响应 LRC 应为 0x91，样本写成 0x90。",
+      "responseText": ":010302303990\r\n",
+      "direction": "Response",
+      "expectErrorContains": "LRC",
+      "expect": { "category": "Protocol", "code": "LrcMismatch" }
+    },
+    {
+      "id": "exc-dnp3-crc",
+      "protocol": "Dnp3",
+      "kind": "crcError",
+      "description": "DNP3 链路帧首个数据块被翻转一位，块 CRC 校验失败。",
+      "frame": "05 64 26 44 01 00 03 00 45 AB 3F C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+      "expectErrorContains": "校验",
+      "expect": { "category": "Protocol", "code": "CrcMismatch" }
+    },
+    {
+      "id": "exc-iec104-sticky-two-frames",
+      "protocol": "Iec104",
+      "kind": "sticky",
+      "description": "U 帧（6 字节）与 I 帧（16 字节）粘在同一个缓冲区，应连续扫描出两帧。",
+      "framesHex": "68 04 07 00 00 00 68 0E 00 00 00 00 01 01 03 00 07 00 E9 03 00 01",
+      "expect": { "frames": 2 }
+    },
+    {
+      "id": "exc-iec104-split-frame",
+      "protocol": "Iec104",
+      "kind": "split",
+      "description": "16 字节 I 帧按每片 3 字节到达，前 5 片应返回 NeedMore，最后一片才 Ready。",
+      "frame": "68 0E 00 00 00 00 01 01 03 00 07 00 E9 03 00 01",
+      "chunkSize": 3,
+      "expect": { "frameLength": 16 }
+    },
+    {
+      "id": "exc-dnp3-sticky-two-frames",
+      "protocol": "Dnp3",
+      "kind": "sticky",
+      "description": "两个完整 DNP3 链路帧粘在一起，连续 TryReadLink 应解析出两帧且缓冲区清空。",
+      "framesHex": "05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9 05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+      "expect": { "frames": 2 }
+    },
+    {
+      "id": "exc-dnp3-split-frame",
+      "protocol": "Dnp3",
+      "kind": "split",
+      "description": "49 字节 DNP3 链路帧按每片 7 字节到达，前 6 片 NeedMore，最后一片 Ready。",
+      "frame": "05 64 26 44 01 00 03 00 45 AB C0 C5 81 00 00 01 02 17 01 03 81 1E 01 17 01 0A 74 9E 01 2A 00 00 00 02 02 17 01 07 81 D2 87 00 93 A2 C8 11 01 A1 C9",
+      "chunkSize": 7,
+      "expect": { "frameLength": 49 }
+    },
+    {
+      "id": "exc-modbus-tcp-sticky-two-requests",
+      "protocol": "ModbusTcp",
+      "kind": "sticky",
+      "description": "两个 12 字节 Modbus TCP 请求粘包，ScanTcp 应依次返回两帧。",
+      "framesHex": "0001 0000 0006 01 03 00 64 00 02 0002 0000 0006 01 03 00 C8 00 02",
+      "expect": { "frames": 2 }
+    },
+    {
+      "id": "exc-modbus-tcp-split-frame",
+      "protocol": "ModbusTcp",
+      "kind": "split",
+      "description": "12 字节 Modbus TCP 请求按每片 4 字节到达，前两片 NeedMore，最后一片 Ready。",
+      "frame": "0001 0000 0006 01 03 00 64 00 02",
+      "chunkSize": 4,
+      "expect": { "frameLength": 12 }
+    },
+    {
+      "id": "exc-iec104-empty-frame",
+      "protocol": "Iec104",
+      "kind": "empty",
+      "description": "IEC104 空报文：Decode 抛协议错误 EmptyFrame，Scan 返回 NeedMore 不崩溃。",
+      "expectErrorContains": "空",
+      "expect": { "category": "Protocol", "code": "EmptyFrame" }
+    },
+    {
+      "id": "exc-modbus-tcp-empty-frame",
+      "protocol": "ModbusTcp",
+      "kind": "empty",
+      "description": "Modbus TCP 空报文。",
+      "expectErrorContains": "空",
+      "expect": { "category": "Protocol", "code": "EmptyFrame" }
+    },
+    {
+      "id": "exc-modbus-rtu-empty-frame",
+      "protocol": "ModbusRtu",
+      "kind": "empty",
+      "description": "Modbus RTU 空报文。",
+      "expectErrorContains": "空",
+      "expect": { "category": "Protocol", "code": "EmptyFrame" }
+    },
+    {
+      "id": "exc-modbus-ascii-empty-frame",
+      "protocol": "ModbusAscii",
+      "kind": "empty",
+      "description": "Modbus ASCII 空报文。",
+      "expectErrorContains": "空",
+      "expect": { "category": "Protocol", "code": "EmptyFrame" }
+    },
+    {
+      "id": "exc-dnp3-empty-application",
+      "protocol": "Dnp3",
+      "kind": "empty",
+      "description": "DNP3 空应用层报文：TryParseApplicationDetailed 返回 EmptyFrame；空链路缓冲返回 NeedMore。",
+      "expectErrorContains": "空",
+      "expect": { "category": "Protocol", "code": "EmptyFrame" }
+    },
+    {
+      "id": "exc-s7-empty-block",
+      "protocol": "S7",
+      "kind": "empty",
+      "description": "S7 空字符串块：解码返回空串而不是越界异常。",
+      "expect": { "decoded": "" }
+    },
+    {
+      "id": "exc-iec104-length-mismatch",
+      "protocol": "Iec104",
+      "kind": "lengthError",
+      "description": "IEC104 长度字段 0x0E 声称 16 字节，实际只给 6 字节。",
+      "frame": "68 0E 00 00 00 00",
+      "expectErrorContains": "不符",
+      "expect": { "category": "Protocol", "code": "LengthMismatch" }
+    },
+    {
+      "id": "exc-modbus-tcp-mbap-length-mismatch",
+      "protocol": "ModbusTcp",
+      "kind": "lengthError",
+      "description": "Modbus TCP MBAP 长度字段为 5，推导总长 11，实际 12 字节。",
+      "frame": "0001 0000 0005 01 03 00 64 00 02",
+      "direction": "Request",
+      "expectErrorContains": "长度",
+      "expect": { "category": "Protocol", "code": "LengthMismatch" }
+    },
+    {
+      "id": "exc-modbus-tcp-byte-count-mismatch",
+      "protocol": "ModbusTcp",
+      "kind": "lengthError",
+      "description": "Modbus TCP 读寄存器响应声明字节数 6，实际只有 4 字节数据。",
+      "response": "0001 0000 0007 01 03 06 00 00 42 CF",
+      "direction": "Response",
+      "expectErrorContains": "长度",
+      "expect": { "category": "Protocol", "code": "LengthMismatch" }
+    },
+    {
+      "id": "exc-dnp3-length-too-short",
+      "protocol": "Dnp3",
+      "kind": "lengthError",
+      "description": "DNP3 链路长度字段为 2，小于最小合法值 5。",
+      "frame": "05 64 02 44 01 00 03 00 00 00",
+      "expectErrorContains": "长度",
+      "expect": { "category": "Protocol", "code": "LengthMismatch" }
+    },
+    {
+      "id": "exc-modbus-tcp-address-out-of-range",
+      "protocol": "ModbusTcp",
+      "kind": "addressOutOfRange",
+      "description": "Modbus TCP 读保持寄存器起始地址 0xFFFF、数量 2，越过 65535 地址空间。",
+      "request": "000A 0000 0006 01 03 FF FF 00 02",
+      "direction": "Request",
+      "expectErrorContains": "地址",
+      "expect": { "category": "Protocol", "code": "AddressOutOfRange" }
+    },
+    {
+      "id": "exc-register-offset-out-of-range",
+      "protocol": "RegisterValue",
+      "kind": "addressOutOfRange",
+      "description": "寄存器偏移为 int.MaxValue，乘 2 后不得溢出成负数绕过长度检查，应报地址越界。",
+      "block": "0000 42CF",
+      "type": "Float",
+      "byteOrder": "ABCD",
+      "registerOffset": 2147483647,
+      "expectErrorContains": "不足",
+      "expect": { "category": "Protocol", "code": "AddressOutOfRange" }
+    },
+    {
+      "id": "exc-iec104-ioa-out-of-range",
+      "protocol": "Iec104",
+      "kind": "addressOutOfRange",
+      "description": "IEC104 编码信息对象地址 0x1000000 超出 24 位上限。",
+      "typeId": 1,
+      "ioa": 16777216,
+      "commonAddress": 7,
+      "expectErrorContains": "地址",
+      "expect": { "category": "Protocol", "code": "AddressOutOfRange" }
+    },
+    {
+      "id": "exc-modbus-tcp-illegal-function",
+      "protocol": "ModbusTcp",
+      "kind": "illegalFunction",
+      "description": "Modbus TCP 请求功能码 0x42 不在支持列表内。",
+      "request": "0001 0000 0006 01 42 00 00 00 01",
+      "direction": "Request",
+      "expectErrorContains": "功能码",
+      "expect": { "category": "Protocol", "code": "IllegalFunction" }
+    },
+    {
+      "id": "exc-modbus-tcp-illegal-exception-code",
+      "protocol": "ModbusTcp",
+      "kind": "illegalFunction",
+      "description": "Modbus TCP 异常响应 0x83 的异常码为 0，不是合法异常码 1～11。",
+      "response": "0002 0000 0003 01 83 00",
+      "direction": "Response",
+      "expectErrorContains": "异常码",
+      "expect": { "category": "Protocol", "code": "IllegalExceptionCode" }
+    },
+    {
+      "id": "exc-dnp3-illegal-function",
+      "protocol": "Dnp3",
+      "kind": "illegalFunction",
+      "description": "DNP3 应用层功能码 0x55 既不是响应也不是非请求响应。",
+      "application": "C1 55 00 00",
+      "expectErrorContains": "功能码",
+      "expect": { "category": "Protocol", "code": "IllegalFunction" }
+    },
+    {
+      "id": "exc-iec104-unknown-type",
+      "protocol": "Iec104",
+      "kind": "illegalFunction",
+      "description": "IEC104 未知类型标识 0xFF：解析器返回 Unsupported 标记而不崩溃。",
+      "frame": "68 0E 00 00 00 00 FF 01 03 00 07 00 E9 03 00 01",
+      "expect": { "unsupported": true }
+    },
+    {
+      "id": "exc-register-invalid-byte-order",
+      "protocol": "RegisterValue",
+      "kind": "byteOrder",
+      "description": "测点配置了未定义的字节序枚举值 99，不能静默按 ABCD 解码。",
+      "block": "42 CE 00 00",
+      "type": "Float",
+      "byteOrderValue": 99,
+      "expectErrorContains": "字节序",
+      "expect": { "category": "Protocol", "code": "InvalidByteOrder" }
+    },
+    {
+      "id": "exc-register-float-nan",
+      "protocol": "RegisterValue",
+      "kind": "extremeValue",
+      "description": "寄存器 Float 线序 0x7FC00000 解码为 NaN：解析不崩溃，归数据质量错误。",
+      "block": "7F C0 00 00",
+      "type": "Float",
+      "byteOrder": "ABCD",
+      "expect": { "category": "DataQuality", "code": "NonFiniteValue", "nonFinite": true }
+    },
+    {
+      "id": "exc-register-float-pos-inf",
+      "protocol": "RegisterValue",
+      "kind": "extremeValue",
+      "description": "寄存器 Float 线序 0x7F800000 解码为 +Infinity：归数据质量错误。",
+      "block": "7F 80 00 00",
+      "type": "Float",
+      "byteOrder": "ABCD",
+      "expect": { "category": "DataQuality", "code": "NonFiniteValue", "nonFinite": true }
+    },
+    {
+      "id": "exc-register-float-neg-inf",
+      "protocol": "RegisterValue",
+      "kind": "extremeValue",
+      "description": "寄存器 Float 线序 0xFF800000 解码为 -Infinity：归数据质量错误。",
+      "block": "FF 80 00 00",
+      "type": "Float",
+      "byteOrder": "ABCD",
+      "expect": { "category": "DataQuality", "code": "NonFiniteValue", "nonFinite": true }
+    },
+    {
+      "id": "exc-register-int16-min",
+      "protocol": "RegisterValue",
+      "kind": "extremeValue",
+      "description": "Int16 最小值 -32768 是合法值，解析结果必须保持精确。",
+      "block": "80 00",
+      "type": "Int16",
+      "byteOrder": "ABCD",
+      "expect": { "value": -32768 }
+    },
+    {
+      "id": "exc-register-uint32-max",
+      "protocol": "RegisterValue",
+      "kind": "extremeValue",
+      "description": "UInt32 最大值 4294967295 是合法值，解析结果必须保持精确。",
+      "block": "FF FF FF FF",
+      "type": "UInt32",
+      "byteOrder": "ABCD",
+      "expect": { "value": 4294967295 }
+    },
+    {
+      "id": "exc-dnp3-timestamp-all-ff",
+      "protocol": "Dnp3",
+      "kind": "extremeValue",
+      "description": "DNP3 g2v2 带 48 位时标全 0xFF：DecodeTime 返回 null 而不是 DateTime 溢出异常，归数据质量错误。",
+      "application": "C1 81 00 00 02 02 17 01 01 81 FF FF FF FF FF FF",
+      "expect": { "category": "DataQuality", "code": "InvalidTimestamp", "sourceTsNull": true }
+    },
+    {
+      "id": "exc-iec104-cp56-invalid",
+      "protocol": "Iec104",
+      "kind": "extremeValue",
+      "description": "IEC104 CP56Time2a 七个字节全 0xFF（月份/日期非法）：Cp56Ms 返回 null。",
+      "timeHex": "FF FF FF FF FF FF FF",
+      "expect": { "category": "DataQuality", "code": "InvalidTimestamp" }
+    },
+    {
+      "id": "exc-s7-declared-length-overflow",
+      "protocol": "S7",
+      "kind": "extremeValue",
+      "description": "S7 STRING 声明最大长度 255、实际长度 5，块内只有 5 字节：截断到可用字节解码 ABCDE。",
+      "block": "FF 05 41 42 43 44 45",
+      "expect": { "decoded": "ABCDE" }
+    },
+    {
+      "id": "exc-modbus-duplicate-response",
+      "protocol": "ModbusTcp",
+      "kind": "duplicateResponse",
+      "description": "事务 7 已完成后再次收到同一事务号响应，应判定为重复响应（通信错误）。",
+      "transactionId": 7,
+      "timeoutMs": 500,
+      "events": [
+        { "action": "track", "atMs": 1000 },
+        { "action": "accept", "atMs": 1050 },
+        { "action": "accept", "atMs": 1060 }
+      ],
+      "expect": { "category": "Communication", "code": "DuplicateResponse", "disposition": "Duplicate" }
+    },
+    {
+      "id": "exc-modbus-late-response",
+      "protocol": "ModbusTcp",
+      "kind": "lateResponse",
+      "description": "事务 8 在 1000ms 发出、1600ms 才收到响应，超过 500ms 超时：应判定为迟到响应（通信错误）。",
+      "transactionId": 8,
+      "timeoutMs": 500,
+      "events": [
+        { "action": "track", "atMs": 1000 },
+        { "action": "accept", "atMs": 1600 }
+      ],
+      "expect": { "category": "Communication", "code": "LateResponse", "disposition": "Late" }
+    },
+    {
+      "id": "exc-modbus-expired-response",
+      "protocol": "ModbusTcp",
+      "kind": "lateResponse",
+      "description": "事务 9 超时被 Expire 标记后响应才到：Err 为 Timeout，到达时判定 LateResponse（通信错误）。",
+      "transactionId": 9,
+      "timeoutMs": 500,
+      "events": [
+        { "action": "track", "atMs": 1000 },
+        { "action": "expire", "atMs": 1600 },
+        { "action": "accept", "atMs": 1700 }
+      ],
+      "expect": { "category": "Communication", "code": "LateResponse", "disposition": "Late" }
+    },
+    {
+      "id": "exc-modbus-tcp-oversized",
+      "protocol": "ModbusTcp",
+      "kind": "oversized",
+      "description": "合法 Modbus TCP 请求补齐到 261 字节，超过 260 字节 ADU 上限。",
+      "request": "0001 0000 0006 01 03 00 64 00 02",
+      "direction": "Request",
+      "padToLength": 261,
+      "expectErrorContains": "超过上限",
+      "expect": { "category": "Protocol", "code": "OversizedFrame" }
+    },
+    {
+      "id": "exc-modbus-rtu-oversized",
+      "protocol": "ModbusRtu",
+      "kind": "oversized",
+      "description": "合法 Modbus RTU 响应补齐到 257 字节，超过 256 字节 ADU 上限。",
+      "response": "01 03 02 30 39 6C 56",
+      "direction": "Response",
+      "padToLength": 257,
+      "expectErrorContains": "超过上限",
+      "expect": { "category": "Protocol", "code": "OversizedFrame" }
+    },
+    {
+      "id": "exc-iec104-oversized",
+      "protocol": "Iec104",
+      "kind": "oversized",
+      "description": "IEC104 APDU 补齐到 257 字节，超过 255 字节 APDU 上限。",
+      "frame": "68 FF",
+      "padToLength": 257,
+      "expectErrorContains": "上限",
+      "expect": { "category": "Protocol", "code": "OversizedFrame" }
+    },
+    {
+      "id": "exc-dnp3-application-oversized",
+      "protocol": "Dnp3",
+      "kind": "oversized",
+      "description": "DNP3 应用层补齐到 250 字节，超过 249 字节上限。",
+      "application": "C1 81 00 00",
+      "padToLength": 250,
+      "expectErrorContains": "超过上限",
+      "expect": { "category": "Protocol", "code": "OversizedFrame" }
+    }
+  ]
+}

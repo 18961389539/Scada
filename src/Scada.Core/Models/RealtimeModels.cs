@@ -72,7 +72,13 @@ public sealed record CollectorDeviceStatus(
     DeviceErrorCause ErrorCause = DeviceErrorCause.None,
     double ActualCycleMs = 0,
     long TimeoutCount = 0,
-    int ThrottleFactor = 1);
+    int ThrottleFactor = 1,
+    // 统一设备状态（评审项 05）：所有页面只看这一个字段；为 null 时按 online/error 归并（兼容旧快照）。
+    DeviceState? State = null,
+    string? StateReason = null,
+    long? StateChangedTs = null,
+    string? RecoveryAction = null,
+    string? Operator = null);
 
 public static class ScadaTime
 {

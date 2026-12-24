@@ -188,7 +188,8 @@ public sealed partial class GatewayCenterService
                 && DeviceAcquisitionRules.ExtraPaths(raw).Any(path => path.GatewayId == gatewayId);
             var status = statuses.GetValueOrDefault(x.Id);
             return new GatewayManagedDevice(x.Id, x.Name, x.Protocol, x.Enabled, counts.GetValueOrDefault(x.Id),
-                x.Enabled && status?.Online == true, x.Enabled ? status?.Error : null, status?.LastPollTs ?? 0, standby);
+                x.Enabled && status?.Online == true, x.Enabled ? status?.Error : null, status?.LastPollTs ?? 0, standby,
+                x.Enabled ? status?.State : DeviceState.Disabled, x.Enabled ? status?.StateReason : "设备已停用");
         }).ToArray();
     }
 }

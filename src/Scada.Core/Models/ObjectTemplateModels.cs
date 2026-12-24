@@ -313,6 +313,36 @@ public static class ConfigurationValidator
     public static string? Device(Device device, Scada.Core.Options.ScadaSettings? settings = null, Scada.Core.Interfaces.IProtocolDriverAvailability? drivers = null) =>
         DeviceIssues(device, settings, drivers).FirstMessage();
 
+    /// <summary>协议参数中依赖驱动能力的开关：订阅类与时间戳类字段在驱动未声明对应能力时拒绝开启。</summary>
+    private static readonly (string Key, string Capability, string Label)[] CapabilityOptions =
+    [
+        ("useCov", "subscription", "COV 订阅"),
+        ("useReports", "subscription", "报告订阅"),
+        ("deviceTimeUtc", "timestamp", "设备时间戳"),
+        ("timestampsUtc", "timestamp", "时间戳解析")
+    ];
+
+    private static string? CapabilityOptionError(DriverCapabilities capabilities, string optionsJson)
+    {
+        if (string.IsNullOrWhiteSpace(optionsJson)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(optionsJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            foreach (var (key, capability, label) in CapabilityOptions)
+            {
+                if (!document.RootElement.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.True) continue;
+                if (capability == "subscription" && !capabilities.SupportsSubscription) return $"当前驱动不支持{label}（{key}）";
+                if (capability == "timestamp" && !capabilities.SupportsTimestamp) return $"当前驱动不支持{label}（{key}）";
+            }
+        }
+        catch (JsonException)
+        {
+            // JSON 格式错误由协议规格校验统一报告。
+        }
+        return null;
+    }
+
     public static IReadOnlyList<ValidationIssue> DeviceIssues(Device device, Scada.Core.Options.ScadaSettings? settings = null,
         Scada.Core.Interfaces.IProtocolDriverAvailability? drivers = null)
     {
@@ -326,6 +356,9 @@ public static class ConfigurationValidator
         // 仿真设备不连接现场，协议连接参数可以留待切回真实设备时再补；仿真参数本身仍要校验。
         if (Scada.Core.Simulation.SimulationOptions.Validate(device) is string simulation)
             issues.Add(Issue("device.simulation", nameof(device.SimulationOptions), simulation));
+        var capabilities = drivers?.Capabilities(device.Protocol) ?? Scada.Core.Protocols.DriverCapabilityCatalog.For(device.Protocol);
+        if (device.SimulationEnabled && !capabilities.SupportsSimulation)
+            issues.Add(Issue("device.simulation.unsupported", nameof(Device.SimulationEnabled), "当前驱动不支持模拟运行"));
         if (device.ChannelId is int channelId)
         {
             if (channelId <= 0)
@@ -357,6 +390,8 @@ public static class ConfigurationValidator
                 : spec.ValidateDevice(device);
             if (protocolError is not null)
                 issues.Add(Issue($"device.protocol.{device.Protocol}", nameof(device.ProtocolOptions), protocolError));
+            if (CapabilityOptionError(capabilities, device.ProtocolOptions) is string capabilityError)
+                issues.Add(Issue("device.protocol.capability", nameof(Device.ProtocolOptions), capabilityError));
             return issues;
         }
         if (device.ProtocolOptions.Length > 0)

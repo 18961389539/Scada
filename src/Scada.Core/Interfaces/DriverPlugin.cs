@@ -60,7 +60,7 @@ public interface IDeviceDriverProvider
 
     string Version { get; }
 
-    /// <summary>驱动能力声明（读取上限、文本能力、即时读取、回读延迟、支持平台）。未声明时按保守默认处理。</summary>
+    /// <summary>驱动能力声明（批量读写、订阅、时间戳、质量码、重连、模拟、诊断、地址/批量上限、推荐扫描周期，以及读取上限、文本能力、即时读取、回读延迟、支持平台）。未声明时按保守默认处理。</summary>
     DriverCapabilities Capabilities => DriverCapabilities.Default;
 
     /// <summary>每次为设备创建驱动时调用；实现必须返回新实例，不得缓存复用。</summary>

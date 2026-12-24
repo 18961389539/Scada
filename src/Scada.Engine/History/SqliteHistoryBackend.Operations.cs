@@ -15,12 +15,21 @@ public partial class SqliteHistoryBackend
 
     private static readonly Regex HistoryShard = new(@"^(raw_\d{6}|agg_\d{4})\.db$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    public static HistoryStoreUsage MeasureUsage(string historyRoot)
+    public static HistoryStoreUsage MeasureUsage(string historyRoot) =>
+        MeasureUsage(historyRoot, Path.Combine(historyRoot, "_archive"));
+
+    /// <summary>
+    /// 统计在线历史库占用；归档根目录（默认 {HistoryRoot}/_archive，也可指向独立卷）单列为 ArchiveBytes，
+    /// 不混入 OtherBytes，避免归档被重复计费或漏计。
+    /// </summary>
+    public static HistoryStoreUsage MeasureUsage(string historyRoot, string? archiveRoot)
     {
         long raw = 0, aggregate = 0, journal = 0, other = 0;
         var rawFiles = 0;
         var aggregateFiles = 0;
         var complete = true;
+        var historyFull = Path.GetFullPath(historyRoot);
+        var archiveFull = string.IsNullOrWhiteSpace(archiveRoot) ? null : Path.GetFullPath(archiveRoot);
         try
         {
             if (Directory.Exists(historyRoot))
@@ -32,7 +41,11 @@ public partial class SqliteHistoryBackend
                         var file = new FileInfo(path);
                         var bytes = file.Length;
                         var relative = Path.GetRelativePath(historyRoot, path);
-                        if (relative.StartsWith("_spool" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        var full = file.FullName;
+                        if (archiveFull is not null && IsUnderDirectory(full, archiveFull))
+                            continue; // 归档占用由 MeasureArchive 单独统计
+                        if (relative.StartsWith("_spool" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                            || relative.StartsWith("_archive" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                             continue;
                         if (file.Name.EndsWith(".db-wal", StringComparison.OrdinalIgnoreCase) || file.Name.EndsWith(".db-shm", StringComparison.OrdinalIgnoreCase))
                             journal += bytes;
@@ -57,10 +70,18 @@ public partial class SqliteHistoryBackend
         }
         catch (IOException) { complete = false; }
         catch (UnauthorizedAccessException) { complete = false; }
-        return new HistoryStoreUsage(raw, aggregate, journal, other, rawFiles, aggregateFiles, complete);
+        var archive = archiveFull is null ? new HistoryArchiveMeasure(0, 0, true) : SqliteHistoryArchive.MeasureArchive(archiveFull);
+        return new HistoryStoreUsage(raw, aggregate, journal, other, rawFiles, aggregateFiles, complete,
+            archive.Bytes, archive.Files, archive.ScanComplete);
     }
 
-    public HistoryStoreUsage MeasureUsage() => MeasureUsage(HistoryRoot);
+    private static bool IsUnderDirectory(string path, string directory)
+    {
+        var prefix = directory.EndsWith(Path.DirectorySeparatorChar) ? directory : directory + Path.DirectorySeparatorChar;
+        return path.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
+    public HistoryStoreUsage MeasureUsage() => MeasureUsage(HistoryRoot, _archive.ArchiveRoot);
 
     public async Task CleanupRetentionAsync(CancellationToken cancellationToken)
     {
@@ -70,18 +91,60 @@ public partial class SqliteHistoryBackend
     public async Task<HistoryRetentionCleanupResult?> CleanupRetentionWithReportAsync(CancellationToken cancellationToken)
     {
         var started = DateTimeOffset.UtcNow;
+        var capacityBefore = MeasureCapacity(started);
+        // 后台维护与手动清理走同一套预演：先知道会删什么、备份什么，再动手。
+        var preview = await PreviewRetentionAsync(cancellationToken);
+        if (preview is null)
+        {
+            return null;
+        }
+
+        HistoryCleanupBackupInfo? backup = null;
+        string? backupError = null;
+        var hasWork = preview.RawFilesToDelete > 0 || preview.Agg5MinRowsToDelete > 0 || preview.AggHourRowsToDelete > 0;
+        if (hasWork && _settings.HistoryCleanupBackupEnabled)
+        {
+            try
+            {
+                backup = await _archive.CreateCleanupBackupAsync(preview, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                backupError = ex.Message;
+                _logger.LogError(ex, "历史清理前快照备份失败，本轮不删除任何数据");
+            }
+            if (backup is null && backupError is null) backupError = "清理前快照未生成";
+            if (backupError is not null)
+            {
+                // 清理前备份失败 → 中止删除，保留现状。
+                var capacityAborted = MeasureCapacity(DateTimeOffset.UtcNow);
+                return new HistoryRetentionCleanupResult(started, DateTimeOffset.UtcNow, _policy.RawCutoffMonth(started),
+                    0, 0, 0, 0, 0, [], ["pre-cleanup-backup"], false,
+                    0, capacityBefore, capacityAborted, null, [], backupError);
+            }
+        }
+
         var complete = true;
         var failed = new List<string>();
         var deferred = new List<string>();
         var rawFiles = 0;
         long rawBytes = 0, rawSamples = 0;
+        var archived = new List<HistoryArchiveResult>();
 
-        CleanupRawHistory(started, deferred, failed, ref complete, ref rawFiles, ref rawBytes, ref rawSamples);
+        await CleanupRawHistoryAsync(started, deferred, failed, archived, ref complete, ref rawFiles, ref rawBytes, ref rawSamples, cancellationToken);
         var (agg5, aggHour) = await CleanupAggregatesAsync(started, failed, cancellationToken, () => complete = false);
+        if (backup is not null && complete && failed.Count == 0)
+        {
+            try { await _archive.PruneCleanupBackupsAsync(cancellationToken); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _logger.LogWarning(ex, "清理旧的历史清理前快照失败"); }
+        }
+        var finished = DateTimeOffset.UtcNow;
+        var capacityAfter = MeasureCapacity(finished);
+        var freed = Math.Max(0, capacityBefore.TotalBytes - capacityAfter.TotalBytes);
         return new HistoryRetentionCleanupResult(
             started,
-            DateTimeOffset.UtcNow,
-            CutoffMonthLabel(started),
+            finished,
+            _policy.RawCutoffMonth(started),
             rawFiles,
             rawBytes,
             rawSamples,
@@ -89,7 +152,43 @@ public partial class SqliteHistoryBackend
             aggHour,
             deferred,
             failed,
-            complete);
+            complete,
+            freed,
+            capacityBefore,
+            capacityAfter,
+            backup,
+            archived,
+            backupError);
+    }
+
+    private HistoryCleanupCapacityReport MeasureCapacity(DateTimeOffset at)
+    {
+        var usage = MeasureUsage();
+        long spool = 0;
+        try
+        {
+            var spoolRoot = Path.Combine(HistoryRoot, "_spool");
+            if (Directory.Exists(spoolRoot))
+            {
+                foreach (var path in Directory.EnumerateFiles(spoolRoot, "*", SearchOption.AllDirectories))
+                {
+                    try { spool += new FileInfo(path).Length; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        long diskFree = 0;
+        try
+        {
+            var root = Path.GetPathRoot(Path.GetFullPath(HistoryRoot));
+            if (!string.IsNullOrEmpty(root)) diskFree = new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { }
+        var historyBytes = usage.RawBytes + usage.AggregateBytes + usage.JournalBytes + usage.OtherBytes;
+        return new HistoryCleanupCapacityReport(at, historyBytes + usage.ArchiveBytes, usage.RawBytes, usage.AggregateBytes,
+            usage.ArchiveBytes, usage.JournalBytes, spool, diskFree, usage.RawFiles, usage.AggregateFiles, usage.ArchiveFiles,
+            usage.ScanComplete && usage.ArchiveScanComplete);
     }
 
     public async Task<HistoryRetentionPreview?> PreviewRetentionAsync(CancellationToken cancellationToken)
@@ -108,7 +207,7 @@ public partial class SqliteHistoryBackend
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!TryParseRawShard(file, out var year, out var month)) continue;
-                if (!IsBeforeCutoff(year, month, rawCutoff)) continue;
+                if (!_policy.IsRawExpired(year, month, now)) continue;
                 if (_settings.AggregationEnabled && Role.IsActive)
                 {
                     try
@@ -139,9 +238,10 @@ public partial class SqliteHistoryBackend
 
         long agg5 = 0, aggHour = 0;
         var scanned = 0;
+        var aggregateFilesToChange = new List<string>();
         if (Directory.Exists(HistoryRoot))
         {
-            var (cutoff5, hourCutoff) = AggregateCutoffsFor(now);
+            var (cutoff5, hourCutoff) = _policy.AggregateCutoffs(now);
             var guard = _settings.AggregationEnabled && Role.IsActive ? 1 : 0;
             foreach (var file in Directory.EnumerateFiles(HistoryRoot, "agg_*.db").Order(StringComparer.Ordinal))
             {
@@ -151,8 +251,11 @@ public partial class SqliteHistoryBackend
                 try
                 {
                     await using var db = _factory.CreateAggregate(year);
-                    agg5 += await CountAgg5ToDeleteAsync(db, cutoff5, guard, cancellationToken);
-                    if (hourCutoff is { } hour) aggHour += await CountAggHourToDeleteAsync(db, hour, cancellationToken);
+                    var rows5 = await CountAgg5ToDeleteAsync(db, cutoff5, guard, cancellationToken);
+                    var rowsHour = hourCutoff is { } hour ? await CountAggHourToDeleteAsync(db, hour, cancellationToken) : 0;
+                    agg5 += rows5;
+                    aggHour += rowsHour;
+                    if (rows5 > 0 || rowsHour > 0) aggregateFilesToChange.Add(Path.GetFileName(file));
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -162,11 +265,16 @@ public partial class SqliteHistoryBackend
             }
         }
 
+        var rawFilesToArchive = _settings.HistoryArchiveEnabled ? rawFiles.ToArray() : [];
+        var backupFiles = _settings.HistoryCleanupBackupEnabled ? rawFiles.Count + aggregateFilesToChange.Count : 0;
+        var estimatedArchiveAfter = _archive.MeasureArchive().Bytes + rawBytes;
+        var previewId = Guid.NewGuid().ToString("N");
+        var expiresAt = now.AddMinutes(Math.Max(1, _settings.HistoryCleanupPreviewValidMinutes));
         return new HistoryRetentionPreview(
             now,
-            Math.Max(1, _settings.HistoryRetentionMonths),
-            Math.Max(1, _settings.Agg5MinRetentionDays),
-            Math.Max(0, _settings.AggHourRetentionDays),
+            _policy.RawRetentionMonths,
+            _policy.FiveMinuteRetentionDays,
+            _policy.HourRetentionDays,
             $"{rawCutoff.Year:0000}-{rawCutoff.Month:00}",
             rawFiles,
             rawFiles.Count,
@@ -177,7 +285,13 @@ public partial class SqliteHistoryBackend
             agg5,
             aggHour,
             scanned,
-            complete);
+            complete,
+            previewId,
+            expiresAt,
+            rawFilesToArchive,
+            aggregateFilesToChange,
+            backupFiles,
+            estimatedArchiveAfter);
     }
 
     public async Task<IReadOnlyList<string>> PackBackupAsync(string stagingHistoryDirectory, CancellationToken cancellationToken)
@@ -317,17 +431,9 @@ public partial class SqliteHistoryBackend
         return false;
     }
 
-    private (int Year, int Month) RawRetentionCutoff(DateTimeOffset now) =>
-        RawRetentionCutoff(now, _settings.HistoryRetentionMonths);
+    private (int Year, int Month) RawRetentionCutoff(DateTimeOffset now) => _policy.RawCutoff(now);
 
-    private static (int Year, int Month) RawRetentionCutoff(DateTimeOffset now, int retentionMonths)
-    {
-        var cutoff = now.UtcDateTime.AddMonths(-Math.Max(retentionMonths, 1));
-        return (cutoff.Year, cutoff.Month);
-    }
-
-    private static bool IsBeforeCutoff(int year, int month, (int Year, int Month) cutoff) =>
-        year < cutoff.Year || (year == cutoff.Year && month < cutoff.Month);
+    private (long Cutoff5, long? HourCutoff) AggregateCutoffsFor(DateTimeOffset now) => _policy.AggregateCutoffs(now);
 
     private static bool TryParseRawShard(string file, out int year, out int month)
     {
@@ -348,30 +454,18 @@ public partial class SqliteHistoryBackend
         return parts.Length == 2 && int.TryParse(parts[1], out year);
     }
 
-    private (long Cutoff5, long? HourCutoff) AggregateCutoffsFor(DateTimeOffset now)
-    {
-        var cutoff = now.AddDays(-Math.Max(_settings.Agg5MinRetentionDays, 1)).ToUnixTimeMilliseconds();
-        cutoff -= cutoff % PendingAggregation.HourMs;
-        var hourCutoff = _settings.AggHourRetentionDays > 0
-            ? now.AddDays(-_settings.AggHourRetentionDays).ToUnixTimeMilliseconds() : (long?)null;
-        return (cutoff, hourCutoff);
-    }
+    private string CutoffMonthLabel(DateTimeOffset now) => _policy.RawCutoffMonth(now);
 
-    private string CutoffMonthLabel(DateTimeOffset now)
-    {
-        var cutoff = RawRetentionCutoff(now);
-        return $"{cutoff.Year:0000}-{cutoff.Month:00}";
-    }
-
-    private void CleanupRawHistory(DateTimeOffset now, List<string> deferred, List<string> failed, ref bool complete,
-        ref int filesDeleted, ref long bytesDeleted, ref long samplesDeleted)
+    private async Task CleanupRawHistoryAsync(DateTimeOffset now, List<string> deferred, List<string> failed,
+        List<HistoryArchiveResult> archived, ref bool complete,
+        ref int filesDeleted, ref long bytesDeleted, ref long samplesDeleted, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(HistoryRoot)) return;
-        var cutoff = RawRetentionCutoff(now);
         foreach (var file in Directory.EnumerateFiles(HistoryRoot, "raw_*.db"))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!TryParseRawShard(file, out var year, out var month)) continue;
-            if (!IsBeforeCutoff(year, month, cutoff)) continue;
+            if (!_policy.IsRawExpired(year, month, now)) continue;
             var name = Path.GetFileName(file);
             if (_settings.AggregationEnabled && Role.IsActive)
             {
@@ -388,6 +482,19 @@ public partial class SqliteHistoryBackend
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     _logger.LogWarning(ex, "保留清理检查原始历史库 {File} 待聚合窗口失败，本轮跳过", file);
+                    failed.Add(name);
+                    complete = false;
+                    continue;
+                }
+            }
+            if (_settings.HistoryArchiveEnabled)
+            {
+                // 删除前先归档并校验（压缩包自带 SHA-256 清单）；归档失败则保留在线月库，绝不先删后补。
+                var result = await _archive.ArchiveRawMonthAsync(year, month, cancellationToken);
+                archived.Add(result);
+                if (!result.Ok)
+                {
+                    _logger.LogWarning("原始历史库 {File} 归档失败，本轮不删除：{Problems}", file, string.Join("; ", result.Problems));
                     failed.Add(name);
                     complete = false;
                     continue;

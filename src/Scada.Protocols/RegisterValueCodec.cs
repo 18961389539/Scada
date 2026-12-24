@@ -37,8 +37,8 @@ public static class RegisterValueCodec
     /// <summary>按测点类型与字节序解析一个值。块长度不足或类型不支持时抛 <see cref="ProtocolFormatException"/>。</summary>
     public static double DecodeRegister(ReadOnlySpan<byte> block, int registerOffset, TagDataType dataType, ByteOrder byteOrder)
     {
-        if (!TryDecodeRegister(block, registerOffset, dataType, byteOrder, out var value, out var error))
-            throw new ProtocolFormatException(Layer, error!);
+        if (!TryDecodeRegisterFault(block, registerOffset, dataType, byteOrder, out var value, out var fault))
+            throw new ProtocolFormatException(Layer, fault!.Code, fault.Message);
         return value;
     }
 
@@ -49,16 +49,31 @@ public static class RegisterValueCodec
     public static bool TryDecodeRegister(ReadOnlySpan<byte> block, int registerOffset, TagDataType dataType,
         ByteOrder byteOrder, out double value, out string? error)
     {
+        var ok = TryDecodeRegisterFault(block, registerOffset, dataType, byteOrder, out value, out var fault);
+        error = fault?.Message;
+        return ok;
+    }
+
+    /// <summary>带稳定错误码/分类的解析入口；正常值解析结果与 <see cref="TryDecodeRegister"/> 完全一致。</summary>
+    public static bool TryDecodeRegisterFault(ReadOnlySpan<byte> block, int registerOffset, TagDataType dataType,
+        ByteOrder byteOrder, out double value, out ProtocolError? error)
+    {
         value = 0;
         if (registerOffset < 0)
         {
-            error = $"寄存器偏移不能为负：{registerOffset}";
+            error = ProtocolError.ProtocolFault(Layer, ProtocolErrorCode.AddressOutOfRange, $"寄存器偏移不能为负：{registerOffset}");
             return false;
         }
 
         if (!IsRegisterType(dataType))
         {
-            error = $"数据类型 {dataType} 不是寄存器值（文本请用 DecodeString）";
+            error = ProtocolError.ProtocolFault(Layer, ProtocolErrorCode.UnsupportedType, $"数据类型 {dataType} 不是寄存器值（文本请用 DecodeString）");
+            return false;
+        }
+
+        if (byteOrder is not (ByteOrder.ABCD or ByteOrder.BADC or ByteOrder.CDAB or ByteOrder.DCBA))
+        {
+            error = ProtocolError.ProtocolFault(Layer, ProtocolErrorCode.InvalidByteOrder, $"不支持的字节序：{(int)byteOrder}");
             return false;
         }
 
@@ -67,7 +82,9 @@ public static class RegisterValueCodec
         var offset = (long)registerOffset * 2;
         if (offset + size > block.Length)
         {
-            error = $"寄存器块 {block.Length} 字节，不足以在字节 {offset}（寄存器 {registerOffset}）读取 {dataType}，需要 {size} 字节";
+            var code = offset >= block.Length ? ProtocolErrorCode.AddressOutOfRange : ProtocolErrorCode.LengthMismatch;
+            error = ProtocolError.ProtocolFault(Layer, code,
+                $"寄存器块 {block.Length} 字节，不足以在字节 {offset}（寄存器 {registerOffset}）读取 {dataType}，需要 {size} 字节");
             return false;
         }
 
@@ -98,10 +115,10 @@ public static class RegisterValueCodec
     /// <summary>线圈/离散输入位：LSB 优先，bit i 位于 byte i/8 的第 i%8 位。</summary>
     public static bool DecodeCoil(ReadOnlySpan<byte> block, int bitOffset)
     {
-        if (bitOffset < 0) throw new ProtocolFormatException(Layer, $"位偏移不能为负：{bitOffset}");
+        if (bitOffset < 0) throw new ProtocolFormatException(Layer, ProtocolErrorCode.AddressOutOfRange, $"位偏移不能为负：{bitOffset}");
         var index = bitOffset / 8;
         if (index >= block.Length)
-            throw new ProtocolFormatException(Layer, $"位块 {block.Length} 字节，不足以读取第 {bitOffset} 位（需第 {index} 字节）");
+            throw new ProtocolFormatException(Layer, ProtocolErrorCode.AddressOutOfRange, $"位块 {block.Length} 字节，不足以读取第 {bitOffset} 位（需第 {index} 字节）");
         return (block[index] & (1 << (bitOffset % 8))) != 0;
     }
 
@@ -154,6 +171,18 @@ public static class RegisterValueCodec
         Span<byte> destination, out string? error)
     {
         error = null;
+        if (byteOrder is not (ByteOrder.ABCD or ByteOrder.BADC or ByteOrder.CDAB or ByteOrder.DCBA))
+        {
+            error = $"不支持的字节序：{(int)byteOrder}";
+            return false;
+        }
+
+        if (!IsRegisterType(dataType))
+        {
+            error = $"数据类型 {dataType} 不是寄存器值";
+            return false;
+        }
+
         var size = ByteCount(dataType);
         if (destination.Length < size)
         {

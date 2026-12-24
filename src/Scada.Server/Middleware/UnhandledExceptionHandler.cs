@@ -10,13 +10,13 @@ public sealed class UnhandledExceptionHandler(ILogger<UnhandledExceptionHandler>
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
         if (httpContext.Response.HasStarted) return false;
+        var traceId = RequestTrace.TraceId ?? RequestTrace.Resolve(httpContext);
         if (exception is Scada.Core.Licensing.LicenseQuotaException quota)
         {
             httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await httpContext.Response.WriteAsJsonAsync(new { message = quota.Message }, cancellationToken);
+            await httpContext.Response.WriteAsJsonAsync(new { code = "license_quota_exceeded", message = quota.Message, traceId }, cancellationToken);
             return true;
         }
-        var traceId = Activity.Current?.TraceId.ToHexString() ?? httpContext.TraceIdentifier;
         if (exception is OperationCanceledException && httpContext.RequestAborted.IsCancellationRequested)
         {
             logger.LogDebug("请求已被客户端取消 {Method} {Path}，追踪号 {TraceId}", httpContext.Request.Method, httpContext.Request.Path, traceId);

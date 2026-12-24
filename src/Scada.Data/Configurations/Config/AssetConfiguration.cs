@@ -24,6 +24,7 @@ public sealed class AssetConfiguration : IEntityTypeConfiguration<Asset>
         entity.Property(x => x.Location).HasMaxLength(128).HasDefaultValue("");
         entity.Property(x => x.Description).HasMaxLength(500).HasDefaultValue("");
         entity.Property(x => x.UpdatedBy).HasMaxLength(100).HasDefaultValue("");
+        entity.Property(x => x.Revision).HasDefaultValue(1L).IsConcurrencyToken();
         entity.HasIndex(x => x.AreaId);
         entity.HasIndex(x => x.DeviceId);
         entity.HasOne<Device>().WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.SetNull);

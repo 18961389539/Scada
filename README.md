@@ -27,7 +27,7 @@
 
 ## 环境要求
 
-- .NET SDK `10.0.401`（见 `global.json`）
+- .NET SDK `10.0.302`（见 `global.json`）
 - Node.js 22（前端与 CI 脚本）
 - Windows（`Scada.Desktop` 目标为 `net10.0-windows`；服务端可跨平台运行）
 
@@ -52,6 +52,7 @@ npm run dev
 CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集覆盖率，带覆盖率棘轮）、前端构建与静态检查、核心流程冒烟、服务端绿色包与桌面包的安装/升级/回滚验证、端到端 Playwright 场景，以及：
 
 - `node tools/ci/check-test-projects.mjs`：测试项目清单与解决方案一致
+- `node tools/ci/check-dotnet-version.mjs`：README / CI 声明的 .NET SDK 版本与 `global.json` 一致
 - `node tools/ci/check-architecture.mjs`：项目引用白名单 + Core/Data/Engine 不使用本地时间
 - `node tools/ci/...` 与 `tools/config-doc/generate.py --check`、`tools/migration-baseline/analyze.py`、依赖漏洞门禁等
 

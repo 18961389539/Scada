@@ -12,10 +12,9 @@ namespace Scada.Server.Services;
 public static class MaintenancePlanApplicationService
 {
     public static async Task<IResult> CreateAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int assetId,
+        HttpContext http, ConfigDbContext db, int assetId,
         MaintenancePlanRequest request, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
         var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == assetId, ct);
         if (asset is null) return Results.NotFound();
         if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"新增保养计划：{request.Title}") is { } denied)
@@ -39,16 +38,19 @@ public static class MaintenancePlanApplicationService
     }
 
     public static async Task<IResult> UpdateAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int id,
+        HttpContext http, ConfigDbContext db, int id,
         MaintenancePlanRequest request, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var write = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var plan = await db.MaintenancePlans.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (plan is null) return Results.NotFound();
         var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == plan.AssetId, ct);
         if (asset is null) return Results.NotFound();
         if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"修改保养计划 #{id}") is { } denied)
             return denied;
+        if (AssetWriteGuards.IsStale(plan.Revision, plan.UpdatedTs,
+                request.Revision, request.ExpectedRevision, request.Version, request.ExpectedVersion, request.ExpectedUpdatedTs))
+            return AssetWriteGuards.Conflict();
         var title = request.Title?.Trim() ?? "";
         if (title.Length == 0) return EndpointHelpers.BadRequest("保养计划名称不能为空");
         if (request.IntervalDays <= 0 || request.IntervalDays > 3650)
@@ -56,14 +58,22 @@ public static class MaintenancePlanApplicationService
         plan.Title = title; plan.IntervalDays = request.IntervalDays; plan.Owner = request.Owner?.Trim() ?? "";
         plan.NextDueTs = request.NextDueTs; plan.Enabled = request.Enabled;
         plan.UpdatedTs = ScadaTime.NowMs(); plan.UpdatedBy = http.User.GetUserName();
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return AssetWriteGuards.Conflict();
+        }
+        await write.CommitAsync(ct);
         return Results.Ok(plan);
     }
 
     public static async Task<IResult> DeleteAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int id, CancellationToken ct)
+        HttpContext http, ConfigDbContext db, int id, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var write = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var plan = await db.MaintenancePlans.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (plan is null) return Results.NotFound();
         var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == plan.AssetId, ct);
@@ -71,16 +81,23 @@ public static class MaintenancePlanApplicationService
         if (await EndpointHelpers.RequireAreaAsync(http, asset.AreaId, Permission.Configure, $"删除保养计划 #{id}") is { } denied)
             return denied;
         db.MaintenancePlans.Remove(plan);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return AssetWriteGuards.Conflict();
+        }
+        await write.CommitAsync(ct);
         return Results.NoContent();
     }
 
     // 重复保养派工：同计划已有未结工单时返回原单；写锁保证并发派工也只建一单。
     public static async Task<IResult> DispatchAsync(
-        HttpContext http, IDbContextFactory<ConfigDbContext> factory, int id, CancellationToken ct)
+        HttpContext http, ConfigDbContext db, int id, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
-        await using var tx = await InventoryApplicationService.BeginWriteAsync(db, ct);
+        await using var write = await InventoryApplicationService.BeginWriteScopeAsync(db, ct);
         var plan = await db.MaintenancePlans.FirstOrDefaultAsync(x => x.Id == id, ct);
         if (plan is null || !plan.Enabled) return Results.NotFound();
         var asset = await db.Assets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == plan.AssetId, ct);
@@ -94,7 +111,7 @@ public static class MaintenancePlanApplicationService
             .OrderByDescending(x => x.CreatedTs).FirstOrDefaultAsync(ct);
         if (existing is not null)
         {
-            await tx.CommitAsync(ct);
+            await write.CommitAsync(ct);
             return Results.Ok(new GeneratedWorkOrder(existing.Id, true));
         }
 
@@ -114,7 +131,7 @@ public static class MaintenancePlanApplicationService
         if (error is not null) return EndpointHelpers.BadRequest(error);
         db.MaintenanceWorkOrders.Add(order);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        await write.CommitAsync(ct);
         return Results.Ok(new GeneratedWorkOrder(order.Id, false));
     }
 

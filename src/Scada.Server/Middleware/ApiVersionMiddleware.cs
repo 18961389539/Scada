@@ -23,10 +23,11 @@ public sealed class ApiVersionMiddleware(RequestDelegate next)
         }
 
         context.Response.Headers[ApiProblem.VersionHeader] = ApiProblem.CurrentApiVersion;
+        var traceId = RequestTrace.Resolve(context);
+        using var traceScope = RequestTrace.Begin(traceId);
         var requested = context.Request.Headers[ApiProblem.VersionHeader].ToString().Trim();
         if (requested.Length > 0 && !SupportedVersions.Contains(requested, StringComparer.Ordinal))
         {
-            var traceId = System.Diagnostics.Activity.Current?.TraceId.ToHexString() ?? context.TraceIdentifier;
             var result = ApiProblem.Create(
                 StatusCodes.Status400BadRequest,
                 "unsupported_api_version",
