@@ -3783,5 +3783,6 @@
   "报表引用": "Report references",
   "配方字段": "Recipe fields",
   "模拟点覆盖": "Simulation coverage",
-  "完整卸载与恢复": "Full uninstall and restore"
+  "完整卸载与恢复": "Full uninstall and restore",
+  "CSRF 校验失败，请刷新页面后重试": "CSRF validation failed. Refresh the page and try again."
 }
