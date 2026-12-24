@@ -321,7 +321,11 @@ public sealed class TagUsageTests : IClassFixture<ControlTests.ControlSite>
         var validation = await Ok(await admin.PostAsJsonAsync($"/api/screens/validate?screenId={oee.Id}", Document(new { id = "oee", type = "oee-kpi", x = 10, y = 10, width = 300, height = 200, lineId = 999999 })));
         Assert.Empty(validation.GetProperty("issues").EnumerateArray());
         Assert.Contains(validation.GetProperty("warnings").EnumerateArray(), item => item.GetProperty("message").GetString()!.Contains("OEE 产线"));
-        var published = await Ok(await admin.PostAsJsonAsync($"/api/screens/{oee.Id}/publish", new { revision = oee.Revision }));
+        var unconfirmed = await admin.PostAsJsonAsync($"/api/screens/{oee.Id}/publish", new { revision = oee.Revision });
+        Assert.Equal(HttpStatusCode.Conflict, unconfirmed.StatusCode);
+        Assert.Contains("warnings_require_confirmation", await unconfirmed.Content.ReadAsStringAsync());
+        var published = await Ok(await admin.PostAsJsonAsync($"/api/screens/{oee.Id}/publish",
+            new { revision = oee.Revision, confirmWarnings = true }));
         Assert.NotEmpty(published.GetProperty("warnings").EnumerateArray());
 
         var sequence = await CreateScreenAsync(admin,

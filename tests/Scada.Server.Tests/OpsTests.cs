@@ -40,7 +40,8 @@ public sealed class OpsTests : IClassFixture<OpsTests.OpsSite>
         var text = await response.Content.ReadAsStringAsync();
         foreach (var name in new[] { "scada_up 1", "scada_ha_primary{node=\"standalone\"} 1", "scada_alarms_active{level=\"Warning\"}", "scada_alarms_unacknowledged",
             "scada_notification_outbox_pending", "scada_history_spool_pending_bytes", "scada_disk_free_bytes", "scada_bus_backlog", "scada_backup_last_drill_ok -1",
-            "scada_bus_ui_queue_capacity 20000", "scada_bus_ui_queue_usage_ratio", "scada_bus_history_produced_per_second", "scada_bus_history_consumed_per_second",
+            // 分通道容量按活跃订阅队列求和：/metrics 抓取时没有 UI 订阅者为 0，因此只断言指标名存在。
+            "scada_bus_ui_queue_capacity", "scada_bus_ui_queue_usage_ratio", "scada_bus_history_produced_per_second", "scada_bus_history_consumed_per_second",
             "scada_bus_history_estimated_full_seconds", "scada_bus_alarm_queue_capacity_level", "scada_bus_alarm_edge_journal_capacity",
             "# TYPE scada_device_comm_failures_total counter", "scada_loop_age_seconds{loop=\"collector\"}" })
             Assert.Contains(name, text);

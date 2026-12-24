@@ -151,7 +151,7 @@ public sealed class DeliveryStationFixtureTests
     }
 
     [Fact]
-    public async Task FailedStationApplyRollsBackWithoutPollutingExistingOrLaterStations()
+    public async Task InvalidStationPackIsRejectedBeforeApplyWithoutPollutingExistingOrLaterStations()
     {
         var fixture = LoadStations();
         await using var site = new AuthorizationTests.Site();
@@ -183,17 +183,19 @@ public sealed class DeliveryStationFixtureTests
         };
 
         var previewResponse = await admin.PostAsJsonAsync("/api/industry-packs/preview", new { manifest = badManifest });
-        Assert.True(previewResponse.IsSuccessStatusCode, await previewResponse.Content.ReadAsStringAsync());
-        var preview = await previewResponse.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.NotEmpty(preview.GetProperty("errors").EnumerateArray());
+        Assert.Equal(HttpStatusCode.BadRequest, previewResponse.StatusCode);
+        using (var previewProblem = JsonDocument.Parse(await previewResponse.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("validation_failed", previewProblem.RootElement.GetProperty("code").GetString());
+            Assert.NotEmpty(previewProblem.RootElement.GetProperty("errors").EnumerateArray());
+        }
         var badInstallResponse = await admin.PostAsJsonAsync("/api/industry-packs/install", new
         {
             manifest = badManifest,
-            baseSha = preview.GetProperty("baseSha").GetString(),
-            previewToken = preview.GetProperty("previewToken").GetString()
+            baseSha = "",
+            previewToken = ""
         });
-        Assert.True(badInstallResponse.IsSuccessStatusCode, await badInstallResponse.Content.ReadAsStringAsync());
-        Assert.NotEmpty((await badInstallResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors").EnumerateArray());
+        Assert.Equal(HttpStatusCode.BadRequest, badInstallResponse.StatusCode);
 
         var config = site.Services.GetRequiredService<IDbContextFactory<ConfigDbContext>>();
         await using (var db = await config.CreateDbContextAsync())
