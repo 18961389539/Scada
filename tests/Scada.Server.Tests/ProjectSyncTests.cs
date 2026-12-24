@@ -242,7 +242,7 @@ public sealed class ProjectSyncTests
     [Fact]
     public async Task SyncFlow_PackageGenerationDoesNotAdvance_ApplyReceiptIsIdempotent_AndFailedApplyKeepsOriginalBaseline()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
 
@@ -480,7 +480,7 @@ public sealed class ProjectSyncTests
     [Fact]
     public async Task LockRuleChange_InvalidatesOldPreviewPlanAndPendingPackage_RequiresRepreview()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
 
@@ -556,7 +556,7 @@ public sealed class ProjectSyncTests
     [Fact]
     public async Task FailedDeviceKeepsOriginalBaseline_NextUpgradeUsesAppliedVersionAsThreeWayBase()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
 
@@ -623,7 +623,7 @@ public sealed class ProjectSyncTests
     [Fact]
     public async Task SyncPreview_CreatesBaselineFromTemplateAndRejectsDisabledSitePublish()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var created = await Ok(await admin.PostAsJsonAsync("/api/project-sync/baselines", new

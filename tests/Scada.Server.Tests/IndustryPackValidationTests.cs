@@ -126,7 +126,7 @@ public sealed class IndustryPackValidationTests
     [Fact]
     public async Task ValidateEndpointReturnsCompleteErrorListAndPreviewReturnsErrorsArray()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var manifest = TestBench();
@@ -160,7 +160,7 @@ public sealed class IndustryPackValidationTests
     [Fact]
     public async Task UpgradeDiffShowsCompatibilityParameterObjectAndDependencyChanges()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
 

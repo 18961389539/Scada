@@ -121,7 +121,7 @@ public sealed class ProjectCloneTests
     [Fact]
     public async Task PreviewAndCommitCloneStationBDisabledByDefaultAndStoresMapping()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var parameters = StationB();
@@ -202,7 +202,7 @@ public sealed class ProjectCloneTests
     [Fact]
     public async Task RepeatedCommitIsRejectedAndDoesNotDuplicateObjects()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var parameters = StationB();
@@ -230,7 +230,7 @@ public sealed class ProjectCloneTests
     [Fact]
     public async Task ConflictPreviewIsNotReadyAndCommitIsBlockedWithoutPartialWrites()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var firstPreview = await PreviewAsync(admin, StationB());
@@ -272,7 +272,7 @@ public sealed class ProjectCloneTests
     [Fact]
     public async Task MissingInvalidOrUnknownParametersAndMissingPreviewTokenAreRejectedWithoutWrites()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
 
@@ -310,7 +310,7 @@ public sealed class ProjectCloneTests
     [Fact]
     public async Task CloneEndpointsRequireGlobalConfigurePermission()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var operatorClient = await site.ClientAsync("opA");
         using var areaConfigurator = await site.ClientAsync("cfgA");

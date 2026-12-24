@@ -99,4 +99,5 @@ dotnet run --project tools/Scada.ReplayTool -- replay --package safe.scadareplay
   - 脱敏后不含指定敏感词，平移后仍与基线一致；
   - 篡改包摘要被拒绝；录制器淘汰产生显式缺口。
 - `tests/Scada.Server.Tests/ReplayApiTests.cs`：录制导出接口权限、实时总线旁路录制、脱敏包下载与摘要验证。
+- `tests/Scada.Engine.Tests/ReplaySinkTests.cs`：真实 `AlarmEngine` 落库后向回放旁路写入 `raise/recover`，不改变报警状态机与通知。
 - `tests/Scada.Engine.Tests` 与 `Scada.Collector.Tests` 定向测试通过后方可发布。

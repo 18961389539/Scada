@@ -164,7 +164,7 @@ public sealed class ProjectLocalizationTests
     [Fact]
     public async Task ExcelRoundTrip_1000EntriesZeroLoss_TextCellsAndRuntimeTranslations()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         var service = site.Services.GetRequiredService<ProjectLocalizationService>();
         var package = AlarmPackage(1000);
@@ -236,7 +236,7 @@ public sealed class ProjectLocalizationTests
     [Fact]
     public async Task CriticalAlarmReview_FormulaAndPlaceholderValidation_UntranslatedFallback_VersionsAndRollback()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var package = new ProjectPackage
