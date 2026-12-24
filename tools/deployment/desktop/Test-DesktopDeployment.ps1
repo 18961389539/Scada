@@ -111,6 +111,29 @@ try {
   & (Join-Path $PSScriptRoot 'Rollback-DesktopClient.ps1') -InstallRoot $root -Scope CurrentUser -Version $Version -TaskName 'ScadaDesktopTest' -NoStart
   Assert-Current $Version
 
+  # 离线发布者签名：私钥只用于发布端签名，客户端用公钥校验；签名不匹配必须拒绝且 current 不变。
+  $keys = Join-Path $root 'keys'
+  New-Item -ItemType Directory -Force -Path $keys | Out-Null
+  $privateKey = Join-Path $keys 'release-private.pem'
+  $publicKey = Join-Path $keys 'release-public.pem'
+  $rsa = [System.Security.Cryptography.RSA]::Create(2048)
+  try {
+    Set-Content -LiteralPath $privateKey -Value $rsa.ExportPkcs8PrivateKeyPem() -Encoding utf8
+    Set-Content -LiteralPath $publicKey -Value $rsa.ExportSubjectPublicKeyInfoPem() -Encoding utf8
+  } finally { $rsa.Dispose() }
+  $signed = Join-Path $fixtures 'signed'
+  New-PackageCopy $PackagePath $signed
+  & (Join-Path $PSScriptRoot 'Sign-ReleaseManifest.ps1') -PackagePath $signed -PrivateKeyPath $privateKey
+  Test-DesktopPackage -PackagePath $signed -ExpectedVersion $Version -RequireSignature -PublicKeyPath $publicKey | Out-Null
+  # 明文篡改签名内容：签名验证先于安装，必须拒绝。
+  Set-Content -LiteralPath (Join-Path $signed 'release-manifest.sig') -Value ([Convert]::ToBase64String([byte[]](1..64))) -Encoding ascii
+  Assert-Rejected '发布者签名不匹配的更新包' {
+    & (Join-Path $PSScriptRoot 'Upgrade-DesktopClient.ps1') -PackagePath $signed -InstallRoot $root `
+      -Scope CurrentUser -Version $Version -TaskName 'ScadaDesktopTest' -NoStart -SkipTask -NoShortcut `
+      -RequireSignature -PublicKeyPath $publicKey
+  } '签名'
+  Assert-Current $Version
+
   & (Join-Path $PSScriptRoot 'Uninstall-DesktopClient.ps1') -InstallRoot $root -Scope CurrentUser -TaskName 'ScadaDesktopTest'
   if (Test-Path $root) { throw '卸载后程序目录仍存在' }
   Write-Host '桌面客户端部署验证通过'

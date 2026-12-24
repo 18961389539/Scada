@@ -39,9 +39,11 @@ public sealed class McpApiTests : IClassFixture<McpApiTests.Site>
     internal static readonly string[] ExpectedTools =
     [
         "abort_control_sequence", "acknowledge_alarm", "analyze_alarms", "analyze_history", "annotate_alarm",
-        "apply_recipe", "check_recipe_download", "check_tag_write", "confirm_downtime",
+        "apply_recipe", "ask_fault_diagnosis", "check_recipe_download", "check_tag_write", "confirm_downtime",
         "create_alarm_rule", "create_area", "create_device", "create_screen", "create_tag",
-        "delete_alarm_rule", "delete_area", "delete_device", "delete_tag", "generate_report",
+        "delete_alarm_rule", "delete_area", "delete_device", "delete_tag",
+        "diagnose_alarms", "diagnose_device_communication", "diagnose_downtime", "diagnose_output",
+        "diagnose_parameter_correlation", "generate_daily_report", "generate_report",
         "get_alarm_summary", "get_alarm_timeline", "get_collector_diagnostics",
         "get_device_status", "get_gateway_overview", "get_operations_context", "get_realtime", "list_alarm_rules",
         "list_areas", "list_production_catalog", "list_report_runs", "place_control_lockout", "publish_hmi_layout",
@@ -49,7 +51,7 @@ public sealed class McpApiTests : IClassFixture<McpApiTests.Site>
         "query_downtimes", "query_health", "query_history", "query_oee", "query_report", "query_traceability",
         "read_report_run", "reconnect_device", "remove_control_lockout", "save_hmi_layout", "save_object_template",
         "save_report_template", "save_screen_draft", "search_tags", "set_device_control_mode", "shelve_alarm_rule",
-        "start_control_sequence", "unshelve_alarm_rule", "update_alarm_rule", "update_area", "update_device",
+        "start_control_sequence", "suggest_maintenance", "unshelve_alarm_rule", "update_alarm_rule", "update_area", "update_device",
         "update_tag", "write_tag_text", "write_tag_value"
     ];
     private readonly Site _site;

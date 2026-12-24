@@ -79,6 +79,7 @@ export interface GatewayInfo {
 }
 export interface GatewayDevice {
   id: number; name: string; protocol: string; enabled: boolean; tagCount: number; online: boolean; error: string | null; lastPollTs: number; configuredStandby?: boolean
+  state?: string | null; stateReason?: string | null
 }
 export interface GatewayAssignment {
   deviceId: number; deviceName: string; gatewayId: number | null; gatewayName: string | null

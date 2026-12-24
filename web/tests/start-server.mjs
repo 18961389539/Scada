@@ -33,7 +33,7 @@ async function assertFree(port) {
   const probe = createServer()
   await new Promise((done, reject) => {
     probe.once('error', reject)
-    probe.listen({ port, host: '::', exclusive: true }, done)
+    probe.listen({ port, host: '127.0.0.1', exclusive: true }, done)
   })
   await new Promise((done, reject) => probe.close(error => error ? reject(error) : done()))
 }
@@ -79,7 +79,7 @@ try {
     if (!stopping && !simulatorReady) throw new Error(`OPC simulator did not start:\n${simulatorLog}`)
   }
   if (!stopping) {
-    launch([
+    const serverChild = launch([
       serverDll,
       `--Scada:DataRoot=${root}`, `--Scada:LogRoot=${join(root, 'logs')}`,
       `--Scada:DiagnosticsRoot=${join(root, 'diagnostics')}`,
@@ -91,18 +91,30 @@ try {
       '--Scada:HealthAnonymous=true',
       // E2E 用 admin/admin123 直接建数据；强制改密会挡住所有用例的准备工作（策略本身由 PasswordChangeTests 覆盖）。
       '--Scada:RequirePasswordChangeOnFirstLogin=false',
+      // 测试服务器在慢 CI 上可能超过生产默认 30s 读超时；只放宽 test 启动参数，不改生产默认值。
+      '--Scada:ReadRequestTimeoutSeconds=120',
+      // 测试态用 Information 起步并压掉 EF Debug，保留可诊断日志但不刷爆输出/附件。
+      '--Serilog:MinimumLevel:Default=Information',
+      '--Serilog:MinimumLevel:Override:Microsoft.EntityFrameworkCore=Warning',
       '--Gateway:AllowLoopbackHttp=true', '--Gateway:CommandTimeoutMs=3000',
       '--Scada:CSharpScripts:Enabled=true', `--webroot=${webroot}`,
       // 仅浏览器延迟用例通过 fixtures 传入更小的推送窗口（默认保持服务端配置不变）。
       ...(pushIntervalMs ? [`--Scada:PushIntervalMs=${pushIntervalMs}`] : [])
     ], { cwd: server, env: { ...process.env, ASPNETCORE_ENVIRONMENT: 'Development', SCADA_NO_BROWSER: '1', SCADA_NO_TRAY: '1' }, stdio: 'inherit' })
-    while (!stopping) {
+    let liveChecks = 0
+    const transient = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'])
+    while (!stopping && !failure) {
       try {
         // 就绪探测使用匿名存活探针：/health 需要登录且计入匿名限流，高频轮询会把自己打成 429。
         const response = await fetch(`http://127.0.0.1:${serverPort}/health/live`, { signal: AbortSignal.timeout(1000) })
-        if (response.ok) { process.send?.('ready'); break }
+        if (response.ok && serverChild.exitCode === null && serverChild.signalCode === null) {
+          // 连续两次存活确认，避免刚 ready 子进程即退出时向测试误报 ready → 首个请求 ECONNREFUSED。
+          liveChecks++
+          if (liveChecks >= 2) { process.send?.('ready'); break }
+        } else liveChecks = 0
       } catch (error) {
-        if (error.name !== 'TimeoutError' && error.cause?.code !== 'ECONNREFUSED') throw error
+        liveChecks = 0
+        if (error.name !== 'TimeoutError' && error.name !== 'AbortError' && !transient.has(error.cause?.code)) throw error
       }
       await new Promise(done => setTimeout(done, 200))
     }
@@ -132,6 +144,7 @@ try {
     }
     await closed
   }
-  rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 500 })
+  try { rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 500 }) }
+  catch (error) { console.error(`Failed to remove test temp directory ${root}:`, error) }
   if (process.connected) process.disconnect()
 }

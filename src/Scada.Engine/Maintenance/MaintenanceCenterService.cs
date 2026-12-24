@@ -5,6 +5,7 @@ using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Data.Maintenance;
+using Scada.Engine.History;
 
 namespace Scada.Engine.Maintenance;
 
@@ -25,12 +26,17 @@ public sealed class MaintenanceCenterService(
     BackupService backups,
     MaintenanceStateStore stateStore,
     DatabaseExceptionLog exceptionLog,
-    Func<DateTimeOffset>? clock = null)
+    Func<DateTimeOffset>? clock = null,
+    IHistoryArchive? archive = null,
+    IHistoryRetentionPolicy? policy = null,
+    HistoryTierService? tiers = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly ScadaSettings _settings = options.Value;
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _previewSync = new();
+    private HistoryRetentionPreview? _lastPreview;
 
     public bool IsBusy => _gate.CurrentCount == 0;
 
@@ -65,8 +71,52 @@ public sealed class MaintenanceCenterService(
 
     public IReadOnlyList<CapacitySample> GetHistory(double days) => capacityMonitor.History(days);
 
-    public Task<HistoryRetentionPreview?> PreviewRetentionAsync(CancellationToken cancellationToken = default)
-        => history.PreviewRetentionAsync(cancellationToken);
+    public async Task<HistoryRetentionPreview?> PreviewRetentionAsync(CancellationToken cancellationToken = default)
+    {
+        var preview = await history.PreviewRetentionAsync(cancellationToken);
+        if (preview is not null)
+        {
+            lock (_previewSync) _lastPreview = preview;
+        }
+        return preview;
+    }
+
+    public Task<HistoryTierReport> GetHistoryTierReportAsync(CancellationToken cancellationToken = default)
+    {
+        if (tiers is null) throw new InvalidOperationException("历史分层视图服务未注册");
+        return tiers.GetReportAsync(_clock(), cancellationToken);
+    }
+
+    public HistoryRetentionPolicySnapshot? GetRetentionPolicy() => policy?.Describe(_clock());
+
+    public IReadOnlyList<HistoryCleanupBackupInfo> ListCleanupBackups() => archive?.ListCleanupBackups() ?? [];
+
+    // 删除前必须预览：预演令牌必须存在、未过期、与调用方令牌一致，且与当前重算的预演计划完全一致。
+    private async Task RequireConfirmedPreviewAsync(string? previewId, CancellationToken cancellationToken)
+    {
+        HistoryRetentionPreview? last;
+        lock (_previewSync) last = _lastPreview;
+        if (last?.PreviewId is null)
+            throw new MaintenancePreviewRequiredException("删除历史数据前必须先在维护中心预演影响范围（GET /api/maintenance/retention/preview）");
+        if (last.ExpiresAt is { } expires && _clock() > expires)
+        {
+            lock (_previewSync) _lastPreview = null;
+            throw new MaintenancePreviewRequiredException("保留清理预演已过期，请重新预演后再执行清理");
+        }
+        if (!string.IsNullOrWhiteSpace(previewId) && !string.Equals(previewId, last.PreviewId, StringComparison.Ordinal))
+            throw new MaintenancePreviewStaleException("预演令牌与最近一次预演不匹配，请重新预演");
+        var current = await history.PreviewRetentionAsync(cancellationToken);
+        if (current is null || !SamePreviewPlan(last, current))
+            throw new MaintenancePreviewStaleException("历史数据或保留策略在预演后发生变化，请重新预演后再清理");
+    }
+
+    private static bool SamePreviewPlan(HistoryRetentionPreview a, HistoryRetentionPreview b) =>
+        string.Equals(a.RawCutoffMonth, b.RawCutoffMonth, StringComparison.Ordinal)
+        && a.RawFilesToDelete == b.RawFilesToDelete
+        && a.RawSamplesToDelete == b.RawSamplesToDelete
+        && a.Agg5MinRowsToDelete == b.Agg5MinRowsToDelete
+        && a.AggHourRowsToDelete == b.AggHourRowsToDelete
+        && a.RawDeferredFiles.SequenceEqual(b.RawDeferredFiles, StringComparer.Ordinal);
 
     public IReadOnlyList<MaintenanceExceptionRecord> ListExceptions(int limit = 50) => exceptionLog.List(limit);
 
@@ -116,14 +166,17 @@ public sealed class MaintenanceCenterService(
             }
         }, cancellationToken);
 
-    public Task<MaintenanceOperationOutcome> RunRetentionCleanupAsync(CancellationToken cancellationToken = default)
+    public Task<MaintenanceOperationOutcome> RunRetentionCleanupAsync(CancellationToken cancellationToken = default, string? previewId = null)
         => WithGateAsync(async () =>
         {
             var started = _clock();
             var report = precheck.Check(false);
+            // 预览确认失败直接抛出（接口层转 409），不算作“清理执行失败”，更不会删任何数据。
+            await RequireConfirmedPreviewAsync(previewId, cancellationToken);
             try
             {
                 var result = await history.CleanupRetentionWithReportAsync(cancellationToken);
+                lock (_previewSync) _lastPreview = null;
                 if (result is null)
                 {
                     const string message = "当前历史后端不支持带统计的保留策略清理";
@@ -139,9 +192,13 @@ public sealed class MaintenanceCenterService(
                 stateStore.Update(state => state with { LastRetentionCleanup = result });
                 var failedFiles = result.FailedFiles.Count > 0 || !result.ScanComplete;
                 var ok = !failedFiles;
+                var archivedCount = result.Archived?.Count(x => x.Ok) ?? 0;
                 var summary = $"删除原始历史 {result.RawFilesDeleted} 个文件（{result.RawSamplesDeleted} 条样本，{result.RawBytesDeleted} 字节），" +
                               $"5 分钟聚合 {result.Agg5MinRowsDeleted} 行、小时聚合 {result.AggHourRowsDeleted} 行" +
-                              (result.RawFilesDeferred.Count > 0 ? $"；{result.RawFilesDeferred.Count} 个待聚合文件已保留" : "");
+                              (result.RawFilesDeferred.Count > 0 ? $"；{result.RawFilesDeferred.Count} 个待聚合文件已保留" : "") +
+                              (archivedCount > 0 ? $"；归档并校验 {archivedCount} 个原始月库" : "") +
+                              (result.CleanupBackup is { } backup ? $"；清理前快照 {backup.FileName}（{backup.Bytes} 字节）" : "") +
+                              (result.CapacityAfter is { } after ? $"；清理后历史总占用 {after.TotalBytes} 字节，净释放 {result.FreedBytes} 字节" : "");
                 string? exceptionId = null;
                 IReadOnlyList<string> recovery = [];
                 if (!ok)
@@ -318,3 +375,9 @@ public sealed class MaintenanceCenterService(
         return [];
     }
 }
+
+/// <summary>删除历史数据前没有有效的保留清理预演：接口层应返回 409，要求先预演。</summary>
+public sealed class MaintenancePreviewRequiredException(string message) : InvalidOperationException(message);
+
+/// <summary>预演令牌不匹配，或预演后数据/策略发生变化：接口层应返回 409，要求重新预演。</summary>
+public sealed class MaintenancePreviewStaleException(string message) : InvalidOperationException(message);

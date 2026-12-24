@@ -16,7 +16,8 @@ namespace Scada.Server.Endpoints;
 /// <summary>Reports the explicitly configured C# Worker limits, execution policy and deployment authorization.</summary>
 public sealed record CSharpScriptCapabilitiesResponse(bool Enabled, int TimeoutMs, int CompileTimeoutMs, int WorkerCount, bool Licensed = true, int MaxSourceLength = 16384, int MaxInputs = 64, int MaxWrites = 16,
     string PolicyVersion = "", string ExecutorVersion = "", string IdentityKind = "service-account", bool RequireRestrictedIdentity = false,
-    string WorkingDirectoryRoot = "", string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null, string[]? DeniedTypes = null);
+    string WorkingDirectoryRoot = "", string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null, string[]? DeniedTypes = null,
+    int CpuTimeMs = 0, int MaxOutputBytes = 0, int MemoryLimitMb = 0);
 
 /// <summary>Contains compilation diagnostics or a snapshot-only preview with deferred write intentions.</summary>
 public sealed record CSharpScriptCheckResponse(bool Success, string[] OutputNames, Dictionary<string, double> Outputs, Dictionary<int, double> Writes, string[] Diagnostics, string? Error, double ElapsedMs, string[] Logs, string[] Trace, ScriptDiagnostic[] Spans, ScriptPreviewSample[] Inputs, ScriptError? ErrorDetail = null);
@@ -45,7 +46,10 @@ public static class CalcJobEndpoints
                 RequireRestrictedIdentity: value.RequireRestrictedIdentity,
                 WorkingDirectoryRoot: string.IsNullOrWhiteSpace(value.WorkingDirectoryRoot) ? "" : Path.GetFullPath(value.WorkingDirectoryRoot),
                 AuthorizedSerialProfiles: value.AuthorizedSerialProfiles, AuthorizedWriteTags: value.AuthorizedWriteTags,
-                DeniedTypes: value.DeniedTypes));
+                DeniedTypes: value.DeniedTypes,
+                CpuTimeMs: Math.Clamp(value.CpuTimeMs, Scada.Core.Scripting.CSharpScriptLimits.MinCpuTimeMs, Scada.Core.Scripting.CSharpScriptLimits.MaxCpuTimeMs),
+                MaxOutputBytes: Math.Clamp(value.MaxOutputBytes, Scada.Core.Scripting.CSharpScriptLimits.MinMaxOutputBytes, Scada.Core.Scripting.CSharpScriptLimits.MaxMaxOutputBytes),
+                MemoryLimitMb: Math.Clamp(value.MemoryLimitMb, 128, 2048)));
         })
             .WithName("GetCSharpScriptCapabilities").WithSummary("Get C# script availability, execution limits, policy version and deployment authorization");
         foreach (var preview in new[] { false, true })
@@ -58,6 +62,7 @@ public static class CalcJobEndpoints
                 var result = await service.CheckCSharpAsync(request, isPreview, ct);
                 return TypedResults.Ok(CheckResponse(result.Reply, result.Inputs));
             })).RequireAuthorization(AccessPolicies.Configure)
+                .WithCostControl(CostLane.Script)
                 .WithName(isPreview ? "PreviewCSharpScript" : "CompileCSharpScript")
                 .WithSummary(isPreview ? "Preview a snapshot without submitting control commands or saving configuration" : "Compile a C# script without executing it")
                 .Produces<CSharpScriptCheckResponse>().Produces(400).Produces(403).Produces(503).Produces(504).MarkReadOnlyQuery();

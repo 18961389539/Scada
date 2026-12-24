@@ -184,9 +184,9 @@ public static class DeviceStateMachine
     {
         DeviceState.Created => "已创建",
         DeviceState.Connecting => "连接中",
-        DeviceState.Connected => "已连接",
+        DeviceState.Connected => "在线",
         DeviceState.Degraded => "降级",
-        DeviceState.Disconnected => "已断开",
+        DeviceState.Disconnected => "离线",
         DeviceState.Recovering => "恢复中",
         DeviceState.Disabled => "已停用",
         DeviceState.Faulted => "故障",

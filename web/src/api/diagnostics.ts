@@ -9,6 +9,7 @@ export interface DiagnosticPoint {
 export interface CollectorDiagnostics {
   gatewayId?: number | null; configurationRevision?: string | null
   deviceId: number; name: string; protocol: string; connection: string; state: string; operation: string
+  deviceState?: string | null; stateReason?: string | null; stateChangedTs?: number | null; recoveryAction?: string | null; operator?: string | null
   operationTagId: number | null; currentError: string | null; currentErrorCause?: string; enabled: boolean; configurationPending: boolean; configVersion: number
   capturedTs: number; startedTs: number; pollIntervalMs: number; timeoutMs: number; staleAfterMs: number; pendingCommands: number; pointCount: number
   quality: { good: number; bad: number; uncertain: number; commFailure: number; unknown: number; stale: number }

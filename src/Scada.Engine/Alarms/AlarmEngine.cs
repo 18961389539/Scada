@@ -9,6 +9,7 @@ using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Core.Replay;
 using Scada.Data;
 using Scada.Engine.Control;
 using Scada.Engine.Health;
@@ -47,6 +48,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
     private readonly AlarmFloodGuard _flood;
     private readonly INodeRole _role;
     private readonly DeviceAlarmOccupancy _occupancy;
+    private readonly IReplayEventSink? _replaySink;
     private long _alignedGeneration = long.MinValue;
     private readonly Dictionary<int, bool> _suppressed = new();
     private readonly Dictionary<int, Queue<long>> _raiseHistory = new();
@@ -119,13 +121,15 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
         Microsoft.Extensions.Options.IOptions<ScadaSettings>? options = null,
         AlarmFloodGuard? floodGuard = null,
         INodeRole? role = null,
-        DeviceAlarmOccupancy? occupancy = null)
+        DeviceAlarmOccupancy? occupancy = null,
+        IReplayEventSink? replaySink = null)
     {
         _shelf = shelf ?? new AlarmShelfService(contextFactory, runtimeFactory, notifier);
         _settings = options?.Value ?? new ScadaSettings();
         _flood = floodGuard ?? new AlarmFloodGuard(_settings);
         _role = role ?? new StandaloneNodeRole();
         _occupancy = occupancy ?? new DeviceAlarmOccupancy();
+        _replaySink = replaySink;
         _bus = bus;
         _config = config;
         _cache = cache;
@@ -611,6 +615,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 latched = true;
                 _suppressed[rule.Id] = alarm.Suppressed;
                 if (floodSuppressed) TrackFloodSuppressed(areaId, alarm.Id);
+                RecordReplayAlarm(rule, tag, alarm, transition, "raise");
                 await NotifyAsync(alarm, "raise", cancellationToken);
 
                 if (decision.Entered) await OnFloodEnteredAsync(areaId, decision, cancellationToken);
@@ -673,6 +678,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 _activeEventIds.Remove(rule.Id);
                 _activeSimulated.Remove(rule.Id);
                 latched = true;
+                RecordReplayAlarm(rule, tag, alarm, transition, "recover");
                 await NotifyAsync(alarm, "recover", cancellationToken);
             }
             else
@@ -685,6 +691,7 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
                 await AlarmEventOutboxWriter.AddAsync(db, alarm, "change", transition.Value.Ts, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 latched = true;
+                RecordReplayAlarm(rule, tag, alarm, transition, "change");
                 await NotifyAsync(alarm, "change", cancellationToken);
             }
         }
@@ -720,6 +727,32 @@ public sealed class AlarmEngine : BackgroundService, IHealthContributor
 
     private bool ShouldSuppressByFlood(AlarmEvent alarm, AlarmRule rule, AlarmFloodDecision decision) =>
         !alarm.Simulated && decision.Suppress && rule.Level <= _flood.SuppressMaxLevel && !alarm.Shelved && !alarm.Suppressed && !alarm.Chattering;
+
+    private void RecordReplayAlarm(AlarmRule rule, Tag tag, AlarmEvent alarm, AlarmTransition transition, string kind)
+    {
+        if (_replaySink is null) return;
+        try
+        {
+            _replaySink.RecordAlarm(new ReplayAlarmEvent
+            {
+                RuleId = rule.Id,
+                TagId = tag.Id,
+                Kind = kind,
+                Ts = transition.Value.Ts,
+                // raise/recover/change 都记录本次判定值，与离线重算的 ReplayAlarmEvent 口径一致；
+                // 报警起值仍保存在 AlarmEvent.Value 供页面与报表使用。
+                Value = transition.Value.Value,
+                Quality = transition.Value.Quality,
+                Level = alarm.Level,
+                Simulated = alarm.Simulated
+            });
+        }
+        catch (Exception ex)
+        {
+            // 现场录制侧异常不能改变报警落库、去重或通知结果。
+            _logger.LogWarning(ex, "记录报警回放事件失败，规则 {RuleId}", rule.Id);
+        }
+    }
 
     private void TrackFloodSuppressed(int? areaId, int eventId)
     {

@@ -31,6 +31,8 @@ public sealed class AiDiagnosisJobTests : IClassFixture<AiDiagnosisJobTests.Site
             await base.InitializeAsync();
             Runner = Services.GetRequiredService<ControllableRunner>();
         }
+
+        public void RefreshRunner() => Runner = Services.GetRequiredService<ControllableRunner>();
     }
 
     public sealed class ControllableRunner : IAiDiagnosisJobRunner
@@ -210,6 +212,51 @@ public sealed class AiDiagnosisJobTests : IClassFixture<AiDiagnosisJobTests.Site
             release.TrySetResult(true);
             _site.Runner.Reset();
         }
+    }
+
+    [Fact]
+    public async Task CompletedJobAndIdempotencyKeySurviveRestart()
+    {
+        _site.Runner.Reset();
+        var key = "diag-restart-" + Guid.NewGuid().ToString("N");
+        string jobId;
+        string traceId;
+        using (var admin = await _site.ClientAsync("admin"))
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/api/diagnosis/jobs")
+            {
+                Content = JsonContent.Create(new { kind = "downtime" })
+            };
+            request.Headers.Add("Idempotency-Key", key);
+            using var response = await admin.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            jobId = body.GetProperty("jobId").GetString()!;
+            traceId = body.GetProperty("traceId").GetString()!;
+            var done = await WaitTerminalAsync(admin, jobId);
+            Assert.Equal("completed", done.GetProperty("status").GetString());
+        }
+
+        await _site.RestartAsync();
+        _site.RefreshRunner();
+        using var adminAfter = await _site.ClientAsync("admin");
+
+        var replayRequest = new HttpRequestMessage(HttpMethod.Post, "/api/diagnosis/jobs")
+        {
+            Content = JsonContent.Create(new { kind = "downtime" })
+        };
+        replayRequest.Headers.Add("Idempotency-Key", key);
+        using var replay = await adminAfter.SendAsync(replayRequest);
+        Assert.Equal(HttpStatusCode.Accepted, replay.StatusCode);
+        var replayBody = await replay.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(jobId, replayBody.GetProperty("jobId").GetString());
+        Assert.Equal("completed", replayBody.GetProperty("status").GetString());
+        Assert.Equal(traceId, replayBody.GetProperty("traceId").GetString());
+
+        using var result = await adminAfter.GetAsync($"/api/diagnosis/jobs/{jobId}/result");
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        var report = await result.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("downtime", report.GetProperty("diagnosis").GetString());
     }
 
     [Fact]

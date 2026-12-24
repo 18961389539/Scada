@@ -153,8 +153,8 @@
             <el-dropdown trigger="click">
               <el-button link data-test="device-more">{{ $t('ux.tables.more') }}</el-button>
               <template #dropdown><el-dropdown-menu>
-                <el-dropdown-item @click="diagnosticDevice = row; diagnosticsVisible = true">{{ $t('devicesView.collectionDiagnostics') }}</el-dropdown-item>
-                <el-dropdown-item v-if="row.simulationEnabled" :disabled="!can(auth.user, 'Control', row.areaId)" data-test="device-simulation-open" @click="openSimulation(row)">{{ $t('simulation.open') }}</el-dropdown-item>
+                <el-dropdown-item v-if="driverSupportsDiagnostics(row.protocol)" @click="diagnosticDevice = row; diagnosticsVisible = true">{{ $t('devicesView.collectionDiagnostics') }}</el-dropdown-item>
+                <el-dropdown-item v-if="row.simulationEnabled && driverSupportsSimulation(row.protocol)" :disabled="!can(auth.user, 'Control', row.areaId)" data-test="device-simulation-open" @click="openSimulation(row)">{{ $t('simulation.open') }}</el-dropdown-item>
                 <el-dropdown-item v-if="row.protocol === 'OpcUa'" :disabled="!canConfigureDevice(row)" @click="openBrowse(row)">{{ $t('devicesView.browseVariables') }}</el-dropdown-item>
                 <el-dropdown-item :disabled="!canConfigureDevice(row)" data-test="device-copy" @click="openCopy(row)">{{ $t('devicesView.copy') }}</el-dropdown-item>
                 <el-dropdown-item v-if="globalConfigure" data-test="device-assign" @click="openAssignment(row.id)">{{ $t('devicesView.changeCollectionSite') }}</el-dropdown-item>
@@ -174,29 +174,63 @@
     <GatewayAssignmentDialog v-if="assignmentDeviceId" v-model="assignmentVisible" :device-id="assignmentDeviceId" :suggested-gateway-id="assignmentSuggested" @changed="load" />
     <CollectorDiagnosticsDialog v-if="diagnosticDevice" v-model="diagnosticsVisible" :device="diagnosticDevice" />
     <OpcBrowserDialog v-if="browseDevice" v-model="browseVisible" :device="browseDevice" @imported="load" />
-    <el-dialog v-model="capabilitiesVisible" :title="$t('devicesView.protocolCapabilities')" width="780px" top="8vh" data-test="protocol-capabilities-dialog">
+    <el-dialog v-model="capabilitiesVisible" :title="$t('devicesView.protocolCapabilities')" width="min(1340px, 96vw)" top="8vh" data-test="protocol-capabilities-dialog">
       <el-alert v-if="protocolCapabilityError" :title="$t('devicesView.protocolCapabilitiesUnavailable')" type="warning" :closable="false" show-icon style="margin-bottom: 8px" />
       <p class="tiny muted">{{ $t('devicesView.protocolCapabilitiesHint') }}</p>
+      <p class="tiny muted" data-test="driver-capabilities-hint">{{ $t('devicesView.driverCapabilitiesHint') }}</p>
       <el-table v-loading="protocolCapabilityLoading" :data="protocolCapabilities" size="small" max-height="60vh" data-test="protocol-capabilities-table">
-        <el-table-column :label="$t('devicesView.protocol')" min-width="150">
+        <el-table-column :label="$t('devicesView.protocol')" min-width="140" fixed="left">
           <template #default="{ row }">{{ protocolLabel(row.protocol) }}</template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.capabilityConfigurable')" width="120">
+        <el-table-column :label="$t('devicesView.capabilityConfigurable')" width="110">
           <template #default="{ row }">
             <el-tag :type="row.configurable ? 'success' : 'info'" size="small">{{ row.configurable ? $t('devicesView.capabilityConfigurable') : $t('devicesView.capabilityNotConfigurable') }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.capabilityDriverInstalled')" min-width="150">
+        <el-table-column :label="$t('devicesView.capabilityDriverInstalled')" min-width="140">
           <template #default="{ row }">
             <el-tag :type="row.driverInstalled ? 'success' : 'danger'" size="small">{{ row.driverInstalled ? $t('devicesView.capabilityDriverInstalled') : $t('devicesView.capabilityDriverMissing') }}</el-tag>
             <span v-if="row.driverName" class="tiny muted" style="margin-left: 6px">{{ row.driverName }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('devicesView.capabilityOnlineVerified')" min-width="190">
+        <el-table-column :label="$t('devicesView.capabilityOnlineVerified')" min-width="170">
           <template #default="{ row }">
             <el-tag :type="row.onlineVerified ? 'success' : 'warning'" size="small">{{ row.onlineVerified ? $t('devicesView.capabilityVerified') : $t('devicesView.capabilityNotVerified') }}</el-tag>
             <span v-if="row.onlineVerified" class="tiny muted" style="margin-left: 6px">{{ $t('devicesView.capabilityVerifiedCount', [row.verifiedDeviceCount, row.deviceCount]) }}</span>
           </template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityBatchRead')" width="72" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsBatchRead')" :data-test="`cap-${row.protocol}-batch-read`">{{ capabilitySymbol(row, 'supportsBatchRead') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityBatchWrite')" width="72" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsBatchWrite')" :data-test="`cap-${row.protocol}-batch-write`">{{ capabilitySymbol(row, 'supportsBatchWrite') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilitySubscription')" width="62" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsSubscription')" :data-test="`cap-${row.protocol}-subscription`">{{ capabilitySymbol(row, 'supportsSubscription') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityTimestamp')" width="62" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsTimestamp')" :data-test="`cap-${row.protocol}-timestamp`">{{ capabilitySymbol(row, 'supportsTimestamp') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityQualityCode')" width="62" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsQualityCode')" :data-test="`cap-${row.protocol}-quality`">{{ capabilitySymbol(row, 'supportsQualityCode') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityReconnect')" width="82" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsReconnect')" :data-test="`cap-${row.protocol}-reconnect`">{{ capabilitySymbol(row, 'supportsReconnect') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilitySimulation')" width="62" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsSimulation')" :data-test="`cap-${row.protocol}-simulation`">{{ capabilitySymbol(row, 'supportsSimulation') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.capabilityDiagnostics')" width="62" align="center">
+          <template #default="{ row }"><span :class="capabilityClass(row, 'supportsDiagnostics')" :data-test="`cap-${row.protocol}-diagnostics`">{{ capabilitySymbol(row, 'supportsDiagnostics') }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.maxAddressRange')" width="105" align="right">
+          <template #default="{ row }"><span :data-test="`cap-${row.protocol}-max-address`">{{ row.capabilities?.maxAddressRange ? row.capabilities.maxAddressRange : '—' }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.maxBatchPoints')" width="105" align="right">
+          <template #default="{ row }"><span :data-test="`cap-${row.protocol}-max-batch`">{{ row.capabilities?.maxBatchPoints ?? '—' }}</span></template>
+        </el-table-column>
+        <el-table-column :label="$t('devicesView.recommendedScanPeriod')" width="120" align="right">
+          <template #default="{ row }"><span :data-test="`cap-${row.protocol}-recommended-period`">{{ row.capabilities?.recommendedScanPeriodMs ? `${row.capabilities.recommendedScanPeriodMs} ms` : '—' }}</span></template>
         </el-table-column>
       </el-table>
     </el-dialog>
@@ -215,7 +249,7 @@ import { errorMessage } from '../api/http'
 import type { AcquisitionValueSnapshot, Area, Device, DeviceDeleteBlocker, DeviceDeleteImpact, DeviceStatus } from '../types'
 import { errorCauseLabel, errorCauseTagType } from '../errorCause'
 import { can, canGlobal } from '../access/policies'
-import { protocolLabel, protocolCapabilities, protocolCapabilityError, protocolCapabilityLoading, refreshProtocolCapabilities } from '../protocols'
+import { protocolLabel, protocolCapabilities, protocolCapabilityError, protocolCapabilityLoading, protocolCapabilitiesOf, refreshProtocolCapabilities, type ProtocolCapability } from '../protocols'
 import OpcCertificatesDialog from '../components/OpcCertificatesDialog.vue'
 import { opcApi } from '../api/opc'
 import { summarizeCertificateExpiry } from '../composables/opcCertificateExpiry'
@@ -229,7 +263,13 @@ import DeviceTestDialog from '../components/devices/DeviceTestDialog.vue'
 import { tr } from '../i18n'
 import { formatTime } from '../utils'
 import { usePolling } from '../composables/usePolling'
-import { deviceRuntimeKind, type DeviceRuntimeKind } from '../composables/deviceRuntimeStatus'
+import {
+  deviceRuntimeKind,
+  deviceStateI18nKey,
+  deviceStateOf,
+  deviceStateTagType,
+  type DeviceRuntimeKind
+} from '../composables/deviceRuntimeStatus'
 import { runBatch, summarizeBatch } from '../composables/batchRunner'
 import { useCatalogQuery } from '../composables/useCatalogQuery'
 import { positiveQueryId } from '../nav/query'
@@ -250,6 +290,20 @@ const channels = ref<ChannelInfo[]>([])
 const channelsError = ref('')
 const configurableAreas = computed(() => areas.value.filter(a => can(auth.user, 'Configure', a.id)))
 function canConfigureDevice(row: Device): boolean { return can(auth.user, 'Configure', row.areaId) }
+type CapabilityFlagKey = 'supportsBatchRead' | 'supportsBatchWrite' | 'supportsSubscription' | 'supportsTimestamp' | 'supportsQualityCode' | 'supportsReconnect' | 'supportsSimulation' | 'supportsDiagnostics'
+function capabilitySymbol(row: ProtocolCapability, key: CapabilityFlagKey): string {
+  const value = row.capabilities?.[key]
+  return value === undefined ? '—' : value ? '✓' : '—'
+}
+function capabilityClass(row: ProtocolCapability, key: CapabilityFlagKey): string {
+  return row.capabilities?.[key] ? 'capability-yes' : 'capability-no'
+}
+function driverSupportsDiagnostics(protocol: string): boolean {
+  return protocolCapabilitiesOf(protocol)?.supportsDiagnostics !== false
+}
+function driverSupportsSimulation(protocol: string): boolean {
+  return protocolCapabilitiesOf(protocol)?.supportsSimulation !== false
+}
 const certificateDevices = computed(() => certificateList.value.filter(d => can(auth.user, 'Configure', d.areaId)))
 function areaName(id?: number): string { return areas.value.find(a => a.id === id)?.name ?? (id ? `#${id}` : '-') }
 const gatewayFilter = computed(() => typeof route.query.gatewayId === 'string' && /^[1-9]\d*$/.test(route.query.gatewayId) ? Number(route.query.gatewayId) : null)
@@ -555,18 +609,26 @@ function channelName(id: number | null): string {
 
 function deviceHealth(id: number): DeviceStatus | undefined { return healthById.value.get(id) }
 function deviceHealthKind(id: number): DeviceRuntimeKind { return deviceRuntimeKind(deviceHealth(id)) }
+function deviceHealthLabel(id: number): string {
+  const state = deviceStateOf(deviceHealth(id))
+  if (state) return tr(deviceStateI18nKey(state))
+  const kind = deviceHealthKind(id)
+  return tr(`devicesView.status${kind[0].toUpperCase()}${kind.slice(1)}`)
+}
 function healthLabel(id: number): string {
   const status = deviceHealth(id)
-  const kind = deviceHealthKind(id)
-  const key = `devicesView.status${kind[0].toUpperCase()}${kind.slice(1)}`
+  const label = deviceHealthLabel(id)
   if (healthError.value && status) {
     const ts = status.lastPollTs || healthSampledAt.value
-    return tr('devicesView.lastKnownHealth', [tr(key), ts ? formatTime(ts) : '--'])
+    return tr('devicesView.lastKnownHealth', [label, ts ? formatTime(ts) : '--'])
   }
-  return tr(key)
+  return label
 }
 function healthTagType(id: number): 'success' | 'danger' | 'info' | 'warning' | undefined {
   if (healthError.value && deviceHealth(id)) return 'info'
+  const status = deviceHealth(id)
+  const state = deviceStateOf(status)
+  if (state) return deviceStateTagType(state)
   const kind = deviceHealthKind(id)
   if (kind === 'online') return undefined
   if (kind === 'unknown') return 'info'
@@ -576,7 +638,9 @@ function healthTooltip(device: Device): string {
   const status = deviceHealth(device.id)
   const poll = status?.lastPollTs ? formatTime(status.lastPollTs) : '--'
   const base = tr('devicesView.healthTooltip', [healthLabel(device.id), poll, status?.commFailures ?? '--'])
-  const detail = status?.error ? `${base} · ${tr('devicesView.lastError')}: ${status.error}` : base
+  const extras = [status?.stateReason, status?.recoveryAction].filter(Boolean).join(' · ')
+  let detail = status?.error ? `${base} · ${tr('devicesView.lastError')}: ${status.error}` : base
+  if (extras) detail = `${detail} · ${extras}`
   return healthError.value ? `${detail} · ${tr('devicesView.healthStale')}` : detail
 }
 async function loadHealth(): Promise<void> {
@@ -686,6 +750,7 @@ function openEdit(device: Device): void { formDialog.value?.open(device) }
 function openCopy(device: Device): void { formDialog.value?.open(device, { copy: true }) }
 
 function openDiagnostics(device: Device): void {
+  if (!driverSupportsDiagnostics(device.protocol)) return
   diagnosticDevice.value = device
   diagnosticsVisible.value = true
 }
@@ -815,7 +880,7 @@ async function openDiagnoseFromQuery(): Promise<void> {
   if (!device) {
     try { device = await deviceApi.get(id) } catch { return }
   }
-  if (device && canConfigureDevice(device)) { diagnosticDevice.value = device; diagnosticsVisible.value = true }
+  if (device && canConfigureDevice(device) && driverSupportsDiagnostics(device.protocol)) { diagnosticDevice.value = device; diagnosticsVisible.value = true }
 }
 onBeforeUnmount(() => { loadVersion++; catalogVersion++; certScan++; certController?.abort() })
 onMounted(load)
@@ -824,4 +889,6 @@ onMounted(load)
 <style scoped>
 .more-caret { margin-left: 4px; }
 .cause-tag { margin-right: 4px; }
+.capability-yes { color: var(--el-color-success); font-weight: 600; }
+.capability-no { color: var(--el-text-color-placeholder); }
 </style>

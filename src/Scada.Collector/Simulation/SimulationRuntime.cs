@@ -14,23 +14,31 @@ public sealed class SimulationRuntime : ISimulationRuntime
 {
     private sealed class DeviceState
     {
-        public readonly long StartedTs = ScadaTime.NowMs();
+        public DeviceState(long startedTs) => StartedTs = startedTs;
+
+        public readonly long StartedTs;
         public readonly object Gate = new();
         public readonly Dictionary<int, double> Forced = new();
         public readonly Dictionary<int, double> Last = new();
         public SimulationFaultKind Fault = SimulationFaultKind.None;
         public long FaultUntilTs;
-        public Random? Random;
     }
 
     private readonly ConcurrentDictionary<int, DeviceState> _devices = new();
+    private readonly Func<long> _clock;
 
-    private DeviceState State(int deviceId) => _devices.GetOrAdd(deviceId, _ => new DeviceState());
+    /// <param name="clock">
+    /// 仿真时钟。生产环境使用 UTC 毫秒；确定性场景传入虚拟时钟，使用相同种子并在相同相对时刻
+    /// 读取时即可得到完全相同的样本。画面快照与诊断查询只读同一确定性值，不推进任何随机状态。
+    /// </param>
+    public SimulationRuntime(Func<long>? clock = null) => _clock = clock ?? ScadaTime.NowMs;
+
+    private DeviceState State(int deviceId) => _devices.GetOrAdd(deviceId, _ => new DeviceState(_clock()));
 
     public IReadOnlyList<RawTagValue> Read(Device device, SimulationDeviceOptions options, IReadOnlyList<Tag> tags)
     {
         var state = State(device.Id);
-        var now = ScadaTime.NowMs();
+        var now = _clock();
         lock (state.Gate)
         {
             var fault = ActiveFault(state, now);
@@ -58,7 +66,7 @@ public sealed class SimulationRuntime : ISimulationRuntime
         var state = State(deviceId);
         lock (state.Gate)
         {
-            var fault = ActiveFault(state, ScadaTime.NowMs());
+            var fault = ActiveFault(state, _clock());
             if (fault is SimulationFaultKind.CommFailure or SimulationFaultKind.BadQuality)
                 throw new IOException(fault == SimulationFaultKind.CommFailure ? "仿真故障：通信中断，命令未下发" : "仿真故障：坏质量，命令未下发");
             state.Forced[tagId] = value;
@@ -98,7 +106,7 @@ public sealed class SimulationRuntime : ISimulationRuntime
             else
             {
                 state.Fault = kind;
-                state.FaultUntilTs = ScadaTime.NowMs() + durationSec * 1000L;
+                state.FaultUntilTs = _clock() + durationSec * 1000L;
             }
         }
     }
@@ -108,7 +116,7 @@ public sealed class SimulationRuntime : ISimulationRuntime
     public SimulationSnapshot Snapshot(Device device, SimulationDeviceOptions options, IReadOnlyList<Tag> tags)
     {
         var state = State(device.Id);
-        var now = ScadaTime.NowMs();
+        var now = _clock();
         lock (state.Gate)
         {
             var fault = ActiveFault(state, now);
@@ -186,8 +194,10 @@ public sealed class SimulationRuntime : ISimulationRuntime
         var value = min + normalized * span;
         if (options.NoisePercent > 0)
         {
-            state.Random ??= new Random(options.Seed == 0 ? Random.Shared.Next() : options.Seed);
-            value += (state.Random.NextDouble() - 0.5) * span * options.NoisePercent / 100;
+            // 噪声是“种子、测点、逻辑时刻”的纯函数：读取与快照、重复运行及任意查询顺序均得到同一个值。
+            // 0 是合法的固定种子，不再作为“使用系统随机数”的哨兵。
+            var noise = StableRandom(unchecked((int)0x9E3779B9), options.Seed, tag.Id, elapsedMs);
+            value += (noise - 0.5) * span * options.NoisePercent / 100;
         }
         return Round(tag.DataType, value, min, max);
     }
@@ -206,10 +216,13 @@ public sealed class SimulationRuntime : ISimulationRuntime
     }
 
     private static double StableRandom(int seed, int tagId, long bucket)
+        => StableRandom(0, seed, tagId, bucket);
+
+    private static double StableRandom(int salt, int seed, int tagId, long bucket)
     {
         unchecked
         {
-            var value = (uint)(seed * 374761393 + tagId * 668265263 + (int)bucket * 2147483647);
+            var value = (uint)(seed * 374761393 + tagId * 668265263 + (int)bucket * 2147483647 + salt * 1274126177);
             value = (value ^ (value >> 13)) * 1274126177u;
             value ^= value >> 16;
             return (value & 0x7fffffff) / (double)0x7fffffff;

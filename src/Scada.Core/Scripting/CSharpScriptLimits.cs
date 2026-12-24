@@ -22,4 +22,12 @@ public static class CSharpScriptLimits
     public const int MaxSerialCommandChars = 512;
     public const int MaxSerialReplyChars = 4_096;
     public const int MaxFrameBytes = 131_072;
+    // 评审项 09：单次脚本执行的 CPU 时间与输出大小上限（默认值，可由 Scada:CSharpScripts 覆盖）。
+    public const int DefaultCpuTimeMs = 1_500;
+    public const int MinCpuTimeMs = 50;
+    public const int MaxCpuTimeMs = 60_000;
+    public const int DefaultMaxOutputBytes = 64 * 1024;
+    public const int MinMaxOutputBytes = 1_024;
+    // 帧内还要容纳协议字段（Id/PolicyVersion 等），输出预算不能顶满 MaxFrameBytes，否则写帧会失败。
+    public const int MaxMaxOutputBytes = MaxFrameBytes - 8_192;
 }

@@ -244,7 +244,12 @@ public sealed class FakeCollector : ICollectorControl
     public List<CollectorDeviceStatus> Statuses { get; } = [];
     private int _writeCalls;
     public int WriteCalls => Volatile.Read(ref _writeCalls);
-    public IReadOnlyList<CollectorDeviceStatus> GetStatuses() => Statuses;
+    // 假采集器在用例执行期间反复被读取；每次取快照时刷新时间戳，避免慢 CI 中类初始化早于用例执行超过 60s 被判 stale。
+    public IReadOnlyList<CollectorDeviceStatus> GetStatuses()
+    {
+        var now = ScadaTime.NowMs();
+        return Statuses.Select(s => s with { LastPollTs = now - 500, StatusTs = now - 500 }).ToList();
+    }
     public Task<CommandExecutionResult> WriteAsync(int deviceId, Tag tag, double value, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _writeCalls);

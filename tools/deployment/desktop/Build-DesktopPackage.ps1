@@ -7,7 +7,8 @@
 param(
   [Parameter(Mandatory)][string]$OutputPath,
   [string]$Version = '1.1.0',
-  [string]$Runtime = 'win-x64'
+  [string]$Runtime = 'win-x64',
+  [string]$SigningKeyPath = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
@@ -35,6 +36,9 @@ $manifestScript = Join-Path $repo 'tools\deployment\package-manifest.mjs'
 node $manifestScript $OutputPath --product Scada.Desktop `
   --require 'Scada.Desktop.exe,Microsoft.Web.WebView2.Core.dll,WebView2Loader.dll' --version $Version
 if ($LASTEXITCODE -ne 0) { throw '生成 release-manifest.json 失败' }
+if ($SigningKeyPath) {
+  & (Join-Path $PSScriptRoot 'Sign-ReleaseManifest.ps1') -PackagePath $OutputPath -PrivateKeyPath $SigningKeyPath
+}
 
 $zip = "$OutputPath.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }

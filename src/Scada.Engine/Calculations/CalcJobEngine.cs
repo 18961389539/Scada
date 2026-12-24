@@ -9,6 +9,7 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Replay;
 using Scada.Core.Options;
 using Scada.Core.Security;
 using Scada.Core.Scripting;
@@ -102,7 +103,8 @@ public sealed class CalcJobEngine(
     IHistoryStore? history = null,
     ICSharpScriptLicense? license = null,
     CalculationExplanationStore? explanations = null,
-    IFactoryCalendar? calendar = null) : BackgroundService, IHealthContributor
+    IFactoryCalendar? calendar = null,
+    IReplayEventSink? replaySink = null) : BackgroundService, IHealthContributor
 {
     private sealed class Running
     {
@@ -745,6 +747,18 @@ public sealed class CalcJobEngine(
                 hasValue ? value : 0, q, now, error: error, simulated: simulated);
             if (!TagValueOrdering.ShouldAccept(old, current)) continue;
             cache.Set(current); bus.Publish(current);
+            try
+            {
+                replaySink?.RecordCalculation(new ReplayCalcSample
+                {
+                    TagId = tagId, Ts = now, Value = hasValue && double.IsFinite(value) ? value : null,
+                    Quality = q, Error = error, Simulated = simulated
+                });
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "记录计算任务输出回放样本失败，测点 {TagId}", tagId);
+            }
             configuration.TryGetTag(tagId, out var outputTag);
             explanations?.Record(CalculationExplanationBuilder.ForJob(running.Job, tagId, outputTag, name, trace,
                 hasValue && double.IsFinite(value) ? value : null, q, simulated, error, now, zone.Id, calendarVersion,

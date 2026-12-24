@@ -42,7 +42,7 @@ public sealed class DeltaDriver : IDeviceDriver, ITransactionGatedDriver
             var master = options.Transport == DeltaTransport.Rtu
                 ? await Task.Run(() => OpenRtu(device), cancellationToken)
                 : await OpenTcpAsync(device, cancellationToken);
-            if (master.Transport is ModbusTransport transport)
+            if (master.Transport is NModbus.IO.ModbusTransport transport)
             {
                 transport.Retries = 0;
                 transport.ReadTimeout = Math.Max(100, device.TimeoutMs);

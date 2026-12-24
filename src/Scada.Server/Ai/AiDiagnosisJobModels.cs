@@ -120,6 +120,6 @@ public sealed record AiDiagnosisJobView(
 public sealed record AiDiagnosisJobSnapshot(AiDiagnosisJobView View, AiFaultDiagnosisReport? Result, string? Format);
 
 public sealed record AiDiagnosisJobEnqueueResult(
-    AiDiagnosisJobView? Job, bool Replayed, bool Conflict, string? Error);
+    AiDiagnosisJobView? Job, bool Replayed, bool Conflict, string? Error, Scada.Server.Services.CostDenial? Denial = null);
 
 public sealed record AiDiagnosisJobCancelResult(AiDiagnosisJobView? Job, string? Error);

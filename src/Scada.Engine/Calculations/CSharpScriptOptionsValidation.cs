@@ -42,6 +42,10 @@ public static class CSharpScriptOptionsValidation
             errors.Add("Scada:CSharpScripts:AuthorizedWriteTags 只能包含正整数测点编号。");
         if (options.PolicyVersion is not null && options.PolicyVersion.Length > 64)
             errors.Add("Scada:CSharpScripts:PolicyVersion 不能超过 64 个字符。");
+        if (options.CpuTimeMs is < CSharpScriptLimits.MinCpuTimeMs or > CSharpScriptLimits.MaxCpuTimeMs)
+            errors.Add($"Scada:CSharpScripts:CpuTimeMs 必须在 {CSharpScriptLimits.MinCpuTimeMs}～{CSharpScriptLimits.MaxCpuTimeMs} 毫秒之间。");
+        if (options.MaxOutputBytes is < CSharpScriptLimits.MinMaxOutputBytes or > CSharpScriptLimits.MaxMaxOutputBytes)
+            errors.Add($"Scada:CSharpScripts:MaxOutputBytes 必须在 {CSharpScriptLimits.MinMaxOutputBytes}～{CSharpScriptLimits.MaxMaxOutputBytes} 字节之间。");
         return errors;
     }
 }

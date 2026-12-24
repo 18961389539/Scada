@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { readZip, sha256Hex } from './lib/zip.mjs'
+import { verifyChecklistArchiveParts } from './delivery-checklist.mjs'
 
 export const REQUIRED_CATEGORIES = [
   '01-FAT报告.html',
@@ -108,6 +109,15 @@ export function verifyDeliveryArchive(archivePath, options = {}) {
 
   const map = new Map()
   for (const entry of entries) if (!map.has(entry.name)) map.set(entry.name, entry.data)
+
+  // 16 项标准交付检查单使用同一离线入口；按 manifest.archiveType 分流，公共的 ZIP 安全与摘要检查复用。
+  const headerParsed = parseJsonEntry(map, 'manifest.json')
+  if (headerParsed.ok && isObject(headerParsed.value) && headerParsed.value.archiveType === 'delivery-checklist') {
+    const checklist = verifyChecklistArchiveParts(map, entries, options)
+    checks.push(...checklist.checks)
+    report.summary = checklist.summary
+    return finish()
+  }
 
   // A04：必需文件齐全。
   const missing = REQUIRED_FILES.filter(name => !map.has(name))

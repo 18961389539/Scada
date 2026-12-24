@@ -65,7 +65,7 @@ public sealed class DeliveryStationFixtureTests
     public async Task ThreeStationsInstallIndependentlyFromSameFixture()
     {
         var fixture = LoadStations();
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
 
@@ -95,7 +95,7 @@ public sealed class DeliveryStationFixtureTests
     [Fact]
     public async Task InvalidStationPreviewReturnsProblemDetailsWithCodeMessageAndTraceId()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var parameters = new Dictionary<string, string>(LoadStations()[0].Parameters) { ["plcAddress"] = "999" };
@@ -113,7 +113,7 @@ public sealed class DeliveryStationFixtureTests
     [Fact]
     public async Task RepeatedStationInstallIsIdempotentAndKeepsSingleCopyOfTagsAndAlarms()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var station = LoadStations()[0];
@@ -154,7 +154,7 @@ public sealed class DeliveryStationFixtureTests
     public async Task FailedStationApplyRollsBackWithoutPollutingExistingOrLaterStations()
     {
         var fixture = LoadStations();
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         await InstallTemplateAsync(admin, fixture[0].Parameters);
@@ -224,7 +224,7 @@ public sealed class DeliveryStationFixtureTests
     [Fact]
     public async Task EmptyOptionalNumericParameterReturnsValidationErrorInsteadOf500()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var template = BuiltInIndustryPacks.Find("vacuum-cleaner-test")!;

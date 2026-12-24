@@ -143,6 +143,8 @@ public static class ProtocolCatalogEndpoints
                 return Results.Ok(items.Single(x => x.Protocol == parsed.ToString()));
             })
             .RequireAuthorization(AccessPolicies.View)
+            .Produces<ProtocolCapabilityItem>()
+            .Produces(StatusCodes.Status404NotFound)
             .WithSummary("Get one protocol's capability level and driver capability matrix");
     }
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Scada.Core.Enums;
 using Scada.Core.Models;
 using Scada.Core.Options;
 
@@ -85,6 +86,38 @@ public class ScadaSettingsValidationTests
         Assert.Contains(ScadaSettingsValidation.Validate(new ScadaSettings { ControlFeedbackPollMs = 0 }), x => x.Code == "settings.ControlFeedbackPollMs");
         Assert.Contains(ScadaSettingsValidation.Validate(new ScadaSettings { ControlFeedbackPollMs = 60_001 }), x => x.Code == "settings.ControlFeedbackPollMs");
         Assert.Empty(ScadaSettingsValidation.Validate(new ScadaSettings { ControlFeedbackPollMs = 20 }));
+    }
+
+    [Fact]
+    public void HistoryGovernanceSettingsAreValidatedInRange()
+    {
+        Assert.Empty(ScadaSettingsValidation.Validate(new ScadaSettings
+        {
+            HistoryArchiveEnabled = true,
+            HistoryArchiveGranularity = HistoryArchiveGranularity.Day,
+            HistoryArchiveAfterDays = 3650,
+            HistoryArchiveRetentionMonths = 1200,
+            HistoryArchiveSizeWarnGb = 250,
+            HistoryCleanupBackupKeep = 100,
+            HistoryCleanupPreviewValidMinutes = 1440
+        }));
+
+        var settings = new ScadaSettings
+        {
+            HistoryArchiveAfterDays = 0,
+            HistoryArchiveRetentionMonths = -1,
+            HistoryArchiveSizeWarnGb = -1,
+            HistoryCleanupBackupKeep = 0,
+            HistoryCleanupPreviewValidMinutes = 0,
+            HistoryArchiveRoot = "bad\0path"
+        };
+        var codes = ScadaSettingsValidation.Validate(settings).Select(x => x.Code).ToArray();
+        Assert.Contains("settings.HistoryArchiveAfterDays", codes);
+        Assert.Contains("settings.HistoryArchiveRetentionMonths", codes);
+        Assert.Contains("settings.HistoryArchiveSizeWarnGb", codes);
+        Assert.Contains("settings.HistoryCleanupBackupKeep", codes);
+        Assert.Contains("settings.HistoryCleanupPreviewValidMinutes", codes);
+        Assert.Contains("settings.HistoryArchiveRoot", codes);
     }
 
     [Fact]

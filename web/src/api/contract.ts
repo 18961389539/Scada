@@ -548,7 +548,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List protocol capability levels: configurable, driver installed, online verified */
+        /** List protocol capability levels and driver capability matrix */
         get: {
             parameters: {
                 query?: never;
@@ -560,6 +560,51 @@ export interface paths {
             responses: {
                 /** @description OK */
                 200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/protocols/capabilities/{protocol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one protocol's capability level and driver capability matrix */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    protocol: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ProtocolCapabilityItem"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -755,6 +800,7 @@ export interface paths {
                     maxPoints?: number | string;
                     pixelWidth?: number | string;
                     exact?: boolean;
+                    priority?: string;
                 };
                 header?: never;
                 path?: never;
@@ -769,6 +815,15 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["HistoryRangeResponse"];
+                    };
+                };
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryJobAcceptedResponse"];
                     };
                 };
                 /** @description Bad Request */
@@ -798,6 +853,15 @@ export interface paths {
                         "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
                 };
+                /** @description Too Many Requests */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
                 /** @description Service Unavailable */
                 503: {
                     headers: {
@@ -815,6 +879,318 @@ export interface paths {
                     content: {
                         "application/problem+json": components["schemas"]["ProblemDetails"];
                     };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the caller's background history query jobs */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one background history query job with its result when succeeded */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryJobSnapshot"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/jobs/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the result of a background history query job */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryRangeResponse"];
+                    };
+                };
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a queued or running background history query job */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HistoryJobView"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+                /** @description Conflict */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["ProblemDetails"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    tagIds?: string;
+                    from?: string;
+                    to?: string;
+                    resolution?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
                 };
             };
         };
@@ -6740,6 +7116,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/{id}/state-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | string;
+                };
+                header?: never;
+                path: {
+                    id: number;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceStateHistoryPage"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/state-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    deviceId?: number | string;
+                    limit?: number | string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceStateChange"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/state-machine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeviceStateMachineInfo"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/devices/{id}/opc/browse": {
         parameters: {
             query?: never;
@@ -10498,6 +10986,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/industry-packs/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndustryPackRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/templates/{packId}/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    packId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/templates/{packId}/upgrade-diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    packId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/industry-packs/compatibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["IndustryPackRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/industry-packs/templates/{packId}/preview": {
         parameters: {
             query?: never;
@@ -12631,6 +13271,81 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/replay/recorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReplayRecorderStatusView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/replay/captures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export a sanitized field capture package for deterministic offline replay */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ReplayCaptureRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": string;
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -15071,6 +15786,417 @@ export interface paths {
         trace?: never;
     };
     "/api/project-acceptance/case-runs/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/zip": string;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    phase?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistDefinitionView"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    phase?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunSummary"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeliveryChecklistCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/items/{itemKey}/record": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    itemKey: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DeliveryChecklistRecordRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/items/{itemKey}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    itemKey: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AcceptanceEvidenceRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/signoffs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AcceptanceSignoffCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["AcceptanceScanUploadRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DeliveryChecklistRunView"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/delivery-checklist/runs/{id}/archive": {
         parameters: {
             query?: never;
             header?: never;
@@ -22941,6 +24067,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cost-control/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看成本限制状态：各分区并发、单用户占用、当日配额与最近拒绝记录 */
+        get: operations["GetCostControlStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -27883,6 +29026,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/diagnosis/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交 AI 故障诊断后台任务（快速返回 jobId） */
+        post: operations["SubmitDiagnosisJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diagnosis/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询 AI 故障诊断任务状态（含失败原因与 traceId） */
+        get: operations["GetDiagnosisJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diagnosis/jobs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取消排队中或运行中的诊断任务（取消后不再保存结果） */
+        post: operations["CancelDiagnosisJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/diagnosis/jobs/{id}/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取诊断任务结果（未完成返回 202，失败或取消返回 409） */
+        get: operations["GetDiagnosisJobResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/project-scenarios": {
         parameters: {
             query?: never;
@@ -28871,7 +30082,271 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["RetentionCleanupRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/layers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
             requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/retention-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/archives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["HistoryArchiveRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/cleanup-backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/archives/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/archives/{archiveId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    archiveId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/history/archives/{archiveId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    archiveId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": null | components["schemas"]["HistoryArchiveRestoreRequest"];
+                };
+            };
             responses: {
                 /** @description OK */
                 200: {
@@ -30841,6 +32316,61 @@ export interface components {
             matchedFeatures?: null | string[];
             deviceModel?: null | string;
         };
+        AiDiagnosisJobSubmitRequest: {
+            kind?: null | string;
+            question?: null | string;
+            /** Format: int32 */
+            lineId?: null | number | string;
+            /** Format: int32 */
+            areaId?: null | number | string;
+            line?: null | string;
+            lineKeyword?: null | string;
+            from?: null | string;
+            to?: null | string;
+            date?: null | string;
+            shift?: null | string;
+            compareShift?: null | string;
+            /** Format: int32 */
+            shiftId?: null | number | string;
+            /** Format: int32 */
+            compareShiftId?: null | number | string;
+            compareFrom?: null | string;
+            compareTo?: null | string;
+            /** Format: int32 */
+            deviceId?: null | number | string;
+            tagIds?: null | components["schemas"]["JsonElement"];
+            /** Format: int32 */
+            top?: null | number | string;
+            /** Format: int32 */
+            bucketMinutes?: null | number | string;
+            format?: null | string;
+        };
+        AiDiagnosisJobView: {
+            jobId: string;
+            id: string;
+            status: string;
+            state: string;
+            kind: null | string;
+            question: null | string;
+            idempotencyKey: null | string;
+            /** Format: int64 */
+            createdAt: number | string;
+            /** Format: int64 */
+            startedAt: null | number | string;
+            /** Format: int64 */
+            completedAt: null | number | string;
+            /** Format: int64 */
+            cancelledAt: null | number | string;
+            /** Format: int32 */
+            attempts: number | string;
+            failureReason: null | string;
+            error: null | string;
+            /** Format: int32 */
+            failureStatus: null | number | string;
+            traceId: string;
+            resultAvailable: boolean;
+            resultUrl: string;
+        };
         AiDiagnosisKindMetrics: {
             /** Format: int32 */
             cases: number | string;
@@ -32038,6 +33568,10 @@ export interface components {
             /** Format: int64 */
             updatedTs?: number | string;
             updatedBy?: string;
+            /** Format: int64 */
+            revision?: number | string;
+            /** Format: int64 */
+            version?: number | string;
         };
         AssetMaintenanceView: {
             openOrders: components["schemas"]["MaintenanceWorkOrder"][];
@@ -32081,6 +33615,16 @@ export interface components {
             /** @default true */
             enabled: boolean;
             statusReason?: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         /** @enum {unknown} */
         AssetStatus: "InService" | "Standby" | "Maintenance" | "Retired";
@@ -32727,6 +34271,12 @@ export interface components {
              * @default 1
              */
             throttleFactor: number | string;
+            state?: null | components["schemas"]["DeviceState"];
+            stateReason?: null | string;
+            /** Format: int64 */
+            stateChangedTs?: null | number | string;
+            recoveryAction?: null | string;
+            operator?: null | string;
         };
         CommandApprovalInfo: {
             /** Format: uuid */
@@ -33579,6 +35129,73 @@ export interface components {
             tagId: number | string;
             text: null | string;
         };
+        CostControlSnapshot: {
+            /** Format: int64 */
+            ts: number | string;
+            /** Format: int32 */
+            siteLimit: number | string;
+            /** Format: int32 */
+            siteActive: number | string;
+            /** Format: int32 */
+            siteNormalLimit: number | string;
+            /** Format: int32 */
+            reservedForHigh: number | string;
+            /** Format: int32 */
+            userMaxConcurrent: number | string;
+            lanes: components["schemas"]["CostLaneSnapshot"][];
+            users: components["schemas"]["CostUserActiveSnapshot"][];
+            quotaDate: string;
+            quota: components["schemas"]["CostQuotaUserSnapshot"][];
+            recentRejections: components["schemas"]["CostRejectionSnapshot"][];
+            /** Format: int64 */
+            admitted: number | string;
+            /** Format: int64 */
+            rejected: number | string;
+            /** Format: int64 */
+            timedOut: number | string;
+            /** Format: int64 */
+            completed: number | string;
+        };
+        CostLaneSnapshot: {
+            lane: string;
+            /** Format: int32 */
+            limit: number | string;
+            /** Format: int32 */
+            active: number | string;
+            /** Format: int64 */
+            admitted: number | string;
+            /** Format: int64 */
+            rejected: number | string;
+            /** Format: int64 */
+            timedOut: number | string;
+            /** Format: int64 */
+            completed: number | string;
+        };
+        CostQuotaUserSnapshot: {
+            userKey: string;
+            /** Format: int32 */
+            tasks: number | string;
+            /** Format: int32 */
+            aiCalls: number | string;
+        };
+        CostRejectionSnapshot: {
+            /** Format: int64 */
+            ts: number | string;
+            lane: string;
+            userKey: string;
+            code: string;
+            scope: string;
+            /** Format: int32 */
+            limit: number | string;
+            /** Format: int32 */
+            active: number | string;
+            message: string;
+        };
+        CostUserActiveSnapshot: {
+            userKey: string;
+            /** Format: int32 */
+            active: number | string;
+        };
         CountCorrectionRequest: {
             /** Format: int32 */
             lineId: number | string;
@@ -33690,6 +35307,21 @@ export interface components {
             authorizedSerialProfiles?: null | string[];
             authorizedWriteTags?: null | (number | string)[];
             deniedTypes?: null | string[];
+            /**
+             * Format: int32
+             * @default 0
+             */
+            cpuTimeMs: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            maxOutputBytes: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            memoryLimitMb: number | string;
         };
         CSharpScriptCheckResponse: {
             success: boolean;
@@ -33712,6 +35344,133 @@ export interface components {
         };
         DecisionRequest: {
             comment: null | string;
+        };
+        DeliveryChecklistCountsView: {
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int32 */
+            notExecuted: number | string;
+            /** Format: int32 */
+            notApplicable: number | string;
+            /** Format: int32 */
+            evidence: number | string;
+            /** Format: int32 */
+            signoffs: number | string;
+        };
+        DeliveryChecklistCreateRequest: {
+            phase: null | string;
+            environment?: null | string;
+            title?: null | string;
+            note?: null | string;
+            acceptanceReportId?: null | string;
+        };
+        DeliveryChecklistDefinitionView: {
+            key: string;
+            /** Format: int32 */
+            sequence: number | string;
+            category: string;
+            title: string;
+            method: string;
+            expected: string;
+            nature: string;
+            binding: string;
+            required: boolean;
+            evidenceHint: string;
+            commandHint: null | string;
+        };
+        DeliveryChecklistItemView: {
+            /** Format: int32 */
+            id: number | string;
+            key: string;
+            /** Format: int32 */
+            sequence: number | string;
+            category: string;
+            title: string;
+            method: string;
+            expected: string;
+            nature: string;
+            binding: string;
+            required: boolean;
+            evidenceHint: string;
+            commandHint: null | string;
+            status: string;
+            actual: string;
+            note: string;
+            operator: null | string;
+            /** Format: int64 */
+            executedTs: null | number | string;
+            /** Format: int32 */
+            evidenceCount: number | string;
+            evidence: components["schemas"]["AcceptanceEvidenceView"][];
+        };
+        DeliveryChecklistRecordRequest: {
+            status: null | string;
+            actual: null | string;
+            note: null | string;
+        };
+        DeliveryChecklistRunSummary: {
+            id: string;
+            phase: string;
+            status: string;
+            locked: boolean;
+            title: string;
+            productVersion: string;
+            configVersion: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            /** Format: int64 */
+            signedTs: null | number | string;
+            /** Format: int32 */
+            total: number | string;
+            /** Format: int32 */
+            passed: number | string;
+            /** Format: int32 */
+            failed: number | string;
+            /** Format: int32 */
+            notExecuted: number | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            openFindings: number | string;
+        };
+        DeliveryChecklistRunView: {
+            id: string;
+            templateVersion: string;
+            phase: string;
+            environment: string;
+            status: string;
+            locked: boolean;
+            title: string;
+            note: string;
+            productVersion: string;
+            configVersion: string;
+            configContentHash: string;
+            planSha256: string;
+            acceptanceReportId: null | string;
+            createdBy: string;
+            /** Format: int64 */
+            createdTs: number | string;
+            updatedBy: string;
+            /** Format: int64 */
+            updatedTs: number | string;
+            /** Format: int64 */
+            signedTs: null | number | string;
+            signatureHash: null | string;
+            /** Format: int64 */
+            lockedTs: null | number | string;
+            scanFileName: null | string;
+            hasScan: boolean;
+            readiness: components["schemas"]["AcceptanceRunReadinessView"];
+            counts: components["schemas"]["DeliveryChecklistCountsView"];
+            items: components["schemas"]["DeliveryChecklistItemView"][];
+            signoffs: components["schemas"]["AcceptanceSignoffView"][];
+            plainText: string;
         };
         DesktopClientHeartbeatRequest: {
             clientId?: null | string;
@@ -34077,6 +35836,57 @@ export interface components {
             /** @default false */
             critical: boolean;
         };
+        /** @enum {unknown} */
+        DeviceState: "Created" | "Connecting" | "Connected" | "Degraded" | "Disconnected" | "Recovering" | "Disabled" | "Faulted" | null;
+        DeviceStateChange: {
+            /** Format: int32 */
+            deviceId: number | string;
+            deviceName: string;
+            source: string;
+            trigger: string;
+            reason: string;
+            previousState: components["schemas"]["DeviceState"];
+            currentState: components["schemas"]["DeviceState"];
+            /** Format: int64 */
+            occurredTs: number | string;
+            error?: null | string;
+            recoveryAction?: null | string;
+            /** @default system */
+            operator: string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            id: number | string;
+        };
+        /** @enum {unknown} */
+        DeviceStateEvent: "StartConnect" | "ConnectSucceeded" | "ConnectFailed" | "PollSucceeded" | "PollDegraded" | "PollFailed" | "BeginRecovery" | "Disable" | "Fault" | "Recover";
+        DeviceStateHistoryPage: {
+            /** Format: int32 */
+            deviceId: number | string;
+            currentState: null | components["schemas"]["DeviceState"];
+            stateReason: null | string;
+            /** Format: int64 */
+            stateChangedTs: null | number | string;
+            recoveryAction: null | string;
+            operator: null | string;
+            error: null | string;
+            items: components["schemas"]["DeviceStateChange"][];
+        };
+        DeviceStateMachineInfo: {
+            states: components["schemas"]["DeviceStateOption"][];
+            transitions: components["schemas"]["DeviceTransitionRow"][];
+        };
+        DeviceStateOption: {
+            state: string;
+            label: string;
+        };
+        DeviceTransitionRow: {
+            event: components["schemas"]["DeviceStateEvent"];
+            from: string;
+            to: components["schemas"]["DeviceState"];
+            effect: string;
+        };
         DowntimeConfirmRequest: {
             /** Format: int32 */
             reasonId: number | string;
@@ -34108,6 +35918,37 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+        };
+        DriverCapabilitiesDto: {
+            supportsBatchRead: boolean;
+            supportsBatchWrite: boolean;
+            supportsSubscription: boolean;
+            supportsTimestamp: boolean;
+            supportsQualityCode: boolean;
+            supportsReconnect: boolean;
+            supportsSimulation: boolean;
+            supportsDiagnostics: boolean;
+            /** Format: int32 */
+            maxAddressRange: number | string;
+            /** Format: int32 */
+            maxBatchPoints: number | string;
+            /** Format: int32 */
+            recommendedScanPeriodMs: number | string;
+            /** Format: int32 */
+            maxReadRegisters: number | string;
+            /** Format: int32 */
+            maxReadBits: number | string;
+            /** Format: int32 */
+            maxReadBytes: number | string;
+            /** Format: int32 */
+            maxReadBlocks: number | string;
+            /** Format: int32 */
+            maxReadTags: number | string;
+            supportsText: boolean;
+            supportsImmediateRead: boolean;
+            /** Format: int32 */
+            readBackDelayMs: number | string;
+            supportedPlatforms: string[];
         };
         DutyShift: {
             /** Format: int32 */
@@ -35210,6 +37051,16 @@ export interface components {
             gaps?: null | components["schemas"]["HistoryGap"][];
             holds?: null | components["schemas"]["HistoryHoldEvidence"][];
         };
+        HistoryArchiveRequest: {
+            /** Format: int32 */
+            year: null | number | string;
+            /** Format: int32 */
+            month: null | number | string;
+        };
+        HistoryArchiveRestoreRequest: {
+            targetDirectory: null | string;
+            overwrite: null | boolean;
+        };
         HistoryBaseline: {
             /** Format: int64 */
             lastSyncTs: number | string;
@@ -35294,6 +37145,56 @@ export interface components {
             /** Format: int64 */
             sampleTs: number | string;
             archiveMode: string;
+        };
+        HistoryJobAcceptedResponse: {
+            jobId: string;
+            status: string;
+            statusUrl: string;
+            resultUrl: string;
+            /** Format: int64 */
+            estimatedSourceRows: number | string;
+            priority: string;
+            message: string;
+        };
+        HistoryJobSnapshot: {
+            job: components["schemas"]["HistoryJobView"];
+            result: null | components["schemas"]["HistoryRangeResponse"];
+        };
+        HistoryJobView: {
+            jobId: string;
+            status: string;
+            /** Format: int32 */
+            progress: number | string;
+            tagIds: (number | string)[];
+            /** Format: int64 */
+            from: number | string;
+            /** Format: int64 */
+            to: number | string;
+            resolution: null | string;
+            priority: string;
+            createdBy: string;
+            /** Format: int64 */
+            createdAt: number | string;
+            /** Format: int64 */
+            startedAt: null | number | string;
+            /** Format: int64 */
+            completedAt: null | number | string;
+            /** Format: int64 */
+            cancelledAt: null | number | string;
+            /** Format: int64 */
+            estimatedSourceRows: number | string;
+            /** Format: int32 */
+            attempts: number | string;
+            failureReason: null | string;
+            errorCode: null | string;
+            /** Format: int64 */
+            resultBytes: number | string;
+            /** Format: int32 */
+            resultRows: number | string;
+            traceId: string;
+            resultAvailable: boolean;
+            statusUrl: string;
+            resultUrl: string;
         };
         HistoryLossRef: {
             kind: string;
@@ -36722,6 +38623,10 @@ export interface components {
             /** Format: int64 */
             updatedTs?: number | string;
             updatedBy?: string;
+            /** Format: int64 */
+            revision?: number | string;
+            /** Format: int64 */
+            version?: number | string;
         };
         MaintenancePlanRequest: {
             title: string;
@@ -36732,6 +38637,16 @@ export interface components {
             nextDueTs: null | number | string;
             /** @default true */
             enabled: boolean;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         MaintenanceWorkOrder: {
             /** Format: int32 */
@@ -36769,6 +38684,10 @@ export interface components {
             /** Format: int64 */
             updatedTs?: number | string;
             updatedBy?: string;
+            /** Format: int64 */
+            revision?: number | string;
+            /** Format: int64 */
+            version?: number | string;
         };
         ManualConflictResolveRequest: {
             acceptAuto: boolean;
@@ -39220,6 +41139,22 @@ export interface components {
             sourceText: string;
             critical: boolean;
         };
+        ProtocolCapabilityItem: {
+            protocol: string;
+            configurable: boolean;
+            driverInstalled: boolean;
+            driverName: null | string;
+            driverSource: null | string;
+            driverVersion: null | string;
+            onlineVerified: boolean;
+            /** Format: int32 */
+            deviceCount: number | string;
+            /** Format: int32 */
+            verifiedDeviceCount: number | string;
+            /** Format: int64 */
+            lastVerifiedTs: null | number | string;
+            capabilities: components["schemas"]["DriverCapabilitiesDto"];
+        };
         /** @enum {unknown} */
         ProtocolType: "ModbusTcp" | "ModbusRtu" | "SiemensS7" | "OpcUa" | "Mqtt" | "SparkplugB" | "MitsubishiMc" | "OmronFins" | "Iec104" | "BacnetIp" | "OpcDa" | "Iec61850" | "ModbusAscii" | "ModbusRtuOverTcp" | "EtherNetIp" | "Inovance" | "Xinje" | "Delta" | "Dnp3" | "Keyence";
         QualityAlarmContextView: {
@@ -39979,6 +41914,26 @@ export interface components {
             /** Format: int32 */
             publishedVersion: null | number | string;
         };
+        ReplayCaptureRequest: {
+            /** Format: int64 */
+            fromTs: number | string;
+            /** Format: int64 */
+            toTs: number | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            timeShiftMs: number | string;
+            sensitiveTerms?: null | string[];
+        };
+        ReplayRecorderStatusView: {
+            /** Format: int64 */
+            bufferedSamples: number | string;
+            /** Format: int64 */
+            evictedSamples: number | string;
+            /** Format: int32 */
+            maxSamples: number | string;
+        };
         ReportColumn: {
             key?: string;
             title?: string;
@@ -40219,6 +42174,9 @@ export interface components {
              * @default 0
              */
             revision: number | string;
+        };
+        RetentionCleanupRequest: {
+            previewId: null | string;
         };
         /** @enum {unknown} */
         S7Cpu: "S7200" | "S7300" | "S7400" | "S71200" | "S71500";
@@ -40895,6 +42853,10 @@ export interface components {
             createdTs?: number | string;
             /** Format: int64 */
             updatedTs?: number | string;
+            /** Format: int64 */
+            revision?: number | string;
+            /** Format: int64 */
+            version?: number | string;
         };
         SparePartMovement: {
             /** Format: int32 */
@@ -40922,6 +42884,16 @@ export interface components {
             /** Format: int32 */
             workOrderId: null | number | string;
             requestNo?: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         /** @enum {unknown} */
         SparePartMovementType: "In" | "Out" | "Adjust";
@@ -40942,6 +42914,16 @@ export interface components {
             /** @default true */
             enabled: boolean;
             stockReason?: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         SpcBaselineView: {
             /** Format: int64 */
@@ -42977,6 +44959,16 @@ export interface components {
             note: null | string;
             requestNo?: null | string;
             bizNo?: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         /** @enum {unknown} */
         WorkOrderPriority: "Low" | "Normal" | "High" | "Urgent";
@@ -43014,6 +45006,16 @@ export interface components {
             /** Format: int32 */
             planId?: null | number | string;
             faultCode?: null | string;
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         /** @enum {unknown} */
         WorkOrderStatus: "Open" | "InProgress" | "OnHold" | "Completed" | "Cancelled";
@@ -43024,6 +45026,16 @@ export interface components {
             downtimeMinutes: null | number | string;
             note: null | string;
             restoreStatus?: null | components["schemas"]["AssetStatus"];
+            /** Format: int64 */
+            revision?: null | number | string;
+            /** Format: int64 */
+            expectedRevision?: null | number | string;
+            /** Format: int64 */
+            version?: null | number | string;
+            /** Format: int64 */
+            expectedVersion?: null | number | string;
+            /** Format: int64 */
+            expectedUpdatedTs?: null | number | string;
         };
         /** @enum {unknown} */
         WorkOrderType: "Corrective" | "Preventive" | "Inspection" | "Improvement";
@@ -44461,6 +46473,44 @@ export interface operations {
             };
         };
     };
+    GetCostControlStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostControlSnapshot"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     aiFieldShiftDowntime: {
         parameters: {
             query?: {
@@ -44595,6 +46645,179 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiFaultDiagnosisReport"];
+                };
+            };
+        };
+    };
+    SubmitDiagnosisJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiDiagnosisJobSubmitRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDiagnosisJobView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetDiagnosisJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDiagnosisJobView"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    CancelDiagnosisJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDiagnosisJobView"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetDiagnosisJobResult: {
+        parameters: {
+            query?: {
+                format?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiFaultDiagnosisReport"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiDiagnosisJobView"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };

@@ -1,8 +1,12 @@
 using Scada.Server.Auth;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Scada.Core.Enums;
+using Scada.Core.Interfaces;
+using Scada.Core.Models;
 using Scada.Core.Options;
 using Scada.Engine.Aggregation;
+using Scada.Engine.History;
 using Scada.Engine.Maintenance;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http.Timeouts;
@@ -38,18 +42,84 @@ public static class MaintenanceEndpoints
         });
         maintenance.MapGet("/exceptions", (int? limit, MaintenanceCenterService center) =>
             Results.Ok(center.ListExceptions(limit ?? 50)));
-        maintenance.MapPost("/retention/cleanup", async (MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        maintenance.MapPost("/retention/cleanup", async (MaintenanceCenterService center, RetentionCleanupRequest? request, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
         {
             try
             {
-                var outcome = await center.RunRetentionCleanupAsync(cancellationToken);
+                // 删除前必须已预演：请求体可带 previewId；不带时也要求最近一次预演仍在有效期内且计划未变。
+                var outcome = await center.RunRetentionCleanupAsync(cancellationToken, request?.PreviewId);
                 await LogAsync(factory, runtimeFactory, http, "历史保留清理", outcome.OperationId, outcome.Summary, "Maintenance");
                 return Results.Ok(outcome);
+            }
+            catch (MaintenancePreviewRequiredException ex)
+            {
+                return ApiProblem.Conflict(ex.Message, code: "retention_preview_required");
+            }
+            catch (MaintenancePreviewStaleException ex)
+            {
+                return ApiProblem.Conflict(ex.Message, code: "retention_preview_stale");
             }
             catch (MaintenanceBusyException ex)
             {
                 return ApiProblem.Conflict(ex.Message, code: "maintenance_busy");
             }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
+
+        // 历史数据分层与容量治理：分层视图 / 保留策略 / 归档库列表 / 立即归档 / 校验 / 恢复 / 清理过期归档 / 清理前快照。
+        maintenance.MapGet("/history/layers", async (MaintenanceCenterService center, CancellationToken cancellationToken) =>
+            Results.Ok(await center.GetHistoryTierReportAsync(cancellationToken)));
+        maintenance.MapGet("/history/retention-policy", (MaintenanceCenterService center) =>
+        {
+            var policy = center.GetRetentionPolicy();
+            return policy is null ? EndpointHelpers.BadRequest("保留策略服务不可用") : Results.Ok(policy);
+        });
+        maintenance.MapGet("/history/archives", async (IHistoryArchive archive, CancellationToken cancellationToken) =>
+            Results.Ok(await archive.ListAsync(cancellationToken)));
+        maintenance.MapGet("/history/cleanup-backups", (MaintenanceCenterService center) => Results.Ok(center.ListCleanupBackups()));
+        maintenance.MapPost("/history/archives", async (HistoryArchiveRequest? request, IHistoryArchive archive, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            try
+            {
+                if (request?.Year is int year && request.Month is int month)
+                {
+                    var result = await archive.ArchiveRawMonthAsync(year, month, cancellationToken);
+                    await LogAsync(factory, runtimeFactory, http, "归档原始月库", result.ArchiveId,
+                        result.Ok ? $"归档 {result.PackageCount} 个包，样本 {result.SampleCount}，压缩率 {result.CompressionRatio:0.###}" : "失败：" + string.Join("；", result.Problems), "Maintenance");
+                    return result.Ok ? Results.Ok(new HistoryArchiveRunResponse([result], [])) : Results.Ok(new HistoryArchiveRunResponse([result], result.Problems));
+                }
+                var results = await archive.ArchiveEligibleAsync(DateTimeOffset.UtcNow, cancellationToken);
+                await LogAsync(factory, runtimeFactory, http, "归档到期原始月库", "eligible",
+                    $"处理 {results.Count} 个，成功 {results.Count(x => x.Ok)}，失败 {results.Count(x => !x.Ok)}", "Maintenance");
+                return Results.Ok(new HistoryArchiveRunResponse(results, results.Where(x => !x.Ok).SelectMany(x => x.Problems).ToArray()));
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                return EndpointHelpers.BadRequest(ex.Message);
+            }
+        }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
+        maintenance.MapPost("/history/archives/prune", async (IHistoryArchive archive, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            var pruned = await archive.PruneAsync(DateTimeOffset.UtcNow, cancellationToken);
+            await LogAsync(factory, runtimeFactory, http, "清理过期归档包", string.Join("、", pruned.RemovedArchives),
+                $"删除 {pruned.Removed} 个归档包，释放 {pruned.FreedBytes} 字节", "Maintenance");
+            return Results.Ok(pruned);
+        }).MarkConfigurationWrite();
+        maintenance.MapPost("/history/archives/{archiveId}/verify", async (string archiveId, IHistoryArchive archive, CancellationToken cancellationToken) =>
+        {
+            var verification = await archive.VerifyAsync(archiveId, cancellationToken);
+            return verification.Problems.Contains("归档包不存在") && !verification.Ok
+                ? ApiProblem.NotFound("归档包不存在")
+                : Results.Ok(verification);
+        }).MarkReadOnlyQuery();
+        maintenance.MapPost("/history/archives/{archiveId}/restore", async (string archiveId, HistoryArchiveRestoreRequest? request, IHistoryArchive archive, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
+        {
+            var restored = await archive.RestoreAsync(archiveId, request?.TargetDirectory, request?.Overwrite ?? false, cancellationToken);
+            if (File.Exists(Path.Combine(archive.ArchiveRoot, "packages", archiveId + SqliteHistoryArchive.PackageSuffix)) || restored.Ok)
+            {
+                await LogAsync(factory, runtimeFactory, http, "恢复归档包", archiveId,
+                    restored.Ok ? $"恢复 {restored.RestoredSamples} 条样本到 {restored.TargetDirectory}" : "失败：" + string.Join("；", restored.Problems), "Maintenance");
+            }
+            return restored.Ok ? Results.Ok(restored) : ApiProblem.Conflict(string.Join("；", restored.Problems), code: "archive_restore_failed");
         }).WithMetadata(new RequestTimeoutAttribute(WriteTimeoutPolicy)).MarkConfigurationWrite();
         maintenance.MapPost("/integrity-check", async (MaintenanceCenterService center, HttpContext http, IDbContextFactory<ConfigDbContext> factory, IDbContextFactory<RuntimeDbContext> runtimeFactory, CancellationToken cancellationToken) =>
         {
@@ -196,3 +266,11 @@ public static class MaintenanceEndpoints
 public sealed record AggregateRebuildRequest(long From, long To);
 
 public sealed record AcknowledgeMaintenanceExceptionRequest(string? Note);
+
+public sealed record RetentionCleanupRequest(string? PreviewId);
+
+public sealed record HistoryArchiveRequest(int? Year, int? Month);
+
+public sealed record HistoryArchiveRestoreRequest(string? TargetDirectory, bool? Overwrite);
+
+public sealed record HistoryArchiveRunResponse(IReadOnlyList<HistoryArchiveResult> Results, IReadOnlyList<string> Problems);

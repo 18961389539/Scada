@@ -32,12 +32,16 @@ internal sealed class SupervisorContext : ApplicationContext
     private bool _exiting;
     private bool _webViewWarningShown;
     private Icon? _trayIcon;
+    private ManagedLocalServerHost? _localServer;
+    private int _localServerTicking;
 
     public SupervisorContext(DesktopPaths paths, SettingsStore store, DesktopSettings settings)
     {
         _paths = paths;
         _store = store;
         _settings = settings;
+        DesktopRuntimeStatusStore.BalloonSink = (text, icon) => Balloon(text, icon);
+        ConfigureLocalServer();
 
         _menu = new ContextMenuStrip();
         _menu.Items.Add("打开画面", null, (_, _) => ShowClient());
@@ -72,12 +76,14 @@ internal sealed class SupervisorContext : ApplicationContext
     {
         if (disposing)
         {
+            DesktopRuntimeStatusStore.BalloonSink = null;
             _timer.Stop();
             _timer.Dispose();
             _tray.Visible = false;
             _tray.Dispose();
             _menu.Dispose();
             _trayIcon?.Dispose();
+            _localServer?.Dispose();
             foreach (var client in _clients)
             {
                 try { client.Dispose(); } catch { /* 退出阶段忽略 */ }
@@ -130,6 +136,33 @@ internal sealed class SupervisorContext : ApplicationContext
         {
             _pendingRestartAt = null;
             StartClient();
+        }
+        if (_localServer is not null && Interlocked.CompareExchange(ref _localServerTicking, 1, 0) == 0)
+        {
+            _ = TickLocalServerAsync(_localServer);
+        }
+    }
+
+    private async Task TickLocalServerAsync(ManagedLocalServerHost host)
+    {
+        try { await host.TickAsync(); }
+        catch (Exception exception) { DesktopLogger.Warn("本地服务端监督异常：" + exception.Message); }
+        finally { Interlocked.Exchange(ref _localServerTicking, 0); }
+    }
+
+    private void ConfigureLocalServer()
+    {
+        _localServer?.Dispose();
+        _localServer = null;
+        var options = _settings.LocalServer;
+        if (options is { Enabled: true, Managed: true })
+        {
+            _localServer = new ManagedLocalServerHost(options, _paths.RuntimeStatusFile);
+            DesktopLogger.Info($"已启用本地托管服务端监督：端口 {options.Port}，程序 {options.ExecutablePath}");
+        }
+        else if (options is { Enabled: true })
+        {
+            DesktopLogger.Info("本地服务端为外部托管模式：仅监测提示，不自动启动或结束进程");
         }
     }
 
@@ -308,6 +341,7 @@ internal sealed class SupervisorContext : ApplicationContext
             _settings = form.SavedSettings;
             ClientIdentity.Ensure(_settings, _store);
             _restartPolicy.Reset();
+            ConfigureLocalServer();
             DesktopLaunchError.Clear(_paths);
             DesktopLogger.Info("设置已保存");
         }

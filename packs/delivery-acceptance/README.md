@@ -49,6 +49,10 @@
 - `sat-checklist.json`：现场验收（SAT）客户签认清单（含设备动作授权与现场条件确认核对项）。
 - `delivery-reports.md`：报告材料内容说明与命令行导出示例。
 
+## 16 项标准交付检查单
+
+页面入口 `/acceptance/checklist`（`DeliveryChecklistService`）将数据库备份、配置/网关/驱动版本、证书、许可证、设备连接、测点质量、报警/控制测试、历史写入、报表导出、主备切换、断网/断电恢复和 FAT/SAT 证据收口为 16 项标准清单。每项以纯文本自动换行展示并支持复制本项/整单/命令，通过项必须有证据、操作者、时间与实际结果；锁定后导出 `delivery-checklist-*.zip`，可由 `tools/drills/delivery-archive.mjs` 脱网复核。详见 `docs/quality/delivery-checklist.md`。
+
 ## 命令行导出
 
 ```powershell

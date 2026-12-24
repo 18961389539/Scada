@@ -11,6 +11,12 @@ file into payload.json, inlines attachments, computes the checksum with the same
 serialization the server uses, and writes manifest.json + <packId>-<version>.scadapack.
 Legacy packs without template.json (manifest.json + payload.json only) still build.
 
+Before anything is written, every template folder is checked by `validate.py`
+(JSON Schema, duplicate IDs, bindings, references, placeholders, versions, attachments,
+uninstall/restore closure). A template with validation errors is never packaged and the
+complete error list is printed. `--all` validates all templates first, so one bad template
+blocks the whole build and leaves existing artifacts untouched.
+
 Usage:
   python tools/industry-pack/build.py packs/test-bench
   python tools/industry-pack/build.py --all [packs]
@@ -24,7 +30,23 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import validate as template_validator  # noqa: E402  (same-folder static validator)
+
 REQUIRED = ("format", "packId", "name", "version", "schemaVersion", "source")
+
+
+class TemplateValidationError(ValueError):
+    """Raised when one or more template sources fail static validation."""
+
+    def __init__(self, reports: list):
+        self.reports = reports
+        lines: list[str] = []
+        for report in reports:
+            lines.append(f"模板校验失败，拒绝打包：{template_validator._display_path(report.folder)}")
+            for message in report.errors:
+                lines.append(f"  - {message}")
+        super().__init__("\n".join(lines))
 
 TEMPLATE_DIRS = ("devices", "tags", "alarms", "screens", "reports", "recipes", "simulation", "acceptance")
 PREFERRED_ORDER = (
@@ -145,12 +167,16 @@ def validate_template_layout(folder: Path, template: dict) -> None:
             raise ValueError(f"template.json 缺少标准参数定义：{required}")
 
 
-def build(folder: Path, out: Path | None = None, verify: bool = False) -> dict:
+def build(folder: Path, out: Path | None = None, verify: bool = False, *, _validation_report=None) -> dict:
     folder = folder.resolve()
     template_path = folder / "template.json"
     if template_path.exists():
+        report = _validation_report or template_validator.validate_folder(folder)
+        if not report.valid:
+            raise TemplateValidationError([report])
+        for warning in report.warnings:
+            print(f"警告：{warning}", file=sys.stderr)
         template = read_json(template_path)
-        validate_template_layout(folder, template)
         manifest, payload = load_template(folder)
     else:
         manifest_path, payload_path = folder / "manifest.json", folder / "payload.json"
@@ -175,9 +201,18 @@ def build(folder: Path, out: Path | None = None, verify: bool = False) -> dict:
 
 
 def build_all(root: Path) -> int:
+    folders = sorted(p for p in root.iterdir() if p.is_dir() and (p / "template.json").exists())
+    # Validate every template before writing any artifact, so a broken template cannot slip into the built-in index
+    # and cannot partially rebuild the other templates.
+    reports = [(folder, template_validator.validate_folder(folder)) for folder in folders]
+    failures = [report for _, report in reports if not report.valid]
+    if failures:
+        raise TemplateValidationError(failures)
     built: list[dict] = []
-    for folder in sorted(p for p in root.iterdir() if p.is_dir() and (p / "template.json").exists()):
-        manifest = build(folder)
+    for folder, report in reports:
+        for warning in report.warnings:
+            print(f"警告：{warning}", file=sys.stderr)
+        manifest = build(folder, _validation_report=report)
         built.append(manifest)
     def order(item: dict) -> tuple[int, str]:
         pack_id = item["packId"]

@@ -15,6 +15,8 @@ export interface ProtocolField {
   placeholder?: string
   help?: string
   locked?: boolean
+  /** 依赖的驱动能力（subscription/timestamp）；驱动未声明该能力时前端隐藏此字段。 */
+  capability?: string
 }
 
 export interface ProtocolDef {
@@ -43,6 +45,7 @@ export interface ProtocolFieldDto {
   helpKey?: string | null
   help?: string | null
   locked?: boolean
+  capability?: string | null
 }
 
 export interface ProtocolCatalogItem {
@@ -81,7 +84,8 @@ export function localizeProtocol(item: ProtocolCatalogItem): ProtocolDef {
       max: field.max ?? undefined,
       placeholder: text(field.placeholderKey, field.placeholder) || undefined,
       help: text(field.helpKey, field.help) || undefined,
-      locked: field.locked || undefined
+      locked: field.locked || undefined,
+      capability: field.capability || undefined
     })),
     addressPlaceholder: text(item.addressPlaceholderKey, item.addressPlaceholder),
     addressHelp: text(item.addressHelpKey),
@@ -89,7 +93,34 @@ export function localizeProtocol(item: ProtocolCatalogItem): ProtocolDef {
   }
 }
 
-/** 协议能力三级状态：支持组态 / 已装驱动 / 已联机验证（GET /api/protocols/capabilities）。 */
+/** 驱动能力矩阵：前端据此动态显示配置项，后端配置校验使用同一份声明。 */
+export interface DriverCapabilities {
+  supportsBatchRead: boolean
+  supportsBatchWrite: boolean
+  supportsSubscription: boolean
+  supportsTimestamp: boolean
+  supportsQualityCode: boolean
+  supportsReconnect: boolean
+  supportsSimulation: boolean
+  supportsDiagnostics: boolean
+  /** 最大可寻址地址（含）；0 表示文本地址或不限。 */
+  maxAddressRange: number
+  /** 单次批量事务最大测点数。 */
+  maxBatchPoints: number
+  /** 推荐扫描周期（毫秒）。 */
+  recommendedScanPeriodMs: number
+  maxReadRegisters: number
+  maxReadBits: number
+  maxReadBytes: number
+  maxReadBlocks: number
+  maxReadTags: number
+  supportsText: boolean
+  supportsImmediateRead: boolean
+  readBackDelayMs: number
+  supportedPlatforms: string[]
+}
+
+/** 协议能力三级状态：支持组态 / 已装驱动 / 已联机验证，并携带驱动能力矩阵（GET /api/protocols/capabilities）。 */
 export interface ProtocolCapability {
   protocol: string
   configurable: boolean
@@ -101,6 +132,7 @@ export interface ProtocolCapability {
   deviceCount: number
   verifiedDeviceCount: number
   lastVerifiedTs?: number | null
+  capabilities?: DriverCapabilities | null
 }
 
 /** 响应式目录：登录后由 ensureProtocolCatalog 填充。模板中自动解包。 */
@@ -140,6 +172,38 @@ export async function refreshProtocolCapabilities(): Promise<void> {
 
 export function protocolCapability(protocol?: string): ProtocolCapability | undefined {
   return protocolCapabilities.value.find(x => x.protocol === protocol)
+}
+
+/** 当前有效驱动的能力矩阵；能力快照尚未加载或后端为旧版本时返回 undefined（界面按“未知则保留”处理）。 */
+export function protocolCapabilitiesOf(protocol?: string): DriverCapabilities | undefined {
+  return protocolCapability(protocol)?.capabilities ?? undefined
+}
+
+/** 协议字段是否受当前驱动能力支持：未声明能力依赖、能力未知或驱动支持时为 true。 */
+export function fieldSupportedByCapabilities(field: ProtocolField, capabilities?: DriverCapabilities): boolean {
+  if (!field.capability) return true
+  if (!capabilities) return true
+  if (field.capability === 'subscription') return capabilities.supportsSubscription
+  if (field.capability === 'timestamp') return capabilities.supportsTimestamp
+  return true
+}
+
+/** 只保留当前驱动能力支持的协议字段。 */
+export function visibleProtocolFields(def?: ProtocolDef, capabilities?: DriverCapabilities): ProtocolField[] {
+  if (!def) return []
+  return def.fields.filter(field => fieldSupportedByCapabilities(field, capabilities))
+}
+
+/** 保存前裁掉依赖当前驱动不支持能力的字段，避免把界面上已隐藏的默认值写给后端。 */
+export function pruneUnsupportedOptions(
+  def: ProtocolDef | undefined,
+  values: Record<string, string | number | boolean>,
+  capabilities?: DriverCapabilities
+): Record<string, string | number | boolean> {
+  if (!def || !capabilities) return values
+  const unsupported = new Set(def.fields.filter(field => !fieldSupportedByCapabilities(field, capabilities)).map(field => field.key))
+  if (unsupported.size === 0) return values
+  return Object.fromEntries(Object.entries(values).filter(([key]) => !unsupported.has(key)))
 }
 
 export function resetProtocolCatalog(): void {

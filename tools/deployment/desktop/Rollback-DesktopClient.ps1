@@ -8,7 +8,9 @@ param(
   [ValidateSet('CurrentUser', 'AllUsers')][string]$Scope = 'CurrentUser',
   [Parameter(Mandatory)][string]$Version,
   [string]$TaskName = 'ScadaDesktop',
-  [switch]$NoStart
+  [switch]$NoStart,
+  [switch]$RequireSignature,
+  [string]$PublicKeyPath = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DesktopClient.Common.ps1')
@@ -17,7 +19,7 @@ $InstallRoot = Resolve-InstallRoot -InstallRoot $InstallRoot -Scope $Scope
 $release = Join-Path $InstallRoot "releases\$Version"
 if (-not (Test-Path (Join-Path $release 'Scada.Desktop.exe'))) { throw "版本 $Version 不存在：$release" }
 # 回滚目标也要通过发布者、版本与哈希核对，避免切到半套或不可启动的旧目录。
-Test-DesktopPackage -PackagePath $release -ExpectedVersion $Version | Out-Null
+Test-DesktopPackage -PackagePath $release -ExpectedVersion $Version -RequireSignature:$RequireSignature -PublicKeyPath $PublicKeyPath | Out-Null
 
 Stop-DesktopClient -TaskName $TaskName
 Set-CurrentRelease -InstallRoot $InstallRoot -Release $release

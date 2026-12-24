@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Scada.Core.Enums;
 using Scada.Core.Models;
 using Scada.Data;
+using HistoryValue = Scada.Core.Models.HistoryValue;
 
 namespace Scada.Engine.History;
 

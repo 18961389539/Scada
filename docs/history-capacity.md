@@ -368,3 +368,80 @@ This does not change the default history storage backend.
   - `POST /api/history/quarantine/{id}/reimport`：校验通过后把修复样本重新写入历史暂存（由 `HistoryWriterService` 补传入库），更新记录为 `Reimported` 并移除对应的趋势隔离缺口；校验失败返回 `ok=false` 与错误列表，重复导入返回 409。
 - 诊断：`health.json` 的 `historySpool` 增加 `isolateFailures/quarantineRecords/quarantinePending/quarantineDirectory`，Prometheus 增加 `scada_history_spool_isolate_failures_total`、`scada_history_quarantine_records`、`scada_history_quarantine_pending`。
 - 验收覆盖（`HistoryReliabilityTests`）：尾部截断、文件中间 1 行损坏、连续 100 行损坏、隔离目录不可写（中间行与尾部两种场景原始数据保留）、重复启动补传不重复生成记录、趋势缺口原因与未知丢失样本数、人工修复校验与重新导入（含直接编辑 `.corrupt` 文件）；接口权限与流程见 `HistoryQuarantineEndpointTests`，缺口日志持久化/去重/解除见 `HistoryLossLogTests`。
+
+## 历史数据分层与容量治理（2026-12-24）
+
+历史持久化从“在线月库 + 删旧”扩展为三层：**实时库**（内存 `IRealtimeCache`）→ **历史库**（在线 `raw_YYYYMM.db` / `agg_YYYY.db`）→ **归档库**（`{HistoryRoot}/_archive`）。抽象接口位于 `Scada.Core.Interfaces`：
+
+- `IHistoryBackend`：查询/写入/保留清理/容量统计的既有入口，新增归档读穿透（在线月库移出后自动从归档包只读解压补全）。
+- `IHistoryArchive`：`ArchiveRawMonthAsync` / `ArchiveEligibleAsync` / `ListAsync` / `VerifyAsync` / `RestoreAsync` / 独立 `RestoreFile` / `PruneAsync` / `ResolveReadablePathAsync` / `CreateCleanupBackupAsync` / `ListCleanupBackups` / `PruneCleanupBackupsAsync`。
+- `IHistoryRetentionPolicy`：`RawCutoff(now)`、`RawCutoffMonth`、`IsRawExpired`、`AggregateCutoffs`、`ArchiveCutoff`、`IsArchiveExpired`、`Describe(now)`（返回各层规则与当前截止点）。
+- `IHistoryQueryPlanner.Plan(tagIds, from, to, resolution, now)`：返回查询源（`ActiveShard` / `ArchivePackage` / `Unavailable`）、是否使用归档、是否需要只读解压、并发上限与超时、`BlocksRealtimeAcquisition=false`。
+
+### 配置
+
+| 配置 | 默认值 | 含义 |
+| --- | --- | --- |
+| `HistoryArchiveEnabled` | false | 开启原始月库归档；关闭时行为与旧版本一致（仅清理，不归档） |
+| `HistoryArchiveRoot` | `{HistoryRoot}/_archive` | 归档根目录（包、缓存、清理前备份均在其下） |
+| `HistoryArchiveGranularity` | `Month` | `Month`：每月一个包；`Day`：月初按 UTC 日拆成独立日包，读取时自动合并 |
+| `HistoryArchiveAfterDays` | 30 | 月库结束后至少经过多少天才允许归档（1–3650） |
+| `HistoryArchiveRetentionMonths` | 0 | 归档包保留月数；0 表示永久保留（0–1200） |
+| `HistoryArchiveSizeWarnGb` | 0 | 归档库占用达到此 GB 时提前告警；0 关闭 |
+| `HistoryCleanupBackupEnabled` | true | 删除历史前先生成清理前快照；默认开启 |
+| `HistoryCleanupBackupKeep` | 3 | 保留最近多少份清理前快照（1–100），更早的在成功清理后清理 |
+| `HistoryCleanupPreviewValidMinutes` | 15 | 保留清理预演的有效期（1–1440），过期必须重新预演 |
+
+### 归档包格式与完整性
+
+```
+{HistoryRoot}/_archive/
+  packages/raw_YYYYMM.archive.zip        月粒度归档包
+  packages/raw_YYYYMMDD.archive.zip      日粒度归档包
+  packages/<archiveId>.archive.zip.sha256  归档文件 SHA-256 旁路校验
+  packages/<archiveId>.archive.zip.verified 最近一次校验通过时间
+  cache/<archiveId>.db                   只读解压缓存（不计入归档占用）
+  cleanup-backups/history-precleanup-yyyyMMdd-HHmmss-<6hex>.zip  清理前快照
+```
+
+- 归档包是自描述 ZIP：`manifest.json`（载荷哈希、样本数、原始字节数、起止时间、测点数、创建时间、来源库名、粒度）+ `payload.db`（`SqliteConnection.BackupDatabase` 取得的一致快照，仅含 `HistoryValue` 表及索引）。
+- 写包后立即校验：归档文件哈希、载荷哈希、`PRAGMA integrity_check`、实际行数与 manifest 一致；任一项失败删除刚写的包并保留在线月库，不丢数据。
+- 空月库直接删除在线文件，不生成空包。在线月库已不存在但存在有效归档包时，重复归档幂等返回已有包信息。
+- 归档成功后释放连接池并移出在线月库（`.db`/`-wal`/`-shm`）；聚合启用时，仍有 5 分钟待聚合窗口的月库延后归档。
+- `VerifyAsync` 同时核对 `.sha256` 旁路与包内载荷哈希；篡改归档包任一字节都会失败。
+
+### 原始与聚合分离
+
+- 归档只处理原始月库；聚合库 `agg_YYYY.db` 始终留在历史库在线可查，按 `Agg5MinRetentionDays` / `AggHourRetentionDays` 独立清理。
+- 原始查询（`Raw` 分辨率）在线月库缺失时自动从归档包只读解压到 `_archive/cache`，与在线月库合并去重并按 `(TagId, Ts)` 排序返回；`LastBeforeAsync` 同样回退读归档。
+- 归档读取使用独立只读连接（`Mode=ReadOnly;Pooling=False`），不持有在线写连接；历史查询受 `HistoryQueryMaxConcurrent`/`HistoryQueryTimeoutSeconds` 约束，不阻塞实时采集写入。
+- 清理前快照保存待变更的 `raw_*.db` 与 `agg_*.db` 快照及 manifest（文件名、字节数、SHA-256、行数）；备份失败或未生成时**中止删除**（不删任何文件，返回 `FailedFiles=["pre-cleanup-backup"]` 与 `BackupError`）。
+
+### 保留清理流程与验收对照
+
+1. 预演（`GET /api/maintenance/retention/preview` 或存储层 `PreviewRetentionAsync`）：只读扫描，返回截止月、待删/待归档原始月库数、样本数、待清理聚合行数、待改聚合文件、清理前快照文件数、清理后归档估算字节、`previewId` 与 `expiresAt`；不产生副作用。
+2. 清理（`POST /api/maintenance/retention/cleanup`，请求体 `{ "previewId": "..." }` 可省略）：维护中心要求先有未过期的最近一次预演，并重新计算预演计划与记录逐项比对（截止月、原始文件数/样本数、聚合行数、延后文件），不一致拒绝执行。缺少预演/已过期返回 409 `retention_preview_required`；令牌不匹配或数据/策略已变化返回 409 `retention_preview_stale`；维护门忙返回 `maintenance_busy`。
+3. 删除前按预演生成清理前快照；归档启用时先归档再移出在线月库，归档失败的文件不删除并记入 `FailedFiles`；再清理过期聚合行。
+4. 清理成功后返回容量前后报告：`capacityBefore`/`capacityAfter`（原始、聚合、日志、暂存、归档、总占用、磁盘可用）、`freedBytes`、`cleanupBackup`、`archived` 等；聚合库删除行后 SQLite 可能保留空闲页，物理缩小仍按下文 `SpaceReclaimService`/人工窗口处理。
+
+| 验收标准 | 落地方式 | 测试 |
+| --- | --- | --- |
+| 可以配置数据保留周期 | `HistoryRetentionMonths` / `Agg5MinRetentionDays` / `AggHourRetentionDays` / `HistoryArchiveRetentionMonths` 集中在 `ConfigurableHistoryRetentionPolicy`；`GET /api/maintenance/history/retention-policy` 返回规则与当前截止点 | `RetentionPolicyIsConfigurableAndDescribesAllTiers`、`ScadaSettingsValidationTests` |
+| 删除历史数据前必须预览影响范围 | 维护中心预演令牌 + 过期时间 + 服务端重算比对；无预演、令牌错、计划已变、已过期分别拒绝 | `MaintenanceCenterRequiresValidPreviewBeforeCleanupAndRejectsStalePlan`、`MaintenanceCenterTests`、`MaintenanceCenterApiTests` |
+| 历史查询不会阻塞实时采集 | 归档只读解压缓存 + 独立只读连接；查询计划声明 `BlocksRealtimeAcquisition=false`；归档月读取走合并查询 | `ArchivedMonthRemainsQueryableThroughReadThroughCacheAndDoesNotBlockWrites` |
+| 归档文件可以独立恢复 | `RestoreFile(path, targetDir)` 只依赖归档文件本身；月包恢复为 `raw_YYYYMM.db`，日包可独立解出或合并回月库；清理前快照按 manifest 恢复各库 | `ArchiveMonthProducesCompressedChecksummedPackageVerifiesTamperAndRestoresIndependently`、`DayGranularityArchiveSplitsIndependentDayPackagesAndRestoresByMerge`、`CleanupPreviewEnablesBackupBeforeDeleteAndProducesBeforeAfterCapacityReport` |
+| 达到容量阈值时提前告警 | `HistoryArchiveSizeWarnGb` 触发 `SystemWatch` 的 `history_archive_size_high`；`HistoryTierService` 报告同时给出 `history_size_high` 与 `history_archive_size_high`；容量统计/健康接口/Prometheus 纳入归档占用 | `ArchiveSizeThresholdTriggersProactiveSystemWatchWarning`、`HistoryGovernanceTests` |
+
+### 接口与维护任务
+
+- 维护组（`/api/maintenance`，全局系统权限）新增：`GET history/layers`（三层用量、告警、策略、压缩率）、`GET history/retention-policy`、`GET history/archives`、`GET history/cleanup-backups`、`POST history/archives`（可选 `{ year, month }` 归档指定月；省略则归档全部到期月）、`POST history/archives/prune`、`POST history/archives/{archiveId}/verify`、`POST history/archives/{archiveId}/restore`（可指定 `targetDirectory`/`overwrite`；目标为空或等于 `HistoryRoot` 时恢复回在线月库）。
+- 查询计划：`GET /api/history/plan?tagIds=&from=&to=&resolution=`（只读）。
+- 诊断指标新增 `scada_history_archive_bytes`、`scada_history_archive_files`；`/api/health.historyCapacity` 增加 `archiveBytes`/`archiveFiles`/`archiveScanComplete`。
+- 每日维护任务新增 `history-archive` 步骤：归档全部到期月库并按 `HistoryArchiveRetentionMonths` 清理过期归档包；保留清理步骤在后台同样先预演再执行。
+
+### 运维注意
+
+- 归档包与清理前快照不可手工改名或重新压缩；恢复前用 `verify` 确认校验和。`RestoreFile` 独立恢复适合审计/排障，恢复到生产历史目录前应先停写或确认目标文件不存在。
+- 清理前快照默认保留最近 3 份，位于 `_archive/cleanup-backups`，占用计入归档容量与 `history_archive_size_high`；归档目录与历史目录同盘，归档节省的空间只有在同盘可用量上体现，跨盘归档可把 `HistoryArchiveRoot` 指到独立卷。
+- 归档缓存 `_archive/cache` 是可重建的只读解压副本，不计入归档占用；磁盘紧张时可停服后删除，下次查询会重新从归档包解压并校验。
+- 默认 `HistoryArchiveEnabled=false`，升级不改变既有清理行为；需要分层归档的站点显式开启并建议同时设置 `HistoryArchiveSizeWarnGb`。

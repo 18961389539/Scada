@@ -130,6 +130,7 @@ async Task<CSharpScriptReply> HandleAsync(byte[] frame)
             ScriptProtocol.ErrorCanceled => ScriptTerminationReasons.Canceled,
             ScriptProtocol.ErrorCompile => ScriptTerminationReasons.CompileError,
             ScriptProtocol.ErrorLimits => ScriptTerminationReasons.Limits,
+            ScriptProtocol.ErrorCpuLimit => ScriptTerminationReasons.CpuLimit,
             ScriptProtocol.ErrorProtocol => ScriptTerminationReasons.ProtocolError,
             ScriptProtocol.ErrorPolicy => ScriptTerminationReasons.PolicyRejected,
             _ => ScriptTerminationReasons.ScriptError

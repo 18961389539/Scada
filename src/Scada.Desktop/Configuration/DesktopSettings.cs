@@ -31,6 +31,9 @@ internal sealed class DesktopSettings
 
     public string? DownloadDirectory { get; set; }
 
+    /// <summary>本地托管服务端监督；默认关闭，远程服务端只监测不自动重启。</summary>
+    public LocalServerSupervisionSettings LocalServer { get; set; } = new();
+
     /// <summary>机器配置锁定的字段，仅运行时使用，不写入用户配置文件。</summary>
     [JsonIgnore]
     public string[] LockedFields { get; set; } = [];
@@ -48,6 +51,19 @@ internal sealed class DesktopSettings
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+}
+
+internal sealed class LocalServerSupervisionSettings
+{
+    public bool Enabled { get; set; }
+    /// <summary>只有 true 才允许启动/结束本客户端自己拉起的服务端进程；外部进程仅监测和提示。</summary>
+    public bool Managed { get; set; }
+    public string ExecutablePath { get; set; } = "";
+    public string Arguments { get; set; } = "";
+    public string WorkingDirectory { get; set; } = "";
+    public int Port { get; set; } = 5080;
+    public string HealthUrl { get; set; } = "";
+    public int StartupGraceMs { get; set; } = 15_000;
 }
 
 internal sealed class DesktopTarget

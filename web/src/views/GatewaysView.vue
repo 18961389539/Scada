@@ -346,9 +346,11 @@
         <el-table-column :label="$t('gatewaysView.status')" width="120" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag
-              :class="{ 'tag-quiet': row.enabled && row.online && !deviceStale }"
-              :type="!row.enabled ? 'info' : deviceStale ? 'warning' : row.online ? undefined : 'danger'"
-            >{{ !row.enabled ? $t('gatewaysView.disable') : deviceStale ? $t('gatewaysView.refresh') : row.online ? $t('gatewaysView.online') : $t('gatewaysView.offlineWaiting') }}</el-tag>
+              :class="{ 'tag-quiet': managedStateQuiet(row) }"
+              :type="managedStateType(row)"
+              :title="row.stateReason ?? undefined"
+              data-test="gateway-device-state"
+            >{{ managedStateText(row) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="error" :label="$t('gatewaysView.collectionHint')" min-width="150" show-overflow-tooltip />
@@ -435,6 +437,7 @@ import { errorMessage } from '../api/http'
 import { downloadBlob, formatTime } from '../utils'
 import GatewayAssignmentDialog from '../components/GatewayAssignmentDialog.vue'
 import { usePolling } from '../composables/usePolling'
+import { deviceStateI18nKey, deviceStateTagType, normalizeDeviceState } from '../composables/deviceRuntimeStatus'
 import { useNowTicker } from '../composables/useNowTicker'
 import { useEditDialog } from '../composables/useEditDialog'
 import { protocolLabel } from '../protocols'
@@ -459,6 +462,24 @@ const stale = computed(() => !lastRead.value || !!readError.value || tick.value 
 // 设备明细有独立的读取结果：明细失败不能把网关连接、租约和积压一起判成旧数据。
 const deviceReadAt = ref(0)
 const deviceStale = computed(() => !detailId.value || assignedGatewayId.value !== detailId.value || !deviceReadAt.value || !!deviceError.value || tick.value - deviceReadAt.value > 10000)
+function managedState(row: GatewayDevice) {
+  return normalizeDeviceState(row.state)
+}
+function managedStateQuiet(row: GatewayDevice): boolean {
+  const state = managedState(row)
+  if (state) return state === 'Connected' && row.enabled && !deviceStale.value
+  return row.enabled && row.online && !deviceStale.value
+}
+function managedStateType(row: GatewayDevice): 'success' | 'danger' | 'info' | 'warning' | undefined {
+  const state = managedState(row)
+  if (state) return deviceStateTagType(state)
+  return !row.enabled ? 'info' : deviceStale.value ? 'warning' : row.online ? undefined : 'danger'
+}
+function managedStateText(row: GatewayDevice): string {
+  const state = managedState(row)
+  if (state) return tr(deviceStateI18nKey(state))
+  return !row.enabled ? tr('gatewaysView.disable') : deviceStale.value ? tr('gatewaysView.refresh') : row.online ? tr('gatewaysView.online') : tr('gatewaysView.offlineWaiting')
+}
 
 // 绝对时间用来对照日志，相对时间用来判断数据是否新鲜（tick 每秒推进）
 const lastReadAgo = computed(() => {

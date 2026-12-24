@@ -21,6 +21,8 @@ public static class ScriptProtocol
     public const string ErrorCanceled = "canceled";
     public const string ErrorCompile = "compile";
     public const string ErrorLimits = "limits";
+    // 评审项 09：脚本 CPU 时间超过上限（与墙钟超时 timeout 区分，返回明确错误码）。
+    public const string ErrorCpuLimit = "cpu_limit";
     public const string ErrorProtocol = "protocol";
     public const string ErrorPolicy = "policy";
 }
@@ -38,6 +40,7 @@ public static class ScriptTerminationReasons
     public const string Disabled = "Disabled";
     public const string Busy = "Busy";
     public const string Limits = "Limits";
+    public const string CpuLimit = "CpuLimit";
     public const string ProtocolError = "ProtocolError";
 }
 
@@ -70,7 +73,8 @@ public sealed record CSharpScriptRequest(string Id, string Operation, string Sou
     Dictionary<string, int>? Names = null, Dictionary<int, ScriptSample[]>? History = null, ScriptAlarm[]? Alarms = null, double? Argument = null, string? LibrarySource = null, int TimeoutMs = 0,
     Dictionary<string, SerialProfile>? SerialProfiles = null, int ProtocolVersion = 0,
     string PolicyVersion = "", string ExecutorVersion = "", string[]? DeniedTypes = null, string[]? DeniedNamespaces = null,
-    string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null);
+    string[]? AuthorizedSerialProfiles = null, int[]? AuthorizedWriteTags = null,
+    int CpuTimeMs = 0, int MaxOutputBytes = 0);
 public sealed record ScriptDiagnostic(string Message, string File, int StartLine, int StartColumn, int EndLine, int EndColumn);
 public sealed record CSharpScriptReply(string Id, bool Success, string[] OutputNames,
     Dictionary<string, double> Outputs, Dictionary<int, double> Writes, string[] Diagnostics,

@@ -33,6 +33,7 @@ public static class AiDiagnosisJobEndpoints
         group.MapPost("", SubmitAsync)
             .WithName("SubmitDiagnosisJob")
             .WithSummary("提交 AI 故障诊断后台任务（快速返回 jobId）")
+            .Accepts<AiDiagnosisJobSubmitRequest>("application/json")
             .Produces<AiDiagnosisJobView>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -96,6 +97,8 @@ public static class AiDiagnosisJobEndpoints
         var createdBy = http.User.GetUserName();
         var result = await jobs.EnqueueAsync(spec, idempotencyKey, ownerKey, userId, createdBy, access.Grants.ToArray(), ct)
             .ConfigureAwait(false);
+        if (result.Denial is { } costDenial)
+            return CostControlHttp.Problem(costDenial, http.Response);
         if (result.Conflict)
         {
             if (result.Job is not null)

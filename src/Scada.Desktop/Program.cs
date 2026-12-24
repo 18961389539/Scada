@@ -26,6 +26,7 @@ internal static class Program
         DesktopLogger.Info($"客户端启动：{Environment.ProcessPath}");
 
         if (ProvisionCommand.IsRequested(args)) return ProvisionCommand.Run(args, paths);
+        if (ConfigSnapshotCommand.IsRequested(args)) return ConfigSnapshotCommand.Run(args, paths);
         if (DiagnosticsCommand.IsRequested(args)) return DiagnosticsCommand.Run(args, paths);
 
         var isClient = args.Any(arg => string.Equals(arg, "--client", StringComparison.OrdinalIgnoreCase));
@@ -123,7 +124,7 @@ internal static class Program
                 status.FailureCode = FailureCodes.StartupFailed;
                 status.FailureReason = exception.Message;
             });
-            MessageBox.Show("画面进程启动失败：" + exception.Message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            StartupDiagnosticsForm.ShowForFailure(paths, "客户端启动失败", exception.Message, FailureCodes.StartupFailed, settings);
             return ExitCodes.Configuration;
         }
     }

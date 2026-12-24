@@ -43,27 +43,27 @@ public static class InventoryApplicationService
     /// </summary>
     public static async Task<WriteScope> BeginWriteScopeAsync(ConfigDbContext db, CancellationToken ct)
     {
-        if (db.Database.CurrentTransaction is SqliteTransaction existing)
-            return new WriteScope(existing, owns: false);
+        if (db.Database.CurrentTransaction is not null)
+            return new WriteScope(null, owns: false);
         return new WriteScope(await BeginWriteAsync(db, ct), owns: true);
     }
 
-    public sealed class WriteScope(SqliteTransaction transaction, bool owns) : IAsyncDisposable
+    public sealed class WriteScope(SqliteTransaction? transaction, bool owns) : IAsyncDisposable
     {
         public bool Owns { get; } = owns;
-        public SqliteTransaction Transaction { get; } = transaction;
+        public SqliteTransaction? Transaction { get; } = transaction;
 
         public async Task CommitAsync(CancellationToken ct)
         {
-            if (Owns) await Transaction.CommitAsync(ct);
+            if (Owns && Transaction is not null) await Transaction.CommitAsync(ct);
         }
 
         public async Task RollbackAsync(CancellationToken ct)
         {
-            if (Owns && Transaction.Connection is not null) await Transaction.RollbackAsync(ct);
+            if (Owns && Transaction?.Connection is not null) await Transaction.RollbackAsync(ct);
         }
 
-        public ValueTask DisposeAsync() => Owns ? Transaction.DisposeAsync() : ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() => Owns && Transaction is not null ? Transaction.DisposeAsync() : ValueTask.CompletedTask;
     }
 
     public static async Task<IResult> IssueToWorkOrderAsync(

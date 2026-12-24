@@ -42,7 +42,7 @@ public abstract class ModbusMasterDriver : IDeviceDriver, ITransactionGatedDrive
         {
             Disconnect();
             var master = await CreateAsync(device, cancellationToken);
-            if (master.Transport is ModbusTransport transport)
+            if (master.Transport is NModbus.IO.ModbusTransport transport)
             {
                 transport.Retries = 0;
                 transport.ReadTimeout = Math.Max(100, device.TimeoutMs);

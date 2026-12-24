@@ -98,6 +98,85 @@ export interface IndustryPackResult {
   warnings: string[]
 }
 
+export interface IndustryPackValidationCheck {
+  id: string
+  title: string
+  status: 'pass' | 'warn' | 'fail' | 'skip' | string
+  errors: string[]
+  warnings: string[]
+}
+
+export interface IndustryPackValidationResult {
+  valid: boolean
+  errors: string[]
+  warnings: string[]
+  checks: IndustryPackValidationCheck[]
+}
+
+export interface IndustryPackParameterChange {
+  key: string
+  label: string
+  change: string
+  before?: string | null
+  after?: string | null
+  breaking: boolean
+}
+
+export interface IndustryPackFieldChange {
+  field: string
+  before?: string | null
+  after?: string | null
+}
+
+export interface IndustryPackSectionChange {
+  section: string
+  key: string
+  fields: IndustryPackFieldChange[]
+}
+
+export interface IndustryPackDependencyChange {
+  packId: string
+  before?: string | null
+  after?: string | null
+  change: string
+  satisfied: boolean
+  installedVersion?: string | null
+}
+
+export interface IndustryPackCompatibilityReport {
+  packId: string
+  name: string
+  installed: boolean
+  comparable: boolean
+  installedVersion?: string | null
+  targetVersion: string
+  installedChecksum?: string | null
+  targetChecksum?: string | null
+  installKind: 'new' | 'upgrade' | 'reinstall' | 'downgrade' | string
+  isUpgrade: boolean
+  isDowngrade: boolean
+  isSameVersion: boolean
+  compatible: boolean
+  canInstall: boolean
+  fromSchemaVersion?: number | null
+  toSchemaVersion: number
+  schemaCompatible: boolean
+  fromMinProductVersion?: string | null
+  toMinProductVersion?: string | null
+  minProductVersionCompatible: boolean
+  productVersion: string
+  blockers: string[]
+  warnings: string[]
+  parameterChanges: IndustryPackParameterChange[]
+  added: IndustryPackSectionChange[]
+  removed: IndustryPackSectionChange[]
+  changed: IndustryPackSectionChange[]
+  dependencyChanges: IndustryPackDependencyChange[]
+  addedCount: number
+  removedCount: number
+  changedCount: number
+}
+
 export interface InstalledIndustryPack {
   packId: string
   name: string
@@ -114,6 +193,14 @@ export interface InstalledIndustryPack {
 export const industryPackApi = {
   listInstalled: async () => (await http.get<InstalledIndustryPack[]>('/industry-packs')).data,
   listTemplates: async () => (await http.get<IndustryPackTemplateSummary[]>('/industry-packs/templates')).data,
+  validateManifest: async (manifest: IndustryPackManifest) =>
+    (await http.post<IndustryPackValidationResult>('/industry-packs/validate', { manifest })).data,
+  validateTemplate: async (packId: string) =>
+    (await http.post<IndustryPackValidationResult>(`/industry-packs/templates/${packId}/validate`)).data,
+  upgradeDiff: async (packId: string) =>
+    (await http.get<IndustryPackCompatibilityReport>(`/industry-packs/templates/${packId}/upgrade-diff`)).data,
+  compatibility: async (manifest: IndustryPackManifest) =>
+    (await http.post<IndustryPackCompatibilityReport>('/industry-packs/compatibility', { manifest })).data,
   previewTemplate: async (packId: string, parameters: Record<string, string>) =>
     (await http.post<IndustryPackResult>(`/industry-packs/templates/${packId}/preview`, { parameters })).data,
   installTemplate: async (packId: string, parameters: Record<string, string>, baseSha: string, previewToken: string) =>

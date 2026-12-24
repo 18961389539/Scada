@@ -86,7 +86,7 @@ public static class DriverCapabilityCatalog
         {
             MaxReadRegisters = 0, MaxReadBits = 0, MaxReadBytes = 0,
             SupportsText = false, SupportsImmediateRead = false, ReadBackDelayMs = 0,
-            SupportsTimestamp = true, SupportsQualityCode = true,
+            SupportsSubscription = true, SupportsTimestamp = true, SupportsQualityCode = true,
             MaxAddressRange = 65535, MaxBatchPoints = 256, RecommendedScanPeriodMs = 1000
         },
         [ProtocolType.Keyence] = new()

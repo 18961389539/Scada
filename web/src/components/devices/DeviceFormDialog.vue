@@ -45,6 +45,16 @@
         </div>
         <div class="tiny muted" style="margin-top: 4px">{{ $t('devicesView.protocolCapabilityHint') }}</div>
       </el-form-item>
+      <el-form-item v-if="selectedCapabilities" :label="$t('devicesView.driverCapabilities')" data-test="device-capability-matrix">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
+          <el-tag v-for="item in capabilityBadges" :key="item.key" :type="item.supported ? 'success' : 'info'" effect="plain" size="small" :data-test="`device-cap-${item.key}`">{{ item.supported ? '✓' : '—' }} {{ item.label }}</el-tag>
+        </div>
+        <div class="tiny muted" style="margin-top: 4px" data-test="device-capability-limits">
+          <span v-if="selectedCapabilities.maxAddressRange > 0">{{ $t('devicesView.maxAddressRangeValue', [selectedCapabilities.maxAddressRange]) }} · </span>
+          <span>{{ $t('devicesView.maxBatchPointsValue', [selectedCapabilities.maxBatchPoints]) }} · </span>
+          <span>{{ $t('devicesView.recommendedScanPeriodValue', [selectedCapabilities.recommendedScanPeriodMs]) }}</span>
+        </div>
+      </el-form-item>
       <el-form-item v-if="channelChoices.length || channelBound || channelsError" :label="$t('devicesView.channel')">
         <el-select v-model="form.channelId" clearable style="width: 100%" data-test="device-channel" :placeholder="$t('devicesView.channelNone')" :disabled="!!channelsError" @change="channelChanged">
           <el-option :label="$t('devicesView.channelNone')" :value="null" />
@@ -103,7 +113,7 @@
       </template>
       <template v-if="currentDef">
         <el-alert v-if="currentDef.notice" :title="currentDef.notice" type="warning" :closable="false" />
-        <el-form-item v-for="f in currentDef.fields" :key="f.key" :label="f.label" :required="f.type === 'number' && typeof f.default === 'number' && f.min != null && f.default < f.min">
+        <el-form-item v-for="f in visibleFields" :key="f.key" :label="f.label" :required="f.type === 'number' && typeof f.default === 'number' && f.min != null && f.default < f.min" :data-test="`field-${f.key}`">
           <el-select v-if="f.type === 'select'" v-model="options[f.key]" :data-test="`opt-${f.key}`" style="width: 100%"><el-option v-for="o in f.options" :key="o" :value="o" /></el-select>
           <el-switch v-else-if="f.type === 'bool'" v-model="options[f.key]" :disabled="f.locked" :data-test="`opt-${f.key}`" />
           <el-input-number v-else-if="f.type === 'number'" v-model="options[f.key]" :data-test="`opt-${f.key}`" :min="f.min" :max="f.max" style="width: 100%" />
@@ -127,11 +137,12 @@
         <el-switch v-model="form.critical" data-test="device-critical" />
         <p class="tiny muted">{{ $t('devicesView.criticalDeviceHint') }}</p>
       </el-form-item>
-      <el-form-item :label="$t('simulation.switchLabel')">
+      <el-form-item v-if="simulationSupported || form.simulationEnabled" :label="$t('simulation.switchLabel')">
         <el-switch v-model="form.simulationEnabled" :disabled="simulationLocked" data-test="device-simulation" @change="onSimulationToggle" />
-        <p class="tiny muted">{{ $t('simulation.switchHint') }}</p>
+        <p v-if="!simulationSupported" class="tiny danger" data-test="device-simulation-unsupported">{{ $t('devicesView.driverSimulationUnsupported') }}</p>
+        <p v-else class="tiny muted">{{ $t('simulation.switchHint') }}</p>
       </el-form-item>
-      <template v-if="form.simulationEnabled">
+      <template v-if="simulationSupported && form.simulationEnabled">
         <el-alert :title="$t('simulation.warning')" type="warning" :closable="false" show-icon style="margin-bottom: 12px" />
         <el-form-item :label="$t('simulation.waveform')">
           <el-select v-model="simOptions.waveform" style="width: 100%" data-test="device-simulation-waveform">
@@ -193,7 +204,11 @@
         </el-radio-group>
       </el-form-item>
       <el-form-item :label="$t('devicesView.collectionPeriodMs')">
-        <el-input-number v-model="form.pollIntervalMs" data-test="device-poll" :min="100" :max="600000" :step="100" style="width: 100%" />
+        <div style="display: flex; gap: 8px; width: 100%; align-items: center">
+          <el-input-number v-model="form.pollIntervalMs" data-test="device-poll" :min="100" :max="600000" :step="100" style="width: 100%" />
+          <el-button v-if="recommendedScanPeriodMs >= 100 && recommendedScanPeriodMs <= 600000 && form.pollIntervalMs !== recommendedScanPeriodMs" link type="primary" data-test="device-poll-apply-recommended" @click="form.pollIntervalMs = recommendedScanPeriodMs">{{ $t('devicesView.applyRecommended') }}</el-button>
+        </div>
+        <el-text v-if="recommendedScanPeriodMs >= 100 && recommendedScanPeriodMs <= 600000" type="info" size="small" data-test="device-poll-recommended">{{ $t('devicesView.recommendedScanPeriodHint', [recommendedScanPeriodMs]) }}</el-text>
       </el-form-item>
       <el-form-item :label="$t('devicesView.timeoutMs')">
         <el-input-number v-model="form.timeoutMs" data-test="device-timeout" :min="100" :max="60000" :step="100" style="width: 100%" />
@@ -221,7 +236,7 @@ import { errorMessage } from '../../api/http'
 import type { Area, Device, DeviceInput, DeviceAcquisitionPathDraft } from '../../types'
 import { formatValue } from '../../utils'
 import { can } from '../../access/policies'
-import { defaultOptions, parseOptions, protocolDef, protocolCapability, textProtocols, protocolOptionsComplete } from '../../protocols'
+import { defaultOptions, parseOptions, protocolDef, protocolCapability, protocolCapabilitiesOf, visibleProtocolFields, pruneUnsupportedOptions, textProtocols, protocolOptionsComplete, type DriverCapabilities } from '../../protocols'
 import { tr } from '../../i18n'
 import { readLastNumber, rememberNumber } from '../../composables/lastChoice'
 import { applyFieldErrors, clearFieldErrors, serverFormErrors, type FieldErrorMap } from '../../composables/formErrors'
@@ -274,7 +289,8 @@ const validationRules = computed<FormRules>(() => ({
 }))
 
 const canSave = computed(() => {
-  if (textProtocols.value.length === 0 || !protocolOptionsComplete(protocolDef(form.protocol), options)) return false
+  if (textProtocols.value.length === 0 || !protocolOptionsComplete(editableDef.value, options)) return false
+  if (form.simulationEnabled && !simulationSupported.value) return false
   if (!String(form.name || '').trim()) return false
   if (form.simulationEnabled) return true
   if (form.protocol === 'OpcUa') return !!String(form.opcEndpointUrl || '').trim()
@@ -394,6 +410,25 @@ watch([() => JSON.stringify(form), () => JSON.stringify(options), visible], () =
 const editDialog = useEditDialog({ visible, saving, form: formRef, snapshot: () => JSON.stringify({ form, options }), initialField: 'name', save })
 const currentDef = computed(() => protocolDef(form.protocol))
 const selectedCapability = computed(() => protocolCapability(form.protocol))
+const selectedCapabilities = computed(() => protocolCapabilitiesOf(form.protocol))
+const visibleFields = computed(() => visibleProtocolFields(currentDef.value, selectedCapabilities.value))
+const editableDef = computed(() => currentDef.value ? { ...currentDef.value, fields: visibleFields.value } : undefined)
+const simulationSupported = computed(() => selectedCapabilities.value?.supportsSimulation !== false)
+const recommendedScanPeriodMs = computed(() => selectedCapabilities.value?.recommendedScanPeriodMs || 0)
+const capabilityBadges = computed(() => {
+  const caps: DriverCapabilities | undefined = selectedCapabilities.value
+  if (!caps) return []
+  return [
+    { key: 'batchRead', supported: caps.supportsBatchRead, label: tr('devicesView.capabilityBatchRead') },
+    { key: 'batchWrite', supported: caps.supportsBatchWrite, label: tr('devicesView.capabilityBatchWrite') },
+    { key: 'subscription', supported: caps.supportsSubscription, label: tr('devicesView.capabilitySubscription') },
+    { key: 'timestamp', supported: caps.supportsTimestamp, label: tr('devicesView.capabilityTimestamp') },
+    { key: 'qualityCode', supported: caps.supportsQualityCode, label: tr('devicesView.capabilityQualityCode') },
+    { key: 'reconnect', supported: caps.supportsReconnect, label: tr('devicesView.capabilityReconnect') },
+    { key: 'simulation', supported: caps.supportsSimulation, label: tr('devicesView.capabilitySimulation') },
+    { key: 'diagnostics', supported: caps.supportsDiagnostics, label: tr('devicesView.capabilityDiagnostics') }
+  ]
+})
 function softElementProtocol(protocol: string): boolean {
   return protocol === 'Inovance' || protocol === 'Xinje' || protocol === 'Delta'
 }
@@ -407,10 +442,16 @@ function setOptions(values: Record<string, string | number | boolean>): void { f
 
 function protocolChanged(): void {
   const def = protocolDef(form.protocol)
+  const caps = protocolCapabilitiesOf(form.protocol)
   form.port = def ? def.defaultPort : form.protocol === 'SiemensS7' ? 102 : 502
-  setOptions(def ? defaultOptions(def) : {})
+  setOptions(pruneUnsupportedOptions(def, def ? defaultOptions(def) : {}, caps))
   if (form.protocol === 'Inovance' || form.protocol === 'Xinje' || form.protocol === 'Delta') form.byteOrder = 'CDAB'
-  if (form.protocol === 'Iec61850') { form.enabled = false; options.useReports = false }
+  if (form.protocol === 'Iec61850') { form.enabled = false; if ('useReports' in options) options.useReports = false }
+  // 驱动不支持模拟运行时，不允许保留已开启的模拟开关。
+  if (caps && !caps.supportsSimulation) form.simulationEnabled = false
+  // 新建设备切换协议时采用驱动推荐的扫描周期；编辑/复制保持原有周期。
+  if (!editingId.value && !copying.value && caps && caps.recommendedScanPeriodMs >= 100 && caps.recommendedScanPeriodMs <= 600000)
+    form.pollIntervalMs = caps.recommendedScanPeriodMs
   // 换协议后原来的通道不再匹配，应当解绑而不是留一个必然被服务端拒绝的组合。
   if (!props.channelsError && form.channelId != null && !channelChoices.value.some(c => c.id === form.channelId)) form.channelId = null
 }
@@ -479,9 +520,10 @@ function openEdit(device: Device): void {
     opcUserName: device.opcUserName, opcPassword: '', clearOpcPassword: false,
     simulationEnabled: device.simulationEnabled ?? false, simulationOptions: device.simulationOptions ?? ''
   })
-  setOptions(parseOptions(protocolDef(device.protocol), device.protocolOptions))
+  const editDef = protocolDef(device.protocol)
+  setOptions(pruneUnsupportedOptions(editDef, parseOptions(editDef, device.protocolOptions), protocolCapabilitiesOf(device.protocol)))
   setSimulation(device.simulationOptions)
-  if (form.protocol === 'Iec61850') { form.enabled = false; options.useReports = false }
+  if (form.protocol === 'Iec61850') { form.enabled = false; if ('useReports' in options) options.useReports = false }
   visible.value = true
 }
 
@@ -507,9 +549,10 @@ function fillFromDevice(device: Device, nameOverride?: string): void {
     opcUserName: device.opcUserName, opcPassword: '', clearOpcPassword: false,
     simulationEnabled: device.simulationEnabled ?? false, simulationOptions: device.simulationOptions ?? ''
   })
-  setOptions(parseOptions(protocolDef(device.protocol), device.protocolOptions))
+  const copyDef = protocolDef(device.protocol)
+  setOptions(pruneUnsupportedOptions(copyDef, parseOptions(copyDef, device.protocolOptions), protocolCapabilitiesOf(device.protocol)))
   setSimulation(device.simulationOptions)
-  if (form.protocol === 'Iec61850') { form.enabled = false; options.useReports = false }
+  if (form.protocol === 'Iec61850') { form.enabled = false; if ('useReports' in options) options.useReports = false }
 }
 
 function openCopy(device: Device): void {
@@ -550,11 +593,12 @@ async function onDialogOpened(): Promise<void> {
 
 function devicePayload(): DeviceInput {
   const iec61850 = form.protocol === 'Iec61850'
+  const effectiveOptions = pruneUnsupportedOptions(currentDef.value, { ...options }, selectedCapabilities.value)
   return {
     ...form,
     enabled: iec61850 ? false : form.enabled,
     opcPassword: form.opcPassword?.length ? form.opcPassword : null,
-    protocolOptions: currentDef.value ? JSON.stringify(iec61850 ? { ...options, useReports: false } : options) : '',
+    protocolOptions: currentDef.value ? JSON.stringify(iec61850 ? { ...effectiveOptions, useReports: false } : effectiveOptions) : '',
     simulationOptions: form.simulationEnabled ? JSON.stringify(simOptions) : '',
     acquisitionPaths: (form.acquisitionPaths ?? []).map((path, index) => ({
       id: path.id ?? 0,

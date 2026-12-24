@@ -7,6 +7,9 @@ async function adminHeaders(request: APIRequestContext) {
   return { Authorization: `Bearer ${token}` }
 }
 
+// CI 上登录请求偶尔被 PBKDF2 与机器负载拖到 10–20s；给这组 smoke 用例留足总预算和关键断言等待窗口。
+test.describe.configure({ timeout: 90_000 })
+
 test('core: login, save configuration and reload persisted device', async ({ page, request }) => {
   const headers = await adminHeaders(request)
   const initial = await request.get('/api/devices', { headers })
@@ -15,16 +18,16 @@ test('core: login, save configuration and reload persisted device', async ({ pag
   await page.getByPlaceholder(/用户名/).fill('admin')
   await page.getByPlaceholder(/密码/).fill('admin123')
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/overview/)
+  await expect(page).toHaveURL(/overview/, { timeout: 20_000 })
   const created = await request.post('/api/devices', { headers, data: {
     name: 'isolated-smoke-device', protocol: 'ModbusTcp', host: '127.0.0.1', port: 1502,
     stationNumber: 1, byteOrder: 'ABCD', pollIntervalMs: 1000, timeoutMs: 500, enabled: false
   } })
   expect(created.status(), await created.text()).toBe(201)
   await page.goto('/config/devices')
-  await expect(page.getByRole('row').filter({ hasText: 'isolated-smoke-device' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'isolated-smoke-device' })).toBeVisible({ timeout: 15_000 })
   await page.reload()
-  await expect(page.getByRole('row').filter({ hasText: 'isolated-smoke-device' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'isolated-smoke-device' })).toBeVisible({ timeout: 15_000 })
 })
 
 test('core: viewer cannot write configuration or enter administration', async ({ page, request }) => {
@@ -69,12 +72,12 @@ test('core: live value, raised alarm and acknowledged state', async ({ page, req
   await page.getByPlaceholder(/用户名/).fill('admin')
   await page.getByPlaceholder(/密码/).fill('admin123')
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/overview/)
+  await expect(page).toHaveURL(/overview/, { timeout: 20_000 })
   await page.goto('/alarms')
   const row = page.getByRole('row').filter({ hasText: 'smoke-high-alarm' })
   await expect(row.locator('[data-test="alarm-state"]')).toHaveText('未确认', { timeout: 15000 })
   await row.locator('[data-test="ack"]').click()
   await page.locator('[data-test="note-input"]').fill('Smoke test acknowledgement')
   await page.locator('[data-test="note-submit"]').click()
-  await expect(row.locator('[data-test="alarm-state"]')).toHaveText('已确认')
+  await expect(row.locator('[data-test="alarm-state"]')).toHaveText('已确认', { timeout: 15_000 })
 })

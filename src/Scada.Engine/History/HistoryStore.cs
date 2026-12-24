@@ -16,8 +16,10 @@ public sealed class HistoryStore : SqliteHistoryBackend
         IOptions<ScadaSettings>? settings = null,
         ILogger<SqliteHistoryBackend>? logger = null,
         INodeRole? role = null,
-        IServiceProvider? services = null)
-        : base(factory, settings, logger, role, services)
+        IServiceProvider? services = null,
+        IHistoryArchive? archive = null,
+        IHistoryRetentionPolicy? policy = null)
+        : base(factory, settings, logger, role, services, archive, policy)
     {
     }
 }

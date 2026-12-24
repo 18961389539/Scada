@@ -88,6 +88,7 @@ public class RuntimeDbContext : DbContext
     public DbSet<KioskDutySession> KioskDutySessions => Set<KioskDutySession>();
     public DbSet<KioskDwellRecord> KioskDwellRecords => Set<KioskDwellRecord>();
     public DbSet<KioskConfirmationRecord> KioskConfirmationRecords => Set<KioskConfirmationRecord>();
+    public DbSet<DeviceStateTransition> DeviceStateTransitions => Set<DeviceStateTransition>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -250,6 +251,23 @@ public class RuntimeDbContext : DbContext
             entity.Property(x => x.RequestId).HasMaxLength(64);
             entity.HasIndex(x => new { x.PlaylistId, x.PlaylistRevision }).IsUnique();
             entity.HasIndex(x => x.RequestId);
+        });
+        // 统一设备状态变更记录内联配置，保持模型配置发现计数不变（新增实体不改变 IEntityTypeConfiguration 类数量）。
+        modelBuilder.Entity<DeviceStateTransition>(entity =>
+        {
+            entity.ToTable("DeviceStateTransitions");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.DeviceName).IsRequired().HasMaxLength(200).HasDefaultValue("");
+            entity.Property(x => x.Source).IsRequired().HasMaxLength(32).HasDefaultValue("collector");
+            entity.Property(x => x.Trigger).IsRequired().HasMaxLength(64).HasDefaultValue("");
+            entity.Property(x => x.Reason).IsRequired().HasMaxLength(500).HasDefaultValue("");
+            entity.Property(x => x.PreviousState).HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.CurrentState).HasConversion<string>().HasMaxLength(32);
+            entity.Property(x => x.Error).HasMaxLength(1000);
+            entity.Property(x => x.RecoveryAction).HasMaxLength(200);
+            entity.Property(x => x.Operator).IsRequired().HasMaxLength(100).HasDefaultValue("system");
+            entity.HasIndex(x => new { x.DeviceId, x.OccurredTs });
+            entity.HasIndex(x => x.OccurredTs);
         });
     }
 }

@@ -633,6 +633,38 @@ export interface HistoryResult {
   holds?: HistoryHoldEvidence[] | null
 }
 
+/** 大范围历史查询自动转后台任务（HTTP 202）后的作业视图。 */
+export interface HistoryJobView {
+  jobId: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
+  progress: number
+  tagIds: number[]
+  from: number
+  to: number
+  resolution?: string | null
+  priority: string
+  createdBy: string
+  createdAt: number
+  startedAt?: number | null
+  completedAt?: number | null
+  cancelledAt?: number | null
+  estimatedSourceRows: number
+  attempts: number
+  failureReason?: string | null
+  errorCode?: string | null
+  resultBytes: number
+  resultRows: number
+  traceId: string
+  resultAvailable: boolean
+  statusUrl: string
+  resultUrl: string
+}
+
+export interface HistoryJobSnapshot {
+  job: HistoryJobView
+  result?: HistoryResult | null
+}
+
 export interface HistoryQualityInterval {
   quality: TagQuality
   from: number
@@ -782,6 +814,9 @@ export interface UserItem {
 
 export type DeviceErrorCause = 'none' | 'communication' | 'gateway_queue_full' | 'configuration_mismatch' | 'storage' | 'other'
 
+/** 统一设备状态（评审项 05）：所有页面只按这一套状态展示。 */
+export type DeviceState = 'Created' | 'Connecting' | 'Connected' | 'Degraded' | 'Disconnected' | 'Recovering' | 'Disabled' | 'Faulted'
+
 export interface DeviceStatus {
   deviceId: number
   name: string
@@ -793,6 +828,11 @@ export interface DeviceStatus {
   reconnectAttempts: number
   commFailures: number
   errorCause?: DeviceErrorCause
+  state?: DeviceState | null
+  stateReason?: string | null
+  stateChangedTs?: number | null
+  recoveryAction?: string | null
+  operator?: string | null
 }
 
 export interface HistoryCapacity {

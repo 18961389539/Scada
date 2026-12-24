@@ -5,10 +5,11 @@ using Scada.Core.Entities;
 using Scada.Core.Enums;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Replay;
 
 namespace Scada.Engine.Calculations;
 
-public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtimeCache cache, IRealtimeBus bus, ILogger<CalculatedTagEngine> logger, CalculationExplanationStore? explanations = null) : BackgroundService
+public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtimeCache cache, IRealtimeBus bus, ILogger<CalculatedTagEngine> logger, CalculationExplanationStore? explanations = null, IReplayEventSink? replaySink = null) : BackgroundService
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<int, long> _due = new();
@@ -82,6 +83,18 @@ public sealed class CalculatedTagEngine(IConfigSnapshot configuration, IRealtime
         if (old is not null && old.Ts >= current.Ts) return false;
         if (!TagValueOrdering.ShouldAccept(old, current)) return false;
         cache.Set(current); bus.Publish(current);
+        try
+        {
+            replaySink?.RecordCalculation(new ReplayCalcSample
+            {
+                TagId = tag.Id, Ts = current.Ts, Value = current.Value, Quality = current.Quality,
+                Error = current.Error, Simulated = current.Simulated
+            });
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "记录计算输出回放样本失败，测点 {TagId}", tag.Id);
+        }
         return true;
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

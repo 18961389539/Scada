@@ -64,6 +64,9 @@ internal sealed class SettingsStore(string path)
             }
             if (File.Exists(Path))
             {
+                // 版本化备份旧配置：.bak 只保留上一份，config-backups 目录保留最近多份并可命令行恢复。
+                try { new ConfigSnapshotStore(Path).Capture("save"); }
+                catch { /* 备份失败不能阻断正常保存，原子替换与 .bak 仍提供上一份兜底 */ }
                 var backup = Path + ".bak";
                 File.Replace(temp, Path, backup, ignoreMetadataErrors: true);
             }

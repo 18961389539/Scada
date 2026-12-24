@@ -13,6 +13,7 @@ public interface IHistoryRetentionPolicy
     int HourRetentionDays { get; }
     int ArchiveRetentionMonths { get; }
 
+    (int Year, int Month) RawCutoff(DateTimeOffset now);
     string RawCutoffMonth(DateTimeOffset now);
     bool IsRawExpired(int year, int month, DateTimeOffset now);
     (long FiveMinuteCutoff, long? HourCutoff) AggregateCutoffs(DateTimeOffset now);
@@ -34,7 +35,9 @@ public interface IHistoryArchive
     /// <summary>返回时间范围 [from, to] 内可用的归档包 ID（月包或日包，按文件名定位，不读包内容）。</summary>
     IReadOnlyList<string> FindArchiveIdsCovering(long from, long to);
 
-    /// <summary>把一个已结束的原始月库打包进归档库（不删除在线月库）；归档已存在且样本数一致时幂等返回。</summary>
+    /// <summary>
+    /// 把一个已结束的原始月库打包进归档库并校验通过后移出在线库；归档已存在且样本数一致时幂等返回。
+    /// </summary>
     Task<HistoryArchiveResult> ArchiveRawMonthAsync(int year, int month, CancellationToken cancellationToken = default);
 
     /// <summary>按策略把已到期（超过 HistoryArchiveAfterDays）的已结束原始月库归档并移出在线库。</summary>

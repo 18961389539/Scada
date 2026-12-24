@@ -807,6 +807,80 @@ namespace Scada.Data.Migrations.Runtime
                     b.ToTable("DeviceControlStates", (string)null);
                 });
 
+            modelBuilder.Entity("Scada.Core.Entities.DeviceStateTransition", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CurrentState")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("DeviceId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DeviceName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("OccurredTs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Operator")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("system");
+
+                    b.Property<string>("PreviousState")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("RecoveryAction")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("collector");
+
+                    b.Property<string>("Trigger")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT")
+                        .HasDefaultValue("");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OccurredTs");
+
+                    b.HasIndex("DeviceId", "OccurredTs");
+
+                    b.ToTable("DeviceStateTransitions", (string)null);
+                });
+
             modelBuilder.Entity("Scada.Core.Entities.DowntimeEvent", b =>
                 {
                     b.Property<long>("Id")
@@ -3915,15 +3989,15 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<long>("BoundTs")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("CreatedTs")
-                        .HasColumnType("INTEGER");
-
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("JobId")
                         .HasColumnType("INTEGER");
@@ -3998,15 +4072,15 @@ namespace Scada.Data.Migrations.Runtime
                     b.Property<int>("AreaId")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("CreatedTs")
-                        .HasColumnType("INTEGER");
-
                     b.Property<string>("CreatedBy")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasMaxLength(100)
                         .HasColumnType("TEXT")
                         .HasDefaultValue("");
+
+                    b.Property<long>("CreatedTs")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("LotNo")
                         .IsRequired()

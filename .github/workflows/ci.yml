@@ -37,6 +37,19 @@ jobs:
           if [ "${{ steps.migration-baseline.outcome }}" = "failure" ]; then failed=1; fi
           exit $failed
 
+  industry-packs:
+    name: 行业模板静态校验
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 校验全部内置行业模板与构建产物
+        run: python tools/industry-pack/validate.py --all --check-built
+      - name: 运行行业模板验证器测试
+        run: python -m unittest discover -s tools/industry-pack -p "test_*.py" -v
+
   dependency-audit:
     name: 依赖审计（NuGet / npm）
     runs-on: windows-latest
@@ -423,6 +436,10 @@ jobs:
         run: npm run build
       - name: 前端单元测试
         run: npm run test:unit
+      - name: 交付检查单与七类归档离线校验自测
+        run: |
+          node ../tools/drills/test-delivery-checklist.mjs
+          node ../tools/drills/test-delivery-archive.mjs
 
   smoke:
     name: 核心流程门禁

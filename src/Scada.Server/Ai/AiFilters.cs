@@ -1,4 +1,6 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Scada.Core.Entities;
 using Scada.Core.Models;
@@ -7,6 +9,7 @@ using Scada.Data;
 using Scada.Server.Auth;
 using Scada.Server.External;
 using Scada.Server.Endpoints;
+using Scada.Server.Services;
 
 namespace Scada.Server.Ai;
 
@@ -114,6 +117,81 @@ public sealed class AiRateLimitFilter(
 }
 
 /// <summary>
+/// 评审项 09：AI 查询成本限制过滤器。
+/// - 准入：AI 分区并发 + 单用户并发 + 单站点并发 + 每日任务/AI 配额，超限返回 429 明确错误；
+/// - 时间预算：单次查询超过 AiTimeoutSeconds 返回 504 time_budget_exceeded；
+/// - 输出大小：响应 JSON 超过 AiMaxResponseBytes 返回 413 output_limit_exceeded。
+/// 静态工具清单 /api/ai/tools 不占预算。AI 分区与实时采集/控制链路完全隔离。
+/// </summary>
+public sealed class AiCostControlFilter(CostControlService cost) : IEndpointFilter
+{
+    private static readonly JsonSerializerOptions ResponseJson = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        if (http.Request.Path.Equals("/api/ai/tools", StringComparison.OrdinalIgnoreCase)) return await next(context);
+
+        var options = cost.Options;
+        var userKey = CostControlIdentity.Resolve(http);
+        if (!cost.TryAcquire(CostLane.Ai, userKey, CostTaskPriority.Normal, out var lease, out var denial))
+            return CostControlHttp.Problem(denial!, http.Response);
+        try
+        {
+            var clientAborted = http.RequestAborted;
+            var timeoutSeconds = Math.Clamp(options.AiTimeoutSeconds, 1, 300);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(clientAborted);
+            budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            http.RequestAborted = budget.Token;
+
+            object? result;
+            try
+            {
+                result = await next(context);
+            }
+            catch (OperationCanceledException) when (!clientAborted.IsCancellationRequested && budget.IsCancellationRequested)
+            {
+                cost.RecordTimeout(CostLane.Ai);
+                http.RequestAborted = clientAborted;
+                return ApiProblem.GatewayTimeout(
+                    $"AI 查询超过单次时间预算（{timeoutSeconds} 秒），已中止；请缩小查询范围或减少测点后重试",
+                    CostLimitCodes.TimeBudget,
+                    ("lane", "ai"),
+                    ("timeoutSeconds", timeoutSeconds));
+            }
+            finally
+            {
+                http.RequestAborted = clientAborted;
+            }
+
+            var statusCode = (result as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status200OK;
+            if (statusCode is >= 200 and < 300 && result is IValueHttpResult { Value: not null } valueResult)
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(valueResult.Value, valueResult.Value.GetType(), ResponseJson);
+                if (bytes.Length > options.AiMaxResponseBytes)
+                {
+                    return ApiProblem.Create(
+                        StatusCodes.Status413PayloadTooLarge,
+                        CostLimitCodes.OutputLimit,
+                        $"AI 查询响应大小 {bytes.Length} 字节超过上限 {options.AiMaxResponseBytes} 字节，请缩小查询范围或减少测点",
+                        ScadaErrorCategory.Business,
+                        extra: [("lane", "ai"), ("bytes", bytes.Length), ("limitBytes", options.AiMaxResponseBytes)]);
+                }
+            }
+            return result;
+        }
+        finally
+        {
+            lease.Dispose();
+        }
+    }
+}
+
+/// <summary>
 /// 审计：每次 AI 只读调用写一条操作日志，便于事后追溯「是谁、什么时候、用哪把密钥问了什么」。
 /// 与外部 REST 的审计区别在于 TargetType 独立标记为 AiApi，便于按来源筛选。
 /// </summary>
@@ -139,7 +217,7 @@ public sealed class AiAuditFilter(IDbContextFactory<ConfigDbContext> factory, ID
                 TargetType = "AiApi",
                 TargetId = key?.Id.ToString() ?? http.User.GetUserId()?.ToString(),
                 Details = JsonSerializer.Serialize(new { key = key?.Name, prefix = key?.KeyPrefix, query = AuditQuery.Scrub(http.Request.QueryString.Value) }),
-                Result = status is >= 200 and < 400 ? "成功" : status == 429 ? "拒绝：限流" : status == 401 ? "拒绝：未认证" : status == 403 ? "拒绝：权限不足" : $"HTTP {status}"
+                Result = status is >= 200 and < 400 ? "成功" : status == 429 ? (http.Response.Headers.ContainsKey("X-Scada-Cost-Limit") ? "拒绝：成本限制" : "拒绝：限流") : status == 401 ? "拒绝：未认证" : status == 403 ? "拒绝：权限不足" : $"HTTP {status}"
             });
             await db.SaveChangesAsync(CancellationToken.None);
             await runtime.SaveChangesAsync(CancellationToken.None);

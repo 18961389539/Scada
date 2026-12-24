@@ -28,7 +28,6 @@ public partial class SqliteHistoryBackend
         var rawFiles = 0;
         var aggregateFiles = 0;
         var complete = true;
-        var historyFull = Path.GetFullPath(historyRoot);
         var archiveFull = string.IsNullOrWhiteSpace(archiveRoot) ? null : Path.GetFullPath(archiveRoot);
         try
         {
@@ -131,7 +130,11 @@ public partial class SqliteHistoryBackend
         long rawBytes = 0, rawSamples = 0;
         var archived = new List<HistoryArchiveResult>();
 
-        await CleanupRawHistoryAsync(started, deferred, failed, archived, ref complete, ref rawFiles, ref rawBytes, ref rawSamples, cancellationToken);
+        var rawOutcome = await CleanupRawHistoryAsync(started, deferred, failed, archived, cancellationToken);
+        complete = complete && rawOutcome.Complete;
+        rawFiles = rawOutcome.FilesDeleted;
+        rawBytes = rawOutcome.BytesDeleted;
+        rawSamples = rawOutcome.SamplesDeleted;
         var (agg5, aggHour) = await CleanupAggregatesAsync(started, failed, cancellationToken, () => complete = false);
         if (backup is not null && complete && failed.Count == 0)
         {
@@ -456,11 +459,14 @@ public partial class SqliteHistoryBackend
 
     private string CutoffMonthLabel(DateTimeOffset now) => _policy.RawCutoffMonth(now);
 
-    private async Task CleanupRawHistoryAsync(DateTimeOffset now, List<string> deferred, List<string> failed,
-        List<HistoryArchiveResult> archived, ref bool complete,
-        ref int filesDeleted, ref long bytesDeleted, ref long samplesDeleted, CancellationToken cancellationToken)
+    private async Task<(bool Complete, int FilesDeleted, long BytesDeleted, long SamplesDeleted)> CleanupRawHistoryAsync(
+        DateTimeOffset now, List<string> deferred, List<string> failed, List<HistoryArchiveResult> archived,
+        CancellationToken cancellationToken)
     {
-        if (!Directory.Exists(HistoryRoot)) return;
+        var complete = true;
+        var filesDeleted = 0;
+        long bytesDeleted = 0, samplesDeleted = 0;
+        if (!Directory.Exists(HistoryRoot)) return (true, 0, 0, 0);
         foreach (var file in Directory.EnumerateFiles(HistoryRoot, "raw_*.db"))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -487,9 +493,13 @@ public partial class SqliteHistoryBackend
                     continue;
                 }
             }
+            var bytes = FileBytesWithJournal(file);
+            var samples = CountRawSamples(file);
+            if (samples is null) complete = false;
             if (_settings.HistoryArchiveEnabled)
             {
                 // 删除前先归档并校验（压缩包自带 SHA-256 清单）；归档失败则保留在线月库，绝不先删后补。
+                // 归档成功后归档服务会把在线月库移出；若因文件占用仍留在原地，下面再按原清理路径删除。
                 var result = await _archive.ArchiveRawMonthAsync(year, month, cancellationToken);
                 archived.Add(result);
                 if (!result.Ok)
@@ -499,10 +509,14 @@ public partial class SqliteHistoryBackend
                     complete = false;
                     continue;
                 }
+                if (!File.Exists(file))
+                {
+                    filesDeleted++;
+                    bytesDeleted += bytes;
+                    samplesDeleted += samples ?? 0;
+                    continue;
+                }
             }
-            var bytes = FileBytesWithJournal(file);
-            var samples = CountRawSamples(file);
-            if (samples is null) complete = false;
             _factory.ReleaseFile(file);
             if (TryDelete(file))
             {
@@ -518,6 +532,7 @@ public partial class SqliteHistoryBackend
                 complete = false;
             }
         }
+        return (complete, filesDeleted, bytesDeleted, samplesDeleted);
     }
 
     private async Task<(long Agg5, long AggHour)> CleanupAggregatesAsync(

@@ -309,7 +309,7 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
         return connection;
     }
 
-    public class Site : IAsyncLifetime
+    public class Site : IAsyncLifetime, IAsyncDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "scada-authz-" + Guid.NewGuid().ToString("N"));
         private WebApplicationFactory<Program>? _factory;
@@ -341,6 +341,11 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
                 b.UseSetting("Scada:RequirePasswordChangeOnFirstLogin", "false");
                 b.UseSetting("Scada:FullBackupIntervalHours", "0");
                 b.UseSetting("Scada:PushIntervalMs", "100");
+                // 测试宿主的请求在 CI 覆盖率插桩/机器繁忙时可能超过生产默认 30s；放宽测试宿主预算避免误报 504。
+                b.UseSetting("Scada:ReadRequestTimeoutSeconds", "120");
+                // 测试站点不需要 EF/托管框架的 Debug 日志；避免慢测试把测试输出和 Playwright 日志淹没。
+                b.UseSetting("Serilog:MinimumLevel:Override:Microsoft.EntityFrameworkCore", "Warning");
+                b.UseSetting("Serilog:MinimumLevel:Override:Microsoft.Extensions.Hosting", "Warning");
                 b.UseSetting("Jwt:Key", "authorization-tests-signing-key-0123456789abcdef");
                 ConfigureSettings(b);
                 b.ConfigureTestServices(ConfigureServices);
@@ -466,5 +471,7 @@ public sealed class AuthorizationTests : IClassFixture<AuthorizationTests.Site>
             // 宿主停止后句柄释放是异步的：给一个自适应窗口，删不掉再交给进程退出兜底。
             await TestSqlite.TryDeleteDirectoryAsync(_root);
         }
+
+        async ValueTask IAsyncDisposable.DisposeAsync() => await DisposeAsync();
     }
 }

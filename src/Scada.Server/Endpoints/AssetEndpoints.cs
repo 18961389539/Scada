@@ -507,22 +507,30 @@ public static class AssetEndpoints
                     var now = ScadaTime.NowMs();
                     var beforeStock = fresh.Stock;
                     // 带条件的数据库更新：以读取时的 Revision 作为条件，避免并发调整覆盖别人的库存变化。
-                    var affected = await db.SpareParts
-                        .Where(x => x.Id == id && x.Revision == fresh.Revision)
-                        .ExecuteUpdateAsync(setters => setters
-                            .SetProperty(x => x.Code, code)
-                            .SetProperty(x => x.Name, name)
-                            .SetProperty(x => x.Specification, specification)
-                            .SetProperty(x => x.Unit, unit)
-                            .SetProperty(x => x.Stock, request.Stock)
-                            .SetProperty(x => x.MinStock, request.MinStock)
-                            .SetProperty(x => x.Location, location)
-                            .SetProperty(x => x.Supplier, supplier)
-                            .SetProperty(x => x.UnitPrice, request.UnitPrice)
-                            .SetProperty(x => x.Description, description)
-                            .SetProperty(x => x.Enabled, request.Enabled)
-                            .SetProperty(x => x.Revision, x => x.Revision + 1)
-                            .SetProperty(x => x.UpdatedTs, now), token);
+                    int affected;
+                    try
+                    {
+                        affected = await db.SpareParts
+                            .Where(x => x.Id == id && x.Revision == fresh.Revision)
+                            .ExecuteUpdateAsync(setters => setters
+                                .SetProperty(x => x.Code, code)
+                                .SetProperty(x => x.Name, name)
+                                .SetProperty(x => x.Specification, specification)
+                                .SetProperty(x => x.Unit, unit)
+                                .SetProperty(x => x.Stock, request.Stock)
+                                .SetProperty(x => x.MinStock, request.MinStock)
+                                .SetProperty(x => x.Location, location)
+                                .SetProperty(x => x.Supplier, supplier)
+                                .SetProperty(x => x.UnitPrice, request.UnitPrice)
+                                .SetProperty(x => x.Description, description)
+                                .SetProperty(x => x.Enabled, request.Enabled)
+                                .SetProperty(x => x.Revision, x => x.Revision + 1)
+                                .SetProperty(x => x.UpdatedTs, now), token);
+                    }
+                    catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode == 19)
+                    {
+                        return EndpointHelpers.BadRequest("备件编号已存在");
+                    }
                     if (affected == 0) return AssetWriteGuards.Conflict();
                     var stockChangedNow = beforeStock != request.Stock;
                     if (stockChangedNow)

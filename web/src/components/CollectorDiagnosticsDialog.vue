@@ -2,7 +2,7 @@
   <el-dialog v-model="visible" :title="$t('collectorDiagnosticsDialog.collectionDiagnostics', [device.name])" width="1280px" top="3vh">
     <div class="diagnostics" v-loading="busy && !result">
       <div class="toolbar">
-        <el-tag v-if="snapshot" :class="{ 'tag-quiet': snapshot.state === 'Online' }" :type="stateType(snapshot.state)">{{ states[snapshot.state] ?? snapshot.state }}</el-tag>
+        <el-tag v-if="snapshot" :class="{ 'tag-quiet': unifiedState === 'Connected' }" :type="unifiedState ? deviceStateTagType(unifiedState) : stateType(snapshot.state)" :title="snapshot.stateReason ?? undefined" data-test="diagnostics-device-state">{{ unifiedStateLabel }}</el-tag>
         <el-tag v-if="snapshot?.gatewayId" class="tag-quiet" :type="undefined">{{ $t('collectorDiagnosticsDialog.collectionSiteGateway', [snapshot.gatewayId]) }}</el-tag>
         <span v-if="snapshot" class="muted">{{ snapshot.protocol }} · {{ snapshot.connection }}</span>
         <span class="spacer" />
@@ -16,12 +16,12 @@
       <CommissioningCheck :device="device" :snapshot="snapshot ?? null" :diagnostics-error="error" />
       <template v-if="snapshot">
         <el-alert v-if="snapshot.configurationPending" :title="$t('collectorDiagnosticsDialog.configChangedWaitingCollectionTask')" type="info" :closable="false" />
-        <el-alert v-if="snapshot.currentError" :title="errorCausePrefix + snapshot.currentError" :type="snapshot.state === 'Offline' || snapshot.state === 'Faulted' ? 'error' : 'warning'" :closable="false" data-test="collector-error-cause" />
+        <el-alert v-if="snapshot.currentError" :title="errorCausePrefix + snapshot.currentError" :type="deviceDown ? 'error' : 'warning'" :closable="false" data-test="collector-error-cause" />
         <ConnectionGuidance
           v-if="snapshot.currentError || snapshot.configurationPending || snapshot.quality.good === 0"
           :message="snapshot.currentError ?? undefined"
           :protocol="device.protocol"
-          :connected="snapshot.state !== 'Offline' && snapshot.state !== 'Faulted'"
+          :connected="!deviceDown"
           :configuration-pending="snapshot.configurationPending"
           :stale="snapshot.quality.stale > 0"
           :sample-count="snapshot.quality.good"
@@ -58,6 +58,12 @@
           <el-descriptions-item :label="$t('collectorDiagnosticsDialog.periodTimeout')">{{ snapshot.pollIntervalMs }} / {{ snapshot.timeoutMs }} ms</el-descriptions-item>
           <el-descriptions-item :label="$t('collectorDiagnosticsDialog.jobConfigRevision')"><span :title="snapshot.configurationRevision ?? ''">{{ snapshot.configurationRevision?.slice(0, 12) ?? snapshot.configVersion }}</span></el-descriptions-item>
           <el-descriptions-item :label="$t('collectorDiagnosticsDialog.lastCommunicationFailure')" :span="3">{{ formatTime(snapshot.metrics.lastFailureTs) }} · {{ snapshot.metrics.lastFailure ?? $t('collectorDiagnosticsDialog.none') }}</el-descriptions-item>
+          <el-descriptions-item v-if="snapshot.deviceState" :label="$t('deviceState.unifiedState')" :span="3" data-test="diagnostics-state-detail">
+            {{ snapshot.stateReason || '-' }}
+            <template v-if="snapshot.stateChangedTs"> · {{ $t('deviceState.changedAt') }} {{ formatTime(snapshot.stateChangedTs) }}</template>
+            <template v-if="snapshot.recoveryAction"> · {{ $t('deviceState.recoveryAction') }}: {{ snapshot.recoveryAction }}</template>
+            <template v-if="snapshot.operator"> · {{ $t('deviceState.operator') }}: {{ snapshot.operator }}</template>
+          </el-descriptions-item>
           <el-descriptions-item :label="$t('collectorDiagnosticsDialog.errorsByKind')" :span="3">{{ errorSummary || $t('collectorDiagnosticsDialog.none') }}</el-descriptions-item>
         </el-descriptions>
         <el-tabs v-model="tab">
@@ -144,6 +150,7 @@ import { areaLabels, formatTime, formatValue, qualityLabels, qualityType } from 
 import { usePolling } from '../composables/usePolling'
 import { tr } from '../i18n'
 import { errorCauseLabel } from '../errorCause'
+import { deviceStateI18nKey, deviceStateTagType, normalizeDeviceState } from '../composables/deviceRuntimeStatus'
 import ConnectionGuidance from './ConnectionGuidance.vue'
 import CommissioningCheck from './CommissioningCheck.vue'
 
@@ -152,6 +159,19 @@ const result = ref<DiagnosticsPage | null>(null), snapshot = computed(() => resu
 const busy = ref(false), exporting = ref(false), reconnecting = ref(false), autoRefresh = ref(true), error = ref(''), actionError = ref(''), tab = ref('points')
 const page = ref(1), pageSize = ref(100), search = ref(''), quality = ref<TagQuality | ''>(''), staleOnly = ref(false)
 const states: Record<string, string> = { Disabled: tr('collectorDiagnosticsDialog.disable'), NoTags: tr('collectorDiagnosticsDialog.unconfiguredTags'), Waiting: tr('collectorDiagnosticsDialog.awaitingCollection'), Online: tr('collectorDiagnosticsDialog.normal'), Degraded: tr('collectorDiagnosticsDialog.someTagsAbnormal'), Offline: tr('collectorDiagnosticsDialog.offline'), Faulted: tr('collectorDiagnosticsDialog.jobStoppedAbnormally'), Stopped: tr('collectorDiagnosticsDialog.jobStopped') }
+// 统一设备状态优先；只有旧服务端响应不带 deviceState 时才回退到旧 state 文案。
+const unifiedState = computed(() => normalizeDeviceState(snapshot.value?.deviceState))
+const unifiedStateLabel = computed(() => {
+  const state = unifiedState.value
+  if (state) return tr(deviceStateI18nKey(state))
+  const legacy = snapshot.value?.state ?? ''
+  return states[legacy] ?? legacy
+})
+const deviceDown = computed(() => {
+  const state = unifiedState.value
+  if (state) return state === 'Disconnected' || state === 'Faulted'
+  return snapshot.value?.state === 'Offline' || snapshot.value?.state === 'Faulted'
+})
 const operations: Record<string, string> = { Idle: tr('collectorDiagnosticsDialog.idle'), Connecting: tr('collectorDiagnosticsDialog.connecting'), Reading: tr('collectorDiagnosticsDialog.reading'), Writing: tr('collectorDiagnosticsDialog.writingReadingBack') }
 const errorKindLabels: Record<string, string> = {
   Timeout: tr('collectorDiagnosticsDialog.timeout'), Connection: tr('collectorDiagnosticsDialog.connection'),

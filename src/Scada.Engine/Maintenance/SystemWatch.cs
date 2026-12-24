@@ -21,7 +21,9 @@ public sealed record HistoryCapacity(
     int RawRetentionMonths, int FiveMinuteRetentionDays, int HourRetentionDays,
     // 追加在末尾并带默认值：备份暂存与恢复/演练的临时空间预留（按数据体积估算），以及其中落在历史盘上的部分。
     long DataFootprintBytes = 0, long BackupStagingBytes = 0, long RestoreTempBytes = 0,
-    long TempSpaceBytes = 0, long TempSpaceOnHistoryDiskBytes = 0);
+    long TempSpaceBytes = 0, long TempSpaceOnHistoryDiskBytes = 0,
+    // 归档库（压缩归档包 + 清理前快照）占用；已计入 TotalBytes。
+    long ArchiveBytes = 0, int ArchiveFiles = 0, bool ArchiveScanComplete = true);
 public sealed record SystemSnapshot(
     IReadOnlyList<SystemWarning> Warnings, double FreeGb, long HistorySpoolBytes, int BusBacklog, long BusDropped,
     HistoryCapacity? History = null);
@@ -120,6 +122,9 @@ public sealed class SystemWatch(
         if (!history.ScanComplete) warnings.Add(new("history_capacity_unavailable", "历史目录容量扫描不完整，请检查目录权限和磁盘状态"));
         if (options.HistorySizeWarnGb > 0 && history.TotalBytes / BytesPerGb >= options.HistorySizeWarnGb)
             warnings.Add(new("history_size_high", $"历史目录占用 {history.TotalBytes / BytesPerGb:F2} GB，达到阈值 {options.HistorySizeWarnGb} GB"));
+        // 归档库独立阈值：归档卷可能和在线库同盘也可能单独扩容，提前告警避免归档无限增长。
+        if (options.HistoryArchiveSizeWarnGb > 0 && history.ArchiveBytes / BytesPerGb >= options.HistoryArchiveSizeWarnGb)
+            warnings.Add(new("history_archive_size_high", $"归档库占用 {history.ArchiveBytes / BytesPerGb:F2} GB，达到阈值 {options.HistoryArchiveSizeWarnGb} GB"));
         // 优先使用容量监控基于近 7 天实测样本的预测；采样尚未就绪时退回进程内 24 小时净增长估算。
         var predicted = capacityMonitor?.CurrentForecast;
         var forecastDays = predicted?.DaysRemaining ?? history.DaysUntilDiskWarn;
@@ -251,10 +256,12 @@ public sealed class SystemWatch(
         var aggregate = usage.AggregateBytes;
         var journal = usage.JournalBytes;
         var other = usage.OtherBytes;
+        var archive = usage.ArchiveBytes;
         var rawFiles = usage.RawFiles;
         var aggregateFiles = usage.AggregateFiles;
-        var complete = usage.ScanComplete && spoolComplete;
-                var total = raw + aggregate + journal + spoolSize + other;
+        var complete = usage.ScanComplete && usage.ArchiveScanComplete && spoolComplete;
+        // 归档库与在线库一起计入历史总占用：压缩归档把在线冷数据换成更小的归档包，总量与增长预测都按真实磁盘足迹算。
+        var total = raw + aggregate + journal + spoolSize + other + archive;
         var now = _clock.GetUtcNow();
         double? growth = null;
         if (complete)
@@ -282,7 +289,7 @@ public sealed class SystemWatch(
             ? Math.Max(0, free - Math.Max(0, options.DiskFreeWarnGb) * BytesPerGb - onHistoryDisk) / growth.Value : null;
         return new HistoryCapacity(now, total, raw, aggregate, journal, spoolSize, other, rawFiles, aggregateFiles, complete,
             disk, growth, days, Math.Max(1, options.HistoryRetentionMonths), Math.Max(1, options.Agg5MinRetentionDays), Math.Max(0, options.AggHourRetentionDays),
-            footprint, staging, restore, staging + restore, onHistoryDisk);
+            footprint, staging, restore, staging + restore, onHistoryDisk, archive, usage.ArchiveFiles, usage.ArchiveScanComplete);
     }
 
     // 只把与历史盘同卷（或卷信息未知）的临时空间计入历史盘余量；分盘部署时备份/临时盘各自核算。

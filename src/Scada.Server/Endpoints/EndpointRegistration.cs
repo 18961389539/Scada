@@ -30,6 +30,7 @@ public static class EndpointRegistration
         root.MapQualityEndpoints();
         root.MapGatewayEndpoints();
         root.MapCollectorDiagnosticEndpoints();
+        root.MapDeviceStateEndpoints();
         root.MapOpcEndpoints();
         root.MapTagEndpoints();
         root.MapTagDiagnosticsEndpoints();
@@ -47,6 +48,7 @@ public static class EndpointRegistration
         root.MapRealtimeEndpoints();
         root.MapHistoryEndpoints();
         root.MapIncidentReplayEndpoints();
+        root.MapReplayEndpoints();
         root.MapActionTimingEndpoints();
         root.MapActionDegradationEndpoints();
         root.MapLineTaktEndpoints();
@@ -54,6 +56,7 @@ public static class EndpointRegistration
         root.MapHandoverEndpoints();
         root.MapProjectAcceptanceEndpoints();
         root.MapProjectAcceptanceCaseEndpoints();
+        root.MapDeliveryChecklistEndpoints();
         root.MapCommissioningEndpoints();
         root.MapDeliveryManualEndpoints();
         root.MapAlarmAnalyticsEndpoints();
@@ -72,6 +75,7 @@ public static class EndpointRegistration
         root.MapReportEndpoints();
         root.MapLogEndpoints();
         root.MapAuditDeadLetterEndpoints();
+        root.MapCostControlEndpoints();
         root.MapUserEndpoints();
         root.MapAccessEndpoints();
         root.MapScreenEndpoints();

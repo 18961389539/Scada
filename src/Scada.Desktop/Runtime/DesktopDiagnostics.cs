@@ -31,6 +31,9 @@ internal sealed class DiagnosticsClient
 internal sealed class DiagnosticsWebView
 {
     public bool Available { get; set; }
+    public bool Usable { get; set; }
+    public string State { get; set; } = "unknown";
+    public List<string> RepairActions { get; set; } = [];
     public string? Version { get; set; }
     public string? Error { get; set; }
     public string? BrowserExecutableFolder { get; set; }
@@ -45,6 +48,12 @@ internal sealed class DiagnosticsServer
     public string? HaNode { get; set; }
     public string? HaRole { get; set; }
     public string? RoleLabel { get; set; }
+    public string? ManagedState { get; set; }
+    public int? ManagedPid { get; set; }
+    public int? ManagedPort { get; set; }
+    public string? ManagedError { get; set; }
+    public int? PortOwnerPid { get; set; }
+    public string? PortOwner { get; set; }
 }
 
 internal sealed class DiagnosticsHeartbeat
@@ -165,6 +174,9 @@ internal static class DesktopDiagnostics
             WebView2 = new DiagnosticsWebView
             {
                 Available = info.Available,
+                Usable = info.Usable,
+                State = info.State.ToString(),
+                RepairActions = WebViewRuntimeCheck.RepairActions(info).Select(x => x.ToString()).ToList(),
                 Version = info.Version,
                 Error = info.Error,
                 BrowserExecutableFolder = info.BrowserExecutableFolder
@@ -176,7 +188,13 @@ internal static class DesktopDiagnostics
                 SiteName = status.SiteName,
                 HaNode = status.HaNode,
                 HaRole = status.HaRole,
-                RoleLabel = RoleLabel(status.HaRole)
+                RoleLabel = RoleLabel(status.HaRole),
+                ManagedState = status.ManagedServerState,
+                ManagedPid = status.ManagedServerPid,
+                ManagedPort = status.ManagedServerPort,
+                ManagedError = status.ManagedServerError,
+                PortOwnerPid = status.ManagedServerPortOwnerPid,
+                PortOwner = status.ManagedServerPortOwner
             },
             Heartbeat = new DiagnosticsHeartbeat
             {
@@ -196,10 +214,11 @@ internal static class DesktopDiagnostics
         var failureReason = status.FailureReason;
         if (string.IsNullOrWhiteSpace(failureCode) && string.IsNullOrWhiteSpace(failureReason))
         {
-            if (!info.Available)
+            if (!info.Usable)
             {
-                failureCode = FailureCodes.WebViewMissing;
-                failureReason = info.Error ?? "未检测到 WebView2 Runtime";
+                failureCode = info.State == WebViewRuntimeState.UnsupportedVersion ? FailureCodes.WebViewUnsupported
+                    : info.State == WebViewRuntimeState.Broken ? FailureCodes.WebViewInitFailed : FailureCodes.WebViewMissing;
+                failureReason = info.Error ?? "未检测到可用的 WebView2 Runtime";
             }
             else if (settings is null)
             {
@@ -233,7 +252,7 @@ internal static class DesktopDiagnostics
             if (!string.IsNullOrWhiteSpace(text) && !advice.Contains(text, StringComparer.Ordinal)) advice.Add(text);
         }
         AddUnique(manifest.Failure.Advice);
-        if (!info.Available) AddUnique(DesktopRemediation.WebViewMissingAdvice + "\n下载地址：" + WebViewRuntimeCheck.DownloadUrl);
+        if (!info.Usable) AddUnique(info.Advice + "\n下载地址：" + WebViewRuntimeCheck.DownloadUrl);
         if (!string.IsNullOrWhiteSpace(status.LastHeartbeatError)) AddUnique(DesktopRemediation.HeartbeatFailedAdvice);
         if (status.Stability?.IsDegraded == true) AddUnique(DesktopRemediation.PageRecoveryFailedAdvice);
         if (status.Policy?.UpdateRequired == true || status.Policy?.UpdateAvailable == true) AddUnique(DesktopRemediation.VersionBlockedAdvice);
@@ -266,12 +285,17 @@ internal static class DesktopDiagnostics
         var lines = new List<string>
         {
             $"客户端：{manifest.Client.AppVersion ?? "未知"}（账号 {manifest.Client.UserName ?? "-"}，{manifest.Client.WindowsUser}@{manifest.Client.MachineName}，{(manifest.Client.IsStandardUser ? "标准用户" : "管理员")}）",
-            $"WebView2：{(manifest.WebView2.Available ? manifest.WebView2.Version ?? "可用" : "不可用（" + (manifest.WebView2.Error ?? "未安装") + "）")}",
+            $"WebView2：{(manifest.WebView2.Usable ? manifest.WebView2.Version ?? "可用" : $"不可用（{manifest.WebView2.State}：{manifest.WebView2.Error ?? "未安装"}）")}" +
+                (manifest.WebView2.RepairActions.Count > 0 ? "；建议动作 " + string.Join("/", manifest.WebView2.RepairActions) : string.Empty),
             $"站点：{manifest.Server.SiteName ?? "未知"}，当前 {manifest.Server.EffectiveUrl ?? "-"}，角色 {(string.IsNullOrWhiteSpace(manifest.Server.RoleLabel) ? "未知" : manifest.Server.RoleLabel)}（节点 {manifest.Server.HaNode ?? "-"}）",
             $"最近心跳：{FormatTime(manifest.Heartbeat.LastAttemptUtc)}，{(manifest.Heartbeat.Ok switch { true => "成功", false => "失败", null => "尚无记录" })}{(string.IsNullOrWhiteSpace(manifest.Heartbeat.Error) ? string.Empty : "（" + manifest.Heartbeat.Error + "）")}",
             $"失败原因：{(string.IsNullOrWhiteSpace(manifest.Failure.Reason) ? "无" : manifest.Failure.Reason)}"
         };
         if (!string.IsNullOrWhiteSpace(manifest.Failure.Advice)) lines.Add("处理建议：" + manifest.Failure.Advice);
+        if (!string.IsNullOrWhiteSpace(manifest.Server.ManagedState))
+            lines.Add($"本地托管服务端：{manifest.Server.ManagedState}，PID {manifest.Server.ManagedPid?.ToString() ?? "-"}，端口 {manifest.Server.ManagedPort?.ToString() ?? "-"}" +
+                (string.IsNullOrWhiteSpace(manifest.Server.ManagedError) ? string.Empty : "，错误：" + manifest.Server.ManagedError) +
+                (manifest.Server.PortOwnerPid is int ownerPid ? $"，端口占用 PID {ownerPid}（{manifest.Server.PortOwner ?? "身份未知"}）" : string.Empty));
         if (manifest.Stability is { } stability) lines.Add(FormatStability(stability));
         if (manifest.Resources?.Latest is { } latest) lines.Add(FormatResources(manifest.Resources, latest));
         return string.Join("\n", lines);

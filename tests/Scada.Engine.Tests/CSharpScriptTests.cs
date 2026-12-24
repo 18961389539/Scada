@@ -618,6 +618,49 @@ public sealed class CSharpScriptTests
         finally { SqliteConnection.ClearAllPools(); if (File.Exists(path)) File.Delete(path); }
     }
 
+    [Fact]
+    public async Task CpuTimeLimitStopsCpuHeavyScriptWithExplicitCpuLimitError()
+    {
+        var worker = Path.Combine(AppContext.BaseDirectory, "ScriptWorker", "Scada.ScriptWorker.dll");
+        using var host = new CSharpScriptHost(Options.Create(new CSharpScriptOptions
+        {
+            Enabled = true, WorkerPath = worker, TimeoutMs = 8000, CpuTimeMs = 150, WorkerCount = 1
+        }));
+        const string source = "double x = 0; for (var i = 1; i < int.MaxValue; i++) x += Math.Sqrt(i); context.Output(\"x\", x);";
+        var compiled = await host.CompileAsync(source);
+        Assert.True(compiled.Success, string.Join(";", compiled.Diagnostics));
+
+        // 同步 CPU 死循环不观察取消令牌：Worker 看门狗结束自身进程，宿主按进程 CPU 增量给出明确的 cpu_limit 错误。
+        var error = await Assert.ThrowsAsync<CSharpScriptException>(() => host.RunAsync(new("", "run", source)));
+        Assert.Equal(ScriptProtocol.ErrorCpuLimit, error.Code);
+        Assert.Equal(ScriptTerminationReasons.CpuLimit, error.TerminationReason);
+        Assert.Contains("CPU 时间", error.Message);
+
+        // 超出 CPU 限制后工作进程被回收，后续正常脚本仍可执行。
+        var next = await host.RunAsync(new("", "run", "context.Output(\"answer\", 42);"));
+        Assert.True(next.Success, next.Error);
+        Assert.Equal(42, next.Outputs["answer"]);
+    }
+
+    [Fact]
+    public async Task OutputSizeLimitRejectsOversizedScriptOutputWithExplicitLimitsError()
+    {
+        var worker = Path.Combine(AppContext.BaseDirectory, "ScriptWorker", "Scada.ScriptWorker.dll");
+        using var host = new CSharpScriptHost(Options.Create(new CSharpScriptOptions
+        {
+            Enabled = true, WorkerPath = worker, TimeoutMs = 5000, CpuTimeMs = 2000, MaxOutputBytes = 1024, WorkerCount = 1
+        }));
+        var source = "for (var i = 0; i < 16; i++) context.Log(\"" + new string('x', 200) + "\"); context.Output(\"ok\", 1);";
+        var compiled = await host.CompileAsync(source);
+        Assert.True(compiled.Success, string.Join(";", compiled.Diagnostics));
+
+        var result = await host.RunAsync(new("", "run", source));
+        Assert.False(result.Success);
+        Assert.Contains("输出大小", result.Error);
+        Assert.Equal(ScriptProtocol.ErrorLimits, result.ErrorDetail?.Code);
+        Assert.Equal(ScriptTerminationReasons.Limits, result.TerminationReason);
+    }
+
     private sealed class DeniedCSharp : ICSharpScriptLicense
     {
         public bool AllowsCSharp => false;

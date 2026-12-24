@@ -21,7 +21,7 @@
 | `src/Scada.Desktop` | Windows 桌面启动器、托盘、WebView2、心跳与故障切换 |
 | `web/` | 前端应用与 HMI 设计器 |
 | `tests/` | 8 个后端测试项目 + 共享夹具 |
-| `tools/` | 模拟器、备份工具、部署脚本、CI 与安全门禁 |
+| `tools/` | 模拟器、确定性回放工具 `scada-replay`、备份工具、部署脚本、CI 与安全门禁 |
 | `packs/` | 行业工程模板与资源包：7 个统一结构模板（`test-bench` 非标测试设备、`vacuum-cleaner-test` 吸尘器性能测试、`assembly-line` 自动装配线、`vision-inspection` 视觉检测设备、`tightening` 拧紧设备、`leak-test` 气密性测试、`burn-in-test` 老化测试设备，均含 `template.json`、`devices/`、`tags/`、`alarms/`、`screens/`、`reports/`、`recipes/`、`simulation/`、`acceptance/` 与 `README.md`，支持参数替换、仿真离线演示与 `.scadapack` 导出导入）、`pump-station` 泵站示例与 `builtin-index.json` 内置目录；详见 `packs/README.md` |
 | `docs/` | 架构、配置、主备、容量、质量与路线图文档 |
 
@@ -69,8 +69,12 @@ CI（`.github/workflows/ci.yml`）包含：后端构建与测试（分片采集�
 | [docs/high-availability.md](docs/high-availability.md) | 主备高可用：密钥、报警、在途控制与历史对齐 |
 | [docs/history-capacity.md](docs/history-capacity.md) | 历史库容量规划与保留策略 |
 | [docs/production-loss-cost.md](docs/production-loss-cost.md) | 生产损失金额自动分析：成本口径、收益对比、维修恢复与月度改善报告 |
+| [docs/cost-control.md](docs/cost-control.md) | AI / 脚本 / 历史查询 / 报表导出的成本限制：并发、优先级、预算、配额、后台作业与错误码 |
 | [docs/quality/migration-baseline.md](docs/quality/migration-baseline.md) | 迁移链基线与 squash 操作说明 |
 | [docs/quality/operator-diagnostics.md](docs/quality/operator-diagnostics.md) | 运维诊断手册 |
+| [docs/quality/deterministic-simulation-replay.md](docs/quality/deterministic-simulation-replay.md) | 固定种子仿真、现场录制脱敏、离线重放与报警/计算对比 |
+| [docs/quality/desktop-self-healing.md](docs/quality/desktop-self-healing.md) | 桌面 WebView2/本地服务监督、配置恢复、签名升级与启动诊断页 |
+| [docs/quality/delivery-checklist.md](docs/quality/delivery-checklist.md) | 16 项标准交付检查单、纯文本复制、签收门禁与离线校验 |
 | [docs/quality/baseline-2026-12.md](docs/quality/baseline-2026-12.md) | 2026-12 构建/测试基线快照 |
 
 ## 约定

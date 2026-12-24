@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -49,7 +48,8 @@ public sealed class AiDiagnosisJobService(
     AccessModelProvider accessModelProvider,
     IAiDiagnosisJobRunner runner,
     IOptions<ScadaSettings> options,
-    ILogger<AiDiagnosisJobService> logger) : BackgroundService
+    ILogger<AiDiagnosisJobService> logger,
+    Scada.Server.Services.CostControlService? cost = null) : BackgroundService
 {
     private const int WorkerCount = 2;
     private const int MaxFailureReasonChars = 1000;
@@ -95,6 +95,33 @@ public sealed class AiDiagnosisJobService(
 
             if (_jobs.Count >= MaxConcurrentJobs)
                 return new AiDiagnosisJobEnqueueResult(null, false, true, "诊断任务数量已达上限，请稍后重试");
+
+            // 评审项 09：排队数上限 + 每日任务/AI 配额（幂等重放不重复扣配额）。
+            if (cost is not null)
+            {
+                var retryAfter = Math.Clamp(cost.Options.RetryAfterSeconds, 1, 300);
+                var queuedByUser = _jobs.Values.Count(j => j.Status is AiDiagnosisJobStatuses.Queued or AiDiagnosisJobStatuses.Running
+                    && string.Equals(j.OwnerKey, ownerKey, StringComparison.Ordinal));
+                var userQueueLimit = cost.Options.UserMaxQueuedJobs;
+                if (userQueueLimit > 0 && queuedByUser >= userQueueLimit)
+                {
+                    var message = $"排队或执行中的 AI 诊断任务已达单用户上限（{queuedByUser}/{userQueueLimit}），请等待现有任务完成后再提交";
+                    return new AiDiagnosisJobEnqueueResult(null, false, true, message,
+                        new Scada.Server.Services.CostDenial(Scada.Server.Services.CostLimitCodes.QueueLimit, message,
+                            Scada.Server.Services.CostLane.Ai, "user", userQueueLimit, queuedByUser, retryAfter));
+                }
+                var queuedTotal = _jobs.Values.Count(j => j.Status is AiDiagnosisJobStatuses.Queued or AiDiagnosisJobStatuses.Running);
+                var siteQueueLimit = cost.Options.MaxQueuedJobs;
+                if (siteQueueLimit > 0 && queuedTotal >= siteQueueLimit)
+                {
+                    var message = $"全站排队或执行中的 AI 诊断任务已达上限（{queuedTotal}/{siteQueueLimit}），请稍后重试";
+                    return new AiDiagnosisJobEnqueueResult(null, false, true, message,
+                        new Scada.Server.Services.CostDenial(Scada.Server.Services.CostLimitCodes.QueueLimit, message,
+                            Scada.Server.Services.CostLane.Ai, "site", siteQueueLimit, queuedTotal, retryAfter));
+                }
+                if (!cost.TryConsumeQuota(Scada.Server.Services.CostLane.Ai, ownerKey, out var quotaDenial))
+                    return new AiDiagnosisJobEnqueueResult(null, false, true, quotaDenial!.Message, quotaDenial);
+            }
 
             var now = ScadaTime.NowMs();
             var job = new AiDiagnosisJobRecord
@@ -238,6 +265,7 @@ public sealed class AiDiagnosisJobService(
         AiDiagnosisJobSpec spec;
         AccessGrant[] grants;
         int? ownerUserId;
+        string ownerKey;
         string traceId;
         JobExecution execution;
         await _gate.WaitAsync(stoppingToken).ConfigureAwait(false);
@@ -253,6 +281,7 @@ public sealed class AiDiagnosisJobService(
             spec = job.Spec;
             grants = job.AccessGrants;
             ownerUserId = job.OwnerUserId;
+            ownerKey = job.OwnerKey ?? "anonymous";
             traceId = job.TraceId;
             Save(job);
         }
@@ -269,6 +298,12 @@ public sealed class AiDiagnosisJobService(
             {
                 var access = await BuildAccessAsync(ownerUserId, grants, linked.Token).ConfigureAwait(false);
                 using var scope = scopeFactory.CreateScope();
+                // 评审项 09：后台 AI 诊断与同步 AI 查询共用 AI 分区并发上限，以低优先级让行前台查询，
+                // 避免诊断任务把 AI 分区占满导致实时/前台请求排队。
+                using var costLease = cost is null
+                    ? null
+                    : await cost.AcquireAsync(Scada.Server.Services.CostLane.Ai, ownerKey,
+                        Scada.Server.Services.CostTaskPriority.Low, linked.Token, consumeQuota: false).ConfigureAwait(false);
                 var result = await runner.RunAsync(spec, access, scope.ServiceProvider, linked.Token).ConfigureAwait(false);
                 await FinalizeAsync(id, result, null, null).ConfigureAwait(false);
             }

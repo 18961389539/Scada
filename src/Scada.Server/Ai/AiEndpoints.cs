@@ -44,6 +44,7 @@ public static class AiEndpoints
             .AddEndpointFilter<AiReadOnlyGuard>()
             .AddEndpointFilter<AiRateLimitFilter>()
             .AddEndpointFilter<AiAuditFilter>()
+            .AddEndpointFilter<AiCostControlFilter>()
             .WithTags("AI Read API");
 
         // 工具清单本身不含现场数据，允许匿名获取：模型接入方先读清单再决定要哪把密钥。

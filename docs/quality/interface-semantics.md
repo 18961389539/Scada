@@ -43,7 +43,7 @@
 | --- | --- | --- |
 | `GET /api/realtime` | `200 IReadOnlyList<TagValue>` | 400 / 401 / 403 |
 | `GET /api/realtime/freshness` | `200 List<RealtimeFreshness>` | 400 / 401 / 403 |
-| `GET /api/history` | `200 HistoryRangeResponse` | 400 / 401 / 403 / 503 / 504 |
+| `GET /api/history` | `200 HistoryRangeResponse` / `202 HistoryJobAcceptedResponse`（大范围自动转后台） | 400 / 401 / 403 / 429 / 503 / 504 |
 | `GET /api/history/snapshot` | `200 HistorySnapshotResponse` | 400 / 401 / 403 |
 | `GET /api/history/analysis` | `200 HistoryAnalysisResult` | 400 / 401 / 403 |
 | `POST /api/commands` | `200 CommandResultResponse` | 400 / 401 / 403 / 409 / 429 |
@@ -92,6 +92,20 @@ OpenAPI 文档由 `/openapi/v1.json` 输出，前端契约由 `npm run api:types
 - 非法/损坏游标返回 `400 ProblemDetails`，`code=invalid_cursor`，提示从第一页重新查询。
 - 使用 `cursor` 时忽略 `page`（两者同时出现以 `cursor` 为准）。
 
+### 4.3 成本限制（AI / 脚本 / 历史查询 / 报表导出）
+
+配置节 `CostControl`（完整字段、默认值与错误码见 `docs/cost-control.md`）：
+
+- **单用户并发上限**（`UserMaxConcurrent`，默认 2）：登录用户按用户 ID、外部密钥按密钥 ID、匿名按来源地址分桶；超限 `429 user_concurrency_limit`（`scope=user`）。
+- **单站点并发上限**（`SiteMaxConcurrent`，默认 6）：全部重型任务总和；预留 `HighPriorityReservedSlots` 个槽位仅 `High` 优先级可用，`Normal/Low` 不能占用，超限 `429 site_concurrency_limit`（`scope=site`）。
+- **分区并发上限**：`ai`（同步 `/api/ai/*` 与 AI 诊断后台任务）、`history`（同步与后台历史作业）、`export`、`report`、`script`、`analysis`；超限 `429 lane_concurrency_limit`（`scope=lane`）。实时端点 `/api/realtime`、SignalR、报警分页、控制命令不经过成本限制。
+- **优先级**：`High > Normal > Low`；交互请求为 `Normal`，后台作业（自动转后台的历史查询、AI 诊断、定时报表）为 `Low`，高优先级等待者存在时低优先级等待者让行。
+- **每日配额**：`UserDailyTaskQuota` 与 `UserDailyAiQuota` 按 UTC 日计数并落盘 `cost-control/quotas.json`；耗尽 `429 daily_quota_exceeded`。排队/执行中的后台作业上限 `UserMaxQueuedJobs` / `MaxQueuedJobs`，超限 `429 queue_limit_exceeded`。
+- **时间/内存/输出/行数预算**：AI 查询超过 `AiTimeoutSeconds` 返回 `504 time_budget_exceeded`、响应超过 `AiMaxResponseBytes` 返回 `413 output_limit_exceeded`；报表导出超行数/内存预算返回 `400 export_row_limit_exceeded` / `export_memory_budget_exceeded`；后台历史作业结果超行数/大小上限以 `failed + errorCode=row_limit_exceeded|output_limit_exceeded` 结束；脚本 CPU 时间超限抛出 `cpu_limit`，输出超限返回 `limits`。
+- **大范围历史查询自动转后台**：`GET /api/history` 跨度 > `HistoryBackgroundThresholdDays`（默认 7 天）或估算源行数 > `HistoryBackgroundThresholdRows`（默认 50 万）时返回 `202` + `jobId/statusUrl/resultUrl`（`Location` 头 + `Retry-After: 2`）。作业端点：`GET /api/history/jobs`、`GET /api/history/jobs/{id}`、`GET /api/history/jobs/{id}/result`、`POST /api/history/jobs/{id}/cancel`。前端 `historyApi.query/queryRaw` 自动轮询并返回 `HistoryResult`。
+- **状态查询**：`GET /api/cost-control/status`（系统管理或配置权限）返回各分区/站点/用户并发、配额与最近拒绝记录。
+- 429 拒绝响应带 `Retry-After`、`X-Scada-Cost-Limit: <code>` 与扩展字段 `lane/scope/limit/active/retryAfterSeconds`。
+
 ## 5. 验收对照
 
 | 验收项 | 核对方法 |
@@ -100,3 +114,7 @@ OpenAPI 文档由 `/openapi/v1.json` 输出，前端契约由 `npm run api:types
 | 禁止写入的点在各通道结果一致 | 可写性统一由 `Tag.Writable` 判定：REST/TCP 返回 `success=false` 与拒绝原因，OPC UA 返回 `BadNotWritable`，Modbus 返回 `0x03` 异常，IEC 104 返回否定确认；所有路径均不改变缓存值与设备输出 |
 | 查询超过预算时返回明确提示，正常画面仍能刷新 | 占满 MES 或导出槽位后，对应查询/导出返回 `503 query_budget_exhausted`（含中文/英文明确提示与 `Retry-After`）；同时 `/api/realtime`、`/api/alarms/page`、`/api/commands` 继续正常返回。释放槽位后下一次重查询成功 |
 | 分页保持稳定游标 | 第一页取 `nextCursor` 后插入更新的记录，再以 `cursor` 取下一页：不重复、不跳过旧记录；非法游标返回 `400 invalid_cursor` |
+| 一个 AI 查询不拖慢实时采集 | 占满 `ai` 分区后 `/api/ai/realtime` 返回 `429 lane_concurrency_limit`，`/api/realtime` 仍 200 且不超时；释放后恢复（`CostControlApiTests.SaturatedAiLaneReturnsExplicit429WithoutSlowingRealtime`） |
+| 一个报表导出不占满内存 | 超 `ExportMaxRows` / `ExportMemoryBudgetMb` 返回 `400 export_row_limit_exceeded` / `export_memory_budget_exceeded`；预算内导出落盘临时文件并流式返回，xlsx 可正常打开（`CostControlApiTests.ReportExportRejectsOverLimitAndStreamsWorkbookWithinBudget`） |
+| 大范围历史查询自动转后台任务 | 5 天历史查询返回 `202 HJ-*`，轮询 `/api/history/jobs/{id}` 至 `succeeded` 并取到结果；排队超限 `429 queue_limit_exceeded`；取消后为 `cancelled` 终态（`CostControlApiTests`） |
+| 超过资源限制时返回明确错误 | 并发/配额 `429` + `code/scope/limit/Retry-After`；AI 响应超限 `413 output_limit_exceeded`；后台作业超限 `failed + errorCode + failureReason`；脚本 CPU/输出超限分别返回 `cpu_limit` / `limits`（`CostControlTests`、`CSharpScriptTests`） |

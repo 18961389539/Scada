@@ -176,7 +176,7 @@
         <el-table-column :label="$t('overviewView.status')" width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="status-cell">
-              <el-tag :class="{ 'tag-quiet': !loadError && row.online }" :type="loadError ? 'info' : row.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(row.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
+              <el-tag :class="{ 'tag-quiet': !loadError && deviceStateType(row) === undefined }" :type="loadError ? 'info' : deviceStateType(row)" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : deviceStateText(row) }}</el-tag>
               <el-tag v-if="!loadError && criticalOfflineOf(row.deviceId)" type="danger" effect="dark" size="small" data-test="overview-device-critical">{{ $t('overviewUx.criticalDevice') }}</el-tag>
               <el-tag v-if="!loadError && gatewayOfflineOf(row.deviceId) >= 2 && (!row.online || row.error)" type="warning" size="small" data-test="overview-device-gateway-offline">{{ $t('overviewUx.gatewayOffline', [gatewayOfflineOf(row.deviceId)]) }}</el-tag>
             </div>
@@ -199,7 +199,7 @@
           <div class="row-heading">
             <el-button v-if="canGo('/realtime')" link type="primary" @click="openDevice(device.deviceId)">{{ device.name }}</el-button>
             <strong v-else>{{ device.name }}</strong>
-            <el-tag :class="{ 'tag-quiet': !loadError && device.online }" :type="loadError ? 'info' : device.online ? undefined : 'danger'" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : $t(device.online ? 'overviewView.online' : 'overviewView.offline') }}</el-tag>
+            <el-tag :class="{ 'tag-quiet': !loadError && deviceStateType(device) === undefined }" :type="loadError ? 'info' : deviceStateType(device)" effect="plain" size="small">{{ loadError ? $t('overviewStatus.stale') : deviceStateText(device) }}</el-tag>
             <el-tag v-if="!loadError && criticalOfflineOf(device.deviceId)" type="danger" effect="dark" size="small" data-test="overview-device-critical">{{ $t('overviewUx.criticalDevice') }}</el-tag>
             <el-tag v-if="!loadError && gatewayOfflineOf(device.deviceId) >= 2 && (!device.online || device.error)" type="warning" size="small" data-test="overview-device-gateway-offline">{{ $t('overviewUx.gatewayOffline', [gatewayOfflineOf(device.deviceId)]) }}</el-tag>
           </div>
@@ -322,7 +322,7 @@ import { ArrowRight, InfoFilled, Refresh, Search, Star, StarFilled } from '@elem
 import { alarmApi, areaApi, deviceApi, healthApi, ruleApi, tagApi } from '../api'
 import { hmiLayoutApi } from '../api/hmiLayouts'
 import { errorMessage } from '../api/http'
-import type { AlarmEvent, AlarmListState, AlarmRule, AlarmSummary, Health, Tag } from '../types'
+import type { AlarmEvent, AlarmListState, AlarmRule, AlarmSummary, DeviceStatus, Health, Tag } from '../types'
 import { loadPublishedScreenIndex } from '../screens/screenTagIndex'
 import {
   alarmAckFeedback, alarmMessage, alarmTrendQuery, canAckAlarmEvent, formatBytes, formatTime, formatValue,
@@ -333,6 +333,7 @@ import { useAuthStore } from '../stores/auth'
 import { findNavByPath, visibleNavItems, type NavItemDef } from '../nav/catalog'
 import { loadFavorites, toggleFavorite } from '../nav/favorites'
 import { usePolling } from '../composables/usePolling'
+import { deviceStateI18nKey, deviceStateTagType, normalizeDeviceState } from '../composables/deviceRuntimeStatus'
 import { useNowTicker } from '../composables/useNowTicker'
 import { onHubEvent, onHubReconnected } from '../realtime/hub'
 import { CONSOLE_ALARM_RECONCILE_MS, CONSOLE_ALARM_STALE_MS } from '../components/console/alarmPush'
@@ -547,6 +548,16 @@ const dataStale = computed(() => {
 })
 const alarmEmptyText = computed(() => alarmListError.value || loadError.value || (!alarmsUpdatedAt.value ? tr('overviewStatus.unknown') : tr('overviewUx.listEmpty')))
 const deviceEmptyText = computed(() => loadError.value || (!health.value ? tr('overviewStatus.unknown') : tr(abnormalOnly.value ? 'overviewStatus.noDeviceIssues' : 'overviewView.noDevices')))
+function deviceStateText(device: DeviceStatus): string {
+  const state = normalizeDeviceState(device.state)
+  if (state) return tr(deviceStateI18nKey(state))
+  return tr(device.online ? 'overviewView.online' : 'overviewView.offline')
+}
+function deviceStateType(device: DeviceStatus): 'success' | 'danger' | 'info' | 'warning' | undefined {
+  const state = normalizeDeviceState(device.state)
+  if (state) return deviceStateTagType(state)
+  return device.online ? undefined : 'danger'
+}
 function deviceSortRank(device: { deviceId: number; online: boolean; error: string | null }): number {
   const h = health.value
   if (h && h.totalDevices > 0 && h.onlineDevices === 0) return 0

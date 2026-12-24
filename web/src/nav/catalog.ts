@@ -121,6 +121,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'translation-workbench', path: '/config/translations', titleKey: 'localizationWorkbench.title', keywordsKey: 'localizationWorkbench.keywords', icon: Message, group: 'config', policy: 'global-configure' },
   { id: 'delivery-manual', path: '/config/manual', titleKey: 'manual.title', keywordsKey: 'manual.keywords', icon: Document, group: 'config', policy: 'global-configure' },
   { id: 'acceptance-cases', path: '/acceptance/cases', titleKey: 'acceptanceCases.title', keywordsKey: 'acceptanceCases.keywords', icon: Tickets, group: 'system', policy: 'any-view' },
+  { id: 'delivery-checklist', path: '/acceptance/checklist', titleKey: 'deliveryChecklist.title', keywordsKey: 'deliveryChecklist.subtitle', icon: Tickets, group: 'system', policy: 'any-view' },
   { id: 'commissioning', path: '/acceptance/commissioning', titleKey: 'commissioning.title', keywordsKey: 'commissioning.keywords', icon: Tools, group: 'system', policy: 'any-view' },
   { id: 'project-generation', path: '/config/generation', titleKey: 'projectGeneration.title', keywordsKey: 'projectGeneration.keywords', icon: Files, group: 'config', policy: 'global-configure' },
   { id: 'calculations', path: '/config/calculations', titleKey: 'navMenu.calculatedTags', keywordsKey: 'nav.kw.calculations', icon: SetUp, group: 'config', policy: 'any-configure' },

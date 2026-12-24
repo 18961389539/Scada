@@ -6,7 +6,7 @@
 import type { components } from './contract'
 import type { AnnunciatorPanelInput } from './annunciators'
 import type { CalcJobExecution, ScriptPreviewSample } from './calcJobs'
-import type { SpcSamplingMode } from '../types'
+import type { HistoryJobSnapshot, HistoryJobView, SpcSamplingMode } from '../types'
 import type {
   CalculationAbnormalImpact, CalculationAbnormalWindow, CalculationCompareResult, CalculationDownstreamEffect,
   CalculationExplanation, CalculationExplanationDetail, CalculationInputTrace, CalculationNodeTrace,
@@ -91,7 +91,7 @@ import type {
 } from './ops'
 import type { OeeDataGap, OeeThresholds } from './oee'
 import type {
-  DeviceErrorCause, HistoryAnalysisResult, HistoryGap, HistoryGapKind, HistoryGapRangeConfidence, HistoryGapRecoveryStatus,
+  DeviceErrorCause, DeviceState, HistoryAnalysisResult, HistoryGap, HistoryGapKind, HistoryGapRangeConfidence, HistoryGapRecoveryStatus,
   HistoryHoldEvidence, HistoryQualityInterval, HistorySnapshotItem, HistoryTagAnalysis, NotificationShiftSwitch, ReportPoint,
   ReportResult, ReportSeries, TagValue
 } from '../types'
@@ -375,6 +375,7 @@ export type ContractDrift = [
   NoDrift<Drift<ReportSeries, Schema['ReportSeries']>>,
   NoDrift<Drift<ReportResult, Schema['ReportResult']>>,
   NoDrift<Drift<DeviceErrorCause, Schema['DeviceErrorCause']>>,
+  NoDrift<Drift<DeviceState, NonNullable<Schema['DeviceState']>>>,
   NoDrift<Drift<ScreenIssue, Schema['ScreenIssue']>>,
   NoDrift<Drift<CommandApprovalInfo, Schema['CommandApprovalInfo']>>,
   NoDrift<Drift<CommandFeedbackEntry, Schema['CommandFeedbackEntry']>>,
@@ -549,4 +550,6 @@ export type ContractDrift = [
   NoDrift<Drift<StationCycleStats, Schema['StationCycleStats']>>,
   NoDrift<Drift<StationDefinition, Schema['StationDefinition']>>,
   NoDrift<Drift<WaitAttribution, Schema['WaitAttribution']>>,
+  NoDrift<Drift<HistoryJobView, Schema['HistoryJobView']>>,
+  NoDrift<Drift<HistoryJobSnapshot, Schema['HistoryJobSnapshot']>>,
 ]

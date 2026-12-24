@@ -259,7 +259,7 @@ public static class ProtocolForms
             FormField.Number("integrityIntervalSec", 900, labelKey: "protocols.dnp3IntegrityInterval", min: 0, max: 86400, helpKey: "protocols.dnp3IntegrityIntervalHelp"),
             FormField.Bool("clockSync", true, labelKey: "protocols.dnp3ClockSync", helpKey: "protocols.dnp3ClockSyncHelp"),
             FormField.Bool("deviceTimeUtc", true, labelKey: "protocols.dnp3DeviceTimeUtc", capability: "timestamp"),
-            FormField.Bool("enableUnsolicited", false, labelKey: "protocols.dnp3Unsolicited", helpKey: "protocols.dnp3UnsolicitedHelp"),
+            FormField.Bool("enableUnsolicited", false, labelKey: "protocols.dnp3Unsolicited", helpKey: "protocols.dnp3UnsolicitedHelp", capability: "subscription"),
         ],
         AddressPlaceholder: "",
         AddressPlaceholderKey: "protocols.dnp3AddressPlaceholder",

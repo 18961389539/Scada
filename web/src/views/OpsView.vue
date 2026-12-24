@@ -189,6 +189,7 @@
         </el-table>
         <el-alert v-if="!mcPreview.scanComplete" type="warning" :closable="false" show-icon :title="$t('opsView.maintenanceCenter.scanIncomplete')" style="margin-top: 8px" />
         <p v-if="mcPreview.rawFiles.length" class="tiny muted" style="margin-top: 8px">{{ $t('opsView.maintenanceCenter.rawFilesToDelete') }}：{{ mcPreview.rawFiles.join('、') }}</p>
+        <p v-if="mcPreview.rawFilesToArchive?.length" class="tiny muted">{{ $t('opsView.maintenanceCenter.rawFilesToArchive') }}：{{ mcPreview.rawFilesToArchive.join('、') }}</p>
         <p v-if="mcPreview.rawDeferredFiles.length" class="tiny muted">{{ $t('opsView.maintenanceCenter.rawDeferredFiles') }}：{{ mcPreview.rawDeferredFiles.join('、') }}</p>
       </template>
       <template #footer>
@@ -469,7 +470,9 @@ const previewRows = computed<McMetricRow[]>(() => {
     { key: 'agg5', label: tr('opsView.maintenanceCenter.agg5MinRows'), value: String(p.agg5MinRowsToDelete) },
     { key: 'aggHour', label: tr('opsView.maintenanceCenter.aggHourRows'), value: String(p.aggHourRowsToDelete) },
     { key: 'total', label: tr('opsView.maintenanceCenter.totalRows'), value: String(p.totalRowsToDelete) },
-    { key: 'deferred', label: tr('opsView.maintenanceCenter.rawDeferred', [p.rawDeferredFiles.length]), value: tr('opsView.maintenanceCenter.rawDeferredPending', [p.rawDeferredPendingWindows]) }
+    { key: 'deferred', label: tr('opsView.maintenanceCenter.rawDeferred', [p.rawDeferredFiles.length]), value: tr('opsView.maintenanceCenter.rawDeferredPending', [p.rawDeferredPendingWindows]) },
+    { key: 'backup', label: tr('opsView.maintenanceCenter.cleanupBackupFiles'), value: String(p.cleanupBackupFiles ?? 0) },
+    { key: 'archive', label: tr('opsView.maintenanceCenter.archiveBytesAfter'), value: formatBytes(p.estimatedArchiveBytesAfter ?? 0) }
   ]
 })
 async function refreshMaintenance(): Promise<void> {
@@ -517,7 +520,7 @@ async function confirmCleanup(): Promise<void> {
   } catch { return }
   mcCleanupBusy.value = true
   try {
-    const outcome = await opsApi.retentionCleanup()
+    const outcome = await opsApi.retentionCleanup(p.previewId ?? null)
     if (outcome.ok) { ElMessage.success(outcome.summary); mcPreviewVisible.value = false }
     else ElMessage.warning(outcome.summary)
   } catch (e) {

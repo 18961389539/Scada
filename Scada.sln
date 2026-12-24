@@ -53,6 +53,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scada.Protocols.Tests", "te
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scada.Endurance.Tests", "tests\Scada.Endurance.Tests\Scada.Endurance.Tests.csproj", "{7B5197AA-F839-47BF-9478-D70F5AAA257D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scada.ReplayTool", "tools\Scada.ReplayTool\Scada.ReplayTool.csproj", "{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -327,6 +329,18 @@ Global
 		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x64.Build.0 = Release|Any CPU
 		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x86.ActiveCfg = Release|Any CPU
 		{7B5197AA-F839-47BF-9478-D70F5AAA257D}.Release|x86.Build.0 = Release|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Debug|x64.Build.0 = Debug|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Debug|x86.Build.0 = Debug|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Release|x64.ActiveCfg = Release|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Release|x64.Build.0 = Release|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Release|x86.ActiveCfg = Release|Any CPU
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -354,5 +368,6 @@ Global
 		{1B10CCC1-36C2-4936-B1D7-08355404EE51} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{474142F4-279F-4F04-9F0B-866FB1B64169} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{7B5197AA-F839-47BF-9478-D70F5AAA257D} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{47655F23-A4ED-46B1-AA05-F70EF0A6DEAF} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 EndGlobal

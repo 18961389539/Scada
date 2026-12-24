@@ -67,6 +67,85 @@
         </el-descriptions>
       </div>
       <p v-if="dialogDescription" class="muted">{{ dialogDescription }}</p>
+      <div v-if="preparing" class="validation-box" data-test="industry-pack-validating">
+        <span class="muted">{{ $t('industryTemplates.validating') }}</span>
+      </div>
+      <div v-else-if="validationResult" class="validation-box" data-test="industry-pack-validation">
+        <div class="validation-head">
+          <el-tag :type="validationResult.valid ? 'success' : 'danger'" size="small">
+            {{ validationResult.valid ? $t('industryTemplates.validationPassed') : $t('industryTemplates.validationFailed', [validationResult.errors.length]) }}
+          </el-tag>
+          <span class="muted tiny">{{ $t('industryTemplates.checksSummary', [passedCheckCount, validationResult.checks.length]) }}</span>
+        </div>
+        <ul v-if="validationResult.errors.length" class="error-list validation-errors" data-test="industry-pack-validation-errors">
+          <li v-for="(item, i) in validationResult.errors" :key="i">{{ item }}</li>
+        </ul>
+        <ul v-if="validationResult.warnings.length" class="warning-list" data-test="industry-pack-validation-warnings">
+          <li v-for="(item, i) in validationResult.warnings" :key="i">{{ item }}</li>
+        </ul>
+        <div class="check-grid" data-test="industry-pack-checks">
+          <span v-for="check in validationResult.checks" :key="check.id" class="check-chip" :class="`check-${check.status}`" :title="checkSummary(check)">
+            {{ checkTitle(check) }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="showCompatibility && compatibilityReport" class="compat-box" data-test="industry-pack-compatibility">
+        <div class="validation-head">
+          <el-tag :type="compatibilityReport.canInstall ? 'success' : 'danger'" size="small">
+            {{ compatibilityReport.canInstall ? $t('industryTemplates.compatOk') : $t('industryTemplates.compatBlocked') }}
+          </el-tag>
+          <strong class="compat-title">{{ compatTitle(compatibilityReport) }}</strong>
+        </div>
+        <ul v-if="compatibilityReport.blockers.length" class="error-list" data-test="industry-pack-blockers">
+          <li v-for="(item, i) in compatibilityReport.blockers" :key="i">{{ item }}</li>
+        </ul>
+        <ul v-if="compatibilityReport.warnings.length" class="warning-list">
+          <li v-for="(item, i) in compatibilityReport.warnings" :key="i">{{ item }}</li>
+        </ul>
+        <div v-if="compatibilityReport.parameterChanges.length" class="diff-group" data-test="industry-pack-param-diff">
+          <div class="diff-title">{{ $t('industryTemplates.paramChanges', [compatibilityReport.parameterChanges.length]) }}</div>
+          <ul class="diff-list">
+            <li v-for="change in compatibilityReport.parameterChanges" :key="change.key">
+              <el-tag size="small" :type="changeTagType(change.change)">{{ changeLabel(change.change) }}</el-tag>
+              <strong>{{ change.label }}</strong>
+              <span class="mono">{{ change.key }}</span>
+              <el-tag v-if="change.breaking" size="small" type="danger">{{ $t('industryTemplates.breakingChange') }}</el-tag>
+              <div class="muted tiny">{{ change.before || '-' }} → {{ change.after || '-' }}</div>
+            </li>
+          </ul>
+        </div>
+        <div v-if="objectChangeTotal > 0" class="diff-group" data-test="industry-pack-object-diff">
+          <div class="diff-title">{{ $t('industryTemplates.objectChanges', [objectChangeTotal]) }}</div>
+          <ul class="diff-list">
+            <li v-for="item in compatibilityReport.added" :key="`add-${item.section}-${item.key}`">
+              <el-tag size="small" type="success">{{ $t('industryTemplates.diffAdded') }}</el-tag>
+              {{ sectionLabel(item.section) }} · {{ item.key }}
+              <span v-if="item.fields.length" class="muted tiny">{{ addedFieldsText(item) }}</span>
+            </li>
+            <li v-for="item in compatibilityReport.removed" :key="`remove-${item.section}-${item.key}`">
+              <el-tag size="small" type="danger">{{ $t('industryTemplates.diffRemoved') }}</el-tag>
+              {{ sectionLabel(item.section) }} · {{ item.key }}
+            </li>
+            <li v-for="item in compatibilityReport.changed" :key="`change-${item.section}-${item.key}`">
+              <el-tag size="small" type="warning">{{ $t('industryTemplates.diffChanged') }}</el-tag>
+              {{ sectionLabel(item.section) }} · {{ item.key }}
+              <div class="muted tiny">{{ changedFieldsText(item) }}</div>
+            </li>
+          </ul>
+        </div>
+        <div v-if="compatibilityReport.dependencyChanges.length" class="diff-group" data-test="industry-pack-dependency-diff">
+          <div class="diff-title">{{ $t('industryTemplates.dependencyChanges', [compatibilityReport.dependencyChanges.length]) }}</div>
+          <ul class="diff-list">
+            <li v-for="dep in compatibilityReport.dependencyChanges" :key="dep.packId">
+              <el-tag size="small" :type="changeTagType(dep.change)">{{ changeLabel(dep.change) }}</el-tag>
+              <strong>{{ dep.packId }}</strong>
+              <span class="mono">{{ dep.before || '-' }} → {{ dep.after || '-' }}</span>
+              <el-tag v-if="!dep.satisfied" size="small" type="danger">{{ $t('industryTemplates.depUnsatisfied', [dep.installedVersion || '-']) }}</el-tag>
+            </li>
+          </ul>
+        </div>
+      </div>
       <p class="hint">{{ $t('industryTemplates.paramHint') }}</p>
 
       <el-form label-width="140px" size="default" data-test="industry-pack-params">
@@ -104,7 +183,7 @@
 
       <template #footer>
         <el-button :disabled="busy" @click="dialogVisible = false">{{ $t('industryTemplates.close') }}</el-button>
-        <el-button :loading="busy" data-test="industry-pack-preview" @click="preview">{{ $t('industryTemplates.preview') }}</el-button>
+        <el-button :loading="busy" :disabled="preparing" data-test="industry-pack-preview" @click="preview">{{ $t('industryTemplates.preview') }}</el-button>
         <el-button type="primary" :loading="busy" :disabled="!canInstall" data-test="industry-pack-install" @click="install">{{ $t('industryTemplates.install') }}</el-button>
       </template>
     </el-dialog>
@@ -119,10 +198,14 @@ import { formatTime } from '../utils'
 import { tr } from '../i18n'
 import {
   industryPackApi,
+  type IndustryPackCompatibilityReport,
   type IndustryPackManifest,
   type IndustryPackParameter,
   type IndustryPackResult,
+  type IndustryPackSectionChange,
   type IndustryPackTemplateSummary,
+  type IndustryPackValidationCheck,
+  type IndustryPackValidationResult,
   type InstalledIndustryPack
 } from '../api/industryPacks'
 
@@ -138,7 +221,11 @@ const selectedTemplate = ref<IndustryPackTemplateSummary | null>(null)
 const manifest = ref<IndustryPackManifest | null>(null)
 const formValues = ref<Record<string, string>>({})
 const previewResult = ref<IndustryPackResult | null>(null)
+const validationResult = ref<IndustryPackValidationResult | null>(null)
+const compatibilityReport = ref<IndustryPackCompatibilityReport | null>(null)
+const preparing = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+let prepareSeq = 0
 
 const dialogParameters = computed<IndustryPackParameter[]>(() =>
   dialogMode.value === 'template' ? selectedTemplate.value?.parameters ?? [] : manifest.value?.parameters ?? [])
@@ -151,7 +238,22 @@ const dialogDescription = computed(() =>
   dialogMode.value === 'template' ? selectedTemplate.value?.description ?? '' : manifest.value?.description ?? '')
 
 const canInstall = computed(() => !!previewResult.value && !previewResult.value.saved && previewResult.value.errors.length === 0
-  && !busy.value && !!previewResult.value.previewToken && !!previewResult.value.baseSha)
+  && !busy.value && !preparing.value && !!previewResult.value.previewToken && !!previewResult.value.baseSha
+  && !(validationResult.value && !validationResult.value.valid)
+  && !(compatibilityReport.value && !compatibilityReport.value.canInstall))
+
+const passedCheckCount = computed(() => validationResult.value?.checks.filter(c => c.status === 'pass' || c.status === 'warn').length ?? 0)
+const objectChangeTotal = computed(() => {
+  const report = compatibilityReport.value
+  return report ? report.added.length + report.removed.length + report.changed.length : 0
+})
+const showCompatibility = computed(() => {
+  const report = compatibilityReport.value
+  if (!report) return false
+  return report.installed || report.blockers.length > 0 || report.warnings.length > 0
+    || report.parameterChanges.length > 0 || report.dependencyChanges.length > 0
+    || report.added.length > 0 || report.removed.length > 0 || report.changed.length > 0
+})
 
 const paramKeys: Record<string, string> = {
   stationName: 'industryTemplates.paramStationName',
@@ -171,6 +273,109 @@ const sectionKeys: Record<string, string> = {
   recipeTemplates: 'industryTemplates.secRecipeTemplates',
   hmiLibrary: 'industryTemplates.secHmiLibrary',
   objectTemplates: 'industryTemplates.secObjectTemplates'
+}
+
+const checkKeys: Record<string, string> = {
+  version: 'industryTemplates.checkVersion',
+  structure: 'industryTemplates.checkStructure',
+  parameters: 'industryTemplates.checkParameters',
+  placeholders: 'industryTemplates.checkPlaceholders',
+  dependencies: 'industryTemplates.checkDependencies',
+  attachments: 'industryTemplates.checkAttachments',
+  checksum: 'industryTemplates.checkChecksum',
+  'tag-ids': 'industryTemplates.checkTagIds',
+  'alarm-bindings': 'industryTemplates.checkAlarmBindings',
+  'screen-bindings': 'industryTemplates.checkScreenBindings',
+  'report-references': 'industryTemplates.checkReportReferences',
+  'recipe-fields': 'industryTemplates.checkRecipeFields',
+  'simulation-coverage': 'industryTemplates.checkSimulationCoverage',
+  'uninstall-restore': 'industryTemplates.checkUninstallRestore'
+}
+
+function checkTitle(check: IndustryPackValidationCheck): string {
+  const key = checkKeys[check.id]
+  return key ? tr(key) : check.title
+}
+
+function checkSummary(check: IndustryPackValidationCheck): string {
+  const lines = [...(check.errors ?? []), ...(check.warnings ?? [])]
+  return lines.length ? lines.join('\n') : check.status
+}
+
+function sectionLabel(section: string): string {
+  return sectionKeys[section] ? tr(sectionKeys[section]) : section
+}
+
+function changeLabel(change: string): string {
+  if (change === 'added') return tr('industryTemplates.diffAdded')
+  if (change === 'removed') return tr('industryTemplates.diffRemoved')
+  if (change === 'changed') return tr('industryTemplates.diffChanged')
+  return change
+}
+
+function changeTagType(change: string): 'success' | 'warning' | 'info' | 'danger' {
+  if (change === 'added') return 'success'
+  if (change === 'removed') return 'danger'
+  if (change === 'changed') return 'warning'
+  return 'info'
+}
+
+function compatTitle(report: IndustryPackCompatibilityReport): string {
+  if (report.installKind === 'upgrade') return tr('industryTemplates.compatUpgrade', [report.installedVersion ?? '-', report.targetVersion])
+  if (report.installKind === 'reinstall') return tr('industryTemplates.compatReinstall', [report.targetVersion])
+  if (report.installKind === 'downgrade') return tr('industryTemplates.compatDowngrade', [report.installedVersion ?? '-', report.targetVersion])
+  return tr('industryTemplates.compatNew', [report.targetVersion])
+}
+
+function addedFieldsText(item: IndustryPackSectionChange): string {
+  return item.fields.map(f => `${f.field}=${f.after ?? '-'}`).join(' · ')
+}
+
+function changedFieldsText(item: IndustryPackSectionChange): string {
+  return item.fields.map(f => `${f.field}: ${f.before ?? '-'} → ${f.after ?? '-'}`).join(' · ')
+}
+
+function validationFromError(error: unknown): IndustryPackValidationResult | null {
+  const data = (error as { response?: { data?: unknown } }).response?.data
+  if (!data || typeof data !== 'object') return null
+  const body = data as { valid?: unknown; errors?: unknown; warnings?: unknown; checks?: unknown }
+  if (!Array.isArray(body.errors)) return null
+  const strings = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  const errors = strings(body.errors)
+  return {
+    valid: typeof body.valid === 'boolean' ? body.valid : errors.length === 0,
+    errors,
+    warnings: strings(body.warnings),
+    checks: Array.isArray(body.checks) ? body.checks as IndustryPackValidationCheck[] : []
+  }
+}
+
+async function loadChecks(template: IndustryPackTemplateSummary | null, pack: IndustryPackManifest | null): Promise<void> {
+  const seq = ++prepareSeq
+  preparing.value = true
+  actionError.value = ''
+  validationResult.value = null
+  compatibilityReport.value = null
+  try {
+    const [validation, compatibility] = await Promise.allSettled([
+      template ? industryPackApi.validateTemplate(template.packId) : industryPackApi.validateManifest(pack!),
+      template ? industryPackApi.upgradeDiff(template.packId) : industryPackApi.compatibility(pack!)
+    ])
+    if (seq !== prepareSeq) return
+    if (validation.status === 'fulfilled') {
+      validationResult.value = validation.value
+    } else {
+      actionError.value = await errorText(validation.reason, tr('industryTemplates.validateFailed'))
+    }
+    if (compatibility.status === 'fulfilled') {
+      compatibilityReport.value = compatibility.value
+    } else if (!actionError.value) {
+      actionError.value = await errorText(compatibility.reason, tr('industryTemplates.compatibilityFailed'))
+    }
+  } finally {
+    if (seq === prepareSeq) preparing.value = false
+  }
 }
 
 function paramLabel(p: IndustryPackParameter): string {
@@ -226,6 +431,7 @@ function openTemplate(t: IndustryPackTemplateSummary): void {
   previewResult.value = null
   initForm(t.parameters)
   dialogVisible.value = true
+  void loadChecks(t, null)
 }
 
 async function openFile(event: Event): Promise<void> {
@@ -246,6 +452,7 @@ async function openFile(event: Event): Promise<void> {
     previewResult.value = null
     initForm(parsed.parameters)
     dialogVisible.value = true
+    void loadChecks(null, parsed)
   } catch {
     actionError.value = tr('industryTemplates.importInvalid')
   }
@@ -265,8 +472,22 @@ async function preview(): Promise<void> {
     previewResult.value = dialogMode.value === 'template' && selectedTemplate.value
       ? await industryPackApi.previewTemplate(selectedTemplate.value.packId, params)
       : await industryPackApi.preview(manifest.value!, params)
+    // A successful server preview means all validation gates passed; clear a previous
+    // preview error (e.g. an invalid parameter that the user has now corrected).
+    validationResult.value = {
+      valid: true,
+      errors: [],
+      warnings: [...(previewResult.value.warnings ?? [])],
+      checks: validationResult.value?.checks ?? []
+    }
   } catch (e) {
-    actionError.value = await errorText(e, tr('industryTemplates.actionFailed'))
+    const failed = validationFromError(e)
+    if (failed) {
+      validationResult.value = failed
+      actionError.value = ''
+    } else {
+      actionError.value = await errorText(e, tr('industryTemplates.actionFailed'))
+    }
   } finally {
     busy.value = false
   }
@@ -287,7 +508,13 @@ async function install(): Promise<void> {
     await load()
     tab.value = 'installed'
   } catch (e) {
-    actionError.value = await errorText(e, tr('industryTemplates.actionFailed'))
+    const failed = validationFromError(e)
+    if (failed) {
+      validationResult.value = failed
+      actionError.value = ''
+    } else {
+      actionError.value = await errorText(e, tr('industryTemplates.actionFailed'))
+    }
   } finally {
     busy.value = false
   }
@@ -312,7 +539,11 @@ async function exportPack(row: InstalledIndustryPack): Promise<void> {
 }
 
 function resetDialog(): void {
+  prepareSeq++
+  preparing.value = false
   previewResult.value = null
+  validationResult.value = null
+  compatibilityReport.value = null
   actionError.value = ''
   selectedTemplate.value = null
   manifest.value = null
@@ -338,4 +569,19 @@ onMounted(load)
 .summary-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .warning-list, .error-list { margin: 0; padding-left: 20px; font-size: 13px; max-height: 160px; overflow: auto; }
 .error-list { color: var(--el-color-danger); }
+.validation-box, .compat-box { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--el-border-color); border-radius: 8px; padding: 10px 12px; margin: 8px 0; background: var(--el-fill-color-light); }
+.validation-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.validation-errors { max-height: 220px; }
+.check-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.check-chip { font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--el-border-color); color: var(--el-text-color-secondary); }
+.check-chip.check-pass { color: var(--el-color-success); border-color: var(--el-color-success-light-5); }
+.check-chip.check-warn { color: var(--el-color-warning); border-color: var(--el-color-warning-light-5); }
+.check-chip.check-fail { color: var(--el-color-danger); border-color: var(--el-color-danger-light-5); }
+.check-chip.check-skip { opacity: 0.6; }
+.compat-title { font-size: 14px; }
+.diff-group { border-top: 1px dashed var(--el-border-color); padding-top: 6px; margin-top: 4px; }
+.diff-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.diff-list { margin: 0; padding-left: 18px; font-size: 13px; max-height: 180px; overflow: auto; }
+.diff-list li { margin: 3px 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 </style>

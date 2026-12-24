@@ -186,7 +186,20 @@ public sealed class QueryBudgetFilter(QueryBudgetLane lane) : IEndpointFilter
 
         try
         {
-            return await next(context);
+            // 评审项 09：在分区预算之内再施加单用户/单站点并发与每日任务配额。
+            // 实时画面、报警分页与控制链路不经过该过滤器，因此无论这里如何饱和都不受影响。
+            var cost = http.RequestServices.GetRequiredService<CostControlService>();
+            var costLane = lane == QueryBudgetLane.Export ? CostLane.Export : CostLane.Analysis;
+            if (!cost.TryAcquire(costLane, CostControlIdentity.Resolve(http), CostTaskPriority.Normal, out var costLease, out var denial))
+                return CostControlHttp.Problem(denial!, http.Response);
+            try
+            {
+                return await next(context);
+            }
+            finally
+            {
+                costLease.Dispose();
+            }
         }
         finally
         {

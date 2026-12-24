@@ -18,6 +18,7 @@ internal sealed class SettingsForm : Form
     private readonly string? _existingCipher;
     private readonly string? _existingClientId;
     private readonly string? _existingScope;
+    private readonly LocalServerSupervisionSettings _localServer;
     private readonly string _originalServerUrl;
     private readonly string? _originalUserName;
     private readonly string _originalKind;
@@ -128,6 +129,7 @@ internal sealed class SettingsForm : Form
         _existingCipher = existing?.PasswordCipher;
         _existingClientId = existing?.ClientId;
         _existingScope = existing?.ConfigScope;
+        _localServer = existing?.LocalServer ?? new LocalServerSupervisionSettings();
         _originalServerUrl = existing?.ServerUrl ?? "http://localhost:5080";
         _originalUserName = existing?.UserName;
         _originalKind = existing?.Target.Kind ?? "screen";
@@ -1066,6 +1068,7 @@ internal sealed class SettingsForm : Form
                 AutoStart = _autoStart.Checked,
                 AllowDownloads = _allowDownloads.Checked,
                 DownloadDirectory = string.IsNullOrWhiteSpace(_downloadDirectory.Text) ? null : _downloadDirectory.Text.Trim(),
+                LocalServer = _localServer,
                 ClientId = _existingClientId,
                 ManagedAutostart = _managedAutostart,
                 ConfigScope = _existingScope,

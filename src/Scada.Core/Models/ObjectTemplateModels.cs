@@ -318,6 +318,7 @@ public static class ConfigurationValidator
     [
         ("useCov", "subscription", "COV 订阅"),
         ("useReports", "subscription", "报告订阅"),
+        ("enableUnsolicited", "subscription", "主动上送"),
         ("deviceTimeUtc", "timestamp", "设备时间戳"),
         ("timestampsUtc", "timestamp", "时间戳解析")
     ];
@@ -358,7 +359,7 @@ public static class ConfigurationValidator
             issues.Add(Issue("device.simulation", nameof(device.SimulationOptions), simulation));
         var capabilities = drivers?.Capabilities(device.Protocol) ?? Scada.Core.Protocols.DriverCapabilityCatalog.For(device.Protocol);
         if (device.SimulationEnabled && !capabilities.SupportsSimulation)
-            issues.Add(Issue("device.simulation.unsupported", nameof(Device.SimulationEnabled), "当前驱动不支持模拟运行"));
+            issues.Add(Issue("device.simulation.unsupported", nameof(device.SimulationEnabled), "当前驱动不支持模拟运行"));
         if (device.ChannelId is int channelId)
         {
             if (channelId <= 0)
@@ -391,7 +392,7 @@ public static class ConfigurationValidator
             if (protocolError is not null)
                 issues.Add(Issue($"device.protocol.{device.Protocol}", nameof(device.ProtocolOptions), protocolError));
             if (CapabilityOptionError(capabilities, device.ProtocolOptions) is string capabilityError)
-                issues.Add(Issue("device.protocol.capability", nameof(Device.ProtocolOptions), capabilityError));
+                issues.Add(Issue("device.protocol.capability", nameof(device.ProtocolOptions), capabilityError));
             return issues;
         }
         if (device.ProtocolOptions.Length > 0)

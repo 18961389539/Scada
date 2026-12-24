@@ -47,7 +47,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task PreviewAndInstallAValidatedIndustryPack()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var payload = new ProjectPackage
@@ -92,7 +92,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task InstallRejectsMissingPreviewAndChecksumMismatch()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var payload = new ProjectPackage { Sections = { ["hmiLibrary"] = [new ProjectItem { Key = "bad", Data = new JsonObject { ["key"] = "bad", ["name"] = "bad", ["category"] = "x", ["kind"] = "symbol", ["svg"] = "<svg/>", ["width"] = 16, ["height"] = 16, ["placeholders"] = new JsonArray() } }] } };
@@ -106,7 +106,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task TestBenchPackSupportsTenDevicesAndExplicitThresholdResolutionOnUpgrade()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var manifest = LoadTestBenchManifest();
@@ -347,7 +347,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task EveryBuiltInTemplateInstallsOfflineWithValidBindingsAndSimulation()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var templates = await admin.GetFromJsonAsync<JsonElement[]>("/api/industry-packs/templates");
@@ -433,7 +433,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task TemplateParametersReplaceNetworkAddressesPrefixStationAndProductModel()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var parameters = new Dictionary<string, string>
@@ -493,7 +493,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task SameTemplateCreatesMultipleIndependentStationsAndDoesNotOverwriteExistingConfig()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var stationA = new Dictionary<string, string>
@@ -574,7 +574,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task ExportedInstalledPackImportsOnAnotherSiteWithFreshParameters()
     {
-        var siteA = new AuthorizationTests.Site();
+        await using var siteA = new AuthorizationTests.Site();
         await siteA.InitializeAsync();
         using var adminA = await siteA.ClientAsync("admin");
         Assert.Empty((await InstallTemplateAsync(adminA, "vacuum-cleaner-test", new Dictionary<string, string>
@@ -598,7 +598,7 @@ public sealed class IndustryPackTests
         Assert.True(verification.VersionCompatible);
 
         // 另一台电脑（全新站点）：先把导出的文件导入临时站点验证；未安装的包不能导出。
-        var siteB = new AuthorizationTests.Site();
+        await using var siteB = new AuthorizationTests.Site();
         await siteB.InitializeAsync();
         using var adminB = await siteB.ClientAsync("admin");
         Assert.Equal(HttpStatusCode.NotFound, (await adminB.GetAsync("/api/industry-packs/vacuum-cleaner-test/export")).StatusCode);
@@ -640,7 +640,7 @@ public sealed class IndustryPackTests
     [Fact]
     public async Task TestBenchTemplateInstallsCompleteOfflineDemoWithinThirtyMinutes()
     {
-        var site = new AuthorizationTests.Site();
+        await using var site = new AuthorizationTests.Site();
         await site.InitializeAsync();
         using var admin = await site.ClientAsync("admin");
         var installed = await InstallTemplateAsync(admin, "test-bench", null);

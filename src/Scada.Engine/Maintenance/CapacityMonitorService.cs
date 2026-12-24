@@ -69,7 +69,8 @@ public sealed class CapacityMonitorService : BackgroundService
         var historyDb = usage.RawBytes + usage.AggregateBytes;
         var systemDb = config.DbBytes + runtime.DbBytes;
         var wal = usage.JournalBytes + config.WalBytes + runtime.WalBytes;
-        var total = historyDb + systemDb + wal + spool.Bytes + reports.Bytes + usage.OtherBytes;
+        // 归档库同样占盘：计入总量参与增长与剩余天数预测。
+        var total = historyDb + systemDb + wal + spool.Bytes + reports.Bytes + usage.OtherBytes + usage.ArchiveBytes;
         var disk = _diskProbe(_settings.HistoryRoot);
         return new CapacitySample(
             now.ToUnixTimeMilliseconds(),
@@ -82,7 +83,8 @@ public sealed class CapacityMonitorService : BackgroundService
             total,
             disk.FreeBytes ?? 0,
             disk.TotalBytes ?? 0,
-            usage.ScanComplete && spool.Complete && reports.Complete);
+            usage.ScanComplete && usage.ArchiveScanComplete && spool.Complete && reports.Complete,
+            usage.ArchiveBytes);
     }
 
     /// <summary>把实时测量（不落盘）加入历史样本后计算预测，供只读接口使用。</summary>

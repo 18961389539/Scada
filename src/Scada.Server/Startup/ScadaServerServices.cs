@@ -81,6 +81,13 @@ internal static class ScadaServerServices
         builder.Services.AddOptions<QueryBudgetOptions>()
             .Bind(builder.Configuration.GetSection(QueryBudgetOptions.SectionName));
         builder.Services.AddSingleton<QueryConcurrencyBudget>();
+        // 评审项 09：AI / 脚本 / 历史查询 / 报表导出的统一成本限制（单用户与单站点并发、优先级、时间/内存/输出/行数预算与每日配额）。
+        builder.Services.AddOptions<CostControlOptions>()
+            .Bind(builder.Configuration.GetSection(CostControlOptions.SectionName));
+        builder.Services.AddSingleton<CostControlService>();
+        // 大范围历史查询自动转入的后台作业（低优先级、独立持久化、行数/输出大小/时间预算）。
+        builder.Services.AddSingleton<HistoryJobService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<HistoryJobService>());
         builder.Services.AddSingleton<Scada.Server.Services.HealthSnapshotService>();
         builder.Services.AddSingleton<Scada.Server.Services.HandoverChecklistService>();
         builder.Services.AddSingleton<Scada.Server.Services.IProjectAcceptanceSystemProbe, Scada.Server.Services.ProjectAcceptanceSystemProbe>();
@@ -89,6 +96,7 @@ internal static class ScadaServerServices
         builder.Services.AddHostedService(sp => sp.GetRequiredService<Scada.Server.Commissioning.CommissioningService>());
         builder.Services.AddSingleton<Scada.Server.Manual.ManualService>();
         builder.Services.AddSingleton<Scada.Server.Services.AcceptanceCaseService>();
+        builder.Services.AddSingleton<Scada.Server.Services.DeliveryChecklistService>();
         builder.Services.AddSingleton<Scada.Server.Ai.AiDiagnosisCaseService>();
         builder.Services.AddHostedService<Scada.Server.Ai.AiRepairEffectVerificationWorker>();
         builder.Services.AddSingleton<Scada.Server.Ai.IAiDiagnosisJobRunner, Scada.Server.Ai.AiDiagnosisJobRunner>();
@@ -112,6 +120,10 @@ internal static class ScadaServerServices
         builder.Services.AddSingleton<GatewayCenterService>();
         builder.Services.AddSingleton<Scada.Core.Acquisition.IGatewaySessionHealth>(sp => sp.GetRequiredService<GatewayCenterService>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<GatewayCenterService>());
+        // 统一设备状态变更记录（评审项 05）：先注册接收端，采集引擎与网关协调器都投递到同一个历史服务。
+        builder.Services.AddSingleton<DeviceStateHistoryService>();
+        builder.Services.AddSingleton<IDeviceStateChangeSink>(sp => sp.GetRequiredService<DeviceStateHistoryService>());
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<DeviceStateHistoryService>());
         builder.Services.AddSingleton<LocalCommandLedger>();
         builder.Services.AddSingleton<CommandTrackingService>();
         builder.Services.AddHostedService<LocalCommandLedgerReconciler>();

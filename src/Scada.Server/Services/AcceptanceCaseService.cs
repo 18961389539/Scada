@@ -71,7 +71,8 @@ public sealed class AcceptanceCaseService
     {
         var normalized = string.IsNullOrWhiteSpace(phase) ? null : AcceptanceCaseCatalog.NormalizePhase(phase);
         await using var db = await _factory.CreateDbContextAsync(ct);
-        var query = db.AcceptanceCaseRuns.AsNoTracking().AsQueryable();
+        // CHK- 为标准交付检查单（DeliveryChecklistService）的独立编号空间，不混入 8+8 分层 FAT/SAT 用例列表。
+        var query = db.AcceptanceCaseRuns.AsNoTracking().Where(item => !item.Id.StartsWith(DeliveryChecklistService.IdPrefix)).AsQueryable();
         if (normalized is not null) query = query.Where(item => item.Phase == normalized);
         var runs = await query.OrderByDescending(item => item.CreatedTs).ThenByDescending(item => item.Id).Take(100).ToListAsync(ct);
         var result = new List<AcceptanceCaseRunSummary>();
@@ -89,6 +90,8 @@ public sealed class AcceptanceCaseService
 
     public async Task<AcceptanceCaseRunView> GetRunAsync(string id, CancellationToken ct = default)
     {
+        if (id.StartsWith(DeliveryChecklistService.IdPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new KeyNotFoundException($"{id} 是标准交付检查单，请使用 /api/delivery-checklist");
         await using var db = await _factory.CreateDbContextAsync(ct);
         var run = await db.AcceptanceCaseRuns.AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, ct)
             ?? throw new KeyNotFoundException($"未找到验收运行 {id}");
@@ -561,6 +564,8 @@ public sealed class AcceptanceCaseService
         await using var db = await _factory.CreateDbContextAsync(ct);
         var run = await db.AcceptanceCaseRuns.AsNoTracking().FirstOrDefaultAsync(item => item.Id == runId, ct)
             ?? throw new KeyNotFoundException($"未找到验收运行 {runId}");
+        if (run.Id.StartsWith(DeliveryChecklistService.IdPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("标准交付检查单必须使用交付检查单归档接口");
         var view = await ViewAsync(db, run, ct);
         if (!run.Locked || view.Status != StatusSigned)
             throw new InvalidOperationException("验收运行完成双签认并锁定后才能导出交付归档");
@@ -697,6 +702,8 @@ public sealed class AcceptanceCaseService
 
     private async Task<AcceptanceCaseRun> LoadUnlockedAsync(ConfigDbContext db, string runId, CancellationToken ct)
     {
+        if (runId.StartsWith(DeliveryChecklistService.IdPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("标准交付检查单必须使用 /api/delivery-checklist 接口");
         var run = await db.AcceptanceCaseRuns.FirstOrDefaultAsync(item => item.Id == runId, ct)
             ?? throw new KeyNotFoundException($"未找到验收运行 {runId}");
         if (run.Locked || run.Status == StatusSigned)

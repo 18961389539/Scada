@@ -6,6 +6,7 @@ using Scada.Core.Security;
 using Scada.Data;
 using Scada.Engine.History;
 using Scada.Server.Auth;
+using Scada.Server.Services;
 using HistoryValue = Scada.Core.Models.HistoryValue;
 
 namespace Scada.Server.Endpoints;
@@ -14,6 +15,7 @@ public sealed record HistorySnapshotItem(int TagId, double? Value, TagQuality? Q
 public sealed record HistoryRangeResponse(string Resolution, bool Downsampled, int PointLimit, IReadOnlyList<HistorySeries> Series, IReadOnlyList<HistoryGap> Gaps, IReadOnlyList<HistoryHoldEvidence>? Holds = null);
 public sealed record HistorySnapshotResponse(long Ts, int Found, IReadOnlyList<HistorySnapshotItem> Items);
 public sealed record HistoryQuarantineRepairRequest(string? Content, string? Note);
+public sealed record HistoryJobAcceptedResponse(string JobId, string Status, string StatusUrl, string ResultUrl, long EstimatedSourceRows, string Priority, string Message);
 
 public static class HistoryEndpoints
 {
@@ -27,8 +29,11 @@ public static class HistoryEndpoints
             int? maxPoints,
             int? pixelWidth,
             bool? exact,
+            string? priority,
             HttpContext http,
             HistoryQueryService queryService,
+            HistoryJobService historyJobs,
+            CostControlService cost,
             CancellationToken cancellationToken) =>
         {
             var ids = EndpointHelpers.ParseIds(tagIds);
@@ -56,13 +61,41 @@ public static class HistoryEndpoints
                 return EndpointHelpers.BadRequest("查询跨度不能超过一年");
             }
 
-            if (string.Equals(resolution, nameof(HistoryResolution.Raw), StringComparison.OrdinalIgnoreCase))
+            var requestedRaw = string.Equals(resolution, nameof(HistoryResolution.Raw), StringComparison.OrdinalIgnoreCase);
+            if (requestedRaw)
             {
                 // 长时间窗局部核查：只读取框选区间内的原始记录；跨度限制与自动原始查询一致。
                 if (toMs - fromMs > (long)TimeSpan.FromHours(6).TotalMilliseconds)
                 {
                     return EndpointHelpers.BadRequest("原始数据查询区间不能超过 6 小时，请缩小框选范围");
                 }
+            }
+
+            // 评审项 09：大范围历史查询自动转后台任务（返回 202 + jobId），避免在请求线程上长时间占用 CPU/内存/数据库。
+            var effectiveResolution = requestedRaw
+                ? HistoryResolution.Raw
+                : toMs - fromMs <= (long)TimeSpan.FromHours(6).TotalMilliseconds ? HistoryResolution.Raw
+                    : toMs - fromMs <= (long)TimeSpan.FromDays(7).TotalMilliseconds ? HistoryResolution.FiveMinute
+                    : HistoryResolution.Hour;
+            if (cost.ShouldRunHistoryInBackground(ids.Length, fromMs, toMs, effectiveResolution))
+            {
+                var access = await http.GetAccessAsync();
+                var jobPriority = ResolveHistoryJobPriority(priority, access);
+                var enqueued = await historyJobs.EnqueueAsync(
+                    new HistoryJobSpec(ids, fromMs, toMs, requestedRaw ? nameof(HistoryResolution.Raw) : resolution, maxPoints, pixelWidth, exact),
+                    CostControlIdentity.Resolve(http), http.User.GetUserId(), http.User.GetUserName(), jobPriority, cancellationToken);
+                if (enqueued.Denial is { } denial) return CostControlHttp.Problem(denial, http.Response);
+                var view = enqueued.Job!;
+                var accepted = new HistoryJobAcceptedResponse(view.JobId, view.Status, view.StatusUrl, view.ResultUrl,
+                    view.EstimatedSourceRows, view.Priority, "大范围历史查询已自动转为后台任务，请通过 statusUrl 轮询结果");
+                var acceptedResult = Results.Json(accepted, statusCode: StatusCodes.Status202Accepted);
+                http.Response.Headers.Location = view.StatusUrl;
+                http.Response.Headers.RetryAfter = "2";
+                return acceptedResult;
+            }
+
+            if (requestedRaw)
+            {
                 var rawLimit = exact == true ? Math.Max(1, queryService.QueryMaxReadPoints) : 0;
                 var raw = await queryService.QueryRawExactResultAsync(ids, fromMs, toMs, cancellationToken, rawLimit);
                 return Results.Ok(new HistoryRangeResponse(raw.Resolution.ToString(), raw.Downsampled, raw.PointLimit, raw.Series, raw.Gaps ?? [], raw.Holds ?? []));
@@ -73,8 +106,92 @@ public static class HistoryEndpoints
                 ids, fromMs, toMs, cancellationToken, maxPoints ?? 0, pixelWidth ?? 0);
             return Results.Ok(new HistoryRangeResponse(result.Resolution.ToString(), result.Downsampled, result.PointLimit, result.Series, result.Gaps ?? [], result.Holds ?? []));
         }).Produces<HistoryRangeResponse>(StatusCodes.Status200OK)
+            .Produces<HistoryJobAcceptedResponse>(StatusCodes.Status202Accepted)
             .ProducesProblems(StatusCodes.Status400BadRequest, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden,
-                StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
+                StatusCodes.Status429TooManyRequests, StatusCodes.Status503ServiceUnavailable, StatusCodes.Status504GatewayTimeout);
+
+        // 评审项 09：后台历史查询作业的查看、取结果与取消。任务按提交人隔离；系统/配置管理员可查看全部。
+        app.MapGet("/api/history/jobs", async (int? limit, HttpContext http, HistoryJobService historyJobs, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var canManageAll = access.HasGlobal(Permission.System) || access.HasGlobal(Permission.Configure);
+            var items = await historyJobs.ListAsync(CostControlIdentity.Resolve(http), canManageAll, limit ?? 50, ct);
+            return Results.Ok(new { items, count = items.Count });
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden)
+            .WithSummary("List the caller's background history query jobs");
+
+        app.MapGet("/api/history/jobs/{id}", async (string id, HttpContext http, HistoryJobService historyJobs, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var canManageAll = access.HasGlobal(Permission.System) || access.HasGlobal(Permission.Configure);
+            var snapshot = await historyJobs.GetAsync(id, CostControlIdentity.Resolve(http), canManageAll, ct);
+            if (snapshot is null) return ApiProblem.NotFound("历史查询任务不存在", code: "history_job_not_found");
+            return Results.Ok(snapshot);
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces<HistoryJobSnapshot>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound)
+            .WithSummary("Get one background history query job with its result when succeeded");
+
+        app.MapGet("/api/history/jobs/{id}/result", async (string id, HttpContext http, HistoryJobService historyJobs, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var canManageAll = access.HasGlobal(Permission.System) || access.HasGlobal(Permission.Configure);
+            var snapshot = await historyJobs.GetAsync(id, CostControlIdentity.Resolve(http), canManageAll, ct);
+            if (snapshot is null) return ApiProblem.NotFound("历史查询任务不存在", code: "history_job_not_found");
+            var job = snapshot.Job;
+            if (job.Status is HistoryJobStatuses.Queued or HistoryJobStatuses.Running)
+            {
+                http.Response.Headers.RetryAfter = "1";
+                return Results.Json(job, statusCode: StatusCodes.Status202Accepted);
+            }
+            if (job.Status == HistoryJobStatuses.Failed)
+                return ApiProblem.Conflict(job.FailureReason ?? "历史查询任务失败", code: job.ErrorCode ?? "history_job_failed");
+            if (job.Status == HistoryJobStatuses.Cancelled)
+                return ApiProblem.Conflict("历史查询任务已取消", code: "history_job_cancelled");
+            return snapshot.Result is null
+                ? ApiProblem.Conflict("历史查询任务没有可用结果", code: "history_job_no_result")
+                : Results.Ok(snapshot.Result);
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces<HistoryRangeResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status202Accepted)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+            .WithSummary("Get the result of a background history query job");
+
+        app.MapPost("/api/history/jobs/{id}/cancel", async (string id, HttpContext http, HistoryJobService historyJobs, CancellationToken ct) =>
+        {
+            var access = await http.GetAccessAsync();
+            var canManageAll = access.HasGlobal(Permission.System) || access.HasGlobal(Permission.Configure);
+            var (job, error, found) = await historyJobs.CancelAsync(id, CostControlIdentity.Resolve(http), canManageAll, ct);
+            if (!found) return ApiProblem.NotFound("历史查询任务不存在", code: "history_job_not_found");
+            if (error is not null) return ApiProblem.Conflict(error, code: "history_job_not_cancellable");
+            return Results.Ok(job);
+        }).RequireAuthorization(AccessPolicies.For(AccessResource.History, AccessAction.Playback))
+            .Produces<HistoryJobView>(StatusCodes.Status200OK)
+            .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
+            .MarkReadOnlyQuery()
+            .WithSummary("Cancel a queued or running background history query job");
+
+        // 查询计划：只读地列出该区间会读取的在线分片/归档包（是否需要只读解压），并声明不阻塞实时采集。
+        app.MapGet("/api/history/plan", async (
+            string? tagIds,
+            string? from,
+            string? to,
+            string? resolution,
+            HttpContext http,
+            IHistoryQueryPlanner planner,
+            CancellationToken cancellationToken) =>
+        {
+            var ids = EndpointHelpers.ParseIds(tagIds);
+            if (ids.Length == 0) return EndpointHelpers.BadRequest("请指定 tagIds");
+            if (await EndpointHelpers.RequireTagsAsync(http, ids, AccessResource.History, AccessAction.Playback, "查询历史查询计划") is { } denied) return denied;
+            var toMs = EndpointHelpers.ParseTime(to, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var fromMs = EndpointHelpers.ParseTime(from, toMs - (long)TimeSpan.FromHours(1).TotalMilliseconds);
+            if (toMs < fromMs) return EndpointHelpers.BadRequest("结束时间不能早于开始时间");
+            var resolved = Enum.TryParse<HistoryResolution>(resolution, ignoreCase: true, out var parsed) ? parsed : HistoryResolution.FiveMinute;
+            return Results.Ok(planner.Plan(ids, fromMs, toMs, resolved, DateTimeOffset.UtcNow));
+        }).MarkReadOnlyQuery();
 
         // 历史复盘：返回指定时刻之前每个测点的最后一条原始采样，用于还原整幅运行画面。
         // 原始与小时汇总对账：同一工厂时区小时边界逐桶比较，返回不一致桶及差异原因。
@@ -279,5 +396,16 @@ public static class HistoryEndpoints
             .ProducesProblems(StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound, StatusCodes.Status409Conflict)
             .MarkConfigurationWrite()
             .WithSummary("Validate and reimport manually repaired quarantined history data");
+    }
+
+    // 任务优先级：默认 Low（后台让行前台）；显式 normal 可用于交互式大查询；high 仅系统/配置管理员可指定。
+    private static CostTaskPriority ResolveHistoryJobPriority(string? priority, AccessContext access)
+    {
+        if (string.Equals(priority, "normal", StringComparison.OrdinalIgnoreCase)) return CostTaskPriority.Normal;
+        if (string.Equals(priority, "high", StringComparison.OrdinalIgnoreCase))
+            return access.HasGlobal(Permission.System) || access.HasGlobal(Permission.Configure)
+                ? CostTaskPriority.High
+                : CostTaskPriority.Normal;
+        return CostTaskPriority.Low;
     }
 }

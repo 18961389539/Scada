@@ -75,6 +75,22 @@ internal static class SettingsValidator
         {
             return "请填写密码，或取消“保存密码”后由操作员手动登录";
         }
+        var local = settings.LocalServer ?? new LocalServerSupervisionSettings();
+        if (local.Enabled)
+        {
+            if (local.Port is < 1 or > 65535 && string.IsNullOrWhiteSpace(local.HealthUrl)) return "本地服务端端口须为 1～65535";
+            if (!string.IsNullOrWhiteSpace(local.HealthUrl)
+                && (!Uri.TryCreate(local.HealthUrl, UriKind.Absolute, out var health)
+                    || health.Scheme is not ("http" or "https"))) return "本地服务端健康检查地址必须为 http 或 https";
+            if (local.Managed)
+            {
+                if (string.IsNullOrWhiteSpace(local.ExecutablePath) || !Path.IsPathFullyQualified(local.ExecutablePath))
+                    return "启用本地托管服务端时必须填写服务端程序绝对路径";
+                if (!string.IsNullOrWhiteSpace(local.WorkingDirectory) && !Path.IsPathFullyQualified(local.WorkingDirectory))
+                    return "本地服务端工作目录必须为绝对路径";
+                if (local.StartupGraceMs is < 1000 or > 300_000) return "本地服务端启动宽限须为 1～300 秒";
+            }
+        }
         return null;
     }
 }

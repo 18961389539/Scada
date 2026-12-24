@@ -211,6 +211,8 @@ public sealed class MetricsReport(
             w.Gauge("scada_history_storage_bytes", "历史目录实际总占用（包含日志与暂存）", capacity.TotalBytes);
             w.Gauge("scada_history_raw_bytes", "原始历史库占用", capacity.RawBytes);
             w.Gauge("scada_history_aggregate_bytes", "聚合历史库占用", capacity.AggregateBytes);
+            w.Gauge("scada_history_archive_bytes", "归档库（归档包与清理前快照）占用", capacity.ArchiveBytes);
+            w.Gauge("scada_history_archive_files", "归档包与清理前快照文件数", capacity.ArchiveFiles);
             w.Gauge("scada_history_journal_bytes", "历史库 WAL 与 SHM 占用", capacity.JournalBytes);
             w.Gauge("scada_history_disk_free_bytes", "历史目录所在盘可用空间", capacity.Disk.FreeBytes ?? double.NaN);
             w.Gauge("scada_history_disk_total_bytes", "历史目录所在盘总空间", capacity.Disk.TotalBytes ?? double.NaN);

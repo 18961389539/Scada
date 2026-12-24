@@ -16,13 +16,15 @@ param(
   [string]$ManifestDirectory,
   [switch]$NoStart,
   [switch]$SkipTask,
-  [switch]$NoShortcut
+  [switch]$NoShortcut,
+  [switch]$RequireSignature,
+  [string]$PublicKeyPath = ''
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'DesktopClient.Common.ps1')
 if ($Scope -eq 'AllUsers') { Assert-Admin }
 # 先核对发布者、版本与哈希；校验失败时不改动安装目录和 current。
-$packageManifest = Test-DesktopPackage -PackagePath $PackagePath -ExpectedVersion $Version
+$packageManifest = Test-DesktopPackage -PackagePath $PackagePath -ExpectedVersion $Version -RequireSignature:$RequireSignature -PublicKeyPath $PublicKeyPath
 if ([string]::IsNullOrWhiteSpace($Version)) { $Version = [string]$packageManifest['version'] }
 
 $InstallRoot = Resolve-InstallRoot -InstallRoot $InstallRoot -Scope $Scope
@@ -33,7 +35,7 @@ try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     Copy-Item -Path (Join-Path $PackagePath '*') -Destination $stage -Recurse -Force
     # 复制后再核对一次，防止复制中断留下半套文件。
-    Test-DesktopPackage -PackagePath $stage -ExpectedVersion $Version | Out-Null
+    Test-DesktopPackage -PackagePath $stage -ExpectedVersion $Version -RequireSignature:$RequireSignature -PublicKeyPath $PublicKeyPath | Out-Null
     New-Item -ItemType Directory -Force -Path (Split-Path $release -Parent) | Out-Null
     if (Test-Path -LiteralPath $release) { Remove-Item -LiteralPath $release -Recurse -Force }
     Move-Item -LiteralPath $stage -Destination $release

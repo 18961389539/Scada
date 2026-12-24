@@ -5,6 +5,7 @@ using Microsoft.Web.WebView2.WinForms;
 using Scada.Desktop.Api;
 using Scada.Desktop.App;
 using Scada.Desktop.Configuration;
+using Scada.Desktop.Ui;
 
 namespace Scada.Desktop.Runtime;
 
@@ -315,10 +316,12 @@ internal sealed class ClientForm : Form
         try
         {
             var webView = WebViewRuntimeCheck.Probe();
-            if (!webView.Available)
+            if (!webView.Usable)
             {
-                RecordFailure(FailureCodes.WebViewMissing, webView.Error ?? "未检测到 WebView2 Runtime");
-                ShowFatal(WebViewRuntimeCheck.MissingMessage(webView));
+                var code = webView.State == WebViewRuntimeState.UnsupportedVersion ? FailureCodes.WebViewUnsupported
+                    : webView.State == WebViewRuntimeState.Broken ? FailureCodes.WebViewInitFailed : FailureCodes.WebViewMissing;
+                RecordFailure(code, webView.Error ?? "未检测到可用的 WebView2 Runtime");
+                ShowFatal(WebViewRuntimeCheck.MissingMessage(webView), code);
                 RequestExit(ExitCodes.WebViewMissing);
                 return;
             }
@@ -1660,7 +1663,14 @@ internal sealed class ClientForm : Form
         if (failureCode is not null) RecordFailure(failureCode, message);
         try
         {
-            MessageBox.Show(this, message, "SCADA 桌面客户端", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            var title = failureCode switch
+            {
+                FailureCodes.WebViewMissing or FailureCodes.WebViewUnsupported or FailureCodes.WebViewInitFailed => "WebView2 运行环境不可用",
+                FailureCodes.ConfigInvalid => "桌面客户端配置无效",
+                FailureCodes.AuthFailed => "登录凭据需要处理",
+                _ => "客户端启动失败"
+            };
+            StartupDiagnosticsForm.ShowForFailure(_paths, title, message, failureCode, _settings);
         }
         catch
         {

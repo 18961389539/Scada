@@ -211,20 +211,8 @@ public sealed class SqliteHistoryArchive : IHistoryArchive
                 continue;
             }
             var result = ArchiveRawMonthCore(year, month, ct);
-            if (!result.Ok)
-            {
-                results.Add(result);
-                continue;
-            }
-            if (result.Created || File.Exists(path))
-            {
-                if (!TryDeleteActiveShard(year, month, path, out var error))
-                {
-                    _logger.LogWarning("归档完成后移出在线月库 raw_{Year}{Month:00}.db 失败：{Error}", year, month, error);
-                    results.Add(result with { Ok = false, Problems = result.Problems.Concat([error]).ToArray() });
-                    continue;
-                }
-            }
+            if (result.Ok && File.Exists(path))
+                _logger.LogWarning("原始月库 raw_{Year}{Month:00}.db 已归档，但移出在线库未完成", year, month);
             results.Add(result);
         }
         return results;
@@ -242,7 +230,10 @@ public sealed class SqliteHistoryArchive : IHistoryArchive
         var shardName = $"raw_{year:0000}{month:00}.db";
         var sourcePath = _factory.GetRawPath(year, month);
         if (!File.Exists(sourcePath))
-            return Failure(archiveId, shardName, "原始月库不存在，无需归档");
+        {
+            var existing = TryReadExisting(PackagePath(archiveId), expectedSamples: -1, sourceShard: shardName, ignoreCount: true);
+            return existing ?? Failure(archiveId, shardName, "原始月库不存在，且没有可用的归档包");
+        }
 
         Directory.CreateDirectory(PackagesRoot);
         var workDir = Path.Combine(Path.GetTempPath(), "scada-archive-" + Guid.NewGuid().ToString("N"));
@@ -255,13 +246,23 @@ public sealed class SqliteHistoryArchive : IHistoryArchive
             var stats = ReadRawStats(snapshot, null, null);
             if (stats.Count == 0)
             {
-                return new HistoryArchiveResult(archiveId, shardName, true, false, 0, 0, 1d, string.Empty, 0, 0,
-                    ["原始月库没有样本，未生成归档包"]);
+                // 空月库：没有可归档样本，直接移出在线库即可（不留无意义归档包）。
+                return TryDeleteActiveShard(year, month, sourcePath, out var emptyError)
+                    ? new HistoryArchiveResult(archiveId, shardName, true, false, 0, 0, 1d, string.Empty, 0, 0,
+                        ["原始月库没有样本，未生成归档包"])
+                    : Failure(archiveId, shardName, emptyError);
             }
             var granularity = _settings.HistoryArchiveGranularity;
-            return granularity == HistoryArchiveGranularity.Day
+            var result = granularity == HistoryArchiveGranularity.Day
                 ? ArchiveAsDays(archiveId, shardName, snapshot, stats, workDir, ct)
                 : ArchiveAsMonth(archiveId, shardName, snapshot, stats, ct);
+            if (!result.Ok) return result; // 归档/校验失败：在线月库原样保留
+            if (!TryDeleteActiveShard(year, month, sourcePath, out var error))
+            {
+                _logger.LogWarning("归档包 {ArchiveId} 已校验通过，但移出在线月库失败：{Error}", archiveId, error);
+                return result with { Problems = result.Problems.Concat([error]).ToArray() };
+            }
+            return result;
         }
         finally
         {
@@ -368,14 +369,14 @@ public sealed class SqliteHistoryArchive : IHistoryArchive
         }
     }
 
-    private HistoryArchiveResult? TryReadExisting(string packagePath, long expectedSamples, string sourceShard)
+    private HistoryArchiveResult? TryReadExisting(string packagePath, long expectedSamples, string sourceShard, bool ignoreCount = false)
     {
         if (!File.Exists(packagePath)) return null;
         try
         {
             using var zip = ZipFile.OpenRead(packagePath);
             var manifest = ReadManifest(zip);
-            if (manifest is null || manifest.SampleCount != expectedSamples || !string.Equals(manifest.SourceShard, sourceShard, StringComparison.OrdinalIgnoreCase))
+            if (manifest is null || (!ignoreCount && manifest.SampleCount != expectedSamples) || !string.Equals(manifest.SourceShard, sourceShard, StringComparison.OrdinalIgnoreCase))
                 return null;
             var verify = VerifyFile(packagePath);
             if (!verify.Ok) return null;

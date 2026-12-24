@@ -83,7 +83,9 @@ function Test-DesktopPackage {
     [Parameter(Mandatory)][string]$PackagePath,
     [string]$ExpectedVersion = '',
     [string]$ExpectedProduct = 'Scada.Desktop',
-    [string[]]$RequiredFiles = @('Scada.Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll')
+    [string[]]$RequiredFiles = @('Scada.Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll'),
+    [switch]$RequireSignature,
+    [string]$PublicKeyPath = ''
   )
   if (-not (Test-Path -LiteralPath $PackagePath -PathType Container)) {
     throw "更新包目录不存在：$PackagePath，已拒绝安装并保留当前可启动版本"
@@ -127,6 +129,29 @@ function Test-DesktopPackage {
       throw "更新包清单缺少必需文件 $required，已拒绝安装并保留当前可启动版本"
     }
   }
+  $signaturePath = Join-Path $root 'release-manifest.sig'
+  if ($RequireSignature) {
+    if ([string]::IsNullOrWhiteSpace($PublicKeyPath) -or -not (Test-Path -LiteralPath $PublicKeyPath -PathType Leaf)) {
+      throw '已要求发布者签名校验，但未提供可读的公钥文件，已拒绝安装并保留当前可启动版本'
+    }
+    if (-not (Test-Path -LiteralPath $signaturePath -PathType Leaf)) {
+      throw '更新包缺少 release-manifest.sig，无法验证发布者真实性，已拒绝安装并保留当前可启动版本'
+    }
+    try {
+      $rsa = [System.Security.Cryptography.RSA]::Create()
+      try {
+        $rsa.ImportFromPem((Get-Content -LiteralPath $PublicKeyPath -Raw -Encoding utf8))
+        $manifestBytes = [System.IO.File]::ReadAllBytes($manifestPath)
+        $signatureBytes = [Convert]::FromBase64String(((Get-Content -LiteralPath $signaturePath -Raw -Encoding ascii) -replace '\s+', ''))
+        $valid = $rsa.VerifyData($manifestBytes, $signatureBytes, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+      } finally { $rsa.Dispose() }
+    } catch {
+      throw "更新包签名校验异常：$($_.Exception.Message)，已拒绝安装并保留当前可启动版本"
+    }
+    if (-not $valid) {
+      throw '更新包发布者签名不匹配（清单被替换或签名密钥不一致），已拒绝安装并保留当前可启动版本'
+    }
+  }
   $listed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   foreach ($rel in $files.Keys) {
     $normalized = ([string]$rel).Replace('\', '/')
@@ -158,9 +183,36 @@ function Test-DesktopPackage {
     if ($item.PSIsContainer) { continue }
     $relative = [System.IO.Path]::GetRelativePath($root, $item.FullName).Replace('\', '/')
     if ($relative -eq 'release-manifest.json') { continue }
+    if ($relative -eq 'release-manifest.sig') { continue }
     if (-not $listed.Contains($relative)) {
       throw "更新包包含清单外文件 $relative，已拒绝安装并保留当前可启动版本"
     }
   }
   return $manifest
+}
+
+# 离线升级后确认新版本确实驻留：按可执行文件路径核对新版本进程，而不是只看同名进程数量。
+function Test-DesktopReleaseRunning {
+  param(
+    [Parameter(Mandatory)][string]$InstallRoot,
+    [Parameter(Mandatory)][string]$Version,
+    [int]$Seconds = 8
+  )
+  $releaseExe = [System.IO.Path]::GetFullPath((Join-Path $InstallRoot "releases\$Version\Scada.Desktop.exe"))
+  $currentExe = [System.IO.Path]::GetFullPath((Join-Path $InstallRoot 'current\Scada.Desktop.exe'))
+  $deadline = (Get-Date).AddSeconds([Math]::Max(1, $Seconds))
+  do {
+    try {
+      $rows = Get-CimInstance Win32_Process -Filter "Name='Scada.Desktop.exe'" -ErrorAction Stop
+      foreach ($row in $rows) {
+        if (-not $row.ExecutablePath) { continue }
+        try { $path = [System.IO.Path]::GetFullPath([string]$row.ExecutablePath) } catch { continue }
+        if ($path.Equals($releaseExe, [StringComparison]::OrdinalIgnoreCase) -or $path.Equals($currentExe, [StringComparison]::OrdinalIgnoreCase)) {
+          return $true
+        }
+      }
+    } catch { }
+    Start-Sleep -Milliseconds 500
+  } while ((Get-Date) -lt $deadline)
+  return $false
 }

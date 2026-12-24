@@ -33,6 +33,7 @@ public sealed class MaintenanceService : BackgroundService
     private readonly SpaceReclaimService? _reclaim;
     private readonly DatabaseExceptionLog? _exceptionLog;
     private readonly MaintenanceStateStore? _stateStore;
+    private readonly IHistoryArchive? _archive;
 
     public MaintenanceService(
         IOptions<ScadaSettings> settings,
@@ -43,7 +44,8 @@ public sealed class MaintenanceService : BackgroundService
         IDbContextFactory<ConfigDbContext>? configFactory = null,
         SpaceReclaimService? reclaim = null,
         DatabaseExceptionLog? exceptionLog = null,
-        MaintenanceStateStore? stateStore = null)
+        MaintenanceStateStore? stateStore = null,
+        IHistoryArchive? archive = null)
     {
         _settings = settings.Value;
         _history = history;
@@ -54,6 +56,7 @@ public sealed class MaintenanceService : BackgroundService
         _reclaim = reclaim;
         _exceptionLog = exceptionLog;
         _stateStore = stateStore;
+        _archive = archive;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -115,8 +118,27 @@ public sealed class MaintenanceService : BackgroundService
 
         await RunStepAsync("backup-config", BackupConfigAsync);
         await RunStepAsync("cleanup-backups", _ => { CleanupBackups(); return Task.CompletedTask; });
+        await RunStepAsync("history-archive", async ct =>
+        {
+            if (_archive is null) return;
+            var now = DateTimeOffset.UtcNow;
+            var archived = await _archive.ArchiveEligibleAsync(now, ct);
+            var failed = archived.Where(x => !x.Ok).ToArray();
+            if (archived.Count > 0)
+                _logger.LogInformation("历史归档完成：{Ok}/{Total} 个归档任务成功", archived.Count(x => x.Ok), archived.Count);
+            var pruned = await _archive.PruneAsync(now, ct);
+            if (pruned.Removed > 0)
+                _logger.LogInformation("清理过期归档包 {Removed} 个，释放 {Bytes} 字节", pruned.Removed, pruned.FreedBytes);
+            if (failed.Length > 0)
+                throw new IOException("部分原始月库归档失败：" + string.Join("、", failed.Select(x => x.ArchiveId)));
+        });
         await RunStepAsync("history-retention", async ct =>
         {
+            // 后台清理同样先预演影响范围，再执行清理（手动入口还要求持有未过期的预演令牌）。
+            var preview = await _history.PreviewRetentionAsync(ct);
+            if (preview is not null && preview.TotalRowsToDelete > 0)
+                _logger.LogInformation("历史保留清理预演：原始月库 {RawFiles} 个/{RawRows} 条，5 分钟聚合 {Agg5} 行，小时聚合 {AggHour} 行，清理前快照 {BackupFiles} 个文件",
+                    preview.RawFilesToDelete, preview.RawSamplesToDelete, preview.Agg5MinRowsToDelete, preview.AggHourRowsToDelete, preview.CleanupBackupFiles);
             var result = await _history.CleanupRetentionWithReportAsync(ct);
             if (result is not null)
             {

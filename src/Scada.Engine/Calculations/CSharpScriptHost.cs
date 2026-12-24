@@ -20,6 +20,9 @@ public sealed class CSharpScriptOptions
     public int TimeoutMs { get; set; } = 3000;
     public int CompileTimeoutMs { get; set; } = 15_000;
     public int MemoryLimitMb { get; set; } = 512;
+    // 评审项 09：单次脚本执行的 CPU 时间上限与输出（输出/写点/日志/轨迹/串口遥测）字节上限。
+    public int CpuTimeMs { get; set; } = CSharpScriptLimits.DefaultCpuTimeMs;
+    public int MaxOutputBytes { get; set; } = CSharpScriptLimits.DefaultMaxOutputBytes;
     // 编译产物磁盘缓存目录；空值落到 %TEMP%/scada-script-cache。
     public string CacheDirectory { get; set; } = "";
     // 串口配置档由 Worker 宿主持有，脚本只按名称引用，见 context.Serial。
@@ -48,6 +51,7 @@ public sealed class CSharpScriptException(string code, string message, string? t
     private static string DefaultReason(string code) => code switch
     {
         "timeout" => ScriptTerminationReasons.Timeout,
+        "cpu_limit" => ScriptTerminationReasons.CpuLimit,
         "disabled" => ScriptTerminationReasons.Disabled,
         "limits" => ScriptTerminationReasons.Limits,
         "busy" => ScriptTerminationReasons.Busy,
@@ -432,11 +436,15 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
                 versions = versions.Where(pair => allowedSerials.Contains(pair.Key, StringComparer.OrdinalIgnoreCase))
                     .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
         }
+        var maxOutputBytes = Math.Clamp(_options.MaxOutputBytes, CSharpScriptLimits.MinMaxOutputBytes, CSharpScriptLimits.MaxMaxOutputBytes);
+        var cpuLimitMs = Math.Clamp(_options.CpuTimeMs, CSharpScriptLimits.MinCpuTimeMs, Math.Min(CSharpScriptLimits.MaxCpuTimeMs, Math.Clamp(timeoutMs, 50, 60_000)));
         request = request with
         {
             Id = id,
             ProtocolVersion = ScriptProtocol.Version,
             TimeoutMs = Math.Clamp(timeoutMs, 50, 60_000),
+            CpuTimeMs = cpuLimitMs,
+            MaxOutputBytes = maxOutputBytes,
             SerialProfiles = profiles is { Count: > 0 } ? new Dictionary<string, SerialProfile>(profiles, StringComparer.OrdinalIgnoreCase) : null,
             PolicyVersion = _policyVersion,
             ExecutorVersion = slot.ExecutorVersion ?? "",
@@ -445,6 +453,13 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             AuthorizedSerialProfiles = _options.AuthorizedSerialProfiles,
             AuthorizedWriteTags = _options.AuthorizedWriteTags
         };
+        var trackCpu = request.Operation == "run" && slot.Process is not null;
+        TimeSpan cpuBefore = default;
+        if (trackCpu)
+        {
+            try { slot.Process!.Refresh(); cpuBefore = slot.Process.TotalProcessorTime; }
+            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { trackCpu = false; }
+        }
         try
         {
             if (slot.ToWorker is null || slot.FromWorker is null)
@@ -454,6 +469,9 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             await ScriptFrames.WriteAsync(slot.ToWorker, payload, deadline.Token);
             var replyBytes = await ScriptFrames.ReadAsync(slot.FromWorker, deadline.Token);
             if (replyBytes is null) throw new WorkerExitedException("脚本工作进程关闭了应答通道。");
+            // 宿主侧输出大小兜底：Worker 已按 MaxOutputBytes 校验业务负载，这里再限制整帧大小（留出协议字段余量）。
+            if (request.Operation == "run" && replyBytes.Length > maxOutputBytes + 8_192)
+                throw new CSharpScriptException("limits", $"脚本输出大小 {replyBytes.Length} 字节超过上限 {maxOutputBytes} 字节。", ScriptTerminationReasons.Limits);
             var reply = JsonSerializer.Deserialize<CSharpScriptReply>(replyBytes, Json);
             if (reply is null || reply.Id != id || reply.OutputNames is null || reply.OutputNames.Length > CSharpScriptLimits.MaxOutputs
                 || !ValidOutputNames(reply.OutputNames)
@@ -471,12 +489,21 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
                 || reply.Error is { Length: > CSharpScriptLimits.MaxLogChars } || !ValidDetail(reply.ErrorDetail))
                 throw new CSharpScriptException("protocol", "脚本工作进程响应无效。");
             _telemetry?.Record(reply.SerialUses, versions);
+            if (trackCpu && reply.Success && CpuExceeded(slot, cpuBefore, cpuLimitMs, out var cpuUsedMs))
+                throw new CSharpScriptException("cpu_limit", $"脚本 CPU 时间 {cpuUsedMs:F0} ms 超过限制 {cpuLimitMs} ms。", ScriptTerminationReasons.CpuLimit);
+            if (reply.ErrorDetail?.Code == ScriptProtocol.ErrorCpuLimit && reply.TerminationReason != ScriptTerminationReasons.CpuLimit)
+                reply = reply with { TerminationReason = ScriptTerminationReasons.CpuLimit };
             return reply;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         { throw new CSharpScriptException("timeout", WithWorkerDetail("C# 脚本超过执行时限，工作进程已被终止。", slot), ScriptTerminationReasons.Timeout); }
         catch (WorkerExitedException exception)
-        { throw new CSharpScriptException("worker_exited", WithWorkerDetail(exception.Message, slot), ScriptTerminationReasons.WorkerExited); }
+        {
+            // 脚本 CPU 超限且不响应取消时，Worker 看门狗会结束自身进程；用进程 CPU 时间增量给出明确错误。
+            if (trackCpu && CpuExceeded(slot, cpuBefore, cpuLimitMs, out var cpuUsedMs))
+                throw new CSharpScriptException("cpu_limit", WithWorkerDetail($"脚本 CPU 时间 {cpuUsedMs:F0} ms 超过限制 {cpuLimitMs} ms，工作进程已被终止。", slot), ScriptTerminationReasons.CpuLimit);
+            throw new CSharpScriptException("worker_exited", WithWorkerDetail(exception.Message, slot), ScriptTerminationReasons.WorkerExited);
+        }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ObjectDisposedException)
         { throw new CSharpScriptException("worker_exited", WithWorkerDetail("C# 脚本工作进程已退出或返回了无效响应。", slot), ScriptTerminationReasons.WorkerExited); }
         catch (Exception exception) when (exception is JsonException or InvalidDataException)
@@ -484,6 +511,22 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
     }
 
     private sealed class WorkerExitedException(string message) : Exception(message);
+
+    private static bool CpuExceeded(Slot slot, TimeSpan cpuBefore, int cpuLimitMs, out double usedMs)
+    {
+        usedMs = 0;
+        if (slot.Process is null) return false;
+        try
+        {
+            slot.Process.Refresh();
+            usedMs = Math.Max(0, (slot.Process.TotalProcessorTime - cpuBefore).TotalMilliseconds);
+            return usedMs > cpuLimitMs;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return false;
+        }
+    }
 
     // 输出名同时约束长度、首字符与字符集：这些名字会直接进前端展示与响应 JSON，
     // 不能只信 Worker 侧编译期的校验（磁盘缓存文件被改动时那条路径可绕过）。
@@ -493,7 +536,7 @@ public sealed class CSharpScriptHost : ICSharpScriptRunner, IDisposable
             && name.All(character => char.IsAsciiLetterOrDigit(character) || character == '_'));
 
     private static bool ValidDetail(ScriptError? detail) => detail is null
-        || (detail.Code is ScriptProtocol.ErrorScriptThrew or ScriptProtocol.ErrorCanceled or ScriptProtocol.ErrorCompile or ScriptProtocol.ErrorLimits or ScriptProtocol.ErrorProtocol
+        || (detail.Code is ScriptProtocol.ErrorScriptThrew or ScriptProtocol.ErrorCanceled or ScriptProtocol.ErrorCompile or ScriptProtocol.ErrorLimits or ScriptProtocol.ErrorCpuLimit or ScriptProtocol.ErrorProtocol
             && detail.Message is { Length: > 0 and <= 1024 }
             && detail.File is null or "script.cs" or "library.cs"
             && detail.Line is null or (>= 1 and <= 20_000)

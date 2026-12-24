@@ -63,3 +63,37 @@ python tools/industry-pack/build.py --verify packs/<id>   # 只校验不写文�
 ```
 
 `packs/builtin-index.json` 会被编译进服务端程序集，因此另一台电脑不需要携带 `packs` 目录，也能在「行业模板」页直接选择模板新建项目；已安装的资源包可在页面导出为 `.scadapack` 再导入另一台电脑。
+
+## 静态校验与兼容性检查
+
+打包前必须通过静态验证器；`build.py` 的 `build` / `build_all` 会自动调用同一套规则，错误模板会被拒绝打包且不会改动既有 `manifest.json` 等产物。
+
+```powershell
+python tools/industry-pack/validate.py packs/<template-id>   # 校验单个模板（逐项报告 + 完整错误列表）
+python tools/industry-pack/validate.py packs/vacuum-cleaner-test
+python tools/industry-pack/validate.py --all                 # 校验全部内置模板
+python tools/industry-pack/validate.py --all --check-built   # 同时核对 manifest/payload/.scadapack 与 builtin-index（CI 使用）
+python tools/industry-pack/validate.py --all --json          # 机器可读结果，失败退出码为 1
+python -m unittest discover -s tools/industry-pack -p "test_*.py" -v
+```
+
+检查项共 11 类（校验器始终完整执行并汇总全部错误，而不是遇到首个错误就停止）：
+
+1. `schema`：模板元数据、分区与清单结构的 JSON Schema；
+2. `tag-ids`：设备内测点 ID 在模板内不得重复引用同一设备同一测点；
+3. `alarm-bindings`：报警规则的测点绑定必须存在；
+4. `screen-bindings`：画面草稿/发布版本中的测点、画面、文件夹、区域引用必须存在；
+5. `report-references`：报表列引用的测点必须存在；
+6. `recipe-fields`：配方参数与配方取值键必须已定义且在范围内；
+7. `simulation-coverage`：`simulation-points` 模拟点表覆盖所有必需测点（地址、范围等一致）；
+8. `placeholders`：`{{key}}` 参数占位符必须有定义且不得存在未闭合/非法占位符；
+9. `version`：包版本为严格 `x.y.z`，`source` 版本与包版本一致，`minProductVersion` 为 `YYYY.MM`；
+10. `attachments`：附件文件与内联内容的 SHA-256 一致，构建产物与模板源同步；
+11. `uninstall-restore`：对象引用闭包可完整卸载/恢复（不得引用外部环境对象、写死内部编号或形成循环依赖）。
+
+服务端同样执行完整静态校验与兼容性差异检查：
+
+- `POST /api/industry-packs/validate`、`POST /api/industry-packs/templates/{packId}/validate` 返回 `{valid, errors, warnings, checks}`；
+- `POST /api/industry-packs/compatibility`、`GET /api/industry-packs/templates/{packId}/upgrade-diff` 返回安装类型（`new/upgrade/reinstall/downgrade`）、阻断项、参数变化、对象新增/删除/修改与依赖变化；
+- 预览/安装前服务端会先执行完整校验，失败返回 HTTP 400 与完整 `errors` 数组；存在阻断项时禁止安装；
+- 「行业模板」页在打开模板或导入 `.scadapack` 后立即展示完整错误列表、逐项检查结果和升级兼容性差异（参数、对象、依赖与阻断项）。

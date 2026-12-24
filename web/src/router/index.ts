@@ -125,6 +125,12 @@ const router = createRouter({
           meta: { title: tr('acceptanceCases.title'), policy: 'any-view' }
         },
         {
+          path: 'acceptance/checklist',
+          name: 'delivery-checklist',
+          component: () => import('../views/DeliveryChecklistView.vue'),
+          meta: { title: tr('deliveryChecklist.title'), policy: 'any-view' }
+        },
+        {
           path: 'acceptance/commissioning',
           name: 'commissioning',
           component: () => import('../views/CommissioningView.vue'),

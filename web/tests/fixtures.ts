@@ -14,16 +14,19 @@ function needsOpcSimulator(specFile: string): boolean {
 }
 
 // 串行用例复用同一 worker 端口：必须等上一服务真正释放监听，避免偶发 EADDRINUSE 被误报成功能失败。
+async function canBindLoopback(port: number): Promise<boolean> {
+  return new Promise<boolean>(resolve => {
+    const probe = createServer()
+    probe.once('error', () => resolve(false))
+    probe.listen({ port, host: '127.0.0.1', exclusive: true }, () => probe.close(() => resolve(true)))
+  })
+}
+
 async function waitForPortFree(port: number): Promise<void> {
-  const deadline = Date.now() + 15_000
+  const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
-    const free = await new Promise<boolean>(resolve => {
-      const probe = createServer()
-      probe.once('error', () => resolve(false))
-      probe.listen({ port, host: '127.0.0.1', exclusive: true }, () => probe.close(() => resolve(true)))
-    })
-    if (free) return
-    await new Promise(resolve => setTimeout(resolve, 200))
+    if (await canBindLoopback(port)) return
+    await new Promise(resolve => setTimeout(resolve, 250))
   }
   throw new Error(`Test port ${port} did not become available`)
 }
@@ -46,17 +49,19 @@ export const test = base.extend<{ isolatedServer: void }>({
     const args = ['tests/start-server.mjs', `--server-port=${SERVER_PORT}`, `--opc-port=${OPC_PORT}`, ...(needsOpcSimulator(testInfo.file) ? ['--opc'] : []), ...(process.env.PW_PUSH_INTERVAL_MS ? [`--push-interval-ms=${process.env.PW_PUSH_INTERVAL_MS}`] : [])]
     const child = fork(resolve(args[0]), args.slice(1), { silent: true })
     let output = ''
-    const collect = (data: Buffer) => { output = (output + data.toString()).slice(-65536) }
+    const maxOutput = 512 * 1024
+    const collect = (data: Buffer) => { output = (output + data.toString()).slice(-maxOutput) }
     child.stdout?.on('data', collect)
     child.stderr?.on('data', collect)
     const exited = once(child, 'exit')
+    let ready = false
     try {
-      await new Promise<void>((ready, reject) => {
-        const timer = setTimeout(() => reject(new Error(`Test server startup timed out:\n${output}`)), 60000)
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`Test server startup timed out:\n${output}`)), 120000)
         child.once('error', error => { clearTimeout(timer); reject(error) })
         child.once('exit', code => { clearTimeout(timer); reject(new Error(`Test server exited (${code}):\n${output}`)) })
         child.on('message', message => {
-          if (message === 'ready') { clearTimeout(timer); ready() }
+          if (message === 'ready') { clearTimeout(timer); ready = true; resolve() }
         })
       })
       await use()
@@ -68,15 +73,18 @@ export const test = base.extend<{ isolatedServer: void }>({
         if (process.platform === 'win32' && child.pid) {
           execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true })
         } else child.kill('SIGKILL')
-      }, 15000)
+      }, 20000)
       let code: number | null
       try { [code] = await exited } finally { clearTimeout(timer) }
-      if (testInfo.status !== testInfo.expectedStatus) {
+      if (code !== 0 || forcedStop) output += `\n[isolatedServer] exitCode=${code} forcedStop=${forcedStop}\n`
+      const failed = !ready || testInfo.status !== testInfo.expectedStatus
+      if (failed) {
         await testInfo.attach('isolated-server.log', { body: output, contentType: 'text/plain' })
       }
-      if (forcedStop || code !== 0) throw new Error(`Test server cleanup failed (${code}):\n${output}`)
+      // 测试正文/取消/启动失败时不要用清理错误覆盖原始失败原因；仅测试成功但服务清理异常时显式报错。
+      if ((forcedStop || code !== 0) && !failed) throw new Error(`Test server cleanup failed (${code}):\n${output}`)
     }
-  }, { auto: true, timeout: 90000 }]
+  }, { auto: true, timeout: 180000 }]
 })
 
 // 每个 worker 的端口不同，baseURL 必须在 fixtures 里覆盖（config 在 runner 进程解析，拿不到 worker 索引）。

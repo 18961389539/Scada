@@ -92,7 +92,8 @@ public static class RuntimeCleanupCatalog
         Retain<ShiftHandoverFollowUp>("跨班跟进事项：引用原记录并保留到显式关闭。"),
         Retain<KioskDutySession>("Kiosk 值守会话：资格按过期与吊销自行失效，保留供追溯。"),
         Retain<KioskDwellRecord>("Kiosk 轮播停留记录：与人工确认分开留痕，不随播放列表删除清理。"),
-        Retain<KioskConfirmationRecord>("Kiosk 人工确认记录：签收留痕只追加保留。")
+        Retain<KioskConfirmationRecord>("Kiosk 人工确认记录：签收留痕只追加保留。"),
+        Retain<DeviceStateTransition>("统一设备状态变更记录：配置删除后仍要能追溯状态切换原因，只追加保留。")
     ];
 
     private static readonly ConcurrentDictionary<string, Func<RuntimeDbContext, IReadOnlyCollection<int>, CancellationToken, Task>> Hooks = new(StringComparer.Ordinal);

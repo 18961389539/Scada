@@ -131,10 +131,11 @@ public sealed class MaintenancePrecheckService(
         try
         {
             var usage = SqliteHistoryBackend.MeasureUsage(_settings.HistoryRoot);
-            var db = usage.RawBytes + usage.AggregateBytes + usage.JournalBytes + usage.OtherBytes;
+            var db = usage.RawBytes + usage.AggregateBytes + usage.JournalBytes + usage.OtherBytes + usage.ArchiveBytes;
             var disk = _diskProbe(_settings.HistoryRoot);
             return new CapacitySample(now.ToUnixTimeMilliseconds(), usage.RawBytes + usage.AggregateBytes, 0,
-                usage.JournalBytes, 0, 0, usage.OtherBytes, db, disk.FreeBytes ?? 0, disk.TotalBytes ?? 0, usage.ScanComplete);
+                usage.JournalBytes, 0, 0, usage.OtherBytes, db, disk.FreeBytes ?? 0, disk.TotalBytes ?? 0,
+                usage.ScanComplete && usage.ArchiveScanComplete, usage.ArchiveBytes);
         }
         catch (Exception)
         {

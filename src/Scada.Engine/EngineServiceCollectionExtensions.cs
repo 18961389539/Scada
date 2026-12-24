@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
 using Scada.Core.Options;
+using Scada.Core.Replay;
 using Scada.Engine.Alarms;
 using Scada.Engine.Aggregation;
 using Scada.Engine.Calculations;
@@ -18,6 +19,7 @@ using Scada.Engine.Maintenance;
 using Scada.Engine.Notifications;
 using Scada.Engine.Oee;
 using Scada.Engine.Realtime;
+using Scada.Engine.Replay;
 using Scada.Engine.Reports;
 using Scada.Engine.Spc;
 using Scada.Engine.Traceability;
@@ -46,6 +48,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddScadaCalculations();
         services.AddScadaMaintenance();
         services.AddScadaIncidentReplay();
+        services.AddScadaReplay();
         services.AddScadaActionTiming();
         services.AddScadaLineTakt();
         services.AddScadaOeeLossCost();
@@ -116,6 +119,7 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<ProductionBatchService>());
         services.AddHostedService(sp => sp.GetRequiredService<DeviceAcquisitionPathService>());
         services.AddHostedService(sp => sp.GetRequiredService<HistoryWriterService>());
+        services.AddHostedService(sp => sp.GetRequiredService<ReplayTraceRecorder>());
         services.AddHostedService(sp => sp.GetRequiredService<AlarmEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<CalculatedTagEngine>());
         services.AddHostedService(sp => sp.GetRequiredService<AggregationService>());
@@ -125,6 +129,17 @@ public static partial class EngineServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<IncidentTriggerService>());
         services.AddHostedService(sp => sp.GetRequiredService<ActionTimingService>());
         services.AddHostedService(sp => sp.GetRequiredService<OeeImprovementReportWorker>());
+        return services;
+    }
+
+    private static IServiceCollection AddScadaReplay(this IServiceCollection services)
+    {
+        services.TryAddSingleton(new ReplayRecorderOptions());
+        services.AddSingleton<ReplayTraceRecorder>();
+        services.AddSingleton<IReplayEventSink>(sp => sp.GetRequiredService<ReplayTraceRecorder>());
+        services.AddSingleton<ReplayEvaluator>();
+        services.AddSingleton<ReplayComparisonService>();
+        services.AddSingleton<ReplaySanitizer>();
         return services;
     }
 }

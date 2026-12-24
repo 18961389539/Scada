@@ -1,4 +1,5 @@
 import { http, readPage } from './http'
+import { tr } from '../i18n'
 import { cachedCatalog } from './catalogCache'
 import type { CommandSubmissionResult, CommandTrackingStatus } from './commandTypes'
 import { createCommandId } from './commandTypes'
@@ -72,6 +73,8 @@ import type {
   TrendDriftReport,
   TrendDriftValidationReport,
   HistoryResult,
+  HistoryJobSnapshot,
+  HistoryJobView,
   HistorySnapshotResult,
   ImportResult,
   LoginResult,
@@ -384,25 +387,56 @@ export const realtimeApi = {
     ).data
 }
 
+// 大范围历史查询由服务端自动转为后台任务（202 + jobId）：这里负责轮询作业直到完成/失败/取消，
+// 对调用方仍返回与同步查询一致的 HistoryResult，避免各视图各自处理 202。
+async function waitForHistoryJob(jobId: string, signal?: AbortSignal): Promise<HistoryResult> {
+  const deadline = Date.now() + 15 * 60 * 1000
+  for (;;) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    const snapshot = (await http.get<HistoryJobSnapshot>(`/history/jobs/${jobId}`, { signal })).data
+    if (snapshot.job.status === 'succeeded') {
+      if (snapshot.result) return snapshot.result
+      throw new Error(tr('http.historyJobNoResult'))
+    }
+    if (snapshot.job.status === 'failed' || snapshot.job.status === 'cancelled') {
+      throw new Error(snapshot.job.failureReason || tr('http.historyJobFailed'))
+    }
+    if (Date.now() > deadline) throw new Error(tr('http.historyJobTimeout'))
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 1000)
+      const onAbort = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')) }
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+}
+
+async function requestHistory(params: Record<string, unknown>, signal?: AbortSignal): Promise<HistoryResult> {
+  const response = await http.get<HistoryResult | HistoryJobView>('/history', { params, signal })
+  if (response.status !== 202) return response.data as HistoryResult
+  const accepted = response.data as HistoryJobView
+  return waitForHistoryJob(accepted.jobId, signal)
+}
+
 export const historyApi = {
   query: async (tagIds: number[], from: number, to: number, options?: { pixelWidth?: number; signal?: AbortSignal }) =>
-    (
-      await http.get<HistoryResult>('/history', {
-        params: {
-          tagIds: tagIds.join(','), from, to,
-          ...(options?.pixelWidth && options.pixelWidth > 0 ? { pixelWidth: Math.round(options.pixelWidth) } : {})
-        },
-        signal: options?.signal
-      })
-    ).data,
+    requestHistory(
+      {
+        tagIds: tagIds.join(','), from, to,
+        ...(options?.pixelWidth && options.pixelWidth > 0 ? { pixelWidth: Math.round(options.pixelWidth) } : {})
+      },
+      options?.signal
+    ),
   /** 局部查看原始记录：显式要求 Raw 分辨率，不经过自动聚合/抽稀。exact 用于原始数据分块导出，放宽安全读取上限到查询上限。 */
   queryRaw: async (tagIds: number[], from: number, to: number, options?: { signal?: AbortSignal; exact?: boolean }) =>
-    (
-      await http.get<HistoryResult>('/history', {
-        params: { tagIds: tagIds.join(','), from, to, resolution: 'Raw', ...(options?.exact ? { exact: true } : {}) },
-        signal: options?.signal
-      })
-    ).data,
+    requestHistory(
+      { tagIds: tagIds.join(','), from, to, resolution: 'Raw', ...(options?.exact ? { exact: true } : {}) },
+      options?.signal
+    ),
+  /** 查询后台历史作业状态（大范围查询自动转后台后轮询使用）。 */
+  job: async (jobId: string, signal?: AbortSignal) =>
+    (await http.get<HistoryJobSnapshot>(`/history/jobs/${jobId}`, { signal })).data,
+  cancelJob: async (jobId: string) =>
+    (await http.post(`/history/jobs/${jobId}/cancel`, {})).data,
   analyze: async (tagIds: number[], from: number, to: number) =>
     (
       await http.get<HistoryAnalysisResult>('/history/analysis', {

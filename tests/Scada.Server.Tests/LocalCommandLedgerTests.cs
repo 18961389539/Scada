@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Scada.Core.Entities;
 using Scada.Core.Interfaces;
 using Scada.Core.Models;
@@ -223,6 +224,107 @@ public sealed class LocalCommandLedgerTests
         Assert.Equal(GatewayCommandOutcome.NotSent, valueConflict.Outcome);
         Assert.Equal(0, control.Writes);
         Assert.Equal(0, control.TextWrites);
+    }
+
+    // 评审项 05：主备切换/接管后只收口上一代主机的在途命令为结果未知，绝不重复执行控制命令。
+    [Fact]
+    public async Task StandbyPromotionReconcilesOldPrimaryCommandWithoutReExecuting()
+    {
+        await using var connection = TestRuntime.Open();
+        var factory = TestRuntime.Factory(connection);
+        var id = Guid.NewGuid();
+        await using (var db = factory.CreateDbContext())
+        {
+            db.LocalControlCommands.Add(new LocalControlCommand
+            {
+                Id = id, DeviceId = 3, TagId = 7, Value = 1, UserId = 1, UserName = "op",
+                State = "Running", Attempt = 1, CreatedTs = ScadaTime.NowMs()
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var ledger = new LocalCommandLedger(factory);
+        var control = new FakeControl();
+        var tag = new Tag { Id = 7, DeviceId = 3, Name = "valve" };
+        var ctx = new CollectorCommandContext(id, 1, "op");
+        var role = new SwitchableNodeRole { IsActive = false, Generation = 1 };
+        using var reconciler = new LocalCommandLedgerReconciler(ledger, NullLogger<LocalCommandLedgerReconciler>.Instance, role);
+        await reconciler.StartAsync(default);
+        try
+        {
+            // 备机阶段不收口、也不下发控制。
+            var standby = await ledger.ExecuteAsync(control, 3, tag, 1, ctx, default);
+            Assert.False(standby.Success);
+            Assert.Equal(GatewayCommandOutcome.Unknown, standby.Outcome);
+            Assert.Equal(0, control.Writes);
+
+            // 主备切换：本机升为主机（代次 +1），上一代主机遗留的 Running 命令收口为 Unknown。
+            role.IsActive = true;
+            role.Generation = 2;
+            var deadline = DateTime.UtcNow.AddSeconds(8);
+            while (DateTime.UtcNow < deadline)
+            {
+                await using var probe = factory.CreateDbContext();
+                if (await probe.LocalControlCommands.AsNoTracking().AnyAsync(x => x.Id == id && x.State == "Unknown")) break;
+                await Task.Delay(100);
+            }
+
+            await using (var verify = factory.CreateDbContext())
+            {
+                var row = await verify.LocalControlCommands.AsNoTracking().SingleAsync(x => x.Id == id);
+                Assert.Equal("Unknown", row.State);
+                using var resultJson = System.Text.Json.JsonDocument.Parse(row.ResultJson!);
+                Assert.Contains("不会自动重发", resultJson.RootElement.GetProperty("message").GetString()!);
+            }
+
+            var replay = await ledger.ExecuteAsync(control, 3, tag, 1, ctx, default);
+            Assert.False(replay.Success);
+            Assert.Equal(GatewayCommandOutcome.Unknown, replay.Outcome);
+            Assert.Contains("结果未知", replay.Message);
+            Assert.Contains("不会自动重发", replay.Message);
+            Assert.Equal(0, control.Writes);
+
+            // 再次切换代次也不会把已收口的命令重新下发。
+            role.Generation = 3;
+            await Task.Delay(1200);
+            Assert.Equal(0, control.Writes);
+        }
+        finally { await reconciler.StopAsync(default); }
+    }
+
+    [Fact]
+    public async Task NewlyExecutedCommandOnNewPrimaryIsNotReconciledOrReplayedAfterGenerationChange()
+    {
+        await using var connection = TestRuntime.Open();
+        var factory = TestRuntime.Factory(connection);
+        var ledger = new LocalCommandLedger(factory);
+        var control = new FakeControl();
+        var tag = new Tag { Id = 7, DeviceId = 3, Name = "valve" };
+        var id = Guid.NewGuid();
+        var ctx = new CollectorCommandContext(id, 1, "op");
+        var role = new SwitchableNodeRole { IsActive = true, Generation = 1 };
+        using var reconciler = new LocalCommandLedgerReconciler(ledger, NullLogger<LocalCommandLedgerReconciler>.Instance, role);
+        await reconciler.StartAsync(default);
+        try
+        {
+            var first = await ledger.ExecuteAsync(control, 3, tag, 1, ctx, default);
+            Assert.True(first.Success);
+            Assert.Equal(1, control.Writes);
+
+            role.Generation = 2;
+            await Task.Delay(1200);
+            var replay = await ledger.ExecuteAsync(control, 3, tag, 1, ctx, default);
+            Assert.True(replay.Success);
+            Assert.Equal(GatewayCommandOutcome.Confirmed, replay.Outcome);
+            Assert.Equal(1, control.Writes);
+        }
+        finally { await reconciler.StopAsync(default); }
+    }
+
+    private sealed class SwitchableNodeRole : INodeRole
+    {
+        public bool IsActive { get; set; }
+        public long Generation { get; set; }
     }
 
     private sealed class FakeControl : ICollectorControl

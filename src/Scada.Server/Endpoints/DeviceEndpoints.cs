@@ -590,7 +590,7 @@ public static class DeviceEndpoints
     private static bool MatchesHealthFilter(CollectorDeviceStatus? status, string? filter) =>
         filter switch
         {
-            "online" => status is not null && DeviceStateProjection.IsOnline(DeviceStateProjection.Resolve(status)),
+            "online" => status is not null && DeviceStateMachine.IsOnline(DeviceStateProjection.Resolve(status)),
             "offline" => status is not null && DeviceStateProjection.Resolve(status) is DeviceState.Created or DeviceState.Connecting or DeviceState.Disconnected or DeviceState.Recovering or DeviceState.Disabled,
             "fault" => status is not null && DeviceStateProjection.Resolve(status) == DeviceState.Faulted,
             "unknown" => status is null,

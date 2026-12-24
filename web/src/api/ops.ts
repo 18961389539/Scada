@@ -105,11 +105,23 @@ export interface MaintenancePrecheckReport { checkedAt: string; ok: boolean; can
 export interface MaintenanceBackupInfo { at: string | null; fileName: string | null; ok: boolean | null; ageSeconds: number | null; source: string | null; restoreDrillOk: boolean | null }
 export interface IntegrityDatabaseResult { name: string; path: string; ok: boolean; bytes: number; durationMs: number; problems: string[] }
 export interface DatabaseIntegrityReport { checkedAt: string; ok: boolean; durationMs: number; databases: IntegrityDatabaseResult[] }
+export interface HistoryCleanupCapacityReport {
+  measuredAt: string; totalBytes: number; rawBytes: number; aggregateBytes: number; archiveBytes: number
+  journalBytes: number; spoolBytes: number; diskFreeBytes: number
+  rawFiles: number; aggregateFiles: number; archiveFiles: number; scanComplete: boolean
+}
+export interface HistoryCleanupBackupInfo { fileName: string; fullPath: string; bytes: number; sha256: string; files: number; rows: number; createdAt: string }
+export interface HistoryArchiveResult {
+  archiveId: string; fileName: string; ok: boolean; created: boolean; originalBytes: number; archiveBytes: number
+  compressionRatio: number; sha256: string; sampleCount: number; packageCount: number; problems: string[]
+}
 export interface HistoryRetentionCleanupResult {
   startedAt: string; finishedAt: string; rawCutoffMonth: string
   rawFilesDeleted: number; rawBytesDeleted: number; rawSamplesDeleted: number
   agg5MinRowsDeleted: number; aggHourRowsDeleted: number
   rawFilesDeferred: string[]; failedFiles: string[]; scanComplete: boolean
+  freedBytes?: number; capacityBefore?: HistoryCleanupCapacityReport | null; capacityAfter?: HistoryCleanupCapacityReport | null
+  cleanupBackup?: HistoryCleanupBackupInfo | null; archived?: HistoryArchiveResult[] | null; backupError?: string | null
 }
 export interface MaintenanceRetentionInfo {
   rawRetentionMonths: number; fiveMinuteRetentionDays: number; hourRetentionDays: number
@@ -136,6 +148,38 @@ export interface HistoryRetentionPreview {
   rawDeferredFiles: string[]; rawDeferredPendingWindows: number
   agg5MinRowsToDelete: number; aggHourRowsToDelete: number; aggregateFilesScanned: number
   scanComplete: boolean; totalRowsToDelete: number; totalFilesToDelete: number
+  previewId?: string | null; expiresAt?: string | null; rawFilesToArchive?: string[] | null
+  aggregateFilesToChange?: string[] | null; cleanupBackupFiles?: number; estimatedArchiveBytesAfter?: number
+}
+export interface HistoryArchiveEntry {
+  archiveId: string; kind: string; granularity: string; fileName: string; sha256: string
+  originalBytes: number; archiveBytes: number; sampleCount: number; fromTs: number; toTs: number
+  distinctTags: number; createdAt: string; sourceShard: string; formatVersion: number
+  verifiedAt?: string | null; restoredAt?: string | null; compressionRatio?: number
+}
+export interface HistoryArchiveCatalog {
+  scannedAt: string; archiveRoot: string; entries: HistoryArchiveEntry[]
+  totalArchiveBytes: number; totalOriginalBytes: number; totalSamples: number; scanComplete: boolean; count?: number; compressionRatio?: number
+}
+export interface HistoryArchiveVerification {
+  archiveId: string; fileName: string; ok: boolean; archiveHashOk: boolean; payloadHashOk: boolean
+  integrityOk: boolean; countOk: boolean; expectedSha256: string; actualSha256: string; sampleCount: number; problems: string[]; checkedAt: string
+}
+export interface HistoryArchiveRestoreResult {
+  archiveId: string; ok: boolean; targetDirectory: string; restoredFile: string; restoredFiles: string[]
+  restoredSamples: number; restoredBytes: number; sha256: string; problems: string[]
+}
+export interface HistoryTierUsage { tier: string; name: string; bytes: number; files: number; location: string; retention: string; description: string }
+export interface HistoryRetentionRule { id: string; tier: string; name: string; settingName: string; configuredValue: number; unit: string; enabled: boolean; cutoff: string | null; description: string }
+export interface HistoryRetentionPolicySnapshot {
+  evaluatedAt: string; rawRetentionMonths: number; fiveMinuteRetentionDays: number; hourRetentionDays: number
+  archiveRetentionMonths: number; rawCutoffMonth: string; rules: HistoryRetentionRule[]
+}
+export interface HistoryTierReport {
+  generatedAt: string; tiers: HistoryTierUsage[]; totalBytes: number; archiveBytes: number
+  archiveOriginalBytes: number; archiveCompressionRatio: number; policy: HistoryRetentionPolicySnapshot
+  thresholds: { code: string; name: string; settingName: string; settingValueGb: number; observedBytes: number; exceeded: boolean; message: string }[]
+  warnings: string[]
 }
 export interface MaintenanceOperationOutcome {
   operationId: string; kind: string; ok: boolean; blocked: boolean; summary: string; error: string | null
@@ -170,7 +214,14 @@ export const opsApi = {
   maintenanceOverview: async () => (await http.get<MaintenanceCenterOverview>('/maintenance/center')).data,
   capacityHistory: async (days = 14) => (await http.get<CapacitySample[]>(`/maintenance/capacity/history?days=${days}`)).data,
   retentionPreview: async () => (await http.get<HistoryRetentionPreview>('/maintenance/retention/preview')).data,
-  retentionCleanup: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/retention/cleanup', null, { timeout: 600000 })).data,
+  retentionCleanup: async (previewId?: string | null) => (await http.post<MaintenanceOperationOutcome>('/maintenance/retention/cleanup', { previewId: previewId ?? null }, { timeout: 600000 })).data,
+  historyTiers: async () => (await http.get<HistoryTierReport>('/maintenance/history/layers')).data,
+  historyArchives: async () => (await http.get<HistoryArchiveCatalog>('/maintenance/history/archives')).data,
+  archiveMonth: async (year: number, month: number) => (await http.post<{ results: HistoryArchiveResult[]; problems: string[] }>('/maintenance/history/archives', { year, month }, { timeout: 600000 })).data,
+  archiveEligible: async () => (await http.post<{ results: HistoryArchiveResult[]; problems: string[] }>('/maintenance/history/archives', {}, { timeout: 600000 })).data,
+  verifyArchive: async (archiveId: string) => (await http.post<HistoryArchiveVerification>(`/maintenance/history/archives/${encodeURIComponent(archiveId)}/verify`, null, { timeout: 600000 })).data,
+  restoreArchive: async (archiveId: string, payload: { targetDirectory?: string | null; overwrite?: boolean } = {}) => (await http.post<HistoryArchiveRestoreResult>(`/maintenance/history/archives/${encodeURIComponent(archiveId)}/restore`, payload, { timeout: 600000 })).data,
+  pruneArchives: async () => (await http.post<{ removed: number; freedBytes: number; removedArchives: string[] }>('/maintenance/history/archives/prune', null)).data,
   integrityCheck: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/integrity-check', null, { timeout: 600000 })).data,
   runMaintenance: async () => (await http.post<MaintenanceOperationOutcome>('/maintenance/center/run', null, { timeout: 600000 })).data,
   maintenanceExceptions: async (limit = 50) => (await http.get<MaintenanceExceptionRecord[]>(`/maintenance/exceptions?limit=${limit}`)).data,

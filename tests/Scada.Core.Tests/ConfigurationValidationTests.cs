@@ -1,11 +1,18 @@
 using Scada.Core.Entities;
 using Scada.Core.Enums;
+using Scada.Core.Interfaces;
 using Scada.Core.Models;
+using Scada.Core.Protocols;
 
 namespace Scada.Core.Tests;
 
 public class ConfigurationValidationTests
 {
+    private sealed class FakeDriverCapabilities(DriverCapabilities capabilities) : IProtocolDriverAvailability
+    {
+        public bool IsDriverAvailable(ProtocolType protocol) => true;
+        public DriverCapabilities Capabilities(ProtocolType protocol) => capabilities;
+    }
     [Fact]
     public void DeviceIssuesAggregateIndependentProblems()
     {
@@ -59,6 +66,47 @@ public class ConfigurationValidationTests
         Assert.Contains(issues, x => x.Code == "tag.text.scale");
         Assert.Contains(issues, x => x.Code == "tag.text.deadband");
         Assert.Contains(issues, x => x.Code == "tag.text.range");
+    }
+
+    [Fact]
+    public void DeviceIssuesRejectFeaturesDriverDoesNotDeclare()
+    {
+        var simulation = new Device
+        {
+            Id = 1, Name = "sim", Protocol = ProtocolType.ModbusTcp, Host = "127.0.0.1", Port = 502,
+            SimulationEnabled = true
+        };
+        var noSimulation = new FakeDriverCapabilities(DriverCapabilityCatalog.For(ProtocolType.ModbusTcp) with { SupportsSimulation = false });
+
+        var simulationIssues = ConfigurationValidator.DeviceIssues(simulation, drivers: noSimulation);
+
+        Assert.Contains(simulationIssues, x => x.Code == "device.simulation.unsupported" && x.Field == nameof(Device.SimulationEnabled));
+    }
+
+    [Fact]
+    public void DeviceIssuesRejectSubscriptionAndTimestampOptionsWhenDriverDoesNotDeclareThem()
+    {
+        var bacnet = new Device
+        {
+            Id = 1, Name = "bac", Protocol = ProtocolType.BacnetIp, Host = "127.0.0.1", Port = 47808,
+            ProtocolOptions = """{"deviceInstance":1,"useCov":true}"""
+        };
+        var dnp3 = new Device
+        {
+            Id = 2, Name = "dnp", Protocol = ProtocolType.Dnp3, Host = "127.0.0.1", Port = 20000,
+            ProtocolOptions = """{"deviceTimeUtc":true}"""
+        };
+        var caps = DriverCapabilityCatalog.For(ProtocolType.BacnetIp) with { SupportsSubscription = false, SupportsTimestamp = false };
+        var drivers = new FakeDriverCapabilities(caps);
+
+        var bacnetIssues = ConfigurationValidator.DeviceIssues(bacnet, drivers: drivers);
+        var dnp3Issues = ConfigurationValidator.DeviceIssues(dnp3, drivers: drivers);
+
+        Assert.Contains(bacnetIssues, x => x.Code == "device.protocol.capability" && x.Field == nameof(Device.ProtocolOptions));
+        Assert.Contains(dnp3Issues, x => x.Code == "device.protocol.capability" && x.Field == nameof(Device.ProtocolOptions));
+        // 内置默认声明支持对应能力时，同样的参数应通过能力校验。
+        Assert.DoesNotContain(ConfigurationValidator.DeviceIssues(bacnet), x => x.Code == "device.protocol.capability");
+        Assert.DoesNotContain(ConfigurationValidator.DeviceIssues(dnp3), x => x.Code == "device.protocol.capability");
     }
 
     [Fact]

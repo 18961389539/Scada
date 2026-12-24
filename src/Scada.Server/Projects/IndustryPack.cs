@@ -73,10 +73,10 @@ public sealed record IndustryPackVerification(string PackId, string Name, string
     string MinProductVersion, string ProductVersion, bool SourceVerified, bool VersionCompatible, bool ChecksumVerified,
     string Checksum, IReadOnlyList<IndustryPackAttachmentStatus> Attachments);
 
-public sealed class IndustryPackService(ProjectService projects, IDbContextFactory<ConfigDbContext> factory)
+public sealed partial class IndustryPackService(ProjectService projects, IDbContextFactory<ConfigDbContext> factory)
 {
     private static readonly Regex PackIdPattern = new("^[a-z][a-z0-9-]{2,63}$", RegexOptions.Compiled);
-    private static readonly Regex SourcePattern = new("^[a-z0-9][a-z0-9._/-]{1,80}@\\d+\\.\\d+\\.\\d+$", RegexOptions.Compiled);
+    private static readonly Regex SourcePattern = new("^[a-z0-9][a-z0-9._/-]{1,80}@(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)$", RegexOptions.Compiled);
     private static readonly Regex AttachmentKeyPattern = new("^[a-z][a-z0-9-]{1,63}$", RegexOptions.Compiled);
     private static readonly Regex AttachmentKindPattern = new("^[a-zA-Z][a-zA-Z0-9]{0,39}$", RegexOptions.Compiled);
     private static readonly Regex ParameterKeyPattern = new("^[a-zA-Z][a-zA-Z0-9_]{0,31}$", RegexOptions.Compiled);
@@ -88,78 +88,8 @@ public sealed class IndustryPackService(ProjectService projects, IDbContextFacto
     public static string Sha256(string content) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
 
-    public static string? Validate(IndustryPackManifest manifest)
-    {
-        if (manifest.Format != 1) return "资源包格式版本不支持";
-        if (!PackIdPattern.IsMatch(manifest.PackId)) return "资源包 ID 须为 3～64 位小写字母、数字或连字符";
-        if (string.IsNullOrWhiteSpace(manifest.Name) || manifest.Name.Length > 100) return "资源包名称须为 1～100 个字符";
-        if (!Regex.IsMatch(manifest.Version, @"^\d+\.\d+\.\d+$")) return "资源包版本须为 x.y.z";
-        if (manifest.SchemaVersion != 1) return "资源包内容格式版本不支持";
-        if (string.IsNullOrWhiteSpace(manifest.Source) || !SourcePattern.IsMatch(manifest.Source)) return "资源包须声明来源与版本标识（来源@x.y.z）";
-        if (!manifest.Source[(manifest.Source.LastIndexOf('@') + 1)..].Equals(manifest.Version, StringComparison.Ordinal))
-            return "资源包来源标识中的版本须与包版本一致";
-        if (!string.IsNullOrWhiteSpace(manifest.MinProductVersion))
-        {
-            if (!AppVersionRule.TryParse(manifest.MinProductVersion, out _)) return "资源包最低产品版本格式无效";
-            if (!ProductVersion.IsCompatible(manifest.MinProductVersion))
-                return $"资源包需要产品版本 {manifest.MinProductVersion} 或更高，当前为 {ProductVersion.Current}";
-        }
-        if (manifest.Payload is null || manifest.Payload.Sections is null || manifest.Payload.Sections.Count == 0) return "资源包没有可安装内容";
-        if (manifest.Payload.Sections.Any(x => x.Value is null)) return "资源包分区内容无效";
-        if (manifest.Description.Length > 1000) return "资源包说明不能超过 1000 个字符";
-        if (manifest.Parameters is null || manifest.Parameters.Count > 24) return "资源包参数清单无效";
-        var parameterKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var parameter in manifest.Parameters)
-        {
-            if (parameter is null || string.IsNullOrWhiteSpace(parameter.Key) || !ParameterKeyPattern.IsMatch(parameter.Key) || !parameterKeys.Add(parameter.Key))
-                return "资源包参数标识无效或重复";
-            if (string.IsNullOrWhiteSpace(parameter.Label) || parameter.Label.Length > 60) return "资源包参数名称须为 1～60 个字符";
-            if (parameter.Type is not ("string" or "number")) return "资源包参数类型只支持 string 或 number";
-            if (parameter.MaxLength is < 1 or > 200) return "资源包参数长度上限须在 1～200 之间";
-            if (parameter.Min is double min && parameter.Max is double max && min > max) return "资源包参数的最小值不能大于最大值";
-            if (!string.IsNullOrEmpty(parameter.Pattern))
-            {
-                if (parameter.Type != "string") return "只有文本参数可以设置格式校验";
-                try { _ = new Regex(parameter.Pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)); }
-                catch (ArgumentException) { return "资源包参数格式表达式无效"; }
-            }
-            if (!string.IsNullOrWhiteSpace(parameter.Default))
-            {
-                if (CheckParameterValue(parameter, parameter.Default) is string defaultError) return defaultError;
-            }
-            else if (parameter.Required && parameter.Type == "number") return "数值参数须提供默认值";
-        }
-        var payloadJson = JsonSerializer.Serialize(manifest.Payload, ProjectFormat.Json);
-        foreach (Match match in PlaceholderPattern.Matches(payloadJson))
-        {
-            if (!parameterKeys.Contains(match.Groups[1].Value)) return $"资源包占位符 {match.Groups[1].Value} 未在参数中定义";
-            if (match.Groups[2].Success)
-            {
-                var definition = manifest.Parameters.First(x => x.Key == match.Groups[1].Value);
-                if (definition.Type != "number") return $"只有数值参数可以参与地址偏移计算：{definition.Key}";
-                if (!long.TryParse(match.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var offset) || offset > 65535)
-                    return $"资源包占位符偏移量无效：{definition.Key}";
-            }
-        }
-        if (manifest.Dependencies is null || manifest.Dependencies.Any(x => string.IsNullOrWhiteSpace(x.PackId) || string.IsNullOrWhiteSpace(x.Version))) return "依赖项须填写包 ID 和版本";
-        if (manifest.Attachments is null || manifest.Attachments.Count > 16) return "资源包附件清单无效";
-        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        long totalBytes = 0;
-        foreach (var attachment in manifest.Attachments)
-        {
-            if (attachment is null || !AttachmentKeyPattern.IsMatch(attachment.Key) || !keys.Add(attachment.Key)) return "资源包附件标识无效或重复";
-            if (string.IsNullOrWhiteSpace(attachment.Name) || attachment.Name.Length > 100) return "资源包附件名称须为 1～100 个字符";
-            if (string.IsNullOrWhiteSpace(attachment.Kind) || !AttachmentKindPattern.IsMatch(attachment.Kind)) return "资源包附件类型无效";
-            if (string.IsNullOrWhiteSpace(attachment.MediaType) || attachment.MediaType.Length > 100) return "资源包附件媒体类型无效";
-            if (attachment.Content is null) return $"资源包附件 {attachment.Key} 缺少内容";
-            if (attachment.Content.Length > 2_000_000) return $"资源包附件 {attachment.Key} 过大";
-            totalBytes += Encoding.UTF8.GetByteCount(attachment.Content);
-            if (totalBytes > 5_000_000) return "资源包附件总大小超过限制";
-            if (string.IsNullOrWhiteSpace(attachment.Sha256) || !attachment.Sha256.Equals(Sha256(attachment.Content), StringComparison.OrdinalIgnoreCase))
-                return $"资源包附件 {attachment.Key} 校验和不匹配";
-        }
-        return null;
-    }
+    // 首个错误：保持历史单错误提示与调用方兼容；完整错误列表、警告与逐项检查结果使用 ValidateAll。
+    public static string? Validate(IndustryPackManifest manifest) => ValidateAll(manifest).Errors.FirstOrDefault();
 
     public static IndustryPackVerification Verify(IndustryPackManifest manifest)
     {
